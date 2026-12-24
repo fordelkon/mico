@@ -62,10 +62,14 @@ describe('ChatModelSelector', () => {
 
     expect(screen.getByText('Ollama')).toBeVisible()
     expect(screen.getByText('Example AI')).toBeVisible()
-    expect(screen.getByRole('option', { name: 'Qwen 3 8B' })).toBeVisible()
-    expect(screen.getByRole('option', { name: 'Example Chat' })).toBeVisible()
-    expect(screen.getByText('qwen3:8b')).toBeVisible()
-    expect(screen.getByText('example-chat')).toBeVisible()
+    const qwenOption = screen.getByRole('option', { name: 'Qwen 3 8B' })
+    const exampleOption = screen.getByRole('option', { name: 'Example Chat' })
+    expect(qwenOption).toBeVisible()
+    expect(exampleOption).toBeVisible()
+    expect(qwenOption).toHaveAttribute('title', 'qwen3:8b')
+    expect(exampleOption).toHaveAttribute('title', 'example-chat')
+    expect(screen.queryByText('qwen3:8b')).toBeNull()
+    expect(screen.queryByText('example-chat')).toBeNull()
     expect(screen.queryByText('Disabled model')).toBeNull()
   })
 
@@ -139,5 +143,37 @@ describe('ChatModelSelector', () => {
 
     await user.keyboard('{Home}')
     expect(screen.getByRole('option', { name: 'Qwen 3 8B' })).toHaveFocus()
+  })
+
+  it('user opens an outline selector with built-in providers when configuring settings, then readable provider labels and tooltips appear', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChatModelSelector
+        library={{
+          ...library,
+          enabledProviderIds: ['openai-responses'],
+          enabledModelIds: ['openai-responses:gpt'],
+          models: [
+            {
+              enabled: true,
+              id: 'openai-responses:gpt',
+              modelId: 'gpt-5',
+              name: 'GPT-5',
+              providerId: 'openai-responses'
+            }
+          ],
+          selectedModelId: 'openai-responses:gpt'
+        }}
+        onSelect={() => undefined}
+        triggerVariant="outline"
+      />
+    )
+
+    const trigger = screen.getByRole('button', { name: 'GPT-5' })
+    expect(trigger).toHaveClass('h-9', 'border-input')
+    await user.click(trigger)
+
+    expect(screen.getByText('OpenAI Responses')).toBeVisible()
+    expect(screen.getByRole('option', { name: 'GPT-5' })).toHaveAttribute('title', 'gpt-5')
   })
 })

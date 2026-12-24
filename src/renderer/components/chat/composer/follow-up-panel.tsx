@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, IconTooltipButton, Kbd, Paper, Separator, Textarea } from '@mico/ui'
+import { Alert, Button, IconTooltipButton, Kbd, Paper, Separator, Textarea } from '@mico/ui'
 import type { ChatResponseSlice } from '@renderer/hooks/chat'
 import { FOLLOW_UP_TEXT_LIMIT, type FollowUp } from '@shared/ipc/schemas/follow-ups'
 import {
@@ -50,57 +50,32 @@ function FollowUpPanel({
         className="rounded-[14px] px-2.5 py-1.5 text-xs"
       >
         <div className="flex items-center gap-1.5 text-text-secondary">
-          <IconTooltipButton
+          <Button
             type="button"
-            size="icon-sm"
+            variant="ghost"
+            size="sm"
             ink={false}
-            className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-            label={open ? 'Collapse queue' : 'Expand queue'}
-            icon={
-              open ? (
-                <ChevronDownIcon aria-hidden="true" />
-              ) : (
-                <ChevronRightIcon aria-hidden="true" />
-              )
-            }
+            aria-label={open ? 'Collapse queue' : 'Expand queue'}
             aria-expanded={open}
             aria-controls={listId}
             disabled={isEditing || Boolean(error)}
+            className="h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-lg px-1.5 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary"
             onClick={() => setCollapsed(open)}
-          />
-          <span role="status" className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
-            <span className="truncate">{label}</span>
-            {!busy && (
-              <Badge variant="secondary" size="sm" ink={false} className="ll-num min-w-5 px-1.5">
-                {items.length}
-              </Badge>
+          >
+            {open ? (
+              <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            ) : (
+              <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
             )}
-          </span>
-          {open && items.length > 1 && !isEditing && (
-            <span
-              aria-hidden="true"
-              className="hidden items-center gap-1 pr-1 text-[11px] text-text-tertiary sm:inline-flex"
-            >
-              <Kbd
-                ink={false}
-                className="h-4 min-w-4 border border-border-subtle bg-surface-well px-1 text-[10px] text-text-secondary"
-              >
-                Alt
-              </Kbd>
-              <Kbd
-                ink={false}
-                className="h-4 min-w-4 border border-border-subtle bg-surface-well px-1 text-[10px] text-text-secondary"
-              >
-                ↑
-              </Kbd>
-              <Kbd
-                ink={false}
-                className="h-4 min-w-4 border border-border-subtle bg-surface-well px-1 text-[10px] text-text-secondary"
-              >
-                ↓
-              </Kbd>
+            <span role="status" className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate">{label}</span>
+              {!busy && items.length > 1 && (
+                <span className="shrink-0 font-normal tabular-nums text-text-tertiary">
+                  {items.length} queued
+                </span>
+              )}
             </span>
-          )}
+          </Button>
           {error ? (
             <Button
               type="button"
@@ -131,7 +106,7 @@ function FollowUpPanel({
           <Alert
             variant="destructive"
             ink={false}
-            className="my-1 flex items-center rounded-lg px-2.5 py-1.5 text-xs"
+            className="my-1 flex items-center rounded-lg border-0 px-2.5 py-1.5 text-xs"
           >
             <p className="min-w-0 flex-1 leading-snug">{error}</p>
           </Alert>
@@ -174,6 +149,7 @@ function QueueRow({
   }, [isEditing])
   const locked = queue.busy || Boolean(queue.editingId) || Boolean(queue.error)
   const preview = item.text.slice(0, 160).split('\n', 1)[0]
+  const isExpandable = preview.length < item.text.length
   const movable = queue.items.length > 1
   const move = (direction: -1 | 1, trigger: HTMLButtonElement): void => {
     const neighbor = queue.items[position - 1 + direction]
@@ -218,24 +194,30 @@ function QueueRow({
                 variant="ghost"
                 size="sm"
                 ink={false}
-                className="min-w-0 flex-1 justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-surface-hover"
+                className={
+                  isExpandable
+                    ? 'min-w-0 flex-1 justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-surface-hover'
+                    : 'min-w-0 flex-1 cursor-default justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-transparent'
+                }
                 aria-label={`Preview message ${position}`}
                 aria-describedby={previewId}
-                aria-expanded={expanded}
-                aria-controls={contentId}
+                aria-expanded={isExpandable ? expanded : undefined}
+                aria-controls={isExpandable ? contentId : undefined}
                 aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
                 onKeyDown={handleMoveKey}
-                onClick={() => setExpanded(!expanded)}
+                onClick={isExpandable ? () => setExpanded(!expanded) : undefined}
               >
                 <span id={previewId} className="min-w-0 truncate">
                   {preview}
-                  {preview.length < item.text.length ? '…' : ''}
+                  {isExpandable ? '…' : ''}
                 </span>
-                {expanded ? (
-                  <ChevronDownIcon aria-hidden="true" className="text-text-tertiary" />
-                ) : (
-                  <ChevronRightIcon aria-hidden="true" className="text-text-tertiary" />
-                )}
+                {isExpandable ? (
+                  expanded ? (
+                    <ChevronDownIcon aria-hidden="true" className="text-text-tertiary" />
+                  ) : (
+                    <ChevronRightIcon aria-hidden="true" className="text-text-tertiary" />
+                  )
+                ) : null}
               </Button>
               {movable && (
                 <>
@@ -306,13 +288,15 @@ function QueueRow({
                 onClick={() => void queue.remove(item.id)}
               />
             </div>
-            <p
-              id={contentId}
-              hidden={!expanded}
-              className="px-1 pt-1 pb-2 text-[13px] leading-relaxed whitespace-pre-wrap text-text-secondary wrap-anywhere"
-            >
-              {expanded && item.text}
-            </p>
+            {isExpandable ? (
+              <p
+                id={contentId}
+                hidden={!expanded}
+                className="px-1 pt-1 pb-2 text-[13px] leading-relaxed whitespace-pre-wrap text-text-secondary wrap-anywhere"
+              >
+                {expanded && item.text}
+              </p>
+            ) : null}
           </div>
         )}
       </div>
@@ -331,7 +315,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
       : command?.token === '/context'
         ? 'Use /context in the message box to inspect this reply.'
         : command
-          ? 'Use /compact in the composer after this reply.'
+          ? 'Use /compact in the message box after this reply.'
           : undefined
   const canSave = !queue.busy && !issue && !queue.error
   const hintId = React.useId()
@@ -340,7 +324,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
       <Textarea
         aria-label="Edit follow-up"
         aria-invalid={Boolean(issue)}
-        aria-describedby={hintId}
+        aria-describedby={issue ? hintId : undefined}
         ink={false}
         rows={2}
         className="max-h-24 min-h-12 resize-none rounded-lg text-[13px]"
@@ -366,13 +350,11 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         }}
       />
       <div className="mt-1 flex flex-wrap items-center justify-end gap-1">
-        <span
-          id={hintId}
-          className={issue ? 'mr-auto text-destructive' : 'mr-auto text-text-secondary'}
-          role={issue ? 'alert' : undefined}
-        >
-          {issue ?? (queue.paused ? 'Queue paused' : 'Delivery resumes after editing.')}
-        </span>
+        {issue ? (
+          <span id={hintId} className="mr-auto text-destructive" role="alert">
+            {issue}
+          </span>
+        ) : null}
         <Button
           type="button"
           className="text-xs"
@@ -388,6 +370,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
           type="button"
           className="rounded-lg text-xs"
           size="sm"
+          variant="secondary"
           ink={false}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={!canSave}

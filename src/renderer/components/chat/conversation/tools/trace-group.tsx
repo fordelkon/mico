@@ -74,7 +74,7 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           awaitingSummary
         ]
           .filter(Boolean)
-          .join(' · ')
+          .join(', ')
       : `Read ${fileCount}`
   const firstFailure = parts.find((part) => getToolActivityState(part, isLive) === 'failed')
   const contentId = `tool-trace-group-${parts[0]?.toolCallId ?? '0'}`
@@ -93,7 +93,7 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           aria-controls={contentId}
           aria-expanded={isExpanded}
           aria-label={label}
-          className="agent-activity__trigger hover:bg-transparent hover:text-text-secondary aria-expanded:bg-transparent aria-expanded:text-text-secondary"
+          className="agent-activity__trigger hover:text-text-secondary aria-expanded:text-text-secondary"
           ink={false}
           variant="ghost"
           onClick={(event) => {

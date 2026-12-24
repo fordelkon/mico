@@ -21,19 +21,19 @@ const token = (
   ...overrides
 })
 
-const label = (suffix: string, chars: number): string =>
-  `[Pasted ${chars.toLocaleString('en-US')} chars · ${suffix}]`
+const label = (sequence: number, chars: number): string =>
+  `[Pasted text #${sequence} (${chars.toLocaleString('en-US')} ${chars === 1 ? 'character' : 'characters'})]`
 
 describe('reconcilePasteTokens', () => {
   it('user undoes and redoes two same-length pastes when labels differ only by ID, then each label keeps its own payload', () => {
-    // Same character count, different payloads: only the unique ID in the
-    // label can tell the two tokens apart after native undo/redo.
-    const first = token({ displayText: label('aaa111', 2_000), text: 'first'.repeat(400) })
+    // Same character count, different payloads: only the unique sequential ID
+    // in the label can tell the two tokens apart after native undo/redo.
+    const first = token({ displayText: label(1, 2_000), text: 'first'.repeat(400) })
     const second = token({
-      displayText: label('bbb222', 2_000),
+      displayText: label(2, 2_000),
       text: 'second'.repeat(334),
       start: first.displayText.length + 1,
-      end: first.displayText.length + 1 + label('bbb222', 2_000).length
+      end: first.displayText.length + 1 + label(2, 2_000).length
     })
     const both = `${first.displayText} ${second.displayText}`
     const afterDelete = reconcilePasteTokens(both, '', [first, second])
@@ -55,7 +55,7 @@ describe('reconcilePasteTokens', () => {
   })
 
   it('user deletes a paste token when editing, then undo restores it and a broken label turns damaged', () => {
-    const displayText = label('ccc333', 1_500)
+    const displayText = label(1, 1_500)
     const original = token({ displayText, text: 'payload-'.repeat(200) })
     const deleted = reconcilePasteTokens(displayText, '', [original])
     expect(deleted[0]).toMatchObject({ state: 'retired', text: 'payload-'.repeat(200) })
@@ -73,7 +73,7 @@ describe('reconcilePasteTokens', () => {
   })
 
   it('user replaces a whole label with other text when editing, then the token retires until the exact label returns', () => {
-    const displayText = label('ddd444', 1_200)
+    const displayText = label(1, 1_200)
     const original = token({ displayText, text: 'p'.repeat(1_200) })
     const replaced = reconcilePasteTokens(`go ${displayText} now`, 'go scratch now', [
       { ...original, start: 3, end: 3 + displayText.length }
@@ -88,7 +88,7 @@ describe('reconcilePasteTokens', () => {
   })
 
   it('user types text containing a damaged fragment when editing, then no phantom token revives', () => {
-    const displayText = label('eee555', 1_000)
+    const displayText = label(1, 1_000)
     const original = token({ displayText, text: 'e'.repeat(1_000) })
     // A damaged token keeps its broken variant; a retired token remembers the
     // fragment it once held.
@@ -115,7 +115,7 @@ describe('reconcilePasteTokens', () => {
   })
 
   it('user types an orphan label with no captured payload when drafting, then sending is blocked with guidance', () => {
-    expect(pasteTokenIssue('report [Pasted 9 chars · dead00] attached', [])).toMatch(
+    expect(pasteTokenIssue('report [Pasted text #1 (9 characters)] attached', [])).toMatch(
       /has no original text/
     )
     expect(pasteTokenIssue('no tokens here', [])).toBeNull()
@@ -124,7 +124,7 @@ describe('reconcilePasteTokens', () => {
   })
 
   it('user edits text around a token when drafting, then the token range follows the text', () => {
-    const displayText = label('eee555', 1_000)
+    const displayText = label(1, 1_000)
     const original = token({
       displayText,
       text: 'e'.repeat(1_000),
@@ -148,14 +148,14 @@ describe('createPasteToken', () => {
     const first = createPasteToken('a'.repeat(2_000), existing, 0)
     existing.push(first)
     const second = createPasteToken('b'.repeat(2_000), existing, first.end + 1)
-    expect(first.displayText).not.toBe(second.displayText)
-    expect(second.displayText).toBe(`[Pasted 2,000 chars · ${second.displayText.slice(-7, -1)}]`)
+    expect(first.displayText).toBe('[Pasted text #1 (2,000 characters)]')
+    expect(second.displayText).toBe('[Pasted text #2 (2,000 characters)]')
   })
 })
 
 describe('restorePasteToken', () => {
   it('user repairs a damaged token after a prefix when drafting, then its range covers the broken label', () => {
-    const displayText = label('fff666', 1_100)
+    const displayText = label(1, 1_100)
     const damaged = {
       ...token({ displayText, text: 'f'.repeat(1_100) }),
       state: 'damaged' as const
@@ -169,12 +169,12 @@ describe('restorePasteToken', () => {
 
 describe('pasteClipboardText', () => {
   it('user copies a selection that touches tokens when drafting, then every touched payload expands', () => {
-    const first = token({ displayText: label('ggg777', 10), text: 'FIRST-PAYLOAD' })
+    const first = token({ displayText: label(1, 10), text: 'FIRST-PAYLOAD' })
     const second = token({
-      displayText: label('hhh888', 10),
+      displayText: label(2, 10),
       text: 'SECOND-PAYLOAD',
       start: first.end + 1,
-      end: first.end + 1 + label('hhh888', 10).length
+      end: first.end + 1 + label(2, 10).length
     })
     const value = `${first.displayText} ${second.displayText}`
     expect(pasteClipboardText(value, [first, second], 0, value.length)).toBe(

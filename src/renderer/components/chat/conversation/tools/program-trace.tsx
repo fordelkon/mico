@@ -8,9 +8,11 @@ import {
   type ToolProgramStep,
   type ToolProgramValue
 } from '@mico/coding-agent/contracts'
-import { Spinner } from '@mico/ui'
-import type * as React from 'react'
+import { Button, Spinner } from '@mico/ui'
+import * as React from 'react'
 import type { ToolActivityPart } from './tool-trace'
+
+const INITIAL_PROGRAM_STEPS = 6
 
 function renderStepArgumentValue(value: ToolProgramValue): React.JSX.Element {
   if (Array.isArray(value)) {
@@ -49,6 +51,62 @@ function renderStepArgumentValue(value: ToolProgramValue): React.JSX.Element {
   return <code className="whitespace-pre-wrap font-mono text-foreground">{String(value)}</code>
 }
 
+function buildFilterParts(step: ToolProgramStep): React.ReactNode[] {
+  const { select } = step
+  const parts: React.ReactNode[] = []
+  if (step.for_each) {
+    parts.push(
+      `For each from step ${step.for_each.from_step}${step.for_each.max_items ? ` (max ${step.for_each.max_items})` : ''}`
+    )
+  }
+  if (step.when) parts.push(`When step ${step.when.from_step} ${step.when.condition}`)
+  if (select?.json_extract?.length) {
+    parts.push(
+      <React.Fragment key="json">
+        JSON <code className="font-mono">{select.json_extract.join(', ')}</code>
+      </React.Fragment>
+    )
+  }
+  if (select?.strip_header) parts.push('Strip header')
+  if (select?.contains) {
+    parts.push(
+      <React.Fragment key="contains">
+        Contains <code className="font-mono">{JSON.stringify(select.contains)}</code>
+      </React.Fragment>
+    )
+  }
+  if (select?.exclude) {
+    parts.push(
+      <React.Fragment key="exclude">
+        Exclude <code className="font-mono">{JSON.stringify(select.exclude)}</code>
+      </React.Fragment>
+    )
+  }
+  if (select?.regex) {
+    parts.push(
+      <React.Fragment key="regex">
+        Regex <code className="font-mono">/{select.regex}/</code>
+      </React.Fragment>
+    )
+  }
+  if (select?.field) {
+    parts.push(
+      <React.Fragment key="field">
+        Field {select.field.index} by{' '}
+        <code className="font-mono">{JSON.stringify(select.field.delimiter)}</code>
+      </React.Fragment>
+    )
+  }
+  if (select?.unique) parts.push('Unique')
+  if (select?.sort) parts.push(`Sort ${select.sort}`)
+  if (select?.skip) parts.push(`Skip ${select.skip}`)
+  if (select?.take) parts.push(`Take ${select.take}`)
+  if (select?.tail) parts.push(`Tail ${select.tail}`)
+  if (select?.count) parts.push('Count lines')
+  if (step.continue_on_error) parts.push('Continue on error')
+  return parts
+}
+
 function ReadStep({
   step,
   index,
@@ -58,27 +116,7 @@ function ReadStep({
   index: number
   active: boolean
 }): React.JSX.Element {
-  const { select } = step
-  const filter = [
-    step.for_each &&
-      `For each from step ${step.for_each.from_step}${step.for_each.max_items ? ` (max ${step.for_each.max_items})` : ''}`,
-    step.when && `When step ${step.when.from_step} ${step.when.condition}`,
-    select?.json_extract?.length && `JSON ${select.json_extract.join(', ')}`,
-    select?.strip_header && 'Strip header',
-    select?.contains && `Contains ${JSON.stringify(select.contains)}`,
-    select?.exclude && `Exclude ${JSON.stringify(select.exclude)}`,
-    select?.regex && `Regex /${select.regex}/`,
-    select?.field && `Field[${select.field.index}] by ${JSON.stringify(select.field.delimiter)}`,
-    select?.unique && 'Unique',
-    select?.sort && `Sort ${select.sort}`,
-    select?.skip && `Skip ${select.skip}`,
-    select?.take && `Take ${select.take}`,
-    select?.tail && `Tail ${select.tail}`,
-    select?.count && 'Count lines',
-    step.continue_on_error && 'Continue on error'
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const filterParts = buildFilterParts(step)
   return (
     <li
       aria-current={active ? 'step' : undefined}
@@ -91,8 +129,8 @@ function ReadStep({
       <span
         className={
           active
-            ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-brand-border bg-brand-surface font-mono text-[11px] font-medium tabular-nums text-foreground'
-            : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border-hairline bg-surface-primary font-mono text-[11px] tabular-nums text-text-secondary'
+            ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-surface text-[11px] font-medium tabular-nums text-foreground'
+            : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-well text-[11px] tabular-nums text-text-secondary'
         }
       >
         {index + 1}
@@ -102,7 +140,7 @@ function ReadStep({
           <span className="font-medium text-foreground">{step.tool}</span>
           {Object.entries(step.input).map(([key, value]) => (
             <span
-              className="inline-flex min-w-0 max-w-full items-baseline gap-1 rounded border border-border-hairline bg-surface-well px-1.5 py-0.5 text-[11px]"
+              className="inline-flex min-w-0 max-w-full items-baseline gap-1 rounded bg-surface-well px-1.5 py-0.5 text-[11px]"
               key={key}
             >
               <span className="text-text-tertiary">{key}:</span>
@@ -113,15 +151,65 @@ function ReadStep({
             <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-foreground">
               <Spinner
                 aria-hidden="true"
+                aria-label={undefined}
                 className="size-3 text-brand motion-reduce:animate-none"
+                role={undefined}
               />
               Running
             </span>
           )}
         </div>
-        {filter && <p className="font-mono text-[11px] text-text-tertiary">{filter}</p>}
+        {filterParts.length > 0 && (
+          <p className="text-[11px] text-text-tertiary">
+            {filterParts.map((part, partIndex) => (
+              <React.Fragment key={partIndex}>
+                {partIndex > 0 ? ', ' : null}
+                {part}
+              </React.Fragment>
+            ))}
+          </p>
+        )}
       </div>
     </li>
+  )
+}
+
+function ReadStepList({
+  steps,
+  current
+}: {
+  steps: readonly ToolProgramStep[]
+  current: number
+}): React.JSX.Element {
+  const [showAll, setShowAll] = React.useState(false)
+  const needsCap = steps.length > INITIAL_PROGRAM_STEPS
+  const visibleCount = showAll
+    ? steps.length
+    : Math.max(INITIAL_PROGRAM_STEPS, current >= INITIAL_PROGRAM_STEPS ? current + 1 : 0)
+  const visibleSteps = steps.slice(0, visibleCount)
+
+  return (
+    <div>
+      <ol aria-label="Read steps" className="divide-y divide-border-hairline">
+        {visibleSteps.map((step, index) => (
+          <ReadStep active={index === current} index={index} key={index} step={step} />
+        ))}
+      </ol>
+      {needsCap ? (
+        <div className="border-t border-border-hairline px-3 py-1.5">
+          <Button
+            className="-ml-1.5 px-1.5"
+            ink={false}
+            onClick={() => setShowAll((open) => !open)}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            {showAll ? 'Show less' : 'Show more'}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -142,24 +230,18 @@ function getProgramTrace(
         ) ?? -1)
       : -1
   const text = failed
-    ? output?.split('\n', 1)[0]?.slice(0, 160) || 'See error details.'
+    ? output?.split('\n', 1)[0]?.slice(0, 160) || 'Read sequence failed.'
     : !steps
       ? 'Step details unavailable.'
       : current >= 0
-        ? `Step ${current + 1} of ${steps.length} · ${steps[current].tool}`
-        : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · ${steps.map((step) => step.tool).join(' → ')}`
+        ? `Step ${current + 1} of ${steps.length}: ${steps[current].tool}`
+        : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} (${steps.map((step) => step.tool).join(' → ')})`
   return {
     text,
     isError: failed,
     details: (
       <>
-        {steps && (
-          <ol aria-label="Read steps" className="divide-y divide-border-hairline">
-            {steps.map((step, index) => (
-              <ReadStep active={index === current} index={index} key={index} step={step} />
-            ))}
-          </ol>
-        )}
+        {steps && <ReadStepList current={current} steps={steps} />}
         {settled && output !== undefined && (
           <div className={steps ? 'border-t border-border-hairline' : undefined}>
             <p
@@ -174,7 +256,7 @@ function getProgramTrace(
             <pre
               className={
                 failed
-                  ? 'm-0 overflow-x-auto border-l-2 border-l-(--chat-stderr-accent) bg-(--chat-stderr-surface) p-3 font-mono text-xs whitespace-pre-wrap text-destructive'
+                  ? 'm-0 overflow-x-auto bg-(--chat-stderr-surface) p-3 font-mono text-xs whitespace-pre-wrap text-destructive'
                   : 'm-0 overflow-x-auto bg-code-body p-3 font-mono text-xs whitespace-pre-wrap text-foreground'
               }
             >
@@ -182,7 +264,7 @@ function getProgramTrace(
             </pre>
             {presentation?.isTruncated && (
               <p className="border-t border-border-hairline px-3 py-1.5 text-[11px] text-text-tertiary">
-                Preview truncated.
+                Preview truncated
               </p>
             )}
           </div>

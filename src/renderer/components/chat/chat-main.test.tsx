@@ -286,7 +286,7 @@ describe('ChatMain', () => {
   })
 
   it.each([
-    { status: 'accepted' as const, text: 'Context compacted.', role: 'status' },
+    { status: 'accepted' as const, text: 'Conversation summarized.', role: 'status' },
     { status: 'cancelled' as const, text: 'Summary cancelled.', role: 'status' },
     {
       status: 'failed' as const,
@@ -347,6 +347,20 @@ describe('ChatMain', () => {
     renderChatMain({ compactions, session, responses: idleResponses() })
     const transcript = await screen.findByLabelText('Messages')
     await user.click(within(transcript).getByRole('button', { name: 'Retry summary' }))
+    expect(compactions.startCompaction).toHaveBeenCalledWith('conversation-1')
+  })
+
+  it('user retries a cancelled summary when idle, then the compaction owner starts a new request', async () => {
+    const user = userEvent.setup()
+    const compactions = createCompactions()
+    compactions.states = new Map([['conversation-1', { status: 'cancelled' as const }]])
+    const session = {
+      ...createSessionSlice(),
+      transcript: await createTranscript({ id: 'summary-cancel-retry', messages: [] })
+    }
+    renderChatMain({ compactions, session, responses: idleResponses() })
+    const transcript = await screen.findByLabelText('Messages')
+    await user.click(within(transcript).getByRole('button', { name: 'Retry' }))
     expect(compactions.startCompaction).toHaveBeenCalledWith('conversation-1')
   })
 
@@ -485,8 +499,7 @@ describe('ChatMain', () => {
     const approvalGroup = screen.getByRole('group', { name: 'Pending tool approval' })
     const approvalCounter = within(approvalGroup).getByText('1 of 2')
     expect(approvalCounter).toBeVisible()
-    expect(approvalCounter).toHaveAttribute('data-slot', 'badge')
-    expect(approvalCounter).toHaveAttribute('data-variant', 'warning')
+    expect(approvalCounter).not.toHaveAttribute('data-slot', 'badge')
     expect(await within(approvalGroup).findByLabelText('Command')).toHaveTextContent(
       'echo approval-demo'
     )

@@ -33,10 +33,10 @@ function ToolPermissionStatus({
     >
       <p className="text-xs" role="status">
         {permission.state === 'pending' || permission.state === 'cancelled'
-          ? 'Approval cancelled. The operation was not executed.'
+          ? 'Approval cancelled'
           : permission.state === 'denied'
-            ? 'Permission denied. The operation was not executed.'
-            : 'Approved for this call.'}
+            ? 'Permission denied'
+            : 'Approved'}
       </p>
     </div>
   )
@@ -44,10 +44,12 @@ function ToolPermissionStatus({
 
 const ToolPermissionCard = React.memo(function ToolPermissionCard({
   permission,
+  pendingPosition,
   isActive,
   onRespond
 }: {
   permission: ToolPermissionData
+  pendingPosition?: string
   isActive: boolean
   onRespond: ChatAPI['respondToPermission']
 }): React.JSX.Element {
@@ -172,9 +174,13 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-warning-surface text-warning"
+            className={
+              isDangerous
+                ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center text-destructive'
+                : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center text-text-secondary'
+            }
           >
-            <HeaderIcon className="size-3.5" />
+            <HeaderIcon className="size-4" />
           </span>
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="text-sm font-medium leading-snug text-foreground" role="status">
@@ -183,14 +189,18 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             <p className="text-xs text-text-secondary">{permission.reason}</p>
           </div>
         </div>
-        <Badge
-          className="shrink-0 font-medium"
-          ink={false}
-          size="sm"
-          variant={isDangerous ? 'destructive' : 'warning'}
-        >
-          {isDangerous ? 'High risk' : permission.mcp ? 'MCP Call' : 'Approval required'}
-        </Badge>
+        {(isDangerous || pendingPosition) && (
+          <div className="flex shrink-0 items-center gap-2">
+            {pendingPosition && (
+              <span className="text-xs tabular-nums text-text-tertiary">{pendingPosition}</span>
+            )}
+            {isDangerous && (
+              <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
+                High risk
+              </Badge>
+            )}
+          </div>
+        )}
       </div>
 
       <div
@@ -221,7 +231,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
           <div className="space-y-1.5">
             <textarea
               aria-label={isBashEdit ? 'Edit command' : 'Edit tool arguments'}
-              className="min-h-24 w-full resize-y rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="min-h-24 w-full resize-y rounded-lg border-0 bg-code-body p-2.5 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               disabled={submitting}
               onChange={(event) => {
                 setDraftText(event.target.value)
@@ -234,15 +244,12 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         ) : input?.command !== undefined ? (
           <pre
             aria-label="Command"
-            className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg bg-code-body p-2.5 font-mono text-xs text-foreground"
           >
             {input.command}
           </pre>
         ) : editPreviews ? (
-          <div
-            aria-label="Proposed edit"
-            className="overflow-x-auto rounded-lg border border-border-hairline bg-code-body"
-          >
+          <div aria-label="Proposed edit" className="overflow-x-auto rounded-lg bg-code-body">
             {editPreviews.map((edit, index) => (
               <DiffPreview
                 edit={edit}
@@ -257,14 +264,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         ) : input?.content !== undefined ? (
           <pre
             aria-label="Proposed file content"
-            className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg bg-code-body p-2.5 font-mono text-xs text-foreground"
           >
             {input.content || '(Empty file)'}
           </pre>
         ) : (
           <pre
             aria-label="Tool arguments"
-            className="whitespace-pre-wrap break-all rounded-lg border border-border-hairline bg-code-body p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-all rounded-lg bg-code-body p-2.5 font-mono text-xs text-foreground"
           >
             {JSON.stringify(
               permission.mcp ? permission.input.arguments : permission.input,
@@ -275,15 +282,11 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         )}
       </div>
 
-      {suggestedRule && !editing && (
-        <p className="px-0.5 text-xs text-text-secondary">{suggestedRule.label}</p>
-      )}
-
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3">
         {editing ? (
           <>
             <Button
-              className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               disabled={submitting}
               ink={false}
               onClick={cancelEdit}
@@ -294,7 +297,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               Cancel edit
             </Button>
             <Button
-              className="rounded-lg shadow-xs transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="rounded-lg shadow-xs"
               disabled={submitting}
               ink={false}
               onClick={submitModified}
@@ -307,8 +310,13 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
           </>
         ) : (
           <>
+            {suggestedRule && (
+              <span className="mr-auto min-w-0 text-xs text-text-secondary">
+                {suggestedRule.label}
+              </span>
+            )}
             <Button
-              className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               disabled={submitting}
               ink={false}
               onClick={() =>
@@ -322,7 +330,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             </Button>
             {canEditInput && (
               <Button
-                className="rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                 disabled={submitting}
                 ink={false}
                 onClick={beginEdit}
@@ -336,7 +344,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             )}
             {suggestedRule && (
               <Button
-                className="rounded-lg transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="rounded-lg"
                 disabled={submitting}
                 ink={false}
                 onClick={() =>
@@ -350,7 +358,6 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
                   })
                 }
                 size="sm"
-                title={suggestedRule.label}
                 type="button"
                 variant="outline"
               >
@@ -358,7 +365,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               </Button>
             )}
             <Button
-              className="rounded-lg shadow-xs transition-[background-color,color,transform] duration-150 ease-out active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="rounded-lg shadow-xs"
               disabled={submitting}
               ink={false}
               onClick={() =>
@@ -375,7 +382,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       </div>
 
       {(editError || error) && (
-        <Alert className="px-3 py-2 text-xs" ink={false} variant="destructive">
+        <Alert className="border-0 px-3 py-2 text-xs" ink={false} variant="destructive">
           <CircleAlertIcon aria-hidden="true" className="size-3.5" />
           <p className="col-start-2">{editError ?? error}</p>
         </Alert>

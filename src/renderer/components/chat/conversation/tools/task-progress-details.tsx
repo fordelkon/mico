@@ -4,13 +4,12 @@ import {
   TaskProgressSchema,
   ToolTraceInputSchema
 } from '@mico/coding-agent/contracts'
-import { Alert, Badge, Separator } from '@mico/ui'
 import { ArrowRightIcon, CheckIcon, CircleAlertIcon } from 'lucide-react'
 import type * as React from 'react'
 import * as z from 'zod'
 import type { ToolActivityPart } from './tool-trace'
 
-const liveHandoff = z.string()
+const liveProgress = z.string()
 
 /** Live calls return JSON. Replayed calls keep a receipt and a saved preview. */
 function readTaskProgress(
@@ -24,7 +23,7 @@ function readTaskProgress(
     return
   const saved = presentation ?? ToolTraceInputSchema.safeParse(part.input).data?.__micoPresentation
   if (saved?.isTruncated) return
-  const content = saved?.type === 'read' ? saved.content : liveHandoff.safeParse(part.output).data
+  const content = saved?.type === 'read' ? saved.content : liveProgress.safeParse(part.output).data
   if (!content) return
   try {
     return TaskProgressSchema.safeParse(JSON.parse(content)).data
@@ -35,33 +34,22 @@ function readTaskProgress(
 
 function TaskProgressDetails({ progress }: { progress: TaskProgress }): React.JSX.Element {
   const totalItems = progress.completed.length + progress.next.length
-  const allDone = totalItems > 0 && progress.next.length === 0 && progress.blockers.length === 0
 
   return (
-    <div className="min-w-0 space-y-3 wrap-anywhere text-xs leading-relaxed text-text-secondary">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="min-w-0 space-y-4 wrap-anywhere text-xs leading-relaxed text-text-secondary">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-medium text-foreground">
           {progress.goal}
         </p>
         {totalItems > 0 && (
-          <Badge
-            className="shrink-0 tabular-nums"
-            ink={false}
-            size="sm"
-            variant={allDone ? 'success' : 'secondary'}
-          >
+          <span className="shrink-0 text-xs tabular-nums text-text-tertiary">
             {progress.completed.length}/{totalItems} done
-          </Badge>
+          </span>
         )}
       </div>
 
       {progress.blockers.length > 0 && (
-        <Alert
-          className="block space-y-1.5 px-3 py-2.5 text-xs"
-          ink={false}
-          role="note"
-          variant="destructive"
-        >
+        <div className="space-y-1.5 rounded-lg bg-danger-surface px-3 py-2.5 text-xs" role="note">
           <p className="flex items-center gap-1.5 font-medium text-destructive">
             <CircleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
             Blockers
@@ -73,7 +61,7 @@ function TaskProgressDetails({ progress }: { progress: TaskProgress }): React.JS
               </li>
             ))}
           </ul>
-        </Alert>
+        </div>
       )}
 
       {progress.next.length > 0 && (
@@ -82,14 +70,10 @@ function TaskProgressDetails({ progress }: { progress: TaskProgress }): React.JS
             <ArrowRightIcon aria-hidden="true" className="size-3.5 text-brand" />
             Next steps
           </p>
-          <ul aria-label="Next steps" className="space-y-1.5 pl-0.5">
+          <ul aria-label="Next steps" className="list-disc space-y-1 pl-4">
             {progress.next.map((note, index) => (
-              <li className="flex items-start gap-2 whitespace-pre-wrap" key={index}>
-                <span
-                  aria-hidden="true"
-                  className="mt-1 size-3 shrink-0 rounded-[3px] border border-border-default bg-surface-primary"
-                />
-                <span className="min-w-0 flex-1">{note}</span>
+              <li className="whitespace-pre-wrap" key={index}>
+                {note}
               </li>
             ))}
           </ul>
@@ -97,30 +81,19 @@ function TaskProgressDetails({ progress }: { progress: TaskProgress }): React.JS
       )}
 
       {progress.completed.length > 0 && (
-        <>
-          {(progress.blockers.length > 0 || progress.next.length > 0) && (
-            <Separator className="bg-border-subtle/70" ink={false} variant="hairline" />
-          )}
-          <div className="space-y-1.5">
-            <p className="flex items-center gap-1.5 font-medium text-foreground">
-              <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
-              Completed
-            </p>
-            <ul aria-label="Completed" className="space-y-1.5 pl-0.5">
-              {progress.completed.map((note, index) => (
-                <li className="flex items-start gap-2 whitespace-pre-wrap" key={index}>
-                  <span
-                    aria-hidden="true"
-                    className="mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-success-surface text-success"
-                  >
-                    <CheckIcon className="size-2.5" />
-                  </span>
-                  <span className="min-w-0 flex-1">{note}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </>
+        <div className="space-y-1.5">
+          <p className="flex items-center gap-1.5 font-medium text-foreground">
+            <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
+            Completed
+          </p>
+          <ul aria-label="Completed" className="list-disc space-y-1 pl-4">
+            {progress.completed.map((note, index) => (
+              <li className="whitespace-pre-wrap" key={index}>
+                {note}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   )

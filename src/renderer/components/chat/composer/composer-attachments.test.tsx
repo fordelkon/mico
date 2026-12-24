@@ -37,11 +37,10 @@ function AttachmentHarness({ initial = [] }: { initial?: ChatDocumentPart[] }): 
 
 async function attachFiles(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-  await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
 }
 
 describe('ComposerAttachments', () => {
-  it('user sees file names and UTF-8 byte sizes when attaching, then a remove control appears', async () => {
+  it('user sees file names and UTF-8 byte sizes in titles when attaching, then a remove control appears', async () => {
     const user = userEvent.setup()
     pickCodeDocuments.mockResolvedValue([{ type: 'document', name: 'index.ts', text: '你好' }])
     render(<AttachmentHarness />)
@@ -49,7 +48,7 @@ describe('ComposerAttachments', () => {
     await attachFiles(user)
 
     expect(await screen.findByText('index.ts')).toBeVisible()
-    expect(screen.getByText('6 B')).toBeVisible()
+    expect(screen.getByText('index.ts')).toHaveAttribute('title', 'index.ts (6 B)')
     expect(screen.getByRole('button', { name: 'Remove index.ts' })).toBeVisible()
   })
 
@@ -63,7 +62,7 @@ describe('ComposerAttachments', () => {
     await attachFiles(user)
 
     expect(await screen.findByText('bundle.ts')).toBeVisible()
-    expect(screen.getByText('1.5 KB')).toBeVisible()
+    expect(screen.getByText('bundle.ts')).toHaveAttribute('title', 'bundle.ts (1.5 KB)')
   })
 
   it('user removes just one duplicate when names are identical, then the other stays listed', async () => {
@@ -80,8 +79,8 @@ describe('ComposerAttachments', () => {
     await user.click(screen.getAllByRole('button', { name: 'Remove index.ts' })[0])
 
     expect(screen.getAllByText('index.ts')).toHaveLength(1)
-    expect(screen.getByText('9 B')).toBeVisible()
-    expect(screen.queryByText('1 B')).toBeNull()
+    expect(screen.getByText('index.ts')).toHaveAttribute('title', 'index.ts (9 B)')
+    expect(screen.queryByTitle('index.ts (1 B)')).toBeNull()
   })
 
   it('user keeps attachments when the picker is cancelled, then no error alert appears', async () => {
@@ -127,7 +126,7 @@ describe('ComposerAttachments', () => {
 
     await attachFiles(user)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/1 MiB/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/1 MB/)
     expect(screen.queryByText('extra.txt')).toBeNull()
     expect(screen.getByText('0.txt')).toBeVisible()
   })

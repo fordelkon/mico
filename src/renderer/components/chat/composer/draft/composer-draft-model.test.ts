@@ -19,7 +19,7 @@ describe('composer draft projection', () => {
         {
           id: 'captured',
           text: 'original payload',
-          displayText: '[Pasted 16 chars · abc123]',
+          displayText: '[Pasted text #1 (16 characters)]',
           start: 0,
           end: 21,
           state: 'damaged',

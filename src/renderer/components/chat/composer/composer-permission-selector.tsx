@@ -49,8 +49,8 @@ function ComposerPermissionSelector({
                 data-permission-mode={mode}
                 className={
                   isAcceptEdits
-                    ? 'relative size-7 shrink-0 rounded-lg border-0 bg-warning-surface text-warning transition-colors duration-150 hover:bg-warning-surface/85 hover:text-warning'
-                    : 'relative size-7 shrink-0 rounded-lg border-0 bg-transparent text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+                    ? 'size-7 shrink-0 rounded-lg border-0 bg-warning-surface text-warning hover:bg-warning-surface/85 hover:text-warning'
+                    : 'size-7 shrink-0 rounded-lg border-0 bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
                 }
                 disabled={disabled}
                 ink={false}
@@ -59,13 +59,7 @@ function ComposerPermissionSelector({
                 variant="ghost"
               >
                 {isAcceptEdits ? (
-                  <>
-                    <ShieldCheckIcon aria-hidden="true" />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-warning"
-                    />
-                  </>
+                  <ShieldCheckIcon aria-hidden="true" />
                 ) : (
                   <ShieldIcon aria-hidden="true" />
                 )}

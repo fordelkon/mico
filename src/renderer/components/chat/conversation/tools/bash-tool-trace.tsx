@@ -1,4 +1,4 @@
-import { Button } from '@mico/ui'
+import { IconTooltipButton } from '@mico/ui'
 import { CheckIcon, CopyIcon, Maximize2Icon, Minimize2Icon } from 'lucide-react'
 import * as React from 'react'
 
@@ -50,54 +50,59 @@ const BashToolTrace = React.memo(function BashToolTrace({
     copyTimerRef.current = window.setTimeout(() => setCopiedCommand(false), 1800)
   }, [command])
 
-  const heightToggleLabel = expandedHeight ? 'Collapse terminal height' : 'Expand terminal height'
+  const heightToggleLabel = expandedHeight ? 'Collapse output' : 'Expand output'
+  const copyLabel = copiedCommand ? 'Copied command' : 'Copy command'
 
   return (
     <div aria-busy={isStreaming} className="tool-trace__detail overflow-hidden">
-      {command ? (
+      {command || hasOutput ? (
         <div className="tool-trace__command flex items-start justify-between gap-2">
-          <pre
-            aria-label="Command"
-            className="m-0 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere font-mono"
-          >
-            {command}
-          </pre>
+          {command ? (
+            <pre
+              aria-label="Command"
+              className="m-0 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere font-mono"
+            >
+              {command}
+            </pre>
+          ) : (
+            <span className="text-[11px] font-medium text-text-secondary">Terminal</span>
+          )}
           <div className="-my-0.5 -mr-0.5 flex shrink-0 items-center gap-0.5">
             {hasOutput && (
-              <Button
-                aria-label={heightToggleLabel}
+              <IconTooltipButton
                 aria-pressed={expandedHeight}
                 className="rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+                icon={
+                  expandedHeight ? (
+                    <Minimize2Icon aria-hidden="true" className="size-3.5" />
+                  ) : (
+                    <Maximize2Icon aria-hidden="true" className="size-3.5" />
+                  )
+                }
                 ink={false}
+                label={heightToggleLabel}
                 size="icon-xs"
-                title={heightToggleLabel}
                 type="button"
-                variant="ghost"
                 onClick={() => setExpandedHeight((current) => !current)}
-              >
-                {expandedHeight ? (
-                  <Minimize2Icon aria-hidden="true" className="size-3.5" />
-                ) : (
-                  <Maximize2Icon aria-hidden="true" className="size-3.5" />
-                )}
-              </Button>
+              />
             )}
-            <Button
-              aria-label={copiedCommand ? 'Copied command' : 'Copy command'}
-              className="rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
-              ink={false}
-              size="icon-xs"
-              title={copiedCommand ? 'Copied command' : 'Copy command'}
-              type="button"
-              variant="ghost"
-              onClick={copyCommand}
-            >
-              {copiedCommand ? (
-                <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
-              ) : (
-                <CopyIcon aria-hidden="true" className="size-3.5" />
-              )}
-            </Button>
+            {command && (
+              <IconTooltipButton
+                className="rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+                icon={
+                  copiedCommand ? (
+                    <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
+                  ) : (
+                    <CopyIcon aria-hidden="true" className="size-3.5" />
+                  )
+                }
+                ink={false}
+                label={copyLabel}
+                size="icon-xs"
+                type="button"
+                onClick={copyCommand}
+              />
+            )}
           </div>
         </div>
       ) : null}
@@ -135,40 +140,16 @@ const BashToolTrace = React.memo(function BashToolTrace({
                 code={cleanStderr}
                 isStreaming={isStreaming}
                 language="text"
-                outputLabel="Standard error"
+                outputLabel="Errors"
                 showLineNumbers={false}
               />
             </div>
           ) : null}
         </div>
       </div>
-      {isTruncated || (!command && hasOutput) ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border-hairline px-2.5 py-1 text-xs text-text-tertiary">
-          <span>{isTruncated ? 'Output truncated.' : null}</span>
-          {!command && hasOutput ? (
-            <Button
-              aria-label={heightToggleLabel}
-              aria-pressed={expandedHeight}
-              className="h-5 gap-1 px-1.5 text-[11px] text-text-tertiary hover:text-foreground"
-              ink={false}
-              size="xs"
-              type="button"
-              variant="ghost"
-              onClick={() => setExpandedHeight((current) => !current)}
-            >
-              {expandedHeight ? (
-                <>
-                  <Minimize2Icon aria-hidden="true" className="size-3" />
-                  Shorter
-                </>
-              ) : (
-                <>
-                  <Maximize2Icon aria-hidden="true" className="size-3" />
-                  Taller
-                </>
-              )}
-            </Button>
-          ) : null}
+      {isTruncated ? (
+        <div className="border-t border-border-hairline px-2.5 py-1 text-xs text-text-tertiary">
+          Output truncated
         </div>
       ) : null}
     </div>

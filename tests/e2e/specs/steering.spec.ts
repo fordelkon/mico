@@ -22,17 +22,17 @@ test('user steers or stops streaming answers when text has arrived, then applied
       'Updated draft.'
     ])
     await expect(reply).toHaveText(
-      /Initial draft\..*Applied to this reply.*Use plain English\..*Updated draft\./s
+      /Initial draft\..*Applied.*Use plain English\..*Updated draft\./s
     )
     await expect(app.window.getByText('Use plain English.', { exact: true })).toHaveCount(1)
   }
   await waitForReply(app.window, assistantMessages(app.window).first())
   await assertOrder()
-  await app.window.getByRole('button', { name: 'Run history' }).click()
-  const runs = app.window.getByRole('dialog', { name: 'Run history' })
-  await expect(runs).toContainText('2 model steps')
+  await app.window.getByRole('button', { name: 'Activity' }).click()
+  const runs = app.window.getByRole('dialog', { name: 'Activity' })
+  await expect(runs).toContainText('2 steps')
   await expect(runs).toContainText('1 of 1 corrections applied')
-  await expect(runs).toContainText('Usage unavailable')
+  await expect(runs).not.toContainText('Usage unavailable')
   await expect(runs).toHaveCSS('opacity', '1')
   await app.window.keyboard.press('Escape')
 
@@ -81,7 +81,7 @@ test('user steers when approval is pending, then the correction follows the deci
   await steer.focus()
   await page.keyboard.press('Enter')
   await expect(composer(page)).toHaveValue('')
-  await expect(page.getByText('Waiting for the next model step', { exact: true })).toBeVisible()
+  await expect(page.getByText('Pending', { exact: true })).toBeVisible()
   await expect(approval).toBeVisible()
   expect(provider.requests).toHaveLength(1)
   await approval.getByRole('button', { name: 'Deny', exact: true }).click()
@@ -90,7 +90,7 @@ test('user steers when approval is pending, then the correction follows the deci
     { role: 'tool', tool_call_id: 'write-note' },
     { role: 'user', content: correction }
   ])
-  await expect(page.getByText('Applied to this reply', { exact: true })).toBeVisible()
+  await expect(page.getByText('Applied', { exact: true })).toBeVisible()
   reply.finish()
   await waitForReply(page, assistantMessages(page).last())
   await app.relaunch()

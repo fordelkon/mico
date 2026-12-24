@@ -201,7 +201,7 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
       ref={mirrorRef}
       aria-hidden="true"
       style={hidden ? { visibility: 'hidden' } : undefined}
-      className="chat-composer__mirror pointer-events-none absolute left-0 top-0 z-0 box-border overflow-hidden select-none text-[15px] md:text-[15px] leading-6"
+      className="chat-composer__mirror pointer-events-none absolute left-0 top-0 z-0 box-border overflow-hidden select-none text-[15px] leading-6"
     >
       {segments}
     </div>

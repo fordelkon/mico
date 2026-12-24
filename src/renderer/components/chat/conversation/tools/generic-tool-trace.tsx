@@ -8,17 +8,20 @@ const GenericToolPayloadValueSchema = z.union([z.json(), z.undefined()])
 type GenericToolPayload = z.infer<typeof GenericToolPayloadValueSchema>
 
 const GenericToolPayloadSchema = z.union([
-  z.string().transform((text): FormattedToolPayload => ({ language: 'text', text })),
-  z.json().transform(
-    (value): FormattedToolPayload => ({
-      language: 'json',
-      text: JSON.stringify(value, null, 2) ?? 'No data.'
-    })
-  ),
-  z.undefined().transform((): FormattedToolPayload => ({ language: 'text', text: 'No data.' }))
+  z
+    .string()
+    .transform((text): FormattedToolPayload | null =>
+      text.length > 0 ? { language: 'text', text } : null
+    ),
+  z.json().transform((value): FormattedToolPayload | null => {
+    if (value === null) return null
+    const text = JSON.stringify(value, null, 2)
+    return text ? { language: 'json', text } : null
+  }),
+  z.undefined().transform((): FormattedToolPayload | null => null)
 ])
 
-function formatGenericToolPayload(payload: GenericToolPayload): FormattedToolPayload {
+function formatGenericToolPayload(payload: GenericToolPayload): FormattedToolPayload | null {
   return GenericToolPayloadSchema.parse(payload)
 }
 
@@ -26,33 +29,41 @@ function GenericToolTrace({
   input,
   output
 }: {
-  input: FormattedToolPayload
-  output: FormattedToolPayload
+  input: FormattedToolPayload | null
+  output: FormattedToolPayload | null
 }): React.JSX.Element {
+  if (!input && !output) {
+    return <div className="tool-trace__detail px-3 py-2 text-xs text-text-tertiary">No output</div>
+  }
+
   return (
     <div className="tool-trace__detail overflow-hidden">
-      <div
-        className="border-b border-border-hairline last:border-b-0"
-        role="log"
-        aria-label="Tool input"
-      >
-        <ChatCodeBlock
-          code={input.text}
-          isStreaming={false}
-          language={input.language}
-          outputLabel="Input"
-          showLineNumbers={false}
-        />
-      </div>
-      <div role="log" aria-label="Tool output">
-        <ChatCodeBlock
-          code={output.text}
-          isStreaming={false}
-          language={output.language}
-          outputLabel="Output"
-          showLineNumbers={false}
-        />
-      </div>
+      {input ? (
+        <div
+          className="border-b border-border-hairline last:border-b-0"
+          role="log"
+          aria-label="Tool input"
+        >
+          <ChatCodeBlock
+            code={input.text}
+            isStreaming={false}
+            language={input.language}
+            outputLabel="Input"
+            showLineNumbers={false}
+          />
+        </div>
+      ) : null}
+      {output ? (
+        <div role="log" aria-label="Tool output">
+          <ChatCodeBlock
+            code={output.text}
+            isStreaming={false}
+            language={output.language}
+            outputLabel="Output"
+            showLineNumbers={false}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }

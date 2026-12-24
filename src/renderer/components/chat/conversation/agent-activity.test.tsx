@@ -236,7 +236,7 @@ describe('ToolTrace', () => {
         }}
       />
     )
-    fireEvent.click(screen.getByRole('button', { name: /1 running · 1 failed/ }))
+    fireEvent.click(screen.getByRole('button', { name: /1 running, 1 failed/ }))
     const tasks = screen.getAllByRole('listitem')
     expect(tasks[0]).toHaveTextContent('Running')
     expect(tasks[1]).toHaveTextContent('Failed')
@@ -253,7 +253,7 @@ describe('ToolTrace', () => {
         }}
       />
     )
-    expect(screen.getByRole('button', { name: /1 completed · 1 failed/ })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /1 completed, 1 failed/ })).toHaveAttribute(
       'aria-expanded',
       'true'
     )
@@ -300,14 +300,14 @@ describe('ToolTrace', () => {
         }}
       />
     )
-    fireEvent.click(screen.getByRole('button', { name: /1 completed · 1 next · 1 blocker/ }))
+    fireEvent.click(screen.getByRole('button', { name: /1 completed, 1 next, 1 blocker/ }))
     expect(screen.getByText('Repair login')).toBeVisible()
     expect(screen.getByRole('list', { name: 'Completed' })).toHaveTextContent('Verified login.ts')
     expect(screen.getByRole('list', { name: 'Next steps' })).toHaveTextContent('Run tests')
     expect(screen.getByRole('list', { name: 'Blockers' })).toHaveTextContent('Missing test fixture')
   })
 
-  it('user reads progress when no handoff exists, then sees an empty state', () => {
+  it('user reads progress when no task progress exists, then sees an empty state', () => {
     render(
       <ToolTrace
         part={{
@@ -320,7 +320,7 @@ describe('ToolTrace', () => {
         }}
       />
     )
-    expect(screen.getByText('No handoff recorded yet.')).toBeVisible()
+    expect(screen.getByText('No task progress recorded yet.')).toBeVisible()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
@@ -486,7 +486,7 @@ describe('ToolTrace', () => {
       )
       const completed = screen.getByRole('button', { name: 'Bash pnpm test Output available' })
       expect(within(completed).getByText('Bash', { exact: true })).toBeVisible()
-      expect(within(completed).getByText('Ran', { exact: true })).toBeVisible()
+      expect(within(completed).queryByText('Ran', { exact: true })).toBeNull()
       expect(completed).toHaveAttribute('aria-expanded', 'true')
       expect(screen.getByRole('log')).toHaveTextContent(fixture.finalLogText)
     }
@@ -637,12 +637,12 @@ describe('ToolTrace', () => {
       .find((block) => block.getAttribute('data-state') === 'streaming')
     expect(output).toHaveAttribute('data-state', 'streaming')
     expect(screen.getAllByText('12 tests passed').length).toBeGreaterThan(0)
-    expect(screen.getByText('Standard error')).toBeVisible()
+    expect(screen.getByText('Errors')).toBeVisible()
     expect(screen.getByText('warning: cached')).toBeVisible()
     expect(screen.getAllByRole('log')).toHaveLength(1)
   })
 
-  it('user waits for a command when output streams, then elapsed time stays visible', async () => {
+  it('user waits for a command when output streams, then elapsed time appears after 5 seconds', async () => {
     vi.useFakeTimers()
     render(
       <ToolTrace
@@ -658,8 +658,10 @@ describe('ToolTrace', () => {
     )
 
     await act(() => vi.advanceTimersByTimeAsync(2_100))
+    expect(screen.queryByText('2s')).toBeNull()
 
-    expect(screen.getByText('2s')).toBeVisible()
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(screen.getByText('5s')).toBeVisible()
     expect(screen.getByText('running tests')).toBeVisible()
     expect(screen.queryByText('checking')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Bash cargo test Live output' })).toHaveAttribute(
@@ -872,7 +874,7 @@ describe('AgentActivityTimeline', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: 'Reasoning · 2 steps' })).toBe(trigger)
+    expect(screen.getByRole('button', { name: 'Thought (2 steps)' })).toBe(trigger)
     expect(trigger).toHaveFocus()
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByLabelText('Reasoning')).toHaveTextContent('Inspect the second file.')
@@ -890,7 +892,7 @@ describe('AgentActivityTimeline', () => {
       />
     )
 
-    const reasoning = screen.getByRole('button', { name: 'Reasoning · 2 steps' })
+    const reasoning = screen.getByRole('button', { name: 'Thought (2 steps)' })
     expect(screen.queryByRole('button', { name: 'Thought' })).not.toBeInTheDocument()
     fireEvent.click(reasoning)
     expect(screen.getByText(/First, inspect the partition/)).toBeVisible()
@@ -1070,7 +1072,7 @@ describe('AgentActivityTimeline', () => {
         ]}
       />
     )
-    expect(screen.getByRole('button', { name: /1 completed · 1 failed/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /1 completed, 1 failed/ })).toBeVisible()
   })
 
   it('user finishes a long tool run when reading the answer, then one summary opens all commands', () => {
@@ -1183,7 +1185,7 @@ describe('Read group collapsing', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: '2 file reads · 2 interrupted' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '2 file reads, 2 interrupted' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Read 2 files' })).not.toBeInTheDocument()
   })
 
@@ -1221,7 +1223,7 @@ describe('Read group collapsing', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: '2 file reads · 1 awaiting approval' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '2 file reads, 1 awaiting approval' })).toBeVisible()
   })
 })
 
@@ -1245,7 +1247,7 @@ describe('Activity disclosure and outcomes', () => {
     )
     expect(
       screen.getByRole('group', {
-        name: 'Update index.ts Failed Could not edit index.ts. · Read the file and try again.'
+        name: 'Update index.ts Failed Could not edit index.ts. Read the file and try again.'
       })
     ).toBeVisible()
     expect(screen.getByText('Could not edit index.ts.')).toBeVisible()
@@ -1508,7 +1510,60 @@ describe('Tool row status words and failure disclosure', () => {
       screen.getByRole('button', { name: 'Update src/math.ts Added 3 lines, removed 2 lines.' })
     )
     const diff = screen.getByRole('log', { name: 'File diff' })
-    expect(diff).toHaveTextContent('+3')
-    expect(diff).toHaveTextContent('-2')
+    expect(diff).toHaveTextContent('Applied change')
+    expect(diff).not.toHaveTextContent('Applied change 1')
+    expect(within(diff).queryByText('+3')).toBeNull()
+    expect(within(diff).queryByText('-2')).toBeNull()
+  })
+
+  it('user expands an unknown tool when output is empty, then empty payload sections stay hidden', () => {
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'generic-empty',
+          toolName: 'Ping',
+          state: 'output-available',
+          input: undefined,
+          output: ''
+        }}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ping Completed.' }))
+    expect(screen.getByText('No output')).toBeVisible()
+    expect(screen.queryByRole('log', { name: 'Tool input' })).toBeNull()
+    expect(screen.queryByRole('log', { name: 'Tool output' })).toBeNull()
+  })
+
+  it('user expands a long MCP search list when more than five tools match, then Show more reveals the rest', () => {
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'mcp-many',
+          toolName: 'SearchMcpTools',
+          state: 'output-available',
+          input: { query: 'build' },
+          output: JSON.stringify({
+            tools: Array.from({ length: 7 }, (_, index) => ({
+              serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',
+              serverName: 'Build service',
+              name: `tool_${index + 1}`,
+              description: `Tool ${index + 1}`,
+              inputSchema: {}
+            }))
+          })
+        }}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Search MCP tools.*7 tools/ }))
+    const catalog = screen.getByRole('region', { name: 'MCP tool catalog' })
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(5)
+    fireEvent.click(within(catalog).getByRole('button', { name: 'Show more' }))
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(7)
+    fireEvent.click(within(catalog).getByRole('button', { name: 'Show less' }))
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(5)
   })
 })

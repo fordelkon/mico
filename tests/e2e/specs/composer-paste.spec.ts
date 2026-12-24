@@ -30,7 +30,7 @@ test('user pastes long text when drafting, then collapse, undo, copy, label repa
   // The draft holds one short visible label with a unique ID; the mirror
   // paints the same glyphs so the caret width never changes.
   const label = await input.inputValue()
-  expect(label).toMatch(/^\[Pasted 1,206 chars · [a-z0-9]{6}\]$/)
+  expect(label).toMatch(/^\[Pasted text #1 \(1,206 characters\)\]$/)
   await expect(
     app.window
       .getByRole('main', { name: 'Main content', exact: true })
@@ -99,7 +99,7 @@ test('user pastes long text when drafting, then collapse, undo, copy, label repa
   })
   await input.pressSequentially('x')
   expect(await input.inputValue()).not.toBe(label)
-  await expect(app.window.getByRole('alert').filter({ hasText: 'pasted text token' })).toBeVisible()
+  await expect(app.window.getByRole('alert').filter({ hasText: 'pasted text' })).toBeVisible()
   await expect(app.window.getByRole('button', { name: 'Send message' })).toBeEnabled()
   await app.window.getByRole('button', { name: 'Restore pasted text' }).click()
   await expect(input).toHaveValue(label)

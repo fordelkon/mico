@@ -76,9 +76,9 @@ function ChatRetryStatus({ retry }: { retry: ChatRetryState }): React.JSX.Elemen
   }, [deadline, remainingMs])
 
   return (
-    <div className="agent-activity__live-status tabular-nums">
+    <div className="agent-activity__live-status flex-wrap tabular-nums">
       <span className="sr-only" role="status">
-        Retrying · attempt {retry.attempt} of {retry.maxAttempts}.
+        Retrying, attempt {retry.attempt} of {retry.maxAttempts}.
       </span>
       <span aria-hidden="true" className="chat-process-row__node">
         <RotateCwIcon
@@ -91,7 +91,7 @@ function ChatRetryStatus({ retry }: { retry: ChatRetryState }): React.JSX.Elemen
           : 'Retrying…'}
       </span>
       <span aria-hidden="true" className="text-xs text-text-tertiary">
-        {retry.attempt}/{retry.maxAttempts}
+        Attempt {retry.attempt} of {retry.maxAttempts}
       </span>
     </div>
   )
@@ -109,7 +109,9 @@ function ChatFailure({
   const heading = failureCode && OUTCOME_HEADINGS[failureCode]
   return (
     <div className="chat-response-failure" role="alert">
-      <CircleAlertIcon aria-hidden="true" className="mt-1 size-4 text-destructive" />
+      <span aria-hidden="true" className="chat-process-row__node mt-1 text-destructive">
+        <CircleAlertIcon className="size-3.5" />
+      </span>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <div className="min-w-0 leading-6 text-text-secondary wrap-anywhere">
           {heading && <p className="font-medium text-text-primary">{heading}</p>}
@@ -118,8 +120,9 @@ function ChatFailure({
         {onRetry && (
           <Button
             className="gap-1.5 text-text-primary"
-            seed="chat-retry"
+            ink={false}
             size="xs"
+            type="button"
             variant="ghost"
             onClick={onRetry}
           >
@@ -211,14 +214,12 @@ function ChatMessageList({
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton
-          aria-label="Scroll to end"
-          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border border-border-subtle bg-surface-primary/95 px-3 text-xs font-medium text-text-secondary shadow-popover backdrop-blur-xs hover:bg-surface-hover hover:text-text-primary"
+          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-subtle bg-surface-primary/95 px-3 text-xs font-medium text-text-secondary shadow-popover backdrop-blur-xs hover:bg-surface-hover hover:text-text-primary"
           data-streaming={isResponding ? 'true' : undefined}
-          render={<Button className="rounded-full" ink={false} size="sm" variant="outline" />}
-          variant="outline"
+          render={<Button ink={false} size="sm" variant="outline" />}
         >
           <ArrowDownIcon aria-hidden="true" className="size-3.5" />
-          Latest
+          Jump to latest
         </MessageScrollerButton>
       </MessageScroller>
     </MessageScrollerProvider>

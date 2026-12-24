@@ -52,7 +52,6 @@ test('user edits an invocation when drafting, then completion, atomic deletion, 
   await input.pressSequentially('rev')
   const completions = app.window.getByRole('region', { name: 'Commands and skills' })
   await expect(completions.getByRole('option', { name: /review/ })).toBeVisible()
-  await expect(completions.getByText('Navigate', { exact: false })).toBeInViewport()
 
   // Completion is one real browser edit transaction; the mirrored leading
   // token paints the colored text while the textarea glyphs stay transparent.

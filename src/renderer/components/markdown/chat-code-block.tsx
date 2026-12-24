@@ -1,9 +1,8 @@
-import { CheckIcon, CopyIcon, FileCode2Icon, WrapTextIcon } from 'lucide-react'
-import * as React from 'react'
-import type { ThemedToken } from 'shiki/core'
-
 import { Button, IconSwap, IconTooltipButton, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
+import { CheckIcon, CopyIcon, WrapTextIcon } from 'lucide-react'
+import * as React from 'react'
+import type { ThemedToken } from 'shiki/core'
 
 import { useReadingPreferences } from '../settings/appearances/reading-preferences'
 import { useStreamingCodeHighlight } from './use-streaming-code-highlight'
@@ -117,7 +116,8 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   const showLineNumbers = allowLineNumbers && lineNumbers
   const [wrapOverride, setWrapOverride] = React.useState<boolean>()
   const wrapLines = wrapOverride ?? wrap
-  const normalizedLanguage = language ?? 'text'
+  const displayLanguage = language?.trim()
+  const normalizedLanguage = displayLanguage || 'text'
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code,
     isStreaming,
@@ -201,20 +201,12 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
       >
         {outputLabel ? (
           <span className="text-[11px] font-medium text-text-tertiary">{outputLabel}</span>
-        ) : (
-          <>
-            <FileCode2Icon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary/75" />
-            <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-text-tertiary">
-              {normalizedLanguage}
-            </span>
-          </>
-        )}
+        ) : displayLanguage ? (
+          <span className="font-mono text-xs text-text-tertiary">{displayLanguage}</span>
+        ) : null}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {!outputLabel && isStreaming ? (
-            <span
-              aria-label="Writing"
-              className="mr-1 inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-text-tertiary"
-            >
+            <span className="mr-1 inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-text-tertiary">
               <Spinner aria-hidden="true" className="size-3 motion-reduce:animate-none" />
               Writing
             </span>
@@ -250,7 +242,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
           ) : (
             <Button
               aria-label={copied ? 'Copied' : 'Copy code'}
-              className="h-6.5 min-w-20 justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="h-6.5 min-w-[4.5rem] justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
               ink={false}
               onClick={copy}
               size="xs"

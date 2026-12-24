@@ -43,7 +43,7 @@ const WriteToolTrace = React.memo(function WriteToolTrace({
       />
       {isTruncated ? (
         <p className="border-t border-border-hairline px-2.5 py-1.5 text-xs text-text-tertiary">
-          Preview truncated.
+          Preview truncated
         </p>
       ) : null}
     </div>

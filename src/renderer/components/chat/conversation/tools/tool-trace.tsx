@@ -177,8 +177,7 @@ function displayToolPath(path: string): string {
   return `…/${segments.slice(-3).join('/')}`
 }
 
-function getRunningSummary(toolName: string, elapsedSeconds: number): string {
-  if (toolName === 'Bash' && elapsedSeconds > 0) return `Running ${elapsedSeconds}s…`
+function getRunningSummary(toolName: string): string {
   return (
     {
       Bash: 'Running…',
@@ -200,8 +199,7 @@ function getToolSummary(
   input: ToolTraceInput | undefined,
   output: string | undefined,
   presentation: ReturnType<typeof getToolTracePresentation>,
-  liveOutput: ToolOutputDelta | undefined,
-  elapsedSeconds: number
+  liveOutput: ToolOutputDelta | undefined
 ): ToolSummary {
   if (state === 'failed') {
     const text = firstErrorLine(part.errorText)
@@ -229,7 +227,7 @@ function getToolSummary(
     return {
       kind: 'message',
       isError: false,
-      text: getRunningSummary(part.toolName, elapsedSeconds)
+      text: getRunningSummary(part.toolName)
     }
   }
 
@@ -293,11 +291,18 @@ function describeTool(toolName: string, input: ToolTraceInput): ToolDescription 
     case 'SearchMcpTools':
       return { title: toolLabel(toolName), detail: input.query ?? null }
     case 'Glob':
-    case 'Grep':
-      return {
-        title: toolLabel(toolName),
-        detail: [input.query, input.path].filter(Boolean).join(' · ') || null
-      }
+    case 'Grep': {
+      const abbreviatedPath = input.path ? displayToolPath(input.path) : null
+      const detail =
+        input.query && abbreviatedPath
+          ? `${input.query} in ${abbreviatedPath}`
+          : (input.query ?? abbreviatedPath ?? null)
+      const fullDetail =
+        input.query && input.path
+          ? `${input.query} in ${input.path}`
+          : (input.query ?? input.path ?? undefined)
+      return { title: toolLabel(toolName), detail, fullDetail }
+    }
     case 'Bash':
       return input.command
         ? {
@@ -348,13 +353,13 @@ function getToolStateWord(state: ToolActivityState): string | null {
   return null
 }
 
-/** Bash rows speak in past-tense verbs instead of the generic state words. */
-function getBashActionVerb(state: ToolActivityState): string {
+/** Bash rows speak in active verbs while running and drop redundant status on completion. */
+function getBashActionVerb(state: ToolActivityState): string | null {
   switch (state) {
     case 'denied':
       return 'Not run · permission denied'
     case 'completed':
-      return 'Ran'
+      return null
     case 'awaiting-approval':
       return 'Awaiting approval'
     case 'preparing':
@@ -413,7 +418,7 @@ function ToolSummaryLine({ summary }: { summary: ToolSummary }): React.JSX.Eleme
     return (
       <div className="agent-activity__result flex items-center gap-2 font-mono text-xs tabular-nums">
         <span className="font-medium text-(--chat-diff-added)">+{summary.added}</span>
-        <span className="font-medium text-danger">-{summary.removed}</span>
+        <span className="font-medium text-(--chat-diff-removed)">-{summary.removed}</span>
         <span className="sr-only">{summary.text}</span>
       </div>
     )
@@ -531,17 +536,18 @@ const ToolTrace = React.memo(function ToolTrace({
       isStateWordSummary
         ? null
         : work
-          ? { kind: 'message', text: work.text, isError: work.isError, announce: true }
+          ? work.text
+            ? { kind: 'message', text: work.text, isError: work.isError, announce: true }
+            : null
           : getToolSummary(
               part,
               activityState,
               input.success ? input.data : undefined,
               output?.success ? output.data : undefined,
               presentation,
-              part.liveOutput,
-              elapsedSeconds
+              part.liveOutput
             ),
-    [activityState, elapsedSeconds, input, isStateWordSummary, output, part, presentation, work]
+    [activityState, input, isStateWordSummary, output, part, presentation, work]
   )
   // Failed mutations must not render their proposed edits as successfully applied.
   const isFileTool = ['Read', 'Edit', 'Write', 'LoadSkill', 'ReadSkillResource'].includes(
@@ -568,7 +574,7 @@ const ToolTrace = React.memo(function ToolTrace({
           : 'Live output'
         : [summary.text, summary.kind === 'failure' ? summary.detail : null]
             .filter(Boolean)
-            .join(' · ')
+            .join(' ')
   // The name carries the state word wherever the summary line no longer does:
   // non-Bash rows state it as a new word, Bash rows only when the bare status
   // summary was dropped (approval, interruption); otherwise the names keep
@@ -609,7 +615,7 @@ const ToolTrace = React.memo(function ToolTrace({
       ) : null}
       {part.toolName === 'Bash' ? (
         <span aria-hidden="true" className="agent-activity__elapsed">
-          {isRunning && elapsedSeconds > 0 ? `${elapsedSeconds}s` : null}
+          {isRunning && elapsedSeconds >= 5 ? `${elapsedSeconds}s` : null}
         </span>
       ) : null}
       {hasPanel ? (
@@ -632,7 +638,7 @@ const ToolTrace = React.memo(function ToolTrace({
           aria-label={accessibleName}
           aria-controls={contentId}
           aria-expanded={isExpanded}
-          className="agent-activity__trigger hover:bg-transparent hover:text-text-secondary aria-expanded:bg-transparent aria-expanded:text-text-secondary"
+          className="agent-activity__trigger hover:text-text-secondary aria-expanded:text-text-secondary"
           ink={false}
           variant="ghost"
           onClick={(event) => {
@@ -656,6 +662,8 @@ const ToolTrace = React.memo(function ToolTrace({
         )}
       {part.permission &&
         activityState !== 'denied' &&
+        activityState !== 'completed' &&
+        part.permission.state !== 'approved' &&
         (part.permission.state !== 'pending' || !isActive) && (
           <ToolPermissionStatus permission={part.permission} />
         )}

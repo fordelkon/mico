@@ -38,17 +38,6 @@ const labels = {
   max: 'Max'
 } satisfies Record<Exclude<ThinkingSelection, 'default'>, string>
 
-const descriptions = {
-  none: 'Disable extended thinking',
-  auto: 'Let the model choose the right amount of reasoning',
-  minimal: 'Fastest responses for straightforward tasks',
-  low: 'Quick responses with minimal reasoning',
-  medium: 'Balanced speed and reasoning depth',
-  high: 'Deep reasoning for complex tasks',
-  xhigh: 'Extra reasoning for the hardest tasks',
-  max: 'Maximum reasoning for the most demanding tasks'
-} satisfies Record<Exclude<ThinkingSelection, 'default'>, string>
-
 function ThinkingSelector({
   disabled,
   onValueChange,
@@ -59,6 +48,14 @@ function ThinkingSelector({
   const selected = value === 'default' ? 'auto' : value
   const { menuOpen, onMenuOpenChange, tooltipOpen, onTooltipOpenChange } =
     useMenuTooltipSuppression()
+  const hasEffortLevels = reasoningCapabilities.selectableEfforts.some(
+    (effort) => effort !== 'none' && effort !== 'auto'
+  )
+  const labelFor = (effort: ThinkingSelection): string => {
+    const normalized = effort === 'default' ? 'auto' : effort
+    return normalized === 'auto' && hasEffortLevels ? 'Auto' : labels[normalized]
+  }
+  const selectedLabel = labelFor(selected)
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
@@ -67,8 +64,8 @@ function ThinkingSelector({
           <DropdownMenuTrigger asChild>
             <TooltipTrigger asChild>
               <Button
-                aria-label={`Thinking effort: ${labels[selected]}`}
-                className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
+                aria-label={`Thinking effort: ${selectedLabel}`}
+                className="chat-thinking-selector__trigger h-7 min-w-0 shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
                 disabled={disabled}
                 ink={false}
                 type="button"
@@ -79,7 +76,7 @@ function ThinkingSelector({
                 ) : (
                   <LightbulbIcon aria-hidden="true" className="size-4 shrink-0" />
                 )}
-                <span className="chat-composer-footer__label truncate">{labels[selected]}</span>
+                <span className="chat-composer-footer__label truncate">{selectedLabel}</span>
                 <ChevronDownIcon
                   aria-hidden="true"
                   className="chat-composer-footer__chevron size-3.5 text-muted-foreground"
@@ -87,23 +84,18 @@ function ThinkingSelector({
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
-          {menuOpen ? null : (
-            <TooltipContent side="top">Thinking effort: {labels[selected]}</TooltipContent>
-          )}
+          {menuOpen ? null : <TooltipContent side="top">Thinking: {selectedLabel}</TooltipContent>}
         </Tooltip>
       </EnsureComposerTooltipProvider>
       <DropdownMenuContent
         align="end"
-        className="w-80 max-w-[calc(100vw-2rem)] p-2"
+        className="min-w-44 max-w-[calc(100vw-2rem)] p-1.5"
         seed="thinking-selector"
         side="top"
         sideOffset={8}
       >
-        <DropdownMenuLabel className="mb-1 border-b border-border-subtle px-2 pb-2 pt-1.5">
-          <p className="text-sm font-semibold text-foreground">Reasoning</p>
-          <p className="mt-1 text-xs font-normal leading-5 text-muted-foreground">
-            Adjust the reasoning effort for models that support extended thinking.
-          </p>
+        <DropdownMenuLabel className="px-2 py-1 text-xs font-medium text-muted-foreground">
+          Thinking
         </DropdownMenuLabel>
         <div className="relative" onMouseLeave={clearHighlight}>
           <span
@@ -121,22 +113,12 @@ function ThinkingSelector({
             {reasoningCapabilities.selectableEfforts.map((selection, index) => (
               <DropdownMenuRadioItem
                 {...getItemProps(index)}
-                className="relative z-10 min-h-14 items-start gap-2 rounded-md px-2 py-2 pr-8 hover:bg-transparent focus:bg-transparent"
+                className="relative z-10 rounded-md px-2 py-1.5 pr-8 text-sm hover:bg-transparent focus:bg-transparent"
                 disabled={disabled}
                 key={selection}
                 value={selection}
               >
-                {selection === 'none' ? (
-                  <CircleOffIcon aria-hidden="true" className="mt-0.5 size-4" />
-                ) : (
-                  <LightbulbIcon aria-hidden="true" className="mt-0.5 size-4" />
-                )}
-                <span className="grid gap-0.5">
-                  <span className="font-medium">{labels[selection]}</span>
-                  <span className="text-xs leading-4 text-muted-foreground">
-                    {descriptions[selection]}
-                  </span>
-                </span>
+                {labelFor(selection)}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

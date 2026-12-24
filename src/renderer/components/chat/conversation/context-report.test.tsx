@@ -1,9 +1,21 @@
 import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ContextReport } from './context-report'
+
+const originalApiDescriptor = Object.getOwnPropertyDescriptor(window, 'api')
+
+afterEach(() => {
+  if (originalApiDescriptor) {
+    Object.defineProperty(window, 'api', originalApiDescriptor)
+  } else {
+    Reflect.deleteProperty(window, 'api')
+  }
+  vi.restoreAllMocks()
+})
 
 describe('ContextReport', () => {
   it('user opens context diagnostics when a 7-bucket breakdown is present, then all buckets render and sum to total', async () => {
@@ -49,24 +61,104 @@ describe('ContextReport', () => {
     }
     expect(renderedSum).toBe(total)
     expect(report).toHaveTextContent('System & tools')
-    expect(report).toHaveTextContent('Workspace guidance')
-    expect(report).toHaveTextContent('Skills & MCP catalog')
-    expect(report).toHaveTextContent('Recalled memory')
+    expect(report).toHaveTextContent('Workspace instructions')
+    expect(report).toHaveTextContent('Skills & integrations')
+    expect(report).toHaveTextContent('Memory')
     expect(report).toHaveTextContent('Conversation')
-    expect(report).toHaveTextContent('Tool observations')
-    expect(report).toHaveTextContent('Reasoning')
+    expect(report).toHaveTextContent('Tool outputs')
+    expect(report).toHaveTextContent('Thinking')
     expect(report).toHaveTextContent('2 tool results shortened')
     expect(report).toHaveTextContent('3 tool inputs archived')
     expect(report).toHaveTextContent('4,200 / 12,000 (35%)')
     expect(report).toHaveTextContent('Reserved for output2,00016.7%')
     expect(report).toHaveTextContent('Free input space5,80048.3%')
+    expect(report.textContent).not.toContain('·')
+    expect(report.textContent).not.toContain('/context')
     const user = userEvent.setup()
     await user.click(within(report).getByText('System & tools'))
     expect(within(report).getByText('Read')).toBeVisible()
     expect(within(report).getByText('500')).toBeVisible()
-    await user.click(within(report).getByRole('button', { name: /Context window/ }))
+    await user.click(within(report).getByRole('button', { name: /Context usage/ }))
     expect(waterfall).not.toBeInTheDocument()
     expect(report).toHaveTextContent('4,200 / 12,000 (35%)')
+  })
+
+  it('user expands tool definitions when more than five tools exist, then Show more reveals the rest', async () => {
+    const user = userEvent.setup()
+    const measurement: ContextMeasurement = {
+      policyId: 'unicode-heuristic-v1',
+      estimatedInputTokens: 2_000,
+      applicationInputBudgetTokens: 10_000,
+      breakdown: {
+        systemAndTools: 2_000,
+        workspaceGuidance: 0,
+        skillsAndMcpCatalog: 0,
+        recalledMemory: 0,
+        conversationText: 0,
+        toolObservations: 0,
+        reasoning: 0
+      },
+      toolDefinitions: [
+        { name: 'ToolA', tokens: 400 },
+        { name: 'ToolB', tokens: 350 },
+        { name: 'ToolC', tokens: 300 },
+        { name: 'ToolD', tokens: 250 },
+        { name: 'ToolE', tokens: 200 },
+        { name: 'ToolF', tokens: 150 }
+      ]
+    }
+
+    render(<ContextReport measurement={measurement} onClose={vi.fn<() => void>()} />)
+
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    await user.click(within(report).getByRole('button', { name: /System & tools/ }))
+
+    expect(within(report).getByText('ToolE')).toBeVisible()
+    expect(within(report).queryByText('ToolF')).not.toBeInTheDocument()
+
+    await user.click(within(report).getByRole('button', { name: 'Show more' }))
+    expect(within(report).getByText('ToolF')).toBeVisible()
+
+    await user.click(within(report).getByRole('button', { name: 'Show less' }))
+    expect(within(report).queryByText('ToolF')).not.toBeInTheDocument()
+  })
+
+  it('user retries session history when diagnostics fail once, then message and summary counts appear', async () => {
+    const user = userEvent.setup()
+    const diagnostics = vi
+      .fn<(sessionId: string) => Promise<SessionDiagnostics>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({
+        cancelledRuns: 0,
+        checkpoints: 1,
+        compactionNotices: 0,
+        failedRuns: 0,
+        interruptedRuns: 0,
+        modelSteps: 2,
+        recent: [],
+        runs: 2,
+        sessionId: '00000000-0000-4000-8000-000000000001',
+        toolCalls: 0,
+        toolFailures: 0,
+        toolSuccesses: 0,
+        turns: 2,
+        updatesApplied: 0,
+        updatesReceived: 0
+      })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { sessions: { diagnostics } }
+    })
+
+    render(<ContextReport conversationId="session-1" onClose={vi.fn<() => void>()} />)
+
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    expect(await within(report).findByText('Could not read session history.')).toBeVisible()
+    await user.click(within(report).getByRole('button', { name: 'Retry' }))
+
+    expect(await within(report).findByText('2 messages')).toBeVisible()
+    expect(within(report).getByText('1 summary')).toBeVisible()
+    expect(report.textContent).not.toContain('·')
   })
 
   it('user opens context diagnostics when prompt cache hit rate is measured, then the rounded percentage is shown', async () => {
@@ -80,7 +172,7 @@ describe('ContextReport', () => {
     render(<ContextReport measurement={measurement} onClose={vi.fn<() => void>()} />)
 
     const report = screen.getByRole('region', { name: 'Context usage' })
-    expect(report).toHaveTextContent('Prompt cache hit')
+    expect(report).toHaveTextContent('Cached input')
     expect(report).toHaveTextContent('85%')
   })
 

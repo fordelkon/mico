@@ -1,5 +1,5 @@
 import { getToolPresentation } from '@mico/coding-agent/contracts'
-import { Button } from '@mico/ui'
+import { Button, Spinner } from '@mico/ui'
 import type { ReasoningUIPart } from 'ai'
 import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
@@ -35,7 +35,7 @@ function completedToolSummary(tools: ToolActivityPart[]): string {
   return Array.from(
     summaries.values(),
     ({ count, unit, verb }) => `${verb} ${count} ${unit}${count === 1 ? '' : 's'}`
-  ).join(' · ')
+  ).join(', ')
 }
 
 function toTimelineSegments(parts: AgentActivityPart[]): TimelineSegment[] {
@@ -58,11 +58,24 @@ function toTimelineSegments(parts: AgentActivityPart[]): TimelineSegment[] {
   return segments
 }
 
+function ActivityLiveSpinner(): React.JSX.Element {
+  return (
+    <span aria-hidden="true" className="agent-activity__node">
+      <Spinner
+        aria-hidden="true"
+        aria-label={undefined}
+        className="size-3.5 text-text-tertiary"
+        role={undefined}
+      />
+    </span>
+  )
+}
+
 function AgentLoadingIndicator({ label = 'Thinking' }: { label?: string }): React.JSX.Element {
   return (
-    <section aria-label="Agent activity" className="agent-activity agent-activity--loading">
+    <section aria-label="Agent activity" className="agent-activity">
       <div className="agent-activity__live-status" role="status">
-        <span aria-hidden="true" className="agent-activity__live-dot" />
+        <ActivityLiveSpinner />
         <span>{label}</span>
       </div>
     </section>
@@ -105,7 +118,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
     ? completedToolSummary(completed)
     : tools.length
       ? null
-      : 'Reasoning finished'
+      : 'Thought'
   const liveLabel = awaitingApproval
     ? 'Waiting for your approval'
     : active.length > 1
@@ -118,15 +131,15 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
           : 'Working'
   const label = [
     isLive ? liveLabel : summary,
-    denied ? `${denied} ${denied === 1 ? 'call' : 'calls'} denied` : null,
+    denied ? `${denied} ${denied === 1 ? 'tool' : 'tools'} denied` : null,
     failed ? `${failed} ${failed === 1 ? 'tool' : 'tools'} failed` : null,
-    incomplete ? `${incomplete} ${incomplete === 1 ? 'call' : 'calls'} interrupted` : null
+    incomplete ? `${incomplete} ${incomplete === 1 ? 'tool' : 'tools'} interrupted` : null
   ]
     .filter(Boolean)
-    .join(' · ')
+    .join(', ')
   // A long, successful run can yield the reading column to the answer. If the
   // user inspected a row while it ran, keep that row and its viewport mounted.
-  // Successful delegations and handoffs can still report failures or blockers.
+  // Successful delegations and progress updates can still report failures or blockers.
   const { foldTimeline } = useReadingPreferences()
   const canFold =
     foldTimeline &&
@@ -152,28 +165,29 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
         <Button
           aria-controls={timelineId}
           aria-expanded={keepDetailsOpen}
-          className="h-auto max-w-full justify-start gap-2 rounded-lg border border-border-hairline bg-surface-well px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:border-border-subtle hover:bg-surface-hover hover:text-text-primary"
+          className="agent-activity__trigger hover:text-text-primary"
           ink={false}
           onClick={() => setKeepDetailsOpen(!keepDetailsOpen)}
           size="sm"
           variant="ghost"
         >
-          <ListChecksIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-          <span className="truncate" title={label}>
+          <span aria-hidden="true" className="agent-activity__node">
+            <ListChecksIcon className="size-3.5 text-text-tertiary" />
+          </span>
+          <span className="min-w-0 truncate" title={label}>
             {label}
           </span>
           <ChevronDownIcon
             aria-hidden="true"
             className={
               keepDetailsOpen
-                ? 'size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
-                : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+                ? 'ml-auto size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+                : 'ml-auto size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
             }
           />
         </Button>
       )}
       <div
-        className="agent-activity__timeline"
         hidden={canFold && !keepDetailsOpen}
         id={timelineId}
         onFocusCapture={() => setKeepDetailsOpen(true)}
@@ -202,7 +216,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
                   labelOverride={
                     segment.parts.length > 1 &&
                     (!isLive || segment.parts.at(-1)?.state !== 'streaming')
-                      ? `Reasoning · ${segment.parts.length} steps`
+                      ? `Thought (${segment.parts.length} steps)`
                       : undefined
                   }
                   text={segment.parts.map((part) => part.text).join('\n\n')}
@@ -216,7 +230,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
       </div>
       {waitingForNextPart && (
         <div aria-hidden="true" className="agent-activity__live-status">
-          <span className="agent-activity__live-dot" />
+          <ActivityLiveSpinner />
           Working
         </div>
       )}

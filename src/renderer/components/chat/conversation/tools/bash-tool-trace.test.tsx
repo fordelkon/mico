@@ -97,10 +97,10 @@ describe('Terminal output following', () => {
     const viewport = screen.getByRole('log', { name: 'Terminal output' })
     expect(viewport).not.toHaveAttribute('data-expanded')
 
-    await user.click(screen.getByRole('button', { name: 'Expand terminal height' }))
+    await user.click(screen.getByRole('button', { name: 'Expand output' }))
     expect(viewport).toHaveAttribute('data-expanded', 'true')
 
-    await user.click(screen.getByRole('button', { name: 'Collapse terminal height' }))
+    await user.click(screen.getByRole('button', { name: 'Collapse output' }))
     expect(viewport).not.toHaveAttribute('data-expanded')
   })
 })

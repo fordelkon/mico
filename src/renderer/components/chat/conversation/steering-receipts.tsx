@@ -1,28 +1,10 @@
 import type { SteeringReceipt } from '@mico/coding-agent/contracts'
-import { Badge, IconTooltipButton, Paper } from '@mico/ui'
+import { Badge, Button, IconSwap, IconTooltipButton } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
-import { CheckIcon, CircleMinusIcon, Clock3Icon, CopyIcon, CornerDownRightIcon } from 'lucide-react'
+import { CheckIcon, CircleMinusIcon, Clock3Icon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 
 const EMPTY_RECEIPT_GROUPS: ReadonlyMap<string, SteeringReceipt[]> = new Map()
-
-const states = {
-  pending: {
-    label: 'Waiting for the next model step',
-    badgeVariant: 'warning' as const,
-    Icon: Clock3Icon
-  },
-  applied: {
-    label: 'Applied to this reply',
-    badgeVariant: 'success' as const,
-    Icon: CheckIcon
-  },
-  expired: {
-    label: 'Not applied',
-    badgeVariant: 'outline' as const,
-    Icon: CircleMinusIcon
-  }
-}
 
 // A turn may end before an assistant bubble exists. Keep receipts next to the
 // last message of their own turn without inserting synthetic SDK messages.
@@ -56,48 +38,55 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
 }: {
   receipt: SteeringReceipt
 }): React.JSX.Element {
-  const { label, badgeVariant, Icon } = states[receipt.status]
   const [copied, setCopied] = React.useState<boolean>()
   const [expanded, setExpanded] = React.useState(false)
   const long = receipt.text.length > 220 || receipt.text.split('\n').length > 3
+  const isCopied = copied === true
+
   React.useEffect(() => {
     if (copied === undefined) return
     const timer = window.setTimeout(() => setCopied(undefined), 2500)
     return () => window.clearTimeout(timer)
   }, [copied])
+
   return (
-    <Paper
+    <aside
       aria-label="Reply correction"
-      as="aside"
-      className="mt-2.5 max-w-[min(94%,38rem)] rounded-l-none rounded-r-lg border border-border-subtle/80 border-l-2 border-l-brand/65 bg-surface-secondary/55 px-3 py-2 text-text-primary before:hidden"
-      ink={false}
-      shadow="none"
-      stock="note"
+      className="mt-2.5 w-full rounded-xl border border-border-subtle bg-surface-secondary/60 px-3.5 py-2.5 text-text-primary"
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold tracking-wide text-text-secondary">
-          <CornerDownRightIcon aria-hidden="true" className="size-3.5 text-brand" />
-          Correction
-        </span>
-        <Badge
-          className={
-            receipt.status === 'expired'
-              ? 'bg-surface-primary/65 font-normal text-text-secondary'
-              : 'font-normal'
-          }
-          ink={false}
-          size="sm"
-          variant={badgeVariant}
-        >
-          <Icon aria-hidden="true" />
-          {label}
-        </Badge>
+        <span className="text-xs font-medium text-text-secondary">Correction</span>
+        {receipt.status === 'applied' ? (
+          <span className="text-xs text-text-tertiary">Applied</span>
+        ) : receipt.status === 'pending' ? (
+          <Badge className="font-normal" ink={false} size="sm" variant="warning">
+            <Clock3Icon aria-hidden="true" />
+            Pending
+          </Badge>
+        ) : (
+          <Badge
+            className="bg-surface-primary/65 font-normal text-text-secondary"
+            ink={false}
+            size="sm"
+            variant="outline"
+          >
+            <CircleMinusIcon aria-hidden="true" />
+            Not applied
+          </Badge>
+        )}
         <IconTooltipButton
           className="ml-auto text-text-tertiary hover:text-text-primary"
-          icon={copied ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
+          icon={
+            <IconSwap
+              from={<CopyIcon aria-hidden="true" />}
+              state={isCopied ? 'to' : 'from'}
+              to={<CheckIcon aria-hidden="true" className="text-success" />}
+            />
+          }
           ink={false}
           label="Copy correction"
           size="icon-xs"
+          tooltip={isCopied ? 'Copied' : 'Copy correction'}
           onClick={() =>
             void navigator.clipboard.writeText(receipt.text).then(
               () => setCopied(true),
@@ -112,28 +101,25 @@ const SteeringReceiptRow = React.memo(function SteeringReceiptRow({
           : receipt.text}
       </p>
       {long && (
-        <button
+        <Button
           aria-expanded={expanded}
-          className="mt-1 text-xs text-text-secondary underline underline-offset-2 hover:text-text-primary"
+          className="mt-1 -ml-2 text-text-secondary"
+          ink={false}
+          size="xs"
           type="button"
+          variant="ghost"
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? 'Show less' : 'Show full correction'}
-        </button>
+          {expanded ? 'Show less' : 'Show more'}
+        </Button>
       )}
       {receipt.status === 'expired' && (
-        <p className="mt-1.5 text-xs text-text-secondary">
-          The reply ended before this could be used. Copy it to send again.
-        </p>
+        <p className="mt-1.5 text-xs text-text-secondary">Reply ended before this was applied.</p>
       )}
       <span aria-live="polite" className={copied === false ? 'text-xs' : 'sr-only'}>
-        {copied === false
-          ? 'Copy failed. Select and copy the text manually.'
-          : copied
-            ? 'Copied'
-            : ''}
+        {copied === false ? 'Could not copy.' : isCopied ? 'Copied' : ''}
       </span>
-    </Paper>
+    </aside>
   )
 })
 

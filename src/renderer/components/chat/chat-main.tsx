@@ -1,9 +1,11 @@
-import { Alert, Button, Spinner } from '@mico/ui'
-import type {
-  ChatActiveSessionSlice,
-  ChatCompactionState,
-  ChatCompactionsStore,
-  ChatResponseSlice
+import { Alert, Button, Skeleton, Spinner } from '@mico/ui'
+import {
+  type ChatActiveSessionSlice,
+  type ChatCompactionState,
+  type ChatCompactionsStore,
+  type ChatResponseSlice,
+  type ConversationTranscriptSource,
+  useConversationTranscript
 } from '@renderer/hooks/chat'
 import { CheckIcon, CircleAlertIcon, CircleMinusIcon } from 'lucide-react'
 import * as React from 'react'
@@ -28,12 +30,44 @@ type ChatMainProps = {
   compactions: ChatCompactionsStore
 }
 
+function ConversationRunHistory({
+  sessionId,
+  source
+}: {
+  sessionId: string
+  source: ConversationTranscriptSource
+}): React.JSX.Element | null {
+  const { messages } = useConversationTranscript(source, { throttleMs: 250 })
+  if (!messages.length) return null
+  return <RunHistory sessionId={sessionId} />
+}
+
+function TranscriptSkeleton(): React.JSX.Element {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading messages"
+      className="mx-auto flex w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] flex-1 flex-col gap-6 px-4 pt-6 pb-8 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
+    >
+      <div aria-hidden="true" className="flex justify-end">
+        <Skeleton className="h-10 w-56 rounded-(--radius-message) motion-reduce:animate-none" />
+      </div>
+      <div aria-hidden="true" className="space-y-2.5">
+        <Skeleton className="h-4 w-4/5 rounded-md motion-reduce:animate-none" />
+        <Skeleton className="h-4 w-full rounded-md motion-reduce:animate-none" />
+        <Skeleton className="h-4 w-2/3 rounded-md motion-reduce:animate-none" />
+      </div>
+    </div>
+  )
+}
+
 /**
  * Conversation-local compaction feedback as one compact process row in the
  * reading column's rhythm. The spinner marks only a real in-flight request;
  * settled outcomes keep their own words instead of a spinner or a fake history
- * entry, and dismissal hides only this acknowledged outcome. Failed outcomes
- * stay actionable: retry reuses the existing compaction request owner.
+ * entry, and dismissal hides only this acknowledged outcome. Failed and
+ * cancelled outcomes stay actionable: retry reuses the existing compaction
+ * request owner.
  */
 function ChatCompactionStatus({
   state,
@@ -57,22 +91,16 @@ function ChatCompactionStatus({
         <p className="chat-process-row__label">{state.message}</p>
         <span className="chat-process-row__actions">
           <Button
-            className="h-auto rounded-lg px-2 py-1 text-xs"
             disabled={!canRetry}
             ink={false}
-            size="sm"
+            size="xs"
+            type="button"
             variant="ghost"
             onClick={onRetry}
           >
             Retry summary
           </Button>
-          <Button
-            className="h-auto rounded-lg px-2 py-1 text-xs"
-            ink={false}
-            size="sm"
-            variant="ghost"
-            onClick={onDismiss}
-          >
+          <Button ink={false} size="xs" type="button" variant="ghost" onClick={onDismiss}>
             Dismiss
           </Button>
         </span>
@@ -88,21 +116,18 @@ function ChatCompactionStatus({
           </span>
           <p className="chat-process-row__label">Summarizing conversation…</p>
           <span className="chat-process-row__actions">
-            <Button
-              className="h-auto rounded-lg px-2 py-1 text-xs"
-              ink={false}
-              size="sm"
-              variant="ghost"
-              onClick={onCancel}
-            >
+            <Button ink={false} size="xs" type="button" variant="ghost" onClick={onCancel}>
               Cancel summary
             </Button>
           </span>
         </div>
         {state.error && (
-          <p className="chat-process-row__label text-destructive" role="alert">
-            {state.error}
-          </p>
+          <div className="chat-process-row" data-tone="failed" role="alert">
+            <span aria-hidden="true" className="chat-process-row__node">
+              <CircleAlertIcon className="size-3.5" />
+            </span>
+            <p className="chat-process-row__label">{state.error}</p>
+          </div>
         )}
       </>
     )
@@ -117,18 +142,22 @@ function ChatCompactionStatus({
         )}
       </span>
       <p className="chat-process-row__label">
-        {state.status === 'accepted'
-          ? 'Context compacted.'
-          : 'Summary cancelled. Your messages remain intact. Use /compact to try again.'}
+        {state.status === 'accepted' ? 'Conversation summarized.' : 'Summary cancelled.'}
       </p>
       <span className="chat-process-row__actions">
-        <Button
-          className="h-auto rounded-lg px-2 py-1 text-xs"
-          ink={false}
-          size="sm"
-          variant="ghost"
-          onClick={onDismiss}
-        >
+        {state.status === 'cancelled' && (
+          <Button
+            disabled={!canRetry}
+            ink={false}
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={onRetry}
+          >
+            Retry
+          </Button>
+        )}
+        <Button ink={false} size="xs" type="button" variant="ghost" onClick={onDismiss}>
           Dismiss
         </Button>
       </span>
@@ -291,23 +320,18 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
             className="workspace-header-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-hairline px-4 sm:px-5"
             role="group"
           >
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               {session.activeProject && (
-                <>
-                  <div className="min-w-0 max-w-56 shrink-0">
-                    <ProjectSelector
-                      canAddProject={false}
-                      projectId={session.activeProject.id}
-                      projectLabel={session.activeProject.name}
-                      projectPath={session.activeProject.rootPath}
-                      projects={session.projects}
-                      side="bottom"
-                    />
-                  </div>
-                  <span aria-hidden="true" className="select-none text-xs text-text-tertiary/60">
-                    /
-                  </span>
-                </>
+                <div className="min-w-0 max-w-44 shrink">
+                  <ProjectSelector
+                    canAddProject={false}
+                    projectId={session.activeProject.id}
+                    projectLabel={session.activeProject.name}
+                    projectPath={session.activeProject.rootPath}
+                    projects={session.projects}
+                    side="bottom"
+                  />
+                </div>
               )}
               <span
                 className="min-w-0 truncate text-[13px] font-medium text-text-primary"
@@ -323,7 +347,12 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               {session.activeProject && session.transcript && (
                 <LatestHandoff source={session.transcript} />
               )}
-              <RunHistory sessionId={session.activeConversation.id} />
+              {session.transcript && (
+                <ConversationRunHistory
+                  sessionId={session.activeConversation.id}
+                  source={session.transcript}
+                />
+              )}
             </div>
           </header>
           <div
@@ -331,13 +360,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
             key={session.activeConversation.id}
           >
             {session.transcript && (
-              <React.Suspense
-                fallback={
-                  <div className="flex min-h-0 flex-1 items-center justify-center">
-                    <Spinner className="size-5 text-text-tertiary" />
-                  </div>
-                }
-              >
+              <React.Suspense fallback={<TranscriptSkeleton />}>
                 <SubscribedChatMessageList
                   scrollToEndRef={scrollToEndRef}
                   source={session.transcript}
@@ -363,7 +386,13 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       ) : (
         <>
           <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
-          <div className="flex min-h-0 flex-[0.9_1_auto] flex-col items-center overflow-y-auto px-4">
+          <div
+            className={
+              contextReport
+                ? 'flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-4'
+                : 'flex min-h-0 flex-[0.9_1_auto] flex-col items-center overflow-y-auto px-4'
+            }
+          >
             <div className="mt-auto w-full">{contextReport ?? <EmptyConversation />}</div>
           </div>
         </>
@@ -373,7 +402,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         className="chat-bottom-dock flex w-full shrink-0 flex-col"
       >
         {isConversationOpen ? (
-          <div className="chat-bottom-dock__stack flex w-full flex-col gap-2">
+          <div className="flex w-full flex-col gap-2">
             {responses.steering && <SteeringFeedback steering={responses.steering} />}
             {responses.followUps && (
               <FollowUpPanel
@@ -386,7 +415,9 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         ) : null}
         {composer}
       </div>
-      {isConversationOpen ? null : <div aria-hidden="true" className="min-h-0 flex-[1.3_1_0%]" />}
+      {isConversationOpen || contextReport ? null : (
+        <div aria-hidden="true" className="min-h-0 flex-[1.3_1_0%]" />
+      )}
     </div>
   )
 }

@@ -1,17 +1,30 @@
 import type { ComposerPasteToken } from './draft/composer-draft-types'
 
-/** Visible, collision-checked IDs keep the textarea and mirror metrically identical. */
+const PASTE_TOKEN_SEQUENCE_PATTERN = /^\[Pasted text #(\d+) \(\d[\d,]* characters?\)\]$/
+const PASTE_TOKEN_LABEL_PATTERN = /\[Pasted text #\d+ \(\d[\d,]* characters?\)\]/g
+const PASTE_TOKEN_IDENTITY_PATTERN = /text #\d+/
+
+function pasteTokenIdentity(displayText: string): string {
+  return PASTE_TOKEN_IDENTITY_PATTERN.exec(displayText)?.[0] ?? displayText.slice(-10)
+}
+
+/** Visible, collision-checked sequential labels keep the textarea and mirror metrically identical. */
 function createPasteToken(
   text: string,
   existing: readonly ComposerPasteToken[],
   start: number
 ): ComposerPasteToken {
   const id = crypto.randomUUID()
-  let shortId = id.replaceAll('-', '').slice(0, 6)
-  while (existing.some((token) => token.displayText.endsWith(`· ${shortId}]`))) {
-    shortId = crypto.randomUUID().replaceAll('-', '').slice(0, 6)
+  const usedNumbers = new Set<number>()
+  for (const token of existing) {
+    const match = PASTE_TOKEN_SEQUENCE_PATTERN.exec(token.displayText)
+    if (match) usedNumbers.add(Number.parseInt(match[1], 10))
   }
-  const displayText = `[Pasted ${text.length.toLocaleString('en-US')} chars · ${shortId}]`
+  let sequence = 1
+  while (usedNumbers.has(sequence)) sequence += 1
+  const count = text.length.toLocaleString('en-US')
+  const unit = text.length === 1 ? 'character' : 'characters'
+  const displayText = `[Pasted text #${sequence} (${count} ${unit})]`
   return {
     id,
     text,
@@ -55,7 +68,7 @@ function reconcilePasteTokens(
       if (token.state === 'active' && token.start === exact) return token
       return { ...token, start: exact, end: exact + token.displayText.length, state: 'active' }
     }
-    // Broken variants carry no identity beyond the token's own short ID. A
+    // Broken variants carry no identity beyond the token's own sequential ID. A
     // variant only revives at the anchored range — the edit-adjusted position
     // for a live token, the edit location for a retired one — never through an
     // unanchored substring match against ordinary message text.
@@ -65,7 +78,7 @@ function reconcilePasteTokens(
       : edit.start < token.start && edit.end > token.start
         ? edit.start
         : token.start
-    const identity = token.displayText.slice(-10)
+    const identity = pasteTokenIdentity(token.displayText)
     const anchor = token.state === 'retired' ? edit.start : anchoredStart
     const restoredDamage = token.damagedTexts.find(
       (text) =>
@@ -106,22 +119,22 @@ function reconcilePasteTokens(
 
 function pasteTokenIssue(value: string, tokens: readonly ComposerPasteToken[]): string | null {
   if (tokens.some((token) => token.state === 'damaged')) {
-    return 'A pasted text token was edited. Its original text is kept. Restore it, undo the edit, or remove the token before sending.'
+    return 'Pasted text was edited. Its original content is kept. Restore it, undo the edit, or remove it before sending.'
   }
-  const labels = value.match(/\[Pasted \d[\d,]* chars · [0-9a-f]{6}\]/g) ?? []
+  const labels = value.match(PASTE_TOKEN_LABEL_PATTERN) ?? []
   if (
     labels.some(
       (label) => !tokens.some((token) => token.state === 'active' && token.displayText === label)
     )
   ) {
-    return 'A pasted text token has no original text in this draft. Delete that token and paste the original text again before sending.'
+    return 'Pasted text has no original text in this draft. Delete it and paste the original text again before sending.'
   }
   if (
     tokens.some(
       (token) => token.state === 'active' && value.indexOf(token.displayText, token.end) !== -1
     )
   ) {
-    return 'A pasted text token appears more than once. Delete the duplicate token and paste the original text again before sending.'
+    return 'Pasted text appears more than once. Delete the duplicate and paste the original text again before sending.'
   }
   return null
 }

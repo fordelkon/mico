@@ -42,7 +42,7 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await composer(page).fill('Review session restoration and record a handoff.')
   await page.getByRole('button', { name: 'Send message' }).click()
   await report.received
-  const research = page.getByRole('button', { name: /Parallel research 1 running · 1 failed/ })
+  const research = page.getByRole('button', { name: /Parallel research 1 running, 1 failed/ })
   await research.focus()
   await page.keyboard.press('Enter')
   const tasks = page.getByRole('region', { name: 'Research tasks' })
@@ -86,19 +86,19 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
   await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
 
-  await app.window.getByRole('button', { name: /Parallel research 1 completed · 1 failed/ }).click()
+  await app.window.getByRole('button', { name: /Parallel research 1 completed, 1 failed/ }).click()
   const restored = app.window.getByRole('region', { name: 'Research tasks' })
   await expect(restored).toContainText('Session loading starts in sessions.ts.')
   await app.window.getByRole('button', { name: /^Save handoff / }).click()
-  const handoff = app.window.getByRole('region', { name: 'Task handoff' })
+  const handoff = app.window.getByRole('region', { name: 'Task progress' })
   await expect(handoff.getByRole('list', { name: 'Next steps' })).toContainText(
     'Review restart tests'
   )
   expect(await handoff.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
   await app.window.getByRole('button', { name: /^Save handoff / }).click()
-  const latest = app.window.getByRole('button', { name: 'Latest handoff' })
+  const latest = app.window.getByRole('button', { name: 'Task progress' })
   await latest.click()
-  const panel = app.window.getByRole('dialog', { name: 'Latest handoff' })
+  const panel = app.window.getByRole('dialog', { name: 'Task progress' })
   await expect(panel.getByRole('list', { name: 'Blockers' })).toContainText(
     'One research request failed'
   )

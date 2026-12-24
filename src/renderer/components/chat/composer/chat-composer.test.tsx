@@ -211,9 +211,9 @@ describe('ChatComposer', () => {
         .mockResolvedValue(true)
       renderWithLibrary(<ChatComposer {...props} onCompact={onCompact} onSend={onSend} />)
       await user.type(screen.getByRole('textbox'), '/')
-      const command = await screen.findByRole('option', { name: /Compact context/ })
+      const command = await screen.findByRole('option', { name: /Summarize conversation/ })
       expect(command).toHaveTextContent('/compact')
-      expect(command).toHaveTextContent('Summarize this conversation to free context space.')
+      expect(command).toHaveTextContent('Summarize earlier messages to free space')
       expect(screen.queryByRole('option', { name: /review/ })).not.toBeInTheDocument()
       await user.keyboard(`{${key}}`)
       expect(screen.getByRole('textbox')).toHaveValue('/compact ')
@@ -321,7 +321,7 @@ describe('ChatComposer', () => {
         await act(async () => catalog.reject(new Error('Skill discovery unavailable')))
       }
       await user.type(screen.getByRole('textbox'), '/comp')
-      await user.click(await screen.findByRole('option', { name: /Compact context/ }))
+      await user.click(await screen.findByRole('option', { name: /Summarize conversation/ }))
       expect(screen.getByRole('textbox')).toHaveValue('/compact ')
       expect(screen.getByText('/compact', { selector: '[data-token-kind="command"]' })).toHaveClass(
         'text-brand'
@@ -353,7 +353,9 @@ describe('ChatComposer', () => {
       const { rerender } = renderWithLibrary(<ChatComposer {...props} onCompact={onCompact} />)
       await user.type(screen.getByRole('textbox'), '/compact')
       rerenderWithLibrary(rerender, <ChatComposer {...props} mode={mode} onCompact={onCompact} />)
-      expect(screen.queryByRole('option', { name: /Compact context/ })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('option', { name: /Summarize conversation/ })
+      ).not.toBeInTheDocument()
       expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(mode === 'disabled')
       await user.keyboard('{Enter}')
       expect(onCompact).not.toHaveBeenCalled()
@@ -624,7 +626,7 @@ describe('ChatComposer', () => {
     await waitForModelButton('Qwen 3 8B')
     await user.type(screen.getByRole('textbox'), '$comp')
     expect(await screen.findByRole('option', { name: /compact/ })).toBeVisible()
-    expect(screen.queryByRole('option', { name: /Compact context/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Summarize conversation/ })).not.toBeInTheDocument()
     await user.keyboard('{Tab}')
     await user.type(screen.getByRole('textbox'), 'notes')
     await user.keyboard('{Enter}')
@@ -663,7 +665,6 @@ describe('ChatComposer', () => {
       renderWithLibrary(<ChatComposer {...props} onCompact={run} onContext={run} onSend={onSend} />)
       await waitForModelButton('Qwen 3 8B')
       await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-      await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
       await screen.findByText('index.ts')
       await user.type(screen.getByRole('textbox'), `${command} notes`)
       await user.keyboard('{Enter}')
@@ -736,7 +737,7 @@ describe('ChatComposer', () => {
     await user.type(screen.getByRole('textbox'), '$')
 
     expect(await screen.findByRole('option', { name: /review/ })).toBeVisible()
-    const summary = screen.getByText('40 skill discovery warnings', { exact: true })
+    const summary = screen.getByText('40 skills failed to load', { exact: true })
     expect(summary).toBeVisible()
     expect(screen.getByText(diagnostics[0].message)).not.toBeVisible()
     expect(screen.getByRole('button', { name: 'Retry skills' })).toBeVisible()
@@ -757,7 +758,7 @@ describe('ChatComposer', () => {
 
     expect(await screen.findByRole('option', { name: /manual/ })).toBeVisible()
     expect(screen.queryByRole('option', { name: /review/ })).toBeNull()
-    expect(screen.queryByText('40 skill discovery warnings', { exact: true })).toBeNull()
+    expect(screen.queryByText('40 skills failed to load', { exact: true })).toBeNull()
     expect(screen.getByRole('textbox')).toHaveValue('$')
   })
 
@@ -793,8 +794,10 @@ describe('ChatComposer', () => {
     expect(screen.getByText('Review the changes.', { exact: true })).toBeVisible()
     expect(screen.getByText('manual', { exact: true })).toBeVisible()
     expect(screen.getByRole('option', { name: /\$review/ })).toBeVisible()
-    expect(reviewOption).toHaveTextContent('Workspace · .agents')
-    expect(manualOption).toHaveTextContent('User · .claude')
+    expect(reviewOption).toHaveTextContent('Workspace')
+    expect(manualOption).toHaveTextContent('Personal')
+    expect(reviewOption).not.toHaveTextContent('·')
+    expect(manualOption).not.toHaveTextContent('·')
     expect(screen.queryByText('Manual only')).toBeNull()
     expect(screen.queryByText('Project · .agents')).toBeNull()
     await user.keyboard('{ArrowDown}{Tab}')
@@ -1113,7 +1116,6 @@ describe('ChatComposer', () => {
       renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
       await waitForModelButton('Qwen 3 8B')
       await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-      await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
       expect(await screen.findByText('index.ts')).toBeVisible()
       if (text) await user.type(screen.getByRole('textbox'), text)
 
@@ -1146,7 +1148,6 @@ describe('ChatComposer', () => {
     renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
     await waitForModelButton('Qwen 3 8B')
     await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
     await screen.findByText('index.ts')
     await user.type(screen.getByRole('textbox'), 'Review this file')
     await user.click(screen.getByRole('button', { name: 'Send message' }))
@@ -1234,7 +1235,7 @@ describe('ChatComposer', () => {
     })
     const trigger = screen.getByRole('button', { name: 'Workspace: Project one (/projects/one)' })
     fireEvent.focus(trigger)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Workspace: Project one')
+    expect(screen.getByRole('tooltip')).toHaveTextContent('/projects/one')
     expect(trigger).not.toHaveAttribute('title')
 
     await user.click(trigger)
@@ -1270,8 +1271,8 @@ describe('ChatComposer', () => {
     })
 
     await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
-    expect(screen.getByText('/projects/two')).toBeVisible()
     const projectOption = screen.getByRole('option', { name: 'Project two' })
+    expect(projectOption).toHaveAttribute('title', '/projects/two')
     await user.click(projectOption)
 
     expect(onProjectSelected).toHaveBeenCalledWith(expect.objectContaining({ id: 'project-2' }))
@@ -1503,9 +1504,9 @@ describe('ChatComposer', () => {
     await user.type(screen.getByRole('textbox'), 'Hello{Enter}there')
 
     expect(screen.getByRole('textbox')).toHaveValue('Hello\nthere')
-    expect(
-      screen.getByRole('button', { name: 'Select an enabled model to send messages' })
-    ).toBeDisabled()
+    const sendButton = screen.getByRole('button', { name: 'Send message' })
+    expect(sendButton).toBeDisabled()
+    expect(sendButton).toHaveAccessibleDescription('Select a model to send messages.')
   })
 
   it('user selects a model in the composer when picking one, then the parent is notified', async () => {
@@ -1539,7 +1540,7 @@ describe('ChatComposer', () => {
     const trigger = screen.getByRole('button', { name: /^Thinking effort:/ })
 
     trigger.focus()
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Thinking effort: Medium')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Thinking: Medium')
 
     await user.keyboard('{Enter}')
     expect(screen.getByRole('menu')).toBeVisible()
@@ -1549,7 +1550,7 @@ describe('ChatComposer', () => {
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
     await user.tab({ shift: true })
     await user.tab()
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Thinking effort: Medium')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Thinking: Medium')
   })
 
   it('user sees only advertised efforts when opening the thinking menu, then the rest are missing', async () => {
@@ -1601,7 +1602,7 @@ describe('ChatComposer', () => {
 
     expect(await screen.findByRole('option', { name: /review/ })).toBeVisible()
     expect(screen.getByRole('option', { name: /manual/ })).toBeVisible()
-    expect(screen.queryByRole('option', { name: /Compact context/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /Summarize conversation/ })).toBeNull()
     expect(screen.queryByRole('option', { name: /hidden/ })).toBeNull()
     expect(onCompact).not.toHaveBeenCalled()
   })
@@ -1730,7 +1731,6 @@ describe('ChatComposer', () => {
     await waitForModelButton('Qwen 3 8B')
     await user.type(screen.getByRole('textbox'), 'Keep this draft')
     await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
     await screen.findByText('index.ts')
 
     unmount()
@@ -1761,11 +1761,9 @@ describe('ChatComposer', () => {
       <ChatComposer {...props} draftConversationId="conversation-2" />
     )
     await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
     await screen.findByText('existing.ts')
     rerenderWithLibrary(rerender, <ChatComposer {...props} draftConversationId="conversation-1" />)
     await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
     rerenderWithLibrary(rerender, <ChatComposer {...props} draftConversationId="conversation-2" />)
 
     await act(async () => resolvePick([picked]))
@@ -1832,7 +1830,7 @@ describe('ChatComposer', () => {
       await user.paste(text)
 
       expect(textarea.value).toMatch(
-        new RegExp(`^\\[Pasted ${text.length.toLocaleString('en-US')} chars · [a-z0-9]{6}\\]$`)
+        new RegExp(`^\\[Pasted text #1 \\(${text.length.toLocaleString('en-US')} characters\\)\\]$`)
       )
     }
   )
@@ -1928,7 +1926,7 @@ describe('ChatComposer', () => {
     renderWithLibrary(<ChatComposer {...props} onSend={onSend} />)
     await waitForModelButton('Qwen 3 8B')
 
-    await user.type(screen.getByRole('textbox'), 'report [[Pasted 9 chars · dead00] attached')
+    await user.type(screen.getByRole('textbox'), 'report [[Pasted text #1 (9 characters)] attached')
     await user.keyboard('{Enter}')
 
     expect(onSend).not.toHaveBeenCalled()
@@ -2044,10 +2042,9 @@ describe('ChatComposer', () => {
     const { container } = renderWithLibrary(<ChatComposer {...props} />)
 
     await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/1 MiB/)
+    expect(alert).toHaveTextContent(/1 MB/)
     const footer = container.querySelector('.chat-composer-footer')
     expect(footer).not.toBeNull()
     expect(footer?.contains(alert)).toBe(false)
@@ -2059,14 +2056,13 @@ describe('ChatComposer', () => {
     const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
 
     await user.type(textarea, '  /comp')
-    expect(await screen.findByRole('option', { name: /Compact context/ })).toBeVisible()
-    expect(screen.getByText('Tab')).toBeVisible()
+    expect(await screen.findByRole('option', { name: /Summarize conversation/ })).toBeVisible()
 
     await user.keyboard('{Tab}')
     expect(textarea).toHaveValue('  /compact ')
   })
 
-  it('user opens thinking effort when value is default, then the On option is checked without stray periods', async () => {
+  it('user opens thinking effort when value is default, then the Auto option is checked without description cards', async () => {
     const user = userEvent.setup()
     renderWithLibrary(
       <ChatComposer
@@ -2079,13 +2075,13 @@ describe('ChatComposer', () => {
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Thinking effort: On' }))
+    await user.click(screen.getByRole('button', { name: 'Thinking effort: Auto' }))
 
-    expect(screen.getByRole('menuitemradio', { name: /^On/ })).toHaveAttribute(
+    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toHaveAttribute(
       'aria-checked',
       'true'
     )
-    expect(screen.getByText('Balanced speed and reasoning depth')).toBeVisible()
+    expect(screen.queryByText('Balanced speed and reasoning depth')).toBeNull()
   })
 
   it('user drafts with an attachment when a reply is streaming, then follow-up actions are disabled with accessible guidance', async () => {
@@ -2104,7 +2100,6 @@ describe('ChatComposer', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Add attachment' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Attach files' }))
     expect(await screen.findByText('notes.md')).toBeVisible()
 
     rerenderWithLibrary(
@@ -2118,5 +2113,39 @@ describe('ChatComposer', () => {
     expect(steerButton).toBeDisabled()
     expect(queueButton).toHaveAccessibleDescription(/Attachments cannot be queued/i)
     expect(steerButton).toHaveAccessibleDescription(/Attachments cannot be queued/i)
+  })
+
+  it('user browses duplicate workspace names when selecting a project, then parent directories appear only for duplicates', async () => {
+    const user = userEvent.setup()
+    renderWorkspaceComposer({
+      projects: [
+        {
+          id: 'p-1',
+          name: 'app',
+          rootPath: '/work/app',
+          isDefault: false,
+          available: true
+        },
+        {
+          id: 'p-2',
+          name: 'app',
+          rootPath: '/personal/app',
+          isDefault: false,
+          available: true
+        },
+        {
+          id: 'p-3',
+          name: 'docs',
+          rootPath: '/notes/docs',
+          isDefault: false,
+          available: true
+        }
+      ]
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
+    expect(screen.getByText('work')).toBeVisible()
+    expect(screen.getByText('personal')).toBeVisible()
+    expect(screen.queryByText('notes')).toBeNull()
   })
 })

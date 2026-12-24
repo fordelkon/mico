@@ -180,7 +180,7 @@ console.error('Diagnostic output')
   ).toBeAttached()
   const activity = app.window.getByRole('region', { name: 'Agent activity', exact: true })
   await expect(activity.getByRole('status').filter({ hasText: /^Searched/ })).toHaveText(
-    'Searched 1 pattern · Read 1 file · Updated 1 file · Ran 1 command'
+    'Searched 1 pattern, Read 1 file, Updated 1 file, Ran 1 command'
   )
   const completedCommand = app.window.getByRole('button', {
     name: /^Bash node trace-command\.cjs/
@@ -269,7 +269,7 @@ test('user edits a file when the provider temporarily fails, then recovery prese
   )
   await expect(
     app.window.getByRole('region', { name: 'Agent activity', exact: true }).getByRole('status')
-  ).toHaveText('Read 1 file · Updated 1 file')
+  ).toHaveText('Read 1 file, Updated 1 file')
   await expect(
     app.window
       .getByTestId('answer-content')
@@ -352,7 +352,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
   await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
   await expect(
     app.window.getByRole('region', { name: 'Agent activity', exact: true }).getByRole('status')
-  ).toHaveText('Wrote 1 file · Updated 1 file')
+  ).toHaveText('Wrote 1 file, Updated 1 file')
   await app.window
     .getByRole('button', { name: 'Write result.txt Wrote 1 line.', exact: true })
     .click()
@@ -402,7 +402,7 @@ test('user opens $ with discovery warnings when invoking a manual skill, then wa
   await selectWorkspace(app)
 
   const skillMenu = app.window.getByRole('region', { name: 'Commands and skills' })
-  const warnings = skillMenu.getByText('12 skill discovery warnings', { exact: true })
+  const warnings = skillMenu.getByText('12 skills failed to load', { exact: true })
   const draft = composer(app.window)
   await draft.fill('$')
   await expect(app.window.getByRole('option', { name: /^\$\s*mico-e2e-skill / })).toBeVisible()
@@ -421,7 +421,7 @@ test('user opens $ with discovery warnings when invoking a manual skill, then wa
   await warnings.focus()
   await warnings.press('Space')
   await expect(warnings).toBeFocused()
-  await expect(skillMenu.getByRole('list', { name: 'Skill discovery warnings' })).toBeVisible()
+  await expect(skillMenu.getByRole('list', { name: 'Skills that failed to load' })).toBeVisible()
   await warnings.press('Space')
   await skillMenu.getByRole('button', { name: 'Retry skills', exact: true }).click()
   await expect(warnings).toBeVisible()

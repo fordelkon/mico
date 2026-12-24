@@ -1,4 +1,4 @@
-import { Button } from '@mico/ui'
+import { IconTooltipButton } from '@mico/ui'
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
@@ -46,13 +46,17 @@ const DiffPreview = React.memo(function DiffPreview({
   index,
   isDraft,
   isStreaming,
-  language
+  language,
+  showCounts = true,
+  showIndex = true
 }: {
   edit: EditPreview
   index: number
   isDraft: boolean
   isStreaming: boolean
   language: string
+  showCounts?: boolean
+  showIndex?: boolean
 }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false)
   const copyTimerRef = React.useRef<number | undefined>(undefined)
@@ -87,34 +91,34 @@ const DiffPreview = React.memo(function DiffPreview({
   }, [edit.lines])
 
   const copyLabel = copied ? 'Copied diff' : 'Copy diff'
+  const heading = isDraft ? 'Proposed change' : 'Applied change'
 
   return (
     <div className="border-b border-border-hairline last:border-b-0">
       <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1 text-[11px] text-text-tertiary">
-        <span>
-          {isDraft ? 'Proposed change' : 'Applied change'} {index + 1}
-        </span>
+        <span>{showIndex ? `${heading} ${index + 1}` : heading}</span>
         <div className="flex items-center gap-1.5">
-          <span className="flex items-center gap-1.5 font-mono tabular-nums">
-            <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
-            <span className="text-(--chat-diff-removed)">-{edit.removedCount}</span>
-          </span>
-          <Button
-            aria-label={copyLabel}
+          {showCounts && (
+            <span className="flex items-center gap-1.5 font-mono tabular-nums">
+              <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
+              <span className="text-(--chat-diff-removed)">-{edit.removedCount}</span>
+            </span>
+          )}
+          <IconTooltipButton
             className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+            icon={
+              copied ? (
+                <CheckIcon aria-hidden="true" className="size-3 text-success" />
+              ) : (
+                <CopyIcon aria-hidden="true" className="size-3" />
+              )
+            }
             ink={false}
+            label={copyLabel}
             size="icon-xs"
-            title={copyLabel}
             type="button"
-            variant="ghost"
             onClick={handleCopy}
-          >
-            {copied ? (
-              <CheckIcon aria-hidden="true" className="size-3 text-success" />
-            ) : (
-              <CopyIcon aria-hidden="true" className="size-3" />
-            )}
-          </Button>
+          />
         </div>
       </div>
       <pre className="tool-trace__diff m-0 min-w-max font-mono text-xs leading-5 text-foreground">
@@ -163,9 +167,9 @@ const EditToolTrace = React.memo(function EditToolTrace({
   isStreaming?: boolean
 }): React.JSX.Element {
   const previews = React.useMemo(() => edits.map(editPreview), [edits])
+  const multiple = previews.length > 1
 
-  if (!edits.length)
-    return <p className="text-xs text-text-tertiary">Diff preview is too large to retain.</p>
+  if (!edits.length) return <p className="text-xs text-text-tertiary">Preview truncated</p>
 
   return (
     <div
@@ -188,12 +192,14 @@ const EditToolTrace = React.memo(function EditToolTrace({
             isStreaming={isStreaming}
             key={index}
             language={language}
+            showCounts={multiple}
+            showIndex={multiple}
           />
         ))}
       </div>
       {isTruncated ? (
         <p className="border-t border-border-hairline px-2.5 py-1.5 text-xs text-text-tertiary">
-          Diff preview was omitted because it is too large.
+          Preview truncated
         </p>
       ) : null}
     </div>

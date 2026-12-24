@@ -27,6 +27,7 @@ describe('Markdown', () => {
     const codeBlock = queryCodeBlock()
 
     expect(codeBlock).toHaveTextContent('const answer = 42')
+    expect(codeBlock).not.toHaveTextContent('text')
     expect(codeBlock).toHaveTextContent('1')
     expect(screen.getByRole('button', { name: 'Copy code' })).toBeVisible()
     // The preserved blank line renders as a second numbered line in the gutter.

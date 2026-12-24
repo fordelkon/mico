@@ -1,10 +1,24 @@
-import type { SkillCatalog } from '@mico/coding-agent/contracts'
-import { Badge, Kbd, Paper, Popover, PopoverAnchor, PopoverContent, Separator } from '@mico/ui'
-import { sourceLabels } from '@renderer/components/settings/skills/skill-presentation'
+import type { SkillCatalog, SkillSource } from '@mico/coding-agent/contracts'
+import { Button, Paper, Popover, PopoverAnchor, PopoverContent } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import * as React from 'react'
 
 import type { ComposerMenuItem, ComposerQueryMode } from './use-composer-skills'
+
+const sourcePaths = {
+  'project-agents': 'Workspace (.agents)',
+  'project-claude': 'Workspace (.claude)',
+  'project-gemini': 'Workspace (.gemini)',
+  'project-cursor': 'Workspace (.cursor)',
+  'project-github': 'Workspace (.github)',
+  'project-skills': 'Workspace (skills)',
+  'user-agents': 'Personal (.agents)',
+  'user-claude': 'Personal (.claude)',
+  'user-config-agents': 'Personal (.config/agents)',
+  'user-codex': 'Personal (.codex)',
+  'user-cursor': 'Personal (.cursor)',
+  'user-gemini': 'Personal (.gemini)'
+} satisfies Record<SkillSource, string>
 
 type ComposerCompletionPopoverProps = {
   open: boolean
@@ -122,13 +136,16 @@ function ComposerCompletionPopover({
               {error ? (
                 <div className="px-2 py-2 text-sm">
                   <p role="alert">{error}</p>
-                  <button
+                  <Button
                     type="button"
-                    className="mt-2 rounded-md px-2 py-1 text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                    size="xs"
+                    variant="ghost"
+                    ink={false}
+                    className="mt-2 text-primary"
                     onClick={onRetry}
                   >
                     Retry skills
-                  </button>
+                  </Button>
                 </div>
               ) : null}
               <div
@@ -182,29 +199,23 @@ function ComposerCompletionPopover({
                       >
                         {item.kind === 'command' ? (
                           <span className="flex w-full min-w-0 items-baseline gap-2">
-                            <span className="font-mono text-xs text-muted-foreground">
-                              /{item.name}
-                            </span>
+                            <span className="text-xs text-muted-foreground">/{item.name}</span>
                             <span className="truncate text-sm font-medium">{item.label}</span>
                           </span>
                         ) : (
                           <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
                             <span className="flex min-w-0 items-baseline gap-0.5">
-                              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                                $
-                              </span>
+                              <span className="shrink-0 text-xs text-muted-foreground">$</span>
                               <span className="min-w-0 truncate text-sm font-medium">
                                 {item.name}
                               </span>
                             </span>
-                            <Badge
-                              variant="outline"
-                              size="sm"
-                              ink={false}
-                              className="shrink-0 font-normal text-text-secondary"
+                            <span
+                              className="shrink-0 text-xs text-text-tertiary"
+                              title={sourcePaths[item.source]}
                             >
-                              {sourceLabels[item.source]}
-                            </Badge>
+                              {item.source.startsWith('project-') ? 'Workspace' : 'Personal'}
+                            </span>
                           </span>
                         )}
                         <span
@@ -236,11 +247,11 @@ function ComposerCompletionPopover({
                 <div className="mt-1 border-t border-border-subtle px-2 pt-2 text-xs text-muted-foreground">
                   <details>
                     <summary className="cursor-pointer rounded-sm py-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                      {diagnostics.length} skill discovery{' '}
-                      {diagnostics.length === 1 ? 'warning' : 'warnings'}
+                      {diagnostics.length}{' '}
+                      {diagnostics.length === 1 ? 'skill failed to load' : 'skills failed to load'}
                     </summary>
                     <ul
-                      aria-label="Skill discovery warnings"
+                      aria-label="Skills that failed to load"
                       className="mt-2 max-h-32 space-y-3 overflow-y-auto overscroll-contain pr-2 wrap-anywhere"
                     >
                       {diagnostics.map(({ path, message, source }, index) => (
@@ -251,64 +262,18 @@ function ComposerCompletionPopover({
                       ))}
                     </ul>
                   </details>
-                  <button
+                  <Button
                     type="button"
-                    className="mt-1 rounded-md px-2 py-1 text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                    size="xs"
+                    variant="ghost"
+                    ink={false}
+                    className="mt-1 text-primary"
                     onClick={onRetry}
                   >
                     Retry skills
-                  </button>
+                  </Button>
                 </div>
               ) : null}
-            </div>
-            <Separator variant="hairline" ink={false} className="bg-border-hairline" />
-            <div
-              aria-hidden="true"
-              className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 rounded-b-[11px] bg-surface-well/70 px-3 py-1.5 text-xs text-text-tertiary"
-            >
-              {matches.length > 0 && (
-                <>
-                  <span className="inline-flex items-center gap-1">
-                    <Kbd
-                      className="border border-border-subtle bg-surface-well text-text-secondary"
-                      ink={false}
-                    >
-                      ↑
-                    </Kbd>
-                    <Kbd
-                      className="border border-border-subtle bg-surface-well text-text-secondary"
-                      ink={false}
-                    >
-                      ↓
-                    </Kbd>
-                    <span>Navigate</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Kbd
-                      className="border border-border-subtle bg-surface-well text-text-secondary"
-                      ink={false}
-                    >
-                      ↵
-                    </Kbd>
-                    <Kbd
-                      className="border border-border-subtle bg-surface-well text-text-secondary"
-                      ink={false}
-                    >
-                      Tab
-                    </Kbd>
-                    <span>Select</span>
-                  </span>
-                </>
-              )}
-              <span className="inline-flex items-center gap-1">
-                <Kbd
-                  className="border border-border-subtle bg-surface-well text-text-secondary"
-                  ink={false}
-                >
-                  esc
-                </Kbd>
-                <span>Close</span>
-              </span>
             </div>
           </Paper>
         </PopoverContent>

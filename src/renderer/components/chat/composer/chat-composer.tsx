@@ -14,6 +14,7 @@ import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerActionGroup } from './composer-action-group'
+import { ComposerApprovalContext } from './composer-approval-context'
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
 import { readLocalCommand } from './composer-commands'
 import { ComposerCompletionPopover } from './composer-completion-popover'
@@ -178,20 +179,22 @@ function ChatComposer({
   const hasFollowUpSkill = projection.tokens.some((token) => token.kind === 'skill')
   const followUpDisabledReason =
     draft.documents.length > 0 && hasFollowUpSkill
-      ? 'Only plain text is supported during a reply. Remove skills and attachments, or send after it finishes.'
+      ? 'Only plain text is supported during a reply. Remove skills and attachments.'
       : draft.documents.length > 0
-        ? 'Attachments cannot be queued or used to steer during a reply. Send them after it finishes.'
+        ? 'Attachments cannot be queued or steered during a reply.'
         : hasFollowUpSkill
-          ? 'Skills cannot be queued or used to steer during a reply. Invoke them after it finishes.'
+          ? 'Skills cannot be queued or steered during a reply.'
           : undefined
   const skillMenuId = React.useId()
   const capabilityHintId = React.useId()
   const [isFocused, setIsFocused] = React.useState(false)
+  const [hasActiveApproval, setHasActiveApproval] = React.useState(false)
   const [attachmentError, setAttachmentError] = React.useState<{
     key: string
     message: string
   } | null>(null)
   const visibleAttachmentError = attachmentError?.key === draftKey ? attachmentError.message : null
+  const activeError = draft.sendError ?? visibleAttachmentError ?? selectionError
   const handleAttachmentError = React.useCallback(
     (message: string | null): void => {
       setAttachmentError(message ? { key: draftKey, message } : null)
@@ -390,11 +393,11 @@ function ChatComposer({
       onSend: async ({ text, documents, skillInvocation }) => {
         if (documents.length || skillInvocation || readLocalCommand(text))
           throw new Error(
-            'Only plain text is supported during a reply. Send commands, skills and attachments after it finishes.'
+            'Only plain text is supported during a reply. Send commands, skills, and attachments after it finishes.'
           )
         if (intent === 'steer' && text.trim().length > MAX_STEERING_LENGTH)
           throw new Error(
-            `Shorten the correction to ${MAX_STEERING_LENGTH.toLocaleString()} characters or queue it as a follow-up.`
+            `Shorten the steering message to ${MAX_STEERING_LENGTH.toLocaleString()} characters or queue it as a follow-up.`
           )
         return deliver(text, acknowledge)
       }
@@ -564,7 +567,9 @@ function ChatComposer({
       }}
     >
       <div className="mx-auto w-full max-w-(--chat-column-max-width,48rem)">
-        {approval}
+        <ComposerApprovalContext.Provider value={setHasActiveApproval}>
+          {approval}
+        </ComposerApprovalContext.Provider>
         {canAddProject ? (
           // The workspace control lives above the input surface as its own
           // row; existing conversations keep theirs in the conversation header.
@@ -583,7 +588,7 @@ function ChatComposer({
             />
             {hasSkills && !draft.text && (
               <Button
-                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary transition-[transform,scale,background-color,color,opacity] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                 disabled={configurationDisabled}
                 ink={false}
                 onClick={() => {
@@ -594,9 +599,7 @@ function ChatComposer({
                 type="button"
                 variant="ghost"
               >
-                <span aria-hidden="true" className="font-mono">
-                  $
-                </span>
+                <span aria-hidden="true">$</span>
                 Skills
               </Button>
             )}
@@ -650,7 +653,7 @@ function ChatComposer({
             <Alert
               variant="warning"
               ink={false}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+              className="flex items-center gap-2 rounded-lg border-0 px-2.5 py-1.5 text-xs"
             >
               <span aria-hidden="true" className="flex shrink-0 items-center text-warning">
                 <TriangleAlertIcon className="size-3.5" />
@@ -663,7 +666,7 @@ function ChatComposer({
                 size="xs"
                 variant="outline"
                 ink={false}
-                className="shrink-0 transition-[transform,scale,background-color,color,opacity] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="shrink-0"
                 onClick={() => draftActions.repair(textareaRef.current)}
               >
                 Restore pasted text
@@ -685,14 +688,14 @@ function ChatComposer({
               <span
                 aria-hidden="true"
                 id={capabilityHintId}
-                className="chat-composer__hint pointer-events-none absolute top-0 right-0 left-0 z-0 truncate px-2 py-2 text-[15px] leading-6 text-text-tertiary/85 select-none md:text-[15px]"
+                className="pointer-events-none absolute top-0 right-0 left-0 z-0 truncate px-2 py-2 text-[15px] leading-6 text-text-tertiary/85 select-none"
               >
                 {capabilityHint}
               </span>
             ) : null}
             <Textarea
               ink={false}
-              className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[15px] md:text-[15px] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
+              className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[15px] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
               ref={attachTextarea}
               aria-label="Message"
               // The visual hint is aria-hidden, so screen readers reach the
@@ -751,40 +754,16 @@ function ChatComposer({
               value={draft.text}
             />
           </div>
-          {visibleAttachmentError ? (
+          {activeError ? (
             <Alert
               variant="destructive"
               ink={false}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+              className="flex items-center gap-2 rounded-lg border-0 px-2.5 py-1.5 text-xs"
             >
               <span aria-hidden="true" className="flex shrink-0 items-center">
                 <CircleAlertIcon className="size-3.5" />
               </span>
-              <span className="min-w-0 flex-1 leading-snug">{visibleAttachmentError}</span>
-            </Alert>
-          ) : null}
-          {selectionError ? (
-            <Alert
-              variant="destructive"
-              ink={false}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              <span aria-hidden="true" className="flex shrink-0 items-center">
-                <CircleAlertIcon className="size-3.5" />
-              </span>
-              <span className="min-w-0 flex-1 leading-snug">{selectionError}</span>
-            </Alert>
-          ) : null}
-          {draft.sendError ? (
-            <Alert
-              variant="destructive"
-              ink={false}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              <span aria-hidden="true" className="flex shrink-0 items-center">
-                <CircleAlertIcon className="size-3.5" />
-              </span>
-              <span className="min-w-0 flex-1 leading-snug">{draft.sendError}</span>
+              <span className="min-w-0 flex-1 leading-snug">{activeError}</span>
             </Alert>
           ) : null}
           <ComposerTooltipGroup>
@@ -828,6 +807,7 @@ function ChatComposer({
                 isSending={draft.isSending}
                 isComposing={isComposing}
                 canSubmitDraft={canSubmitDraft}
+                hasActiveApproval={Boolean(approval) && hasActiveApproval}
                 hasSelectedModel={hasSelectedModel}
                 localCommand={projection.localCommand}
                 showFollowUps={showFollowUps}

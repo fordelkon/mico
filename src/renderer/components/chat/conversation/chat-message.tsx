@@ -18,10 +18,9 @@ import type { MicoUIMessage } from '@renderer/types/chat'
 import { formatCompactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
 import { CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
-
-import { SpeechButton } from '../../settings/chat/speech'
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { Markdown } from '../../markdown/markdown'
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { SpeechButton } from '../../settings/chat/speech'
 import {
   type AgentActivityPart,
   AgentActivityTimeline,
@@ -438,14 +437,16 @@ function ChatMessageComponent({
         ) : null}
         {feedback ??
           (!isUser && message.metadata?.completionState === 'stopped' ? (
-            <div className="chat-process-row" data-tone="neutral" role="status">
-              <CircleMinusIcon aria-hidden="true" className="size-4 text-text-tertiary" />
+            <div className="chat-process-row" role="status">
+              <span aria-hidden="true" className="chat-process-row__node">
+                <CircleMinusIcon className="size-3.5" />
+              </span>
               <p className="chat-process-row__label">Response stopped</p>
             </div>
           ) : null)}
         {canCopy && (
           <MessageFooter
-            className={`min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-out motion-reduce:transition-none${!isUser ? ' -ml-1.5' : ''} ${showActions ? '' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
+            className={`min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-out motion-reduce:transition-none${!isUser ? ' -ml-1.5' : ''}${showActions ? '' : ' [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
           >
             <IconTooltipButton
               className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"

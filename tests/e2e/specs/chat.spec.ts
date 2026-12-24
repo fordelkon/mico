@@ -27,7 +27,7 @@ test('user runs /context when streaming and after restart, then live estimates s
   await expect(details).toBeHidden()
   await showContext(app.window)
   await expect(details).toContainText('Last request')
-  await expect(details).toContainText('Input budget')
+  await expect(details).toContainText('Free input space')
   await expect(details.getByRole('button', { name: 'Compact context' })).toHaveCount(0)
   await expect(app.window.getByRole('button', { name: 'Stop response' })).toBeVisible()
   held.finish()
@@ -54,7 +54,7 @@ test('user runs /context when streaming and after restart, then live estimates s
   await composer(app.window).fill('/context')
   await composer(app.window).press('Enter')
   const report = app.window.getByRole('region', { name: 'Context usage' })
-  await expect(report).toContainText('2 turns · 0 checkpoints')
+  await expect(report).toContainText('2 messages')
   await expect(report).not.toContainText('Last request')
   expect(provider.requests).toHaveLength(2)
 })
@@ -71,7 +71,7 @@ test('user sends with Enter or the button when reading history, then the viewpor
   const viewport = page.getByRole('region', { name: 'Messages', exact: true })
   const distanceToEnd = () =>
     viewport.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
-  const jump = page.getByRole('button', { name: 'Scroll to end', includeHidden: true })
+  const jump = page.getByRole('button', { name: 'Jump to latest', includeHidden: true })
   const input = composer(page)
 
   for (const method of ['Enter', 'Send button'] as const) {

@@ -1,6 +1,7 @@
-import { Badge } from '@mico/ui'
 import { type ConversationTranscriptSource, usePendingApprovals } from '@renderer/hooks/chat'
 import * as React from 'react'
+
+import { ComposerApprovalContext } from './composer-approval-context'
 
 const ToolPermissionCard = React.lazy(async () => {
   const module = await import('../conversation/tools/tool-permission-card')
@@ -16,23 +17,24 @@ function ChatApproval({
   isActive: boolean
 }): React.JSX.Element | null {
   const { pending, respond } = usePendingApprovals(source)
+  const setApprovalActive = React.useContext(ComposerApprovalContext)
   const current = pending[0]
-  if (!isActive || !current) return null
+  const visible = isActive && Boolean(current)
+
+  React.useEffect(() => {
+    setApprovalActive?.(visible)
+    return () => setApprovalActive?.(false)
+  }, [setApprovalActive, visible])
+
+  if (!visible || !current) return null
 
   return (
     <section aria-label="Pending tool approval" className="mb-2" role="group">
-      {pending.length > 1 ? (
-        <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-xs text-text-secondary">
-          <span className="font-medium">Pending approvals</span>
-          <Badge variant="warning" size="sm" ink={false} className="ll-num">
-            {`1 of ${pending.length}`}
-          </Badge>
-        </div>
-      ) : null}
       <React.Suspense fallback={null}>
         <ToolPermissionCard
           key={current.approvalId}
           permission={current}
+          pendingPosition={pending.length > 1 ? `1 of ${pending.length}` : undefined}
           isActive
           onRespond={respond}
         />

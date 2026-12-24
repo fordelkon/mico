@@ -413,7 +413,29 @@ describe('ChatMessage', () => {
 
     expect(container.querySelectorAll('[data-ink-host]')).toHaveLength(0)
     const correction = screen.getByRole('complementary', { name: 'Reply correction' })
-    expect(correction).toHaveTextContent('Applied to this reply')
+    expect(correction).toHaveTextContent('Applied')
+    expect(correction.querySelector('[data-slot="badge"]')).toBeNull()
     expect(correction).toHaveTextContent('Keep it concise.')
+  })
+
+  it('user sees an expired steering correction when a reply ends early, then a badge and short note explain it', () => {
+    renderAssistantMessage([
+      {
+        type: 'data-steering',
+        data: {
+          id: 'steer-expired',
+          sessionId: 'session-1',
+          requestId: 'request-1',
+          turnId: 'turn-1',
+          turnOrdinal: 1,
+          text: 'Focus on tests.',
+          status: 'expired'
+        }
+      }
+    ])
+
+    const correction = screen.getByRole('complementary', { name: 'Reply correction' })
+    expect(correction.querySelector('[data-slot="badge"]')).toHaveTextContent('Not applied')
+    expect(correction).toHaveTextContent('Reply ended before this was applied.')
   })
 })

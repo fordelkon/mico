@@ -109,7 +109,7 @@ describe('ChatMessageList', () => {
       return countdown.textContent ?? ''
     }
     expect(visibleCountdown()).toBe('Retrying in 2s')
-    expect(screen.getByText('2/5')).toBeVisible()
+    expect(screen.getByText('Attempt 2 of 5')).toBeVisible()
     const readsBeforeCountdownTick = messages.latestMessageReads
 
     await act(() => vi.advanceTimersByTimeAsync(1_500))
@@ -230,7 +230,7 @@ describe('ChatMessageList', () => {
       retry: { attempt: 2, maxAttempts: 5, retryDelayMs: 2_000, startedAt: Date.now() }
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('Retrying · attempt 2 of 5.')
+    expect(screen.getByRole('status')).toHaveTextContent('Retrying, attempt 2 of 5.')
     const announcedBeforeTick = screen.getByRole('status').textContent
 
     act(() => {

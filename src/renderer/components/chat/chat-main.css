@@ -28,12 +28,6 @@
   view-transition-name: conversation-paper;
 }
 
-.chat-assistant-prose
-  .mico-markdown
-  :is(p:not(:has(.mico-math--display)), ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr) {
-  max-width: min(100%, calc(var(--chat-column-max-width, 48rem) - 2rem));
-}
-
 /* Soft alpha edge-fade only when the viewport actually overflows so non-scrolling
    conversations skip compositor mask passes, while keeping the rightmost scrollbar
    gutter unmasked across all themes. */
@@ -208,17 +202,13 @@
   color: var(--text-secondary);
 }
 
-.agent-activity__node,
-.agent-activity__live-dot {
-  width: 1rem;
-  height: 1rem;
-  flex: none;
-}
-
 .agent-activity__node {
   position: relative;
   display: grid;
   place-items: center;
+  width: 1rem;
+  height: 1rem;
+  flex: none;
   background: var(--activity-node-surface);
   color: var(--text-tertiary);
   z-index: 1;
@@ -248,10 +238,6 @@
   overflow: hidden;
 }
 
-.agent-activity__body-inner {
-  padding: 0;
-}
-
 .agent-activity__item {
   position: relative;
   min-width: 0;
@@ -278,7 +264,8 @@
   animation: agent-activity-item-fade-in 120ms var(--activity-disclosure-easing) both;
 }
 
-.agent-activity__action {
+.agent-activity__action,
+.agent-activity__shimmer {
   flex: none;
   color: var(--text-secondary);
   font-weight: 500;
@@ -392,8 +379,7 @@
   line-height: 1.75;
 }
 
-/* The active row stays legible without adding another pulse beside the live
-   group indicator and thinking shimmer. */
+/* Keep the active node distinct without pulsing animation. */
 .agent-activity__node[data-state="running"] {
   color: var(--chat-thinking-active-foreground);
 }
@@ -408,28 +394,6 @@
 
 .agent-activity__node[data-state="error"] {
   color: var(--destructive);
-}
-
-/* The live thinking label shimmers while the thought streams, like the
-   terminal's animated status word; it settles into a static label once done. */
-.agent-activity__shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--text-tertiary) 0%,
-    var(--chat-thinking-active-foreground) 45%,
-    var(--text-tertiary) 80%
-  );
-  background-size: 200% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  animation: agent-activity-shimmer 2.4s linear infinite;
-}
-
-@keyframes agent-activity-shimmer {
-  to {
-    background-position: -200% 0;
-  }
 }
 
 @keyframes agent-activity-item-fade-in {
@@ -447,7 +411,7 @@
   flex: none;
   margin-left: auto;
   color: var(--text-tertiary);
-  opacity: 0.4;
+  opacity: 0.7;
   transition:
     opacity 120ms ease,
     transform var(--activity-disclosure-duration) var(--activity-disclosure-easing);
@@ -456,20 +420,6 @@
 .thinking-block[data-open="true"] > .agent-activity__trigger .thinking-block__chevron,
 .agent-activity__trigger:focus-visible .thinking-block__chevron {
   opacity: 0.85;
-}
-
-.agent-activity__live-dot {
-  display: grid;
-  place-items: center;
-}
-
-.agent-activity__live-dot::before {
-  width: 0.375rem;
-  height: 0.375rem;
-  content: "";
-  border-radius: 50%;
-  background: var(--chat-thinking-active-foreground);
-  animation: agent-activity-live-pulse 1.6s ease-in-out infinite;
 }
 
 .agent-activity__trace .thinking-block__panel-inner {
@@ -502,17 +452,14 @@
   margin-left: 1.875rem;
 }
 
-.agent-activity__detail {
-  padding: 0.25rem 0.25rem 0.5rem 0;
-}
-
 @media (hover: hover) and (pointer: fine) {
   .agent-activity__trigger:hover {
     background-color: var(--surface-hover);
   }
 
   .agent-activity__trigger:hover .agent-activity__node {
-    background-color: transparent;
+    background-color: var(--activity-node-surface);
+    background-image: linear-gradient(var(--surface-hover), var(--surface-hover));
   }
 
   .agent-activity__trigger:hover .thinking-block__chevron {
@@ -533,7 +480,6 @@
 
 .agent-activity__terminal-viewport [data-stream="stderr"] {
   border-top: 1px solid var(--chat-stderr-border);
-  border-left: 2.5px solid var(--chat-stderr-accent);
   background: var(--chat-stderr-surface);
 }
 
@@ -562,55 +508,56 @@
    outcome, stopped response). It borrows the agent activity row's box, type and
    tones so transient state reads in the same rhythm as the timeline, without
    claiming to be part of the message history. */
-.chat-process-row {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  min-height: 1.875rem;
-  padding: 0.1875rem 0.375rem;
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: 0.8125rem;
-}
+@layer components {
+  .chat-process-row {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    min-height: 1.875rem;
+    padding: 0.1875rem 0.375rem;
+    border-radius: var(--radius-lg);
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+  }
 
-.chat-process-row__node {
-  display: grid;
-  place-items: center;
-  width: 1rem;
-  height: 1rem;
-  flex: none;
-  color: var(--text-tertiary);
-}
+  .chat-process-row__node {
+    display: grid;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    color: var(--text-tertiary);
+  }
 
-.chat-process-row[data-tone="failed"] .chat-process-row__node {
-  color: var(--destructive);
-}
+  .chat-process-row[data-tone="failed"] .chat-process-row__node {
+    color: var(--destructive);
+  }
 
-.chat-process-row__label {
-  min-width: 0;
-  margin: 0;
-  color: var(--text-secondary);
-}
+  .chat-process-row__label {
+    min-width: 0;
+    margin: 0;
+    color: var(--text-secondary);
+  }
 
-.chat-process-row[data-tone="failed"] .chat-process-row__label {
-  color: var(--destructive);
-}
+  .chat-process-row[data-tone="failed"] .chat-process-row__label {
+    color: var(--destructive);
+  }
 
-.chat-process-row__actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.125rem;
+  .chat-process-row__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.125rem;
+  }
 }
 
 /* The word carries the state next to the color so neither is the only signal. */
 .agent-activity__state {
   flex: none;
   color: var(--text-tertiary);
-  font-weight: 500;
 }
 
 .agent-activity__trace[data-state="failed"] .agent-activity__state {
@@ -652,16 +599,6 @@
 
   .agent-activity__trace[data-state] > .agent-activity__trigger > .thinking-block__chevron {
     grid-column: 5;
-  }
-}
-
-@keyframes agent-activity-live-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 1;
   }
 }
 
@@ -710,18 +647,8 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
     transition: none;
   }
 
-  .agent-activity__live-dot::before {
-    animation: none;
-  }
-
   .agent-activity[data-live="true"] .agent-activity__item,
   .agent-activity[data-live="true"] .thinking-block__panel-inner > .thinking-block[data-state] {
-    animation: none;
-  }
-
-  .agent-activity__shimmer {
-    background: none;
-    color: var(--text-tertiary);
     animation: none;
   }
 }
@@ -733,10 +660,6 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   background: var(--surface-code-header);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.agent-activity__trace[data-state="completed"] .agent-activity__action {
-  color: var(--text-secondary);
 }
 
 .agent-activity__trace[data-state="failed"] .agent-activity__action {

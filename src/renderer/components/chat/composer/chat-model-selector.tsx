@@ -22,6 +22,30 @@ type ChatModelSelectorProps = {
   library: ProviderCatalog | null
   onSelect: (modelId: string) => void
   selectedModelId?: string | null
+  triggerVariant?: 'ghost' | 'outline'
+}
+
+const BUILTIN_PROVIDER_LABELS = new Map<string, string>([
+  ['ollama', 'Ollama'],
+  ['openai-responses', 'OpenAI Responses'],
+  ['openai-compatible', 'OpenAI Compatible'],
+  ['anthropic-compatible', 'Anthropic Compatible'],
+  ['openai', 'OpenAI'],
+  ['anthropic', 'Anthropic'],
+  ['google', 'Google'],
+  ['deepseek', 'DeepSeek'],
+  ['openrouter', 'OpenRouter'],
+  ['lmstudio', 'LM Studio']
+])
+
+function formatProviderLabel(providerId: ModelProvider): string {
+  const known = BUILTIN_PROVIDER_LABELS.get(providerId.toLowerCase())
+  if (known) return known
+  return providerId
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .join(' ')
 }
 
 function getProviderDetails(
@@ -31,8 +55,7 @@ function getProviderDetails(
   const customProvider = library.customProviders.find(({ id }) => id === providerId)
   if (customProvider)
     return { providerIcon: customProvider.icon, providerLabel: customProvider.name }
-  if (providerId === 'ollama') return { providerLabel: 'Ollama' }
-  return { providerLabel: providerId }
+  return { providerLabel: formatProviderLabel(providerId) }
 }
 
 function getEligibleModels(library: ProviderCatalog | null): EligibleModel[] {
@@ -60,7 +83,8 @@ function ChatModelSelector({
   disabled = false,
   library,
   onSelect,
-  selectedModelId
+  selectedModelId,
+  triggerVariant = 'ghost'
 }: ChatModelSelectorProps): React.JSX.Element {
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
   const { menuOpen, onMenuOpenChange, tooltipOpen, onTooltipOpenChange } =
@@ -71,15 +95,20 @@ function ChatModelSelector({
     () => eligibleModels.find(({ id }) => id === currentModelId),
     [currentModelId, eligibleModels]
   )
+  const isOutline = triggerVariant === 'outline'
 
   const triggerButton = (
     <Button
       aria-label={selectedModel?.displayName ?? 'Select model'}
-      className="chat-model-selector__trigger h-7 min-w-0 max-w-[min(42cqw,18rem)] shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary"
+      className={
+        isOutline
+          ? 'chat-model-selector__trigger h-9 min-w-0 shrink gap-2 rounded-lg border border-input bg-surface-primary px-3 text-sm font-normal text-foreground'
+          : 'chat-model-selector__trigger h-7 min-w-0 shrink gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+      }
       disabled={disabled || !library}
       ink={false}
       type="button"
-      variant="ghost"
+      variant={triggerVariant}
     >
       {selectedModel ? (
         <ProviderIcon
@@ -105,7 +134,7 @@ function ChatModelSelector({
     <div className="chat-model-selector min-w-0" onKeyDownCapture={handleComposerListNavigation}>
       <SearchPopover
         align="start"
-        contentClassName="w-96 max-w-[calc(100vw-2rem)] overflow-visible"
+        contentClassName="w-80 max-w-[calc(100vw-2rem)] overflow-visible"
         open={menuOpen}
         onOpenChange={onMenuOpenChange}
         searchLabel="Search models"
@@ -161,10 +190,11 @@ function ChatModelSelector({
                           {...getItemProps(modelIndexes.get(model.id) ?? 0)}
                           aria-label={model.displayName}
                           aria-selected={model.id === currentModelId}
-                          className="relative z-10 h-auto min-h-8 w-full justify-between gap-3 px-2 py-1.5 text-left text-sm hover:bg-transparent focus-visible:bg-accent focus-visible:ring-inset"
+                          className="relative z-10 h-auto min-h-8 w-full justify-between gap-3 px-2 py-1.5 text-left text-sm font-normal hover:bg-transparent focus-visible:ring-inset"
                           ink={false}
                           key={model.id}
                           disabled={disabled}
+                          title={model.modelId !== model.displayName ? model.modelId : undefined}
                           onClick={() => {
                             if (disabled) return
                             onSelect(model.id)
@@ -175,16 +205,13 @@ function ChatModelSelector({
                           variant="ghost"
                         >
                           <span className="min-w-0 truncate">{model.displayName}</span>
-                          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
-                            <span className="truncate font-mono text-xs">{model.modelId}</span>
-                            <span
-                              aria-hidden="true"
-                              className="flex size-4 shrink-0 items-center justify-center"
-                            >
-                              {model.id === currentModelId && (
-                                <CheckIcon className="size-3.5 text-foreground" />
-                              )}
-                            </span>
+                          <span
+                            aria-hidden="true"
+                            className="flex size-4 shrink-0 items-center justify-center"
+                          >
+                            {model.id === currentModelId && (
+                              <CheckIcon className="size-3.5 text-foreground" />
+                            )}
                           </span>
                         </Button>
                       ))}
@@ -213,7 +240,7 @@ function ChatModelSelector({
         {popover}
         {menuOpen ? null : (
           <TooltipContent align="start" side="top">
-            {selectedModel.displayName}
+            {selectedModel.providerLabel}
           </TooltipContent>
         )}
       </Tooltip>

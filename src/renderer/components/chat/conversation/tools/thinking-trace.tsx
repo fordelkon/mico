@@ -45,7 +45,7 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
       <span className="agent-activity__node" data-state={isThinking ? 'running' : undefined}>
         <LightbulbIcon aria-hidden="true" className="size-3.5" />
       </span>
-      <span className={isThinking ? 'agent-activity__shimmer' : 'agent-activity__action'}>
+      <span className={isThinking ? 'font-medium text-text-secondary' : 'agent-activity__action'}>
         {label}
       </span>
       {!expanded && excerpt ? (
@@ -72,7 +72,7 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
           aria-label={label}
           aria-controls={contentId}
           aria-expanded={expanded}
-          className="agent-activity__trigger hover:bg-transparent hover:text-text-secondary aria-expanded:bg-transparent aria-expanded:text-text-secondary"
+          className="agent-activity__trigger hover:text-text-secondary aria-expanded:text-text-secondary"
           ink={false}
           variant="ghost"
           onClick={(event) => {

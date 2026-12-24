@@ -11,6 +11,7 @@ type ComposerActionGroupProps = {
   isSending: boolean
   isComposing: boolean
   canSubmitDraft: boolean
+  hasActiveApproval?: boolean
   hasSelectedModel: boolean
   localCommand?: LocalCommandDraft['token']
   showFollowUps: boolean
@@ -105,6 +106,7 @@ function ComposerActionGroup({
   isSending,
   isComposing,
   canSubmitDraft,
+  hasActiveApproval = false,
   hasSelectedModel,
   localCommand,
   showFollowUps,
@@ -147,25 +149,26 @@ function ComposerActionGroup({
       ? 'Sending message'
       : mode === 'stop'
         ? 'Stop response'
-        : hasSelectedModel || localCommand
-          ? 'Send message'
-          : 'Select an enabled model to send messages'
+        : 'Send message'
   const primaryDisabledGuidance =
     mode === 'disabled'
-      ? 'Wait for the current operation to finish before sending.'
+      ? 'Wait for the current operation to finish.'
       : isSending && mode !== 'stop'
         ? 'Sending message…'
         : !hasSelectedModel && !localCommand
-          ? 'Select an enabled model to send messages.'
+          ? 'Select a model to send messages.'
           : !canSubmitDraft
-            ? 'Type a message or attach a file to send.'
+            ? 'Type a message or attach a file.'
             : undefined
 
   const showContext = mode === 'stop' && localCommand === '/context'
   const hasSecondaryAction = showContext || showFollowUps
-  const primaryToneClass = primaryDisabled
-    ? 'not-data-ink-ready:bg-muted not-data-ink-ready:text-text-tertiary/60 not-data-ink-ready:disabled:opacity-100'
-    : 'text-brand-foreground not-data-ink-ready:bg-brand not-data-ink-ready:shadow-xs not-data-ink-ready:hover:bg-brand/90'
+  const demoteStop = mode === 'stop' && hasActiveApproval
+  const primaryToneClass = demoteStop
+    ? 'border-0 bg-surface-well text-text-primary hover:bg-surface-hover'
+    : primaryDisabled
+      ? 'not-data-ink-ready:bg-muted not-data-ink-ready:text-text-tertiary/60 not-data-ink-ready:disabled:opacity-100'
+      : 'text-brand-foreground not-data-ink-ready:bg-brand not-data-ink-ready:shadow-xs not-data-ink-ready:hover:bg-brand/90'
 
   return (
     <EnsureComposerTooltipProvider>
@@ -188,12 +191,12 @@ function ComposerActionGroup({
               type="button"
               variant="secondary"
               size="sm"
-              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary hover:bg-surface-hover"
               label="Queue message"
               ariaKeyshortcuts={followUp === 'queue' ? modifiedShortcut : undefined}
               tooltip={
                 <span className="inline-flex items-center gap-1.5">
-                  <span>Send after a successful reply</span>
+                  <span>Send after this reply</span>
                   {followUp === 'queue' && followUpKeys}
                 </span>
               }
@@ -210,15 +213,12 @@ function ComposerActionGroup({
               type="button"
               variant="secondary"
               size="sm"
-              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary hover:bg-surface-hover"
               label="Steer current reply"
               ariaKeyshortcuts={followUp === 'steer' ? modifiedShortcut : undefined}
               tooltip={
                 <span className="inline-flex items-center gap-1.5">
-                  <span>
-                    Guide the next model step. Running tools and pending approvals continue
-                    unchanged.
-                  </span>
+                  <span>Guide the current reply</span>
                   {followUp === 'steer' && followUpKeys}
                 </span>
               }
@@ -234,10 +234,10 @@ function ComposerActionGroup({
       )}
       <ActionButtonWithTooltip
         wrapperClassName={hasSecondaryAction ? 'shrink-0' : 'ml-auto shrink-0'}
-        buttonClassName={`${hasSecondaryAction ? '' : 'ml-auto '}size-8 shrink-0 rounded-full ${primaryToneClass}`}
+        buttonClassName={`${hasSecondaryAction ? '' : 'ml-auto '}size-7 shrink-0 rounded-full ${primaryToneClass}`}
         disabled={primaryDisabled}
         disabledGuidance={primaryDisabledGuidance}
-        ink={true}
+        ink={!demoteStop}
         label={primaryLabel}
         ariaKeyshortcuts={
           mode === 'send' ? (sendKey === 'modified' ? modifiedShortcut : 'Enter') : undefined
@@ -255,7 +255,7 @@ function ComposerActionGroup({
           )
         }
         type={mode === 'stop' ? 'button' : 'submit'}
-        variant="default"
+        variant={demoteStop ? 'secondary' : 'default'}
         size="icon-sm"
         onClick={mode === 'stop' ? onStop : undefined}
       >

@@ -22,7 +22,7 @@ const conversationRow = (window: Page) =>
 const runCompactCommand = async (window: Page): Promise<void> => {
   await composer(window).fill('/comp')
   const commands = window.getByRole('region', { name: 'Commands and skills' })
-  await expect(commands.getByRole('option', { name: /Compact context/ })).toBeVisible()
+  await expect(commands.getByRole('option', { name: /Summarize conversation/ })).toBeVisible()
   await composer(window).press('Tab')
   await expect(composer(window)).toHaveValue('/compact ')
   await composer(window).press('Enter')
@@ -107,7 +107,7 @@ test('user runs /compact when an empty summary falls back and a checkpoint succe
   const summaryText = 'The questions and answers are summarized.'
   provider.enqueue({ type: 'text', text: summaryText })
   await runCompactCommand(app.window)
-  await expect(main(app.window).getByRole('status')).toContainText('Context compacted.')
+  await expect(main(app.window).getByRole('status')).toContainText('Conversation summarized.')
   await expect(composer(app.window)).toHaveValue('')
   await expect(main(app.window).getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
   await expect(assistantMessages(app.window)).toHaveCount(1)

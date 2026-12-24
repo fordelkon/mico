@@ -19,6 +19,8 @@ import { getProgramTrace } from './program-trace'
 import { readTaskProgress, TaskProgressDetails } from './task-progress-details'
 import type { ToolActivityPart, ToolActivityState } from './tool-trace'
 
+const INITIAL_RESEARCH_TASKS = 5
+
 type ResearchTask =
   | ResearchResult
   | {
@@ -73,7 +75,10 @@ function Report({ report, index }: { report: string; index: number }): React.JSX
   const preview = Array.from(report.split('\n', 4).join('\n')).slice(0, 280).join('')
   const label = expanded ? 'Show less' : 'Show full report'
   return (
-    <div>
+    <div className="space-y-1">
+      <p id={id} className="whitespace-pre-wrap">
+        {expanded || preview.length === report.length ? report : `${preview}…`}
+      </p>
       {preview.length < report.length && (
         <Button
           aria-controls={id}
@@ -83,14 +88,59 @@ function Report({ report, index }: { report: string; index: number }): React.JSX
           ink={false}
           onClick={() => setExpanded(!expanded)}
           size="xs"
+          type="button"
           variant="ghost"
         >
           {label}
         </Button>
       )}
-      <p id={id} className="whitespace-pre-wrap">
-        {expanded || preview.length === report.length ? report : `${preview}…`}
-      </p>
+    </div>
+  )
+}
+
+function ResearchTaskList({ tasks }: { tasks: readonly ResearchTask[] }): React.JSX.Element {
+  const [showAll, setShowAll] = React.useState(false)
+  const visibleTasks = showAll ? tasks : tasks.slice(0, INITIAL_RESEARCH_TASKS)
+  const hasMore = tasks.length > INITIAL_RESEARCH_TASKS
+
+  return (
+    <div className="space-y-2">
+      <ol className="divide-y divide-border-hairline">
+        {visibleTasks.map((task, index) => {
+          const { label, Icon } = taskStates[task.status]
+          return (
+            <li key={index} className="space-y-1 py-2 first:pt-0 last:pb-0">
+              <div className="flex items-start gap-3">
+                <span className="min-w-0 flex-1 whitespace-pre-wrap font-medium text-foreground">
+                  {task.task}
+                </span>
+                <span
+                  className={`flex shrink-0 items-center gap-1 ${task.status === 'failed' ? 'text-destructive' : ''}`}
+                >
+                  <Icon aria-hidden="true" className="size-3.5" />
+                  {label}
+                </span>
+              </div>
+              {'report' in task && <Report report={task.report} index={index} />}
+              {'error' in task && (
+                <p className="whitespace-pre-wrap text-destructive">{task.error}</p>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      {hasMore ? (
+        <Button
+          className="-ml-1.5 px-1.5"
+          ink={false}
+          onClick={() => setShowAll((current) => !current)}
+          size="xs"
+          type="button"
+          variant="ghost"
+        >
+          {showAll ? 'Show less' : 'Show more'}
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -101,39 +151,24 @@ function researchTrace(tasks: ResearchTask[], truncated = false): WorkTrace {
       const count = tasks.filter((task) => task.status === status).length
       return count ? [`${count} ${status}`] : []
     })
-    .join(' · ')
+    .join(', ')
   return {
-    text: truncated ? `${text} · Preview shortened` : text,
+    text: truncated ? `${text}, preview shortened` : text,
     isError: tasks.some((task) => task.status === 'failed'),
     details: (
       <WorkDetails label="Research tasks">
-        <ol className="divide-y divide-border-hairline">
-          {tasks.map((task, index) => {
-            const { label, Icon } = taskStates[task.status]
-            return (
-              <li key={index} className="space-y-1 py-2 first:pt-0 last:pb-0">
-                <div className="flex items-start gap-3">
-                  <span className="min-w-0 flex-1 whitespace-pre-wrap font-medium text-foreground">
-                    {task.task}
-                  </span>
-                  <span
-                    className={`flex shrink-0 items-center gap-1 ${task.status === 'failed' ? 'text-destructive' : ''}`}
-                  >
-                    <Icon aria-hidden="true" className="size-3.5" />
-                    {label}
-                  </span>
-                </div>
-                {'report' in task && <Report report={task.report} index={index} />}
-                {'error' in task && (
-                  <p className="whitespace-pre-wrap text-destructive">{task.error}</p>
-                )}
-              </li>
-            )
-          })}
-        </ol>
+        <ResearchTaskList tasks={tasks} />
       </WorkDetails>
     )
   }
+}
+
+function firstNonEmptyLine(text: string): string {
+  const line = text
+    .split('\n')
+    .find((candidate) => candidate.trim())
+    ?.trim()
+  return line ? line.slice(0, 160) : ''
 }
 
 function getWorkTrace(
@@ -197,10 +232,10 @@ function getWorkTrace(
     if (results) return researchTrace(results, saved?.isTruncated)
   } else if (part.state === 'output-available') {
     if (part.toolName === 'ReadTaskProgress' && content === 'null')
-      return { text: 'No handoff recorded yet.', isError: false, details: null }
-    const handoff = readTaskProgress(part, saved)
-    if (handoff) {
-      const { completed, next, blockers } = handoff
+      return { text: 'No task progress recorded yet.', isError: false, details: null }
+    const progress = readTaskProgress(part, saved)
+    if (progress) {
+      const { completed, next, blockers } = progress
       return {
         text: [
           `${completed.length} completed`,
@@ -208,11 +243,11 @@ function getWorkTrace(
           blockers.length ? `${blockers.length} blocker${blockers.length === 1 ? '' : 's'}` : null
         ]
           .filter(Boolean)
-          .join(' · '),
+          .join(', '),
         isError: false,
         details: (
-          <WorkDetails label="Task handoff">
-            <TaskProgressDetails progress={handoff} />
+          <WorkDetails label="Task progress">
+            <TaskProgressDetails progress={progress} />
           </WorkDetails>
         )
       }
@@ -220,11 +255,7 @@ function getWorkTrace(
   }
   if (part.state === 'output-error' && !saved) return null
   return {
-    text: saved?.isTruncated
-      ? 'Preview truncated.'
-      : part.state === 'output-error'
-        ? 'See error details.'
-        : 'See tool output.',
+    text: saved?.isTruncated ? 'Preview truncated' : firstNonEmptyLine(content),
     isError: part.state === 'output-error',
     details: (
       <WorkDetails label="Tool output">

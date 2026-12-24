@@ -4,8 +4,8 @@ const localCommands = [
     id: 'compact',
     name: 'compact',
     token: '/compact',
-    label: 'Compact context',
-    description: 'Summarize this conversation to free context space.'
+    label: 'Summarize conversation',
+    description: 'Summarize earlier messages to free space'
   },
   {
     kind: 'command',
@@ -13,7 +13,7 @@ const localCommands = [
     name: 'context',
     token: '/context',
     label: 'Context usage',
-    description: 'Inspect token usage and the available context window.'
+    description: 'View token usage for this conversation'
   }
 ] as const
 

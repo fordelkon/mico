@@ -16,29 +16,9 @@
   background: var(--chat-composer-fade);
 }
 
-/* Inside the unified bottom dock, the dock owns stacking and the transcript
-   fade so queued slips, alerts, and approvals share one z-10 column. */
 .chat-composer {
   position: relative;
-  z-index: 10;
   isolation: isolate;
-}
-
-.chat-composer::before {
-  position: absolute;
-  inset: -40px 0 0;
-  z-index: -1;
-  content: "";
-  pointer-events: none;
-  background: var(--chat-composer-fade);
-}
-
-.chat-bottom-dock .chat-composer {
-  z-index: auto;
-}
-
-.chat-bottom-dock .chat-composer::before {
-  content: none;
 }
 
 .chat-composer__surface {
@@ -93,28 +73,12 @@
    avoiding a harsh high-saturation accent ring around the composer. */
 .chat-composer__surface:is([data-input-focused="true"], :focus-within) {
   border-color: var(--border-strong);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ll-ink) 7%, transparent),
-    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
-}
-
-.dark .chat-composer__surface:is([data-input-focused="true"], :focus-within) {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--text-primary) 9%, transparent),
-    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
   border-color: transparent;
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ll-ink) 8%, transparent),
-    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
-}
-
-.dark .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent),
-    var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
+  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
@@ -128,25 +92,10 @@
   --ll-pencil: color-mix(in srgb, var(--text-primary) 58%, var(--surface-primary));
 }
 
-.chat-composer-footer [data-slot="button"] {
-  transition-property: scale, transform, translate, background-color, color, opacity;
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
-}
-
-.chat-composer-footer [data-slot="button"]:not(:disabled):active {
-  scale: 0.97;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chat-composer__surface,
-  .chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path,
-  .chat-composer-footer [data-slot="button"] {
+  .chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path {
     transition: none;
-  }
-
-  .chat-composer-footer [data-slot="button"]:not(:disabled):active {
-    scale: 1;
   }
 }
 

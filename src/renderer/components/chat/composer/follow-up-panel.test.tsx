@@ -111,11 +111,14 @@ describe('FollowUpPanel', () => {
     )
 
     const region = screen.getByRole('region', { name: 'Follow-up queue' })
-    expect(within(region).getByRole('status')).toHaveTextContent('Up next2')
+    expect(within(region).getByRole('status')).toHaveTextContent('Up next2 queued')
 
     const previewButton = screen.getByRole('button', { name: 'Preview message 1' })
     expect(previewButton).toHaveTextContent('Line one of a queued request…')
     expect(previewButton).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Preview message 2' })).not.toHaveAttribute(
+      'aria-expanded'
+    )
     expect(screen.queryByText(/Line two with hidden detail/)).not.toBeInTheDocument()
 
     await user.click(previewButton)
@@ -160,7 +163,7 @@ describe('FollowUpPanel', () => {
     expect(screen.getByRole('button', { name: 'Collapse queue' })).toBeDisabled()
     const editor = screen.getByRole('textbox', { name: 'Edit follow-up' })
     expect(editor).toHaveFocus()
-    expect(screen.getByText('Delivery resumes after editing.')).toBeVisible()
+    expect(screen.queryByText('Delivery resumes after editing.')).not.toBeInTheDocument()
 
     // IME composition must not cancel or save prematurely.
     fireEvent.keyDown(editor, { key: 'Escape', keyCode: 229 })
@@ -212,7 +215,7 @@ describe('FollowUpPanel', () => {
 
     const editor = screen.getByRole('textbox', { name: 'Edit follow-up' })
     const saveButton = screen.getByRole('button', { name: 'Save' })
-    expect(editor).toHaveAccessibleDescription('Queue paused')
+    expect(editor).not.toHaveAttribute('aria-describedby')
     expect(saveButton).toBeEnabled()
 
     fireEvent.change(editor, { target: { value: '   ' } })
@@ -227,7 +230,7 @@ describe('FollowUpPanel', () => {
 
     fireEvent.change(editor, { target: { value: '/compact' } })
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Use /compact in the composer after this reply.'
+      'Use /compact in the message box after this reply.'
     )
     expect(saveButton).toBeDisabled()
 

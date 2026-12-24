@@ -42,7 +42,7 @@ describe('tool permission card', () => {
       />
     )
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    expect(screen.getByText('Approval cancelled. The operation was not executed.')).toBeVisible()
+    expect(screen.getByText('Approval cancelled')).toBeVisible()
   })
 
   it('user encounters an approval error when submitting, then the pending controls remain retryable', async () => {
@@ -144,12 +144,28 @@ describe('tool permission card', () => {
     render(<ToolPermissionCard permission={scopedPermission} isActive onRespond={respond} />)
 
     expect(screen.getByText('Allow "pnpm test" commands in this workspace')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Allow in session' })).not.toHaveAttribute('title')
     await user.click(screen.getByRole('button', { name: 'Allow in session' }))
     expect(respond).toHaveBeenCalledWith({
       approvalId: scopedPermission.approvalId,
       decision: 'allow_session_rule',
       sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
     })
+  })
+
+  it('user reviews a queued approval when more requests wait, then queue position shows without default badges', () => {
+    render(
+      <ToolPermissionCard
+        permission={permission}
+        pendingPosition="1 of 2"
+        isActive
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+
+    expect(screen.getByText('1 of 2')).toBeVisible()
+    expect(screen.queryByText('Approval required')).not.toBeInTheDocument()
+    expect(screen.queryByText('High risk')).not.toBeInTheDocument()
   })
 
   it('user reviews a dangerous command when prompted, then Allow in session is never offered', () => {
