@@ -393,6 +393,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      semver:
+        specifier: 7.8.5
+        version: 7.8.5
       shiki:
         specifier: 4.6.1
         version: 4.6.1

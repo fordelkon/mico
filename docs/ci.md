@@ -69,10 +69,32 @@ show Windows SmartScreen or macOS Gatekeeper warnings.
 
 ## Publishing a version
 
-1. Update `package.json` to the intended version and commit the release inputs.
-2. Create and push the matching tag, such as `v1.0.0` or `v1.0.0-beta.1`.
-3. Alternatively, dispatch Release with an existing matching version tag.
-4. Review workflow results and the published release assets.
+Run `pnpm release 0.0.1-beta.1 --dry-run` to preview the version and tag
+offline. This skips repository checks and makes no changes.
+
+For a live release, authenticate with `gh auth login` and use a clean `main`
+checkout synced with `origin/main`. The command needs permission to push the
+branch and tag to GitHub. **Omitting `--dry-run` starts publication.**
+
+| Command | Target |
+| --- | --- |
+| `pnpm release 0.0.1-beta.1` | Publish the exact prerelease as `v0.0.1-beta.1` |
+| `pnpm release 0.0.1` | Publish the exact stable version as `v0.0.1` |
+| `pnpm release beta` | Start the next patch at `-beta.1` or increment the current beta |
+| `pnpm release patch` | Increment the patch or promote a prerelease to stable |
+| `pnpm release minor` / `pnpm release major` | Apply the corresponding SemVer increment |
+
+Explicit versions accept an optional `v` prefix and can select a lower version.
+The command checks for an unused tag and an active workflow. It commits the
+root package version if changed, creates an annotated tag, and pushes both
+refs atomically. It then watches the matching Release run with `gh` and checks
+the published tag, prerelease status, and EXE, DMG, and ZIP assets.
+
+If Git rejects the push, inspect the local commit and tag before retrying.
+If monitoring stops after the push, check `gh run list --workflow release.yml`
+and `gh release view <tag>` before taking further action. To start Release for
+an existing unpublished tag, use
+`gh workflow run release.yml --ref <tag> -f tag=<tag>`.
 
 Release resolves the existing tag to an immutable commit and requires the tag to
 match that commit's package version. Formatting, lint, type checks, and coverage
