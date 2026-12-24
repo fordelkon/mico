@@ -8,6 +8,7 @@ import {
 
 describe('secret redactor', () => {
   it('user redacts provider tokens and private keys when scanning raw text, then every credential is scrubbed', () => {
+    const fakeAwsIdSuffix = 'FAKE2345'.repeat(2)
     const samples = [
       'sk-ant-api03-abcdef1234567890',
       'sk-1234567890abcdef1234',
@@ -18,8 +19,8 @@ describe('secret redactor', () => {
       'ghs_abcdefghijkl12345678',
       'ghr_abcdefghijkl12345678',
       'github_pat_1234567890abcdef',
-      'AKIAIOSFODNN7EXAMPLE',
-      'ASIAIOSFODNN7EXAMPLE',
+      `AKIA${fakeAwsIdSuffix}`,
+      `ASIA${fakeAwsIdSuffix}`,
       'npm_1234567890abcdef',
       'pypi-AgEIcHlwaS5vcmcCJD123456',
       'xoxb-1234567890-abcdef1234',
