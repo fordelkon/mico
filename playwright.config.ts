@@ -11,7 +11,7 @@ export default defineConfig({
 
   expect: { timeout: 10_000 },
 
-  // Electron specs run sequentially because tests share the OS clipboard and foreground window focus.
+  // Electron specs run sequentially because tests share foreground window focus.
   fullyParallel: false,
   workers: 1,
 

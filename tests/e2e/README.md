@@ -17,7 +17,8 @@ pnpm test:e2e --project=electron --debug # Debug; report: pnpm playwright show-r
 ```
 
 Config: [playwright.config.ts](../../playwright.config.ts) (sequential because
-tests share the OS clipboard and foreground window focus).
+tests share foreground window focus). Composer copy and paste use synthetic
+clipboard events with isolated data to preserve the user's OS clipboard.
 [e2e.yml](../../.github/workflows/e2e.yml) runs source regression on
 Windows/macOS. [release.yml](../../.github/workflows/release.yml) runs packaged
 smoke, and local packaged verification remains available through the command

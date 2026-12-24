@@ -44,11 +44,15 @@ test('user pastes long text when drafting, then collapse, undo, copy, label repa
   await input.press(editKeys.redo)
   await expect(input).toHaveValue(label)
 
-  // Copying a selection that touches the token delivers the full payload.
+  // Exercise the real copy handler without reading or replacing the OS clipboard.
   await input.press(editKeys.selectAll)
-  await input.press(editKeys.copy)
-  const clipboardText = await app.electronApp.evaluate(({ clipboard }) => clipboard.readText())
-  expect(clipboardText).toBe(longText)
+  const copy = await input.evaluate((element) => {
+    const clipboardData = new DataTransfer()
+    const event = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true })
+    element.dispatchEvent(event)
+    return { defaultPrevented: event.defaultPrevented, text: clipboardData.getData('text/plain') }
+  })
+  expect(copy).toEqual({ defaultPrevented: true, text: longText })
 
   // Settings unmounts the composer. Returning with the same draft must align
   // the visible mirror with the native caret before any further input.

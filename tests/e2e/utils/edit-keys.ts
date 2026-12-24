@@ -11,7 +11,6 @@ export const editKeys = {
   undo: `${modifier}+z`,
   redo: isMacOS ? 'Meta+Shift+KeyZ' : 'Control+y',
   selectAll: `${modifier}+a`,
-  copy: `${modifier}+c`,
   // The composer's token-aware word deletion accepts Ctrl and Cmd alike.
   deleteWord: `${modifier}+Backspace`
 } as const
