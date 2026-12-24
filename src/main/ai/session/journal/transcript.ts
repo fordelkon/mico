@@ -8,7 +8,6 @@ import {
   SteeringMarkerSchema,
   ChatReasoningPartSchema,
   type ChatToolTracePart,
-  type ChatToolTracePresentation,
   ChatToolTracePartSchema
 } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
@@ -43,25 +42,6 @@ type ToolTraceSummary = {
   summary: string
 }
 
-/** Compact CAS reference for externalized tool trace presentations. */
-type StoredToolPresentationRef =
-  | {
-      type: 'edit'
-      editsBlobDigest: string
-      isTruncated: boolean
-    }
-  | {
-      type: 'write'
-      contentBlobDigest: string
-      isTruncated: boolean
-      operation: 'created' | 'replaced' | 'unknown'
-    }
-  | {
-      type: Exclude<ChatToolTracePresentation['type'], 'edit' | 'write'>
-      contentBlobDigest: string
-      isTruncated: boolean
-    }
-
 const VisibleMessageSchema: z.ZodType<VisibleMessage> = z.object({
   role: ChatMessageRoleSchema,
   parts: z.array(
@@ -93,7 +73,7 @@ const AgentStepPayloadSchema: z.ZodType<{ step: AgentStep }> = z.object({
   })
 })
 
-const PresentationRefSchema = z.union([
+const PresentationRefSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('edit'),
     editsBlobDigest: z.string(),
@@ -106,11 +86,14 @@ const PresentationRefSchema = z.union([
     operation: z.enum(['created', 'replaced', 'unknown'])
   }),
   z.object({
-    type: z.enum(['read', 'glob', 'grep', 'bash', 'mcp', 'research', 'tool-program', 'generic']),
+    type: z.enum(['bash', 'read', 'search']),
     contentBlobDigest: z.string(),
     isTruncated: z.boolean()
   })
 ])
+
+// Keep the journal writer constrained to the same references that replay accepts.
+type StoredToolPresentationRef = z.infer<typeof PresentationRefSchema>
 
 /** Removes the presentation payload from a `StoredToolTrace` so metadata stays compact. */
 function stripToolTracePresentation(trace: StoredToolTrace): StoredToolTrace {

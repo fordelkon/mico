@@ -431,6 +431,34 @@ describe('SqliteSessionStore', () => {
     ])
   })
 
+  it.each([
+    ['Grep', 'src/main.ts:1:marker'],
+    ['Glob', 'src/main.ts']
+  ])(
+    'user reopens a chat when %s completed, then the search results remain visible',
+    async (toolName, output) => {
+      const { database, service, session } = await createSession()
+      const run = startTurn(service, session)
+      service.recordToolTrace(run.runId, {
+        toolCallId: 'search-1',
+        toolName,
+        input: { pattern: toolName === 'Grep' ? 'marker' : '**/*.ts' },
+        isError: false,
+        output,
+        startedAt: 1_010,
+        finishedAt: 1_020
+      })
+      completeRun(service, run)
+
+      const reopened = new SqliteSessionStore({ database })
+      expect(reopened.loadSession(session.id).messages.at(-1)?.parts[0]).toMatchObject({
+        type: 'tool-trace',
+        toolName,
+        presentation: { type: 'search', content: output, isTruncated: false }
+      })
+    }
+  )
+
   it('user sees completed tool traces when reloading a session, then they appear in the transcript', async () => {
     const { database, service, session } = await createSession()
     const run = startTurn(service, session)
