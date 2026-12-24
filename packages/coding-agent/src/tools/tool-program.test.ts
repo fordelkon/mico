@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TurnObservations } from '../context/observations'
@@ -361,7 +361,7 @@ describe('read-only tool programs', () => {
 
     const readOperations: ReadOperations = {
       async readWindow(path, offset, limit, signal, revalidate) {
-        const name = path.split('/').at(-1) ?? ''
+        const name = basename(path)
         started.push(name)
         if (started.length === 3) allWaveOneStarted.resolve()
         if (name === 'a.txt') await gates['a.txt'].promise

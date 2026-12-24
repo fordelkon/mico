@@ -10,6 +10,7 @@ import { createSkillSnapshot } from '../../skills/snapshot'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
+import { SkillSourceSchema } from '../../contracts/skills'
 import { ToolTraceInputSchema, ToolTraceSourceInputSchema } from '../../contracts/tool-trace'
 import { TaskProgressSchema, type TaskProgress } from '../../contracts/task-progress'
 import type { ContextTokenBreakdown } from '../../contracts/context-measurement'
@@ -429,13 +430,22 @@ describe('Turn context skill admission', () => {
       'utf8'
     )
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const options = {
+      sessionId: 'sess-ring1',
+      sessionState: createSessionTurnState(),
+      cacheRetention: 'short' as const,
+      // A large local catalog can add turn-specific suggestions after the static prefix.
+      skillPreferences: () => ({
+        disabledSources: SkillSourceSchema.options.filter((source) => source.startsWith('user-')),
+        disabledSkills: []
+      })
+    }
 
     const turn1User = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Turn 1' }] }
     const captured1 = await captureTurnContext(
       turn1User,
       { cwd, projectId: 'project', contextMessages: undefined },
-      { sessionId: 'sess-ring1', sessionState, cacheRetention: 'short' },
+      options,
       signal
     )
     const handle1 = {
@@ -465,7 +475,7 @@ describe('Turn context skill admission', () => {
     const captured2 = await captureTurnContext(
       turn2User,
       { cwd, projectId: 'project', contextMessages: undefined },
-      { sessionId: 'sess-ring1', sessionState, cacheRetention: 'short' },
+      options,
       signal
     )
     const handle2 = {
