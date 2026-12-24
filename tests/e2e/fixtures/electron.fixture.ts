@@ -49,7 +49,11 @@ export const test = base.extend<ElectronFixtures>({
         throw new Error('Set MICO_E2E_EXECUTABLE_PATH to the packaged application executable.')
       electronApp = await electron.launch({
         ...(testInfo.project.name === 'packaged-smoke'
-          ? { executablePath, args: [] }
+          ? {
+              executablePath,
+              // An ad hoc signed build can block on a Keychain prompt before the first window.
+              args: process.platform === 'darwin' ? ['--use-mock-keychain'] : []
+            }
           : { args: ['.'] }),
         env: {
           ...process.env,
