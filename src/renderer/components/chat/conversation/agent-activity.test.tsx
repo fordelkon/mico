@@ -612,7 +612,7 @@ describe('ToolTrace', () => {
     expect(summary).toHaveTextContent('rustc 1.95.0')
   })
 
-  it('user expands a running command when output arrives, then stdout and stderr are available', () => {
+  it('user expands a running command when output arrives, then stdout and stderr render calmly without an Errors label', () => {
     render(
       <ToolTrace
         part={{
@@ -632,14 +632,67 @@ describe('ToolTrace', () => {
 
     expect(screen.queryByRole('log')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Bash pnpm test Live output' }))
-    const output = screen
-      .getAllByTestId('code-block')
-      .find((block) => block.getAttribute('data-state') === 'streaming')
-    expect(output).toHaveAttribute('data-state', 'streaming')
-    expect(screen.getAllByText('12 tests passed').length).toBeGreaterThan(0)
-    expect(screen.getByText('Errors')).toBeVisible()
-    expect(screen.getByText('warning: cached')).toBeVisible()
+    const terminal = screen.getByRole('log', { name: 'Terminal output' })
+    expect(terminal.closest('[data-state="streaming"]')).toHaveAttribute('aria-busy', 'true')
+    expect(terminal).not.toHaveAttribute('data-error')
+    expect(screen.queryByText('Errors')).not.toBeInTheDocument()
+    expect(terminal).toHaveTextContent('12 tests passed')
+    expect(terminal).toHaveTextContent('warning: cached')
     expect(screen.getAllByRole('log')).toHaveLength(1)
+  })
+
+  it('user expands a failed command when only errorText carries output, then the error body is shown instead of No output', () => {
+    render(
+      <ToolTrace
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'bash-failed-body',
+          toolName: 'Bash',
+          state: 'output-error',
+          input: { command: 'cargo build' },
+          errorText: 'Command exited with code 101\n\nerror[E0425]: cannot find value `missing`'
+        }}
+      />
+    )
+
+    const terminal = screen.getByRole('log', { name: 'Terminal output' })
+    expect(terminal).toHaveAttribute('data-error', 'true')
+    expect(terminal).toHaveTextContent('error[E0425]: cannot find value `missing`')
+    expect(terminal).not.toHaveTextContent('Command exited with code 101')
+  })
+
+  it('user sees final command output when a run succeeds after streaming stderr, then settled output replaces live deltas', () => {
+    const part = {
+      type: 'dynamic-tool' as const,
+      toolCallId: 'bash-cargo-run',
+      toolName: 'Bash',
+      input: { command: 'cargo run --release' },
+      liveOutput: {
+        preview: '',
+        stdout: '',
+        stderr:
+          '    Finished `release` profile [optimized] target(s) in 0.00s\n     Running `target/release/app`\n'
+      }
+    }
+    const { rerender } = render(<ToolTrace part={{ ...part, state: 'input-available' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Bash cargo run --release Live output' }))
+    expect(screen.queryByText('Errors')).not.toBeInTheDocument()
+
+    rerender(
+      <ToolTrace
+        part={{
+          ...part,
+          state: 'output-available',
+          output:
+            '    Finished `release` profile [optimized] target(s) in 0.00s\n     Running `target/release/app`\nApp ready'
+        }}
+      />
+    )
+
+    const terminal = screen.getByRole('log', { name: 'Terminal output' })
+    expect(terminal).not.toHaveAttribute('data-error')
+    expect(screen.queryByText('Errors')).not.toBeInTheDocument()
+    expect(terminal).toHaveTextContent('App ready')
   })
 
   it('user waits for a command when output streams, then elapsed time appears after 5 seconds', async () => {

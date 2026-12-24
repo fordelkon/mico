@@ -171,6 +171,8 @@ console.error('Diagnostic output')
   try {
     await expect(output).toContainText('Output line 40')
     await expect(output).toContainText('Diagnostic output')
+    await expect(output).not.toHaveAttribute('data-error', 'true')
+    await expect(app.window.getByText('Errors', { exact: true })).toHaveCount(0)
     await expect(app.window.getByTitle('node trace-command.cjs', { exact: true })).toBeVisible()
   } finally {
     await writeFile(join(app.workspaceDir, 'continue.txt'), 'continue')

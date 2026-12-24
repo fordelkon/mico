@@ -82,6 +82,58 @@ describe('ChatMessage', () => {
     const output = screen.getByRole('log', { name: 'Terminal output' })
     expect(output.textContent?.match(/first/g)).toHaveLength(1)
   })
+
+  it('user follows a running command when stderr precedes stdout, then streamed output stays chronological without Errors', async () => {
+    const user = userEvent.setup()
+    const message: MicoUIMessage = {
+      id: 'cargo-stream',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'cargo-run',
+          toolName: 'Bash',
+          state: 'input-available',
+          input: { command: 'cargo run --release' }
+        },
+        {
+          type: 'data-tool-output-delta',
+          data: {
+            toolCallId: 'cargo-run',
+            toolName: 'Bash',
+            stream: 'stderr',
+            delta: '    Finished `release` profile [optimized] target(s) in 0.00s\n'
+          }
+        },
+        {
+          type: 'data-tool-output-delta',
+          data: {
+            toolCallId: 'cargo-run',
+            toolName: 'Bash',
+            stream: 'stderr',
+            delta: '     Running `target/release/app`\n'
+          }
+        },
+        {
+          type: 'data-tool-output-delta',
+          data: {
+            toolCallId: 'cargo-run',
+            toolName: 'Bash',
+            stream: 'stdout',
+            delta: 'Ready on port 3000\n'
+          }
+        }
+      ]
+    }
+    render(<ChatMessage message={message} isStreaming />)
+    await user.click(screen.getByRole('button', { name: /Bash cargo run --release/ }))
+    const output = screen.getByRole('log', { name: 'Terminal output' })
+    expect(screen.queryByText('Errors')).not.toBeInTheDocument()
+    const text = output.textContent ?? ''
+    expect(text.indexOf('Running `target/release/app`')).toBeLessThan(
+      text.indexOf('Ready on port 3000')
+    )
+  })
   it.each(['', 'Review these files'])(
     'user sees document names and sizes with text %j when rendering, then copying includes them',
     async (text) => {

@@ -40,7 +40,12 @@ type ToolDescription = {
   fullDetail?: string
   title: string
 }
+type ToolOutputStreamChunk = {
+  stream: 'stdout' | 'stderr'
+  text: string
+}
 type ToolOutputDelta = {
+  chunks?: ToolOutputStreamChunk[]
   preview: string
   stderr: string
   stdout: string
@@ -681,7 +686,9 @@ const ToolTrace = React.memo(function ToolTrace({
                 ? (hasOpened || isExpanded) && (
                     <ToolTracePresentationView
                       command={input.success ? input.data.command : undefined}
+                      errorText={part.state === 'output-error' ? part.errorText : undefined}
                       isDraft={activityState !== 'completed'}
+                      isError={isFailed}
                       isStreaming={isRunning}
                       liveOutput={part.liveOutput}
                       path={input.success ? input.data.path : undefined}
@@ -705,6 +712,8 @@ export {
   getToolActivityState,
   type ToolActivityPart,
   type ToolActivityState,
+  type ToolOutputDelta,
+  type ToolOutputStreamChunk,
   ToolNode,
   type ToolNodeState,
   ToolTrace

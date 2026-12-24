@@ -22,7 +22,7 @@ describe('Terminal output following', () => {
     )
 
     const viewport = screen.getByRole('log', { name: 'Terminal output' })
-    expect(viewport).toHaveTextContent('errorplain text')
+    expect(viewport).toHaveTextContent('error plain text')
     expect(viewport).toHaveTextContent('visible link')
     expect(viewport).toHaveTextContent('finished')
     expect(viewport).toHaveTextContent('warning')
@@ -102,5 +102,65 @@ describe('Terminal output following', () => {
 
     await user.click(screen.getByRole('button', { name: 'Collapse output' }))
     expect(viewport).not.toHaveAttribute('data-expanded')
+  })
+
+  it('user inspects progress written to stderr when a command is running, then it is not labeled as an error and copies in order', async () => {
+    const user = userEvent.setup()
+    // SAFETY: jsdom exposes no real clipboard; the spy is the seam for asserting what the user copies.
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    render(
+      <BashToolTrace
+        chunks={[
+          {
+            stream: 'stderr',
+            text: '    Finished `release` profile [optimized] target(s) in 0.00s\n     Running `target/release/app`\n'
+          },
+          { stream: 'stdout', text: 'Listening on :8080\n' }
+        ]}
+        command="cargo run --release"
+        isStreaming
+        isTruncated={false}
+        output="Listening on :8080\n"
+        stderr={
+          '    Finished `release` profile [optimized] target(s) in 0.00s\n     Running `target/release/app`\n'
+        }
+      />
+    )
+
+    const viewport = screen.getByRole('log', { name: 'Terminal output' })
+    expect(viewport).not.toHaveAttribute('data-error')
+    expect(screen.queryByText('Errors')).not.toBeInTheDocument()
+    const content = viewport.textContent ?? ''
+    expect(content.indexOf('Running `target/release/app`')).toBeLessThan(
+      content.indexOf('Listening on :8080')
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Copy output' }))
+    expect(writeText).toHaveBeenCalledWith(
+      '    Finished `release` profile [optimized] target(s) in 0.00s\n     Running `target/release/app`\nListening on :8080\n'
+    )
+    expect(screen.getByRole('button', { name: 'Copied output' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Wrap lines' }))
+    expect(screen.getByRole('button', { name: 'Disable line wrap' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+  })
+
+  it('user inspects a failed shell trace when stderr is present, then the terminal marks failure state', () => {
+    render(
+      <BashToolTrace
+        command="cargo test"
+        isError
+        isTruncated={false}
+        output="running 1 test"
+        stderr="error: test failed"
+      />
+    )
+
+    const viewport = screen.getByRole('log', { name: 'Terminal output' })
+    expect(viewport).toHaveAttribute('data-error', 'true')
+    expect(document.querySelector('[data-stream="stderr"]')).toHaveTextContent('error: test failed')
   })
 })

@@ -106,6 +106,17 @@ function isToolOutputDeltaPart(part: AssistantSourcePart): part is ToolOutputDel
   return part.type === 'data-tool-output-delta'
 }
 
+function isSameOutputChunks(
+  previous: NonNullable<ToolActivityPart['liveOutput']>['chunks'],
+  next: NonNullable<ToolActivityPart['liveOutput']>['chunks']
+): boolean {
+  if (previous === next) return true
+  if (!previous || !next || previous.length !== next.length) return false
+  return previous.every(
+    (chunk, index) => chunk.stream === next[index].stream && chunk.text === next[index].text
+  )
+}
+
 function isSameLiveOutput(
   previous: ToolActivityPart['liveOutput'],
   next: ToolActivityPart['liveOutput']
@@ -116,7 +127,8 @@ function isSameLiveOutput(
     previous.preview === next.preview &&
     previous.stdout === next.stdout &&
     previous.stderr === next.stderr &&
-    previous.lastStream === next.lastStream
+    previous.lastStream === next.lastStream &&
+    isSameOutputChunks(previous.chunks, next.chunks)
   )
 }
 
@@ -265,6 +277,19 @@ function groupAssistantParts(
           stdout: ''
         }
         liveOutput[part.data.stream] += part.data.delta
+        if (
+          (part.data.stream === 'stdout' || part.data.stream === 'stderr') &&
+          part.data.delta.length > 0
+        ) {
+          const chunks = liveOutput.chunks ?? []
+          const lastChunk = chunks.at(-1)
+          if (lastChunk && lastChunk.stream === part.data.stream) {
+            lastChunk.text += part.data.delta
+          } else {
+            chunks.push({ stream: part.data.stream, text: part.data.delta })
+          }
+          liveOutput.chunks = chunks
+        }
         liveOutput.lastStream = part.data.stream
         target.liveOutput = liveOutput
       }

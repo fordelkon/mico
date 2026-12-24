@@ -468,6 +468,14 @@
   }
 }
 
+.tool-trace__terminal-bar {
+  background: transparent;
+}
+
+.tool-trace__terminal-bar:first-child {
+  background: var(--surface-code-header);
+}
+
 .agent-activity__terminal-viewport {
   max-height: 16rem;
   overflow: auto;
@@ -479,20 +487,8 @@
   max-height: 36rem;
 }
 
-.agent-activity__terminal-viewport [data-stream="stderr"] {
-  border-top: 1px solid var(--chat-stderr-border);
-  background: var(--chat-stderr-surface);
-}
-
-.agent-activity__terminal-viewport [data-stream="stderr"]:first-child {
-  border-top: 0;
-}
-
-.agent-activity__terminal-viewport
-  [data-stream="stderr"]
-  [data-slot="code-block"]
-  > div:first-child
-  > span:first-child {
+/* CLI tools routinely write progress/status to stderr; highlight stderr as destructive only when the command failed. */
+.agent-activity__terminal-viewport[data-error="true"] [data-stream="stderr"] {
   color: var(--destructive);
 }
 
@@ -656,7 +652,7 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
 
 .tool-trace__command {
   margin: 0;
-  padding: 0.625rem 0.75rem;
+  padding: 0.5rem 0.625rem 0.5rem 0.75rem;
   border-bottom: 1px solid var(--border-hairline);
   background: var(--surface-code-header);
   white-space: pre-wrap;

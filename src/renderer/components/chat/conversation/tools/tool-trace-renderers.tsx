@@ -1,11 +1,11 @@
-import * as React from 'react'
 import type { ChatToolTracePresentation } from '@mico/coding-agent/contracts'
+import * as React from 'react'
 
 import { BashToolTrace } from './bash-tool-trace'
 import { EditToolTrace } from './edit-tool-trace'
+import { getToolCodeLanguage, ToolCodePreview } from './tool-code-preview'
+import type { ToolOutputDelta, ToolOutputStreamChunk } from './tool-trace'
 import { WriteToolTrace } from './write-tool-trace'
-import { ToolCodePreview } from './tool-code-preview'
-import { getToolCodeLanguage } from './tool-code-preview'
 
 function searchDetails(content: string): string {
   const lines = content.split('\n')
@@ -14,18 +14,82 @@ function searchDetails(content: string): string {
     : content
 }
 
+function normalizeBashContent(content: string): string {
+  return content.trim() === '(no output)' ? '' : content
+}
+
+function extractBashErrorBody(errorText: string | undefined): string {
+  if (!errorText) return ''
+  const separator = errorText.indexOf('\n\n')
+  if (separator < 0) return ''
+  return normalizeBashContent(errorText.slice(separator + 2))
+}
+
+type ResolvedBashOutput = {
+  chunks?: readonly ToolOutputStreamChunk[]
+  output: string
+  stderr?: string
+}
+
+function resolveBashOutput({
+  errorText,
+  isError,
+  isStreaming,
+  liveOutput,
+  presentationContent
+}: {
+  errorText?: string
+  isError: boolean
+  isStreaming: boolean
+  liveOutput?: ToolOutputDelta
+  presentationContent: string
+}): ResolvedBashOutput {
+  const hasLive = Boolean(
+    liveOutput && (liveOutput.stdout || liveOutput.stderr || liveOutput.chunks?.length)
+  )
+  if (isStreaming) {
+    return {
+      chunks: liveOutput?.chunks,
+      output: liveOutput?.stdout ?? '',
+      stderr: liveOutput?.stderr || undefined
+    }
+  }
+  const normalizedContent = normalizeBashContent(presentationContent)
+  if (normalizedContent) {
+    return { output: normalizedContent }
+  }
+  if (isError) {
+    const errorBody = extractBashErrorBody(errorText)
+    if (errorBody && (!hasLive || errorBody.includes('[Output truncated'))) {
+      return { output: errorBody }
+    }
+  }
+  if (hasLive && liveOutput) {
+    return {
+      chunks: liveOutput.chunks,
+      output: liveOutput.stdout,
+      stderr: liveOutput.stderr || undefined
+    }
+  }
+  return { output: '' }
+}
+
 function ToolTracePresentationView({
   command,
+  errorText,
   isDraft = false,
+  isError = false,
   isStreaming = false,
   liveOutput,
   path,
   presentation
 }: {
   command?: string
+  errorText?: string
   isDraft?: boolean
+  isError?: boolean
   isStreaming?: boolean
-  liveOutput?: { preview: string; stderr: string; stdout: string }
+  liveOutput?: ToolOutputDelta
   path?: string
   presentation: ChatToolTracePresentation
 }): React.JSX.Element {
@@ -39,16 +103,26 @@ function ToolTracePresentationView({
         language={getToolCodeLanguage(path)}
       />
     )
-  if (presentation.type === 'bash')
+  if (presentation.type === 'bash') {
+    const bashOutput = resolveBashOutput({
+      errorText,
+      isError,
+      isStreaming,
+      liveOutput,
+      presentationContent: presentation.content
+    })
     return (
       <BashToolTrace
+        chunks={bashOutput.chunks}
         command={command}
+        isError={isError}
         isStreaming={isStreaming}
-        output={liveOutput ? liveOutput.stdout : presentation.content}
-        stderr={liveOutput?.stderr}
+        output={bashOutput.output}
+        stderr={bashOutput.stderr}
         isTruncated={presentation.isTruncated}
       />
     )
+  }
   if (presentation.type === 'read')
     return (
       <ToolCodePreview
