@@ -378,7 +378,7 @@ describe('Memories', () => {
       first.remember({ ...preference, scope: 'project', key: 'first' }),
       second.remember({ ...preference, scope: 'project', key: 'second' })
     ])
-    const restored = new Memories({ directory }).openContext({ projectId: 'project-a' })
+    const restored = trackOwner(new Memories({ directory })).openContext({ projectId: 'project-a' })
     const result = await restored.search({ query: 'Chinese', scope: 'project' })
     expect(result.records.map(({ key }) => key).sort()).toEqual(['first', 'second'])
   })
@@ -406,7 +406,7 @@ describe('Memories', () => {
     expect(
       await context.forget({ scope: 'user', key: preference.key, expectedRevision: 1 })
     ).toEqual({ scope: 'user', key: preference.key, revision: 2, deleted: true })
-    const restored = new Memories({ directory }).openContext({})
+    const restored = trackOwner(new Memories({ directory })).openContext({})
     await expect(restored.remember({ ...preference, expectedRevision: 1 })).rejects.toThrow(
       'current revision 2'
     )
@@ -437,9 +437,8 @@ describe('Memories', () => {
     const saving = context.remember(preference, controller.signal)
     controller.abort(new Error('Memory save cancelled.'))
     await expect(saving).rejects.toThrow('Memory save cancelled.')
-    expect(
-      (await new Memories({ directory }).openContext({}).search({ query: 'Chinese' })).records
-    ).toEqual([])
+    const restored = trackOwner(new Memories({ directory })).openContext({})
+    expect((await restored.search({ query: 'Chinese' })).records).toEqual([])
     expect(await context.remember(preference)).toMatchObject({ revision: 1 })
   })
 

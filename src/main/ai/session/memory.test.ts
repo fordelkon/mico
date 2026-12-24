@@ -94,34 +94,33 @@ describe('Conversation memory', () => {
         return textReply('Done.')
       }
     }))
+    const firstMemories = new Memories({ directory })
     const first = new SessionHost({
       database,
       models,
-      memories: new Memories({ directory }),
+      memories: firstMemories,
       getTitleOptions: disableTitles,
       skillPreferences: isolatedSkillPreferences
     })
-    const original = first.sessions.createSession({
-      title: 'Learning',
-      projectId: 'alpha',
-      cwd: alpha,
-      defaultProfile: null
-    })
-    const events = await send(first, request(original.id, 'learn'))
-    expect(events.at(-1)?.type).toBe('finish')
-    expect(
-      events.some((event) => event.type === 'chunk' && event.chunk.type === 'data-tool-permission')
-    ).toBe(true)
-    await first.agent.drain()
+    try {
+      const original = first.sessions.createSession({
+        title: 'Learning',
+        projectId: 'alpha',
+        cwd: alpha,
+        defaultProfile: null
+      })
+      const events = await send(first, request(original.id, 'learn'))
+      expect(events.at(-1)?.type).toBe('finish')
+      expect(
+        events.some(
+          (event) => event.type === 'chunk' && event.chunk.type === 'data-tool-permission'
+        )
+      ).toBe(true)
+    } finally {
+      await first.agent.drain().finally(() => firstMemories.close())
+    }
 
     const memories = new Memories({ directory })
-    await memories.openContext({ projectId: 'alpha' }).remember({
-      scope: 'project',
-      category: 'reference',
-      key: 'import-policy',
-      summary: 'Check the importer contract.',
-      content: 'Full importer record stays on demand.'
-    })
     const reopened = new SessionHost({
       database,
       models,
@@ -130,6 +129,13 @@ describe('Conversation memory', () => {
       skillPreferences: isolatedSkillPreferences
     })
     try {
+      await memories.openContext({ projectId: 'alpha' }).remember({
+        scope: 'project',
+        category: 'reference',
+        key: 'import-policy',
+        summary: 'Check the importer contract.',
+        content: 'Full importer record stays on demand.'
+      })
       const otherProject = reopened.sessions.createSession({
         title: 'Other project',
         projectId: 'beta',
@@ -199,7 +205,7 @@ describe('Conversation memory', () => {
       )
       expect(JSON.stringify(inputs.at(-1)?.messages)).toContain('Prefer detailed explanations.')
     } finally {
-      await reopened.agent.drain()
+      await reopened.agent.drain().finally(() => memories.close())
     }
   })
 })
