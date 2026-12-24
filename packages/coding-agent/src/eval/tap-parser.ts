@@ -48,7 +48,8 @@ function isBareTestFilePlaceholder(
   normalizedTestFiles: readonly string[]
 ): boolean {
   if (normalizedTestFiles.length === 0) return false
-  const cleaned = normalizeTapPath(description.replace(/^-\s+/, ''))
+  // Node's TAP reporter escapes each Windows path separator as two backslashes.
+  const cleaned = normalizeTapPath(description.replace(/^-\s+/, '').replaceAll('\\\\', '\\'))
   if (cleaned.length === 0) return false
   return normalizedTestFiles.some((file) => cleaned === file || cleaned.endsWith(`/${file}`))
 }

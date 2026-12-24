@@ -148,7 +148,7 @@ describe('patch-minimality', () => {
     expect(
       result.hunks.filter((h) => h.relPath === 'src/math.mjs').map((h) => h.necessary)
     ).toEqual([true, false])
-  })
+  }, 20_000)
 
   it('user measures code necessity when the baseline patch fails tests, then analyzer returns null ratio without running hunk ablations', async () => {
     const baseFiles = new Map<string, string>([

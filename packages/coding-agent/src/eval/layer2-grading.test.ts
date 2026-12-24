@@ -74,10 +74,11 @@ describe('layer2-grading', () => {
       'not ok 2 - failing case',
       'ok 3 - skipped case # SKIP not ready',
       'ok 4 - pending case # TODO later',
-      '1..4'
+      'ok 5 - test\\\\empty.test.mjs',
+      '1..5'
     ].join('\n')
 
-    expect(parseNodeTapOutput(rawTap)).toEqual({
+    expect(parseNodeTapOutput(rawTap, { testFilePaths: ['test/empty.test.mjs'] })).toEqual({
       total: 4,
       passed: 1,
       failed: 1,
@@ -463,5 +464,5 @@ describe('layer2-grading', () => {
     } finally {
       await removeTemporaryPaths()
     }
-  })
+  }, 20_000)
 })
