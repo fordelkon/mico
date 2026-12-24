@@ -263,7 +263,11 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
       <div
         aria-label={bodyAriaLabel}
         aria-live={bodyAriaLive ?? (isStreaming && !outputLabel ? 'polite' : undefined)}
-        className={cn('overflow-x-auto', outputLabel ? 'py-2' : 'py-3', bodyClassName)}
+        className={cn(
+          'overflow-x-auto overscroll-x-contain',
+          outputLabel ? 'py-2' : 'py-3',
+          bodyClassName
+        )}
         onScroll={onBodyScroll}
         ref={bodyRef}
         role={bodyRole ?? (isStreaming && !outputLabel ? 'log' : undefined)}

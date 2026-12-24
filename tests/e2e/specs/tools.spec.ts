@@ -493,3 +493,154 @@ test('user opens $ with discovery warnings when invoking a manual skill, then wa
     'Completed the follow-up.'
   )
 })
+
+test('user scrolls over expanded tool and reasoning panels when reading a long chat, then scrolling chains to the chat', async ({
+  app,
+  provider
+}) => {
+  const page = app.window
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await disableVerificationGate(page)
+  await selectWorkspace(app)
+  await writeFile(
+    join(app.workspaceDir, 'long-file.txt'),
+    Array.from({ length: 60 }, (_, index) => `File line ${index + 1}`).join('\n')
+  )
+  await writeFile(
+    join(app.workspaceDir, 'wide-line.txt'),
+    `short line\n${'wide-segment/'.repeat(40)}end.ts`
+  )
+  await writeFile(
+    join(app.workspaceDir, 'long-output.cjs'),
+    `console.log(Array.from({ length: 60 }, (_, i) => i === 0 ? 'wide-' + 'x'.repeat(300) : 'Terminal line ' + (i + 1)).join('\\n'))`
+  )
+
+  const longTranscript = Array.from(
+    { length: 40 },
+    (_, index) => `Earlier paragraph ${index + 1} with enough content to fill the transcript.`
+  ).join('\n\n')
+  provider.enqueue({ type: 'text', text: longTranscript })
+  await sendUserMessage(page, 'Create conversation history above the tool chain.')
+
+  const longReasoning = Array.from(
+    { length: 45 },
+    (_, index) => `Reasoning step ${index + 1}: checking details before running tools.`
+  ).join('\n')
+  provider.enqueue({
+    type: 'tool',
+    name: 'Read',
+    id: 'read-long-file',
+    reasoning: longReasoning,
+    input: { file_path: 'long-file.txt' }
+  })
+  provider.enqueue({
+    type: 'tool',
+    name: 'Bash',
+    id: 'run-long-output',
+    input: { command: 'node long-output.cjs' }
+  })
+  provider.enqueue({
+    type: 'tool',
+    name: 'Read',
+    id: 'read-wide-file',
+    input: { file_path: 'wide-line.txt' }
+  })
+  provider.enqueue({ type: 'text', text: longTranscript })
+
+  await composer(page).fill('Inspect the long file and command output.')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  await page
+    .getByRole('group', { name: 'Approval for Bash', exact: true })
+    .getByRole('button', { name: 'Allow once' })
+    .click()
+  await waitForReply(page, assistantMessages(page).last())
+
+  await page.getByRole('button', { name: 'Read 2 files, Ran 1 command', exact: true }).click()
+  await page.getByRole('button', { name: 'Thought', exact: true }).click()
+  await page.getByRole('button', { name: /^Read long-file\.txt/ }).click()
+  await page.getByRole('button', { name: /^Bash node long-output\.cjs/ }).click()
+  await page.getByRole('button', { name: /^Read wide-line\.txt/ }).click()
+
+  const chatViewport = page.getByRole('region', { name: 'Messages', exact: true })
+  const filePanels = page.getByRole('log', { name: 'File content' })
+  const verticallyOverflowingPanels = [
+    page.getByLabel('Reasoning', { exact: true }),
+    filePanels.first(),
+    page.getByRole('log', { name: 'Terminal output' })
+  ]
+
+  for (const panel of verticallyOverflowingPanels) {
+    await panel.scrollIntoViewIfNeeded()
+    await expect(panel).toBeVisible()
+
+    // Ensure the inner panel overflows and can scroll internally.
+    const innerScrollable = await panel.evaluate((element) => {
+      element.scrollTop = 0
+      return element.scrollHeight > element.clientHeight + 40
+    })
+    expect(innerScrollable).toBe(true)
+
+    await panel.hover()
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+
+    // Scroll to the inner bottom edge, then verify further downward wheel scrolls the chat.
+    await panel.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    await panel.scrollIntoViewIfNeeded()
+    await panel.hover()
+    const beforeDown = await chatViewport.evaluate((element) => ({
+      scrollTop: element.scrollTop,
+      remainingDown: element.scrollHeight - element.clientHeight - element.scrollTop
+    }))
+    expect(beforeDown.remainingDown).toBeGreaterThan(100)
+    await page.mouse.wheel(0, 300)
+    await expect
+      .poll(() => chatViewport.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(beforeDown.scrollTop)
+
+    // Scroll to the inner top edge, then verify upward wheel chains directly to the chat.
+    await panel.evaluate((element) => {
+      element.scrollTop = 0
+    })
+    await panel.scrollIntoViewIfNeeded()
+    await panel.hover()
+    const chatBeforeWheelUp = await chatViewport.evaluate((element) => element.scrollTop)
+    expect(chatBeforeWheelUp).toBeGreaterThan(100)
+    await page.mouse.wheel(0, -300)
+    await expect
+      .poll(() => chatViewport.evaluate((element) => element.scrollTop))
+      .toBeLessThan(chatBeforeWheelUp)
+  }
+
+  // A short panel that overflows only horizontally must still hand vertical wheel scrolling to the chat.
+  const widePanel = filePanels.nth(1)
+  await widePanel.scrollIntoViewIfNeeded()
+  await expect(widePanel).toBeVisible()
+  expect(
+    await widePanel.evaluate(
+      (element) =>
+        element.scrollWidth > element.clientWidth && element.scrollHeight <= element.clientHeight
+    )
+  ).toBe(true)
+  await widePanel.hover()
+  const beforeWideDown = await chatViewport.evaluate((element) => ({
+    scrollTop: element.scrollTop,
+    remainingDown: element.scrollHeight - element.clientHeight - element.scrollTop
+  }))
+  expect(beforeWideDown.remainingDown).toBeGreaterThan(100)
+  await page.mouse.wheel(0, 300)
+  await expect
+    .poll(() => chatViewport.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(beforeWideDown.scrollTop)
+
+  await widePanel.scrollIntoViewIfNeeded()
+  await widePanel.hover()
+  const chatBeforeWideUp = await chatViewport.evaluate((element) => element.scrollTop)
+  expect(chatBeforeWideUp).toBeGreaterThan(100)
+  await page.mouse.wheel(0, -300)
+  await expect
+    .poll(() => chatViewport.evaluate((element) => element.scrollTop))
+    .toBeLessThan(chatBeforeWideUp)
+})

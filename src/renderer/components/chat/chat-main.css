@@ -309,9 +309,10 @@
   text-overflow: ellipsis;
 }
 
+/* Keep horizontal overscroll contained while letting vertical scrolling chain to the chat transcript. */
 .tool-trace__content {
   max-height: 20rem;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
 }
 
@@ -371,7 +372,7 @@
 .thinking-block__reading {
   max-height: 20rem;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
   padding: 0.25rem 0.75rem 0.5rem 0;
   color: var(--text-secondary);
@@ -470,7 +471,7 @@
 .agent-activity__terminal-viewport {
   max-height: 16rem;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
 }
 
