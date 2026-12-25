@@ -422,7 +422,11 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
     // Seatbelt runner receives denyNetwork, scrubbed env, and main-repo hooks protection.
     expect(captured[0]?.command).toBe(MACOS_SANDBOX_EXEC)
     expect(captured[0]?.args[1]).toContain('(deny network*)')
-    expect(captured[0]?.args[1]).toContain(canonicalMainHooks)
+    // Seatbelt embeds quoted paths in a profile, while bwrap receives raw argv paths.
+    const deniedReads = captured[0]?.args[1].split('(deny file-read*\n')[1]?.split('\n)')[0]
+    const hooksLiteral = JSON.stringify(canonicalMainHooks)
+    expect(deniedReads).toContain(`(literal ${hooksLiteral})`)
+    expect(deniedReads).toContain(`(subpath ${hooksLiteral})`)
     expect(captured[0]?.options.env?.OPENAI_API_KEY).toBeUndefined()
     expect(captured[0]?.options.env?.GITHUB_TOKEN).toBeUndefined()
 

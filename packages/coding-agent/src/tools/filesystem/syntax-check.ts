@@ -1,8 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
-import { extname } from 'node:path'
+import { delimiter, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { Script } from 'node:vm'
 import { parseAllDocuments } from 'yaml'
+import { scrubbedParentEnv } from '../operations/process'
 
 const SYNTAX_CHECK_TIMEOUT_MS = 1_500
 const MAX_SYNTAX_ERROR_CHARS = 500
@@ -25,13 +27,25 @@ function hasErrorCode(error: Error, code: string): boolean {
   return 'code' in error && error.code === code
 }
 
+function checkerEnvironment(command: string): NodeJS.ProcessEnv {
+  const env = scrubbedParentEnv()
+  // Syntax checks must not load ambient scripts, even before the parser starts.
+  for (const key of Object.keys(env)) {
+    if (/^(?:NODE_OPTIONS|BASH_ENV|ENV|SHELLOPTS|BASHOPTS)$/i.test(key)) delete env[key]
+  }
+  if (command === process.execPath && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
+  env.LC_ALL = 'C'
+  return env
+}
+
 function checkNodeSyntax(filePath: string, signal: AbortSignal): Promise<string | null> {
   if (signal.aborted) return Promise.resolve(null)
   return new Promise((resolve) => {
     const child = execFile(
       process.execPath,
-      ['--check', filePath],
+      ['--check', resolvePath(filePath)],
       {
+        env: checkerEnvironment(process.execPath),
         timeout: SYNTAX_CHECK_TIMEOUT_MS,
         maxBuffer: 32 * 1024,
         encoding: 'utf8',
@@ -83,6 +97,7 @@ function checkStdinCommandSyntax(
     let child: ReturnType<typeof spawn>
     try {
       child = spawn(command, args, {
+        env: checkerEnvironment(command),
         stdio: ['pipe', 'ignore', 'pipe'],
         windowsHide: true
       })
@@ -191,15 +206,28 @@ function checkPythonSyntax(
   )
 }
 
-function formatBashStderr(stderr: string): string {
-  if (process.platform === 'win32' && stderr.includes('Windows Subsystem for Linux')) {
-    return ''
+function findBashChecker(): string | undefined {
+  if (process.platform !== 'win32') return 'bash'
+  // The WindowsApps alias and System32 bash.exe start WSL, not a local parser.
+  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+  if (process.env.LOCALAPPDATA) roots.push(join(process.env.LOCALAPPDATA, 'Programs'))
+  for (const root of roots) {
+    if (!root || !isAbsolute(root)) continue
+    const candidate = join(root, 'Git', 'bin', 'bash.exe')
+    if (existsSync(candidate)) return candidate
   }
-  return stderr
+  for (const dir of (process.env.PATH ?? process.env.Path ?? '').split(delimiter)) {
+    if (!isAbsolute(dir) || /[\\/](?:WindowsApps|System32|SysWOW64)[\\/]?$/i.test(dir)) continue
+    const candidate = join(dir, 'bash.exe')
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
 }
 
 function checkBashSyntax(content: string, signal: AbortSignal): Promise<string | null> {
-  return checkStdinCommandSyntax('bash', ['-n'], content, signal, formatBashStderr)
+  const bash = findBashChecker()
+  if (!bash) return Promise.resolve(null)
+  return checkStdinCommandSyntax(bash, ['--noprofile', '--norc', '-n', '-s'], content, signal)
 }
 
 type StripResult =

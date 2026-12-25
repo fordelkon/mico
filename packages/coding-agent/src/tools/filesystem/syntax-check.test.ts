@@ -1,14 +1,32 @@
 import { readdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
-
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createEditTool } from './edit-tool'
 import { checkWrittenFileSyntax } from './syntax-check'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
 describe('syntax check', () => {
   afterEach(() => removeTemporaryPaths())
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('user checks file and stdin syntax when Node has preload options, then neither check runs the preload', async () => {
+    const cwd = await createTemporaryWorkspace('mico-syntax-preload-')
+    const marker = join(cwd, 'executed')
+    const js = join(cwd, 'input.cjs')
+    await writeFile(js, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`)
+    // Child process startup is the external seam. A checker must not inherit preloads.
+    vi.stubEnv(
+      'NODE_OPTIONS',
+      `--require "${join(cwd, 'unavailable-preload.cjs').replaceAll('\\', '/')}"`
+    )
+    const signal = new AbortController().signal
+    await expect(checkWrittenFileSyntax(js, '', signal)).resolves.toBeNull()
+    await expect(
+      checkWrittenFileSyntax(join(cwd, 'input.mts'), 'export const n: number = 1', signal)
+    ).resolves.toBeNull()
+    await expect(stat(marker)).rejects.toThrow(/ENOENT/i)
+  })
 
   it('user writes valid ts, mts, cts, and d.ts files when checking syntax, then no syntax error is reported', async () => {
     const cwd = await createTemporaryWorkspace('mico-syntax-ok-')
@@ -210,18 +228,22 @@ describe('syntax check', () => {
 
     const validSh = [
       '#!/usr/bin/env bash',
-      `touch ${JSON.stringify(sideEffectMarker)}`,
+      `: > ${JSON.stringify(sideEffectMarker.replaceAll('\\', '/'))}`,
       'if [ -n "ok" ]; then',
       '  echo "hello"',
       'fi'
     ].join('\n')
     const brokenBash = ['if true; then', '  echo "unterminated"'].join('\n')
+    const startup = join(cwd, 'startup.sh')
+    await writeFile(startup, validSh)
+    vi.stubEnv('BASH_ENV', startup.replaceAll('\\', '/'))
 
     await expect(checkWrittenFileSyntax(join(cwd, 'run.sh'), validSh, signal)).resolves.toBeNull()
     await expect(stat(sideEffectMarker)).rejects.toThrow(/ENOENT/i)
 
     const shErr = await checkWrittenFileSyntax(join(cwd, 'broken.bash'), brokenBash, signal)
     expect(shErr).toContain('syntax error')
+    await expect(stat(sideEffectMarker)).rejects.toThrow(/ENOENT/i)
   })
 
   it('user aborts the signal when checking syntax across supported languages, then the checker returns null fail-open', async () => {
