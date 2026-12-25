@@ -2,6 +2,7 @@
   "name": "Mico",
   "version": "0.0.1-beta.2",
   "description": "An Electron application with React and TypeScript",
+  "license": "MIT",
   "main": "./out/main/index.js",
   "author": "example.com",
   "homepage": "https://electron-vite.org",

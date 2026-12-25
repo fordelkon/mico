@@ -145,4 +145,4 @@ Mico 的智能体运行时参考了 [Pi](https://github.com/earendil-works/pi)�
 
 ## 许可证
 
-[GNU Affero 通用公共许可证第 3 版](LICENSE)。
+[MIT 许可证](LICENSE)。

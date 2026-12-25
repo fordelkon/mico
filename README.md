@@ -145,4 +145,4 @@ Mico draws on [Pi](https://github.com/earendil-works/pi), [OpenAI Codex](https:/
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE).
+[MIT License](LICENSE).

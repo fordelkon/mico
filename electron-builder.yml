@@ -6,6 +6,9 @@ asarUnpack:
 directories:
   buildResources: build
 afterPack: scripts/prune-native-prebuilds.cjs
+extraResources:
+  - from: LICENSE
+    to: Mico-LICENSE.txt
 files:
   - 'out/**'
   - 'package.json'

@@ -70,9 +70,7 @@ function AboutSettings(): React.JSX.Element {
           <h2 className="font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
             Mico
           </h2>
-          <p className="text-xs text-text-tertiary">
-            Licensed under GNU Affero General Public License v3.0
-          </p>
+          <p className="text-xs text-text-tertiary">Licensed under the MIT License</p>
         </div>
       </SettingsSectionCard>
 
