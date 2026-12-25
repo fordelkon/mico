@@ -2,7 +2,7 @@ import { tooltipRecipe, useInk, useInkScope, useMergedRef } from '@mico/ui/lib/i
 import { cn } from '@mico/ui/lib/utils'
 import { Tooltip as TooltipPrimitive } from 'radix-ui'
 import * as React from 'react'
-import { isRestoringFocus } from './tooltip-focus'
+import { isRestoringFocus, onOverlayCloseAutoFocus } from './tooltip-focus'
 
 const TooltipProviderContext = React.createContext(false)
 
@@ -57,7 +57,21 @@ function TooltipTrigger({
       {...props}
       onFocus={(event) => {
         onFocus?.(event)
-        if (isRestoringFocus(event.currentTarget)) event.preventDefault()
+        if (isRestoringFocus(event.currentTarget)) {
+          event.preventDefault()
+          return
+        }
+        // Pointer clicks and programmatic focus restoration should not pop open or stick hover tooltips.
+        // Keyboard Tab navigation matches :focus-visible and remains fully accessible.
+        // Guard with :focus so synthetic jsdom focus events without activeElement keep working.
+        try {
+          const target = event.target instanceof Element ? event.target : event.currentTarget
+          if (target.matches(':focus') && !target.matches(':focus-visible')) {
+            event.preventDefault()
+          }
+        } catch {
+          // Ignore selector matching errors in synthetic environments.
+        }
       }}
     />
   )
@@ -95,7 +109,7 @@ function TooltipContent({
         {...scope}
         {...hostProps}
         className={cn(
-          'group/tooltip relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1 text-[11px] font-medium text-background shadow-md has-data-[slot=kbd]:pr-1.5 data-ink-ready:bg-transparent data-ink-ready:text-foreground data-ink-ready:shadow-none data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none',
+          'group/tooltip pointer-events-none relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1 text-[11px] font-medium text-background shadow-md has-data-[slot=kbd]:pr-1.5 data-ink-ready:bg-transparent data-ink-ready:text-foreground data-ink-ready:shadow-none data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none',
           className
         )}
         {...props}
@@ -108,4 +122,11 @@ function TooltipContent({
   )
 }
 
-export { EnsureTooltipProvider, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger }
+export {
+  EnsureTooltipProvider,
+  onOverlayCloseAutoFocus,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
+}

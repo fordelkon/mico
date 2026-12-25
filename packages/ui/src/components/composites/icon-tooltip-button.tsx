@@ -1,5 +1,3 @@
-import * as React from 'react'
-
 import { Button } from '@mico/ui/components/primitives/button'
 import {
   EnsureTooltipProvider,
@@ -7,6 +5,7 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui/components/primitives/tooltip'
+import * as React from 'react'
 
 type IconTooltipButtonProps = Omit<
   React.ComponentProps<typeof Button>,
@@ -22,7 +21,7 @@ type IconTooltipButtonProps = Omit<
   tooltipSide?: React.ComponentProps<typeof TooltipContent>['side']
   /** Alignment of the tooltip along that side. Defaults to `center`. */
   tooltipAlign?: React.ComponentProps<typeof TooltipContent>['align']
-  /** Distance between the tooltip and the button. Defaults to the Tooltip primitive's offset. */
+  /** Distance between the tooltip and the button. Defaults to 6. */
   tooltipSideOffset?: React.ComponentProps<typeof TooltipContent>['sideOffset']
   /**
    * Hover delay in milliseconds before opening the tooltip. Inherits from an enclosing
@@ -49,14 +48,18 @@ function IconTooltipButton({
   tooltipDelayDuration,
   tooltipDisabled = false,
   tooltipSide = 'top',
-  tooltipSideOffset,
+  tooltipSideOffset = 6,
   size = 'icon',
   variant = 'ghost',
   ...props
 }: IconTooltipButtonProps) {
   return (
     <EnsureTooltipProvider delayDuration={tooltipDelayDuration ?? 500}>
-      <Tooltip delayDuration={tooltipDelayDuration} open={tooltipDisabled ? false : undefined}>
+      <Tooltip
+        delayDuration={tooltipDelayDuration}
+        disableHoverableContent
+        open={tooltipDisabled ? false : undefined}
+      >
         <TooltipTrigger asChild>
           <Button aria-label={label} size={size} variant={variant} {...props}>
             {icon}
@@ -65,7 +68,7 @@ function IconTooltipButton({
         {tooltipDisabled ? null : (
           <TooltipContent
             align={tooltipAlign}
-            className="zoom-in-[.98] zoom-out-[.98] data-[state=delayed-open]:animation-duration-150 data-[state=delayed-open]:[animation-timing-function:ease-out] data-[state=instant-open]:animation-duration-150 data-[state=instant-open]:[animation-timing-function:ease-out] data-[state=closed]:animation-duration-50 data-[state=closed]:[animation-timing-function:ease-out] motion-reduce:animate-none"
+            className="pointer-events-none zoom-in-[.98] zoom-out-[.98] data-[state=delayed-open]:animation-duration-150 data-[state=delayed-open]:[animation-timing-function:ease-out] data-[state=instant-open]:animation-duration-150 data-[state=instant-open]:[animation-timing-function:ease-out] data-[state=closed]:animation-duration-50 data-[state=closed]:[animation-timing-function:ease-out] motion-reduce:animate-none"
             side={tooltipSide}
             sideOffset={tooltipSideOffset}
           >

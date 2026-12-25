@@ -1,4 +1,3 @@
-import { useReadingLayout } from './components/settings/appearances/reading-preferences'
 import {
   InkProvider,
   Separator,
@@ -15,7 +14,8 @@ import {
   ProviderLibraryProvider,
   useProviderLibraryActions
 } from './components/providers/provider-library'
-import { settingsItems, type SettingsPage } from './components/settings/settings-catalog'
+import { useReadingLayout } from './components/settings/appearances/reading-preferences'
+import { type SettingsPage, settingsItems } from './components/settings/settings-catalog'
 import { AppSidebar } from './components/sidebar/app-sidebar'
 import {
   readPersistedSidebarWidth,
@@ -98,6 +98,7 @@ function AppContent(): React.JSX.Element {
     ...SIDEBAR_RESIZE_BOUNDS,
     defaultWidth: readPersistedSidebarWidth()
   }))
+  const [sidebarToolbarHost, setSidebarToolbarHost] = React.useState<HTMLDivElement | null>(null)
   const activePageRef = React.useRef<'chat' | 'settings'>(activePage)
 
   React.useEffect(() => {
@@ -246,6 +247,7 @@ function AppContent(): React.JSX.Element {
         onSelectSettingsPage={handleSelectSettingsPage}
         settingsPage={settingsPage}
         settingsActive={activePage === 'settings'}
+        toolbarPortalTarget={sidebarToolbarHost}
       />
       <SidebarInset
         aria-label="Main content"
@@ -271,6 +273,7 @@ function AppContent(): React.JSX.Element {
           />
         )}
       </SidebarInset>
+      <div ref={setSidebarToolbarHost} className="contents" />
       <WindowControls />
     </SidebarProvider>
   )
@@ -281,7 +284,7 @@ function App(): React.JSX.Element {
   return (
     <InkProvider tier="lo" density={density}>
       <ProviderLibraryProvider>
-        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
+        <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
           <AppContent />
         </TooltipProvider>
       </ProviderLibraryProvider>

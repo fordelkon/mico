@@ -44,10 +44,9 @@
 }
 
 .app-sidebar__toolbar {
-  left: 0;
-  transform: translateX(var(--app-sidebar-toolbar-left));
+  left: var(--app-sidebar-toolbar-left);
   color: var(--sidebar-toolbar-foreground);
-  transition-property: transform;
+  transition-property: left;
 }
 
 .app-sidebar__toolbar .titlebar-button {

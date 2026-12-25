@@ -1,11 +1,5 @@
 'use client'
 
-import * as React from 'react'
-import { cva, type VariantProps } from 'class-variance-authority'
-import { Slot } from 'radix-ui'
-
-import { useIsMobile } from '@mico/ui/hooks/use-mobile'
-import { cn } from '@mico/ui/lib/utils'
 import { Button } from '@mico/ui/components/primitives/button'
 import { Input } from '@mico/ui/components/primitives/input'
 import { Separator } from '@mico/ui/components/primitives/separator'
@@ -23,7 +17,12 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui/components/primitives/tooltip'
+import { useIsMobile } from '@mico/ui/hooks/use-mobile'
+import { cn } from '@mico/ui/lib/utils'
+import { cva, type VariantProps } from 'class-variance-authority'
 import { PanelLeftIcon } from 'lucide-react'
+import { Slot } from 'radix-ui'
+import * as React from 'react'
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state'
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
@@ -64,6 +63,10 @@ type SidebarContextProps = {
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
 const SidebarCollapsibleContext = React.createContext(true)
+
+function useOptionalSidebar(): SidebarContextProps | null {
+  return React.useContext(SidebarContext)
+}
 
 function useSidebar() {
   const context = React.useContext(SidebarContext)
@@ -143,7 +146,13 @@ function SidebarProvider({
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
+      if (
+        event.key.toLowerCase() === SIDEBAR_KEYBOARD_SHORTCUT &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.defaultPrevented
+      ) {
         event.preventDefault()
         toggleSidebar()
       }
@@ -823,6 +832,7 @@ function SidebarMenuSubButton({
   )
 }
 
+export type { SidebarContextProps, SidebarResizeConfig }
 export {
   Sidebar,
   SidebarContent,
@@ -848,7 +858,6 @@ export {
   SidebarResizeHandle,
   SidebarSeparator,
   SidebarTrigger,
+  useOptionalSidebar,
   useSidebar
 }
-
-export type { SidebarResizeConfig }

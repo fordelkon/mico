@@ -3,6 +3,7 @@ import { stubWindowApi } from '@renderer/test/window-api'
 import type { Conversation } from '@renderer/types/chat'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSidebar, type AppSidebarProps } from './app-sidebar'
@@ -457,6 +458,59 @@ describe('AppSidebar', () => {
     await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }))
 
     expect(sidebar).toHaveAttribute('inert')
+  })
+
+  it('user toggles the sidebar when its toolbar portals after main content, then it collapses and expands', async () => {
+    const user = userEvent.setup()
+
+    function WorkspaceShell(): React.JSX.Element {
+      const [toolbarHost, setToolbarHost] = React.useState<HTMLDivElement | null>(null)
+      return (
+        <SidebarProvider>
+          <AppSidebar {...sidebarProps} toolbarPortalTarget={toolbarHost} />
+          <main aria-label="Main content">Workspace</main>
+          <div ref={setToolbarHost} className="contents" />
+        </SidebarProvider>
+      )
+    }
+
+    render(<WorkspaceShell />)
+
+    const main = screen.getByRole('main', { name: 'Main content' })
+    const toolbar = screen.getByRole('toolbar', { name: 'Sidebar actions' })
+    const toggle = screen.getByRole('button', { name: 'Toggle sidebar' })
+    const sidebar = screen.getByLabelText('Sidebar')
+
+    expect(Boolean(main.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+      true
+    )
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(sidebar).not.toHaveAttribute('inert')
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(sidebar).toHaveAttribute('inert')
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(sidebar).not.toHaveAttribute('inert')
+  })
+
+  it('user presses Cmd+B when toggling sidebar, then Ctrl+Alt+B and Cmd+Shift+B do not toggle it', () => {
+    renderSidebar()
+
+    const toggle = screen.getByRole('button', { name: 'Toggle sidebar' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true, altKey: true })
+    fireEvent.keyDown(window, { key: 'b', metaKey: true, shiftKey: true })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.keyDown(window, { key: 'b', metaKey: true })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.keyDown(window, { key: 'B', ctrlKey: true })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('user navigates to settings and back when a project was collapsed, then disclosure persists', async () => {

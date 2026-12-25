@@ -40,6 +40,7 @@ import {
   X
 } from 'lucide-react'
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { useAppearance } from '../appearance-provider'
 import type { SettingsPage } from '../settings/settings-main'
 import {
@@ -71,6 +72,7 @@ type AppSidebarProps = {
   onSelectSettingsPage?: (page: SettingsPage) => void
   settingsPage?: SettingsPage
   settingsActive: boolean
+  toolbarPortalTarget?: HTMLElement | null
 }
 
 const DEFAULT_COMMAND_CHATS_LIMIT = 6
@@ -104,7 +106,8 @@ function AppSidebar({
   onSelectProject,
   onSelectSettingsPage,
   settingsPage = 'providers',
-  settingsActive
+  settingsActive,
+  toolbarPortalTarget = null
 }: AppSidebarProps): React.JSX.Element {
   const { isMobile, openMobile, resize, state, toggleSidebar } = useSidebar()
   const { preference, setPreference } = useAppearance()
@@ -345,6 +348,72 @@ function AppSidebar({
     }
   }, [handleConversationSelection, shortcutTargets])
 
+  const toolbar = (
+    <div
+      aria-label="Sidebar actions"
+      className="app-sidebar__toolbar titlebar-control-group"
+      role="toolbar"
+    >
+      <IconTooltipButton
+        aria-expanded={sidebarExpanded}
+        className="app-sidebar__toggle titlebar-button"
+        icon={<PanelLeft aria-hidden="true" className="app-sidebar__toggle-icon" />}
+        ink={false}
+        label="Toggle sidebar"
+        onClick={toggleSidebar}
+        tooltip={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+      />
+      <IconTooltipButton
+        className="titlebar-button"
+        icon={<Search aria-hidden="true" />}
+        ink={false}
+        label="Search chats"
+        onClick={() => handleSearchOpenChange(true)}
+        tooltip={
+          <>
+            <span>Search chats and actions</span>
+            <Kbd ink={false} seed="shortcut-search">
+              {shortcutModifier} K
+            </Kbd>
+          </>
+        }
+      />
+      <IconTooltipButton
+        className="titlebar-button"
+        icon={
+          <IconSwap
+            from={<SquarePen />}
+            className="size-3.25"
+            state={settingsActive ? 'to' : 'from'}
+            to={<ArrowLeft />}
+          />
+        }
+        ink={false}
+        label={settingsActive ? 'Back' : 'New chat'}
+        onClick={
+          settingsActive
+            ? () => {
+                setFilter('')
+                onBackFromSettings()
+              }
+            : onNewChat
+        }
+        tooltip={
+          settingsActive ? (
+            'Back'
+          ) : (
+            <>
+              <span>New chat</span>
+              <Kbd ink={false} seed="shortcut-new-chat">
+                {shortcutModifier} N
+              </Kbd>
+            </>
+          )
+        }
+      />
+    </div>
+  )
+
   return (
     <>
       <Sidebar
@@ -525,69 +594,7 @@ function AppSidebar({
         <SidebarResizeHandle className="app-sidebar__resize-handle" />
       </Sidebar>
 
-      <div
-        aria-label="Sidebar actions"
-        className="app-sidebar__toolbar titlebar-control-group"
-        role="toolbar"
-      >
-        <IconTooltipButton
-          aria-expanded={sidebarExpanded}
-          className="app-sidebar__toggle titlebar-button"
-          icon={<PanelLeft aria-hidden="true" className="app-sidebar__toggle-icon" />}
-          ink={false}
-          label="Toggle sidebar"
-          onClick={toggleSidebar}
-          tooltip={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
-        />
-        <IconTooltipButton
-          className="titlebar-button"
-          icon={<Search aria-hidden="true" />}
-          ink={false}
-          label="Search chats"
-          onClick={() => handleSearchOpenChange(true)}
-          tooltip={
-            <>
-              <span>Search chats and actions</span>
-              <Kbd ink={false} seed="shortcut-search">
-                {shortcutModifier} K
-              </Kbd>
-            </>
-          }
-        />
-        <IconTooltipButton
-          className="titlebar-button"
-          icon={
-            <IconSwap
-              from={<SquarePen />}
-              className="size-3.25"
-              state={settingsActive ? 'to' : 'from'}
-              to={<ArrowLeft />}
-            />
-          }
-          ink={false}
-          label={settingsActive ? 'Back' : 'New chat'}
-          onClick={
-            settingsActive
-              ? () => {
-                  setFilter('')
-                  onBackFromSettings()
-                }
-              : onNewChat
-          }
-          tooltip={
-            settingsActive ? (
-              'Back'
-            ) : (
-              <>
-                <span>New chat</span>
-                <Kbd ink={false} seed="shortcut-new-chat">
-                  {shortcutModifier} N
-                </Kbd>
-              </>
-            )
-          }
-        />
-      </div>
+      {toolbarPortalTarget ? createPortal(toolbar, toolbarPortalTarget) : toolbar}
       <CommandDialog
         className="app-sidebar__search-command-dialog"
         description="Search chats and application actions"
