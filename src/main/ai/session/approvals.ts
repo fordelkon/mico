@@ -7,7 +7,12 @@ import {
   suggestSessionRule,
   type ToolApprovalRequest
 } from '@mico/coding-agent'
-import type { PermissionResponse, ToolPermissionData } from '@mico/coding-agent/contracts'
+import {
+  type PermissionResponse,
+  SuggestedSessionRuleSchema,
+  type ToolPermissionData,
+  ToolPermissionDataSchema
+} from '@mico/coding-agent/contracts'
 import * as z from 'zod'
 import type { DurableApprovalStore } from './durable-approvals'
 
@@ -42,6 +47,8 @@ type ToolApprovalsOptions = {
 type PendingPermission = {
   ownerId: string
   isDangerous: boolean
+  suggestedSessionRule?: SuggestedSessionRule
+  allowEditInput: boolean
   settle: (state: 'approved' | 'denied' | 'cancelled', outcome?: ToolApprovalDecision) => void
 }
 
@@ -56,13 +63,16 @@ function resolveRequestIntent(request: ToolApprovalRequest): ToolPermissionData[
 }
 
 function deriveSuggestedSessionRule(
-  request: ToolApprovalRequest,
+  request: PendingApprovalRequest,
   intent: ToolPermissionData['intent']
 ): SuggestedSessionRule | undefined {
   if (intent === 'dangerous') return undefined
   if (request.suggestedSessionRule !== undefined) {
     return { ...request.suggestedSessionRule }
   }
+  // A live run has already checked the resolved target and any mandatory approval hook.
+  // The desktop has insufficient information to synthesize a withheld session grant.
+  if (request.runId !== undefined) return undefined
 
   if (request.mcp) {
     return suggestSessionRule(request, request.cwd, { kind: 'mcp', server: request.mcp })
@@ -112,7 +122,10 @@ class ToolApprovals {
   ): Promise<ToolApprovalOutcome> => {
     signal.throwIfAborted()
     const intent = resolveRequestIntent(request)
-    const suggestedSessionRule = deriveSuggestedSessionRule(request, intent)
+    // A long path or tool name can exceed the label budget. Keep the one-time decision available.
+    const suggestedSessionRule = SuggestedSessionRuleSchema.safeParse(
+      deriveSuggestedSessionRule(request, intent)
+    ).data
     const data: ToolPermissionData = {
       approvalId: randomUUID(),
       toolCallId: request.toolCallId,
@@ -135,6 +148,11 @@ class ToolApprovals {
     ) {
       data.allowEditInput = true
     }
+
+    if (!ToolPermissionDataSchema.safeParse(data).success)
+      return Promise.reject(
+        new Error('Could not display the requested tool approval. The operation was not executed.')
+      )
 
     let durableApprovalId: string | undefined
     if (this.#durableStore) {
@@ -194,19 +212,26 @@ class ToolApprovals {
                     }
                   }
                 : { decision: 'allow' }
-          const decided = this.#durableStore.decide(durableApprovalId, request.ownerId, {
-            decision: 'approved',
-            decisionPayload
-          })
-          if (!decided.ok && decided.code === 'expired') {
+          let decided: ReturnType<DurableApprovalStore['decide']> | undefined
+          try {
+            decided = this.#durableStore.decide(durableApprovalId, request.ownerId, {
+              decision: 'approved',
+              decisionPayload
+            })
+          } catch {
+            cancelDurablePending('decision_failed')
+          }
+          if (!decided?.ok) {
             try {
               emit({ ...data, state: 'cancelled' })
             } catch {
-              // Ignore secondary channel error after expiry refusal.
+              // The failed authorization owns the outcome even if delivery also fails.
             }
             reject(
               new Error(
-                'This tool approval expired before it could be decided. The operation was not executed.'
+                decided?.code === 'expired' || decided?.approval?.status === 'expired'
+                  ? 'This tool approval expired before it could be decided. The operation was not executed.'
+                  : 'Could not confirm this tool approval. The operation was not executed.'
               )
             )
             return
@@ -254,6 +279,8 @@ class ToolApprovals {
       this.#pending.set(data.approvalId, {
         ownerId: request.ownerId,
         isDangerous: intent === 'dangerous',
+        suggestedSessionRule,
+        allowEditInput: data.allowEditInput === true,
         settle
       })
       signal.addEventListener('abort', abort, { once: true })
@@ -300,6 +327,14 @@ class ToolApprovals {
       if (!response.sessionRule) {
         throw new Error('A session rule is required when approving with allow_session_rule.')
       }
+      if (
+        pending.suggestedSessionRule?.scope !== response.sessionRule.scope ||
+        pending.suggestedSessionRule.value !== response.sessionRule.value
+      ) {
+        throw new Error(
+          'This session rule does not match the pending approval. Review the current request.'
+        )
+      }
       pending.settle('approved', {
         approved: true,
         sessionRule: { ...response.sessionRule }
@@ -307,6 +342,8 @@ class ToolApprovals {
       return
     }
     if (response.decision === 'modify_and_allow') {
+      if (!pending.allowEditInput)
+        throw new Error('This approval does not permit editing the tool input.')
       if (!response.modifiedInput) {
         throw new Error('Modified tool input is required when approving with modify_and_allow.')
       }

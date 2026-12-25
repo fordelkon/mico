@@ -16,6 +16,79 @@ const permission: ToolPermissionData = {
 }
 
 describe('tool permission card', () => {
+  it('user reviews an edit when the provider used aliases and a JSON hunk, then the preview shows both edits and the expected hash', () => {
+    render(
+      <ToolPermissionCard
+        isActive
+        permission={{
+          ...permission,
+          toolName: 'Edit',
+          input: {
+            path: 'src/a.ts',
+            oldText: 'first',
+            new_text: 'one',
+            expected_hash: 'abcdef0123456789',
+            additional_edits: JSON.stringify({
+              old_text: 'second',
+              newText: 'two',
+              replace_all: true
+            })
+          }
+        }}
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+    const preview = screen.getByLabelText('Proposed edit')
+    expect(preview).toHaveTextContent('-first')
+    expect(preview).toHaveTextContent('+one')
+    expect(preview).toHaveTextContent('-second')
+    expect(preview).toHaveTextContent('+two')
+    expect(preview).toHaveTextContent('Replace all occurrences')
+    expect(screen.getByLabelText('Approval details')).toHaveTextContent('src/a.ts')
+    expect(screen.getByLabelText('Approval details')).toHaveTextContent('abcdef0123456789')
+  })
+  it('user reviews a multi-part edit when one replacement is global, then every change and its scope are visible', () => {
+    render(
+      <ToolPermissionCard
+        permission={{
+          ...permission,
+          toolName: 'Edit',
+          input: {
+            file_path: 'index.ts',
+            old_string: 'first',
+            new_string: 'one',
+            additional_edits: [{ old_string: 'last', new_string: 'end', replace_all: true }]
+          }
+        }}
+        isActive
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+    const preview = screen.getByLabelText('Proposed edit')
+    expect(preview).toHaveTextContent('Proposed change 2')
+    expect(preview).toHaveTextContent('-last')
+    expect(preview).toHaveTextContent('+end')
+    expect(preview).toHaveTextContent('Replace all occurrences')
+    expect(preview).toHaveTextContent('Replace once')
+  })
+
+  it('user gives a reason when denying a request, then the agent receives the feedback', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    render(<ToolPermissionCard permission={permission} isActive onRespond={respond} />)
+    await user.click(screen.getByText('Add a reason for denying'))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Reason for denying' }),
+      'Use the existing build'
+    )
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: permission.approvalId,
+      decision: 'deny',
+      feedback: 'Use the existing build'
+    })
+  })
+
   it.each(['Allow once', 'Deny'] as const)(
     'user chooses %s when reviewing a command, then the exact pending approval is answered',
     async (choice) => {

@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { ToolPermissionData } from '@mico/coding-agent/contracts'
+import { type ToolPermissionData, ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
 import { ToolApprovals } from './approvals'
 import { DurableApprovalStore } from './durable-approvals'
-import { openSessionDatabase, removeTemporaryPaths } from './test-helpers'
+import {
+  createSessionStore,
+  openSessionDatabase,
+  removeTemporaryPaths,
+  TEST_PROFILE
+} from './test-helpers'
 
 const request = {
   ownerId: 'owner-1',
@@ -20,6 +25,134 @@ describe('permission requests', () => {
   afterEach(async () => {
     await removeTemporaryPaths()
   })
+
+  it('user reviews interrupted approvals when a former window still owns a ticket, then only orphaned prompts can be dismissed', async () => {
+    const { runtime } = await createSessionStore()
+    const session = runtime.createSession({ title: 'Review', defaultProfile: TEST_PROFILE })
+    const run = runtime.beginTurn({
+      sessionId: session.id,
+      requestId: 'request',
+      userMessage: { role: 'user', parts: [{ type: 'text', text: 'Check' }] },
+      profile: TEST_PROFILE,
+      retry: false
+    })
+    const store = runtime.durableApprovals
+    const input = {
+      sessionId: session.id,
+      runId: run.runId,
+      toolName: 'Write',
+      toolCallId: 'write',
+      args: { file_path: 'note.txt' },
+      cwd: '/project',
+      reason: 'Review',
+      ownerId: 'old-window'
+    }
+    const pending = store.hibernatePending(input)
+    const other = store.hibernatePending({
+      ...input,
+      toolCallId: 'unrelated',
+      runId: null,
+      ownerId: null
+    })
+    expect(store.listInterruptedReminders(session.id)).toEqual([])
+    expect(() => store.dismissReminder(session.id, pending.approvalId)).toThrow(
+      /no longer available/i
+    )
+    runtime.recoverInterruptedRuns()
+    expect(store.listInterruptedReminders(session.id).map((item) => item.approvalId)).toEqual([
+      pending.approvalId
+    ])
+    expect(() => store.dismissReminder('other-session', pending.approvalId)).toThrow(
+      /no longer available/i
+    )
+    store.dismissReminder(session.id, pending.approvalId)
+    expect(store.get(pending.approvalId)?.status).toBe('cancelled')
+    expect(store.get(other.approvalId)?.status).toBe('pending')
+  })
+
+  it('user replies to a stale approval when recovery already expired it, then the operation is refused', async () => {
+    const database = await openSessionDatabase()
+    database.connection
+      .prepare(
+        'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+      )
+      .run(request.sessionId, 'Stale')
+    const durableStore = new DurableApprovalStore({ database, now: () => 1000, defaultTtlMs: 10 })
+    const requests = new ToolApprovals({ durableStore })
+    const events: ToolPermissionData[] = []
+    const pending = requests.requestOutcome(request, new AbortController().signal, (event) =>
+      events.push(event)
+    )
+    durableStore.expireStale(2000)
+    requests.respond(request.ownerId, { approvalId: events[0].approvalId, decision: 'allow' })
+    await expect(pending).rejects.toThrow(/expired/)
+    expect(events.at(-1)?.state).toBe('cancelled')
+  })
+
+  it('user answers with a different rule when the request has limited scope, then the approval stays pending', async () => {
+    const requests = new ToolApprovals()
+    const events: ToolPermissionData[] = []
+    const pending = requests.requestOutcome(
+      { ...request, allowEditInput: false },
+      new AbortController().signal,
+      (event) => events.push(event)
+    )
+    const { approvalId } = events[0]
+    expect(() =>
+      requests.respond(request.ownerId, {
+        approvalId,
+        decision: 'allow_session_rule',
+        sessionRule: { scope: 'file_dir', value: '.' }
+      })
+    ).toThrow(/rule/i)
+    expect(() =>
+      requests.respond(request.ownerId, {
+        approvalId,
+        decision: 'modify_and_allow',
+        modifiedInput: { command: 'echo changed' }
+      })
+    ).toThrow(/edit/i)
+    requests.respond(request.ownerId, { approvalId, decision: 'deny' })
+    expect(await pending).toEqual({ approved: false })
+  })
+
+  it('user reviews a run when its policy withheld a session rule, then only a one-time choice is offered', async () => {
+    const approvals = new ToolApprovals()
+    const events: ToolPermissionData[] = []
+    const pending = approvals.requestOutcome(
+      { ...request, runId: 'run', input: { command: 'pnpm test' } },
+      new AbortController().signal,
+      (event) => events.push(event)
+    )
+    expect(events[0].suggestedSessionRule).toBeUndefined()
+    approvals.respond(request.ownerId, { approvalId: events[0].approvalId, decision: 'deny' })
+    expect(await pending).toEqual({ approved: false })
+  })
+
+  it('user reviews a deep file when the rule label exceeds its limit, then one-time approval remains possible', async () => {
+    const requests = new ToolApprovals()
+    const directory = 'x'.repeat(140)
+    const events: ToolPermissionData[] = []
+    const result = requests.request(
+      {
+        ...request,
+        toolName: 'Write',
+        input: { file_path: directory + '/note.txt', content: 'Hello' },
+        suggestedSessionRule: {
+          scope: 'file_dir',
+          value: directory,
+          label: 'Allow file edits in ' + directory + '/'
+        }
+      },
+      new AbortController().signal,
+      (event) => events.push(event)
+    )
+    const pending = ToolPermissionDataSchema.parse(events[0])
+    expect(pending.suggestedSessionRule).toBeUndefined()
+    requests.respond(request.ownerId, { approvalId: pending.approvalId, decision: 'allow' })
+    expect(await result).toBe(true)
+  })
+
   it('user answers from another window when approval is pending, then the operation remains suspended', async () => {
     const requests = new ToolApprovals()
     const events: ToolPermissionData[] = []

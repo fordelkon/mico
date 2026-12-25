@@ -849,6 +849,39 @@ class DurableApprovalStore {
     })
   }
 
+  /** Only the host's interrupted interactive runs can leave dismissible window approvals. */
+  listInterruptedReminders(sessionId: string): DurableApprovalRecord[] {
+    const pending = this.listPendingForRecovery(sessionId)
+    if (!pending.length) return []
+    const interrupted = this.database.connection.prepare(
+      "SELECT 1 FROM runs WHERE session_id = ? AND id = ? AND status = 'interrupted'"
+    )
+    return pending.filter(
+      (item) =>
+        item.goalId === null &&
+        item.runId !== null &&
+        Boolean(interrupted.get(sessionId, item.runId))
+    )
+  }
+
+  dismissReminder(sessionId: string, approvalId: string): void {
+    this.database.transaction(() => {
+      const item = this.listInterruptedReminders(sessionId).find(
+        (entry) => entry.approvalId === approvalId
+      )
+      if (!item) throw new Error('This approval is no longer available.')
+      // Process recovery has already terminated the run. A former window's claim
+      // may only be transferred for cancellation inside this same transaction.
+      if (item.ownerId !== null && !this.releaseOwner(approvalId, item.ownerId))
+        throw new Error('This approval changed. Refresh the conversation and try again.')
+      const owner = 'desktop-recovery'
+      const claim = this.claimOwner(approvalId, owner)
+      if (!claim.ok) throw new Error(claim.message)
+      const result = this.decide(approvalId, owner, { decision: 'cancelled' })
+      if (!result.ok) throw new Error(result.message)
+    })
+  }
+
   listBySession(sessionId: string): DurableApprovalRecord[] {
     const rows = this.database.connection
       .prepare<[string], DurableApprovalRow>(

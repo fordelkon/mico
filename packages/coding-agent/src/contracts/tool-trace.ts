@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { prepareEditArguments, SingleEditHunkSchema } from './edit-arguments'
 import { mcpTraceFields } from './mcp'
 
 import { type ChatToolTracePresentation, ChatToolTracePresentationSchema } from './chat'
@@ -10,10 +11,13 @@ const SourceInputSchema = z.object({
   glob: z.string().optional(),
   command: z.string().optional(),
   content: z.string().optional(),
+  expected_hash: z.string().optional(),
   file_path: z.string().optional(),
   pattern: z.string().optional(),
   old_string: z.string().optional(),
   new_string: z.string().optional(),
+  replace_all: z.boolean().optional(),
+  additional_edits: z.array(SingleEditHunkSchema).max(19).optional(),
   path: z.string().optional(),
   skill_id: z.string().optional(),
   relative_path: z.string().optional()
@@ -34,22 +38,48 @@ function normalizeInput<T extends z.infer<typeof SourceInputSchema>>(input: T) {
     query: input.pattern ?? input.query,
     edits:
       input.old_string !== undefined || input.new_string !== undefined
-        ? [{ oldText: input.old_string ?? '', newText: input.new_string ?? '' }]
+        ? [input, ...(input.additional_edits ?? [])].map((edit) => {
+            const change: Extract<ChatToolTracePresentation, { type: 'edit' }>['edits'][number] = {
+              oldText: edit.old_string ?? '',
+              newText: edit.new_string ?? ''
+            }
+            if (edit.replace_all) change.replaceAll = true
+            return change
+          })
         : undefined
   }
 }
 
+// The tool registry keeps the original wire input for audit and replay. Match the
+// execution normalizer before projecting its proposed edits in either UI path.
+function prepareTraceInput(raw: Parameters<typeof prepareEditArguments>[0]) {
+  if (
+    raw &&
+    ['old_string', 'oldText', 'old_text', 'additional_edits'].some((key) => Object.hasOwn(raw, key))
+  ) {
+    return prepareEditArguments(raw)
+  }
+  return raw
+}
+
 // Execution traces retain full input until the persistence boundary applies its budget.
-const ToolTraceSourceInputSchema = SourceInputSchema.transform(normalizeInput)
-const ToolTraceInputSchema = SourceInputSchema.extend({
-  tool: mcpTraceFields.tool,
-  command: z
-    .string()
-    .max(64 * 1024)
-    .optional(),
-  path: z.string().max(4_096).optional(),
-  __micoPresentation: ChatToolTracePresentationSchema.optional()
-}).transform(normalizeInput)
+const ToolTraceSourceInputSchema = z
+  .preprocess(prepareTraceInput, SourceInputSchema)
+  .transform(normalizeInput)
+const ToolTraceInputSchema = z
+  .preprocess(
+    prepareTraceInput,
+    SourceInputSchema.extend({
+      tool: mcpTraceFields.tool,
+      command: z
+        .string()
+        .max(64 * 1024)
+        .optional(),
+      path: z.string().max(4_096).optional(),
+      __micoPresentation: ChatToolTracePresentationSchema.optional()
+    })
+  )
+  .transform(normalizeInput)
 
 type ToolTraceInput = z.infer<typeof ToolTraceInputSchema>
 

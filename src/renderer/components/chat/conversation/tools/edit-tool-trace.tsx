@@ -5,7 +5,7 @@ import type { ThemedToken } from 'shiki/core'
 import { useStreamingCodeHighlight } from '../../../markdown/use-streaming-code-highlight'
 import { type EditPreview, editPreview } from './edit-preview'
 
-type EditTrace = { newText: string; oldText: string }
+type EditTrace = { newText: string; oldText: string; replaceAll?: boolean }
 
 const DiffLine = React.memo(function DiffLine({
   text,
@@ -47,6 +47,7 @@ const DiffPreview = React.memo(function DiffPreview({
   isDraft,
   isStreaming,
   language,
+  replaceAll,
   showCounts = true,
   showIndex = true
 }: {
@@ -55,6 +56,7 @@ const DiffPreview = React.memo(function DiffPreview({
   isDraft: boolean
   isStreaming: boolean
   language: string
+  replaceAll?: boolean
   showCounts?: boolean
   showIndex?: boolean
 }): React.JSX.Element {
@@ -92,13 +94,18 @@ const DiffPreview = React.memo(function DiffPreview({
 
   const copyLabel = copied ? 'Copied diff' : 'Copy diff'
   const heading = isDraft ? 'Proposed change' : 'Applied change'
-  const showHeader = isDraft || showIndex
+  const showHeader = isDraft || showIndex || replaceAll
 
   return (
     <div className="group/diff relative border-b border-border-hairline last:border-b-0">
       {showHeader ? (
         <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1 text-[11px] text-text-tertiary">
           <span>{showIndex ? `${heading} ${index + 1}` : heading}</span>
+          {replaceAll !== undefined && (
+            <span className="font-medium text-text-primary">
+              {replaceAll ? 'Replace all occurrences' : 'Replace once'}
+            </span>
+          )}
           <div className="flex items-center gap-1.5">
             {showCounts && (
               <span className="flex items-center gap-1.5 font-mono tabular-nums">
@@ -213,6 +220,7 @@ const EditToolTrace = React.memo(function EditToolTrace({
             isStreaming={isStreaming}
             key={index}
             language={language}
+            replaceAll={edits[index].replaceAll}
             showCounts={multiple}
             showIndex={multiple}
           />

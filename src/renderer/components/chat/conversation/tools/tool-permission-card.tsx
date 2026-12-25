@@ -4,7 +4,7 @@ import {
   type ToolPermissionData,
   ToolTraceInputSchema
 } from '@mico/coding-agent/contracts'
-import { Alert, Badge, Button, Kbd, Paper } from '@mico/ui'
+import { Alert, Badge, Button, Kbd, Paper, Textarea } from '@mico/ui'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import {
   CircleAlertIcon,
@@ -86,13 +86,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const [editingApprovalId, setEditingApprovalId] = React.useState<string | null>(null)
   const [draftText, setDraftText] = React.useState('')
   const [editError, setEditError] = React.useState<string | null>(null)
+  const [feedback, setFeedback] = React.useState('')
 
   const pending = isActive && permission.state === 'pending'
   const editing = editingApprovalId === permission.approvalId
   const isDangerous = permission.intent === 'dangerous'
   const suggestedRule = !isDangerous ? permission.suggestedSessionRule : undefined
   const isBashEdit = permission.toolName === 'Bash'
-  const canEditInput = isBashEdit || permission.allowEditInput === true
+  const canEditInput = permission.allowEditInput ?? isBashEdit
   const isMac = window.api?.windowControls?.platform === 'darwin'
   const modSymbol = isMac ? '⌘' : 'Ctrl+'
 
@@ -117,6 +118,15 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     () => ToolTraceInputSchema.safeParse(permission.input),
     [permission.input]
   )
+  const deny = React.useCallback(() => {
+    const reason = feedback.trim()
+    const response: PermissionResponse = {
+      approvalId: permission.approvalId,
+      decision: 'deny'
+    }
+    if (reason) response.feedback = reason
+    void submitResponse(response)
+  }, [feedback, permission.approvalId, submitResponse])
   const input = parsedInput.success ? parsedInput.data : undefined
   const editPreviews = React.useMemo(
     () =>
@@ -192,7 +202,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
 
       if (event.key === 'Escape' && noModifiers) {
         event.preventDefault()
-        void submitResponse({ approvalId: permission.approvalId, decision: 'deny' })
+        deny()
         return
       }
 
@@ -249,6 +259,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   }, [
     beginEdit,
     canEditInput,
+    deny,
     editing,
     isDangerous,
     pending,
@@ -356,6 +367,11 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         {input?.file_path !== undefined && (
           <p className="break-all px-0.5 font-mono text-xs text-foreground">{input.file_path}</p>
         )}
+        {!editing && input?.expected_hash && (
+          <p className="break-all px-0.5 text-xs text-text-secondary">
+            Expected file hash <code>{input.expected_hash}</code>
+          </p>
+        )}
         {editing ? (
           <div className="space-y-1.5">
             <textarea
@@ -404,6 +420,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
                 isStreaming={false}
                 key={index}
                 language={editLanguage}
+                replaceAll={input?.edits?.[index].replaceAll ?? false}
               />
             ))}
           </div>
@@ -434,6 +451,21 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         </p>
       )}
 
+      {!editing && (
+        <details className="text-xs text-text-secondary">
+          <summary className="cursor-pointer">Add a reason for denying</summary>
+          <Textarea
+            aria-label="Reason for denying"
+            className="mt-1 min-h-14 text-xs"
+            disabled={submitting}
+            maxLength={1000}
+            onChange={(event) => setFeedback(event.target.value)}
+            placeholder="Sent to the agent only if you deny this request."
+            rows={2}
+            value={feedback}
+          />
+        </details>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
         {editing ? (
           <>
@@ -487,9 +519,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               className="gap-1.5 rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               disabled={submitting}
               ink={false}
-              onClick={() =>
-                void submitResponse({ approvalId: permission.approvalId, decision: 'deny' })
-              }
+              onClick={deny}
               size="sm"
               type="button"
               variant="ghost"

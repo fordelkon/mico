@@ -29,7 +29,7 @@ type ChatToolTracePresentation =
       type: 'write'
     }
   | {
-      edits: Array<{ newText: string; oldText: string }>
+      edits: Array<{ newText: string; oldText: string; replaceAll?: boolean }>
       isTruncated: boolean
       type: 'edit'
     }
@@ -165,7 +165,11 @@ const ChatToolTracePresentationSchema: z.ZodType<ChatToolTracePresentation> = z.
     }),
     z.object({
       type: z.literal('edit'),
-      edits: z.array(z.object({ oldText: z.string(), newText: z.string() })).max(100),
+      edits: z
+        .array(
+          z.object({ oldText: z.string(), newText: z.string(), replaceAll: z.boolean().optional() })
+        )
+        .max(100),
       isTruncated: z.boolean()
     })
   ]
