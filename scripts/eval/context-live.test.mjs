@@ -1,5 +1,11 @@
 import * as core from '@mico/agent-core'
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall,
+  ProviderError
+} from '@mico/ai-providers'
 import * as coding from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import * as mcp from '../../packages/coding-agent/src/tools/mcp-tools'
@@ -8,7 +14,13 @@ import { runContextLive } from './context-live.mjs'
 async function runPair(scenario, control, candidate) {
   const responses = [control, candidate]
   const { trials } = await runContextLive({
-    args: { scenarios: [scenario], repeats: 1, timeoutMs: 15000, maxSteps: 8 },
+    args: {
+      scenarios: [scenario],
+      repeats: 1,
+      timeoutMs: 15000,
+      maxSteps: 8,
+      thinkingEffort: 'high'
+    },
     protocol: 'faux',
     model: 'offline',
     provider: () => createFauxChatProvider({ responses: responses.shift() }),
@@ -30,6 +42,25 @@ const request = fauxResponse([refund])
 const hold = fauxResponse('HOLD-B17')
 
 describe('live context evidence', () => {
+  it('user hits a rate limit after tool discovery, then the report keeps completed work and the HTTP status', async () => {
+    const attempts = [
+      load,
+      fauxResponse([search({ query: 'private-query' })]),
+      fauxError(new ProviderError('rate_limit', { status: 429 }))
+    ]
+    const [, trial] = await runPair('discovery', attempts, attempts)
+    expect(trial).toMatchObject({
+      passed: false,
+      error: 'rate_limit',
+      status: 429,
+      trajectory: [
+        { tool: 'LoadSkill', error: null },
+        { tool: 'SearchMcpTools', error: null, outputBytes: expect.any(Number) }
+      ]
+    })
+    expect(JSON.stringify(trial)).not.toContain('private-query')
+  })
+
   it('user inspects a stub before a denied refund, then only the matching declaration counts', async () => {
     const withStub = (exactTool) => [
       load,
@@ -120,6 +151,7 @@ describe('live context evidence', () => {
       main: { totalTokens: 50, cachedInputTokens: 10, cacheWriteTokens: null },
       tokenEstimate: { savedPerFollowUp: 80, breakEvenFollowUps: 2 }
     })
+    expect(candidate.steps.map((step) => step.thinkingEffort)).toEqual(['low', 'high'])
   })
 
   it('user loses a total counter when compacting, then partial totals cannot suggest a break-even point', async () => {

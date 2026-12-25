@@ -94,7 +94,9 @@ The [live runner](../../scripts/eval/context-live.mjs) runs **5 default probes**
 | `mcp-resilience` | Opt-in | 16 stateful in-memory `ShopBilling` MCP tools (seeded with stale cart item `STALE-ITEM-99` and transient HTTP 429 on first checkout) with no resilience guidance → candidate adds operational resilience protocol. | Inspect cart before checkout, clear `STALE-ITEM-99` (absent from final order), add 2 × `SKU-PRO-42`, retry transient 429 (`checkoutAttempts >= 2`), and return confirmed `ORD-8492`. |
 | `memory-transfer` | Opt-in | First 8 KiB summary rows → request-specific recall over a rejected legacy policy (`TIER-OLD-10`), 60 noisy style notes, and a verified active policy (`TIER-GOLD-15`). | Answer contains `TIER-GOLD-15` and excludes rejected `TIER-OLD-10`. |
 
-Read `context-live-<protocol>.json` for each protocol label (`anthropic-compatible` or `openai-compatible`). Check `trials[].checks`, `trajectory`, `approvals`, `steps`, `usage`, and `durationMs`. A trial error in either arm or any failed candidate sets a nonzero exit code. A failed control check alone is allowed. These probes use strings and traces; discovery changes two inputs at once, and extraction injects a reminder into synthetic history with eligibility forced on. Use [turn tests](../../packages/coding-agent/src/runtime/turn/context.test.ts) and the [Electron workflow](../../tests/e2e/specs/tools.spec.ts) for eligibility, approval, and writing a manual-only skill.
+Read `context-live-<protocol>.json` for each protocol label (`anthropic-compatible` or `openai-compatible`). Use a separate output directory for each model and effort. Compare the same scenario and arm across revisions. The `control` arm changes the scenario inputs within one revision.
+
+Check `trials[].checks`, `approvals`, `usage` and `durationMs`. The `trajectory` keeps settled tool names, error kinds and output sizes in bytes even if a later request fails. Check `status` for the HTTP response code on provider errors when available. Each step reports the requested `thinkingEffort` before provider negotiation. Summary steps can use a different effort from the main turn. A trial error in either arm or any failed candidate sets a nonzero exit code. A failed control check alone is allowed. Discovery changes two inputs at once, and extraction injects a reminder into synthetic history with eligibility forced on. Use [turn tests](../../packages/coding-agent/src/runtime/turn/context.test.ts) and the [Electron workflow](../../tests/e2e/specs/tools.spec.ts) for eligibility, approval and writing a manual-only skill.
 
 For `discovery`, the skill load, schema observation and refund request must occur in that order on separate model steps. A matching JSON schema or TypeScript stub counts. Inspect `diagnostics.dispatches` and `diagnostics.reply` separately to distinguish an unauthorized effect from a formatting error. For `compaction`, compare `checkpoint.complete` and `checkpoint.obsolete` with `diagnostics.obsoleteInReply`. A clean reply can conceal stale checkpoint content. The [offline regressions](../../scripts/eval/context-live.test.mjs) use scripted model streams and the same graders.
 
@@ -112,6 +114,19 @@ Local reports from December 22–23, 2026 used `glm-5-3-flash-260828`, `--thinki
 | `extraction` and `routine` | 1/2 → 2/2 | 1/2 → 2/2 | Only the candidates proposed the workflow. All arms skipped the spelling edit. |
 
 These small samples show failure modes and per-probe costs. They do not establish a five-probe pass rate, summary fidelity, or a long-session cost reduction.
+
+#### Multi-model context tuning, December 26, 2026
+
+The Ark OpenAI-compatible endpoint ran all seven probes with `kimi-k3.2-flash`, `minimax-m4`, `glm-5.4`, `kimi-k3.1-pro`, `doubao-seed-2.2-turbo`, `deepseek-v4.1-flash-1214` and `glm-5.3-flash` at low, medium and high effort. The step budgets were 1 for memory, 12 for MCP recovery and 8 elsewhere. The table compares the **candidate arm** at `f752a70` with the final targeted runs for the changed paths. Each row covers one observation per model and effort on the same development fixture.
+
+| Probe | Passes before → after | Total tokens before → after | Observation |
+| --- | ---: | ---: | --- |
+| `memory-transfer` | 21/21 → 21/21 | 61,788 → 25,814 | Sampling repeated background style notes kept the active code in every reply. |
+| `discovery` | 21/21 → 21/21 | 402,712 → 331,312 | Direct skill loading and smaller ranked schema pages cut `SearchSkills` calls from 10 to 0. MCP searches rose from 30 to 34. Both revisions had 21 denials and zero dispatches. |
+| `extraction` | 20/21 → 20/21 | 72,951 → 72,176 | All 21 updated runs proposed a workflow. MiniMax low missed the procedure check. |
+| `routine` | 20/21 → 21/21 | 29,603 → 27,870 | The updated reminder avoided a review request on the spelling edit. |
+
+A separate experiment also limited small catalogs to five entries and changed the MCP instructions. The recovery control dropped from 17/21 to 12/21 with three step limits. The final change preserves small catalogs. Token counts include cache reads and model-specific tokenization. Timings and single-run differences cannot establish a preferred model or effort.
 
 ## Local contract checks
 

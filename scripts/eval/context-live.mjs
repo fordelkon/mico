@@ -645,8 +645,9 @@ async function runTrial(runtime, scenario, arm, repeat) {
   const root = await mkdtemp(join(tmpdir(), 'mico-context-live-'))
   const collector = core.createTelemetryCollector()
   const started = Date.now()
-  const trial = { scenario, arm, repeat, passed: false }
+  const trial = { scenario, arm, repeat, passed: false, trajectory: [] }
   let harness
+  let unsubscribe
   let approvals = 0
   try {
     const probe = await probes[scenario](runtime, arm === 'candidate', root)
@@ -681,21 +682,28 @@ async function runTrial(runtime, scenario, arm, repeat) {
       }
     }
     harness = await coding.createWorkspaceHarness(options)
+    // Keep settled work even when a later model step throws. Omit arguments and results.
+    unsubscribe = harness.subscribe((event) => {
+      if (event.type !== 'tool_execution_end') return
+      const { toolName, errorKind, output } = event.execution.trace
+      trial.trajectory.push({
+        tool: toolName,
+        error: errorKind ?? null,
+        outputBytes: Buffer.byteLength(output)
+      })
+    })
     const checkpoint = probe.compact ? await harness.compact({ signal }) : undefined
     if (checkpoint) trial.checkpoint = handoffFacts(checkpoint.summary)
     const result = await harness.prompt(probe.prompt, { signal })
     trial.checks = probe.grade(result, checkpoint, approvals)
     if (probe.diagnostics) trial.diagnostics = probe.diagnostics(trial.checks)
     trial.passed = !result.aborted && Object.values(trial.checks).every(Boolean)
-    trial.trajectory = result.toolTraces.map((t) => ({
-      tool: t.toolName,
-      error: t.errorKind ?? null
-    }))
     if (result.aborted) trial.error = 'aborted'
   } catch (error) {
     trial.error = error.kind ?? error.name ?? 'unknown'
-    trial.status = error.statusCode ?? null
+    trial.status = error.status ?? error.statusCode ?? null
   } finally {
+    unsubscribe?.()
     await harness?.dispose()
     await rm(root, { recursive: true, force: true })
   }
@@ -708,6 +716,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
     .filter((s) => s.kind === 'model_step')
     .map((s) => ({
       kind: s.name,
+      thinkingEffort: s.thinkingEffort ?? null,
       ms: s.durationMs,
       usage: s.usage ?? null
     }))
