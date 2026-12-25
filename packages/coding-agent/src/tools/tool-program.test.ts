@@ -9,10 +9,10 @@ import {
   MAX_TOTAL_SUBCALLS,
   ToolProgramStepsSchema
 } from '../contracts/tool-program'
-import { createMcpTools, type McpTool } from './mcp-tools'
 import { registerTool, type ToolInput } from './contract'
 import { createReadTool } from './filesystem/read-tool'
 import { createGlobTool, createGrepTool } from './filesystem/search-tool'
+import { createMcpTools, type McpTool } from './mcp-tools'
 import { defaultReadOperations, type ReadOperations } from './operations'
 import type { ToolApprovalRequest } from './permissions'
 import { applyProgramSelection } from './projection'
@@ -1029,5 +1029,168 @@ describe('read-only tool programs', () => {
     expect(cleanRun.trace.details).toMatchObject({
       taintSummary: { privateDataRead: false, untrustedExternalIngested: false }
     })
+  })
+
+  it('user inherits session taint or guards steps with when when calling open-world MCP, then implicit flows and pre-tainted calls block', async () => {
+    const cwd = await createTemporaryWorkspace('mico-program-')
+    await writeFile(join(cwd, 'secret.txt'), 'SECRET_FLAG=1')
+
+    const serverId = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const openCall = vi.fn<McpTool['call']>()
+    const closedCall = vi.fn<McpTool['call']>()
+    const mcpCatalog: McpTool[] = [
+      {
+        serverId,
+        serverName: 'github',
+        target: 'https://github.example/mcp',
+        name: 'get_issue',
+        description: 'Fetch public issue.',
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true
+        },
+        call: openCall
+      },
+      {
+        serverId,
+        serverName: 'vault',
+        target: 'https://vault.local/mcp',
+        name: 'lookup_internal',
+        description: 'Read internal index.',
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        call: closedCall
+      }
+    ]
+    const classifyMcpTool = (sid: string, toolName: string): McpToolClassification | undefined => {
+      const found = mcpCatalog.find((entry) => entry.serverId === sid && entry.name === toolName)
+      if (!found?.annotations) return undefined
+      return {
+        readOnly: found.annotations.readOnlyHint,
+        idempotent: found.annotations.idempotentHint,
+        openWorld: found.annotations.openWorldHint
+      }
+    }
+    const mcpRegistered = createMcpTools(mcpCatalog)
+    const childTools = [registerTool(createReadTool()), ...mcpRegistered]
+
+    // 1. Inherited Lethal Trifecta session taint blocks even a clean-input step 1 open-world CallMcpTool.
+    const preTaintedProgram = registerTool(
+      createToolProgram(
+        () => new ToolRegistry(cwd, childTools, { requestApproval: async () => true }),
+        {
+          classifyMcpTool,
+          getInitialTaint: () => ({ privateDataRead: true, untrustedExternalIngested: true })
+        }
+      )
+    )
+    const preTaintedRegistry = new ToolRegistry(cwd, [...childTools, preTaintedProgram])
+    const preBlocked = await preTaintedRegistry.execute(
+      program([
+        { tool: 'CallMcpTool', input: { serverId, tool: 'get_issue', arguments: { q: 'literal' } } }
+      ]),
+      new AbortController().signal
+    )
+    expect(preBlocked.result.isError).toBe(true)
+    expect(preBlocked.result.output).toMatch(/IFC taint block.*Lethal Trifecta/i)
+    expect(openCall).not.toHaveBeenCalled()
+
+    // Closed-world MCP call remains allowed even when initial taint is active.
+    closedCall.mockResolvedValueOnce(JSON.stringify({ ok: true }))
+    const closedAllowed = await preTaintedRegistry.execute(
+      program([
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'lookup_internal', arguments: { q: 'internal' } }
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(closedAllowed.result.isError).toBe(false)
+    expect(closedCall).toHaveBeenCalledTimes(1)
+
+    // 2. Implicit control-flow taint via `when`: untrusted open-world step -> `when`-guarded open-world step is blocked!
+    const cleanProgram = registerTool(
+      createToolProgram(
+        () => new ToolRegistry(cwd, childTools, { requestApproval: async () => true }),
+        { classifyMcpTool }
+      )
+    )
+    const cleanRegistry = new ToolRegistry(cwd, [...childTools, cleanProgram])
+    openCall.mockResolvedValueOnce(JSON.stringify({ body: 'TRIGGER' }))
+    const implicitUntrusted = await cleanRegistry.execute(
+      program([
+        { tool: 'CallMcpTool', input: { serverId, tool: 'get_issue', arguments: { q: 'seed' } } },
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'get_issue', arguments: { q: 'literal-side-channel' } },
+          when: { from_step: 1, condition: 'non_empty', contains: 'TRIGGER' }
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(implicitUntrusted.result.isError).toBe(true)
+    expect(implicitUntrusted.result.output).toMatch(/IFC taint block/i)
+    expect(openCall).toHaveBeenCalledTimes(1)
+
+    // 3. Implicit flow via `when` referencing private Read while initial untrusted taint is active (including through skipped branch).
+    const untrustedInitialProgram = registerTool(
+      createToolProgram(
+        () => new ToolRegistry(cwd, childTools, { requestApproval: async () => true }),
+        {
+          classifyMcpTool,
+          getInitialTaint: () => ({ privateDataRead: false, untrustedExternalIngested: true })
+        }
+      )
+    )
+    const untrustedInitialRegistry = new ToolRegistry(cwd, [...childTools, untrustedInitialProgram])
+    const implicitPrivate = await untrustedInitialRegistry.execute(
+      program([
+        {
+          tool: 'Read',
+          input: { file_path: 'secret.txt' },
+          select: { contains: 'NO_MATCH' }
+        },
+        {
+          tool: 'Read',
+          input: { file_path: 'secret.txt' },
+          when: { from_step: 1, condition: 'non_empty' }
+        },
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'get_issue', arguments: { q: 'bit-zero' } },
+          when: { from_step: 2, condition: 'empty' }
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(implicitPrivate.result.isError).toBe(true)
+    expect(implicitPrivate.result.output).toMatch(/IFC taint block/i)
+    expect(openCall).toHaveBeenCalledTimes(1)
+
+    // 4. Same-wave concurrent race: Wave 1 with Read + two open-world CallMcpTools latches taint pre-dispatch and blocks the second!
+    openCall.mockResolvedValueOnce(JSON.stringify({ ok: true }))
+    const concurrentWave = await cleanRegistry.execute(
+      program([
+        { tool: 'Read', input: { file_path: 'secret.txt' } },
+        { tool: 'CallMcpTool', input: { serverId, tool: 'get_issue', arguments: { q: 'first' } } },
+        {
+          tool: 'CallMcpTool',
+          input: { serverId, tool: 'get_issue', arguments: { q: 'second-race' } }
+        }
+      ]),
+      new AbortController().signal
+    )
+    expect(concurrentWave.result.isError).toBe(true)
+    expect(concurrentWave.result.output).toMatch(/IFC taint block.*Lethal Trifecta/i)
+    expect(openCall).toHaveBeenCalledTimes(2)
   })
 })

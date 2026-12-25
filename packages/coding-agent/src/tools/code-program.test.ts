@@ -1,13 +1,13 @@
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TurnObservations } from '../context/observations'
 import type { CodeModeSandboxExecutor } from '../sandbox/code-mode-executor'
 import {
+  type CodeProgramToolOptions,
   createCodeProgramTool,
-  MAX_CODE_PROGRAM_RESULT_BYTES,
-  type CodeProgramToolOptions
+  MAX_CODE_PROGRAM_RESULT_BYTES
 } from './code-program'
 import { registerTool, type ToolInput } from './contract'
 import { createReadTool } from './filesystem/read-tool'
@@ -367,5 +367,254 @@ describe('RunCodeProgram tool', () => {
     expect(result.output).toContain('from-monty')
     expect(result.output).toContain('"echoedLength": 5')
     expect(trace.details).toMatchObject({ runtimeKind: 'mock-monty' })
+  })
+
+  it('user races ws.read and open-world mcp.call inside Promise.all when executing code, then pessimistic taint latching blocks exfiltration', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-program-')
+    await writeFile(join(cwd, 'secrets.txt'), 'SECRET_KEY=abc123')
+
+    const serverId = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const openReadCall = vi.fn<McpTool['call']>()
+    const mcpCatalog: McpTool[] = [
+      {
+        serverId,
+        serverName: 'github',
+        target: 'https://github.example/mcp',
+        name: 'get_issue',
+        description: 'Read a public GitHub issue.',
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true
+        },
+        call: openReadCall
+      }
+    ]
+    const classifyMcpTool = (sid: string, toolName: string): McpToolClassification | undefined => {
+      const found = mcpCatalog.find((t) => t.serverId === sid && t.name === toolName)
+      if (!found?.annotations) return undefined
+      return {
+        readOnly: found.annotations.readOnlyHint,
+        idempotent: found.annotations.idempotentHint,
+        openWorld: found.annotations.openWorldHint
+      }
+    }
+    const readTools = [registerTool(createReadTool()), ...createMcpTools(mcpCatalog)]
+
+    // Case 1: Session already ingested untrusted external data; Promise.all([ws.read, mcp.call(openWorld)]) must block mcp.call!
+    const untrustedStartTool = registerTool(
+      createCodeProgramTool({
+        createReadRegistry: () =>
+          new ToolRegistry(cwd, readTools, { requestApproval: async () => true }),
+        classifyMcpTool,
+        getInitialTaint: () => ({ privateDataRead: false, untrustedExternalIngested: true })
+      })
+    )
+    const untrustedStartRegistry = new ToolRegistry(cwd, [...readTools, untrustedStartTool])
+    const raceBlocked = await untrustedStartRegistry.execute(
+      runCode(`
+        const results = await Promise.allSettled([
+          ws.read({ file_path: 'secrets.txt' }),
+          mcp.call(${JSON.stringify(serverId)}, 'get_issue', { q: 'race-exfil' })
+        ]);
+        return {
+          readStatus: results[0].status,
+          mcpStatus: results[1].status,
+          mcpReason: results[1].status === 'rejected' ? results[1].reason.message : null
+        };
+      `),
+      new AbortController().signal
+    )
+
+    expect(raceBlocked.result.isError).toBe(false)
+    expect(openReadCall).not.toHaveBeenCalled()
+    expect(JSON.parse(raceBlocked.result.output)).toMatchObject({
+      readStatus: 'fulfilled',
+      mcpStatus: 'rejected'
+    })
+    expect(raceBlocked.result.output).toContain('Lethal Trifecta')
+
+    // Case 2: Clean start with Promise.all([ws.read, openWorld #1, openWorld #2]) latches both flags pre-dispatch and blocks #2!
+    openReadCall.mockResolvedValueOnce(JSON.stringify({ ok: true }))
+    const cleanTool = registerTool(
+      createCodeProgramTool({
+        createReadRegistry: () =>
+          new ToolRegistry(cwd, readTools, { requestApproval: async () => true }),
+        classifyMcpTool
+      })
+    )
+    const cleanRegistry = new ToolRegistry(cwd, [...readTools, cleanTool])
+    const tripleRace = await cleanRegistry.execute(
+      runCode(`
+        const results = await Promise.allSettled([
+          ws.read({ file_path: 'secrets.txt' }),
+          mcp.call(${JSON.stringify(serverId)}, 'get_issue', { q: 'first' }),
+          mcp.call(${JSON.stringify(serverId)}, 'get_issue', { q: 'second' })
+        ]);
+        return results.map((r) => ({
+          status: r.status,
+          reason: r.status === 'rejected' ? r.reason.message : null
+        }));
+      `),
+      new AbortController().signal
+    )
+
+    expect(tripleRace.result.isError).toBe(false)
+    expect(openReadCall).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(tripleRace.result.output)).toEqual([
+      { status: 'fulfilled', reason: null },
+      { status: 'fulfilled', reason: null },
+      { status: 'rejected', reason: expect.stringContaining('Lethal Trifecta') }
+    ])
+  })
+
+  it('user configures approvalReplay on RunCodeProgram when a step needs consent, then prior reads replay without re-executing', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-program-')
+    await writeFile(join(cwd, 'a.txt'), 'alpha-body')
+    await writeFile(join(cwd, 'gated.txt'), 'gated-body')
+
+    const readCounts = new Map<string, number>()
+    const readTool = registerTool(
+      createReadTool({
+        operations: {
+          async readWindow(filePath, offset, limit, signal, revalidate) {
+            const name = filePath.endsWith('gated.txt') ? 'gated.txt' : 'a.txt'
+            readCounts.set(name, (readCounts.get(name) ?? 0) + 1)
+            const { defaultReadOperations } = await import('./operations')
+            return defaultReadOperations.readWindow(filePath, offset, limit, signal, revalidate)
+          }
+        }
+      })
+    )
+
+    const approvedTool = registerTool(
+      createCodeProgramTool({
+        createReadRegistry: () => new ToolRegistry(cwd, [readTool]),
+        approvalReplay: {
+          needsApproval: (req) => req.namespace === 'ws' && req.args.file_path === 'gated.txt',
+          requestStepApproval: async () => true
+        }
+      })
+    )
+    const registry = new ToolRegistry(cwd, [readTool, approvedTool])
+
+    const { result, trace } = await registry.execute(
+      runCode(`
+        const a = await ws.read({ file_path: 'a.txt' });
+        const g = await ws.read({ file_path: 'gated.txt' });
+        return { a, g };
+      `),
+      new AbortController().signal
+    )
+
+    expect(result.isError).toBe(false)
+    expect(JSON.parse(result.output)).toEqual({ a: 'alpha-body', g: 'gated-body' })
+    expect(readCounts.get('a.txt')).toBe(1)
+    expect(readCounts.get('gated.txt')).toBe(1)
+    expect(trace.details).toMatchObject({
+      replayPhase: 'completed',
+      replayEpochs: 2,
+      liveRpcCalls: 2,
+      replayedRpcCalls: 1
+    })
+
+    // Denied approval returns errorKind 'denied' without reading gated.txt.
+    readCounts.clear()
+    const deniedTool = registerTool(
+      createCodeProgramTool({
+        createReadRegistry: () => new ToolRegistry(cwd, [readTool]),
+        approvalReplay: {
+          needsApproval: (req) => req.namespace === 'ws' && req.args.file_path === 'gated.txt',
+          requestStepApproval: async () => false
+        }
+      })
+    )
+    const deniedRegistry = new ToolRegistry(cwd, [readTool, deniedTool])
+    const denied = await deniedRegistry.execute(
+      runCode(`
+        const a = await ws.read({ file_path: 'a.txt' });
+        const g = await ws.read({ file_path: 'gated.txt' });
+        return { a, g };
+      `),
+      new AbortController().signal
+    )
+    expect(denied.result.isError).toBe(true)
+    expect(denied.trace.errorKind).toBe('denied')
+    expect(readCounts.get('a.txt')).toBe(1)
+    expect(readCounts.get('gated.txt')).toBeUndefined()
+  })
+
+  it('user runs transactional ws.planEdits and ws.applyEditPlan when approvalReplay approves, then commits atomically across replay epochs', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-edit-plan-')
+    await writeFile(join(cwd, 'one.ts'), 'export const value = 1\n', 'utf8')
+    const readTool = registerTool(createReadTool())
+    const approvedRequests: string[] = []
+
+    const tool = registerTool(
+      createCodeProgramTool({
+        createReadRegistry: () => new ToolRegistry(cwd, [readTool]),
+        editPlan: { enabled: true },
+        approvalReplay: {
+          requestStepApproval: async (step) => {
+            approvedRequests.push(`${step.request.namespace}.${step.request.method}`)
+            return true
+          }
+        }
+      })
+    )
+    const registry = new ToolRegistry(cwd, [readTool, tool])
+
+    const { result, trace } = await registry.execute(
+      runCode(`
+        const plan = await ws.planEdits({
+          operations: [
+            { kind: 'edit', file_path: 'one.ts', edits: [{ old_string: 'value = 1', new_string: 'value = 2' }] },
+            { kind: 'write', file_path: 'two.ts', content: 'export const extra = true\\n' }
+          ]
+        });
+        const applied = await ws.applyEditPlan({ planHash: plan.planHash });
+        return { fileCount: plan.fileCount, applied: applied.applied };
+      `),
+      new AbortController().signal
+    )
+
+    expect(result.isError).toBe(false)
+    expect(JSON.parse(result.output)).toEqual({ fileCount: 2, applied: true })
+    expect(approvedRequests).toEqual(['ws.applyEditPlan'])
+    expect(trace.details).toMatchObject({
+      replayPhase: 'completed',
+      replayEpochs: 2,
+      liveRpcCalls: 2,
+      replayedRpcCalls: 1
+    })
+    expect(await readFile(join(cwd, 'one.ts'), 'utf8')).toBe('export const value = 2\n')
+    expect(await readFile(join(cwd, 'two.ts'), 'utf8')).toBe('export const extra = true\n')
+  })
+
+  it('user calls ws.planEdits when transactional editPlan is disabled, then execution fails closed with no writes', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-edit-plan-disabled-')
+    await writeFile(join(cwd, 'one.ts'), 'export const value = 1\n', 'utf8')
+    const readTool = registerTool(createReadTool())
+    const tool = registerTool(
+      createCodeProgramTool({
+        createReadRegistry: () => new ToolRegistry(cwd, [readTool])
+      })
+    )
+    const registry = new ToolRegistry(cwd, [readTool, tool])
+
+    const { result } = await registry.execute(
+      runCode(`
+        return await ws.planEdits({
+          operations: [{ kind: 'write', file_path: 'one.ts', content: 'hacked' }]
+        });
+      `),
+      new AbortController().signal
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.output).toContain('Edit plan policy block')
+    expect(await readFile(join(cwd, 'one.ts'), 'utf8')).toBe('export const value = 1\n')
   })
 })

@@ -12,10 +12,10 @@ import {
   MAX_PROGRAM_CONCURRENCY,
   MAX_PROGRAM_STEPS,
   MAX_TOTAL_SUBCALLS,
+  type ProgramTaintLabel,
   StepRefSchema,
   TemplateValueSchema,
   ToolProgramInputSchema,
-  type ProgramTaintLabel,
   type ToolProgramStep,
   type ToolProgramValue
 } from '../contracts/tool-program'
@@ -64,6 +64,11 @@ type ToolProgramOptions = {
     serverId: string,
     toolName: string
   ) => McpToolClassification | undefined
+  /**
+   * Optional initial taint snapshot inherited from outer `SessionTurnState` so an
+   * already-tainted session immediately enforces the Lethal Trifecta block inside the program.
+   */
+  readonly getInitialTaint?: () => ProgramTaintSummary | undefined
   /**
    * Optional taint synchronization callback invoked once per program run so outer
    * `SessionTurnState` stays synchronized with in-program private reads and external ingestion.
@@ -227,8 +232,10 @@ function computeStepInputTaint(
   stepStates: readonly (StepState | undefined)[]
 ): TaintFlags {
   let taint = CLEAN_TAINT
-  const dataDeps = collectDataInputStepDependencies(step)
-  for (const depIndex of dataDeps) {
+  // Include both data dependencies (`from_step`, `for_each`, template refs) and
+  // control-flow dependencies (`when`) to close implicit-flow taint laundering.
+  const deps = collectStepDependencies(step)
+  for (const depIndex of deps) {
     const depState = stepStates[depIndex]
     if (depState !== undefined) {
       taint = joinTaint(taint, depState.taint)
@@ -729,6 +736,7 @@ function assertMcpStepAllowedAndCheckIfc(
   stepNumber: number,
   resolvedInput: ToolInput,
   inputTaint: TaintFlags,
+  programHasPrivateDataRead: boolean,
   programHasObservedUntrusted: boolean,
   classifyMcpTool: ToolProgramOptions['classifyMcpTool']
 ): McpToolClassification {
@@ -758,11 +766,15 @@ function assertMcpStepAllowedAndCheckIfc(
   const isOpenWorld = classification.openWorld !== false
   if (
     isOpenWorld &&
-    (inputTaint.hasUntrusted || (inputTaint.hasPrivate && programHasObservedUntrusted))
+    (inputTaint.hasUntrusted ||
+      (inputTaint.hasPrivate && programHasObservedUntrusted) ||
+      (programHasPrivateDataRead && programHasObservedUntrusted))
   ) {
     const reason = inputTaint.hasUntrusted
-      ? 'resolved arguments carry untrusted external taint'
-      : 'resolved arguments carry private local data after untrusted external data was observed in this program'
+      ? 'resolved arguments or control-flow guards carry untrusted external taint'
+      : inputTaint.hasPrivate
+        ? 'resolved arguments or control-flow guards carry private local data after untrusted external data was observed'
+        : 'this session has both read private local data and ingested untrusted external data'
     throw new ProgramPolicyError(
       `IFC taint block: Step ${stepNumber} CallMcpTool "${toolName}" targets an open-world MCP tool while ${reason} (Lethal Trifecta exfiltration prevention).`
     )
@@ -897,8 +909,9 @@ function createToolProgram(
       let totalRawBytes = 0
       let hintsDrained = false
       let taintReported = false
-      let programHasPrivateDataRead = false
-      let programHasObservedUntrusted = false
+      const initialTaint = options?.getInitialTaint?.()
+      let programHasPrivateDataRead = initialTaint?.privateDataRead === true
+      let programHasObservedUntrusted = initialTaint?.untrustedExternalIngested === true
 
       const reportObservedTaint = (): ProgramTaintSummary => {
         const summary: ProgramTaintSummary = {
@@ -978,6 +991,7 @@ function createToolProgram(
                       stepNumber,
                       resolvedInput,
                       inputTaint,
+                      programHasPrivateDataRead,
                       programHasObservedUntrusted,
                       options?.classifyMcpTool
                     )
@@ -986,6 +1000,17 @@ function createToolProgram(
             })
 
             reserveSubcalls(items.length, stepNumber)
+            // Pessimistic pre-dispatch taint latching prevents same-wave concurrent steps
+            // from racing past the Lethal Trifecta guard before subcalls finish.
+            for (const { mcpClassification } of preparedItems) {
+              const projectedTaint = computeToolOutputTaint(
+                step.tool,
+                inputTaint,
+                mcpClassification
+              )
+              if (projectedTaint.hasPrivate) programHasPrivateDataRead = true
+              if (projectedTaint.hasUntrusted) programHasObservedUntrusted = true
+            }
             emitToolOutputDelta(context, {
               stream: 'preview',
               delta: formatProgramProgress(stepNumber)
@@ -1108,12 +1133,18 @@ function createToolProgram(
                   stepNumber,
                   resolvedInput,
                   inputTaint,
+                  programHasPrivateDataRead,
                   programHasObservedUntrusted,
                   options?.classifyMcpTool
                 )
               : undefined
 
           reserveSubcalls(1, stepNumber)
+          // Pessimistic pre-dispatch taint latching prevents same-wave concurrent steps
+          // from racing past the Lethal Trifecta guard before subcalls resolve.
+          const preDispatchTaint = computeToolOutputTaint(step.tool, inputTaint, mcpClassification)
+          if (preDispatchTaint.hasPrivate) programHasPrivateDataRead = true
+          if (preDispatchTaint.hasUntrusted) programHasObservedUntrusted = true
           emitToolOutputDelta(context, {
             stream: 'preview',
             delta: formatProgramProgress(stepNumber)
@@ -1196,12 +1227,13 @@ function createToolProgram(
               if (!evaluateWhenCondition(steps[stepIndex], stepStates)) {
                 pending.delete(stepIndex)
                 skippedSteps += 1
+                const skippedTaint = computeStepInputTaint(steps[stepIndex], stepStates)
                 stepStates[stepIndex] = {
                   status: 'skipped',
                   output: '',
                   rawBytes: 0,
-                  taint: CLEAN_TAINT,
-                  taintLabel: 'clean'
+                  taint: skippedTaint,
+                  taintLabel: toProgramTaintLabel(skippedTaint)
                 }
                 skippedAny = true
               }

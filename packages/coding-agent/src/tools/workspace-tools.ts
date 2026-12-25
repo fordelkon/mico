@@ -9,7 +9,11 @@ import type {
 } from '../sandbox/code-mode-executor'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { createBashTool } from './bash-tool'
-import { createCodeProgramTool } from './code-program'
+import {
+  type CodeProgramApprovalReplayOptions,
+  type CodeProgramEditPlanOptions,
+  createCodeProgramTool
+} from './code-program'
 import { registerTool, type RegisteredAgentTool } from './contract'
 import {
   createDelegateResearchTool,
@@ -54,6 +58,8 @@ type WorkspaceCodeModeOptions = {
   readonly executor?: CodeModeSandboxExecutor
   readonly limits?: CodeModeExecutionLimits
   readonly getInitialTaint?: () => ProgramTaintSummary | undefined
+  readonly approvalReplay?: CodeProgramApprovalReplayOptions
+  readonly editPlan?: CodeProgramEditPlanOptions
 }
 
 type WorkspaceDelegateTaskOptions = {
@@ -91,6 +97,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   telemetry?: TelemetryContext
   readTaskProgress?: () => TaskProgress | null
   taskGraphStore?: TaskGraphStore
+  getProgramInitialTaint?: ToolProgramOptions['getInitialTaint']
   onProgramTaintObserved?: ToolProgramOptions['onTaintObserved']
   codeMode?: WorkspaceCodeModeOptions
   delegateTask?: WorkspaceDelegateTaskOptions
@@ -286,6 +293,7 @@ function createWorkspaceTools(
         onSpillObservation: programSpillHook,
         drainCollectedHints: options.drainProgramHints,
         classifyMcpTool,
+        getInitialTaint: options.getProgramInitialTaint,
         onTaintObserved: options.onProgramTaintObserved
       }
       tools.push(
@@ -315,7 +323,14 @@ function createWorkspaceTools(
               onTaintObserved: options.onProgramTaintObserved,
               onSpillObservation: codeModeSpillHook,
               drainCollectedHints: options.drainProgramHints,
-              limits: options.codeMode.limits
+              limits: options.codeMode.limits,
+              approvalReplay: options.codeMode.approvalReplay,
+              editPlan: options.codeMode.editPlan
+                ? {
+                    ...options.codeMode.editPlan,
+                    contentTracker: options.codeMode.editPlan.contentTracker ?? contentTracker
+                  }
+                : undefined
             })
           )
         )

@@ -15,14 +15,237 @@ const DEFAULT_CODE_MODE_MEMORY_BYTES = 32 * 1024 * 1024
 const DEFAULT_CODE_MODE_STACK_BYTES = 512 * 1024
 const DEFAULT_CODE_MODE_MAX_RPC_CALLS = 24
 const DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES = 256 * 1024
+const DEFAULT_CODE_MODE_FATAL_CONSOLE_MULTIPLIER = 16
+const MIN_CODE_MODE_FATAL_CONSOLE_BYTES = 16 * 1024
+const JOBS_PER_POLL = 50
+const RUNTIME_KIND = 'quickjs-wasm'
+
+const FNV1A_64_OFFSET_BASIS = 0xcbf29ce484222325n
+const FNV1A_64_PRIME = 0x100000001b3n
+const FNV1A_64_MASK = 0xffffffffffffffffn
 
 const JsonValueSchema = z.json()
 const JsonObjectSchema = z.record(z.string(), z.json())
 
+/**
+ * Deterministic prelude installing mulberry32 PRNG (`Math.random`), a monotonic
+ * virtual clock (`Date.now()` / `new Date()`), and removing non-deterministic GC
+ * introspection APIs (`WeakRef`, `FinalizationRegistry`).
+ */
+const DETERMINISTIC_PRELUDE_FACTORY_SOURCE = `(function __micoInstallDeterministic(__getNow, __seed) {
+  "use strict";
+  const imul = Math.imul;
+  let state = (__seed >>> 0);
+  const nextRandom = function random() {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = imul(state ^ (state >>> 15), 1 | state);
+    t = (t + imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  Object.defineProperty(Math, 'random', {
+    value: nextRandom,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
+
+  const OriginalDate = Date;
+  const reflectConstruct = Reflect.construct;
+  function DeterministicDate(...args) {
+    if (!new.target) {
+      return new OriginalDate(__getNow()).toString();
+    }
+    const effectiveArgs = args.length === 0 ? [__getNow()] : args;
+    return reflectConstruct(OriginalDate, effectiveArgs, new.target);
+  }
+  DeterministicDate.prototype = OriginalDate.prototype;
+  Object.defineProperty(OriginalDate.prototype, 'constructor', {
+    value: DeterministicDate,
+    writable: true,
+    enumerable: false,
+    configurable: true
+  });
+  Object.defineProperty(DeterministicDate, 'length', {
+    value: 7,
+    writable: false,
+    enumerable: false,
+    configurable: true
+  });
+  Object.defineProperty(DeterministicDate, 'name', {
+    value: 'Date',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  });
+  DeterministicDate.now = function now() {
+    return __getNow();
+  };
+  DeterministicDate.parse = OriginalDate.parse;
+  DeterministicDate.UTC = OriginalDate.UTC;
+  Object.defineProperty(globalThis, 'Date', {
+    value: DeterministicDate,
+    writable: true,
+    enumerable: false,
+    configurable: true
+  });
+
+  delete globalThis.WeakRef;
+  delete globalThis.FinalizationRegistry;
+})`
+
+/**
+ * Strict realm prototype lockdown executed before user code:
+ * - BFS-freezes built-in prototypes, namespaces, and constructors reachable from `globalThis`
+ *   (without freezing `globalThis` itself so user scripts can declare globals freely).
+ * - Explicitly includes hidden intrinsics (`GeneratorFunction`, `AsyncFunction`,
+ *   `AsyncGeneratorFunction`, `%TypedArray%`, iterator prototypes).
+ * - Installs override-mistake-safe accessors for `constructor`, `name`, `message`,
+ *   `toString`, `valueOf`, and `toJSON` so user scripts can subclass `Error` or define
+ *   instance overrides while prototype poisoning throws `TypeError`.
+ */
+const PROTOTYPE_LOCKDOWN_PRELUDE_SOURCE = `(function __micoLockdown() {
+  "use strict";
+  const defineProperty = Object.defineProperty;
+  const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const getOwnPropertyNames = Object.getOwnPropertyNames;
+  const getOwnPropertySymbols = Object.getOwnPropertySymbols;
+  const getPrototypeOf = Object.getPrototypeOf;
+  const freeze = Object.freeze;
+  const isFrozen = Object.isFrozen;
+  const TypeErrorCtor = TypeError;
+
+  const overrideSafeNames = [
+    'constructor',
+    'name',
+    'message',
+    'toString',
+    'valueOf',
+    'toJSON'
+  ];
+
+  const visited = new Set();
+  const queue = [];
+
+  const enqueue = (candidate) => {
+    if (candidate === null || candidate === undefined) return;
+    if (candidate === globalThis) return;
+    const kind = typeof candidate;
+    if (kind !== 'object' && kind !== 'function') return;
+    if (visited.has(candidate)) return;
+    visited.add(candidate);
+    queue.push(candidate);
+  };
+
+  for (const key of getOwnPropertyNames(globalThis)) {
+    const desc = getOwnPropertyDescriptor(globalThis, key);
+    if (!desc) continue;
+    enqueue(desc.value);
+    enqueue(desc.get);
+    enqueue(desc.set);
+  }
+  for (const sym of getOwnPropertySymbols(globalThis)) {
+    const desc = getOwnPropertyDescriptor(globalThis, sym);
+    if (!desc) continue;
+    enqueue(desc.value);
+    enqueue(desc.get);
+    enqueue(desc.set);
+  }
+
+  // Hidden intrinsics not directly attached to globalThis.
+  try { enqueue(getPrototypeOf(function* () {})); } catch {}
+  try { enqueue(getPrototypeOf(async function () {})); } catch {}
+  try { enqueue(getPrototypeOf(async function* () {})); } catch {}
+  try { enqueue(getPrototypeOf((function* () {})())); } catch {}
+  try { enqueue(getPrototypeOf((async function* () {})())); } catch {}
+  try { enqueue(getPrototypeOf(Int8Array)); } catch {}
+  try { enqueue(getPrototypeOf([][Symbol.iterator]())); } catch {}
+  try { enqueue(getPrototypeOf(''[Symbol.iterator]())); } catch {}
+  try { enqueue(getPrototypeOf(new Map()[Symbol.iterator]())); } catch {}
+  try { enqueue(getPrototypeOf(new Set()[Symbol.iterator]())); } catch {}
+  try { enqueue(getPrototypeOf(new RegExp('a')[Symbol.matchAll]('a'))); } catch {}
+
+  const installOverrideSafeSetter = (target, prop) => {
+    const desc = getOwnPropertyDescriptor(target, prop);
+    if (!desc || !desc.configurable || !('value' in desc)) return;
+    const capturedValue = desc.value;
+    const getter = function () {
+      return capturedValue;
+    };
+    const setter = function (nextValue) {
+      if (this === target) {
+        throw new TypeErrorCtor("Cannot assign to read only property '" + prop + "'");
+      }
+      if (this === null || this === undefined) {
+        throw new TypeErrorCtor("Cannot set property '" + prop + "' on null or undefined");
+      }
+      defineProperty(this, prop, {
+        value: nextValue,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    };
+    freeze(getter);
+    freeze(setter);
+    defineProperty(target, prop, {
+      get: getter,
+      set: setter,
+      enumerable: desc.enumerable,
+      configurable: false
+    });
+  };
+
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
+    try {
+      enqueue(getPrototypeOf(current));
+    } catch {}
+    for (const key of getOwnPropertyNames(current)) {
+      let desc;
+      try {
+        desc = getOwnPropertyDescriptor(current, key);
+      } catch {
+        continue;
+      }
+      if (!desc) continue;
+      enqueue(desc.value);
+      enqueue(desc.get);
+      enqueue(desc.set);
+    }
+    for (const sym of getOwnPropertySymbols(current)) {
+      let desc;
+      try {
+        desc = getOwnPropertyDescriptor(current, sym);
+      } catch {
+        continue;
+      }
+      if (!desc) continue;
+      enqueue(desc.value);
+      enqueue(desc.get);
+      enqueue(desc.set);
+    }
+  }
+
+  for (let i = 0; i < queue.length; i += 1) {
+    const current = queue[i];
+    if (isFrozen(current)) continue;
+    for (let j = 0; j < overrideSafeNames.length; j += 1) {
+      try {
+        installOverrideSafeSetter(current, overrideSafeNames[j]);
+      } catch {}
+    }
+    try {
+      freeze(current);
+    } catch {}
+  }
+})();`
+
 type CodeModeRpcRequest =
   | {
       readonly namespace: 'ws'
-      readonly method: 'read' | 'glob' | 'grep'
+      readonly method: 'read' | 'glob' | 'grep' | 'planEdits' | 'applyEditPlan'
       readonly args: JsonObject
     }
   | {
@@ -71,12 +294,34 @@ interface CodeModeHostBridge {
   invoke(request: CodeModeRpcRequest, signal: AbortSignal): Promise<JsonValue>
 }
 
+type CodeModeDeterministicConfig = {
+  readonly seed: number
+  readonly baseEpochMs: number
+}
+
 type CodeModeExecutionLimits = {
   readonly timeoutMs?: number
   readonly maxMemoryBytes?: number
   readonly maxStackBytes?: number
   readonly maxRpcCalls?: number
   readonly maxConsoleBytes?: number
+  /**
+   * Fatal uncatchable console output ceiling in bytes. Once cumulative emitted console
+   * output exceeds this limit, execution is terminated uncatchably via the VM interrupt
+   * handler so `try/catch` loops cannot keep spinning unbounded output.
+   */
+  readonly maxFatalConsoleBytes?: number
+  /**
+   * Optional deterministic VM mode for `cm_log` replay: replaces `Math.random` with a
+   * seeded mulberry32 PRNG, replaces `Date.now()` / no-arg `new Date()` with a monotonic
+   * virtual clock advancing on RPC deliveries, and disables `WeakRef`/`FinalizationRegistry`.
+   */
+  readonly deterministic?: CodeModeDeterministicConfig
+  /**
+   * Pause the execution wall-clock timer while QuickJS is idle awaiting one or more
+   * in-flight host bridge RPCs (default `true`). Caller `AbortSignal` always aborts immediately.
+   */
+  readonly pauseTimeoutDuringRpc?: boolean
 }
 
 type CodeModeErrorKind = 'runtime' | 'timeout' | 'aborted' | 'memory_limit' | 'rpc_limit'
@@ -90,6 +335,7 @@ type CodeModeExecutionResult = {
   readonly consoleTruncated: boolean
   readonly rpcCalls: number
   readonly durationMs: number
+  readonly fingerprint?: string
 }
 
 interface CodeModeSandboxExecutor {
@@ -113,6 +359,11 @@ type SettledOutcome =
   | { readonly ok: true; readonly value?: JsonValue }
   | { readonly ok: false; readonly error: string; readonly errorKind: CodeModeErrorKind }
 
+type FatalHostError = {
+  readonly error: string
+  readonly errorKind: CodeModeErrorKind
+}
+
 type MarshalResult =
   | { readonly ok: true; readonly handle: QuickJSHandle }
   | { readonly ok: false; readonly error: string }
@@ -130,6 +381,93 @@ function loadQuickJsModule(): Promise<QuickJSWASMModule> {
     })
   }
   return cachedQuickJsModule
+}
+
+function fnv1a64Hex(input: string): string {
+  const bytes = Buffer.from(input, 'utf8')
+  let hash = FNV1A_64_OFFSET_BASIS
+  for (let i = 0; i < bytes.length; i += 1) {
+    hash ^= BigInt(bytes[i])
+    hash = (hash * FNV1A_64_PRIME) & FNV1A_64_MASK
+  }
+  return hash.toString(16).padStart(16, '0')
+}
+
+function resolveNormalizedLimits(limits: CodeModeExecutionLimits) {
+  const timeoutMs = Math.max(
+    100,
+    Math.min(MAX_CODE_MODE_TIMEOUT_MS, Math.trunc(limits.timeoutMs ?? DEFAULT_CODE_MODE_TIMEOUT_MS))
+  )
+  const maxMemoryBytes = Math.max(
+    1024 * 1024,
+    Math.trunc(limits.maxMemoryBytes ?? DEFAULT_CODE_MODE_MEMORY_BYTES)
+  )
+  const maxStackBytes = Math.max(
+    64 * 1024,
+    Math.trunc(limits.maxStackBytes ?? DEFAULT_CODE_MODE_STACK_BYTES)
+  )
+  const maxRpcCalls = Math.max(1, Math.trunc(limits.maxRpcCalls ?? DEFAULT_CODE_MODE_MAX_RPC_CALLS))
+  const maxConsoleBytes = Math.max(
+    1024,
+    Math.trunc(limits.maxConsoleBytes ?? DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES)
+  )
+  const defaultFatalConsoleBytes = Math.max(
+    MIN_CODE_MODE_FATAL_CONSOLE_BYTES,
+    maxConsoleBytes * DEFAULT_CODE_MODE_FATAL_CONSOLE_MULTIPLIER
+  )
+  const maxFatalConsoleBytes =
+    limits.maxFatalConsoleBytes !== undefined
+      ? Math.max(maxConsoleBytes, Math.trunc(limits.maxFatalConsoleBytes))
+      : defaultFatalConsoleBytes
+  const pauseTimeoutDuringRpc = limits.pauseTimeoutDuringRpc !== false
+  const deterministic =
+    limits.deterministic !== undefined
+      ? {
+          seed: Math.trunc(limits.deterministic.seed) >>> 0,
+          baseEpochMs: Math.trunc(limits.deterministic.baseEpochMs)
+        }
+      : undefined
+  return {
+    timeoutMs,
+    maxMemoryBytes,
+    maxStackBytes,
+    maxRpcCalls,
+    maxConsoleBytes,
+    maxFatalConsoleBytes,
+    pauseTimeoutDuringRpc,
+    deterministic
+  }
+}
+
+/**
+ * Computes a deterministic FNV-1a 64-bit runtime fingerprint covering runtime kind,
+ * normalized configuration, prelude sources, and deterministic VM seed/clock settings.
+ */
+function computeCodeModeRuntimeFingerprint(
+  limits: CodeModeExecutionLimits,
+  runtimeKind = RUNTIME_KIND
+): string {
+  const normalized = resolveNormalizedLimits(limits)
+  const payload = JSON.stringify({
+    runtimeKind,
+    jobsPerPoll: JOBS_PER_POLL,
+    maxMemoryBytes: normalized.maxMemoryBytes,
+    maxStackBytes: normalized.maxStackBytes,
+    maxRpcCalls: normalized.maxRpcCalls,
+    maxConsoleBytes: normalized.maxConsoleBytes,
+    maxFatalConsoleBytes: normalized.maxFatalConsoleBytes,
+    deterministic: normalized.deterministic ?? null,
+    lockdownPrelude: PROTOTYPE_LOCKDOWN_PRELUDE_SOURCE,
+    deterministicPrelude:
+      normalized.deterministic !== undefined ? DETERMINISTIC_PRELUDE_FACTORY_SOURCE : null
+  })
+  return `fnv1a64:${fnv1a64Hex(payload)}`
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve)
+  })
 }
 
 function sliceUtf8Prefix(text: string, maxBytes: number): string {
@@ -388,15 +726,72 @@ function createRejectedPromiseHandle(context: QuickJSContext, message: string): 
   return deferred.handle
 }
 
+function installDeterministicPrelude(
+  context: QuickJSContext,
+  seed: number,
+  getVirtualNow: () => number
+): string | null {
+  const factoryEval = context.evalCode(
+    DETERMINISTIC_PRELUDE_FACTORY_SOURCE,
+    'code-mode-deterministic-prelude.js',
+    { type: 'global' }
+  )
+  if (factoryEval.error) {
+    const msg = extractErrorMessage(context, factoryEval.error)
+    factoryEval.error.dispose()
+    return `Deterministic prelude initialization failed: ${msg}`
+  }
+  const factoryHandle = factoryEval.value
+  const getNowHandle = context.newFunction('__micoGetVirtualNow', () =>
+    context.newNumber(getVirtualNow())
+  )
+  const seedHandle = context.newNumber(seed)
+  try {
+    const invokeResult = context.callFunction(
+      factoryHandle,
+      context.undefined,
+      getNowHandle,
+      seedHandle
+    )
+    if (invokeResult.error) {
+      const msg = extractErrorMessage(context, invokeResult.error)
+      invokeResult.error.dispose()
+      return `Deterministic prelude activation failed: ${msg}`
+    }
+    invokeResult.value.dispose()
+    return null
+  } finally {
+    seedHandle.dispose()
+    getNowHandle.dispose()
+    factoryHandle.dispose()
+  }
+}
+
+function installPrototypeLockdownPrelude(context: QuickJSContext): string | null {
+  const evalResult = context.evalCode(
+    PROTOTYPE_LOCKDOWN_PRELUDE_SOURCE,
+    'code-mode-lockdown-prelude.js',
+    { type: 'global' }
+  )
+  if (evalResult.error) {
+    const msg = extractErrorMessage(context, evalResult.error)
+    evalResult.error.dispose()
+    return `Prototype lockdown initialization failed: ${msg}`
+  }
+  evalResult.value.dispose()
+  return null
+}
+
 /**
  * Embedded QuickJS-WASM Code-Mode runtime.
  *
  * Each invocation creates a brand-new `QuickJSRuntime` + `QuickJSContext` with strict
- * memory, stack, CPU interrupt, RPC-count, and console-output caps, exposing zero
- * filesystem/network/environment globals and strictly stateless execution across calls.
+ * memory, stack, CPU interrupt, bounded microtask polling, prototype lockdown,
+ * RPC-count, uncatchable console-output caps, optional deterministic PRNG/clock mode,
+ * and pausable wall-clock execution timers during host bridge RPCs.
  */
 class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
-  readonly runtimeKind = 'quickjs-wasm'
+  readonly runtimeKind = RUNTIME_KIND
 
   async execute(
     code: string,
@@ -405,29 +800,18 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
     signal: AbortSignal
   ): Promise<CodeModeExecutionResult> {
     const startedAt = Date.now()
-    const timeoutMs = Math.max(
-      100,
-      Math.min(
-        MAX_CODE_MODE_TIMEOUT_MS,
-        Math.trunc(limits.timeoutMs ?? DEFAULT_CODE_MODE_TIMEOUT_MS)
-      )
-    )
-    const maxMemoryBytes = Math.max(
-      1024 * 1024,
-      Math.trunc(limits.maxMemoryBytes ?? DEFAULT_CODE_MODE_MEMORY_BYTES)
-    )
-    const maxStackBytes = Math.max(
-      64 * 1024,
-      Math.trunc(limits.maxStackBytes ?? DEFAULT_CODE_MODE_STACK_BYTES)
-    )
-    const maxRpcCalls = Math.max(
-      1,
-      Math.trunc(limits.maxRpcCalls ?? DEFAULT_CODE_MODE_MAX_RPC_CALLS)
-    )
-    const maxConsoleBytes = Math.max(
-      1024,
-      Math.trunc(limits.maxConsoleBytes ?? DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES)
-    )
+    const normalized = resolveNormalizedLimits(limits)
+    const {
+      timeoutMs,
+      maxMemoryBytes,
+      maxStackBytes,
+      maxRpcCalls,
+      maxConsoleBytes,
+      maxFatalConsoleBytes,
+      pauseTimeoutDuringRpc,
+      deterministic
+    } = normalized
+    const fingerprint = computeCodeModeRuntimeFingerprint(limits, this.runtimeKind)
 
     if (signal.aborted) {
       return {
@@ -437,7 +821,8 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
         consoleOutput: '',
         consoleTruncated: false,
         rpcCalls: 0,
-        durationMs: Date.now() - startedAt
+        durationMs: Date.now() - startedAt,
+        fingerprint
       }
     }
 
@@ -453,14 +838,25 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
     let timedOut = false
     let aborted = false
     let memoryLimitExceeded = false
+    let fatalHostError: FatalHostError | undefined
     let rpcCalls = 0
+    let activeRpcCount = 0
     let rpcLimitHit = false
     let consoleBytes = 0
+    let totalConsoleBytes = 0
     let consoleTruncated = false
     const consoleChunks: string[] = []
     let settledOutcome: SettledOutcome | undefined
     let wakeupRequested = false
     let wakeupResolve: (() => void) | undefined
+
+    let virtualClockMs = deterministic !== undefined ? deterministic.baseEpochMs : undefined
+
+    // Pausable execution wall-clock timer: ticks while QuickJS runs bytecode/microtasks
+    // and pauses while QuickJS is idle awaiting host RPCs (when pauseTimeoutDuringRpc is true).
+    let remainingBudgetMs = timeoutMs
+    let timerRunningSince: number | undefined
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined
 
     const notifyWakeup = (): void => {
       if (wakeupResolve !== undefined) {
@@ -483,19 +879,67 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       })
     }
 
+    const getRemainingBudgetMs = (): number => {
+      if (timerRunningSince === undefined) return remainingBudgetMs
+      return remainingBudgetMs - Math.max(0, Date.now() - timerRunningSince)
+    }
+
+    const pauseBudgetTimer = (): void => {
+      if (timerRunningSince === undefined) return
+      const elapsed = Math.max(0, Date.now() - timerRunningSince)
+      remainingBudgetMs = Math.max(0, remainingBudgetMs - elapsed)
+      timerRunningSince = undefined
+      if (timeoutTimer !== undefined) {
+        clearTimeout(timeoutTimer)
+        timeoutTimer = undefined
+      }
+    }
+
+    const startBudgetTimer = (): void => {
+      if (disposed || timedOut || aborted || fatalHostError !== undefined) return
+      if (timerRunningSince !== undefined) return
+      if (remainingBudgetMs <= 0) {
+        timedOut = true
+        execAbortController.abort()
+        notifyWakeup()
+        return
+      }
+      timerRunningSince = Date.now()
+      timeoutTimer = setTimeout(() => {
+        remainingBudgetMs = 0
+        timerRunningSince = undefined
+        timeoutTimer = undefined
+        timedOut = true
+        execAbortController.abort()
+        notifyWakeup()
+      }, remainingBudgetMs)
+    }
+
+    const isBudgetExhausted = (): boolean => {
+      if (timedOut) return true
+      if (timerRunningSince === undefined) return false
+      if (getRemainingBudgetMs() <= 0) {
+        remainingBudgetMs = 0
+        timedOut = true
+        return true
+      }
+      return false
+    }
+
+    const triggerFatalHostError = (error: string, errorKind: CodeModeErrorKind): void => {
+      if (fatalHostError === undefined) {
+        fatalHostError = { error, errorKind }
+        execAbortController.abort()
+        notifyWakeup()
+      }
+    }
+
     const onCallerAbort = (): void => {
       aborted = true
       execAbortController.abort()
       notifyWakeup()
     }
     signal.addEventListener('abort', onCallerAbort, { once: true })
-
-    const deadline = Date.now() + timeoutMs
-    const timeoutTimer = setTimeout(() => {
-      timedOut = true
-      execAbortController.abort()
-      notifyWakeup()
-    }, timeoutMs)
 
     const buildConsoleOutput = (): string => consoleChunks.join('')
 
@@ -509,11 +953,33 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       consoleOutput: buildConsoleOutput(),
       consoleTruncated,
       rpcCalls,
-      durationMs: Date.now() - startedAt
+      durationMs: Date.now() - startedAt,
+      fingerprint
     })
+
+    const checkTerminalInterruption = (): CodeModeExecutionResult | undefined => {
+      if (aborted || signal.aborted) {
+        aborted = true
+        return makeErrorResult('Code execution aborted.', 'aborted')
+      }
+      if (fatalHostError !== undefined) {
+        return makeErrorResult(fatalHostError.error, fatalHostError.errorKind)
+      }
+      if (memoryLimitExceeded) {
+        return makeErrorResult(
+          `Code execution exceeded memory limit (${maxMemoryBytes} bytes).`,
+          'memory_limit'
+        )
+      }
+      if (timedOut || isBudgetExhausted()) {
+        return makeErrorResult(`Code execution timed out after ${timeoutMs}ms.`, 'timeout')
+      }
+      return undefined
+    }
 
     const classifyRuntimeError = (message: string): CodeModeErrorKind => {
       if (aborted) return 'aborted'
+      if (fatalHostError !== undefined) return fatalHostError.errorKind
       if (memoryLimitExceeded) return 'memory_limit'
       if (timedOut) return 'timeout'
       if (isMemoryLimitMessage(message)) return 'memory_limit'
@@ -542,12 +1008,14 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       }
 
       vmRuntime.setInterruptHandler(() => {
-        if (signal.aborted) {
+        if (signal.aborted || aborted) {
           aborted = true
           return true
         }
-        if (Date.now() > deadline) {
-          timedOut = true
+        if (fatalHostError !== undefined) {
+          return true
+        }
+        if (isBudgetExhausted()) {
           return true
         }
         if (checkMemoryLimitExceeded()) {
@@ -557,9 +1025,18 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       })
 
       const appendConsoleLine = (line: string): void => {
-        if (consoleTruncated) return
         const entry = consoleChunks.length > 0 ? `\n${line}` : line
         const entryBytes = Buffer.byteLength(entry, 'utf8')
+        totalConsoleBytes += entryBytes
+        if (totalConsoleBytes > maxFatalConsoleBytes) {
+          consoleTruncated = true
+          triggerFatalHostError(
+            `Console output exceeded fatal ceiling (${maxFatalConsoleBytes} bytes).`,
+            'runtime'
+          )
+          return
+        }
+        if (consoleTruncated) return
         if (consoleBytes + entryBytes <= maxConsoleBytes) {
           consoleChunks.push(entry)
           consoleBytes += entryBytes
@@ -582,6 +1059,7 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
           )
         }
         rpcCalls += 1
+        activeRpcCount += 1
         const deferred = vm.newPromise()
         pendingDeferreds.add(deferred)
 
@@ -590,6 +1068,9 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
           .then(
             (response) => {
               if (disposed || !deferred.alive) return
+              if (virtualClockMs !== undefined) {
+                virtualClockMs += 1
+              }
               const marshaled = marshalJsonToQuickJs(vm, vmIntrinsics, response)
               try {
                 if (marshaled.ok) {
@@ -601,34 +1082,29 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
                   errHandle.dispose()
                 }
               } catch {
-                if (settledOutcome === undefined) {
-                  settledOutcome = {
-                    ok: false,
-                    error: 'QuickJS memory limit exceeded while delivering host RPC response.',
-                    errorKind: 'memory_limit'
-                  }
-                }
+                triggerFatalHostError(
+                  'QuickJS memory limit exceeded while delivering host RPC response.',
+                  'memory_limit'
+                )
               }
             },
             (err) => {
               if (disposed || !deferred.alive) return
+              if (virtualClockMs !== undefined) {
+                virtualClockMs += 1
+              }
               const message = err instanceof Error ? err.message : 'Host RPC call failed.'
               try {
                 const errHandle = vm.newError(message)
                 deferred.reject(errHandle)
                 errHandle.dispose()
               } catch {
-                if (settledOutcome === undefined) {
-                  settledOutcome = {
-                    ok: false,
-                    error: message,
-                    errorKind: 'runtime'
-                  }
-                }
+                triggerFatalHostError(message, 'runtime')
               }
             }
           )
           .finally(() => {
+            activeRpcCount = Math.max(0, activeRpcCount - 1)
             pendingDeferreds.delete(deferred)
             notifyWakeup()
           })
@@ -639,6 +1115,7 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       // Bind console.log / info / warn / error into bounded capture buffer.
       const consoleObj = vm.newObject()
       const logHandler = (...args: QuickJSHandle[]): void => {
+        if (fatalHostError !== undefined) return
         const rendered = args.map((arg) => formatConsoleArg(vm, vmIntrinsics, arg)).join(' ')
         appendConsoleLine(rendered)
       }
@@ -648,9 +1125,9 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       vm.setProp(vm.global, 'console', consoleObj)
       consoleObj.dispose()
 
-      // Bind ws namespace: ws.read(args), ws.glob(args), ws.grep(args)
+      // Bind ws namespace: ws.read(args), ws.glob(args), ws.grep(args), ws.planEdits(args), ws.applyEditPlan(args)
       const wsObj = vm.newObject()
-      for (const method of ['read', 'glob', 'grep'] as const) {
+      for (const method of ['read', 'glob', 'grep', 'planEdits', 'applyEditPlan'] as const) {
         attachNamespaceMethod(vm, wsObj, method, (argsHandle) => {
           const parsed = extractOptionalJsonObjectArg(
             vm,
@@ -762,23 +1239,41 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       vm.setProp(vm.global, 'mcp', mcpObj)
       mcpObj.dispose()
 
+      startBudgetTimer()
+
+      // Deterministic PRNG/clock prelude runs before prototype lockdown so replaced
+      // `Math.random` and `Date` intrinsics are also frozen by lockdown.
+      if (deterministic !== undefined) {
+        const detError = installDeterministicPrelude(
+          vm,
+          deterministic.seed,
+          () => virtualClockMs ?? deterministic.baseEpochMs
+        )
+        if (detError !== null) {
+          return makeErrorResult(detError, 'runtime')
+        }
+      }
+
+      const lockdownError = installPrototypeLockdownPrelude(vm)
+      if (lockdownError !== null) {
+        return makeErrorResult(lockdownError, 'runtime')
+      }
+
       // Wrap script in a strict async IIFE so top-level `await` and `return` work cleanly.
       const wrappedSource = `(async () => {\n"use strict";\n${code}\n})()`
       const evalResult = vm.evalCode(wrappedSource, 'code-program.js', { type: 'global' })
       if (evalResult.error) {
         const msg = extractErrorMessage(vm, evalResult.error)
         evalResult.error.dispose()
-        if (aborted) return makeErrorResult('Code execution aborted.', 'aborted')
-        if (memoryLimitExceeded) {
-          return makeErrorResult(
-            `Code execution exceeded memory limit (${maxMemoryBytes} bytes).`,
-            'memory_limit'
-          )
-        }
-        if (timedOut) {
-          return makeErrorResult(`Code execution timed out after ${timeoutMs}ms.`, 'timeout')
-        }
+        const interrupted = checkTerminalInterruption()
+        if (interrupted !== undefined) return interrupted
         return makeErrorResult(msg, classifyRuntimeError(msg))
+      }
+
+      const postEvalInterrupted = checkTerminalInterruption()
+      if (postEvalInterrupted !== undefined) {
+        safeDispose(evalResult.value)
+        return postEvalInterrupted
       }
 
       if (checkMemoryLimitExceeded()) {
@@ -822,48 +1317,73 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
       if (thenResult.error) {
         const msg = extractErrorMessage(vm, thenResult.error)
         thenResult.error.dispose()
+        const interrupted = checkTerminalInterruption()
+        if (interrupted !== undefined) return interrupted
         return makeErrorResult(msg, classifyRuntimeError(msg))
       }
       thenResult.value.dispose()
 
-      const drainMicrotasks = (): string | null => {
-        while (!disposed && !timedOut && !aborted && runtime !== undefined) {
-          const jobResult = runtime.executePendingJobs()
+      const drainMicrotasks = async (): Promise<string | null> => {
+        while (
+          !disposed &&
+          !timedOut &&
+          !aborted &&
+          fatalHostError === undefined &&
+          !memoryLimitExceeded &&
+          runtime !== undefined
+        ) {
+          if (signal.aborted) {
+            aborted = true
+            return null
+          }
+          if (isBudgetExhausted() || checkMemoryLimitExceeded()) {
+            return null
+          }
+          const jobResult = runtime.executePendingJobs(JOBS_PER_POLL)
           if (jobResult.error) {
             const msg = extractErrorMessage(vm, jobResult.error)
             jobResult.error.dispose()
             return msg
           }
-          if (jobResult.value === 0) return null
+          if (
+            settledOutcome !== undefined ||
+            aborted ||
+            timedOut ||
+            fatalHostError !== undefined ||
+            memoryLimitExceeded
+          ) {
+            return null
+          }
+          if (jobResult.value === 0 || !runtime.hasPendingJob()) {
+            return null
+          }
+          // Yield to the host event loop between bounded microtask chunks so microtask
+          // infinite loops (`while (true) await null`) cannot starve timers or aborts.
+          await yieldToEventLoop()
         }
         return null
       }
 
+      const isStalled = (): boolean =>
+        settledOutcome === undefined &&
+        activeRpcCount === 0 &&
+        pendingDeferreds.size === 0 &&
+        runtime !== undefined &&
+        !runtime.hasPendingJob()
+
       while (settledOutcome === undefined) {
-        if (aborted) return makeErrorResult('Code execution aborted.', 'aborted')
-        if (memoryLimitExceeded) {
-          return makeErrorResult(
-            `Code execution exceeded memory limit (${maxMemoryBytes} bytes).`,
-            'memory_limit'
-          )
-        }
-        if (timedOut) {
-          return makeErrorResult(`Code execution timed out after ${timeoutMs}ms.`, 'timeout')
-        }
-        const jobError = drainMicrotasks()
+        const interrupted = checkTerminalInterruption()
+        if (interrupted !== undefined) return interrupted
+
+        const jobError = await drainMicrotasks()
         if (jobError !== null) {
-          if (aborted) return makeErrorResult('Code execution aborted.', 'aborted')
-          if (memoryLimitExceeded) {
-            return makeErrorResult(
-              `Code execution exceeded memory limit (${maxMemoryBytes} bytes).`,
-              'memory_limit'
-            )
-          }
-          if (timedOut) {
-            return makeErrorResult(`Code execution timed out after ${timeoutMs}ms.`, 'timeout')
-          }
+          const postJobInterrupted = checkTerminalInterruption()
+          if (postJobInterrupted !== undefined) return postJobInterrupted
           return makeErrorResult(jobError, classifyRuntimeError(jobError))
         }
+
+        const afterDrainInterrupted = checkTerminalInterruption()
+        if (afterDrainInterrupted !== undefined) return afterDrainInterrupted
         if (checkMemoryLimitExceeded()) {
           return makeErrorResult(
             `Code execution exceeded memory limit (${maxMemoryBytes} bytes).`,
@@ -871,18 +1391,28 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
           )
         }
         if (settledOutcome !== undefined) break
-        if (aborted) return makeErrorResult('Code execution aborted.', 'aborted')
-        if (timedOut) {
-          return makeErrorResult(`Code execution timed out after ${timeoutMs}ms.`, 'timeout')
-        }
-        if (pendingDeferreds.size === 0 && !runtime.hasPendingJob()) {
+
+        if (isStalled()) {
           return makeErrorResult(
-            'Code program returned an unresolved Promise with no pending host operations.',
+            'Script stalled with unresolved Promise and no pending RPCs.',
             'runtime'
           )
         }
+
+        // Pause the execution wall-clock timer strictly while QuickJS is idle awaiting
+        // in-flight host RPCs so human approval or slow I/O never burns execution budget.
+        const pausedForRpc = pauseTimeoutDuringRpc && activeRpcCount > 0
+        if (pausedForRpc) {
+          pauseBudgetTimer()
+        }
         await waitForWakeup()
+        if (pausedForRpc) {
+          startBudgetTimer()
+        }
       }
+
+      const finalInterrupted = checkTerminalInterruption()
+      if (finalInterrupted !== undefined) return finalInterrupted
 
       if (settledOutcome.ok) {
         if (checkMemoryLimitExceeded()) {
@@ -896,7 +1426,8 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
           consoleOutput: buildConsoleOutput(),
           consoleTruncated,
           rpcCalls,
-          durationMs: Date.now() - startedAt
+          durationMs: Date.now() - startedAt,
+          fingerprint
         }
         if (settledOutcome.value !== undefined) {
           return { ...successResult, value: settledOutcome.value }
@@ -904,19 +1435,13 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
         return successResult
       }
 
-      if (aborted) return makeErrorResult('Code execution aborted.', 'aborted')
-      if (memoryLimitExceeded) {
-        return makeErrorResult(
-          `Code execution exceeded memory limit (${maxMemoryBytes} bytes).`,
-          'memory_limit'
-        )
-      }
-      if (timedOut) {
-        return makeErrorResult(`Code execution timed out after ${timeoutMs}ms.`, 'timeout')
-      }
       return makeErrorResult(settledOutcome.error, settledOutcome.errorKind)
     } finally {
-      clearTimeout(timeoutTimer)
+      pauseBudgetTimer()
+      if (timeoutTimer !== undefined) {
+        clearTimeout(timeoutTimer)
+        timeoutTimer = undefined
+      }
       signal.removeEventListener('abort', onCallerAbort)
       disposed = true
       execAbortController.abort()
@@ -932,17 +1457,20 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
 }
 
 export {
-  DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES,
-  DEFAULT_CODE_MODE_MAX_RPC_CALLS,
-  DEFAULT_CODE_MODE_MEMORY_BYTES,
-  DEFAULT_CODE_MODE_STACK_BYTES,
-  DEFAULT_CODE_MODE_TIMEOUT_MS,
-  MAX_CODE_MODE_TIMEOUT_MS,
-  QuickJsWasmCodeExecutor,
+  type CodeModeDeterministicConfig,
   type CodeModeErrorKind,
   type CodeModeExecutionLimits,
   type CodeModeExecutionResult,
   type CodeModeHostBridge,
   type CodeModeRpcRequest,
-  type CodeModeSandboxExecutor
+  type CodeModeSandboxExecutor,
+  computeCodeModeRuntimeFingerprint,
+  DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES,
+  DEFAULT_CODE_MODE_MAX_RPC_CALLS,
+  DEFAULT_CODE_MODE_MEMORY_BYTES,
+  DEFAULT_CODE_MODE_STACK_BYTES,
+  DEFAULT_CODE_MODE_TIMEOUT_MS,
+  JOBS_PER_POLL,
+  MAX_CODE_MODE_TIMEOUT_MS,
+  QuickJsWasmCodeExecutor
 }

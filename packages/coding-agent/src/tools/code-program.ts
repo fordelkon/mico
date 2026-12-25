@@ -4,15 +4,31 @@ import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 
 import {
-  DEFAULT_CODE_MODE_TIMEOUT_MS,
-  MAX_CODE_MODE_TIMEOUT_MS,
-  QuickJsWasmCodeExecutor,
+  type CodeModeDeterministicConfig,
   type CodeModeExecutionLimits,
   type CodeModeHostBridge,
   type CodeModeRpcRequest,
-  type CodeModeSandboxExecutor
+  type CodeModeSandboxExecutor,
+  DEFAULT_CODE_MODE_TIMEOUT_MS,
+  MAX_CODE_MODE_TIMEOUT_MS,
+  QuickJsWasmCodeExecutor
 } from '../sandbox/code-mode-executor'
+import {
+  type CodeModePendingApprovalStep,
+  type CodeModeReplayBridge,
+  type CodeModeReplayLog,
+  executeWithApprovalReplay
+} from '../sandbox/code-mode-replay'
+import {
+  applyCodeModeEditPlan,
+  CodeModeApplyEditPlanInputSchema,
+  type CodeModeEditPlanSummary,
+  CodeModeEditPlanStore,
+  CodeModePlanEditsInputSchema,
+  planCodeModeEdits
+} from './code-mode-edit-plan'
 import { defineAgentTool, ToolExecutionFailureError, type ToolInput } from './contract'
+import type { FileContentTracker } from './filesystem/file-content-tracker'
 import type { ToolRegistry } from './registry'
 import type { McpToolClassification, ProgramTaintSummary } from './tool-program'
 
@@ -32,6 +48,46 @@ type CodeProgramInput = z.infer<typeof CodeProgramInputSchema>
 
 type CodeProgramSpillResult = {
   readonly handle: string
+}
+
+type CodeProgramApprovalReplayOptions = {
+  /** Optional durable/in-memory `cm_log` replay log to populate or resume across epochs. */
+  readonly replayLog?: CodeModeReplayLog
+  /**
+   * Optional pre-execution approval predicate identifying gated RPCs that must pause
+   * and tear down the ephemeral QuickJS VM before requesting human approval.
+   */
+  readonly needsApproval?: CodeModeReplayBridge['needsApproval']
+  /** Approval callback invoked after VM teardown while zero sandbox memory is held. */
+  readonly requestStepApproval?: (
+    step: CodeModePendingApprovalStep,
+    signal: AbortSignal
+  ) => Promise<boolean>
+  /** Deterministic PRNG and virtual clock seed for replay epochs. */
+  readonly deterministic?: CodeModeDeterministicConfig
+  /** Maximum replay epochs permitted for a single invocation (default 8). */
+  readonly maxEpochs?: number
+}
+
+type CodeProgramEditPlanOptions = {
+  /** Enables opt-in transactional `ws.planEdits` and `ws.applyEditPlan` bridge methods. */
+  readonly enabled?: boolean
+  /** Optional session-scoped store holding planned edits between dry-run and apply. */
+  readonly store?: CodeModeEditPlanStore
+  /** Optional shared Content-Hash CAS tracker synchronized with Read/Edit/Write. */
+  readonly contentTracker?: FileContentTracker
+  /** Defaults to `false`: protected workspace paths are rejected fail-closed. */
+  readonly allowProtectedPaths?: boolean
+  /** Optional shadow-git backup in addition to deterministic in-memory byte rollback. */
+  readonly useGitSnapshotBackup?: boolean
+  /**
+   * Explicit single-summary approval gate for `ws.applyEditPlan` when `approvalReplay`
+   * does not already gate the step. Fail-closed if neither approval mechanism is supplied.
+   */
+  readonly requestApproval?: (
+    summary: CodeModeEditPlanSummary,
+    signal: AbortSignal
+  ) => Promise<boolean>
 }
 
 type CodeProgramToolOptions = {
@@ -70,6 +126,13 @@ type CodeProgramToolOptions = {
   readonly drainCollectedHints?: (parentToolCallId: string) => readonly string[]
   /** Optional default resource limits passed to the sandbox executor. */
   readonly limits?: CodeModeExecutionLimits
+  /**
+   * Optional `cm_log` Pause-Teardown-Replay configuration enabling stateless approval pauses
+   * and deterministic replay across fresh QuickJS-WASM epochs.
+   */
+  readonly approvalReplay?: CodeProgramApprovalReplayOptions
+  /** Optional opt-in transactional cross-file edit plan bridge (`ws.planEdits` / `ws.applyEditPlan`). */
+  readonly editPlan?: CodeProgramEditPlanOptions
 }
 
 type BoundedCodeProgramOutput = {
@@ -229,6 +292,10 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
       const { signal, toolCallId } = context
       const readRegistry = options.createReadRegistry(toolCallId)
       const keySerializer = createKeySerializer()
+      const editPlanStore = options.editPlan?.store ?? new CodeModeEditPlanStore()
+      const applyGatedByReplay =
+        options.approvalReplay !== undefined &&
+        options.approvalReplay.requestStepApproval !== undefined
 
       const initialTaint = options.getInitialTaint?.()
       let privateDataRead = initialTaint?.privateDataRead === true
@@ -275,16 +342,132 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
       const hostBridge: CodeModeHostBridge = {
         async invoke(request: CodeModeRpcRequest, rpcSignal: AbortSignal): Promise<JsonValue> {
           if (request.namespace === 'ws') {
+            if (request.method === 'planEdits') {
+              if (!options.editPlan?.enabled) {
+                blockedRpcCalls += 1
+                throw new Error(
+                  'Edit plan policy block: transactional ws.planEdits is disabled for this RunCodeProgram invocation.'
+                )
+              }
+              const parsedPlan = CodeModePlanEditsInputSchema.safeParse(request.args)
+              if (!parsedPlan.success) {
+                throw new Error(
+                  `Invalid ws.planEdits arguments: ${parsedPlan.error.issues.map((issue) => issue.message).join('; ')}`
+                )
+              }
+              privateDataRead = true
+              const planned = await planCodeModeEdits({
+                cwd: context.cwd,
+                operations: parsedPlan.data.operations,
+                store: editPlanStore,
+                contentTracker: options.editPlan.contentTracker,
+                allowProtectedPaths: options.editPlan.allowProtectedPaths,
+                signal: rpcSignal
+              })
+              return {
+                planHash: planned.summary.planHash,
+                fileCount: planned.summary.fileCount,
+                totalAddedLines: planned.summary.totalAddedLines,
+                totalRemovedLines: planned.summary.totalRemovedLines,
+                preview: planned.summary.preview,
+                previewTruncated: planned.summary.previewTruncated,
+                files: planned.summary.files.map((file) => ({
+                  filePath: file.filePath,
+                  operation: file.operation,
+                  baseHash: file.baseHash,
+                  nextHash: file.nextHash,
+                  addedLines: file.addedLines,
+                  removedLines: file.removedLines,
+                  diff: file.diff
+                }))
+              }
+            }
+
+            if (request.method === 'applyEditPlan') {
+              if (!options.editPlan?.enabled) {
+                blockedRpcCalls += 1
+                throw new Error(
+                  'Edit plan policy block: transactional ws.applyEditPlan is disabled for this RunCodeProgram invocation.'
+                )
+              }
+              const parsedApply = CodeModeApplyEditPlanInputSchema.safeParse(request.args)
+              if (!parsedApply.success) {
+                throw new Error(
+                  `Invalid ws.applyEditPlan arguments: ${parsedApply.error.issues.map((issue) => issue.message).join('; ')}`
+                )
+              }
+              const lookup = editPlanStore.inspect(parsedApply.data.planHash)
+              if (lookup.status !== 'ready') {
+                throw new Error(
+                  `Edit plan cannot be applied (status=${lookup.status}) for planHash ${parsedApply.data.planHash}.`
+                )
+              }
+              if (!applyGatedByReplay) {
+                if (options.editPlan.requestApproval === undefined) {
+                  blockedRpcCalls += 1
+                  throw new Error(
+                    'Edit plan policy block: ws.applyEditPlan requires an explicit approval callback or approvalReplay gate.'
+                  )
+                }
+                const approved = await options.editPlan.requestApproval(
+                  lookup.plan.summary,
+                  rpcSignal
+                )
+                if (!approved) {
+                  blockedRpcCalls += 1
+                  throw new Error(`Edit plan denied for planHash ${parsedApply.data.planHash}.`)
+                }
+              }
+              const applied = await applyCodeModeEditPlan({
+                planHash: parsedApply.data.planHash,
+                store: editPlanStore,
+                contentTracker: options.editPlan.contentTracker,
+                useGitSnapshotBackup: options.editPlan.useGitSnapshotBackup,
+                signal: rpcSignal
+              })
+              return {
+                applied: applied.applied,
+                planHash: applied.planHash,
+                fileCount: applied.fileCount,
+                totalAddedLines: applied.totalAddedLines,
+                totalRemovedLines: applied.totalRemovedLines,
+                backupUsedGitSnapshot: applied.backupUsedGitSnapshot,
+                files: applied.files.map((file) => {
+                  const serialized: JsonObject = {
+                    filePath: file.filePath,
+                    operation: file.operation,
+                    baseHash: file.baseHash,
+                    contentHash: file.contentHash,
+                    nextHash: file.nextHash,
+                    bytesWritten: file.bytesWritten,
+                    addedLines: file.addedLines,
+                    removedLines: file.removedLines
+                  }
+                  if (file.syntaxError !== undefined) {
+                    serialized.syntaxError = file.syntaxError
+                  }
+                  return serialized
+                }),
+                syntaxDiagnostics: applied.syntaxDiagnostics.map((diag) => ({
+                  filePath: diag.filePath,
+                  diagnostic: diag.diagnostic
+                }))
+              }
+            }
+
             const toolName =
               request.method === 'read' ? 'Read' : request.method === 'glob' ? 'Glob' : 'Grep'
-            const output = await executeRegistryTool(toolName, request.args, rpcSignal)
+            // Pessimistic pre-dispatch taint latching prevents concurrent Promise.all batches
+            // (`Promise.all([ws.read(...), mcp.call(openWorld)])`) from racing past IFC guards.
             if (toolName === 'Read' || toolName === 'Grep') {
               privateDataRead = true
             }
+            const output = await executeRegistryTool(toolName, request.args, rpcSignal)
             return output
           }
 
           if (request.namespace === 'obs') {
+            privateDataRead = true
             if (request.method === 'search') {
               const requestedLimit = request.limit
               const input: ToolInput = { query: request.query }
@@ -292,7 +475,6 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
                 input.limit = Math.max(2, Math.min(MAX_OBS_SEARCH_LIMIT, requestedLimit))
               }
               const output = await executeRegistryTool('ReadToolResult', input, rpcSignal)
-              privateDataRead = true
               const parsed = tryParseJson(output)
               if (requestedLimit === 1 && isJsonObject(parsed) && Array.isArray(parsed.hits)) {
                 return { ...parsed, hits: parsed.hits.slice(0, 1) }
@@ -309,7 +491,6 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
                 },
                 rpcSignal
               )
-              privateDataRead = true
               return tryParseJson(output)
             }
             const output = await executeRegistryTool(
@@ -320,13 +501,12 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
               },
               rpcSignal
             )
-            privateDataRead = true
             return tryParseJson(output)
           }
 
           if (request.namespace === 'mem') {
-            const output = await executeRegistryTool('SearchMemory', request.args, rpcSignal)
             privateDataRead = true
+            const output = await executeRegistryTool('SearchMemory', request.args, rpcSignal)
             return tryParseJson(output)
           }
 
@@ -369,6 +549,14 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
             )
           }
 
+          // Pessimistic pre-dispatch taint latching BEFORE awaiting host I/O so concurrent
+          // open-world calls in the same Promise.all batch cannot bypass Lethal Trifecta checks.
+          if (isOpenWorld) {
+            untrustedExternalIngested = true
+          } else {
+            privateDataRead = true
+          }
+
           const output = await executeRegistryTool(
             'CallMcpTool',
             {
@@ -378,11 +566,6 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
             },
             rpcSignal
           )
-          if (isOpenWorld) {
-            untrustedExternalIngested = true
-          } else {
-            privateDataRead = true
-          }
           return tryParseJson(output)
         }
       }
@@ -393,7 +576,75 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
       }
 
       try {
-        const execResult = await executor.execute(code, hostBridge, limits, signal)
+        let replayMetadata:
+          | {
+              readonly replayPhase: string
+              readonly replayEpochs: number
+              readonly liveRpcCalls: number
+              readonly replayedRpcCalls: number
+            }
+          | undefined
+
+        const execResult =
+          options.approvalReplay !== undefined
+            ? await (async () => {
+                const replayBridge: CodeModeReplayBridge = {
+                  invoke: (request, rpcSignal) => hostBridge.invoke(request, rpcSignal),
+                  needsApproval: (request, replayContext) => {
+                    if (
+                      options.editPlan?.enabled &&
+                      request.namespace === 'ws' &&
+                      request.method === 'applyEditPlan'
+                    ) {
+                      return true
+                    }
+                    return options.approvalReplay?.needsApproval?.(request, replayContext) ?? false
+                  },
+                  classifyTaint: (request) => {
+                    if (
+                      (request.namespace === 'ws' &&
+                        (request.method === 'read' ||
+                          request.method === 'grep' ||
+                          request.method === 'planEdits')) ||
+                      request.namespace === 'obs' ||
+                      request.namespace === 'mem'
+                    ) {
+                      return { privateRead: true }
+                    }
+                    if (request.namespace === 'mcp' && request.method === 'call') {
+                      const cls = options.classifyMcpTool?.(request.serverId, request.tool)
+                      if (cls !== undefined && cls.openWorld === false) {
+                        return { privateRead: true }
+                      }
+                      return { untrustedIngested: true }
+                    }
+                    return undefined
+                  }
+                }
+                const replayResult = await executeWithApprovalReplay(code, executor, replayBridge, {
+                  limits,
+                  signal,
+                  replayLog: options.approvalReplay?.replayLog,
+                  maxEpochs: options.approvalReplay?.maxEpochs,
+                  deterministic: options.approvalReplay?.deterministic,
+                  initialTaint: {
+                    privateRead: privateDataRead,
+                    untrustedIngested: untrustedExternalIngested
+                  },
+                  requestStepApproval: options.approvalReplay?.requestStepApproval
+                })
+                // Monotonic taint sync back from cm_log into outer tool invocation state.
+                if (replayResult.log.taint.privateRead) privateDataRead = true
+                if (replayResult.log.taint.untrustedIngested) untrustedExternalIngested = true
+                replayMetadata = {
+                  replayPhase: replayResult.phase,
+                  replayEpochs: replayResult.epochsRun,
+                  liveRpcCalls: replayResult.liveRpcCalls,
+                  replayedRpcCalls: replayResult.replayedRpcCalls
+                }
+                return replayResult
+              })()
+            : await executor.execute(code, hostBridge, limits, signal)
         if (signal.aborted) signal.throwIfAborted()
 
         const taintSummary = reportObservedTaint()
@@ -410,13 +661,19 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
           if (execResult.errorKind !== undefined) {
             failureDetails.errorKind = execResult.errorKind
           }
+          if (replayMetadata !== undefined) {
+            failureDetails.replayPhase = replayMetadata.replayPhase
+            failureDetails.replayEpochs = replayMetadata.replayEpochs
+            failureDetails.liveRpcCalls = replayMetadata.liveRpcCalls
+            failureDetails.replayedRpcCalls = replayMetadata.replayedRpcCalls
+          }
           const baseMessage = execResult.error ?? 'Code program execution failed.'
           const withConsole =
             execResult.consoleOutput.length > 0
               ? `${baseMessage}\n\n[Console output before failure]\n${sliceUtf8Prefix(execResult.consoleOutput, 2048)}`
               : baseMessage
           throw new ToolExecutionFailureError(withConsole, {
-            errorKind: 'execution',
+            errorKind: execResult.errorKind === 'denied' ? 'denied' : 'execution',
             details: failureDetails
           })
         }
@@ -437,11 +694,17 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
           consoleTruncated: execResult.consoleTruncated,
           blockedRpcCalls,
           rawBytes: Buffer.byteLength(combinedOutput, 'utf8'),
-          selectedBytes: Buffer.byteLength(finalized.output, 'utf8'),
+          selectedBytes: Buffer.byteLength(finalized.output),
           taintSummary
         }
         if (finalized.spillHandle !== undefined) {
           details.spillHandle = finalized.spillHandle
+        }
+        if (replayMetadata !== undefined) {
+          details.replayPhase = replayMetadata.replayPhase
+          details.replayEpochs = replayMetadata.replayEpochs
+          details.liveRpcCalls = replayMetadata.liveRpcCalls
+          details.replayedRpcCalls = replayMetadata.replayedRpcCalls
         }
 
         return {
@@ -469,11 +732,13 @@ function createCodeProgramTool(options: CodeProgramToolOptions) {
 }
 
 export {
+  type CodeProgramApprovalReplayOptions,
+  type CodeProgramEditPlanOptions,
+  type CodeProgramInput,
   CodeProgramInputSchema,
+  type CodeProgramSpillResult,
+  type CodeProgramToolOptions,
   createCodeProgramTool,
   MAX_CODE_PROGRAM_CHARS,
-  MAX_CODE_PROGRAM_RESULT_BYTES,
-  type CodeProgramInput,
-  type CodeProgramSpillResult,
-  type CodeProgramToolOptions
+  MAX_CODE_PROGRAM_RESULT_BYTES
 }

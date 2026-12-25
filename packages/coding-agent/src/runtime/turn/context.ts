@@ -959,6 +959,17 @@ async function captureTurnContext(
   if (sessionState && workspaceToolOptions.sessionRules === undefined) {
     workspaceToolOptions.sessionRules = sessionState.sessionRules
   }
+  if (sessionState) {
+    const originalProgramInitialTaint = workspaceToolOptions.getProgramInitialTaint
+    workspaceToolOptions.getProgramInitialTaint = () => {
+      const inherited = originalProgramInitialTaint?.()
+      return {
+        privateDataRead: sessionState.privateDataRead || Boolean(inherited?.privateDataRead),
+        untrustedExternalIngested:
+          sessionState.untrustedExternalIngested || Boolean(inherited?.untrustedExternalIngested)
+      }
+    }
+  }
   if (workspaceToolOptions.codeMode?.enabled && sessionState) {
     const originalGetInitialTaint = workspaceToolOptions.codeMode.getInitialTaint
     workspaceToolOptions.codeMode = {
