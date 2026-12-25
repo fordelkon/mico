@@ -119,8 +119,14 @@ describe('workspace-inspector', () => {
     expect(capped.entries.map((entry) => entry.path)).toContain('top.md')
 
     const depthCapped = await listWorkspaceFiles(root, { maxEntries: 50, maxDepth: 2 })
+    expect(depthCapped.truncated).toBe(true)
     expect(depthCapped.entries.every((entry) => entry.depth <= 2)).toBe(true)
     expect(depthCapped.entries.some((entry) => entry.path.includes('hidden.txt'))).toBe(false)
+    const deep = await listWorkspaceFiles(root, { maxEntries: 1, query: 'HIDDEN' })
+    expect(deep.truncated).toBe(false)
+    expect(deep.entries.map((entry) => entry.path)).toEqual(['alpha/nested/too-deep/hidden.txt'])
+    const touched = await listWorkspaceFiles(root, { maxEntries: 1, paths: ['zeta/z1.txt'] })
+    expect(touched.entries.map((entry) => entry.path)).toEqual(['zeta/z1.txt'])
   })
 
   it('user previews a text file when secrets are present, then keys are redacted and language is inferred', async () => {

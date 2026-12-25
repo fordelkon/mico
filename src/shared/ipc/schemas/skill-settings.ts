@@ -75,6 +75,9 @@ const SkillSaveRequestSchema = z.strictObject({
   name: SkillNameSchema,
   content: z.string().min(1).max(MAX_SKILL_CONTENT_CHARS),
   overwrite: z.boolean().optional(),
+  previousContent: z.string().max(MAX_SKILL_CONTENT_CHARS).optional(),
+  importToken: z.uuid().optional(),
+  copySkillId: SkillIdSchema.optional(),
   previousSkillId: SkillIdSchema.optional()
 })
 
@@ -103,6 +106,7 @@ const SkillOpenFolderRequestSchema = z
   )
 
 const SkillImportDialogRequestSchema = z.strictObject({
+  kind: z.enum(['file', 'folder']).optional(),
   projectId: z.string().trim().min(1)
 })
 
@@ -111,6 +115,8 @@ const SkillImportPreviewSchema = z
     name: z.string().trim().min(1).max(128),
     content: z.string().max(MAX_SKILL_CONTENT_CHARS),
     body: z.string().max(MAX_SKILL_CONTENT_CHARS),
+    importToken: z.uuid().optional(),
+    resourceCount: z.number().int().nonnegative().optional(),
     validation: SkillValidationResultSchema
   })
   .nullable()

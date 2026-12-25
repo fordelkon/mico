@@ -303,6 +303,18 @@ describe('SkillsSettings', () => {
     expect(screen.queryByRole('button', { name: 'View review' })).not.toBeInTheDocument()
   })
 
+  it('user changes workspace when a skill editor loads, then its old result cannot open in the new workspace', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<Awaited<ReturnType<SkillsAPI['readDocument']>>>()
+    skillsApi.readDocument.mockReturnValueOnce(pending.promise)
+    const { rerender } = render(<SkillsSettings initialProjectId="active" />)
+    await user.click(await screen.findByRole('button', { name: 'Edit review' }))
+    rerender(<SkillsSettings initialProjectId="default" />)
+    expect(await screen.findByText('No skills found')).toBeVisible()
+    await act(async () => pending.resolve({ content: 'Review text', body: 'Review text' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('user retries when reading a skill fails, then the document becomes readable', async () => {
     const user = userEvent.setup()
     skillsApi.readDocument.mockRejectedValueOnce(new Error('Skill moved'))
@@ -434,7 +446,7 @@ describe('SkillsSettings', () => {
     expect(screen.getByRole('button', { name: 'View sql-audit' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'View ui-polish' })).not.toBeInTheDocument()
 
-    // Inspect displays exact trustFindings and Reveal in Finder triggers openFolder.
+    // Inspect displays the trust findings and reveals the source in the file manager.
     await user.click(screen.getByRole('button', { name: 'View sql-audit' }))
     const dialog = await screen.findByRole('dialog', { name: 'sql-audit' })
     expect(within(dialog).getByText('Trust findings')).toBeVisible()
@@ -442,7 +454,7 @@ describe('SkillsSettings', () => {
     expect(
       within(dialog).getByText('Instructs outbound network requests via CLI tools.')
     ).toBeVisible()
-    await user.click(within(dialog).getByRole('button', { name: 'Reveal in Finder' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Reveal in file manager' }))
     expect(skillsApi.openFolder).toHaveBeenCalledWith({
       projectId: 'active',
       skillId: 'project-agents:sql-audit'
@@ -522,10 +534,39 @@ describe('SkillsSettings', () => {
     expect(screen.queryByRole('dialog', { name: 'Create skill' })).not.toBeInTheDocument()
   })
 
+  it('user edits a read-only skill when metadata is present, then a copy keeps hidden fields and original cannot be deleted', async () => {
+    const user = userEvent.setup()
+    skillsApi.list.mockResolvedValue({
+      ...catalog,
+      skills: [{ ...catalog.skills[0], id: 'user-codex:review', source: 'user-codex' }]
+    })
+    const header =
+      '---\nname: review\ndescription: Review changes\nallowed-tools: Read\nmetadata:\n  author: Alice\n---\n'
+    skillsApi.readDocument.mockResolvedValue({ content: header + 'Original', body: 'Original' })
+    render(<SkillsSettings initialProjectId="active" />)
+    await user.click(await screen.findByRole('button', { name: 'Edit copy of review' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit copy of review' })
+    await user.type(within(dialog).getByLabelText('Instructions (Markdown)'), ' revised')
+    await within(dialog).findByText('Ready to save')
+    await user.click(within(dialog).getByRole('button', { name: 'Save skill' }))
+    expect(skillsApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'project-agents',
+        previousSkillId: undefined,
+        copySkillId: 'user-codex:review',
+        content: header + 'Original revised'
+      })
+    )
+    await screen.findByRole('button', { name: 'Edit copy of review' })
+    expect(screen.queryByRole('button', { name: 'Delete review' })).not.toBeInTheDocument()
+  })
+
   it('user imports a skill from disk and deletes an existing skill when managing catalog, then IPC calls succeed', async () => {
     const user = userEvent.setup()
     skillsApi.importFromDialog.mockResolvedValue({
       name: 'imported-audit',
+      importToken: '00000000-0000-4000-8000-000000000042',
+      resourceCount: 2,
       content:
         '---\nname: imported-audit\ndescription: Use when auditing imports. Do not use elsewhere.\n---\nCheck files.',
       body: 'Check files.',
@@ -545,7 +586,8 @@ describe('SkillsSettings', () => {
 
     // Import from file/folder opens editor pre-validated and ready to save.
     await user.click(screen.getByRole('button', { name: 'Import' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'Import from file or folder…' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Import skill folder…' }))
+    expect(skillsApi.importFromDialog).toHaveBeenCalledWith({ projectId: 'active', kind: 'folder' })
     const importDialog = await screen.findByRole('dialog', { name: 'Import skill' })
     expect(within(importDialog).getByLabelText('Name')).toHaveValue('imported-audit')
     await user.click(within(importDialog).getByRole('button', { name: 'Save skill' }))
@@ -553,6 +595,7 @@ describe('SkillsSettings', () => {
       expect.objectContaining({
         projectId: 'active',
         name: 'imported-audit',
+        importToken: '00000000-0000-4000-8000-000000000042',
         source: 'project-agents'
       })
     )

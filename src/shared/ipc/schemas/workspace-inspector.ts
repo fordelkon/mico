@@ -1,6 +1,19 @@
 import { ProjectIdSchema } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
 
+const WorkspaceFilesFilterSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  query: z.string().trim().max(1024).optional(),
+  paths: z.array(z.string().min(1).max(4096)).max(4096).optional()
+})
+
+const WorkspaceFilesRequestSchema = z.union([
+  WorkspaceFilesFilterSchema,
+  ProjectIdSchema.transform(
+    (projectId): z.output<typeof WorkspaceFilesFilterSchema> => ({ projectId })
+  )
+])
+
 const WorkspaceFileEntrySchema = z.object({
   path: z.string(),
   name: z.string(),
@@ -90,6 +103,7 @@ export type {
   WorkspaceGitFileStatus
 }
 export {
+  WorkspaceFilesRequestSchema,
   WorkspaceFileEntrySchema,
   WorkspaceFilePreviewRequestSchema,
   WorkspaceFilePreviewSchema,

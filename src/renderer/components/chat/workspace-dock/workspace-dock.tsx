@@ -323,8 +323,9 @@ function WorkspaceDock({
   const [terminalEverOpened, setTerminalEverOpened] = React.useState(
     Boolean(projectId) && activeTab === 'terminal'
   )
+  const fileScope = sessionId || `draft:${projectId ?? ''}`
   const [selectedFileState, setSelectedFileState] = React.useState<ScopedSelectedFile>(() => ({
-    sessionId,
+    sessionId: fileScope,
     path: null
   }))
   const [diagnosticsState, setDiagnosticsState] = React.useState<ScopedDiagnostics>(() => ({
@@ -335,10 +336,12 @@ function WorkspaceDock({
 
   const visibleTabs = React.useMemo(
     () =>
-      projectId
-        ? WORKSPACE_DOCK_TABS
-        : WORKSPACE_DOCK_TABS.filter((tab) => tab.id !== 'files' && tab.id !== 'terminal'),
-    [projectId]
+      WORKSPACE_DOCK_TABS.filter(({ id }) => {
+        if (id === 'plan') return Boolean(sessionId)
+        if (id === 'files' || id === 'terminal') return Boolean(projectId)
+        return true
+      }),
+    [projectId, sessionId]
   )
 
   const resolvedActiveTab: WorkspaceDockTab = React.useMemo(() => {
@@ -376,7 +379,7 @@ function WorkspaceDock({
       ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
       : COMPACT_TABS_WIDTH_THRESHOLD
   const isIconOnlyTabs = !isNarrowViewport && effectiveTabStripWidth < compactTabsThreshold
-  const selectedFilePath = selectedFileState.sessionId === sessionId ? selectedFileState.path : null
+  const selectedFilePath = selectedFileState.sessionId === fileScope ? selectedFileState.path : null
   const sessionDiagnostics =
     diagnosticsState.sessionId === sessionId ? diagnosticsState.report : null
   const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
@@ -541,17 +544,17 @@ function WorkspaceDock({
 
   const handleSelectFilePath = React.useCallback(
     (path: string | null): void => {
-      setSelectedFileState({ sessionId, path })
+      setSelectedFileState({ sessionId: fileScope, path })
     },
-    [sessionId]
+    [fileScope]
   )
 
   const handleJumpToFile = React.useCallback(
     (relativePath: string): void => {
-      setSelectedFileState({ sessionId, path: relativePath })
+      setSelectedFileState({ sessionId: fileScope, path: relativePath })
       onTabChange('files')
     },
-    [onTabChange, sessionId]
+    [onTabChange, fileScope]
   )
 
   const handleDiagnosticsChange = React.useCallback(

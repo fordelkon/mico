@@ -99,6 +99,7 @@ import {
   WorkspaceFilePreviewRequestSchema,
   WorkspaceFilePreviewSchema,
   WorkspaceFileTreeSchema,
+  WorkspaceFilesRequestSchema,
   WorkspaceGitChangesSchema,
   WorkspaceGitFileDiffRequestSchema,
   WorkspaceGitFileDiffSchema
@@ -343,7 +344,7 @@ const invokeContracts = {
     invalidMessage: 'Invalid workspace project ID'
   },
   [IpcChannel.Workspaces_ListFiles]: {
-    input: ProjectIdSchema,
+    input: WorkspaceFilesRequestSchema,
     output: WorkspaceFileTreeSchema,
     invalidMessage: 'Invalid workspace project ID'
   },

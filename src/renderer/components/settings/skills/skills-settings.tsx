@@ -81,6 +81,7 @@ import { SkillEditorDialog, type SkillEditorMode } from './skill-editor-dialog'
 import {
   EXCEPTION_TRUST_BADGE,
   isBlockedByTrustPolicy,
+  isWritableSource,
   loadError,
   SKILL_SOURCES,
   type Skill,
@@ -426,7 +427,7 @@ function SkillsCardGroup({
                     Inspect
                   </Button>
                   <Button
-                    aria-label={`Edit ${skill.name}`}
+                    aria-label={`${isWritableSource(skill.source) ? 'Edit' : 'Edit copy of'} ${skill.name}`}
                     className="h-6 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
                     disabled={isLoadingEdit}
                     ink={false}
@@ -436,7 +437,11 @@ function SkillsCardGroup({
                     variant="ghost"
                   >
                     <Pencil aria-hidden="true" className="size-3.5" />
-                    {isLoadingEdit ? 'Opening…' : 'Edit'}
+                    {isLoadingEdit
+                      ? 'Opening…'
+                      : isWritableSource(skill.source)
+                        ? 'Edit'
+                        : 'Edit copy'}
                   </Button>
                   <IconTooltipButton
                     className="text-text-tertiary hover:text-text-primary"
@@ -445,21 +450,23 @@ function SkillsCardGroup({
                     label={`Reveal ${skill.name}`}
                     onClick={() => onReveal(skill)}
                     size="icon-xs"
-                    tooltip="Reveal SKILL.md in Finder"
+                    tooltip="Reveal SKILL.md in file manager"
                     type="button"
                     variant="ghost"
                   />
-                  <IconTooltipButton
-                    className="text-text-tertiary hover:bg-danger-surface/65 hover:text-destructive"
-                    icon={<Trash2 aria-hidden="true" className="size-3.5" />}
-                    ink={false}
-                    label={`Delete ${skill.name}`}
-                    onClick={() => onRequestDelete(skill)}
-                    size="icon-xs"
-                    tooltip="Delete skill"
-                    type="button"
-                    variant="ghost"
-                  />
+                  {isWritableSource(skill.source) && (
+                    <IconTooltipButton
+                      className="text-text-tertiary hover:bg-danger-surface/65 hover:text-destructive"
+                      icon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                      ink={false}
+                      label={`Delete ${skill.name}`}
+                      onClick={() => onRequestDelete(skill)}
+                      size="icon-xs"
+                      tooltip="Delete skill"
+                      type="button"
+                      variant="ghost"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -539,6 +546,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   const [collapsedSources, setCollapsedSources] = React.useState<SkillSource[]>([])
   const [selection, setSelection] = React.useState<{ projectId: string; skill: Skill } | null>(null)
   const [editorMode, setEditorMode] = React.useState<SkillEditorMode | null>(null)
+  const editorRevision = React.useRef(0)
   const [editingSkillId, setEditingSkillId] = React.useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = React.useState<Skill | null>(null)
   const [deleting, setDeleting] = React.useState(false)
@@ -556,6 +564,13 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
   const scopeKey = `${projectId ?? ''}:${catalogRevision}`
   const expandedInline = inlineState.scopeKey === scopeKey ? inlineState.expandedIds : []
   const inlineContent = inlineState.scopeKey === scopeKey ? inlineState.content : {}
+
+  React.useLayoutEffect(
+    () => () => {
+      editorRevision.current += 1
+    },
+    [projectId]
+  )
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -790,12 +805,15 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
         skillId: skill.id
       })
       .catch((err) => {
-        setActionError(cleanIpcMessage(err, 'Could not reveal SKILL.md in Finder.'))
+        setActionError(
+          cleanIpcMessage(err, 'Could not reveal SKILL.md. Check the folder and try again.')
+        )
       })
   }
 
   const handleEditSkill = async (skill: Skill, preloaded?: SkillDocument): Promise<void> => {
     if (!projectId) return
+    const revision = ++editorRevision.current
     setActionError(null)
     if (preloaded) {
       setSelection(null)
@@ -811,29 +829,35 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
     setEditingSkillId(skill.id)
     try {
       const document = await window.api.skills.readDocument({ projectId, skillId: skill.id })
+      if (revision !== editorRevision.current) return
       setSelection(null)
       setEditorMode({ kind: 'edit', skill, initialContent: document.content })
     } catch (err) {
-      setActionError(cleanIpcMessage(err, `Could not open ${skill.name} for editing.`))
+      if (revision === editorRevision.current)
+        setActionError(cleanIpcMessage(err, `Could not open ${skill.name} for editing.`))
     } finally {
-      setEditingSkillId(null)
+      setEditingSkillId((current) => (current === skill.id ? null : current))
     }
   }
 
-  const handleImportFromDialog = async (): Promise<void> => {
+  const handleImportFromDialog = async (kind: 'file' | 'folder'): Promise<void> => {
     if (!projectId) return
+    const revision = ++editorRevision.current
     setActionError(null)
     try {
-      const preview = await window.api.skills.importFromDialog({ projectId })
-      if (!preview) return
+      const preview = await window.api.skills.importFromDialog({ projectId, kind })
+      if (!preview || revision !== editorRevision.current) return
       setEditorMode({
         kind: 'import',
         initialName: preview.name,
+        importToken: preview.importToken,
+        resourceCount: preview.resourceCount,
         initialContent: preview.content,
         initialValidation: preview.validation
       })
     } catch (err) {
-      setActionError(cleanIpcMessage(err, 'Could not import the selected skill.'))
+      if (revision === editorRevision.current)
+        setActionError(cleanIpcMessage(err, 'Could not import the selected skill.'))
     }
   }
 
@@ -901,6 +925,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 disabled={!projectId}
                 ink={false}
                 onClick={() => {
+                  editorRevision.current += 1
                   setActionError(null)
                   setEditorMode({ kind: 'create' })
                 }}
@@ -924,12 +949,17 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" ink={false}>
-                  <DropdownMenuItem onSelect={() => void handleImportFromDialog()}>
+                  <DropdownMenuItem onSelect={() => void handleImportFromDialog('file')}>
                     <FolderOpen aria-hidden="true" />
-                    Import from file or folder…
+                    Import Markdown file…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void handleImportFromDialog('folder')}>
+                    <FolderOpen aria-hidden="true" className="size-3.5" />
+                    Import skill folder…
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
+                      editorRevision.current += 1
                       setActionError(null)
                       setEditorMode({ kind: 'import', initialTab: 'raw' })
                     }}
@@ -1517,7 +1547,27 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
           key={`${projectId}:${editorMode.kind}:${editorMode.kind === 'edit' ? editorMode.skill.id : editorMode.kind === 'import' ? (editorMode.initialName ?? 'paste') : 'new'}`}
           mode={editorMode}
           onClose={() => setEditorMode(null)}
-          onSaved={() => {
+          onSaved={({ skillId }) => {
+            if (
+              value &&
+              editorMode.kind === 'edit' &&
+              isWritableSource(editorMode.skill.source) &&
+              editorMode.skill.id !== skillId
+            ) {
+              const replaceId = (ids: string[]): string[] => [
+                ...new Set(ids.map((id) => (id === editorMode.skill.id ? skillId : id)))
+              ]
+              if (
+                value.favorites.includes(editorMode.skill.id) ||
+                value.disabledSkills.includes(editorMode.skill.id)
+              ) {
+                void update({
+                  ...value,
+                  favorites: replaceId(value.favorites),
+                  disabledSkills: replaceId(value.disabledSkills)
+                })
+              }
+            }
             setEditorMode(null)
             refreshCatalog()
           }}
@@ -1536,7 +1586,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
             <AlertDialogTitle>Delete skill</AlertDialogTitle>
             <AlertDialogDescription>
               {deleteTarget
-                ? `Remove "${deleteTarget.name}" from ${sourceLabels[deleteTarget.source]}? This permanently deletes the skill folder and its SKILL.md from disk.`
+                ? `Remove "${deleteTarget.name}" from ${sourceLabels[deleteTarget.source]}? This deletes SKILL.md and keeps supporting files on disk.`
                 : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>

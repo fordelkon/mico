@@ -38,7 +38,7 @@ function createDeferred<T>(): DeferredPromise<T> {
 }
 
 type WorkspacesApiStub = {
-  listFiles?: (projectId: string) => Promise<WorkspaceFileTree>
+  listFiles?: typeof window.api.workspaces.listFiles
   readFilePreview?: (request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>
   gitChanges?: (projectId: string) => Promise<WorkspaceGitChanges>
   gitFileDiff?: (request: WorkspaceGitFileDiffRequest) => Promise<WorkspaceGitFileDiff>
@@ -149,18 +149,54 @@ describe('chat-file-activity', () => {
     const editedFile = activity.editedFiles[1]
     expect(editedFile.path).toBe('src/utils/math.ts')
     expect(editedFile.kind).toBe('edited')
-    expect(editedFile.editCount).toBe(2)
-    expect(editedFile.addedLines).toBe(3)
-    expect(editedFile.removedLines).toBe(2)
-    expect(editedFile.edits).toHaveLength(2)
-    expect(editedFile.isTruncated).toBe(true)
+    expect(editedFile.editCount).toBe(1)
+    expect(editedFile.addedLines).toBe(2)
+    expect(editedFile.removedLines).toBe(1)
+    expect(editedFile.edits).toHaveLength(1)
+    expect(editedFile.isTruncated).toBe(false)
     expect(editedFile.hasFailure).toBe(true)
 
-    expect(activity.totalAdded).toBe(5)
-    expect(activity.totalRemoved).toBe(2)
+    expect(activity.totalAdded).toBe(4)
+    expect(activity.totalRemoved).toBe(1)
     expect(activity.touchedPaths.get('src/new-feature.ts')).toBe('created')
     expect(activity.touchedPaths.get('src/utils/math.ts')).toBe('edited')
     expect(activity.touchedPaths.get('README.md')).toBe('read')
+  })
+
+  it('user reviews changes when writes replace a file or fail, then only the replacement counts as an edit', () => {
+    const activity = extractChatFileActivity([
+      createAssistantToolMessage('message', [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'failed',
+          toolName: 'Write',
+          state: 'output-error',
+          input: { file_path: 'blocked.ts', content: 'ignored' },
+          errorText: 'Access denied'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'replaced',
+          toolName: 'Write',
+          state: 'output-available',
+          input: {
+            path: 'existing.ts',
+            __micoPresentation: {
+              type: 'write',
+              operation: 'replaced',
+              content: 'new',
+              isTruncated: false
+            }
+          },
+          output: 'Replaced existing.ts.'
+        }
+      ])
+    ])
+    expect(activity.editedFiles).toMatchObject([
+      { path: 'existing.ts', kind: 'edited', latestWriteContent: 'new' }
+    ])
+    expect(activity.totalAdded).toBe(0)
+    expect(activity.touchedPaths.has('blocked.ts')).toBe(false)
   })
 
   it('user normalizes workspace paths when absolute paths lie inside project root, then relative paths strip root safely', () => {
@@ -220,7 +256,7 @@ describe('ChangesTab', () => {
             file_path: 'src/helper.ts',
             content: 'export function greet(): string {\n  return "hi"\n}'
           },
-          output: 'Created'
+          output: 'Created src/helper.ts.'
         }
       ])
     ]
@@ -531,11 +567,43 @@ describe('FilesTab', () => {
     ]
   }
 
+  it('user searches when the initial tree is truncated, then deep files appear in search and Touched', async () => {
+    const user = userEvent.setup()
+    const deepFile = 'src/deeper/target.ts'
+    const listFiles = vi
+      .fn<typeof window.api.workspaces.listFiles>()
+      .mockResolvedValueOnce({ ...sampleTree, truncated: true })
+      .mockResolvedValue({
+        projectId: 'proj-1',
+        truncated: false,
+        entries: [{ kind: 'file', name: 'target.ts', path: deepFile, depth: 2 }]
+      })
+    installWorkspacesApi({ listFiles })
+    render(
+      <FilesTab
+        projectId="proj-1"
+        selectedFilePath={null}
+        touchedPaths={new Map([[deepFile, 'edited']])}
+        onSelectFilePath={() => undefined}
+      />
+    )
+    expect(await screen.findByText(/Partial tree/)).toBeVisible()
+    await user.type(screen.getByLabelText('Search workspace files'), 'target')
+    expect(await screen.findByRole('button', { name: /target\.ts/ })).toBeVisible()
+    expect(listFiles).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'proj-1', query: 'target' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Clear file search' }))
+    await user.click(screen.getByRole('button', { name: /^Touched/ }))
+    expect(await screen.findByLabelText('Edited in chat')).toBeVisible()
+    expect(listFiles).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'proj-1', paths: [deepFile] })
+    )
+  })
+
   it('user browses workspace files when tree loads, then folders expand and search or touched toggle narrows results', async () => {
     const user = userEvent.setup()
-    const listFiles = vi
-      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
-      .mockResolvedValue(sampleTree)
+    const listFiles = vi.fn<typeof window.api.workspaces.listFiles>().mockResolvedValue(sampleTree)
     const onSelectFilePath = vi.fn<(path: string | null) => void>()
     installWorkspacesApi({ listFiles })
 
@@ -600,9 +668,7 @@ describe('FilesTab', () => {
       value: { writeText }
     })
 
-    const listFiles = vi
-      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
-      .mockResolvedValue(sampleTree)
+    const listFiles = vi.fn<typeof window.api.workspaces.listFiles>().mockResolvedValue(sampleTree)
     const readFilePreview = vi
       .fn<(request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>>()
       .mockResolvedValueOnce({
@@ -717,9 +783,7 @@ describe('FilesTab', () => {
   it('user switches files when preview is loading or unbinds workspace, then stale previews drop and empty state shows', async () => {
     const firstDeferred = createDeferred<WorkspaceFilePreview>()
     const secondDeferred = createDeferred<WorkspaceFilePreview>()
-    const listFiles = vi
-      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
-      .mockResolvedValue(sampleTree)
+    const listFiles = vi.fn<typeof window.api.workspaces.listFiles>().mockResolvedValue(sampleTree)
     const readFilePreview = vi
       .fn<(request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>>()
       .mockReturnValueOnce(firstDeferred.promise)
@@ -800,7 +864,7 @@ describe('FilesTab', () => {
   it('user retries workspace files when listing fails or finishes a turn, then retry refresh and quiet turn reload work', async () => {
     const user = userEvent.setup()
     const listFiles = vi
-      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .fn<typeof window.api.workspaces.listFiles>()
       .mockRejectedValueOnce(new Error('disk offline'))
       .mockResolvedValueOnce(sampleTree)
       .mockResolvedValueOnce({
@@ -849,9 +913,7 @@ describe('FilesTab', () => {
 
   it('user navigates the file tree with arrow keys and Enter when browsing, then directories expand collapse and files open', async () => {
     const user = userEvent.setup()
-    const listFiles = vi
-      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
-      .mockResolvedValue(sampleTree)
+    const listFiles = vi.fn<typeof window.api.workspaces.listFiles>().mockResolvedValue(sampleTree)
     const onSelectFilePath = vi.fn<(path: string | null) => void>()
     installWorkspacesApi({ listFiles })
 
@@ -890,9 +952,7 @@ describe('FilesTab', () => {
   })
 
   it('user inspects files when dock width reaches 600px, then adaptive split view renders tree and code viewer side by side', async () => {
-    const listFiles = vi
-      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
-      .mockResolvedValue(sampleTree)
+    const listFiles = vi.fn<typeof window.api.workspaces.listFiles>().mockResolvedValue(sampleTree)
     const readFilePreview = vi
       .fn<(request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>>()
       .mockResolvedValue({

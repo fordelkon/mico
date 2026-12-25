@@ -140,6 +140,8 @@ type ContainedPathResult = {
 type ListWorkspaceFilesOptions = {
   readonly maxEntries?: number
   readonly maxDepth?: number
+  readonly query?: string
+  readonly paths?: readonly string[]
 }
 
 type WorkspaceFileTreeResult = Omit<WorkspaceFileTree, 'projectId'>
@@ -480,7 +482,18 @@ async function listWorkspaceFiles(
   }
 
   const maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_FILE_ENTRIES)
-  const maxDepth = Math.max(0, options.maxDepth ?? DEFAULT_MAX_FILE_DEPTH)
+  const query = options.query?.trim().toLowerCase()
+  const paths = options.paths ? new Set(options.paths) : undefined
+  const requestedDirectories = new Set<string>()
+  for (const path of paths ?? []) {
+    let slash = path.indexOf('/')
+    while (slash !== -1) {
+      requestedDirectories.add(path.slice(0, slash))
+      slash = path.indexOf('/', slash + 1)
+    }
+  }
+  const searching = Boolean(query || paths)
+  const maxDepth = Math.max(0, options.maxDepth ?? (searching ? Infinity : DEFAULT_MAX_FILE_DEPTH))
 
   const rootChildren: MutableFileTreeNode[] = []
   type QueueItem = {
@@ -492,6 +505,7 @@ async function listWorkspaceFiles(
   let queueIndex = 0
   let collectedCount = 0
   let truncated = false
+  let depthLimited = false
 
   while (queueIndex < queue.length) {
     const current = queue[queueIndex]
@@ -517,7 +531,7 @@ async function listWorkspaceFiles(
         return compareEntryNames(left.name, right.name)
       })
 
-    if (collectedCount >= maxEntries) {
+    if (!searching && collectedCount >= maxEntries) {
       if (candidates.length > 0) {
         truncated = true
         break
@@ -526,13 +540,23 @@ async function listWorkspaceFiles(
     }
 
     for (const dirent of candidates) {
+      const fullPath = join(current.dirPath, dirent.name)
+      const relPath = toPosixRelative(realRoot, fullPath)
+      if (searching) {
+        if (dirent.isDirectory()) {
+          if (paths && !requestedDirectories.has(relPath)) continue
+          if (current.depth < maxDepth) {
+            queue.push({ dirPath: fullPath, depth: current.depth + 1, children: rootChildren })
+          } else depthLimited = true
+          continue
+        }
+        if (query && !relPath.toLowerCase().includes(query)) continue
+        if (paths && !paths.has(relPath)) continue
+      }
       if (collectedCount >= maxEntries) {
         truncated = true
         break
       }
-
-      const fullPath = join(current.dirPath, dirent.name)
-      const relPath = toPosixRelative(realRoot, fullPath)
 
       if (dirent.isDirectory()) {
         const node: MutableFileTreeNode = {
@@ -552,7 +576,7 @@ async function listWorkspaceFiles(
             depth: current.depth + 1,
             children: node.children
           })
-        }
+        } else depthLimited = true
       } else {
         let size: number | undefined
         try {
@@ -579,7 +603,7 @@ async function listWorkspaceFiles(
 
   const entries: WorkspaceFileEntry[] = []
   flattenPreorder(rootChildren, entries)
-  return { entries, truncated }
+  return { entries, truncated: truncated || depthLimited }
 }
 
 async function readBoundedFileBytes(

@@ -225,6 +225,59 @@ function serializeSkillFormToMarkdown(draft: SkillFormDraft): string {
     : `${lines.join('\n')}\n`
 }
 
+const yamlFields = {
+  name: 'name',
+  description: 'description',
+  domain: 'domain',
+  tags: 'tags',
+  excludes: 'excludes',
+  whenToUse: 'when-to-use',
+  whenNotToUse: 'when-not-to-use',
+  userInvocable: 'user-invocable',
+  disableModelInvocation: 'disable-model-invocation'
+} satisfies Record<Exclude<keyof SkillFormDraft, 'source' | 'body'>, string>
+
+/** Preserve unedited YAML verbatim, including extensions, comments, and invocation restrictions. */
+function updateSkillMarkdownField(
+  content: string,
+  draft: SkillFormDraft,
+  field: keyof SkillFormDraft
+): string {
+  if (field === 'source') return content
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)
+  if (!match) return serializeSkillFormToMarkdown(draft)
+  if (field === 'body') return match[0] + (match[0].endsWith('\n') ? '' : '\n') + draft.body
+
+  const yamlKey = yamlFields[field]
+  const lines = match[1].split(/\r?\n/)
+  const isField = (line: string): boolean =>
+    line.startsWith(yamlKey + ':') ||
+    ((field === 'whenToUse' || field === 'whenNotToUse') && line.startsWith(field + ':'))
+  const nextLines = serializeSkillFormToMarkdown({ ...draft, body: '' }).split('\n')
+  const start = nextLines.findIndex(isField)
+  const replacement: string[] = []
+  if (start >= 0) {
+    replacement.push(nextLines[start])
+    for (let i = start + 1; i < nextLines.length && /^\s/.test(nextLines[i]); i += 1) {
+      replacement.push(nextLines[i])
+    }
+  }
+  const index = lines.findIndex(isField)
+  if (index >= 0) {
+    let end = index + 1
+    while (end < lines.length && /^\s/.test(lines[end])) end += 1
+    lines.splice(index, end - index, ...replacement)
+  } else {
+    lines.push(...replacement)
+  }
+  const newline = content.startsWith('---\r\n') ? '\r\n' : '\n'
+  return (
+    ['---', ...lines, '---'].join(newline) +
+    (match[0].endsWith('\n') ? newline : '') +
+    content.slice(match[0].length)
+  )
+}
+
 function decodeYamlScalar(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
@@ -376,6 +429,7 @@ export {
   loadError,
   parseMarkdownToSkillForm,
   serializeSkillFormToMarkdown,
+  updateSkillMarkdownField,
   SKILL_SOURCES,
   skillNeedsReview,
   slugifySkillName,

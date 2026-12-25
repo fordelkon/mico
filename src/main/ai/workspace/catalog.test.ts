@@ -340,7 +340,20 @@ describe('Workspaces', () => {
       })
     ).rejects.toThrow("A skill named 'release-notes' already exists in this folder.")
 
-    // Rename within same source writes new folder and removes old folder.
+    const scripts = join(projectPath, '.agents', 'skills', 'release-notes', 'scripts')
+    await mkdir(scripts)
+    await writeFile(join(scripts, 'draft.ts'), 'export const value = 1')
+    await expect(
+      service.saveSkill({
+        projectId: project.id,
+        source: 'project-agents',
+        name: 'release-notes',
+        content: initialContent,
+        previousContent: 'stale',
+        previousSkillId: saved.skillId
+      })
+    ).rejects.toThrow(/changed on disk/i)
+
     const renamedContent =
       '---\nname: changelog-draft\ndescription: Use when drafting changelogs. Do not use for commits.\n---\nUpdated instructions.'
     const renamed = SkillSaveResultSchema.parse(
@@ -359,6 +372,15 @@ describe('Workspaces', () => {
     expect(
       await readFile(join(projectPath, '.agents', 'skills', 'changelog-draft', 'SKILL.md'), 'utf8')
     ).toBe(renamedContent)
+    const resource = join(
+      projectPath,
+      '.agents',
+      'skills',
+      'changelog-draft',
+      'scripts',
+      'draft.ts'
+    )
+    expect(await readFile(resource, 'utf8')).toBe('export const value = 1')
 
     // Save to user-agents works cleanly.
     const userSaved = SkillSaveResultSchema.parse(
@@ -386,14 +408,95 @@ describe('Workspaces', () => {
       })
     ).rejects.toThrow(/escapes/i)
 
-    // Delete removes the contained directory and clears catalog cache.
+    // Delete only the skill document and leave the user's supporting files intact.
     await service.deleteSkill({
       projectId: project.id,
       skillId: 'project-agents:changelog-draft'
     })
     const catalog = await service.skillSettingsCatalog(project.id)
+    expect(await readFile(resource, 'utf8')).toBe('export const value = 1')
     expect(catalog.skills.find((s) => s.id === 'project-agents:changelog-draft')).toBeUndefined()
     expect(catalog.skills.find((s) => s.id === 'user-agents:personal-checklist')).toBeDefined()
+  })
+
+  it('user imports a folder when it includes resources, then the preview binds files to the chosen workspace and read-only roots stay intact', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mico-skill-import-'))
+    userDataPaths.push(home)
+    const { service } = await createService({ getUserHome: () => home })
+    const folder = join(service.getDefaultWorkspacePath(), '.claude', 'skills', 'helper')
+    await mkdir(join(folder, 'assets'), { recursive: true })
+    const original =
+      '---\nname: helper\ndescription: Use when testing helpers.\n---\nRead assets/info.txt.'
+    await writeFile(join(folder, 'SKILL.md'), original)
+    await writeFile(join(folder, 'assets', 'info.txt'), 'previewed')
+    await expect(
+      service.deleteSkill({ projectId: 'default', skillId: 'project-claude:helper' })
+    ).rejects.toThrow(/read-only/i)
+    expect(await readFile(join(folder, 'SKILL.md'), 'utf8')).toBe(original)
+    await service.saveSkill({
+      projectId: 'default',
+      source: 'project-agents',
+      name: 'helper-copy',
+      content: original.replace('name: helper', 'name: helper-copy'),
+      previousContent: original,
+      copySkillId: 'project-claude:helper'
+    })
+    const copied = join(service.getDefaultWorkspacePath(), '.agents', 'skills', 'helper-copy')
+    expect(await readFile(join(copied, 'assets', 'info.txt'), 'utf8')).toBe('previewed')
+    const preview = SkillImportPreviewSchema.parse(
+      await service.previewSkillImport('default', folder)
+    )
+    expect(preview?.resourceCount).toBe(1)
+    const other = await service.addProject(home)
+    await expect(
+      service.saveSkill({
+        projectId: other.id,
+        source: 'project-agents',
+        name: 'helper',
+        content: original,
+        importToken: preview?.importToken
+      })
+    ).rejects.toThrow(/expired/i)
+    await writeFile(join(folder, 'assets', 'info.txt'), 'changed')
+    await service.saveSkill({
+      projectId: 'default',
+      source: 'project-agents',
+      name: 'helper',
+      content: original,
+      importToken: preview?.importToken
+    })
+    const target = join(service.getDefaultWorkspacePath(), '.agents', 'skills', 'helper')
+    expect(await readFile(join(target, 'assets', 'info.txt'), 'utf8')).toBe('previewed')
+    await writeFile(join(folder, 'assets', 'info.txt'), 'sk-ant-1234567890abcdef')
+    await expect(service.previewSkillImport('default', folder)).rejects.toThrow(/credential/i)
+    await writeFile(join(folder, 'assets', 'info.txt'), 'safe')
+    await symlink(home, join(folder, 'linked'))
+    await expect(service.previewSkillImport('default', folder)).rejects.toThrow(/links/i)
+  })
+
+  it('user renames a nested skill when the target folder is occupied, then neither skill is overwritten', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mico-skill-rename-'))
+    userDataPaths.push(home)
+    const { service } = await createService({ getUserHome: () => home })
+    const root = join(service.getDefaultWorkspacePath(), '.agents', 'skills', 'collection')
+    const document = (name: string): string =>
+      `---\nname: ${name}\ndescription: Use when editing ${name}.\n---\nBody`
+    for (const name of ['first', 'second']) {
+      await mkdir(join(root, name), { recursive: true })
+      await writeFile(join(root, name, 'SKILL.md'), document(name))
+    }
+    await expect(
+      service.saveSkill({
+        projectId: 'default',
+        source: 'project-agents',
+        name: 'second',
+        previousSkillId: 'project-agents:first',
+        content: document('second'),
+        overwrite: true
+      })
+    ).rejects.toThrow(/folder/)
+    expect(await readFile(join(root, 'first', 'SKILL.md'), 'utf8')).toBe(document('first'))
+    expect(await readFile(join(root, 'second', 'SKILL.md'), 'utf8')).toBe(document('second'))
   })
 
   it('user resolves open paths and previews imports when browsing skills, then containment and read-only checks hold', async () => {

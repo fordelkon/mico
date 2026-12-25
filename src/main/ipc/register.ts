@@ -398,7 +398,7 @@ function registerIpc(
       const openError = await dependencies.openPath(target.path)
       if (openError) throw new Error(openError)
     },
-    [IpcChannel.Skills_ImportFromDialog]: async ({ projectId }, { window }) => {
+    [IpcChannel.Skills_ImportFromDialog]: async ({ projectId, kind }, { window }) => {
       if (!workspace.previewSkillImport) {
         throw new Error('Skill import is unavailable.')
       }
@@ -407,7 +407,7 @@ function registerIpc(
         (async (win: BrowserWindow) => {
           const result = await dialog.showOpenDialog(win, {
             title: 'Import skill folder or SKILL.md',
-            properties: ['openFile', 'openDirectory'],
+            properties: kind === 'folder' ? ['openDirectory'] : ['openFile'],
             filters: [{ name: 'Skill Markdown', extensions: ['md'] }]
           })
           return result.canceled ? undefined : result.filePaths[0]
@@ -561,11 +561,14 @@ function registerIpc(
       if (error) throw new Error('Unable to open workspace folder')
     },
     [IpcChannel.Workspaces_Archive]: (projectId) => workspace.archiveProject(projectId),
-    [IpcChannel.Workspaces_ListFiles]: (projectId) => {
+    [IpcChannel.Workspaces_ListFiles]: (request) => {
       if (!workspace.listFiles) {
         throw new Error('Workspace file listing is unavailable.')
       }
-      return workspace.listFiles(projectId)
+      const { projectId, ...filters } = request
+      return filters.query || filters.paths
+        ? workspace.listFiles(projectId, filters)
+        : workspace.listFiles(projectId)
     },
     [IpcChannel.Workspaces_ReadFilePreview]: ({ projectId, relativePath }) => {
       if (!workspace.readFilePreview) {

@@ -41,6 +41,7 @@ import {
   isWritableSource,
   parseMarkdownToSkillForm,
   serializeSkillFormToMarkdown,
+  updateSkillMarkdownField,
   type SkillFormDraft
 } from './skill-presentation'
 
@@ -56,6 +57,8 @@ type SkillEditorMode =
     }
   | {
       kind: 'import'
+      importToken?: string
+      resourceCount?: number
       initialName?: string
       initialContent?: string
       initialSource?: SkillWritableSource
@@ -170,6 +173,11 @@ function SkillEditorDialog({
   )
   const [saving, setSaving] = React.useState(false)
   const [importing, setImporting] = React.useState(false)
+  const [resources, setResources] = React.useState(() =>
+    mode.kind === 'import'
+      ? { importToken: mode.importToken, count: mode.resourceCount }
+      : { importToken: undefined, count: undefined }
+  )
   const [saveError, setSaveError] = React.useState<string | null>(null)
   const [conflictOverwriteReady, setConflictOverwriteReady] = React.useState(false)
 
@@ -235,13 +243,9 @@ function SkillEditorDialog({
     setSaveError(null)
     setConflictOverwriteReady(false)
     setTabSyncError(null)
-    setDraft((prev) => {
-      const next: SkillFormDraft = { ...prev, [key]: nextValue }
-      if (key !== 'source') {
-        setRawContent(serializeSkillFormToMarkdown(next))
-      }
-      return next
-    })
+    const next: SkillFormDraft = { ...draft, [key]: nextValue }
+    setDraft(next)
+    setRawContent(updateSkillMarkdownField(rawContent, next, key))
   }
 
   const handleRawChange = (nextRaw: string): void => {
@@ -276,14 +280,15 @@ function SkillEditorDialog({
     setTab(nextTab)
   }
 
-  const handleImportFromDialog = async (): Promise<void> => {
+  const handleImportFromDialog = async (kind: 'file' | 'folder'): Promise<void> => {
     setImporting(true)
     setSaveError(null)
     setConflictOverwriteReady(false)
     setTabSyncError(null)
     try {
-      const preview = await window.api.skills.importFromDialog({ projectId })
+      const preview = await window.api.skills.importFromDialog({ projectId, kind })
       if (!preview) return
+      setResources({ importToken: preview.importToken, count: preview.resourceCount })
       const parsed = parseMarkdownToSkillForm(preview.content, preview.name, draft.source)
       const nextName = parsed ? preview.name || parsed.name : preview.name
       setValidationSnapshot({
@@ -316,6 +321,9 @@ function SkillEditorDialog({
         name: effectiveName,
         content: rawContent,
         overwrite,
+        importToken: resources.importToken,
+        copySkillId: editingCopyFromReadOnly ? mode.skill.id : undefined,
+        previousContent: mode.kind === 'edit' ? mode.initialContent : undefined,
         previousSkillId
       })
       onSaved(result)
@@ -331,6 +339,7 @@ function SkillEditorDialog({
   }
 
   const canSave =
+    !importing &&
     !saving &&
     !validating &&
     nameValid &&
@@ -347,7 +356,7 @@ function SkillEditorDialog({
           : `Edit ${mode.skill.name}`
 
   const dialogDescription = editingCopyFromReadOnly
-    ? 'External skill folders are read-only. Saving writes a copy to your chosen writable folder.'
+    ? 'Saving copies SKILL.md and its supporting files to the selected folder. The original stays read-only.'
     : 'Skills are stored as SKILL.md files and checked for trust, lint rules, and overlaps before saving.'
 
   const trustMeta =
@@ -375,23 +384,33 @@ function SkillEditorDialog({
                 {dialogDescription}
               </DialogDescription>
             </div>
-            {mode.kind !== 'edit' ? (
-              <Button
-                disabled={importing || saving}
-                ink={false}
-                onClick={() => void handleImportFromDialog()}
-                size="xs"
-                type="button"
-                variant="outline"
-              >
-                <FolderInput aria-hidden="true" className="size-3.5" />
-                {importing ? 'Loading…' : 'Load from file / folder'}
-              </Button>
-            ) : null}
+            {mode.kind !== 'edit'
+              ? (['file', 'folder'] as const).map((kind) => (
+                  <Button
+                    key={kind}
+                    disabled={importing || saving}
+                    ink={false}
+                    onClick={() => void handleImportFromDialog(kind)}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    <FolderInput aria-hidden="true" className="size-3.5" />
+                    {kind === 'folder' ? 'Load folder' : 'Load file'}
+                  </Button>
+                ))
+              : null}
           </div>
         </DialogHeader>
 
         <DialogBody className="flex flex-col gap-4 pr-1">
+          {resources.count ? (
+            <SettingsAlert role="note" variant="info">
+              Saving will copy SKILL.md and {resources.count} supporting{' '}
+              {resources.count === 1 ? 'file' : 'files'} from the selected folder. Choose Load file
+              to import only the document.
+            </SettingsAlert>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Tabs
               className="flex min-w-0 flex-1 flex-col gap-4"

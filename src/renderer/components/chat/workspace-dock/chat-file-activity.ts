@@ -152,7 +152,7 @@ function normalizeWorkspaceRelativePath(rawPath: string, projectRootPath?: strin
 
 function countContentLines(text: string): number {
   if (!text) return 0
-  return text.replaceAll('\r\n', '\n').split('\n').length
+  return text.replace(/\r?\n$/, '').split('\n').length
 }
 
 function parseToolOutput(part: DynamicToolUIPart): string | undefined {
@@ -239,13 +239,21 @@ function extractChatFileActivity(
       const isWrite = part.toolName === 'Write' || parsed.presentation?.type === 'write'
       const isEdit = part.toolName === 'Edit' || parsed.presentation?.type === 'edit'
 
+      if (part.state !== 'output-available') {
+        const existing = editedByPath.get(normalizedPath)
+        if ((isWrite || isEdit) && existing && isFailedToolPart(part)) existing.hasFailure = true
+        continue
+      }
+
       if (isWrite || isEdit) {
+        const created =
+          parsed.presentation?.type === 'write' && parsed.presentation.operation === 'created'
         let entry = editedByPath.get(normalizedPath)
         if (!entry) {
           entry = {
             path: normalizedPath,
             language: getToolCodeLanguage(normalizedPath),
-            kind: isWrite ? 'created' : 'edited',
+            kind: created ? 'created' : 'edited',
             editCount: 0,
             addedLines: 0,
             removedLines: 0,
@@ -258,9 +266,6 @@ function extractChatFileActivity(
         }
 
         entry.editCount += 1
-        if (isFailedToolPart(part)) {
-          entry.hasFailure = true
-        }
         if (parsed.presentation?.isTruncated) {
           entry.isTruncated = true
         }
@@ -268,7 +273,9 @@ function extractChatFileActivity(
         if (isWrite) {
           if (parsed.content !== null) {
             entry.latestWriteContent = parsed.content
-            entry.addedLines += countContentLines(parsed.content)
+            // Replacements contain the new text only, so their net diff is unknown.
+            if (created && !parsed.presentation?.isTruncated)
+              entry.addedLines += countContentLines(parsed.content)
           }
         } else if (parsed.edits) {
           for (const hunk of parsed.edits) {

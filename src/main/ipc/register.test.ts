@@ -1426,6 +1426,21 @@ describe('registerIpc theme handlers', () => {
     await expect(
       handlers.get(IpcChannel.Workspaces_ListFiles)?.(event, 'project-1')
     ).resolves.toMatchObject({ projectId: 'project-1', entries: [] })
+    await handlers.get(IpcChannel.Workspaces_ListFiles)?.(event, {
+      projectId: 'project-1',
+      query: '  deep.ts ',
+      paths: ['src/deep.ts']
+    })
+    expect(workspace.listFiles).toHaveBeenLastCalledWith('project-1', {
+      query: 'deep.ts',
+      paths: ['src/deep.ts']
+    })
+    expect(() =>
+      handlers.get(IpcChannel.Workspaces_ListFiles)?.(event, {
+        projectId: 'project-1',
+        maxDepth: 100
+      })
+    ).toThrow('Invalid workspace project ID')
     await expect(
       handlers.get(IpcChannel.Workspaces_ReadFilePreview)?.(event, {
         projectId: 'project-1',

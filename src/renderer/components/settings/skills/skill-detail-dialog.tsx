@@ -208,7 +208,7 @@ function SkillDetailDialog({
                       variant="outline"
                     >
                       <FolderOpen aria-hidden="true" className="size-3.5" />
-                      Reveal in Finder
+                      Reveal in file manager
                     </Button>
                   ) : null}
                 </div>

@@ -4,10 +4,12 @@ import {
   lstat,
   mkdir,
   open,
+  readdir,
   readFile,
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile
 } from 'node:fs/promises'
@@ -246,6 +248,81 @@ async function readBoundedUtf8File(filePath: string, maxBytes: number): Promise<
   }
 }
 
+type SkillResource = { path: string; data: Buffer; executable: boolean }
+
+/** Only files in a folder selected by the native picker can accompany an import. */
+async function readSkillResources(root: string): Promise<SkillResource[]> {
+  const resources: SkillResource[] = []
+  const directories = [root]
+  let remaining = 16 * 1024 * 1024
+  for (const directory of directories) {
+    if (relative(root, await realpath(directory)) !== relative(root, directory)) {
+      throw new Error('Skill folder changed during import. Select the original folder again.')
+    }
+    for (const item of await readdir(directory, { withFileTypes: true })) {
+      if (directory === root && item.name.toLowerCase() === 'skill.md') continue
+      if (item.name === '.git') continue
+      if (directories.length + resources.length > 512) {
+        throw new Error('This skill contains too many files. Choose a smaller skill folder.')
+      }
+      const path = join(directory, item.name)
+      if (item.isDirectory()) {
+        directories.push(path)
+        continue
+      }
+      if (!item.isFile() || !isPathStrictlyInside(root, await realpath(path))) {
+        throw new Error('Skill folders must contain regular files only. Remove links and retry.')
+      }
+      const file = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+      )
+      try {
+        const info = await file.stat()
+        if (!info.isFile() || info.size > remaining) {
+          throw new Error('Select a skill folder with at most 16 MiB of supporting files.')
+        }
+        const data = Buffer.alloc(info.size)
+        let offset = 0
+        while (offset < data.length) {
+          const { bytesRead } = await file.read(data, offset, data.length - offset, offset)
+          if (!bytesRead) throw new Error('A skill resource changed. Import the folder again.')
+          offset += bytesRead
+        }
+        const unsafe = unsafeKnowledgeReason([
+          item.name,
+          data.includes(0) ? '' : data.toString('utf8')
+        ])
+        if (unsafe) throw new Error(`Cannot import ${item.name}. ${unsafe}`)
+        remaining -= data.length
+        resources.push({ path: relative(root, path), data, executable: Boolean(info.mode & 0o111) })
+      } finally {
+        await file.close()
+      }
+    }
+  }
+  return resources
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path)
+    return true
+  } catch (error) {
+    if (error instanceof Error && isEnoentError(error)) return false
+    throw error
+  }
+}
+
+async function verifyWritableRoot(owner: string, root: string): Promise<void> {
+  await assertAncestorsContained(owner, root)
+  for (const path of [dirname(root), root]) {
+    if ((await exists(path)) && (await lstat(path)).isSymbolicLink()) {
+      throw new Error('The skill source is linked to another directory and is read-only.')
+    }
+  }
+}
+
 function deriveFallbackSkillName(raw: string): string {
   const slug = raw
     .trim()
@@ -333,6 +410,7 @@ function toStoredSkillEntry(skill: WorkspaceSkillMetadata): StoredSkillEntry {
 
 /** Owns registered projects and resolves their roots for skill browsing. */
 class Workspaces {
+  private pendingImport?: { token: string; projectId: string; resources: SkillResource[] }
   private readonly dependencies: RequiredWorkspacesDependencies
   private readonly catalogStore: CatalogStore | undefined
   private document: JsonDocument<StoredWorkspaceCatalog> | undefined
@@ -590,6 +668,9 @@ class Workspaces {
         'Skill name must be 1-64 lowercase letters, digits, dots, underscores, or hyphens.'
     }
 
+    if (!parseError && normalizedName && trimmedName && normalizedName !== trimmedName) {
+      parseError = 'Match the skill name to the name in the SKILL.md frontmatter.'
+    }
     const hasBlockingLint = lintWarnings.some((warning) => warning.severity === 'error')
     const valid = !parseError && !safetyError && trust.grade !== 'REJECT' && !hasBlockingLint
 
@@ -640,89 +721,139 @@ class Workspaces {
       throw new Error('Skill root owner must be a directory.')
     }
 
-    const lexicalSkillsRoot = resolve(canonicalOwner, descriptor.directory)
-    const lexicalTargetDir = join(lexicalSkillsRoot, request.name)
-    const lexicalSkillMd = join(lexicalTargetDir, 'SKILL.md')
-    await assertAncestorsContained(canonicalOwner, lexicalSkillMd)
-
-    let targetExists = false
-    try {
-      const existingStat = await lstat(lexicalSkillMd)
-      if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
-        throw new Error('Target SKILL.md must be a regular file inside the skill directory.')
-      }
-      targetExists = true
-    } catch (error) {
-      if (!(error instanceof Error && isEnoentError(error))) throw error
-    }
-
+    const skillsRoot = resolve(canonicalOwner, descriptor.directory)
+    await verifyWritableRoot(canonicalOwner, skillsRoot)
     const validation = await this.validateSkill({
       projectId: request.projectId,
       name: request.name,
       content: request.content,
       excludeSkillId: request.previousSkillId
     })
-    if (!validation.valid) {
-      throw new Error(formatValidationFailure(validation))
-    }
+    if (!validation.valid) throw new Error(formatValidationFailure(validation))
 
     const skillId = `${request.source}:${request.name}`
-    if (targetExists && !request.overwrite && request.previousSkillId !== skillId) {
-      throw new Error(`A skill named '${request.name}' already exists in this folder.`)
+    const snapshot = await createSkillSnapshot(rootPath, userHome, undefined, {
+      lazyBody: true,
+      bypassCache: true
+    })
+    const previous = request.previousSkillId
+      ? snapshot.skills.find(({ id }) => id === request.previousSkillId)
+      : undefined
+    if (request.previousSkillId && (!previous || previous.source !== request.source)) {
+      throw new Error('The original skill is unavailable or read-only. Refresh the catalog.')
     }
-
-    let previousBaseDirectory: string | undefined
-    if (request.previousSkillId) {
-      const snapshot = await createSkillSnapshot(rootPath, userHome, undefined, {
-        lazyBody: true,
-        bypassCache: true
-      })
-      const previousSkill = snapshot.skills.find(({ id }) => id === request.previousSkillId)
-      if (previousSkill && previousSkill.source === request.source) {
-        previousBaseDirectory = previousSkill.baseDirectory
+    if (previous) {
+      if (!isPathStrictlyInside(skillsRoot, previous.baseDirectory)) {
+        throw new Error('Skill directory escapes its writable source.')
+      }
+      if (
+        request.previousContent !== undefined &&
+        (await snapshot.loadDocument(previous.id)).content !== request.previousContent
+      ) {
+        throw new Error('This skill changed on disk. Reopen it to edit the latest version.')
       }
     }
 
-    await mkdir(lexicalTargetDir, { recursive: true })
-    const canonicalSkillsRoot = await realpath(lexicalSkillsRoot)
-    const canonicalTargetDir = await realpath(lexicalTargetDir)
-    if (
-      !isPathStrictlyInside(canonicalOwner, canonicalSkillsRoot) ||
-      !isPathStrictlyInside(canonicalSkillsRoot, canonicalTargetDir)
-    ) {
-      throw new Error('Skill destination escapes its allowed root directory.')
+    const targetDir = previous
+      ? previous.name === request.name
+        ? previous.baseDirectory
+        : join(dirname(previous.baseDirectory), request.name)
+      : join(skillsRoot, request.name)
+    const moving = previous && previous.baseDirectory !== targetDir
+    const currentDir = previous?.baseDirectory ?? targetDir
+    const currentFile = join(currentDir, 'SKILL.md')
+    await assertAncestorsContained(skillsRoot, currentFile)
+    const otherSkill = snapshot.skills.find(({ id }) => id === skillId)
+    if (otherSkill && otherSkill.baseDirectory !== targetDir) {
+      throw new Error('This skill name belongs to another folder. Choose a different name.')
     }
-
-    const finalSkillMd = join(canonicalTargetDir, 'SKILL.md')
-    try {
-      const finalStat = await lstat(finalSkillMd)
-      if (finalStat.isSymbolicLink() || !finalStat.isFile()) {
+    const targetExists = await exists(targetDir)
+    if (targetExists && (moving || request.importToken || request.copySkillId)) {
+      throw new Error('The destination folder is in use. Choose a different skill name.')
+    }
+    if (targetExists && (await lstat(targetDir)).isSymbolicLink()) {
+      throw new Error('The target folder is linked to another directory and is read-only.')
+    }
+    if (await exists(currentFile)) {
+      if (!(await lstat(currentFile)).isFile()) {
         throw new Error('Target SKILL.md must be a regular file inside the skill directory.')
       }
-    } catch (error) {
-      if (!(error instanceof Error && isEnoentError(error))) throw error
+      if (!request.overwrite && !previous) {
+        throw new Error(`A skill named '${request.name}' already exists in this folder.`)
+      }
+    } else if (previous || targetExists) {
+      throw new Error('The skill folder is occupied or changed on disk. Choose another name.')
     }
 
-    const tempPath = join(canonicalTargetDir, `.SKILL.md.tmp-${randomUUID()}`)
-    try {
-      await writeFile(tempPath, request.content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-      await rename(tempPath, finalSkillMd)
-    } catch (error) {
-      await rm(tempPath, { force: true }).catch(() => undefined)
-      throw error
+    const pending = this.pendingImport
+    if (
+      request.importToken &&
+      (!pending ||
+        pending.token !== request.importToken ||
+        pending.projectId !== request.projectId ||
+        previous)
+    ) {
+      throw new Error('Skill import expired. Select the source folder again.')
+    }
+    let resources = request.importToken ? pending?.resources : undefined
+    if (request.copySkillId) {
+      const source = snapshot.skills.find(({ id }) => id === request.copySkillId)
+      if (
+        !source ||
+        previous ||
+        request.importToken ||
+        (await snapshot.loadDocument(source.id)).content !== request.previousContent
+      ) {
+        throw new Error('The source skill changed. Reopen it to copy the latest version.')
+      }
+      resources = await readSkillResources(source.baseDirectory)
     }
 
-    if (previousBaseDirectory) {
+    await mkdir(skillsRoot, { recursive: true })
+    await verifyWritableRoot(canonicalOwner, skillsRoot)
+    if (!previous && !targetExists) {
+      // Publish the complete folder only after every supporting file has been written.
+      const staging = join(skillsRoot, `.import-${randomUUID()}`)
+      await mkdir(staging, { mode: 0o700 })
       try {
-        const canonicalPreviousDir = await realpath(previousBaseDirectory)
-        if (
-          canonicalPreviousDir !== canonicalTargetDir &&
-          isPathStrictlyInside(canonicalSkillsRoot, canonicalPreviousDir)
-        ) {
-          await rm(canonicalPreviousDir, { recursive: true, force: false })
+        if (resources) {
+          for (const resource of resources) {
+            const target = join(staging, resource.path)
+            if (!isPathStrictlyInside(staging, target)) throw new Error('Invalid skill resource.')
+            await mkdir(dirname(target), { recursive: true })
+            await writeFile(target, resource.data, {
+              flag: 'wx',
+              mode: resource.executable ? 0o700 : 0o600
+            })
+          }
         }
+        await writeFile(join(staging, 'SKILL.md'), request.content, { flag: 'wx', mode: 0o600 })
+        await rename(staging, targetDir)
+        if (request.importToken && this.pendingImport === pending) this.pendingImport = undefined
       } catch (error) {
-        if (!(error instanceof Error && isEnoentError(error))) throw error
+        await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+        throw error
+      }
+    } else {
+      const tempName = `.SKILL.md.tmp-${randomUUID()}`
+      const original = await realpath(currentDir)
+      if (!isPathStrictlyInside(skillsRoot, original) || relative(original, currentDir) !== '') {
+        throw new Error('Skill directory escapes its writable source.')
+      }
+      await writeFile(join(currentDir, tempName), request.content, { flag: 'wx', mode: 0o600 })
+      let moved = false
+      try {
+        if (moving) {
+          await rename(currentDir, targetDir)
+          moved = true
+        }
+        await rename(join(targetDir, tempName), join(targetDir, 'SKILL.md'))
+      } catch (error) {
+        await rm(join(moved ? targetDir : currentDir, tempName), { force: true }).catch(
+          () => undefined
+        )
+        if (moved) await rename(targetDir, currentDir)
+        throw error
       }
     }
 
@@ -747,12 +878,13 @@ class Workspaces {
       throw new Error('Skill not found. Refresh the catalog and try again.')
     }
     const descriptor = SKILL_ROOTS.find((entry) => entry.source === skill.source)
-    if (!descriptor) {
-      throw new Error('Unknown skill source.')
+    if (!descriptor?.writable) {
+      throw new Error('This skill source is read-only. You can disable the skill in Settings.')
     }
 
     const owner = descriptor.scope === 'project' ? rootPath : userHome
     const canonicalOwner = await realpath(owner)
+    await verifyWritableRoot(canonicalOwner, resolve(canonicalOwner, descriptor.directory))
     const canonicalRoot = await realpath(resolve(canonicalOwner, descriptor.directory))
     if (!isPathStrictlyInside(canonicalOwner, canonicalRoot)) {
       throw new Error('Skill source root escapes its owner directory.')
@@ -768,7 +900,9 @@ class Workspaces {
       throw new Error('Skill directory does not contain a regular SKILL.md file.')
     }
 
-    await rm(canonicalDir, { recursive: true, force: false })
+    await rm(join(canonicalDir, 'SKILL.md'))
+    // An empty folder is safe to remove. Never delete sibling scripts or references.
+    await rmdir(canonicalDir).catch(() => undefined)
     clearSkillSnapshotCache()
   }
 
@@ -791,6 +925,7 @@ class Workspaces {
       const lexicalDir = resolve(canonicalOwner, descriptor.directory)
       await assertAncestorsContained(canonicalOwner, lexicalDir)
       if (request.createIfMissing && descriptor.writable) {
+        await verifyWritableRoot(canonicalOwner, lexicalDir)
         await mkdir(lexicalDir, { recursive: true })
       }
       let canonicalDir: string
@@ -864,6 +999,9 @@ class Workspaces {
       if (!isPathStrictlyInside(canonicalSource, canonicalFile)) {
         throw new Error('SKILL.md inside the selected folder escapes the folder boundary.')
       }
+      if ((await lstat(candidateFile)).isSymbolicLink()) {
+        throw new Error('Select a folder containing a regular SKILL.md file instead of a link.')
+      }
       rawFallbackName = basename(canonicalSource)
     } else if (sourceStat.isFile()) {
       if (!canonicalSource.toLowerCase().endsWith('.md')) {
@@ -892,12 +1030,21 @@ class Workspaces {
     }
 
     const validation = await this.validateSkill({ projectId, name, content })
-    return {
+    const resources = sourceStat.isDirectory() ? await readSkillResources(canonicalSource) : []
+    const preview: NonNullable<SkillImportPreview> = {
       name: validation.normalizedName ?? name,
       content,
       body,
       validation
     }
+    this.pendingImport = undefined
+    if (resources.length) {
+      const token = randomUUID()
+      this.pendingImport = { token, projectId, resources }
+      preview.importToken = token
+      preview.resourceCount = resources.length
+    }
+    return preview
   }
 
   async listFiles(

@@ -109,6 +109,7 @@ const emptyProjections: SessionContextProjections = {
 }
 
 interface ControlledDockProps {
+  readonly sessionId?: string
   readonly initialTab?: WorkspaceDockTab
   readonly projectId?: string | null
   readonly projectRootPath?: string | null
@@ -125,6 +126,7 @@ interface ControlledDockProps {
 }
 
 function ControlledWorkspaceDock({
+  sessionId = 'session-1',
   initialTab = 'changes',
   projectId = 'proj-1',
   projectRootPath = '/workspace/repo',
@@ -151,7 +153,7 @@ function ControlledWorkspaceDock({
   )
 
   const dockProps: WorkspaceDockProps = {
-    sessionId: 'session-1',
+    sessionId,
     projectId,
     projectRootPath,
     messages,
@@ -184,6 +186,15 @@ afterEach(() => {
 })
 
 describe('WorkspaceDock', () => {
+  it('user opens the dock when drafting a first message, then Plan appears only after session creation', () => {
+    const { rerender } = render(
+      <ControlledWorkspaceDock initialTab="plan" sessionId="" messages={[]} />
+    )
+    expect(screen.queryByRole('tab', { name: /Plan/ })).not.toBeInTheDocument()
+    rerender(<ControlledWorkspaceDock sessionId="created" />)
+    expect(screen.getByRole('tab', { name: /Plan/ })).toBeVisible()
+  })
+
   it('user switches all five tabs and keeps Terminal alive when browsing other tabs, then panels and cross-tab jumps work', async () => {
     const user = userEvent.setup()
     const onOpenExternalFile = vi.fn<(relativePath: string) => void>()

@@ -313,6 +313,11 @@ function FilesTab({
   const [contentCopyFeedback, setContentCopyFeedback] =
     React.useState<CopyFeedback>(IDLE_COPY_FEEDBACK)
   const [treeState, setTreeState] = React.useState<TreeState>(IDLE_TREE_STATE)
+  const [searchResult, setSearchResult] = React.useState<{
+    key: string
+    data?: WorkspaceFileTree
+    error?: string
+  } | null>(null)
   const [previewState, setPreviewState] = React.useState<PreviewState>(IDLE_PREVIEW_STATE)
   const [scopedDirOverrides, setScopedDirOverrides] = React.useState<ScopedDirOverrides>({
     projectId: null,
@@ -377,10 +382,59 @@ function FilesTab({
     [projectRootPath, touchedPaths]
   )
 
-  const activeTreeState = React.useMemo(
+  const baseTree = React.useMemo(
     (): TreeState => (projectId && treeState.projectId === projectId ? treeState : IDLE_TREE_STATE),
     [projectId, treeState]
   )
+
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+  const isFlatListMode = trimmedQuery.length > 0 || filterMode === 'touched'
+  const searchKey =
+    projectId && baseTree.status === 'ready' && baseTree.data.truncated && isFlatListMode
+      ? JSON.stringify([
+          projectId,
+          refreshNonce,
+          trimmedQuery,
+          filterMode,
+          filterMode === 'touched' ? [...normalizedTouchedMap.keys()] : []
+        ])
+      : null
+  React.useEffect(() => {
+    if (!projectId || !searchKey) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.api.workspaces
+        .listFiles({
+          projectId,
+          query: trimmedQuery,
+          paths: filterMode === 'touched' ? [...normalizedTouchedMap.keys()] : undefined
+        })
+        .then(
+          (data) => {
+            if (!cancelled) setSearchResult({ key: searchKey, data })
+          },
+          () => {
+            if (!cancelled)
+              setSearchResult({
+                key: searchKey,
+                error: 'Search failed. Refresh files and try again.'
+              })
+          }
+        )
+    }, 180)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [filterMode, normalizedTouchedMap, projectId, searchKey, trimmedQuery])
+  const activeTreeState: TreeState =
+    !searchKey || !projectId
+      ? baseTree
+      : searchResult?.key !== searchKey
+        ? { projectId, status: 'loading' }
+        : searchResult.data
+          ? { projectId, status: 'ready', isRefreshing: false, data: searchResult.data }
+          : { projectId, status: 'error', message: searchResult.error ?? 'Search failed.' }
 
   const activePreviewKey =
     projectId && normalizedSelectedPath ? `${projectId}:${normalizedSelectedPath}` : null
@@ -439,7 +493,7 @@ function FilesTab({
     if (inFlightTreeRef.current?.key === dedupKey) {
       requestPromise = inFlightTreeRef.current.promise
     } else {
-      requestPromise = listFilesApi(projectId)
+      requestPromise = listFilesApi({ projectId })
       inFlightTreeRef.current = { key: dedupKey, promise: requestPromise }
       const clearInFlight = (): void => {
         if (inFlightTreeRef.current?.promise === requestPromise) {
@@ -560,11 +614,8 @@ function FilesTab({
     }
   }, [activePreviewKey, normalizedSelectedPath, previewRetryNonce, projectId, refreshNonce])
 
-  const entries = React.useMemo(
-    (): readonly WorkspaceFileEntry[] =>
-      activeTreeState.status === 'ready' ? activeTreeState.data.entries : EMPTY_FILE_ENTRIES,
-    [activeTreeState]
-  )
+  const entries =
+    activeTreeState.status === 'ready' ? activeTreeState.data.entries : EMPTY_FILE_ENTRIES
 
   const touchedMatchCount = React.useMemo((): number => {
     let count = 0
@@ -599,9 +650,6 @@ function FilesTab({
     },
     [dirOverrides, selectedAncestors]
   )
-
-  const trimmedQuery = searchQuery.trim().toLowerCase()
-  const isFlatListMode = trimmedQuery.length > 0 || filterMode === 'touched'
 
   const visibleEntries = React.useMemo((): readonly WorkspaceFileEntry[] => {
     if (isFlatListMode) {
@@ -1065,6 +1113,7 @@ function FilesTab({
           />
           <Input
             aria-label="Search workspace files"
+            maxLength={1024}
             className="h-7 border-transparent bg-surface-well/70 pr-6 pl-7 text-xs shadow-none placeholder:text-text-tertiary hover:bg-surface-well focus-visible:border-border-default focus-visible:bg-surface-primary"
             ink={false}
             onChange={(event) => setSearchQuery(event.target.value)}
@@ -1117,7 +1166,11 @@ function FilesTab({
       {activeTreeState.status === 'ready' && activeTreeState.data.truncated ? (
         <div className="flex shrink-0 items-center gap-1.5 border-b border-border-hairline bg-surface-well/50 px-3 py-1.5 text-[11px] text-text-secondary">
           <AlertTriangleIcon aria-hidden="true" className="size-3 shrink-0 text-warning" />
-          <span>Showing first {entries.length} workspace entries.</span>
+          <span>
+            {isFlatListMode
+              ? `Showing the first ${entries.length} matches. Refine your search.`
+              : 'Partial tree. Search to include deeper folders and files outside this list.'}
+          </span>
         </div>
       ) : null}
 
