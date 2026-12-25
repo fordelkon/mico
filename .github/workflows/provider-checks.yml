@@ -2,6 +2,25 @@ name: Provider checks
 
 on:
   workflow_dispatch:
+    inputs:
+      os:
+        description: Runner operating system
+        type: choice
+        options: [windows-latest, macos-latest]
+        default: windows-latest
+      protocol:
+        description: Provider protocol to exercise (for context-live eval)
+        type: choice
+        options: [both, openai, anthropic]
+        default: both
+      include_memory:
+        description: Run paid online memory lifecycle E2E test (MICO_E2E_REAL_MEMORY=1)
+        type: boolean
+        default: false
+      run_context_live:
+        description: Run paid context-live evaluation suite after E2E
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,15 +32,20 @@ concurrency:
 jobs:
   real-provider:
     name: Real provider
-    runs-on: windows-latest
-    timeout-minutes: 20
+    runs-on: ${{ inputs.os || 'windows-latest' }}
+    timeout-minutes: 25
     environment: e2e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 1
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm build
+        with:
+          electron: 'true'
+      - name: Build application bundle
+        shell: bash
+        run: pnpm run build:bundle
       - name: Check configured providers
         shell: bash
         run: |
@@ -33,11 +57,45 @@ jobs:
           pnpm test:e2e --project=real-provider
         env:
           MICO_E2E_REAL_PROVIDER: '1'
+          MICO_E2E_REAL_MEMORY: ${{ inputs.include_memory && '1' || '0' }}
           MICO_E2E_API_KEY: ${{ secrets.MICO_E2E_API_KEY }}
           MICO_E2E_OPENAI_BASE_URL: ${{ vars.MICO_E2E_OPENAI_BASE_URL }}
           MICO_E2E_OPENAI_MODEL: ${{ vars.MICO_E2E_OPENAI_MODEL }}
           MICO_E2E_ANTHROPIC_BASE_URL: ${{ vars.MICO_E2E_ANTHROPIC_BASE_URL }}
           MICO_E2E_ANTHROPIC_MODEL: ${{ vars.MICO_E2E_ANTHROPIC_MODEL }}
+      - name: Run live context evals
+        if: inputs.run_context_live
+        shell: bash
+        run: |
+          test -n "$MICO_E2E_API_KEY" || { echo "::error::Configure MICO_E2E_API_KEY in the e2e environment."; exit 1; }
+          if [[ "$PROTOCOL" == anthropic || "$PROTOCOL" == both ]]; then
+            if [[ -z "$MICO_E2E_ANTHROPIC_BASE_URL" || -z "$MICO_E2E_ANTHROPIC_MODEL" ]]; then
+              echo "::error::Configure MICO_E2E_ANTHROPIC_BASE_URL and MICO_E2E_ANTHROPIC_MODEL for protocol '$PROTOCOL'."
+              exit 1
+            fi
+          fi
+          if [[ "$PROTOCOL" == openai || "$PROTOCOL" == both ]]; then
+            if [[ -z "$MICO_E2E_OPENAI_BASE_URL" || -z "$MICO_E2E_OPENAI_MODEL" ]]; then
+              echo "::error::Configure MICO_E2E_OPENAI_BASE_URL and MICO_E2E_OPENAI_MODEL for protocol '$PROTOCOL'."
+              exit 1
+            fi
+          fi
+          pnpm eval --suite context-live --protocol "$PROTOCOL" --out-dir eval-out
+        env:
+          PROTOCOL: ${{ inputs.protocol || 'both' }}
+          MICO_E2E_API_KEY: ${{ secrets.MICO_E2E_API_KEY }}
+          MICO_E2E_OPENAI_BASE_URL: ${{ vars.MICO_E2E_OPENAI_BASE_URL }}
+          MICO_E2E_OPENAI_MODEL: ${{ vars.MICO_E2E_OPENAI_MODEL }}
+          MICO_E2E_ANTHROPIC_BASE_URL: ${{ vars.MICO_E2E_ANTHROPIC_BASE_URL }}
+          MICO_E2E_ANTHROPIC_MODEL: ${{ vars.MICO_E2E_ANTHROPIC_MODEL }}
+      - name: Upload context-live results
+        if: always() && inputs.run_context_live
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: context-live-results
+          path: eval-out/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload failure screenshots
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

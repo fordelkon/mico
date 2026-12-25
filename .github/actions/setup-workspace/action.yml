@@ -1,20 +1,34 @@
 name: Setup workspace
-description: Install pnpm, Node 26, workspace dependencies, and Electron
+description: Install pnpm, Node 26, workspace dependencies, and optionally Electron
+inputs:
+  electron:
+    description: Download, cache, and verify the Electron runtime binary
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         run_install: false
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .nvmrc
         cache: pnpm
     - name: Install dependencies
       shell: bash
       run: pnpm install --frozen-lockfile
+    - name: Cache Electron binary
+      if: inputs.electron == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/electron-cache
+        key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
     - name: Verify Electron runtime
+      if: inputs.electron == 'true'
       shell: bash
+      env:
+        electron_config_cache: ${{ runner.temp }}/electron-cache
       run: |
         # Requiring Electron downloads its platform binary when it is missing.
         # Validate the resolved path before tests or packaging start so a

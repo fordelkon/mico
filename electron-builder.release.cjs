@@ -15,10 +15,10 @@ module.exports = {
   nsis: { artifactName: '${productName}-${version}-windows-${arch}-setup.${ext}' },
   mac: {
     target: ['dmg', 'zip'],
+    artifactName: '${productName}-${version}-macos-${arch}.${ext}',
     identity: '-',
     hardenedRuntime: false,
     notarize: false
   },
-  dmg: { artifactName: '${productName}-${version}-macos-${arch}.${ext}' },
-  artifactName: '${productName}-${version}-macos-${arch}.${ext}'
+  dmg: { artifactName: '${productName}-${version}-macos-${arch}.${ext}' }
 }

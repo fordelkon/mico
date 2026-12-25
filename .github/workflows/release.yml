@@ -49,35 +49,24 @@ jobs:
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
 
-  lint:
+  validate:
+    name: Validate
     needs: version
-    uses: ./.github/workflows/lint.yml
+    uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.version.outputs.sha }}
-
-  typecheck:
-    needs: version
-    uses: ./.github/workflows/typecheck.yml
-    with:
-      ref: ${{ needs.version.outputs.sha }}
-
-  tests:
-    needs: version
-    uses: ./.github/workflows/test.yml
-    with:
-      ref: ${{ needs.version.outputs.sha }}
+      skip_e2e: true
 
   build:
     name: Release / ${{ matrix.platform }}
-    needs: [version, lint, typecheck, tests]
-    environment: release
+    needs: [version, validate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
+          - os: windows-latest
             platform: win
             arch: x64
             executable: dist/win-unpacked/Mico.exe
@@ -89,19 +78,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 1
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm build
+        with:
+          electron: 'true'
+      - name: Cache electron-builder tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/electron-builder-cache
+          key: electron-builder-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Build application bundle
+        shell: bash
+        run: pnpm run build:bundle
       - name: Source regression
+        shell: bash
         run: pnpm test:e2e --project=electron
       - name: Build unsigned Windows installer
         if: matrix.platform == 'win'
+        shell: bash
         run: pnpm exec electron-builder --win --x64 --config electron-builder.release.cjs --publish never
+        env:
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
       - name: Build macOS application with ad hoc signing
         if: matrix.platform == 'mac'
+        shell: bash
         run: pnpm exec electron-builder --mac --arm64 --config electron-builder.release.cjs --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
+      - name: Verify macOS bundle signature
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: codesign --verify --deep --strict dist/mac-arm64/Mico.app
       - name: Smoke test packaged application
         shell: bash
         run: pnpm test:e2e --project=packaged-smoke 2>&1 | tee release-smoke.log
@@ -140,17 +149,53 @@ jobs:
     name: Publish release
     needs: [version, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: release
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Publish verified assets
+      - name: Prepare and checksum assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          SHA: ${{ needs.version.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$SHA" ]] || { echo "::error::The release tag changed during validation."; exit 1; }
+          rm -rf assets release-assets
+          mkdir -p assets/win assets/mac release-assets
+          gh run download "$RUN_ID" --pattern 'release-win-*' --dir assets/win
+          gh run download "$RUN_ID" --pattern 'release-mac-*' --dir assets/mac
+          asset_count=0
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            if [[ "$base" == SHA256SUMS.txt || -e "release-assets/$base" ]]; then
+              echo "::error::Duplicate or conflicting release asset filename: $base"
+              exit 1
+            fi
+            cp -- "$file" "release-assets/$base"
+            asset_count=$((asset_count + 1))
+          done < <(find assets -type f -print0 | LC_ALL=C sort -z)
+          if [[ "$asset_count" -eq 0 ]]; then
+            echo "::error::No release assets were downloaded."
+            exit 1
+          fi
+          (cd release-assets && LC_ALL=C sha256sum -- * | LC_ALL=C sort -k2) > SHA256SUMS.txt
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'release-assets/*'
+      - name: Publish and verify release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -158,21 +203,71 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           SHA: ${{ needs.version.outputs.sha }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
-          RUN_ID: ${{ github.run_id }}
         run: |
-          [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$SHA" ]] || { echo "::error::The release tag changed during validation."; exit 1; }
-          gh run download "$RUN_ID" --pattern 'release-win-*' --dir assets/win
-          gh run download "$RUN_ID" --pattern 'release-mac-*' --dir assets/mac
-          mapfile -d '' assets < <(find assets -type f -print0)
-          test "${#assets[@]}" -gt 0
+          mapfile -d '' staged < <(find release-assets -maxdepth 1 -type f -print0 | LC_ALL=C sort -z)
+          if [[ "${#staged[@]}" -eq 0 ]]; then
+            echo "::error::No staged release assets found."
+            exit 1
+          fi
           if gh release view "$TAG" --json isDraft,targetCommitish > release.json 2>/dev/null; then
             jq -e --arg sha "$SHA" '.isDraft == true and .targetCommitish == $sha' release.json >/dev/null || { echo "::error::Only a draft created for this exact commit can be resumed."; exit 1; }
           else
             gh release create "$TAG" --verify-tag --target "$SHA" --title "$TAG" --generate-notes --draft
           fi
-          gh release upload "$TAG" "${assets[@]}" --clobber
+          gh release upload "$TAG" "${staged[@]}" --clobber
           if [[ "$PRERELEASE" == true ]]; then
             gh release edit "$TAG" --draft=false --prerelease --latest=false
           else
             gh release edit "$TAG" --draft=false --prerelease=false --latest
           fi
+
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url,assets > published.json
+          jq -e \
+            --arg tag "$TAG" \
+            --arg prerelease "$PRERELEASE" \
+            '.tagName == $tag and .isDraft == false and .isPrerelease == ($prerelease == "true")' \
+            published.json >/dev/null || {
+              echo "::error::Published release metadata mismatch for $TAG (expected prerelease=$PRERELEASE)."
+              exit 1
+            }
+
+          release_url="$(jq -er '.url' published.json)"
+          summary_rows=()
+          for file in "${staged[@]}"; do
+            name="$(basename "$file")"
+            expected_size="$(stat -c%s "$file")"
+            asset_url="$(
+              jq -er \
+                --arg name "$name" \
+                --argjson size "$expected_size" \
+                '[.assets[] | select(.name == $name and .size == $size and (.url | type == "string") and (.url | length > 0))] | if length == 1 then .[0].url else empty end' \
+                published.json
+            )" || {
+              echo "::error::Published release is missing asset $name with expected size $expected_size bytes."
+              exit 1
+            }
+            curl_rc=0
+            head_status="$(curl -fsSLI --retry 5 --retry-delay 2 --retry-all-errors -o /dev/null -w '%{http_code}' "$asset_url")" || curl_rc=$?
+            if [[ "$curl_rc" -ne 0 ]]; then
+              if [[ "$head_status" == 405 ]]; then
+                curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -r 0-0 -o /dev/null "$asset_url"
+              else
+                echo "::error::Asset download verification failed for $name (curl exit $curl_rc, HTTP $head_status): $asset_url"
+                exit 1
+              fi
+            fi
+            file_sha="$(sha256sum "$file" | awk '{print $1}')"
+            printf -v row '| `%s` | %s | `%s` |' "$name" "$expected_size" "$file_sha"
+            summary_rows+=("$row")
+          done
+
+          {
+            printf '## Release %s\n\n' "$TAG"
+            printf -- '- **Tag**: `%s`\n' "$TAG"
+            printf -- '- **Commit**: `%s`\n' "$SHA"
+            printf -- '- **Prerelease**: `%s`\n' "$PRERELEASE"
+            printf -- '- **Release URL**: %s\n\n' "$release_url"
+            printf '| Asset | Size (bytes) | SHA-256 |\n'
+            printf '| --- | ---: | --- |\n'
+            printf '%s\n' "${summary_rows[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"

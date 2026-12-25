@@ -1,0 +1,35 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: Features
+      labels:
+        - enhancement
+        - feature
+        - feat
+    - title: Bug Fixes
+      labels:
+        - bug
+        - fix
+    - title: Performance & Refactoring
+      labels:
+        - performance
+        - perf
+        - refactor
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Dependencies & Maintenance
+      labels:
+        - dependencies
+        - github_actions
+        - maintenance
+        - ci
+        - chore
+        - build
+        - test
+    - title: Other Changes
+      labels:
+        - '*'

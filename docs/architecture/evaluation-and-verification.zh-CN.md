@@ -6,7 +6,7 @@
 
 ## 形式化验证（TLA+）
 
-在仓库根目录运行 `pnpm verify:tla`。[验证脚本](../../scripts/formal/verify-tla.mjs)使用项目锁定的 `tla` 依赖，递归扫描 `packages/` 和 `src/` 下所有 `*.tla` 模型（跳过 `node_modules`、`dist` 和 `out`），并要求每个 `.tla` 文件旁均有同名 `.cfg` 配置。脚本按工作池并发执行（默认并发 `min(4, availableParallelism())`，可通过 `TLA_CONCURRENCY` 覆盖），按模型缓存输出，通过时打印去重状态数、生成状态数、搜索深度与耗时的单行摘要（设置 `TLA_VERBOSE=1` 可输出完整 TLC 日志），失败时打印完整反例与诊断信息。找不到模型、缺少 `.cfg`、SANY/TLC 发出任何警告、缺少 `Model checking completed. No error has been found.` 或任一检查失败都会以非零退出码终止。[CI 的 app 任务](../../.github/workflows/test.yml)在覆盖率检查通过后校验全部 **12 个 TLA+ 模型**。
+在仓库根目录运行 `pnpm verify:tla`。[验证脚本](../../scripts/formal/verify-tla.mjs)使用项目锁定的 `tla` 依赖，递归扫描 `packages/` 和 `src/` 下所有 `*.tla` 模型（跳过 `node_modules`、`dist` 和 `out`），并要求每个 `.tla` 文件旁均有同名 `.cfg` 配置。脚本按工作池并发执行（默认并发 `min(4, availableParallelism())`，可通过 `TLA_CONCURRENCY` 覆盖），按模型缓存输出，通过时打印去重状态数、生成状态数、搜索深度与耗时的单行摘要（设置 `TLA_VERBOSE=1` 可输出完整 TLC 日志），失败时打印完整反例与诊断信息。找不到模型、缺少 `.cfg`、SANY/TLC 发出任何警告、缺少 `Model checking completed. No error has been found.` 或任一检查失败都会以非零退出码终止。[CI 工作流](../../.github/workflows/ci.yml)中的 `Formal & offline evals` 任务会与单元测试覆盖率并行执行 `pnpm verify:tla`，校验全部发现的 TLA+ 模型。
 
 这些模型在有限状态转换上穷尽检查安全不变量、转移行为性质（`[][A]_vars`）、无死锁（`CHECK_DEADLOCK TRUE`）以及弱公平性（`WF_vars`）下的有界时序活性（`~>` / `<>`）。外部副作用与 OS/JS 调度公平性仍以符号建模，因此形式化验证与下方运行时套件互补而非替代。
 

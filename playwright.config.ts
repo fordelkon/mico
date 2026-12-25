@@ -1,4 +1,13 @@
+import type { ReporterDescription } from '@playwright/test'
 import { defineConfig } from '@playwright/test'
+
+const reporter: ReporterDescription[] = [
+  ['html', { outputFolder: 'playwright-report', open: 'never' }],
+  ['list']
+]
+if (process.env.CI) {
+  reporter.push(['github'])
+}
 
 /**
  * Playwright configuration for Electron e2e testing.
@@ -19,7 +28,7 @@ export default defineConfig({
 
   retries: process.env.CI ? 2 : 0,
 
-  reporter: [['html', { outputFolder: 'playwright-report' }], ['list']],
+  reporter,
 
   globalSetup: './tests/e2e/global-setup.ts',
 

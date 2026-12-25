@@ -1,0 +1,509 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Immutable source revision for release validation
+        type: string
+        default: ''
+      skip_e2e:
+        description: Skip cross-platform Electron E2E regression (used by release validation before build E2E)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+
+jobs:
+  scope:
+    name: Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.resolve.outputs.code }}
+      harness: ${{ steps.resolve.outputs.harness }}
+      workflows: ${{ steps.resolve.outputs.workflows }}
+      deps: ${{ steps.resolve.outputs.deps }}
+      run_deps: ${{ steps.resolve.outputs.run_deps }}
+      run_formal: ${{ steps.resolve.outputs.run_formal }}
+      run_e2e: ${{ steps.resolve.outputs.run_e2e }}
+    steps:
+      - if: inputs.ref == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      - id: select
+        if: inputs.ref == ''
+        uses: ./.github/actions/select-scope
+      - id: resolve
+        name: Resolve scope
+        shell: bash
+        env:
+          HAS_REF: ${{ inputs.ref != '' }}
+          SKIP_E2E: ${{ inputs.skip_e2e == true }}
+          EVENT: ${{ github.event_name }}
+          SELECT_CODE: ${{ steps.select.outputs.code }}
+          SELECT_HARNESS: ${{ steps.select.outputs.harness }}
+          SELECT_WORKFLOWS: ${{ steps.select.outputs.workflows }}
+          SELECT_DEPS: ${{ steps.select.outputs.deps }}
+        run: |
+          if [[ "$HAS_REF" == "true" ]]; then
+            code=true
+            harness=true
+            workflows=false
+            deps=false
+          else
+            code="${SELECT_CODE:-true}"
+            harness="${SELECT_HARNESS:-true}"
+            workflows="${SELECT_WORKFLOWS:-true}"
+            deps="${SELECT_DEPS:-true}"
+          fi
+          if [[ "$code" == "true" || "$harness" == "true" ]]; then
+            run_formal=true
+          else
+            run_formal=false
+          fi
+          if [[ "$HAS_REF" != "true" && "$deps" == "true" && ( "$EVENT" == "pull_request" || "$EVENT" == "merge_group" ) ]]; then
+            run_deps=true
+          else
+            run_deps=false
+          fi
+          if [[ "$code" == "true" && "$SKIP_E2E" != "true" ]]; then
+            run_e2e=true
+          else
+            run_e2e=false
+          fi
+          {
+            echo "code=$code"
+            echo "harness=$harness"
+            echo "workflows=$workflows"
+            echo "deps=$deps"
+            echo "run_deps=$run_deps"
+            echo "run_formal=$run_formal"
+            echo "run_e2e=$run_e2e"
+          } >> "$GITHUB_OUTPUT"
+
+  workflow-lint:
+    name: Workflow checks
+    needs: scope
+    if: needs.scope.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install actionlint
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="${RUNNER_TEMP}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          dest="${RUNNER_TEMP}/actionlint"
+          curl --retry 5 --retry-delay 2 --retry-all-errors -fsSL \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
+          mkdir -p "$dest"
+          tar -xzf "$archive" -C "$dest" actionlint
+          rm -f "$archive"
+      - name: Check workflows
+        shell: bash
+        run: |
+          "${RUNNER_TEMP}/actionlint/actionlint" -color
+
+  dependency-review:
+    name: Dependency review
+    needs: scope
+    if: needs.scope.outputs.run_deps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  lint:
+    name: Lint & format
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache ESLint
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .eslintcache
+          key: eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', 'scripts/lint/**') }}-${{ github.sha }}
+          restore-keys: |
+            eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', 'scripts/lint/**') }}-
+            eslint-${{ runner.os }}-
+      - name: Check formatting
+        shell: bash
+        run: pnpm format:check
+      - name: Check lint
+        shell: bash
+        run: pnpm test:lint
+
+  typecheck:
+    name: Typecheck
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Check workspace types
+        shell: bash
+        run: pnpm typecheck
+
+  projects:
+    name: Tests / ${{ matrix.project }}
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: app
+            command: pnpm test:coverage:app
+            coverage: coverage/
+          - project: agent-core
+            command: pnpm --filter @mico/agent-core test:coverage
+            coverage: packages/agent-core/coverage/
+          - project: coding-agent
+            command: pnpm --filter @mico/coding-agent test:coverage
+            coverage: packages/coding-agent/coverage/
+          - project: ui
+            command: pnpm --filter @mico/ui test:coverage
+            coverage: packages/ui/coverage/
+          - project: providers
+            command: pnpm --filter @mico/ai-providers test:coverage
+            coverage: packages/ai-providers/coverage/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Test with coverage
+        shell: bash
+        run: ${{ matrix.command }}
+      - name: Summarize coverage
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.project }}
+          COVERAGE_DIR: ${{ matrix.coverage }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+            const file = path.join(process.env.COVERAGE_DIR, "coverage-summary.json");
+            if (!summaryFile || !fs.existsSync(file)) process.exit(0);
+            const { total } = JSON.parse(fs.readFileSync(file, "utf8"));
+            const fmt = (m) =>
+              typeof m?.pct === "number" ? m.pct.toFixed(2) + "% (" + m.covered + "/" + m.total + ")" : "n/a";
+            const md = [
+              "### Coverage: " + process.env.PROJECT,
+              "",
+              "| Project | Statements | Branches | Functions | Lines |",
+              "| --- | ---: | ---: | ---: | ---: |",
+              "| " + process.env.PROJECT + " | " + fmt(total?.statements) + " | " + fmt(total?.branches) + " | " + fmt(total?.functions) + " | " + fmt(total?.lines) + " |",
+              ""
+            ].join("\n");
+            fs.appendFileSync(summaryFile, md, "utf8");
+          '
+      - id: playwright-cache
+        name: Cache Playwright Chromium
+        if: matrix.project == 'ui'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Chromium system dependencies
+        if: matrix.project == 'ui'
+        shell: bash
+        run: pnpm exec playwright install-deps chromium
+      - name: Install Chromium browser
+        if: matrix.project == 'ui' && steps.playwright-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: pnpm exec playwright install chromium
+      - name: Test UI browser contracts
+        if: matrix.project == 'ui'
+        shell: bash
+        run: pnpm --filter @mico/ui test:browser
+      - name: Upload UI browser failure evidence
+        if: failure() && matrix.project == 'ui'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-browser-failure
+          path: |
+            playwright-report/ui/
+            test-results/ui/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Upload coverage
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.project }}
+          path: ${{ matrix.coverage }}
+          retention-days: 7
+          if-no-files-found: error
+
+  formal:
+    name: Formal & offline evals
+    needs: scope
+    if: needs.scope.outputs.run_formal == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Lint workspace harness
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm --silent eval --suite harness-lint --out-dir eval-out | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify TLA+ models
+        if: needs.scope.outputs.code == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          log_file="$(mktemp)"
+          trap 'rm -f "$log_file"' EXIT
+          status=0
+          pnpm --silent verify:tla 2>&1 | tee "$log_file" || status=$?
+          {
+            echo ""
+            echo "## TLA+ Formal Verification"
+            echo ""
+            echo '~~~text'
+            cat "$log_file"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Run offline subsystem evals
+        if: needs.scope.outputs.code == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          neg_log="$(mktemp)"
+          trap 'rm -f "$neg_log"' EXIT
+          pnpm eval --suite subsystem-offline --out-dir eval-out >/dev/null
+          neg_status=0
+          pnpm eval --suite negative-control | tee "$neg_log" || neg_status=$?
+          NEG_LOG="$neg_log" node -e '
+            const fs = require("node:fs");
+            const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+            const lines = ["", "## Offline Evals", ""];
+            if (fs.existsSync("eval-out/subsystem-offline.json")) {
+              const r = JSON.parse(fs.readFileSync("eval-out/subsystem-offline.json", "utf8"));
+              const pct = (v) => typeof v === "number" ? (v * 100).toFixed(1) + "%" : "n/a";
+              const pf = r.memoryPlanfence?.planFence;
+              const mcp300 = r.mcp?.retrieval?.["300"];
+              const comp = typeof mcp300?.schemaDeferredCompressionRatio === "number"
+                ? mcp300.schemaDeferredCompressionRatio.toFixed(2) + "x"
+                : "n/a";
+              lines.push(
+                "| Suite | Key Metrics | Status |",
+                "| --- | --- | --- |",
+                "| Context offline | skill discovery " + (r.context?.skills?.bytes ?? "n/a") + "B (baseline " + (r.context?.skills?.baselineBytes ?? "n/a") + "B), compaction constraints retained " + (r.context?.compaction?.retainedConstraints ?? "n/a") + " | PASS |",
+                "| Skills offline | F1 " + pct(r.skills?.f1) + " (P " + pct(r.skills?.precision) + " / R " + pct(r.skills?.recall) + "), leaks " + (r.skills?.manualOrRejectLeakCount ?? "n/a") + ", lint rules " + (r.skills?.lintRuleCoverage ?? "n/a") + "/6 | PASS |",
+                "| Memory & PlanFence | drift " + (pf?.trueDriftDetected ?? "n/a") + "/" + (pf?.trueDriftTotal ?? "n/a") + ", neg-ctrl FP " + (pf?.negativeControlFalsePositives ?? "n/a") + "/" + (pf?.negativeControlTotal ?? "n/a") + " | PASS |",
+                "| MCP offline (300 tools) | Recall@5 " + pct(mcp300?.recallAt5) + ", schema compression " + comp + ", secret leaks " + (r.mcp?.chaosFirewall?.presenterSecretLeakCount ?? "n/a") + " | PASS |"
+              );
+            }
+            const negText = fs.existsSync(process.env.NEG_LOG) ? fs.readFileSync(process.env.NEG_LOG, "utf8") : "";
+            const negPassed = (negText.match(/^PASS\(neg\)/gm) ?? []).length;
+            const negFailed = (negText.match(/^FAIL\(neg\)/gm) ?? []).length;
+            const negTotal = negPassed + negFailed;
+            if (lines.length === 3) {
+              lines.push("| Suite | Key Metrics | Status |", "| --- | --- | --- |");
+            }
+            lines.push(
+              "| Negative controls | " + negPassed + "/" + negTotal + " passed | " + (negFailed === 0 && negTotal > 0 ? "PASS" : "FAIL") + " |",
+              ""
+            );
+            const out = lines.join("\n");
+            console.log(out);
+            if (summaryFile) fs.appendFileSync(summaryFile, out, "utf8");
+          '
+          exit "$neg_status"
+      - name: Upload eval reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-reports
+          path: eval-out/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  e2e:
+    name: E2E / ${{ matrix.os }}
+    needs: scope
+    if: needs.scope.outputs.run_e2e == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          electron: 'true'
+      - name: Build application bundle
+        shell: bash
+        run: pnpm run build:bundle
+      - name: Run Electron E2E regression
+        shell: bash
+        run: pnpm test:e2e --project=electron
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.os }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  ci:
+    name: CI
+    needs: [scope, workflow-lint, dependency-review, lint, typecheck, projects, formal, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce CI gate
+        shell: bash
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          SCOPE_CODE: ${{ needs.scope.outputs.code }}
+          SCOPE_HARNESS: ${{ needs.scope.outputs.harness }}
+          SCOPE_WORKFLOWS: ${{ needs.scope.outputs.workflows }}
+          SCOPE_DEPS: ${{ needs.scope.outputs.deps }}
+          SCOPE_RUN_DEPS: ${{ needs.scope.outputs.run_deps }}
+          SCOPE_RUN_FORMAL: ${{ needs.scope.outputs.run_formal }}
+          SCOPE_RUN_E2E: ${{ needs.scope.outputs.run_e2e }}
+          WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
+          DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TYPECHECK_RESULT: ${{ needs.typecheck.result }}
+          PROJECTS_RESULT: ${{ needs.projects.result }}
+          FORMAL_RESULT: ${{ needs.formal.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          failed=0
+          summary_rows=()
+
+          check_job() {
+            local label="$1"
+            local expected_run="$2"
+            local actual="$3"
+            local expected_result
+            if [[ "$expected_run" == "true" ]]; then
+              expected_result="success"
+            elif [[ "$expected_run" == "false" ]]; then
+              expected_result="skipped"
+            else
+              echo "::error::Unexpected scope flag for ${label}: '${expected_run}' (result: '${actual}')."
+              summary_rows+=("| ${label} | invalid (${expected_run:-empty}) | ${actual:-empty} | FAIL |")
+              failed=1
+              return 0
+            fi
+            if [[ "$actual" == "$expected_result" ]]; then
+              summary_rows+=("| ${label} | ${expected_result} | ${actual} | PASS |")
+            else
+              echo "::error::Job '${label}' finished with '${actual:-empty}', expected '${expected_result}'."
+              summary_rows+=("| ${label} | ${expected_result} | ${actual:-empty} | FAIL |")
+              failed=1
+            fi
+          }
+
+          if [[ "$SCOPE_RESULT" != "success" ]]; then
+            echo "::error::Scope job did not succeed (result: ${SCOPE_RESULT:-empty})."
+            summary_rows+=(
+              "| Scope | success | ${SCOPE_RESULT:-empty} | FAIL |"
+              "| Workflow checks | - | ${WORKFLOW_LINT_RESULT:-empty} | - |"
+              "| Dependency review | - | ${DEPENDENCY_REVIEW_RESULT:-empty} | - |"
+              "| Lint & format | - | ${LINT_RESULT:-empty} | - |"
+              "| Typecheck | - | ${TYPECHECK_RESULT:-empty} | - |"
+              "| Tests | - | ${PROJECTS_RESULT:-empty} | - |"
+              "| Formal & offline evals | - | ${FORMAL_RESULT:-empty} | - |"
+              "| E2E | - | ${E2E_RESULT:-empty} | - |"
+            )
+            failed=1
+          else
+            summary_rows+=("| Scope | success | ${SCOPE_RESULT} | PASS |")
+            check_job "Workflow checks" "$SCOPE_WORKFLOWS" "$WORKFLOW_LINT_RESULT"
+            check_job "Dependency review" "$SCOPE_RUN_DEPS" "$DEPENDENCY_REVIEW_RESULT"
+            check_job "Lint & format" "$SCOPE_CODE" "$LINT_RESULT"
+            check_job "Typecheck" "$SCOPE_CODE" "$TYPECHECK_RESULT"
+            check_job "Tests" "$SCOPE_CODE" "$PROJECTS_RESULT"
+            check_job "Formal & offline evals" "$SCOPE_RUN_FORMAL" "$FORMAL_RESULT"
+            check_job "E2E" "$SCOPE_RUN_E2E" "$E2E_RESULT"
+          fi
+
+          summary="$(
+            printf '## CI Summary\n\n'
+            printf 'Scope: code=%s, harness=%s, workflows=%s, deps=%s (run_deps=%s, run_formal=%s, run_e2e=%s)\n\n' \
+              "${SCOPE_CODE:-n/a}" "${SCOPE_HARNESS:-n/a}" "${SCOPE_WORKFLOWS:-n/a}" "${SCOPE_DEPS:-n/a}" \
+              "${SCOPE_RUN_DEPS:-n/a}" "${SCOPE_RUN_FORMAL:-n/a}" "${SCOPE_RUN_E2E:-n/a}"
+            printf '| Job | Expected | Actual | Gate |\n'
+            printf '| --- | --- | --- | --- |\n'
+            for row in "${summary_rows[@]}"; do
+              printf '%s\n' "$row"
+            done
+          )"
+          printf '%s\n' "$summary"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$failed"
