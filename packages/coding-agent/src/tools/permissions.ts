@@ -16,7 +16,7 @@ import type {
 import { classifyBashCommandIntent } from './bash-intent'
 import type { ToolInput, ToolOperation } from './contract'
 import type { ActiveBashSandbox } from './operations/types'
-import { buildApprovalReason, canAutoApprove } from './permission-policy'
+import { buildApprovalReason, canAutoApprove, canDelegateToClassifier } from './permission-policy'
 import {
   isProtectedWorkspaceFileName,
   isSensitiveCredentialPath,
@@ -81,12 +81,45 @@ type ToolAuthorizationResult = {
   sessionRule?: PermissionSessionRule
 }
 
+type MutablePermissionClassificationRequest = ToolCall & {
+  cwd: string
+  operation: ToolOperation
+  reason: string
+  signal: AbortSignal
+  targetPath?: string
+  isProtected?: boolean
+  isSensitiveCredential?: boolean
+  intent?: CommandIntent
+  activeSandbox?: ActiveBashSandbox
+  mcp?: ToolPermissionData['mcp']
+}
+
+type PermissionClassificationRequest = Readonly<MutablePermissionClassificationRequest>
+
+type PermissionClassificationVerdict =
+  | { readonly decision: 'allow'; readonly rationale?: string }
+  | { readonly decision: 'deny'; readonly reason: string; readonly rationale?: string }
+  | { readonly decision: 'escalate'; readonly reason?: string; readonly rationale?: string }
+
+type ClassifyPermissionFn = (
+  request: PermissionClassificationRequest
+) => Promise<PermissionClassificationVerdict | null>
+
 type ToolPermissionOptions = {
   permissionMode?: PermissionMode
   requestApproval?: (
     request: ToolApprovalRequest,
     signal: AbortSignal
   ) => Promise<ToolApprovalOutcome>
+  /**
+   * Optional permission classifier evaluated strictly after `canAutoApprove()` and
+   * `SessionApprovalRules.matches()`, and strictly before `requestApproval()`, subject
+   * to the Hardline Floor invariants. Errors, timeouts, and malformed verdicts escalate
+   * fail-closed to `requestApproval()`.
+   */
+  classifyPermission?: ClassifyPermissionFn
+  /** Optional deadline in ms for `classifyPermission` (defaults to 15_000 ms). */
+  classifyPermissionTimeoutMs?: number
   /**
    * When true, strictly validated `read_only` and `workspace_verify` Bash commands run
    * without prompting. Dangerous commands always require explicit approval (or block).
@@ -120,6 +153,78 @@ type ToolPermissionOptions = {
 
 const NonEmptyStringSchema = z.string().min(1)
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
+const DEFAULT_CLASSIFIER_TIMEOUT_MS = 15_000
+
+const PermissionClassificationVerdictSchema = z.discriminatedUnion('decision', [
+  z.object({
+    decision: z.literal('allow'),
+    rationale: z.string().optional()
+  }),
+  z.object({
+    decision: z.literal('deny'),
+    reason: z.string().trim().min(1),
+    rationale: z.string().optional()
+  }),
+  z.object({
+    decision: z.literal('escalate'),
+    reason: z.string().optional(),
+    rationale: z.string().optional()
+  })
+])
+
+type TurnDenialCache = {
+  readonly userDenied: Map<string, ToolApprovalOutcome>
+  readonly classifierDenied: Map<string, string>
+}
+
+const TURN_DENIAL_CACHE_BY_APPROVER = new WeakMap<
+  NonNullable<ToolPermissionOptions['requestApproval']>,
+  TurnDenialCache
+>()
+
+function resolveClassifierTimeoutMs(timeoutMs?: number): number {
+  if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) return timeoutMs
+  return DEFAULT_CLASSIFIER_TIMEOUT_MS
+}
+
+async function runClassifierWithTimeout(
+  signal: AbortSignal,
+  timeoutMs: number,
+  run: (classifierSignal: AbortSignal) => Promise<PermissionClassificationVerdict | null>
+): Promise<PermissionClassificationVerdict | null> {
+  signal.throwIfAborted()
+  const controller = new AbortController()
+  const abort = (): void => controller.abort(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const interrupted = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
+      once: true
+    })
+    timer = setTimeout(
+      () => controller.abort(new Error('Permission classifier timed out.')),
+      timeoutMs
+    )
+  })
+  const task = Promise.resolve().then(() => run(controller.signal))
+  // Prevent late rejections after timeout from becoming unhandled promise rejections.
+  void task.catch(() => {})
+  try {
+    return await Promise.race([task, interrupted])
+  } finally {
+    if (timer) clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+function isCommandDangerousByInput(call: ToolCall, operation: ToolOperation): boolean {
+  if (operation.kind !== 'command') return false
+  if (operation.intent === 'dangerous') return true
+  const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
+  return (
+    parsedCommand.success && classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous'
+  )
+}
 
 const FORBIDDEN_BASH_PREFIX_ROOTS = new Set([
   'sh',
@@ -635,17 +740,22 @@ function rememberDenials(
   request: ToolPermissionOptions['requestApproval']
 ): ToolPermissionOptions['requestApproval'] {
   if (!request) return undefined
-  const denied = new Map<string, ToolApprovalOutcome>()
-  return async (call, signal) => {
+  const cache: TurnDenialCache = {
+    userDenied: new Map<string, ToolApprovalOutcome>(),
+    classifierDenied: new Map<string, string>()
+  }
+  const wrapped: NonNullable<ToolPermissionOptions['requestApproval']> = async (call, signal) => {
     const key = toolRequestKey(call.toolName, call.input)
-    const cached = denied.get(key)
+    const cached = cache.userDenied.get(key)
     if (cached !== undefined) return cached
     const outcome = await request(call, signal)
     if (!isApprovalGranted(outcome) && !signal.aborted) {
-      denied.set(key, outcome)
+      cache.userDenied.set(key, outcome)
     }
     return outcome
   }
+  TURN_DENIAL_CACHE_BY_APPROVER.set(wrapped, cache)
+  return wrapped
 }
 
 /**
@@ -664,10 +774,20 @@ async function validateModifiedToolOperation(
   const allowMissing = operation.kind === 'file-write' && operation.allowMissing
   let target: WorkspacePath | undefined
   if (fileOperation) {
-    target = await resolveWorkspacePath(cwd, fileOperation.path, {
-      allowMissing,
-      deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
-    })
+    try {
+      target = await resolveWorkspacePath(cwd, fileOperation.path, {
+        allowMissing,
+        deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
+      })
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message : `Blocked modified target path in ${call.toolName}.`
+      emitAuthorizationDecision(
+        options,
+        buildAuditRecord(call, operation, options, { decision: 'policy_blocked', reason })
+      )
+      throw new ToolPermissionDeniedError(reason)
+    }
   }
   if (operation.kind === 'file-read' && target?.isDeniedRead) {
     const reason = `Blocked read of denied path in ${call.toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`
@@ -708,7 +828,8 @@ async function authorizeTool(
   signal: AbortSignal,
   operation: ToolOperation,
   options: ToolPermissionOptions,
-  hookAskReason?: string
+  hookAskReason?: string,
+  fallbackClassifierDenials?: Map<string, string>
 ): Promise<ToolAuthorizationResult> {
   signal.throwIfAborted()
   const argsSha256 = computeToolInputSha256(call.input)
@@ -778,7 +899,154 @@ async function authorizeTool(
     }
   }
 
-  const reason = buildApprovalReason(operation, target, hookAskReason, options)
+  const baseReason = buildApprovalReason(operation, target, hookAskReason, options)
+  let reason = baseReason
+
+  const approverCache = options.requestApproval
+    ? TURN_DENIAL_CACHE_BY_APPROVER.get(options.requestApproval)
+    : undefined
+  const classifierDenialCache = approverCache?.classifierDenied ?? fallbackClassifierDenials
+  const requestKey = toolRequestKey(call.toolName, call.input)
+
+  const cachedClassifierDenial = classifierDenialCache?.get(requestKey)
+  if (cachedClassifierDenial !== undefined) {
+    const auditReason = `classifier: ${cachedClassifierDenial}`
+    emitAuthorizationDecision(
+      options,
+      buildAuditRecord(call, operation, options, {
+        decision: 'policy_blocked',
+        reason: auditReason,
+        argsSha256
+      })
+    )
+    throw new ToolPermissionDeniedError(
+      `Permission denied by permission classifier for ${call.toolName}: ${cachedClassifierDenial} The operation was not executed. Do not repeat this operation during this turn.`
+    )
+  }
+
+  const alreadyUserDeniedThisTurn = approverCache?.userDenied.has(requestKey) ?? false
+  if (
+    options.classifyPermission &&
+    !alreadyUserDeniedThisTurn &&
+    canDelegateToClassifier(operation, target, options, hookAskReason) &&
+    !isCommandDangerousByInput(call, operation)
+  ) {
+    let rawVerdict: PermissionClassificationVerdict | null
+    try {
+      const classify = options.classifyPermission
+      rawVerdict = await runClassifierWithTimeout(
+        signal,
+        resolveClassifierTimeoutMs(options.classifyPermissionTimeoutMs),
+        (classifierSignal) => {
+          const classificationRequest: MutablePermissionClassificationRequest = {
+            ...call,
+            cwd,
+            operation,
+            reason: baseReason,
+            signal: classifierSignal
+          }
+          if (target) {
+            classificationRequest.targetPath = target.canonical
+            classificationRequest.isProtected = target.isProtected
+            classificationRequest.isSensitiveCredential = target.isSensitiveCredential
+          }
+          if (operation.kind === 'command' && operation.intent !== undefined) {
+            classificationRequest.intent = operation.intent
+          }
+          if (options.activeSandbox !== undefined) {
+            classificationRequest.activeSandbox = options.activeSandbox
+          }
+          if (operation.kind === 'mcp') {
+            classificationRequest.mcp = operation.server
+          }
+          return classify(classificationRequest)
+        }
+      )
+    } catch (error) {
+      if (signal.aborted) {
+        emitAuthorizationDecision(
+          options,
+          buildAuditRecord(call, operation, options, {
+            decision: 'approval_cancelled',
+            reason: `Approval cancelled for ${call.toolName}.`,
+            argsSha256
+          })
+        )
+        throw error
+      }
+      // Fail closed: classifier errors and timeouts escalate to requestApproval.
+      rawVerdict = null
+    }
+    if (signal.aborted) {
+      emitAuthorizationDecision(
+        options,
+        buildAuditRecord(call, operation, options, {
+          decision: 'approval_cancelled',
+          reason: `Approval cancelled for ${call.toolName}.`,
+          argsSha256
+        })
+      )
+      signal.throwIfAborted()
+    }
+
+    const parsedVerdict =
+      rawVerdict !== null && rawVerdict !== undefined
+        ? PermissionClassificationVerdictSchema.safeParse(rawVerdict)
+        : undefined
+    if (parsedVerdict?.success) {
+      const verdict = parsedVerdict.data
+      if (verdict.decision === 'allow') {
+        try {
+          await target?.revalidate()
+        } catch (error) {
+          throw new ToolPermissionDeniedError(
+            error instanceof Error
+              ? error.message
+              : 'The file target changed while waiting for permission classification.'
+          )
+        }
+        const rationale = verdict.rationale?.trim()
+        const auditReason = rationale
+          ? `classifier: ${rationale}`
+          : `classifier: Approved ${call.toolName} by permission classifier.`
+        emitAuthorizationDecision(
+          options,
+          buildAuditRecord(call, operation, options, {
+            decision: 'auto_approved',
+            reason: auditReason,
+            argsSha256
+          })
+        )
+        return { decision: 'auto_approved' }
+      }
+      if (verdict.decision === 'deny') {
+        const denyReason = verdict.reason.trim()
+        const rationale = verdict.rationale?.trim()
+        const auditReason = rationale
+          ? `classifier: ${denyReason} (${rationale})`
+          : `classifier: ${denyReason}`
+        if (!signal.aborted) {
+          classifierDenialCache?.set(requestKey, denyReason)
+        }
+        emitAuthorizationDecision(
+          options,
+          buildAuditRecord(call, operation, options, {
+            decision: 'policy_blocked',
+            reason: auditReason,
+            argsSha256
+          })
+        )
+        throw new ToolPermissionDeniedError(
+          `Permission denied by permission classifier for ${call.toolName}: ${denyReason} The operation was not executed. Do not repeat this operation during this turn.`
+        )
+      }
+      const escalateNote = verdict.reason?.trim()
+      if (escalateNote) {
+        reason = `${baseReason} Classifier note: ${escalateNote}`
+      }
+    }
+  }
+
   if (!options.requestApproval) {
     const deniedReason = `Permission required for ${call.toolName}. No approval interface is available; the operation was not executed.`
     emitAuthorizationDecision(
@@ -871,7 +1139,13 @@ async function authorizeTool(
     return { decision: 'user_modified', modifiedInput: normalized.modifiedInput }
   }
 
-  await target?.revalidate()
+  try {
+    await target?.revalidate()
+  } catch (error) {
+    throw new ToolPermissionDeniedError(
+      error instanceof Error ? error.message : 'The file target changed while waiting for approval.'
+    )
+  }
 
   const grantedRule = normalized.sessionRule
   let registeredRule: PermissionSessionRule | undefined
@@ -915,6 +1189,9 @@ export {
   validateModifiedToolOperation,
   type AuthorizationAuditRecord,
   type AuthorizationDecisionKind,
+  type ClassifyPermissionFn,
+  type PermissionClassificationRequest,
+  type PermissionClassificationVerdict,
   type ToolApprovalDecision,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,

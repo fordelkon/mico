@@ -29,6 +29,15 @@ import {
   type ToolPermissionOptions
 } from './permissions'
 
+class ToolInterceptorBlockedError extends Error {
+  readonly errorKind: ToolErrorKind = 'blocked'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'ToolInterceptorBlockedError'
+  }
+}
+
 type ToolPromptDescriptor = {
   readonly name: string
   readonly description: string
@@ -69,11 +78,18 @@ class ToolRegistry {
   readonly #tools: Map<string, RegisteredAgentTool>
   readonly #cwd: string
   readonly #options: ToolRegistryOptions
+  readonly #classifierDenials: Map<string, string>
 
-  constructor(cwd: string, tools: RegisteredAgentTool[], options: ToolRegistryOptions = {}) {
+  constructor(
+    cwd: string,
+    tools: RegisteredAgentTool[],
+    options: ToolRegistryOptions = {},
+    classifierDenials: Map<string, string> = new Map()
+  ) {
     this.#cwd = cwd
     this.#tools = new Map(tools.map((tool) => [tool.definition.name, tool]))
     this.#options = options
+    this.#classifierDenials = classifierDenials
   }
 
   get historyBudgets(): ReadonlyMap<string, number> {
@@ -103,7 +119,7 @@ class ToolRegistry {
   withActiveTools(names: readonly string[]): ToolRegistry {
     const active = new Set(names)
     const filtered = [...this.#tools.values()].filter((tool) => active.has(tool.definition.name))
-    return new ToolRegistry(this.#cwd, filtered, this.#options)
+    return new ToolRegistry(this.#cwd, filtered, this.#options, this.#classifierDenials)
   }
 
   async execute(
@@ -194,11 +210,27 @@ class ToolRegistry {
           signal,
           prepared.operation,
           this.#options,
-          interceptorAskReason
+          interceptorAskReason,
+          this.#classifierDenials
         )
         signal.throwIfAborted()
         if (auth.modifiedInput !== undefined) {
           const modifiedSnapshot = snapshotToolCall({ ...snapshot, input: auth.modifiedInput })
+          const reBeforeDecision = await resolveBeforeToolCall(
+            modifiedSnapshot,
+            this.#cwd,
+            signal,
+            this.#options
+          )
+          signal.throwIfAborted()
+          if (reBeforeDecision.kind === 'block') {
+            throw new ToolInterceptorBlockedError(reBeforeDecision.reason)
+          }
+          if (reBeforeDecision.kind === 'modify') {
+            throw new ToolInterceptorBlockedError(
+              'Tool call blocked: beforeToolCall interceptor attempted a rewrite after user modification.'
+            )
+          }
           const rePrepared = await tool.prepare(modifiedSnapshot.input, prepareContext)
           await validateModifiedToolOperation(
             modifiedSnapshot,
@@ -375,11 +407,17 @@ class ToolRegistry {
 function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolErrorKind {
   if (error instanceof ToolValidationError) return error.errorKind
   if (error instanceof ToolPermissionDeniedError) return error.errorKind
+  if (error instanceof ToolInterceptorBlockedError) return error.errorKind
   if (error instanceof ToolExecutionFailureError) return error.errorKind
   return fallback
 }
 
-export { ToolRegistry, type ToolPromptDescriptor, type ToolRegistryOptions }
+export {
+  ToolInterceptorBlockedError,
+  ToolRegistry,
+  type ToolPromptDescriptor,
+  type ToolRegistryOptions
+}
 export type {
   AfterToolCallContext,
   AfterToolCallModification,

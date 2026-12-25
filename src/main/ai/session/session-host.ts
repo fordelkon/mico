@@ -93,7 +93,7 @@ class SessionHost {
         agent?.clearSessionState(sessionId)
       }
     })
-    const permissions = new ToolApprovals()
+    const permissions = new ToolApprovals({ durableStore: runtime.durableApprovals })
     const harnessCache = agentSettings
       ? new HarnessExtensionCache({
           resolveSpecCriticProvider: (modelEntryId, sessionId) => {
@@ -156,6 +156,7 @@ class SessionHost {
                 autoAllowSafeCommands: false,
                 protectSensitiveReads: true,
                 blockDangerousCommands: true,
+                classifyPermission: undefined,
                 maxSteps: Math.min(base.maxSteps ?? 12, 12),
                 maxDurationMs: Math.min(base.maxDurationMs ?? 3 * 60_000, 3 * 60_000)
               }

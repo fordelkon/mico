@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ToolPermissionData } from '@mico/coding-agent/contracts'
 import { ToolApprovals } from './approvals'
+import { DurableApprovalStore } from './durable-approvals'
+import { openSessionDatabase, removeTemporaryPaths } from './test-helpers'
 
 const request = {
   ownerId: 'owner-1',
@@ -15,6 +17,9 @@ const request = {
 }
 
 describe('permission requests', () => {
+  afterEach(async () => {
+    await removeTemporaryPaths()
+  })
   it('user answers from another window when approval is pending, then the operation remains suspended', async () => {
     const requests = new ToolApprovals()
     const events: ToolPermissionData[] = []
@@ -180,5 +185,144 @@ describe('permission requests', () => {
 
     requests.respond('owner-1', { approvalId: events[0].approvalId, decision: 'deny' })
     expect(await pending).toEqual({ approved: false })
+  })
+
+  it('user requests approval for protected or ordinary writes when deriving rules, then protected paths align with path policy', async () => {
+    const requests = new ToolApprovals()
+    const protectedPaths = [
+      'DESIGN.md',
+      'packages/ui/DESIGN.md',
+      'DESIGN.md:$DATA',
+      '.zshrc',
+      '.zshenv',
+      '.bashrc',
+      '.profile',
+      'config.fish',
+      '.cargo/config.toml',
+      'skills/demo/SKILL.md',
+      '.agents/skills/demo/SKILL.md',
+      'AGENTS.md',
+      '.git/config',
+      '.env.local',
+      'package.json'
+    ]
+
+    for (const filePath of protectedPaths) {
+      const events: ToolPermissionData[] = []
+      const pending = requests.requestOutcome(
+        {
+          ...request,
+          toolCallId: `write-${filePath}`,
+          toolName: 'Write',
+          input: { file_path: filePath, content: 'updated' }
+        },
+        new AbortController().signal,
+        (event) => events.push(event)
+      )
+      expect(events[0]?.suggestedSessionRule).toBeUndefined()
+      requests.respond('owner-1', { approvalId: events[0].approvalId, decision: 'deny' })
+      await pending
+    }
+
+    const ordinaryEvents: ToolPermissionData[] = []
+    const ordinaryPending = requests.requestOutcome(
+      {
+        ...request,
+        toolCallId: 'write-src',
+        toolName: 'Write',
+        input: { file_path: 'src/app.ts', content: 'export const ok = true' }
+      },
+      new AbortController().signal,
+      (event) => ordinaryEvents.push(event)
+    )
+    expect(ordinaryEvents[0]?.suggestedSessionRule).toEqual({
+      scope: 'file_dir',
+      value: 'src',
+      label: 'Allow file edits in src/'
+    })
+    requests.respond('owner-1', { approvalId: ordinaryEvents[0].approvalId, decision: 'deny' })
+    await ordinaryPending
+  })
+
+  it('user responds to mirrored approvals when backed by DurableApprovalStore, then approved, denied, cancelled, and expired states sync', async () => {
+    const database = await openSessionDatabase()
+    database.connection
+      .prepare(
+        'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+      )
+      .run('session-1', 'Mirrored Approvals')
+
+    let clock = 10_000
+    const durableStore = new DurableApprovalStore({
+      database,
+      now: () => clock,
+      defaultTtlMs: 1_000
+    })
+    const requests = new ToolApprovals({ durableStore })
+
+    // 1. Approved approval mirrors pending -> approved.
+    const allowEvents: ToolPermissionData[] = []
+    const allowPending = requests.requestOutcome(
+      { ...request, toolCallId: 'call-allow' },
+      new AbortController().signal,
+      (event) => allowEvents.push(event)
+    )
+    expect(durableStore.get(allowEvents[0].approvalId)?.status).toBe('pending')
+    requests.respond('owner-1', { approvalId: allowEvents[0].approvalId, decision: 'allow' })
+    expect(await allowPending).toEqual({ approved: true })
+    expect(durableStore.get(allowEvents[0].approvalId)?.status).toBe('approved')
+
+    // 2. Denied approval mirrors pending -> rejected.
+    const denyEvents: ToolPermissionData[] = []
+    const denyPending = requests.requestOutcome(
+      { ...request, toolCallId: 'call-deny' },
+      new AbortController().signal,
+      (event) => denyEvents.push(event)
+    )
+    requests.respond('owner-1', {
+      approvalId: denyEvents[0].approvalId,
+      decision: 'deny',
+      feedback: 'No thanks'
+    })
+    expect(await denyPending).toEqual({ approved: false, feedback: 'No thanks' })
+    expect(durableStore.get(denyEvents[0].approvalId)?.status).toBe('rejected')
+
+    // 3. Aborted approval mirrors pending -> cancelled.
+    const cancelController = new AbortController()
+    const cancelEvents: ToolPermissionData[] = []
+    const cancelPending = requests.requestOutcome(
+      { ...request, toolCallId: 'call-cancel' },
+      cancelController.signal,
+      (event) => cancelEvents.push(event)
+    )
+    cancelController.abort(new Error('Aborted by user'))
+    await expect(cancelPending).rejects.toThrow('Aborted by user')
+    expect(durableStore.get(cancelEvents[0].approvalId)?.status).toBe('cancelled')
+
+    // 4. Settlement emit failure transitions approved -> cancelled fail-closed.
+    const emitFailEvents: ToolPermissionData[] = []
+    const emitFailPending = requests.requestOutcome(
+      { ...request, toolCallId: 'call-emit-fail' },
+      new AbortController().signal,
+      (event) => {
+        emitFailEvents.push(event)
+        if (event.state !== 'pending') throw new Error('Renderer disconnected')
+      }
+    )
+    requests.respond('owner-1', { approvalId: emitFailEvents[0].approvalId, decision: 'allow' })
+    await expect(emitFailPending).rejects.toThrow('Could not deliver the approval decision')
+    expect(durableStore.get(emitFailEvents[0].approvalId)?.status).toBe('cancelled')
+
+    // 5. Expired approval rejects fail-closed even when owner attempts to allow it.
+    const expiredEvents: ToolPermissionData[] = []
+    const expiredPending = requests.requestOutcome(
+      { ...request, toolCallId: 'call-expired' },
+      new AbortController().signal,
+      (event) => expiredEvents.push(event)
+    )
+    clock += 2_000
+    requests.respond('owner-1', { approvalId: expiredEvents[0].approvalId, decision: 'allow' })
+    await expect(expiredPending).rejects.toThrow('expired before it could be decided')
+    expect(durableStore.get(expiredEvents[0].approvalId)?.status).toBe('expired')
   })
 })

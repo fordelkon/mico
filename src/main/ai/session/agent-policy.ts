@@ -71,15 +71,24 @@ function createAgentPolicy(
     }
   }
   const activeRules = hooks.filter((rule) => rule.enabled)
+  const countedToolCallIds = new Set<string>()
   let calls = 0
   const interceptors: ToolInterceptors = {}
   if (maxTools || decisions.size || activeRules.length) {
-    interceptors.beforeToolCall = ({ toolName, input }) => {
-      if (maxTools && ++calls > maxTools)
-        return {
-          action: 'block',
-          reason: 'Tool limit reached. Review progress and continue in another turn.'
+    interceptors.beforeToolCall = ({ toolCallId, toolName, input }) => {
+      if (maxTools) {
+        // Re-running beforeToolCall on the same toolCallId after modify_and_allow must
+        // re-check all tool/hook rules without double-counting against maxTools.
+        if (!countedToolCallIds.has(toolCallId)) {
+          countedToolCallIds.add(toolCallId)
+          calls += 1
         }
+        if (calls > maxTools)
+          return {
+            action: 'block',
+            reason: 'Tool limit reached. Review progress and continue in another turn.'
+          }
+      }
       const decision = decisions.get(toolName)
       if (decision === 'block')
         return { action: 'block', reason: `${toolName} is blocked in Permissions.` }

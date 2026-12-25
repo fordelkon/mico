@@ -51,7 +51,11 @@ import {
 } from '../../tools/workspace-tools'
 import type { RegisteredAgentTool } from '../../tools/contract'
 import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from '../../tools/save-skill'
-import { extractBashNetworkDirection, isReadOnlyBashCommand } from '../../tools/bash-tool'
+import {
+  extractBashNetworkDirection,
+  isReadOnlyBashCommand,
+  isZeroLocalReadBashCommand
+} from '../../tools/bash-intent'
 import type { WorkspaceOperations } from '../../tools/operations'
 import type {
   AfterToolCallContext,
@@ -678,17 +682,20 @@ async function captureTurnContext(
         }
       }
     }
-    // Lethal Trifecta guardrail: private data read + untrusted open-world ingestion + external write.
+    // Lethal Trifecta guardrail: private data read + untrusted open-world ingestion + external channel.
+    // Open-world read-only MCP tools (e.g. `web_fetch(url=...)`, `search(query=...)`) can still
+    // exfiltrate secrets via URL paths, query parameters, or headers, so gate every open-world MCP call.
     if (sessionState?.privateDataRead && sessionState.untrustedExternalIngested) {
       if (context.toolName === 'CallMcpTool') {
         const targetTool = lookupMcpTarget(mcpToolIndex, context.input)
         const isReadOnly = targetTool?.annotations?.readOnlyHint === true
         const isOpenWorld = targetTool?.annotations?.openWorldHint !== false
-        if (!isReadOnly && isOpenWorld) {
+        if (isOpenWorld) {
           return {
             action: 'ask',
-            reason:
-              'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an external write MCP tool. Confirm carefully before allowing.'
+            reason: isReadOnly
+              ? 'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an open-world MCP tool (which can exfiltrate data via URL or query parameters). Confirm carefully before allowing.'
+              : 'Lethal Trifecta guard: this session read private data and ingested untrusted external output before requesting an external write MCP tool. Confirm carefully before allowing.'
           }
         }
       } else if (context.toolName === 'Bash') {
@@ -780,9 +787,16 @@ async function captureTurnContext(
           const parsed = BashCommandInputSchema.safeParse(input)
           if (parsed.success) {
             const direction = extractBashNetworkDirection(parsed.data.command)
-            if (direction === 'inbound' || direction === 'both') {
-              syncSessionTaint(false, true)
+            const ingestedExternal = direction === 'inbound' || direction === 'both'
+            // Conservatively latch Leg 1 (`privateDataRead`) on every successful Bash command
+            // unless provably free of local filesystem/environment reads, so `cat .env`,
+            // `sqlite3`, `git show`, etc. cannot evade the Lethal Trifecta guard.
+            const readLocal = !isZeroLocalReadBashCommand(parsed.data.command)
+            if (readLocal || ingestedExternal) {
+              syncSessionTaint(readLocal, ingestedExternal)
             }
+          } else {
+            syncSessionTaint(true, false)
           }
         }
       }

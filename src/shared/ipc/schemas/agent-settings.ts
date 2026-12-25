@@ -45,8 +45,8 @@ const AgentPermissionsSchema = z.strictObject({
   mcp: permissionBehavior.default('default'),
   memory: permissionBehavior.default('default'),
   autoAllowSafeCommands: z.boolean().default(false),
-  protectSensitiveReads: z.boolean().default(false),
-  blockDangerousCommands: z.boolean().default(false)
+  protectSensitiveReads: z.boolean().default(true),
+  blockDangerousCommands: z.boolean().default(true)
 })
 
 const AgentPermissionsPatchSchema = z.strictObject({

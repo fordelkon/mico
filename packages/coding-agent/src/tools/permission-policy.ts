@@ -37,6 +37,39 @@ function canAutoApprove(
   )
 }
 
+/**
+ * Hardline Floor: determines whether an operation that was not auto-approved
+ * may be evaluated by an optional permission classifier before prompting the user.
+ * Never delegates hook-escalated calls, protected/sensitive writes, denied or
+ * protected sensitive reads, or dangerous commands.
+ */
+function canDelegateToClassifier(
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: PermissionPolicyOptions,
+  hookAskReason?: string
+): boolean {
+  if (hookAskReason !== undefined) return false
+  if (
+    operation.kind === 'file-read' &&
+    Boolean(
+      target?.isDeniedRead || (options.protectSensitiveReads && target?.isSensitiveCredential)
+    )
+  ) {
+    return false
+  }
+  if (
+    operation.kind === 'file-write' &&
+    Boolean(target?.isProtected || target?.isSensitiveCredential || target?.isDeniedRead)
+  ) {
+    return false
+  }
+  if (operation.kind === 'command' && operation.intent === 'dangerous') {
+    return false
+  }
+  return true
+}
+
 function formatCommandApprovalReason(
   activeSandbox: ActiveBashSandbox | undefined,
   riskNotice: string | undefined
@@ -86,5 +119,5 @@ function buildApprovalReason(
   )
 }
 
-export { buildApprovalReason, canAutoApprove }
+export { buildApprovalReason, canAutoApprove, canDelegateToClassifier }
 export type { PermissionPolicyOptions }

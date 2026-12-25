@@ -22,7 +22,11 @@ import type { ExecutionProfileSnapshot } from '../../contracts'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
 import type { ModelSelection } from '../../models/model-selection'
-import type { CompactionNoticeReason, SessionCompactionStore } from '../../session/session-store'
+import type {
+  CompactionNoticeReason,
+  SessionCompactionStore,
+  SessionStore
+} from '../../session/session-store'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
@@ -149,6 +153,11 @@ export type MidTurnCompactionOutcome =
 export interface MidTurnCompactionOptions {
   readonly messagesToSummarize: readonly ChatProviderMessage[]
   readonly signal?: AbortSignal
+  /**
+   * When true, the session has ingested untrusted external output; compaction preserves
+   * previously recorded clean constraints without promoting new `session_constraints`.
+   */
+  readonly untrustedExternalIngested?: boolean
 }
 
 /** Direct refusal of a summary request; nothing durable was captured, so no notice applies. */
@@ -167,20 +176,27 @@ export interface CompactionRetentionDetails {
 }
 
 type SessionCompactorDependencies = {
-  runtime: SessionCompactionStore
+  runtime: SessionCompactionStore & Pick<SessionStore, 'readSessionTaint'>
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   resolveCompactionModel?: () => ModelSelection | undefined
   maxSummaryChars?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
   getHotCacheContext?: (sessionId: string) => HotCacheCompactionContext | undefined
+  /** Optional runtime taint probe for callers whose store does not persist `session_taint`. */
+  isSessionUntrusted?: (sessionId: string) => boolean
   /** Backward-compatible callback; optional `details` carries retained scroll handles. */
   onCompacted?: (sessionId: string, details?: CompactionRetentionDetails) => void
 }
 
-interface CompactionOptions {
+export interface CompactionOptions {
   trigger?: 'manual' | 'auto'
   signal?: AbortSignal
   canRetainTail?: (tail: ChatProviderMessage[], maxSummaryChars: number) => boolean
+  /**
+   * When true, the session has ingested untrusted external output; compaction preserves
+   * previously recorded clean constraints without promoting new `session_constraints`.
+   */
+  untrustedExternalIngested?: boolean
 }
 
 type CompactionOperation = {
@@ -430,6 +446,10 @@ class SessionCompactor {
           customInstructions || override
             ? undefined
             : this.dependencies.getHotCacheContext?.(sessionId)
+        const untrustedBefore = this.isUntrustedSession(
+          sessionId,
+          options.untrustedExternalIngested
+        )
         const priorPinnedConstraints = extractPriorPinnedConstraints(source.messages)
         const storedConstraintTexts =
           this.dependencies.runtime
@@ -440,9 +460,14 @@ class SessionCompactor {
           storedConstraintTexts.length > 0 || priorPinnedConstraints?.length
             ? [...new Set([...storedConstraintTexts, ...(priorPinnedConstraints ?? [])])]
             : undefined
-        const typedConstraints = extractTypedConstraints(source.messages, {
-          prior: mergedPriorConstraints
-        })
+        // Guard against indirect prompt injection escalating across compaction boundaries
+        // (arXiv:2611.32194 & arXiv:2609.01222): tainted sessions preserve existing clean
+        // constraints without extracting or persisting new `session_constraints`.
+        const typedConstraints = untrustedBefore
+          ? []
+          : extractTypedConstraints(source.messages, {
+              prior: mergedPriorConstraints
+            })
         const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
           provider: selection.provider,
@@ -475,7 +500,13 @@ class SessionCompactor {
         })
         // Persist newly discovered durable constraints into MVCC constraint storage so
         // they stay quarantined outside lossy checkpoints across future compactions.
-        if (this.dependencies.runtime.recordConstraint && typedConstraints.length > 0) {
+        // Never promote new constraints if untrusted external output has tainted the session.
+        if (
+          !untrustedBefore &&
+          !this.isUntrustedSession(sessionId, options.untrustedExternalIngested) &&
+          this.dependencies.runtime.recordConstraint &&
+          typedConstraints.length > 0
+        ) {
           const existingSet = new Set(storedConstraintTexts)
           for (const item of typedConstraints) {
             if (item.kind === 'constraint' && !existingSet.has(item.text)) {
@@ -570,6 +601,10 @@ class SessionCompactor {
         const hotCacheContext = override
           ? undefined
           : this.dependencies.getHotCacheContext?.(sessionId)
+        const untrustedBefore = this.isUntrustedSession(
+          sessionId,
+          options.untrustedExternalIngested
+        )
         const priorPinnedConstraints = extractPriorPinnedConstraints(options.messagesToSummarize)
         const storedConstraintTexts =
           this.dependencies.runtime
@@ -580,9 +615,11 @@ class SessionCompactor {
           storedConstraintTexts.length > 0 || priorPinnedConstraints?.length
             ? [...new Set([...storedConstraintTexts, ...(priorPinnedConstraints ?? [])])]
             : undefined
-        const typedConstraints = extractTypedConstraints(options.messagesToSummarize, {
-          prior: mergedPriorConstraints
-        })
+        const typedConstraints = untrustedBefore
+          ? []
+          : extractTypedConstraints(options.messagesToSummarize, {
+              prior: mergedPriorConstraints
+            })
 
         const { summary, retainedObservationHandles } = await generateCompactionSummary({
           textGeneration: this.textGeneration,
@@ -658,7 +695,12 @@ class SessionCompactor {
           }
         }
 
-        if (this.dependencies.runtime.recordConstraint && typedConstraints.length > 0) {
+        if (
+          !untrustedBefore &&
+          !this.isUntrustedSession(sessionId, options.untrustedExternalIngested) &&
+          this.dependencies.runtime.recordConstraint &&
+          typedConstraints.length > 0
+        ) {
           const existingSet = new Set(storedConstraintTexts)
           for (const item of typedConstraints) {
             if (item.kind === 'constraint' && !existingSet.has(item.text)) {
@@ -709,6 +751,27 @@ class SessionCompactor {
     } finally {
       this.dependencies.runtime.endCompaction(sessionId)
     }
+  }
+
+  /**
+   * Monotonic fail-closed check for whether untrusted external output has entered this
+   * session via explicit caller options, runtime probe, or persisted `session_taint`.
+   */
+  private isUntrustedSession(sessionId: string, explicitUntrusted?: boolean): boolean {
+    if (explicitUntrusted === true) return true
+    try {
+      if (this.dependencies.isSessionUntrusted?.(sessionId) === true) return true
+    } catch {
+      return true
+    }
+    try {
+      if (this.dependencies.runtime.readSessionTaint?.(sessionId)?.untrustedExternalIngested) {
+        return true
+      }
+    } catch {
+      return true
+    }
+    return false
   }
 
   private selectSource(

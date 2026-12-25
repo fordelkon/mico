@@ -235,13 +235,181 @@ const UNIVERSAL_CODE_LOAD_LONG_FLAGS = new Set([
 const SHORT_CODE_LOAD_RUNNERS = new Set(['node', 'vitest', 'jest', 'eslint', 'oxlint', 'pytest'])
 
 const INLINE_NETWORK_FETCH_RE =
-  /\b(?:urllib(?:\.request)?|http\.client|requests\.(?:get|post|put|patch|request|Session)|httpx\.(?:get|post|put|request|Client)|aiohttp|fetch\s*\(|https?\.get\s*\(|https?\.request\s*\(|Net::HTTP|open-uri|LWP::Simple|HTTP::Tiny|curl_exec)\b/i
+  /\b(?:urllib(?:\.request)?\b|http\.client\b|requests\.(?:get|post|put|patch|request|Session)\b|httpx\.(?:get|post|put|request|Client)\b|aiohttp\b|fetch\s*\(|https?\.(?:get|request)\s*\(|Net::HTTP\b|open-uri\b|LWP::Simple\b|HTTP::Tiny\b|curl_exec\b)/i
 
 const INLINE_DYNAMIC_EXEC_RE =
   /\b(?:exec|eval|compile)\s*\(|\b(?:subprocess|os\.system|os\.popen|child_process|vm\.runIn|Function\s*\(|system\s*\()/i
 
 const INLINE_OUTBOUND_NET_RE =
-  /\b(?:requests\.(?:post|put|patch|delete)|httpx\.(?:post|put|patch|delete)|method\s*[:=]\s*['"](?:POST|PUT|PATCH|DELETE)['"]|urllib\.request\.Request\([^)]*data=|socket\.connect|net\.connect|dgram\.createSocket|WebSocket\s*\()/i
+  /\b(?:requests\.(?:post|put|patch|delete)\b|httpx\.(?:post|put|patch|delete)\b|method\s*[:=]\s*['"](?:POST|PUT|PATCH|DELETE)['"]|urllib\.request\.Request\([^)]*data=|socket\.connect\b|net\.connect\b|dgram\.createSocket\b|WebSocket\s*\()/i
+
+const INLINE_ANY_NETWORK_RE =
+  /\b(?:urllib(?:\.request)?\b|http\.client\b|http\.server\b|requests\.|httpx\.|aiohttp\b|socket\.|smtplib\b|ftplib\b|xmlrpc\b|fetch\s*\(|https?\.(?:get|request|Agent)\b|http2\.|net\.(?:connect|createConnection)\b|tls\.connect\b|dgram\.|dns\.(?:lookup|resolve)\b|WebSocket\s*\(|XMLHttpRequest\b|Net::HTTP\b|open-uri\b|LWP::|HTTP::Tiny\b|IO::Socket\b|curl_exec\b|fsockopen\b|file_get_contents\s*\(\s*['"]https?:|Invoke-WebRequest\b|Invoke-RestMethod\b|System\.Net\b)/i
+
+const BASH_DEV_NET_RE = /\/dev\/(?:tcp|udp)\//i
+
+const INPUT_REDIR_OPS = new Set(['<', '<<<', '<<', '<<-', '<>'])
+
+const ZERO_LOCAL_READ_SEGMENTS = new Set(['echo', 'printf', 'true', 'false', ':'])
+const UNQUOTED_GLOB_OR_TILDE_RE = /[*?[\]~]/
+
+const CURL_OUTBOUND_LONG_FLAGS = new Set([
+  '--data',
+  '--data-raw',
+  '--data-binary',
+  '--data-urlencode',
+  '--data-ascii',
+  '--json',
+  '--form',
+  '--form-string',
+  '--upload-file',
+  '--header',
+  '--proxy-header',
+  '--config',
+  '--cookie',
+  '--user',
+  '--oauth2-bearer',
+  '--user-agent',
+  '--referer',
+  '--url',
+  '--url-query',
+  '--get',
+  '--aws-sigv4',
+  '--mail-from',
+  '--mail-rcpt',
+  '--mail-auth'
+])
+
+const WGET_OUTBOUND_LONG_FLAGS = new Set([
+  '--post-data',
+  '--post-file',
+  '--body-data',
+  '--body-file',
+  '--header',
+  '--user-agent',
+  '--referer',
+  '--http-user',
+  '--http-password',
+  '--user',
+  '--password',
+  '--load-cookies',
+  '--input-file'
+])
+
+const CLOUD_NETWORK_CLI_PROGRAMS = new Set(['aws', 'gcloud', 'gsutil', 'az'])
+
+const BIDIRECTIONAL_NET_PROGRAMS = new Set([
+  'ssh',
+  'nc',
+  'ncat',
+  'netcat',
+  'socat',
+  'telnet',
+  'dig',
+  'nslookup',
+  'host',
+  'ftp',
+  'tftp',
+  'lftp',
+  'whois',
+  'sendmail',
+  'mail',
+  'mailx',
+  'ping',
+  'traceroute'
+])
+
+const GH_OUTBOUND_ACTIONS = new Set([
+  'create',
+  'comment',
+  'edit',
+  'merge',
+  'close',
+  'delete',
+  'set',
+  'upload',
+  'run',
+  'fork',
+  'add',
+  'review',
+  'transfer',
+  'reopen',
+  'ready',
+  'publish',
+  'sync',
+  'deploy'
+])
+
+const SCP_RSYNC_VALUE_FLAGS = new Set([
+  '-P',
+  '-i',
+  '-F',
+  '-S',
+  '-J',
+  '-o',
+  '-c',
+  '-l',
+  '-e',
+  '--rsh',
+  '--config',
+  '--exclude',
+  '--include',
+  '--exclude-from',
+  '--include-from',
+  '--files-from',
+  '--filter',
+  '--log-file',
+  '--password-file',
+  '--port',
+  '--bwlimit'
+])
+
+const DOCKER_GLOBAL_VALUE_FLAGS = new Set([
+  '-H',
+  '--host',
+  '--context',
+  '--config',
+  '-l',
+  '--log-level',
+  '--tlscacert',
+  '--tlscert',
+  '--tlskey'
+])
+
+const PYTHON_NET_MODULES = new Set([
+  'http.client',
+  'http.server',
+  'urllib',
+  'urllib.request',
+  'smtplib',
+  'ftplib',
+  'xmlrpc',
+  'xmlrpc.client',
+  'webbrowser'
+])
+
+const SCRIPT_INTERPRETER_PROGRAMS = new Set([
+  'python',
+  'python3',
+  'python2',
+  'node',
+  'deno',
+  'bun',
+  'perl',
+  'ruby',
+  'php',
+  'pwsh',
+  'powershell'
+])
+
+const OPAQUE_SHELL_SCRIPT_PROGRAMS = new Set([
+  ...SHELL_C_INTERPRETERS,
+  'fish',
+  'csh',
+  'tcsh',
+  'source',
+  '.'
+])
 
 function isDangerousEnvName(name: string): boolean {
   if (DANGEROUS_ENV_EXACT_NAMES.has(name)) return true
@@ -1181,7 +1349,10 @@ function isDecoderCommand(program: string, args: readonly ShellWord[]): boolean 
   return false
 }
 
-function extractInlineScriptArg(args: readonly ShellWord[], flag: '-c' | '-e'): string | undefined {
+function extractInlineScriptArg(
+  args: readonly ShellWord[],
+  flag: '-c' | '-e' | '-E' | '-r'
+): string | undefined {
   for (let i = 0; i < args.length; i += 1) {
     const v = args[i].value
     if (v === '--') break
@@ -2196,10 +2367,192 @@ function isReadOnlyBashCommand(command: string): boolean {
   return isReadOnlyProgram(program)
 }
 
+function isFullyQuotedWord(raw: string): boolean {
+  if (raw.length < 2) return false
+  if (raw.startsWith("'") && raw.endsWith("'") && !raw.slice(1, -1).includes("'")) {
+    return true
+  }
+  if (raw.startsWith('"') && raw.endsWith('"') && !raw.slice(1, -1).includes('"')) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Returns true only when a shell command is provably free of local filesystem,
+ * environment, or process-state reads (e.g. literal `echo`, `printf`, `true`, `false`
+ * without expansions, substitutions, redirections, assignments, or unquoted globs).
+ * Used conservatively by Lethal Trifecta taint tracking so all other successful Bash
+ * commands latch `privateDataRead = true`.
+ */
+function isZeroLocalReadBashCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (!trimmed) return true
+  const program = parseShellProgram(trimmed)
+  if (
+    program.pipelines.length === 0 ||
+    program.hasControlFlowOrUnparsed ||
+    program.hasBackground ||
+    program.hasTrailingOperator
+  ) {
+    return false
+  }
+  for (const pipeline of program.pipelines) {
+    if (pipeline.background || pipeline.commands.length === 0) return false
+    for (const cmd of pipeline.commands) {
+      if (
+        cmd.assignments.length > 0 ||
+        cmd.redirections.length > 0 ||
+        cmd.substitutions.length > 0 ||
+        cmd.words.length === 0
+      ) {
+        return false
+      }
+      const head = cmd.words[0]
+      if (head.hasExpansion || head.hasQuotes || !ZERO_LOCAL_READ_SEGMENTS.has(head.value)) {
+        return false
+      }
+      for (let i = 1; i < cmd.words.length; i += 1) {
+        const arg = cmd.words[i]
+        if (arg.hasExpansion || arg.substitutions.length > 0) return false
+        if (!isFullyQuotedWord(arg.raw) && UNQUOTED_GLOB_OR_TILDE_RE.test(arg.value)) {
+          return false
+        }
+      }
+    }
+  }
+  return true
+}
+
 function isRemoteScpOperand(operand: string): boolean {
   // Exclude Windows drive letters like `C:\foo` and flags.
   if (operand.startsWith('-') || /^[A-Za-z]:[\\/]/.test(operand)) return false
   return /^[^/\\]+:/.test(operand)
+}
+
+function hasInputRedirection(redirections: readonly ShellRedirection[]): boolean {
+  return redirections.some((redir) => INPUT_REDIR_OPS.has(redir.op))
+}
+
+function commandUsesDevNetPseudoDevice(cmd: ShellSimpleCommand): boolean {
+  for (const redir of cmd.redirections) {
+    if (redir.target && BASH_DEV_NET_RE.test(redir.target.value)) return true
+  }
+  for (const word of cmd.words) {
+    if (BASH_DEV_NET_RE.test(word.value)) return true
+  }
+  for (const assignment of cmd.assignments) {
+    if (BASH_DEV_NET_RE.test(assignment.value)) return true
+  }
+  return false
+}
+
+function isOutboundHttpMethod(value: string): boolean {
+  const upper = value.toUpperCase()
+  return upper === 'POST' || upper === 'PUT' || upper === 'PATCH' || upper === 'DELETE'
+}
+
+function extractInlineCodeForInterpreter(
+  prog: string,
+  args: readonly ShellWord[]
+): string | undefined {
+  if (prog.startsWith('python')) return extractInlineScriptArg(args, '-c')
+  if (prog === 'php') return extractInlineScriptArg(args, '-r')
+  if (prog === 'perl' || prog === 'ruby') {
+    return extractInlineScriptArg(args, '-e') ?? extractInlineScriptArg(args, '-E')
+  }
+  if (prog === 'pwsh' || prog === 'powershell') {
+    for (let i = 0; i < args.length; i += 1) {
+      const v = args[i].value
+      if (v === '--') break
+      if ((v === '-c' || /^-(?:command|c)$/i.test(v)) && i + 1 < args.length) {
+        return args[i + 1].value
+      }
+    }
+    return undefined
+  }
+  if (prog === 'deno') {
+    if (args[0]?.value === 'eval' && args[1]) return args[1].value
+    return undefined
+  }
+  // node / bun: -e, -p, --eval, --print (both space-separated and `=` forms)
+  for (let i = 0; i < args.length; i += 1) {
+    const v = args[i].value
+    if (v === '--') break
+    if ((v === '-e' || v === '-p' || v === '--eval' || v === '--print') && i + 1 < args.length) {
+      return args[i + 1].value
+    }
+    if (v.startsWith('--eval=')) return v.slice('--eval='.length)
+    if (v.startsWith('--print=')) return v.slice('--print='.length)
+    if ((v.startsWith('-e') || v.startsWith('-p')) && v.length > 2 && !v.startsWith('--')) {
+      return v.slice(2)
+    }
+  }
+  return undefined
+}
+
+function extractPythonModuleName(args: readonly ShellWord[]): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const v = args[i].value
+    if (v === '--') break
+    if (v === '-m' && i + 1 < args.length) return args[i + 1].value
+    if (v.startsWith('-m') && v.length > 2 && !v.startsWith('--')) return v.slice(2)
+  }
+  return undefined
+}
+
+function hasPositionalScriptOperand(prog: string, args: readonly ShellWord[]): boolean {
+  const valueFlags = new Set([
+    '-r',
+    '--require',
+    '--import',
+    '--loader',
+    '--conditions',
+    '-C',
+    '-I',
+    '-W',
+    '-X',
+    '-m',
+    '-c',
+    '-e',
+    '-p',
+    '-f',
+    '-d'
+  ])
+  for (let i = 0; i < args.length; i += 1) {
+    const v = args[i].value
+    if (v === '--') return i + 1 < args.length
+    if (v === '-') return true
+    if (prog === 'deno' || prog === 'bun') {
+      if (v === 'run' || v === 'eval') return i + 1 < args.length
+    }
+    if (v.startsWith('-')) {
+      if (valueFlags.has(v)) i += 1
+      continue
+    }
+    return true
+  }
+  return false
+}
+
+function extractScpRsyncOperands(args: readonly ShellWord[]): string[] {
+  const operands: string[] = []
+  let endOfOptions = false
+  for (let i = 0; i < args.length; i += 1) {
+    const v = args[i].value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && v.startsWith('-')) {
+      if (SCP_RSYNC_VALUE_FLAGS.has(v)) {
+        i += 1
+      }
+      continue
+    }
+    operands.push(v)
+  }
+  return operands
 }
 
 function collectNetworkDirection(
@@ -2210,91 +2563,112 @@ function collectNetworkDirection(
   if (depth > MAX_RECURSION_DEPTH) return
 
   for (const pipeline of program.pipelines) {
-    for (const cmd of pipeline.commands) {
+    for (let stageIndex = 0; stageIndex < pipeline.commands.length; stageIndex += 1) {
+      const cmd = pipeline.commands[stageIndex]
+      if (commandUsesDevNetPseudoDevice(cmd)) {
+        state.inbound = true
+        state.outbound = true
+      }
+
       const unwrapped = unwrapSimpleCommand(cmd)
       const prog = unwrapped.program
       const args = unwrapped.args
+      const hasStdin = hasInputRedirection(cmd.redirections) || stageIndex > 0
 
       if (prog === 'curl') {
         state.inbound = true
+        if (hasInputRedirection(cmd.redirections)) state.outbound = true
         for (let i = 0; i < args.length; i += 1) {
-          const v = args[i].value
+          const arg = args[i]
+          const v = arg.value
+          const eqIdx = v.indexOf('=')
+          const flagName = eqIdx >= 0 ? v.slice(0, eqIdx) : v
+          if (CURL_OUTBOUND_LONG_FLAGS.has(flagName)) {
+            state.outbound = true
+          }
+          if (!v.startsWith('--') && /^-[dFTHKbuAeG]/.test(v)) {
+            state.outbound = true
+          }
+          if (/^-[A-Za-z]+$/.test(v) && /[dFTHKbuAeG]/.test(v.slice(1))) {
+            state.outbound = true
+          }
           if (
-            v === '-d' ||
-            v === '--data' ||
-            v === '--data-raw' ||
-            v === '--data-binary' ||
-            v === '--data-urlencode' ||
-            v === '--data-ascii' ||
-            v === '--json' ||
-            v === '-F' ||
-            v === '--form' ||
-            v === '--form-string' ||
-            v === '-T' ||
-            v === '--upload-file' ||
-            v.startsWith('--data=') ||
-            v.startsWith('--data-raw=') ||
-            v.startsWith('--data-binary=') ||
-            v.startsWith('--json=') ||
-            v.startsWith('--form=') ||
-            v.startsWith('--upload-file=')
+            (v === '-X' || v === '--request' || (/^-[A-Za-z]+$/.test(v) && v.endsWith('X'))) &&
+            i + 1 < args.length &&
+            isOutboundHttpMethod(args[i + 1].value)
           ) {
             state.outbound = true
           }
-          if ((v === '-X' || v === '--request') && i + 1 < args.length) {
-            const method = args[i + 1].value.toUpperCase()
-            if (
-              method === 'POST' ||
-              method === 'PUT' ||
-              method === 'PATCH' ||
-              method === 'DELETE'
-            ) {
-              state.outbound = true
-            }
+          if (!v.startsWith('--') && v.startsWith('-X') && v.length > 2) {
+            if (isOutboundHttpMethod(v.slice(2))) state.outbound = true
           }
-          if (v.startsWith('--request=')) {
-            const method = v.slice('--request='.length).toUpperCase()
-            if (
-              method === 'POST' ||
-              method === 'PUT' ||
-              method === 'PATCH' ||
-              method === 'DELETE'
-            ) {
-              state.outbound = true
-            }
+          if (v.startsWith('--request=') && isOutboundHttpMethod(v.slice('--request='.length))) {
+            state.outbound = true
+          }
+          if (
+            arg.hasExpansion ||
+            arg.substitutions.length > 0 ||
+            v.includes('?') ||
+            v.startsWith('@')
+          ) {
+            state.outbound = true
           }
         }
       } else if (prog === 'wget') {
         state.inbound = true
-        for (const arg of args) {
+        if (hasInputRedirection(cmd.redirections)) state.outbound = true
+        for (let i = 0; i < args.length; i += 1) {
+          const arg = args[i]
           const v = arg.value
-          if (
-            v === '--post-data' ||
-            v === '--post-file' ||
-            v === '--body-data' ||
-            v === '--body-file' ||
-            v.startsWith('--post-data=') ||
-            v.startsWith('--post-file=') ||
-            v.startsWith('--body-data=') ||
-            v.startsWith('--body-file=') ||
-            /^--method=(?:POST|PUT|PATCH|DELETE)$/i.test(v)
-          ) {
+          const eqIdx = v.indexOf('=')
+          const flagName = eqIdx >= 0 ? v.slice(0, eqIdx) : v
+          if (WGET_OUTBOUND_LONG_FLAGS.has(flagName)) {
+            state.outbound = true
+          }
+          if (!v.startsWith('--') && /^-[Ui]/.test(v)) {
+            state.outbound = true
+          }
+          if (v === '--method' && i + 1 < args.length && isOutboundHttpMethod(args[i + 1].value)) {
+            state.outbound = true
+          }
+          if (v.startsWith('--method=') && isOutboundHttpMethod(v.slice('--method='.length))) {
+            state.outbound = true
+          }
+          if (arg.hasExpansion || arg.substitutions.length > 0 || v.includes('?')) {
             state.outbound = true
           }
         }
       } else if (prog === 'http' || prog === 'xh') {
         state.inbound = true
-        const upperArgs = args.map((a) => a.value.toUpperCase())
-        if (
-          upperArgs.includes('POST') ||
-          upperArgs.includes('PUT') ||
-          upperArgs.includes('PATCH') ||
-          upperArgs.includes('DELETE')
-        ) {
-          state.outbound = true
+        if (hasStdin) state.outbound = true
+        for (const arg of args) {
+          const v = arg.value
+          if (
+            isOutboundHttpMethod(v) ||
+            arg.hasExpansion ||
+            arg.substitutions.length > 0 ||
+            v.includes('?') ||
+            (!v.startsWith('-') &&
+              !/^https?:\/\//i.test(v) &&
+              (/^[A-Za-z0-9_-]+:(?!=)/.test(v) || /^[A-Za-z0-9_.-]+(?:==|:=|=|@)/.test(v)))
+          ) {
+            state.outbound = true
+          }
         }
       } else if (prog === 'fetch' || prog === 'aria2c' || prog === 'lynx') {
         state.inbound = true
+        if (
+          args.some(
+            (arg) =>
+              arg.hasExpansion ||
+              arg.substitutions.length > 0 ||
+              arg.value.includes('?') ||
+              arg.value === '--header' ||
+              arg.value.startsWith('--header=')
+          )
+        ) {
+          state.outbound = true
+        }
       } else if (prog === 'git') {
         const parsedGit = parseGitCommand(args)
         const sub = parsedGit.subcommand
@@ -2306,7 +2680,7 @@ function collectNetworkDirection(
           sub === 'submodule'
         ) {
           state.inbound = true
-        } else if (sub === 'push') {
+        } else if (sub === 'push' || sub === 'send-email') {
           state.outbound = true
         }
       } else if (prog === 'gh') {
@@ -2317,59 +2691,93 @@ function collectNetworkDirection(
         const second = positionals[1]
         if (first === 'api') {
           state.inbound = true
-          const hasMutationFlag = args.some((a, idx) => {
+          const hasMutationOrExfil = args.some((a, idx) => {
             const v = a.value
             if (
               v === '-f' ||
               v === '-F' ||
+              v === '-H' ||
               v === '--field' ||
               v === '--raw-field' ||
-              v === '--input'
+              v === '--input' ||
+              v === '--header' ||
+              v.startsWith('--field=') ||
+              v.startsWith('--raw-field=') ||
+              v.startsWith('--input=') ||
+              v.startsWith('--header=') ||
+              (!v.startsWith('--') && /^-[fFH]/.test(v)) ||
+              a.hasExpansion ||
+              a.substitutions.length > 0 ||
+              v.includes('?')
             ) {
               return true
             }
             if ((v === '-X' || v === '--method') && idx + 1 < args.length) {
-              const method = args[idx + 1].value.toUpperCase()
-              return (
-                method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
-              )
+              return isOutboundHttpMethod(args[idx + 1].value)
+            }
+            if (v.startsWith('--method=')) {
+              return isOutboundHttpMethod(v.slice('--method='.length))
+            }
+            if (!v.startsWith('--') && v.startsWith('-X') && v.length > 2) {
+              return isOutboundHttpMethod(v.slice(2))
             }
             return false
           })
-          if (hasMutationFlag) state.outbound = true
-        } else if (
-          second === 'create' ||
-          second === 'comment' ||
-          second === 'edit' ||
-          second === 'merge' ||
-          second === 'close' ||
-          second === 'delete'
-        ) {
+          if (hasMutationOrExfil) state.outbound = true
+        } else if (second !== undefined && GH_OUTBOUND_ACTIONS.has(second)) {
           state.outbound = true
         } else if (first !== undefined) {
           state.inbound = true
+          if (args.some((a) => a.hasExpansion || a.substitutions.length > 0)) {
+            state.outbound = true
+          }
         }
-      } else if (
-        prog === 'ssh' ||
-        prog === 'nc' ||
-        prog === 'ncat' ||
-        prog === 'netcat' ||
-        prog === 'socat' ||
-        prog === 'telnet' ||
-        prog === 'dig' ||
-        prog === 'nslookup' ||
-        prog === 'host'
-      ) {
+      } else if (CLOUD_NETWORK_CLI_PROGRAMS.has(prog) || BIDIRECTIONAL_NET_PROGRAMS.has(prog)) {
         state.inbound = true
         state.outbound = true
+      } else if (prog === 'openssl') {
+        if (args.some((a) => a.value === 's_client')) {
+          state.inbound = true
+          state.outbound = true
+        }
+      } else if (prog === 'docker' || prog === 'podman' || prog === 'nerdctl') {
+        let cursor = 0
+        while (cursor < args.length) {
+          const v = args[cursor].value
+          if (v === '--') {
+            cursor += 1
+            break
+          }
+          if (DOCKER_GLOBAL_VALUE_FLAGS.has(v)) {
+            cursor += 2
+            continue
+          }
+          if (v.startsWith('-')) {
+            cursor += 1
+            continue
+          }
+          break
+        }
+        const sub = args[cursor]?.value.toLowerCase()
+        const subArgs = args.slice(cursor + 1).map((a) => a.value.toLowerCase())
+        if (sub === 'push' || sub === 'login') {
+          state.outbound = true
+        } else if (sub === 'pull' || sub === 'search') {
+          state.inbound = true
+        } else if (
+          (sub === 'build' || sub === 'buildx' || sub === 'compose' || sub === 'manifest') &&
+          (subArgs.includes('--push') || subArgs.includes('push'))
+        ) {
+          state.outbound = true
+        }
       } else if (prog === 'scp' || prog === 'sftp' || prog === 'rsync') {
-        const operands = args.filter((a) => !a.value.startsWith('-')).map((a) => a.value)
+        const operands = extractScpRsyncOperands(args)
         if (operands.length >= 2) {
           const dest = operands[operands.length - 1]
           const sources = operands.slice(0, -1)
           if (isRemoteScpOperand(dest)) state.outbound = true
           if (sources.some(isRemoteScpOperand)) state.inbound = true
-        } else if (prog === 'sftp') {
+        } else if (prog === 'sftp' || operands.some(isRemoteScpOperand)) {
           state.inbound = true
           state.outbound = true
         }
@@ -2382,32 +2790,89 @@ function collectNetworkDirection(
         prog === 'pip3' ||
         prog === 'cargo'
       ) {
-        const sub = args.find((a) => !a.value.startsWith('-'))?.value.toLowerCase()
-        if (sub === 'publish') state.outbound = true
-        else if (
-          sub === 'install' ||
-          sub === 'add' ||
-          sub === 'update' ||
-          sub === 'upgrade' ||
-          sub === 'download' ||
-          sub === 'dlx'
-        ) {
-          state.inbound = true
+        if (prog === 'bun') {
+          const code = extractInlineCodeForInterpreter(prog, args)
+          if (code !== undefined) {
+            if (
+              INLINE_NETWORK_FETCH_RE.test(code) ||
+              INLINE_OUTBOUND_NET_RE.test(code) ||
+              INLINE_ANY_NETWORK_RE.test(code)
+            ) {
+              state.inbound = true
+              state.outbound = true
+            }
+          } else {
+            const sub = args.find((a) => !a.value.startsWith('-'))?.value.toLowerCase()
+            if (sub === 'publish') {
+              state.outbound = true
+            } else if (
+              sub === 'install' ||
+              sub === 'add' ||
+              sub === 'update' ||
+              sub === 'upgrade' ||
+              sub === 'download' ||
+              sub === 'dlx'
+            ) {
+              state.inbound = true
+            } else if (
+              sub !== 'test' &&
+              sub !== 'lint' &&
+              sub !== 'typecheck' &&
+              sub !== 'build' &&
+              (hasPositionalScriptOperand(prog, args) || hasStdin)
+            ) {
+              state.outbound = true
+            }
+          }
+        } else {
+          const sub = args.find((a) => !a.value.startsWith('-'))?.value.toLowerCase()
+          if (sub === 'publish') state.outbound = true
+          else if (
+            sub === 'install' ||
+            sub === 'add' ||
+            sub === 'update' ||
+            sub === 'upgrade' ||
+            sub === 'download' ||
+            sub === 'dlx'
+          ) {
+            state.inbound = true
+          }
         }
-      } else if (
-        prog === 'python' ||
-        prog === 'python3' ||
-        prog === 'python2' ||
-        prog === 'node' ||
-        prog === 'perl' ||
-        prog === 'ruby'
-      ) {
-        const code = prog.startsWith('python')
-          ? extractInlineScriptArg(args, '-c')
-          : extractInlineScriptArg(args, '-e')
-        if (code && (INLINE_NETWORK_FETCH_RE.test(code) || INLINE_OUTBOUND_NET_RE.test(code))) {
-          state.inbound = true
-          if (INLINE_OUTBOUND_NET_RE.test(code)) state.outbound = true
+      } else if (SCRIPT_INTERPRETER_PROGRAMS.has(prog)) {
+        const code = extractInlineCodeForInterpreter(prog, args)
+        if (code !== undefined) {
+          if (
+            INLINE_NETWORK_FETCH_RE.test(code) ||
+            INLINE_OUTBOUND_NET_RE.test(code) ||
+            INLINE_ANY_NETWORK_RE.test(code)
+          ) {
+            state.inbound = true
+            state.outbound = true
+          }
+        } else if (prog.startsWith('python') && extractPythonModuleName(args) !== undefined) {
+          const mod = extractPythonModuleName(args)?.toLowerCase()
+          if (mod && PYTHON_NET_MODULES.has(mod)) {
+            state.inbound = true
+            state.outbound = true
+          }
+        } else {
+          const isNodeTestRunner =
+            prog === 'node' && args.some((arg) => arg.value === '--test') && !hasStdin
+          if (!isNodeTestRunner && (hasPositionalScriptOperand(prog, args) || hasStdin)) {
+            // Opaque script file or piped stdin cannot be statically proven network-free;
+            // conservatively classify as outbound so dual-tainted Lethal Trifecta sessions
+            // require approval without falsely tainting clean sessions as inbound-untrusted.
+            state.outbound = true
+          }
+        }
+      } else if (OPAQUE_SHELL_SCRIPT_PROGRAMS.has(prog) && unwrapped.nestedCommands.length === 0) {
+        if (
+          prog === 'source' ||
+          prog === '.' ||
+          hasPositionalScriptOperand(prog, args) ||
+          hasStdin
+        ) {
+          state.outbound = true
         }
       }
 
@@ -2438,6 +2903,7 @@ export {
   classifyBashCommandIntent,
   extractBashNetworkDirection,
   isReadOnlyBashCommand,
+  isZeroLocalReadBashCommand,
   type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,

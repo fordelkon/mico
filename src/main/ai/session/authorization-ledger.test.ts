@@ -124,6 +124,92 @@ describe('AuthorizationLedger', () => {
     expect(ledger.verifyChain('session-w')).toEqual({ valid: true, count: 1 })
   })
 
+  it('user discharges by tool call when authorized or refused, then only authorized decisions receive witnesses', async () => {
+    const database = await openSessionDatabase()
+    insertSessionRow(database, 'session-tc')
+    database.connection
+      .prepare(
+        `INSERT INTO turns (id, session_id, branch_id, ordinal, user_message_digest, created_tx, created_at)
+         VALUES ('turn-1', 'session-tc', 'main', 1, 'd', 1, 1000)`
+      )
+      .run()
+    database.connection
+      .prepare(
+        `INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, provider_id, model_id, profile_json, profile_digest, started_at)
+         VALUES ('run-1', 'session-tc', 'main', 'turn-1', 1, 'req-1', 'running', 'p', 'm', '{}', 'd', 1000)`
+      )
+      .run()
+
+    const ledger = new AuthorizationLedger({ database, now: () => 20_000 })
+
+    ledger.recordDecision({
+      sessionId: 'session-tc',
+      runId: 'run-1',
+      toolCallId: 'call-ok',
+      toolName: 'Bash',
+      argsSha256: '1'.repeat(64),
+      decision: 'user_approved',
+      reason: 'Approved.'
+    })
+    ledger.recordDecision({
+      sessionId: 'session-tc',
+      runId: 'run-1',
+      toolCallId: 'call-denied',
+      toolName: 'Bash',
+      argsSha256: '2'.repeat(64),
+      decision: 'user_denied',
+      reason: 'Denied.'
+    })
+    // user_modified followed by policy_blocked must NOT discharge (RefusalSafety).
+    ledger.recordDecision({
+      sessionId: 'session-tc',
+      runId: 'run-1',
+      toolCallId: 'call-mod-blocked',
+      toolName: 'Write',
+      argsSha256: '3'.repeat(64),
+      decision: 'user_modified',
+      reason: 'Modified.'
+    })
+    ledger.recordDecision({
+      sessionId: 'session-tc',
+      runId: 'run-1',
+      toolCallId: 'call-mod-blocked',
+      toolName: 'Write',
+      argsSha256: '4'.repeat(64),
+      decision: 'policy_blocked',
+      reason: 'Modified path escaped workspace.'
+    })
+
+    const witness = 'a'.repeat(64)
+    const discharged = ledger.dischargeDecisionForToolCall({
+      sessionId: 'session-tc',
+      runId: 'run-1',
+      toolCallId: 'call-ok',
+      witnessDigest: witness,
+      dischargedAt: 21_000
+    })
+    expect(discharged?.dischargedAt).toBe(21_000)
+    expect(discharged?.witnessDigest).toBe(witness)
+
+    expect(
+      ledger.dischargeDecisionForToolCall({
+        sessionId: 'session-tc',
+        runId: 'run-1',
+        toolCallId: 'call-denied',
+        witnessDigest: 'b'.repeat(64)
+      })
+    ).toBeNull()
+    expect(
+      ledger.dischargeDecisionForToolCall({
+        sessionId: 'session-tc',
+        runId: 'run-1',
+        toolCallId: 'call-mod-blocked',
+        witnessDigest: 'c'.repeat(64)
+      })
+    ).toBeNull()
+    expect(ledger.verifyChain('session-tc')).toEqual({ valid: true, count: 4 })
+  })
+
   it('user tampers with stored ledger rows when verifying integrity, then verifyChain identifies the broken entry', async () => {
     const database = await openSessionDatabase()
     insertSessionRow(database, 'session-tamper')

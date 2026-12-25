@@ -124,6 +124,21 @@ type SessionTaintRow = {
   updated_at: number
 }
 
+const AUTHORIZED_LEDGER_DECISIONS = new Set<AuthorizationLedgerDecision>([
+  'auto_approved',
+  'user_approved',
+  'user_modified',
+  'session_rule_approved'
+])
+
+type DischargeDecisionForToolCallInput = {
+  sessionId: string
+  runId: string
+  toolCallId: string
+  witnessDigest: string
+  dischargedAt?: number
+}
+
 const StoredRuleScopeSchema = z.strictObject({
   scope: z.enum(['bash_prefix', 'file_dir', 'mcp_tool']),
   value: z.string().min(1)
@@ -403,6 +418,28 @@ class AuthorizationLedger {
     })
   }
 
+  /**
+   * Discharges the latest authorized ledger decision matching `(sessionId, runId, toolCallId)`.
+   * Enforces RefusalSafety: refused, blocked, expired, or cancelled decisions never discharge.
+   */
+  dischargeDecisionForToolCall(
+    input: DischargeDecisionForToolCallInput
+  ): AuthorizationDecisionRecord | null {
+    return this.#database.transaction(() => {
+      const latest = this.#database.connection
+        .prepare<[string, string, string], { id: string; decision: AuthorizationLedgerDecision }>(
+          `SELECT id, decision
+           FROM authorization_decisions
+           WHERE session_id = ? AND run_id = ? AND tool_call_id = ?
+           ORDER BY rowid DESC
+           LIMIT 1`
+        )
+        .get(input.sessionId, input.runId, input.toolCallId)
+      if (!latest || !AUTHORIZED_LEDGER_DECISIONS.has(latest.decision)) return null
+      return this.dischargeDecision(latest.id, input.witnessDigest, input.dischargedAt)
+    })
+  }
+
   verifyChain(sessionId: string): AuthorizationChainVerification {
     const db = this.#database.connection
     const rows = db
@@ -593,6 +630,7 @@ export type {
   AuthorizationDecisionRecord,
   AuthorizationLedgerDecision,
   AuthorizationLedgerDependencies,
+  DischargeDecisionForToolCallInput,
   RecordAuthorizationDecisionInput,
   SessionTaintRecord,
   SessionTaintUpdate

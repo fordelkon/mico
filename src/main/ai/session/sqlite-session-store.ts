@@ -1,4 +1,6 @@
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import { createHash } from 'node:crypto'
+
+import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import type {
   ChatMessage,
   ContextProjectionArtifactPreview,
@@ -84,6 +86,41 @@ import {
 const DEFAULT_COMPACTION_LEASE_TTL_MS = 5 * 60_000
 
 const RetainedHandlesSchema = z.array(z.string())
+
+const NON_EXECUTED_ERROR_KINDS = new Set([
+  'denied',
+  'blocked',
+  'validation',
+  'not_found',
+  'aborted'
+])
+
+function computeExecutionWitnessDigest(
+  runId: string,
+  execution: {
+    readonly index: number
+    readonly result: ChatProviderToolResultPart
+    readonly trace: ToolExecutionTrace
+  }
+): string {
+  const outputSha256 = createHash('sha256').update(execution.result.output, 'utf8').digest('hex')
+  return createHash('sha256')
+    .update(
+      canonicalJson({
+        runId,
+        stepIndex: execution.index,
+        toolCallId: execution.result.toolCallId,
+        toolName: execution.result.toolName,
+        isError: execution.result.isError,
+        errorKind: execution.trace.errorKind ?? null,
+        outputSha256,
+        startedAt: execution.trace.startedAt,
+        finishedAt: execution.trace.finishedAt
+      }),
+      'utf8'
+    )
+    .digest('hex')
+}
 
 interface TurnRunHandle extends AgentTurnHandle {
   runId: string
@@ -1580,6 +1617,7 @@ class SqliteSessionStore implements SessionStore {
           const run = this.runs.get(runId)
           this.journal.recordSettled(run, execution)
           this.eventLog.recordToolTrace(run, execution.trace, execution.index)
+          this.settleAuthorizationRecord(run.session_id, run.id, execution)
         }),
       contextMessages: this.eventLog.getTurnContext(started.turnId),
       recordContext: (messages) => this.recordTurnContext(runId, messages),
@@ -1619,6 +1657,48 @@ class SqliteSessionStore implements SessionStore {
 
   recoverInterruptedRuns(): number {
     return this.runs.recoverInterruptedRuns()
+  }
+
+  private settleAuthorizationRecord(
+    sessionId: string,
+    runId: string,
+    execution: {
+      readonly index: number
+      readonly result: ChatProviderToolResultPart
+      readonly trace: ToolExecutionTrace
+    }
+  ): void {
+    const didExecute =
+      !execution.result.isError ||
+      execution.trace.errorKind === undefined ||
+      !NON_EXECUTED_ERROR_KINDS.has(execution.trace.errorKind)
+    const now = this.dependencies.now()
+    const approvedDurable = this.durableApprovals.findApprovedForToolCall(
+      sessionId,
+      runId,
+      execution.result.toolCallId
+    )
+    if (!didExecute) {
+      if (approvedDurable) {
+        this.durableApprovals.cancelApproved(
+          approvedDurable.approvalId,
+          execution.trace.errorKind ?? 'not_executed',
+          now
+        )
+      }
+      return
+    }
+    const witnessDigest = computeExecutionWitnessDigest(runId, execution)
+    this.authorizationLedger.dischargeDecisionForToolCall({
+      sessionId,
+      runId,
+      toolCallId: execution.result.toolCallId,
+      witnessDigest,
+      dischargedAt: execution.trace.finishedAt
+    })
+    if (approvedDurable) {
+      this.durableApprovals.discharge(approvedDurable.approvalId, witnessDigest, now)
+    }
   }
 
   private findSession(id: string): SessionRow {

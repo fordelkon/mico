@@ -1515,4 +1515,185 @@ describe('SqliteSessionStore', () => {
       'n3'
     ])
   })
+
+  it('user settles tool executions when authorization decisions exist, then authorized calls discharge deterministically and denied stay blank', async () => {
+    const { service, session } = await createSession()
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'auth-discharge-turn',
+      userMessage,
+      profile,
+      retry: false
+    })
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'tc-ok',
+            toolName: 'Bash',
+            argumentsJson: '{"command":"echo ok"}'
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'tc-denied',
+            toolName: 'Bash',
+            argumentsJson: '{"command":"echo denied"}'
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'tc-mod-blocked',
+            toolName: 'Write',
+            argumentsJson: '{"file_path":"a.txt","content":"hi"}'
+          }
+        ]
+      }
+    })
+
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      runId: run.runId,
+      toolCallId: 'tc-ok',
+      toolName: 'Bash',
+      argsSha256: '1'.repeat(64),
+      decision: 'user_approved',
+      reason: 'Approved echo.'
+    })
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      runId: run.runId,
+      toolCallId: 'tc-denied',
+      toolName: 'Bash',
+      argsSha256: '2'.repeat(64),
+      decision: 'user_denied',
+      reason: 'Denied echo.'
+    })
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      runId: run.runId,
+      toolCallId: 'tc-mod-blocked',
+      toolName: 'Write',
+      argsSha256: '3'.repeat(64),
+      decision: 'user_modified',
+      reason: 'User modified write.'
+    })
+
+    // Mirror an approved durable approval for both tc-ok and tc-mod-blocked.
+    const okDurable = service.durableApprovals.hibernatePending({
+      sessionId: session.id,
+      runId: run.runId,
+      toolCallId: 'tc-ok',
+      toolName: 'Bash',
+      args: { command: 'echo ok' },
+      cwd: '/workspace',
+      reason: 'Approve',
+      ownerId: 'window-1'
+    })
+    service.durableApprovals.decide(okDurable.approvalId, 'window-1', { decision: 'approved' })
+
+    const blockedDurable = service.durableApprovals.hibernatePending({
+      sessionId: session.id,
+      runId: run.runId,
+      toolCallId: 'tc-mod-blocked',
+      toolName: 'Write',
+      args: { file_path: 'a.txt', content: 'hi' },
+      cwd: '/workspace',
+      reason: 'Approve',
+      ownerId: 'window-1'
+    })
+    service.durableApprovals.decide(blockedDurable.approvalId, 'window-1', { decision: 'approved' })
+
+    const okSettlement = {
+      index: 1,
+      result: {
+        type: 'tool-result' as const,
+        toolCallId: 'tc-ok',
+        toolName: 'Bash',
+        output: 'ok\n',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'tc-ok',
+        toolName: 'Bash',
+        input: { command: 'echo ok' },
+        output: 'ok\n',
+        isError: false,
+        startedAt: 1000,
+        finishedAt: 1050,
+        durationMs: 50
+      }
+    }
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'tc-ok', startedAt: 1000 })
+    run.recordToolExecutionSettled(okSettlement)
+    // Replaying identical settlement must remain idempotent.
+    run.recordToolExecutionSettled(okSettlement)
+
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'tc-denied',
+        toolName: 'Bash',
+        output: 'Permission denied.',
+        isError: true
+      },
+      trace: {
+        toolCallId: 'tc-denied',
+        toolName: 'Bash',
+        input: { command: 'echo denied' },
+        output: 'Permission denied.',
+        isError: true,
+        errorKind: 'denied',
+        startedAt: 1100,
+        finishedAt: 1105,
+        durationMs: 5
+      }
+    })
+
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'tc-mod-blocked',
+        toolName: 'Write',
+        output: 'Blocked by beforeToolCall.',
+        isError: true
+      },
+      trace: {
+        toolCallId: 'tc-mod-blocked',
+        toolName: 'Write',
+        input: { file_path: 'a.txt', content: 'hi' },
+        output: 'Blocked by beforeToolCall.',
+        isError: true,
+        errorKind: 'blocked',
+        startedAt: 1200,
+        finishedAt: 1205,
+        durationMs: 5
+      }
+    })
+
+    const decisions = service.authorizationLedger.listDecisions(session.id)
+    const okDecision = decisions.find((entry) => entry.toolCallId === 'tc-ok')
+    const deniedDecision = decisions.find((entry) => entry.toolCallId === 'tc-denied')
+    const modBlockedDecision = decisions.find((entry) => entry.toolCallId === 'tc-mod-blocked')
+
+    expect(okDecision?.dischargedAt).toBe(1050)
+    expect(okDecision?.witnessDigest).toMatch(/^[a-f0-9]{64}$/)
+    expect(deniedDecision?.dischargedAt).toBeNull()
+    expect(deniedDecision?.witnessDigest).toBeNull()
+    expect(modBlockedDecision?.dischargedAt).toBeNull()
+    expect(modBlockedDecision?.witnessDigest).toBeNull()
+
+    expect(service.durableApprovals.get(okDurable.approvalId)).toMatchObject({
+      status: 'discharged',
+      witnessDigest: okDecision?.witnessDigest
+    })
+    expect(service.durableApprovals.get(blockedDurable.approvalId)).toMatchObject({
+      status: 'cancelled',
+      witnessDigest: null
+    })
+    expect(service.authorizationLedger.verifyChain(session.id)).toEqual({ valid: true, count: 3 })
+  })
 })

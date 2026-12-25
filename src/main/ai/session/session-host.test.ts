@@ -1114,6 +1114,16 @@ describe('SessionHost', () => {
       expect(decisions.map((item) => item.decision)).toEqual(
         expect.arrayContaining(['user_approved', 'session_rule_approved', 'user_modified'])
       )
+      for (const decision of decisions) {
+        expect(decision.dischargedAt).not.toBeNull()
+        expect(decision.witnessDigest).toMatch(/^[a-f0-9]{64}$/)
+      }
+      const durableRows = host.durableApprovals.listBySession(session.id)
+      expect(durableRows.map((row) => row.toolCallId)).toEqual(['b-1', 'b-3'])
+      for (const row of durableRows) {
+        expect(row.status).toBe('discharged')
+        expect(row.witnessDigest).toMatch(/^[a-f0-9]{64}$/)
+      }
     } finally {
       await host.agent.drain()
       host.agent.dispose()
@@ -1332,6 +1342,138 @@ describe('SessionHost', () => {
       const cacheDiagnostics = host.sessions.getSessionCacheDiagnostics(session.id)
       expect(cacheDiagnostics.auxiliaryTokens?.subagentTokens).toBe(165)
       expect(cacheDiagnostics.reportedTokens).toBe(680)
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
+
+  it('user modifies input under maxTools and block hooks when approving, then allowed edits run and blocked edits cancel approvals', async () => {
+    const cwd = await createTemporaryWorkspace('mico-host-modify-policy-')
+    const { database } = await createSessionStore()
+    const observedOutputs: string[] = []
+    let step = 0
+
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        step += 1
+        const lastMessage = input.messages.at(-1)
+        if (lastMessage?.role === 'tool') {
+          for (const part of lastMessage.parts) {
+            observedOutputs.push(`${part.toolCallId}:${part.isError}:${part.output.trim()}`)
+          }
+        }
+        if (step === 1) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Bash',
+              toolCallId: 'mod-ok-1',
+              input: { command: 'printf original-one' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        if (step === 2) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'Bash',
+              toolCallId: 'mod-blocked-2',
+              input: { command: 'printf original-two' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        return textReply('Done.')
+      }
+    }))
+
+    const settings = AgentSettingsSchema.parse({
+      maxTools: 2,
+      hooks: [
+        {
+          id: '00000000-0000-4000-8000-000000000010',
+          name: 'Block forbidden marker',
+          enabled: true,
+          tool: 'Bash',
+          projectId: null,
+          field: 'command',
+          contains: 'FORBIDDEN_TOKEN',
+          action: 'block',
+          reason: 'Forbidden command token'
+        }
+      ]
+    })
+
+    const host = createHost({
+      database,
+      models,
+      agentSettings: () => settings
+    })
+    const session = host.sessions.createSession({
+      title: 'Modify Policy',
+      defaultProfile: null,
+      projectId: 'proj-mod-policy',
+      cwd
+    })
+
+    try {
+      const events = await runTurn(
+        host.agent,
+        {
+          sessionId: session.id,
+          requestId: 'mod-policy-turn',
+          permissionMode: 'default',
+          userMessage: userMessage('Run two bash commands')
+        },
+        (event) => {
+          if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
+          const data = ToolPermissionDataSchema.parse(event.chunk.data)
+          if (data.state !== 'pending') return
+          if (data.toolCallId === 'mod-ok-1') {
+            host.respondToPermission('window', {
+              approvalId: data.approvalId,
+              decision: 'modify_and_allow',
+              modifiedInput: { command: 'printf safe-edited' }
+            })
+          } else {
+            host.respondToPermission('window', {
+              approvalId: data.approvalId,
+              decision: 'modify_and_allow',
+              modifiedInput: { command: 'printf FORBIDDEN_TOKEN' }
+            })
+          }
+        }
+      )
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      // Call 1 was NOT double-counted against maxTools: 2 and ran cleanly.
+      expect(observedOutputs.some((line) => line.startsWith('mod-ok-1:false:safe-edited'))).toBe(
+        true
+      )
+      // Call 2's modified command hit the block hook and never executed.
+      expect(
+        observedOutputs.some(
+          (line) =>
+            line.startsWith('mod-blocked-2:true:') && line.includes('Forbidden command token')
+        )
+      ).toBe(true)
+
+      const decisions = host.authorizationLedger.listDecisions(session.id)
+      const okDecision = decisions.find((entry) => entry.toolCallId === 'mod-ok-1')
+      const blockedDecision = decisions.find((entry) => entry.toolCallId === 'mod-blocked-2')
+      expect(okDecision?.dischargedAt).not.toBeNull()
+      expect(okDecision?.witnessDigest).toMatch(/^[a-f0-9]{64}$/)
+      expect(blockedDecision?.dischargedAt).toBeNull()
+      expect(blockedDecision?.witnessDigest).toBeNull()
+
+      const durableByCall = new Map(
+        host.durableApprovals.listBySession(session.id).map((row) => [row.toolCallId, row])
+      )
+      expect(durableByCall.get('mod-ok-1')?.status).toBe('discharged')
+      expect(durableByCall.get('mod-blocked-2')?.status).toBe('cancelled')
+      expect(durableByCall.get('mod-blocked-2')?.witnessDigest).toBeNull()
     } finally {
       await host.agent.drain()
       host.agent.dispose()

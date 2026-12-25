@@ -45,7 +45,12 @@ async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promis
 }
 
 type RequestApproval = (
-  request: ToolApprovalRequest & { ownerId: string; sessionId: string; requestId: string },
+  request: ToolApprovalRequest & {
+    ownerId: string
+    sessionId: string
+    requestId: string
+    runId?: string
+  },
   signal: AbortSignal,
   emit: (data: ToolPermissionData) => void
 ) => Promise<ToolApprovalOutcome>
@@ -67,6 +72,8 @@ type TurnPolicy = Pick<
   | 'autoAllowSafeCommands'
   | 'protectSensitiveReads'
   | 'blockDangerousCommands'
+  | 'classifyPermission'
+  | 'classifyPermissionTimeoutMs'
   | 'deniedReadPaths'
   | 'activeSandbox'
   | 'researchLimits'
@@ -277,20 +284,19 @@ function createTurnAdmission({
       requestApproval: async (call, signal) => {
         const waitStartedAt = Date.now()
         try {
-          return await requestApproval(
-            {
-              ...call,
-              ownerId,
-              sessionId: request.sessionId,
-              requestId: request.requestId
-            },
-            signal,
-            (data) =>
-              emit({
-                type: 'chunk',
-                requestId: request.requestId,
-                chunk: { type: 'data-tool-permission', id: data.approvalId, data }
-              })
+          const approvalRequest: Parameters<RequestApproval>[0] = {
+            ...call,
+            ownerId,
+            sessionId: request.sessionId,
+            requestId: request.requestId
+          }
+          if (activeRunId !== undefined) approvalRequest.runId = activeRunId
+          return await requestApproval(approvalRequest, signal, (data) =>
+            emit({
+              type: 'chunk',
+              requestId: request.requestId,
+              chunk: { type: 'data-tool-permission', id: data.approvalId, data }
+            })
           )
         } finally {
           approvalWaitMs += Math.max(0, Date.now() - waitStartedAt)
@@ -321,6 +327,11 @@ function createTurnAdmission({
         }
         preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
         preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
+        preparationOptions.classifyPermission =
+          ownerId === 'scheduler' ? undefined : policy.classifyPermission
+        if (policy.classifyPermissionTimeoutMs !== undefined) {
+          preparationOptions.classifyPermissionTimeoutMs = policy.classifyPermissionTimeoutMs
+        }
         if (policy.deniedReadPaths !== undefined) {
           preparationOptions.deniedReadPaths = policy.deniedReadPaths
         }

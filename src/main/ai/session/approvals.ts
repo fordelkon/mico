@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve } from 'node:path'
 
-import { classifyBashCommandIntent, type ToolApprovalRequest } from '@mico/coding-agent'
+import {
+  classifyBashCommandIntent,
+  isProtectedRelativePath,
+  suggestSessionRule,
+  type ToolApprovalRequest
+} from '@mico/coding-agent'
 import type { PermissionResponse, ToolPermissionData } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
+import type { DurableApprovalStore } from './durable-approvals'
 
 type PermissionSessionRule = NonNullable<PermissionResponse['sessionRule']>
 type SuggestedSessionRule = NonNullable<ToolPermissionData['suggestedSessionRule']>
@@ -26,6 +32,11 @@ type PendingApprovalRequest = ToolApprovalRequest & {
   ownerId: string
   sessionId: string
   requestId: string
+  runId?: string
+}
+
+type ToolApprovalsOptions = {
+  durableStore?: DurableApprovalStore
 }
 
 type PendingPermission = {
@@ -35,204 +46,6 @@ type PendingPermission = {
 }
 
 const NonEmptyStringSchema = z.string().min(1)
-const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
-
-const FORBIDDEN_BASH_PREFIX_ROOTS = new Set([
-  'sh',
-  'bash',
-  'zsh',
-  'dash',
-  'ksh',
-  'ash',
-  'fish',
-  'csh',
-  'tcsh',
-  'eval',
-  'exec',
-  'source',
-  '.',
-  'sudo',
-  'su',
-  'doas',
-  'rm',
-  'dd',
-  'mkfs',
-  'chmod',
-  'chown',
-  'curl',
-  'wget',
-  'ssh',
-  'scp',
-  'sftp',
-  'nc',
-  'ncat',
-  'netcat',
-  'socat',
-  'powershell',
-  'pwsh',
-  'cmd'
-])
-
-const SUBCOMMAND_CLI_ROOTS = new Set([
-  'git',
-  'pnpm',
-  'npm',
-  'yarn',
-  'bun',
-  'cargo',
-  'go',
-  'docker',
-  'kubectl',
-  'make',
-  'python',
-  'python3',
-  'node',
-  'deno',
-  'uv',
-  'pip',
-  'pip3',
-  'gh'
-])
-
-const PROTECTED_PATH_SEGMENTS = new Set([
-  '.git',
-  '.mico',
-  '.claude',
-  '.vscode',
-  '.husky',
-  '.github',
-  '.cursor',
-  '.codex',
-  '.pi',
-  '.agents',
-  '.gemini',
-  '.devcontainer',
-  '.idea',
-  '.direnv'
-])
-
-const PROTECTED_FILE_BASENAMES = new Set([
-  '.env',
-  '.npmrc',
-  '.yarnrc',
-  '.yarnrc.yml',
-  '.netrc',
-  '.pypirc',
-  '.gitmodules',
-  '.gitattributes',
-  '.gitconfig',
-  '.envrc',
-  'package.json',
-  'makefile',
-  'gnumakefile',
-  'justfile',
-  'pyproject.toml',
-  'setup.py',
-  'setup.cfg',
-  'conftest.py',
-  'cargo.toml',
-  'pnpm-workspace.yaml',
-  '.pre-commit-config.yaml',
-  'agents.md',
-  'agents.override.md',
-  'claude.md'
-])
-
-function extractSimpleBashTokens(command: string): readonly string[] | null {
-  const trimmed = command.trim()
-  if (!trimmed) return null
-  const tokens: string[] = []
-  let index = 0
-
-  while (index < trimmed.length) {
-    while (index < trimmed.length && (trimmed[index] === ' ' || trimmed[index] === '\t')) {
-      index += 1
-    }
-    if (index >= trimmed.length) break
-
-    let word = ''
-    let hadQuoted = false
-    while (index < trimmed.length) {
-      const ch = trimmed[index]
-      if (ch === ' ' || ch === '\t') break
-      if (
-        ch === '|' ||
-        ch === '&' ||
-        ch === ';' ||
-        ch === '(' ||
-        ch === ')' ||
-        ch === '<' ||
-        ch === '>' ||
-        ch === '\n' ||
-        ch === '\r' ||
-        ch === '`' ||
-        ch === '$'
-      ) {
-        return null
-      }
-      if (ch === '\\') {
-        if (index + 1 >= trimmed.length || trimmed[index + 1] === '\n') return null
-        word += trimmed[index + 1]
-        index += 2
-        continue
-      }
-      if (ch === "'") {
-        hadQuoted = true
-        index += 1
-        while (index < trimmed.length && trimmed[index] !== "'") {
-          word += trimmed[index]
-          index += 1
-        }
-        if (index >= trimmed.length) return null
-        index += 1
-        continue
-      }
-      if (ch === '"') {
-        hadQuoted = true
-        index += 1
-        while (index < trimmed.length && trimmed[index] !== '"') {
-          const inner = trimmed[index]
-          if (inner === '`' || inner === '$') return null
-          if (inner === '\\') {
-            if (index + 1 >= trimmed.length || trimmed[index + 1] === '\n') return null
-            const next = trimmed[index + 1]
-            word += next === '"' || next === '\\' ? next : inner + next
-            index += 2
-            continue
-          }
-          word += inner
-          index += 1
-        }
-        if (index >= trimmed.length) return null
-        index += 1
-        continue
-      }
-      word += ch
-      index += 1
-    }
-
-    if (tokens.length === 0 && !hadQuoted && ENV_ASSIGNMENT_RE.test(word)) return null
-    tokens.push(word)
-  }
-
-  return tokens.length > 0 ? tokens : null
-}
-
-function isProtectedRelativePath(relPath: string): boolean {
-  const segments = relPath
-    .split(/[\\/]/)
-    .filter(Boolean)
-    .map((segment) => segment.normalize('NFKC').toLowerCase())
-  if (segments.some((segment) => PROTECTED_PATH_SEGMENTS.has(segment))) return true
-  const fileName = segments[segments.length - 1]
-  if (!fileName) return false
-  return (
-    fileName === '.env' ||
-    fileName.startsWith('.env.') ||
-    fileName.startsWith('.yarnrc.') ||
-    PROTECTED_FILE_BASENAMES.has(fileName)
-  )
-}
 
 function resolveRequestIntent(request: ToolApprovalRequest): ToolPermissionData['intent'] {
   if (request.intent !== undefined) return request.intent
@@ -252,47 +65,11 @@ function deriveSuggestedSessionRule(
   }
 
   if (request.mcp) {
-    const parsedTool = NonEmptyStringSchema.safeParse(request.input.tool)
-    const mcpToolName = parsedTool.success ? parsedTool.data : request.toolName
-    const value = `${request.mcp.serverId}:${mcpToolName}`
-    if (value.length > 512) return undefined
-    return {
-      scope: 'mcp_tool',
-      value,
-      label: `Allow ${request.mcp.serverName}:${mcpToolName} in this session`
-    }
+    return suggestSessionRule(request, request.cwd, { kind: 'mcp', server: request.mcp })
   }
 
   if (request.toolName === 'Bash') {
-    const parsedCommand = NonEmptyStringSchema.safeParse(request.input.command)
-    if (!parsedCommand.success) return undefined
-    if (classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous') return undefined
-    const tokens = extractSimpleBashTokens(parsedCommand.data)
-    if (!tokens || tokens.length === 0) return undefined
-    const root = basename(tokens[0])
-      .replace(/\.exe$/i, '')
-      .toLowerCase()
-    if (FORBIDDEN_BASH_PREFIX_ROOTS.has(root)) return undefined
-
-    let prefixTokens: readonly string[]
-    if (SUBCOMMAND_CLI_ROOTS.has(root)) {
-      if (tokens.length < 2 || tokens[1].startsWith('-')) return undefined
-      if (tokens[1] === 'run' && tokens.length >= 3 && !tokens[2].startsWith('-')) {
-        prefixTokens = tokens.slice(0, 3)
-      } else {
-        prefixTokens = tokens.slice(0, 2)
-      }
-    } else {
-      prefixTokens = [tokens[0]]
-    }
-
-    const value = prefixTokens.join(' ')
-    if (value.length > 512) return undefined
-    return {
-      scope: 'bash_prefix',
-      value,
-      label: `Allow "${value}" commands in this workspace`
-    }
+    return suggestSessionRule(request, request.cwd, { kind: 'command', intent })
   }
 
   if (request.toolName === 'Write' || request.toolName === 'Edit') {
@@ -319,9 +96,14 @@ function deriveSuggestedSessionRule(
   return undefined
 }
 
-/** Pending approvals are process-local and never replayed from persisted transcripts. */
+/** Pending approvals are process-local and optionally mirrored into DurableApprovalStore. */
 class ToolApprovals {
   readonly #pending = new Map<string, PendingPermission>()
+  readonly #durableStore?: DurableApprovalStore
+
+  constructor(options: ToolApprovalsOptions = {}) {
+    this.#durableStore = options.durableStore
+  }
 
   readonly requestOutcome = (
     request: PendingApprovalRequest,
@@ -354,6 +136,40 @@ class ToolApprovals {
       data.allowEditInput = true
     }
 
+    let durableApprovalId: string | undefined
+    if (this.#durableStore) {
+      try {
+        const record = this.#durableStore.hibernatePending({
+          approvalId: data.approvalId,
+          sessionId: request.sessionId,
+          runId: request.runId ?? null,
+          toolCallId: request.toolCallId,
+          toolName: request.toolName,
+          args: data.input,
+          cwd: request.cwd,
+          reason: request.reason,
+          ownerId: request.ownerId
+        })
+        if (record.approvalId === data.approvalId && record.status === 'pending') {
+          durableApprovalId = record.approvalId
+        }
+      } catch {
+        // Best-effort durable mirror must not destabilize live window approval delivery.
+      }
+    }
+
+    const cancelDurablePending = (reason?: string): void => {
+      if (!durableApprovalId || !this.#durableStore) return
+      try {
+        const input: Parameters<DurableApprovalStore['decide']>[2] = reason
+          ? { decision: 'cancelled', decisionPayload: { reason } }
+          : { decision: 'cancelled' }
+        this.#durableStore.decide(durableApprovalId, request.ownerId, input)
+      } catch {
+        // Best-effort cleanup on abort or emit failure.
+      }
+    }
+
     return new Promise((resolvePromise, reject) => {
       const abort = (): void => settle('cancelled')
       const settle = (
@@ -362,16 +178,78 @@ class ToolApprovals {
       ): void => {
         if (!this.#pending.delete(data.approvalId)) return
         signal.removeEventListener('abort', abort)
+
+        if (state === 'approved' && durableApprovalId && this.#durableStore) {
+          const decisionPayload: {
+            [key: string]: string | { scope: string; value: string }
+          } =
+            outcome?.approved && outcome.modifiedInput !== undefined
+              ? { decision: 'modify_and_allow' }
+              : outcome?.approved && outcome.sessionRule !== undefined
+                ? {
+                    decision: 'allow_session_rule',
+                    sessionRule: {
+                      scope: outcome.sessionRule.scope,
+                      value: outcome.sessionRule.value
+                    }
+                  }
+                : { decision: 'allow' }
+          const decided = this.#durableStore.decide(durableApprovalId, request.ownerId, {
+            decision: 'approved',
+            decisionPayload
+          })
+          if (!decided.ok && decided.code === 'expired') {
+            try {
+              emit({ ...data, state: 'cancelled' })
+            } catch {
+              // Ignore secondary channel error after expiry refusal.
+            }
+            reject(
+              new Error(
+                'This tool approval expired before it could be decided. The operation was not executed.'
+              )
+            )
+            return
+          }
+        }
+
         try {
           emit({ ...data, state })
         } catch {
+          if (state === 'approved' && durableApprovalId && this.#durableStore) {
+            try {
+              this.#durableStore.cancelApproved(durableApprovalId, 'emit_failed')
+            } catch {
+              // Best-effort durable cancellation after delivery failure.
+            }
+          } else {
+            cancelDurablePending('emit_failed')
+          }
           reject(
             new Error('Could not deliver the approval decision. The operation was not executed.')
           )
           return
         }
-        if (state === 'cancelled') reject(signal.reason)
-        else resolvePromise(outcome ?? { approved: state === 'approved' })
+
+        if (state === 'cancelled') {
+          cancelDurablePending()
+          reject(signal.reason)
+          return
+        }
+
+        if (state === 'denied' && durableApprovalId && this.#durableStore) {
+          try {
+            const feedback = outcome?.approved === false ? outcome.feedback : undefined
+            const input: Parameters<DurableApprovalStore['decide']>[2] = feedback
+              ? { decision: 'rejected', decisionPayload: { feedback } }
+              : { decision: 'rejected' }
+            this.#durableStore.decide(durableApprovalId, request.ownerId, input)
+          } catch {
+            // Best-effort durable mirror on denial.
+          }
+        }
+
+        resolvePromise(outcome ?? { approved: state === 'approved' })
       }
       this.#pending.set(data.approvalId, {
         ownerId: request.ownerId,
@@ -384,7 +262,9 @@ class ToolApprovals {
       } catch {
         this.#pending.delete(data.approvalId)
         signal.removeEventListener('abort', abort)
+        cancelDurablePending('emit_failed')
         reject(new Error('Could not request tool approval. The operation was not executed.'))
+        return
       }
       if (signal.aborted) abort()
     })
@@ -443,4 +323,9 @@ class ToolApprovals {
 }
 
 export { ToolApprovals }
-export type { PendingApprovalRequest, ToolApprovalDecision, ToolApprovalOutcome }
+export type {
+  PendingApprovalRequest,
+  ToolApprovalDecision,
+  ToolApprovalOutcome,
+  ToolApprovalsOptions
+}

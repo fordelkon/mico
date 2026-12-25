@@ -713,4 +713,116 @@ describe('ToolRegistry', () => {
     expect(dangerBash.result.output).toContain('Blocked dangerous command')
     expect(executedCommands).toEqual(['echo safe-edited'])
   })
+
+  it('user edits input via modify_and_allow when beforeToolCall blocks or rewrites the modified target, then execution fails closed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-modify-hook-')
+    const signal = new AbortController().signal
+    const executedCommands: string[] = []
+    const beforeSeenCallIds: string[] = []
+
+    const registry = createWorkspaceTools(cwd, {
+      operations: {
+        bash: {
+          async exec(command) {
+            executedCommands.push(command)
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      },
+      interceptors: {
+        async beforeToolCall({ toolCallId, input }) {
+          beforeSeenCallIds.push(toolCallId)
+          if (input.file_path === 'lease-locked.txt') {
+            return { action: 'block', reason: 'File lease conflict on lease-locked.txt.' }
+          }
+          if (input.command === 'echo trigger-second-rewrite') {
+            return { action: 'modify', input: { command: 'echo rewritten-again' } }
+          }
+          if (input.command === 'echo trigger-hook-crash') {
+            throw new Error('Hook crashed on modified input.')
+          }
+          if (input.command === 'echo trigger-ask') {
+            return { action: 'ask', reason: 'Secondary ask notice' }
+          }
+          return { action: 'allow' }
+        }
+      },
+      requestApproval: async (request): Promise<ToolApprovalOutcome> => {
+        if (request.toolCallId === 'mod-block-write') {
+          return {
+            approved: true,
+            modifiedInput: { file_path: 'lease-locked.txt', content: 'bypass-attempt' }
+          }
+        }
+        if (request.toolCallId === 'mod-second-rewrite') {
+          return {
+            approved: true,
+            modifiedInput: { command: 'echo trigger-second-rewrite' }
+          }
+        }
+        if (request.toolCallId === 'mod-hook-crash') {
+          return {
+            approved: true,
+            modifiedInput: { command: 'echo trigger-hook-crash' }
+          }
+        }
+        if (request.toolCallId === 'mod-ask-ok') {
+          return {
+            approved: true,
+            modifiedInput: { command: 'echo trigger-ask' }
+          }
+        }
+        return false
+      }
+    })
+
+    const blockedWrite = await registry.execute(
+      {
+        toolCallId: 'mod-block-write',
+        toolName: 'Write',
+        input: { file_path: 'ordinary.txt', content: 'initial' }
+      },
+      signal
+    )
+    expect(blockedWrite.result.isError).toBe(true)
+    expect(blockedWrite.trace.errorKind).toBe('blocked')
+    expect(blockedWrite.result.output).toContain('File lease conflict on lease-locked.txt.')
+    await expect(readFile(join(cwd, 'lease-locked.txt'), 'utf8')).rejects.toThrow('ENOENT')
+
+    const secondRewrite = await registry.execute(
+      {
+        toolCallId: 'mod-second-rewrite',
+        toolName: 'Bash',
+        input: { command: 'echo initial' }
+      },
+      signal
+    )
+    expect(secondRewrite.result.isError).toBe(true)
+    expect(secondRewrite.trace.errorKind).toBe('blocked')
+    expect(secondRewrite.result.output).toContain('rewrite after user modification')
+
+    const crashedHook = await registry.execute(
+      {
+        toolCallId: 'mod-hook-crash',
+        toolName: 'Bash',
+        input: { command: 'echo initial' }
+      },
+      signal
+    )
+    expect(crashedHook.result.isError).toBe(true)
+    expect(crashedHook.trace.errorKind).toBe('blocked')
+    expect(crashedHook.result.output).toContain('Hook crashed on modified input.')
+
+    const askAfterModify = await registry.execute(
+      {
+        toolCallId: 'mod-ask-ok',
+        toolName: 'Bash',
+        input: { command: 'echo initial' }
+      },
+      signal
+    )
+    expect(askAfterModify.result.isError).toBe(false)
+    expect(executedCommands).toEqual(['echo trigger-ask'])
+    expect(beforeSeenCallIds.filter((id) => id === 'mod-block-write')).toHaveLength(2)
+  })
 })

@@ -11,9 +11,12 @@ import {
   rememberDenials,
   SessionApprovalRules,
   type AuthorizationAuditRecord,
+  type PermissionClassificationRequest,
+  type PermissionClassificationVerdict,
   type ToolApprovalOutcome,
   type ToolApprovalRequest
 } from './permissions'
+import { ToolRegistry } from './registry'
 import { createWriteTool } from './filesystem/write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
@@ -902,5 +905,323 @@ describe('tool permissions', () => {
     expect(
       PermissionResponseSchema.safeParse({ approvalId, decision: 'modify_and_allow' }).success
     ).toBe(false)
+  })
+
+  it('user enables classifyPermission when classifier allows a write, then audit records allow and TOCTOU symlink swaps are rejected', async () => {
+    const cwd = await createTemporaryWorkspace('mico-classifier-allow-')
+    const signal = new AbortController().signal
+    const auditLog: AuthorizationAuditRecord[] = []
+    const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+    const seenRequests: PermissionClassificationRequest[] = []
+
+    const allowed = await authorizeTool(
+      writeCall,
+      cwd,
+      signal,
+      { kind: 'file-write', path: 'created.txt', allowMissing: true },
+      {
+        requestApproval,
+        onAuthorizationDecision: (record) => auditLog.push(record),
+        classifyPermission: async (request): Promise<PermissionClassificationVerdict> => {
+          seenRequests.push(request)
+          return { decision: 'allow', rationale: 'Safe new source file in workspace' }
+        }
+      }
+    )
+
+    expect(allowed.decision).toBe('auto_approved')
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(seenRequests).toHaveLength(1)
+    expect(seenRequests[0]?.toolName).toBe('Write')
+    expect(auditLog).toHaveLength(1)
+    expect(auditLog[0]).toMatchObject({
+      toolCallId: writeCall.toolCallId,
+      decision: 'auto_approved',
+      reason: 'classifier: Safe new source file in workspace'
+    })
+
+    // Symlink swapped while async classifier is pending must be caught by post-async revalidate().
+    await writeFile(join(cwd, 'ordinary.txt'), 'ordinary')
+    await mkdir(join(cwd, '.git'))
+    await writeFile(join(cwd, '.git', 'config'), 'protected')
+    await symlink(join(cwd, 'ordinary.txt'), join(cwd, 'alias.txt'))
+
+    const swapAudit: AuthorizationAuditRecord[] = []
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'swap-1',
+          toolName: 'Write',
+          input: { file_path: 'alias.txt', content: 'x' }
+        },
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'alias.txt', allowMissing: true },
+        {
+          requestApproval,
+          onAuthorizationDecision: (record) => swapAudit.push(record),
+          classifyPermission: async () => {
+            await unlink(join(cwd, 'alias.txt'))
+            await symlink(join(cwd, '.git', 'config'), join(cwd, 'alias.txt'))
+            return { decision: 'allow', rationale: 'Allowed before swap' }
+          }
+        }
+      )
+    ).rejects.toThrow('changed while waiting')
+    expect(swapAudit).toEqual([])
+    expect(await readFile(join(cwd, '.git', 'config'), 'utf8')).toBe('protected')
+  })
+
+  it('user enables classifyPermission when classifier denies a call, then policy_blocked is audited and repeats skip re-classification', async () => {
+    const cwd = await createTemporaryWorkspace('mico-classifier-deny-')
+    const signal = new AbortController().signal
+    const auditLog: AuthorizationAuditRecord[] = []
+    const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => true)
+    const wrappedApproval = rememberDenials(requestApproval)
+    const classifyPermission = vi.fn<
+      (request: PermissionClassificationRequest) => Promise<PermissionClassificationVerdict>
+    >(async () => ({
+      decision: 'deny',
+      reason: 'Disallowed production deployment command',
+      rationale: 'Targets remote environment'
+    }))
+
+    const call1 = {
+      toolCallId: 'deploy-1',
+      toolName: 'Bash',
+      input: { command: 'npm publish --tag latest' }
+    }
+    const call2 = {
+      toolCallId: 'deploy-2',
+      toolName: 'Bash',
+      input: { command: 'npm publish --tag latest' }
+    }
+
+    await expect(
+      authorizeTool(
+        call1,
+        cwd,
+        signal,
+        { kind: 'command', intent: 'standard' },
+        {
+          requestApproval: wrappedApproval,
+          classifyPermission,
+          onAuthorizationDecision: (record) => auditLog.push(record)
+        }
+      )
+    ).rejects.toThrow('Disallowed production deployment command')
+
+    // Repeating the same call within the turn hits turn-local denial cache without re-classifying.
+    await expect(
+      authorizeTool(
+        call2,
+        cwd,
+        signal,
+        { kind: 'command', intent: 'standard' },
+        {
+          requestApproval: wrappedApproval,
+          classifyPermission,
+          onAuthorizationDecision: (record) => auditLog.push(record)
+        }
+      )
+    ).rejects.toThrow('Disallowed production deployment command')
+
+    expect(classifyPermission).toHaveBeenCalledTimes(1)
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(auditLog.map((entry) => entry.decision)).toEqual(['policy_blocked', 'policy_blocked'])
+    expect(auditLog[0]?.reason).toContain('classifier: Disallowed production deployment command')
+
+    // A fresh turn wrapper classifies again rather than leaking denials across turns.
+    await expect(
+      authorizeTool(
+        call2,
+        cwd,
+        signal,
+        { kind: 'command', intent: 'standard' },
+        {
+          requestApproval: rememberDenials(requestApproval),
+          classifyPermission
+        }
+      )
+    ).rejects.toThrow('Disallowed production deployment command')
+    expect(classifyPermission).toHaveBeenCalledTimes(2)
+
+    // ToolRegistry also caches classifier denials per registry even without requestApproval.
+    const registryClassify = vi.fn<
+      (request: PermissionClassificationRequest) => Promise<PermissionClassificationVerdict>
+    >(async () => ({ decision: 'deny', reason: 'Blocked by registry classifier' }))
+    const registry = new ToolRegistry(cwd, [registerTool(createWriteTool())], {
+      classifyPermission: registryClassify
+    })
+    const firstReg = await registry.execute(writeCall, signal)
+    const secondReg = await registry.execute({ ...writeCall, toolCallId: 'write-repeat' }, signal)
+    expect(firstReg.trace.errorKind).toBe('denied')
+    expect(secondReg.trace.errorKind).toBe('denied')
+    expect(registryClassify).toHaveBeenCalledTimes(1)
+  })
+
+  it('user enables classifyPermission when classifier escalates, throws, times out, or returns malformed data, then approval prompts fail-closed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-classifier-escalate-')
+    const signal = new AbortController().signal
+    const seenReasons: string[] = []
+    const requestApproval = vi.fn<(request: ToolApprovalRequest) => Promise<ToolApprovalOutcome>>(
+      async (request) => {
+        seenReasons.push(request.reason)
+        return false
+      }
+    )
+
+    // 1. Explicit escalate verdict forwards note to requestApproval.
+    await expect(
+      authorizeTool(
+        writeCall,
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'created.txt', allowMissing: true },
+        {
+          requestApproval,
+          classifyPermission: async () => ({
+            decision: 'escalate',
+            reason: 'Needs operator confirmation'
+          })
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+    expect(seenReasons[0]).toContain('Classifier note: Needs operator confirmation')
+
+    // 2. Throwing classifier escalates fail-closed.
+    await expect(
+      authorizeTool(
+        writeCall,
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'created.txt', allowMissing: true },
+        {
+          requestApproval,
+          classifyPermission: async () => {
+            throw new Error('Classifier backend unavailable')
+          }
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // 3. Null or malformed verdict escalates fail-closed.
+    await expect(
+      authorizeTool(
+        writeCall,
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'created.txt', allowMissing: true },
+        {
+          requestApproval,
+          classifyPermission: async () => null
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    await expect(
+      authorizeTool(
+        writeCall,
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'created.txt', allowMissing: true },
+        {
+          requestApproval,
+          classifyPermission: async () => ({ decision: 'deny', reason: '   ' })
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // 4. Stalled classifier times out and escalates fail-closed.
+    vi.useFakeTimers()
+    const started = Promise.withResolvers<void>()
+    const pendingTimeout = (async (): Promise<string | undefined> => {
+      try {
+        await authorizeTool(
+          writeCall,
+          cwd,
+          signal,
+          { kind: 'file-write', path: 'created.txt', allowMissing: true },
+          {
+            requestApproval,
+            classifyPermissionTimeoutMs: 500,
+            classifyPermission: async () => {
+              started.resolve()
+              return new Promise(() => {})
+            }
+          }
+        )
+        return undefined
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    })()
+    await started.promise
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(pendingTimeout).resolves.toContain('Permission denied')
+
+    expect(requestApproval).toHaveBeenCalledTimes(5)
+  })
+
+  it('user enables classifyPermission when Hardline Floor triggers, then classifier is skipped and requestApproval handles the call', async () => {
+    const cwd = await createTemporaryWorkspace('mico-classifier-hardline-')
+    await writeFile(join(cwd, '.env'), 'SECRET=1\n')
+    const signal = new AbortController().signal
+    const classifyPermission = vi.fn<
+      (request: PermissionClassificationRequest) => Promise<PermissionClassificationVerdict>
+    >(async () => ({ decision: 'allow', rationale: 'Should never be consulted' }))
+    const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+
+    // 1. hookAskReason (e.g., Lethal Trifecta / PlanFence / user ask hook) bypasses classifier.
+    await expect(
+      authorizeTool(
+        writeCall,
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'created.txt', allowMissing: true },
+        { classifyPermission, requestApproval },
+        'Lethal Trifecta guard'
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // 2. Protected file writes (DESIGN.md, .zshrc) bypass classifier.
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'w-design',
+          toolName: 'Write',
+          input: { file_path: 'DESIGN.md', content: 'x' }
+        },
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'DESIGN.md', allowMissing: true },
+        { classifyPermission, requestApproval }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // 3. Dangerous commands bypass classifier even when blockDangerousCommands is false.
+    await expect(
+      authorizeTool(
+        { toolCallId: 'b-danger', toolName: 'Bash', input: { command: 'rm -rf .git' } },
+        cwd,
+        signal,
+        { kind: 'command', intent: 'dangerous', riskNotice: 'Destructive.' },
+        { blockDangerousCommands: false, classifyPermission, requestApproval }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // 4. Sensitive credential reads under protectSensitiveReads bypass classifier.
+    await expect(
+      authorizeTool(
+        { toolCallId: 'r-env', toolName: 'Read', input: { file_path: '.env' } },
+        cwd,
+        signal,
+        { kind: 'file-read', path: '.env' },
+        { protectSensitiveReads: true, classifyPermission, requestApproval }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    expect(classifyPermission).not.toHaveBeenCalled()
+    expect(requestApproval).toHaveBeenCalledTimes(4)
   })
 })

@@ -767,6 +767,69 @@ class DurableApprovalStore {
   }
 
   /**
+   * Finds the latest `'approved'` durable approval matching `(sessionId, runId, toolCallId)`.
+   */
+  findApprovedForToolCall(
+    sessionId: string,
+    runId: string | null,
+    toolCallId: string
+  ): DurableApprovalRecord | null {
+    const row =
+      runId !== null
+        ? this.database.connection
+            .prepare<[string, string, string], DurableApprovalRow>(
+              `SELECT ${APPROVAL_SELECT_COLUMNS}
+               FROM durable_approvals
+               WHERE session_id = ? AND run_id = ? AND tool_call_id = ? AND status = 'approved'
+               ORDER BY requested_at DESC, rowid DESC
+               LIMIT 1`
+            )
+            .get(sessionId, runId, toolCallId)
+        : this.database.connection
+            .prepare<[string, string], DurableApprovalRow>(
+              `SELECT ${APPROVAL_SELECT_COLUMNS}
+               FROM durable_approvals
+               WHERE session_id = ? AND run_id IS NULL AND tool_call_id = ? AND status = 'approved'
+               ORDER BY requested_at DESC, rowid DESC
+               LIMIT 1`
+            )
+            .get(sessionId, toolCallId)
+    return row ? toApprovalRecord(row) : null
+  }
+
+  /**
+   * Cancels an `'approved'` authorization that did not execute (e.g., delivery failure or
+   * post-approval guard block), matching `CancelApproved` in `DurableApprovalExpiry.tla`.
+   */
+  cancelApproved(approvalId: string, reason?: string, now?: number): DurableApprovalRecord | null {
+    return this.database.transaction(() => {
+      const db = this.database.connection
+      const effectiveNow = now ?? this.now()
+      const row = this.getRow(approvalId)
+      if (!row || row.status !== 'approved') return null
+      const txId = beginTx(db, {
+        sessionId: row.session_id,
+        actor: row.owner_id ?? 'system',
+        op: 'durable_approval_cancelled',
+        now: effectiveNow
+      })
+      const cancelJson = reason
+        ? canonicalJson({ cancelledBeforeExecution: true, reason })
+        : row.decision_json
+      db.prepare(
+        `UPDATE durable_approvals
+         SET status = 'cancelled',
+             owner_id = NULL,
+             decision_json = ?,
+             updated_tx = ?
+         WHERE approval_id = ? AND status = 'approved'`
+      ).run(cancelJson, txId, approvalId)
+      const updated = this.getRow(approvalId)
+      return updated ? toApprovalRecord(updated) : null
+    })
+  }
+
+  /**
    * Expires all stale pending approvals atomically, then returns active recoverable
    * pending approvals for `sessionId` in deterministic request order.
    */
