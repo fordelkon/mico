@@ -1,14 +1,30 @@
-export { SessionHost, type SessionHostOptions, type DesktopSessions } from './session-host'
+export {
+  SessionHost,
+  type AutoClassifierResolver,
+  type SessionHostOptions,
+  type DesktopSessions
+} from './session-host'
 export {
   AuthorizationLedger,
   type AuthorizationChainVerification,
   type AuthorizationDecisionRecord,
+  type AuthorizationDecisionSource,
   type AuthorizationLedgerDecision,
   type AuthorizationLedgerDependencies,
   type RecordAuthorizationDecisionInput,
   type SessionTaintRecord,
   type SessionTaintUpdate
 } from './authorization-ledger'
+export {
+  RetainedUserIntentStore,
+  computeRetainedIntentContentHash,
+  type ListRetainedUserIntentsOptions,
+  type ListRetainedUserIntentsResult,
+  type RecordRetainedUserIntentInput,
+  type RetainedUserIntentEntry,
+  type RetainedUserIntentKind,
+  type RetainedUserIntentStoreDependencies
+} from './retained-intents'
 export {
   AuxiliaryUsageStore,
   createTelemetryUsageSink,

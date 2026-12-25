@@ -5,6 +5,7 @@ type SessionMigrationId =
   | '0002_tier2_tier3_harness'
   | '0003_step_context_projections'
   | '0004_projection_cas_blocks'
+  | '0005_auto_classification_permission'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -901,6 +902,73 @@ const sessionMigrations: readonly SessionMigration[] = [
         WHEN OLD.blob_digest IS NOT NEW.blob_digest BEGIN
         UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.blob_digest;
       END;
+    `
+  },
+  {
+    id: '0005_auto_classification_permission',
+    sql: `
+      CREATE TABLE retained_user_intents (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('user_message', 'goal_spec', 'explicit_restriction')),
+        content TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE(session_id, seq)
+      );
+      CREATE INDEX retained_user_intents_session_seq
+        ON retained_user_intents(session_id, seq ASC);
+
+      ALTER TABLE authorization_decisions ADD COLUMN decision_source TEXT
+        CHECK(decision_source IS NULL OR decision_source IN ('policy', 'user', 'classifier'));
+      ALTER TABLE authorization_decisions ADD COLUMN rationale TEXT;
+
+      CREATE TABLE auxiliary_model_steps_v5 (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        source_kind TEXT NOT NULL CHECK(source_kind IN ('subagent_step', 'critic_step', 'compaction_step', 'classifier_step')),
+        trace_id TEXT NOT NULL,
+        span_id TEXT NOT NULL,
+        parent_span_id TEXT,
+        role TEXT,
+        worker_id TEXT,
+        provider_id TEXT,
+        model_id TEXT,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        cached_input_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        total_tokens INTEGER,
+        duration_ms INTEGER,
+        created_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO auxiliary_model_steps_v5 (
+        id, session_id, run_id, source_kind, trace_id, span_id, parent_span_id,
+        role, worker_id, provider_id, model_id,
+        input_tokens, output_tokens, reasoning_tokens,
+        cached_input_tokens, cache_write_tokens, total_tokens,
+        duration_ms, created_tx, created_at
+      )
+      SELECT
+        id, session_id, run_id, source_kind, trace_id, span_id, parent_span_id,
+        role, worker_id, provider_id, model_id,
+        input_tokens, output_tokens, reasoning_tokens,
+        cached_input_tokens, cache_write_tokens, total_tokens,
+        duration_ms, created_tx, created_at
+      FROM auxiliary_model_steps;
+      DROP TABLE auxiliary_model_steps;
+      ALTER TABLE auxiliary_model_steps_v5 RENAME TO auxiliary_model_steps;
+      CREATE INDEX auxiliary_model_steps_session
+        ON auxiliary_model_steps(session_id, created_tx);
+      CREATE INDEX auxiliary_model_steps_run
+        ON auxiliary_model_steps(run_id, source_kind)
+        WHERE run_id IS NOT NULL;
+      CREATE INDEX auxiliary_model_steps_trace
+        ON auxiliary_model_steps(trace_id, parent_span_id);
     `
   }
 ]

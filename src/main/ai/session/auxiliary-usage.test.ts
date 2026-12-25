@@ -239,4 +239,89 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
     expect(() => sink.onSpanEnd?.(failingSpan)).not.toThrow()
     expect(errors).toHaveLength(1)
   })
+
+  it('user emits permission-classifier and auto-classifier spans when recording auxiliary usage, then classifier_step aggregates separately', async () => {
+    const { database, runtime } = await createSessionStore()
+    const sessionId = runtime.createSession({
+      title: 'classifier-usage',
+      defaultProfile: TEST_PROFILE
+    }).id
+    const run = runtime.beginTurn({
+      sessionId,
+      requestId: 'req-cls-1',
+      profile: TEST_PROFILE,
+      userMessage,
+      retry: false
+    })
+
+    const store = new AuxiliaryUsageStore(database)
+    const sink = createTelemetryUsageSink({
+      store,
+      sessionId,
+      runId: run.runId,
+      providerId: TEST_PROFILE.providerId,
+      modelId: TEST_PROFILE.modelId
+    })
+
+    sink.onSpanStart?.({
+      traceId: 'trace-cls',
+      spanId: 'turn-root',
+      kind: 'turn',
+      name: 'model_loop',
+      startedAtMs: 0
+    })
+
+    sink.onSpanEnd?.({
+      traceId: 'trace-cls',
+      spanId: 'cls-1',
+      parentSpanId: 'turn-root',
+      kind: 'model_step',
+      name: 'permission-classifier',
+      startedAtMs: 10,
+      finishedAtMs: 45,
+      durationMs: 35,
+      status: 'ok',
+      usage: { inputTokens: 120, outputTokens: 25, totalTokens: 145 }
+    })
+
+    sink.onSpanEnd?.({
+      traceId: 'trace-cls',
+      spanId: 'cls-2',
+      parentSpanId: 'turn-root',
+      kind: 'model_step',
+      name: 'auto-classifier:Bash',
+      startedAtMs: 50,
+      finishedAtMs: 90,
+      durationMs: 40,
+      status: 'ok',
+      usage: { inputTokens: 180, outputTokens: 30, totalTokens: 210 }
+    })
+
+    const recorded = store.listByRun(run.runId)
+    expect(recorded).toHaveLength(2)
+    expect(recorded[0]).toMatchObject({
+      sourceKind: 'classifier_step',
+      role: 'classifier',
+      totalTokens: 145
+    })
+    expect(recorded[1]).toMatchObject({
+      sourceKind: 'classifier_step',
+      role: 'classifier',
+      totalTokens: 210
+    })
+
+    const summary = store.summarizeByRun(run.runId)
+    expect(summary.classifierTokens).toBe(355)
+    expect(summary.bySource.classifier_step).toMatchObject({
+      steps: 2,
+      reportedSteps: 2,
+      inputTokens: 300,
+      outputTokens: 55,
+      totalTokens: 355,
+      durationMs: 75
+    })
+    expect(summary.subagentTokens).toBe(0)
+    expect(summary.criticTokens).toBe(0)
+    expect(summary.compactionTokens).toBe(0)
+  })
 })

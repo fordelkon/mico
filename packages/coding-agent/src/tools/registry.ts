@@ -97,6 +97,11 @@ type AttenuatedChildRegistryOptions = {
    * for headless/background subagents and prevents nested children from re-enabling prompts).
    */
   readonly dontAsk?: boolean
+  /**
+   * When true, disables inherited permission auto-classification on this child registry and its
+   * descendants. Monotonic narrowing: child registries may disable auto-classification, never widen it.
+   */
+  readonly disableAutoClassifier?: boolean
 }
 
 const DEFAULT_INTERCEPTOR_ASK_REASON = 'A beforeToolCall hook requires your approval.'
@@ -421,6 +426,11 @@ class ToolRegistry {
       childOptions.sessionRules = overrides.sessionRules
     } else if (enforceChildIsolation) {
       childOptions.sessionRules = new SessionApprovalRules()
+    }
+
+    if (overrides.disableAutoClassifier === true || overrides.dontAsk === true) {
+      delete childOptions.classifyPermission
+      delete childOptions.classifyPermissionTimeoutMs
     }
 
     if (overrides.dontAsk === true) {

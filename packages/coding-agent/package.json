@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./auto-classifier": "./src/tools/auto-classifier.ts",
     "./contracts": "./src/contracts/index.ts",
     "./eval": "./src/eval/index.ts"
   },

@@ -9,7 +9,8 @@ import type {
 } from '@mico/agent-core'
 import type { ProviderUsage } from '@mico/ai-providers'
 
-type AuxiliaryStepSourceKind = 'subagent_step' | 'critic_step' | 'compaction_step'
+type AuxiliaryStepSourceKind =
+  'subagent_step' | 'critic_step' | 'compaction_step' | 'classifier_step'
 
 interface RecordAuxiliaryStepInput {
   readonly id?: string
@@ -69,10 +70,12 @@ interface AuxiliaryUsageSummary {
     readonly subagent_step: AuxiliaryTokenBucket
     readonly critic_step: AuxiliaryTokenBucket
     readonly compaction_step: AuxiliaryTokenBucket
+    readonly classifier_step: AuxiliaryTokenBucket
   }
   readonly subagentTokens: number
   readonly criticTokens: number
   readonly compactionTokens: number
+  readonly classifierTokens: number
 }
 
 interface AuxiliaryUsageStoreOptions {
@@ -168,13 +171,15 @@ interface MutableAuxiliaryBuckets {
   subagent_step: AuxiliaryTokenBucket
   critic_step: AuxiliaryTokenBucket
   compaction_step: AuxiliaryTokenBucket
+  classifier_step: AuxiliaryTokenBucket
 }
 
 function summarizeBucketRows(rows: readonly RawAuxiliaryBucketRow[]): AuxiliaryUsageSummary {
   const bySource: MutableAuxiliaryBuckets = {
     subagent_step: emptyBucket(),
     critic_step: emptyBucket(),
-    compaction_step: emptyBucket()
+    compaction_step: emptyBucket(),
+    classifier_step: emptyBucket()
   }
 
   let totalSteps = 0
@@ -226,7 +231,8 @@ function summarizeBucketRows(rows: readonly RawAuxiliaryBucketRow[]): AuxiliaryU
     bySource,
     subagentTokens: bySource.subagent_step.totalTokens ?? 0,
     criticTokens: bySource.critic_step.totalTokens ?? 0,
-    compactionTokens: bySource.compaction_step.totalTokens ?? 0
+    compactionTokens: bySource.compaction_step.totalTokens ?? 0,
+    classifierTokens: bySource.classifier_step.totalTokens ?? 0
   }
 }
 
@@ -487,6 +493,18 @@ function classifyAuxiliaryModelStep(
   }
   if (lowerName.includes('compact')) {
     return { sourceKind: 'compaction_step', role: 'compaction' }
+  }
+  if (
+    lowerName.includes('permission-classifier') ||
+    lowerName.includes('permission_classifier') ||
+    lowerName.includes('auto-classifier') ||
+    lowerName.includes('auto_classifier') ||
+    lowerName === 'classifier' ||
+    lowerName.startsWith('classifier:') ||
+    lowerName.startsWith('classifier-') ||
+    lowerName.startsWith('classifier_')
+  ) {
+    return { sourceKind: 'classifier_step', role: 'classifier' }
   }
 
   if (

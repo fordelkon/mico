@@ -1696,4 +1696,166 @@ describe('SqliteSessionStore', () => {
     })
     expect(service.authorizationLedger.verifyChain(session.id)).toEqual({ valid: true, count: 3 })
   })
+
+  it('user starts turns and retries when recording retained intents, then verbatim turns survive compaction without duplicate entries', async () => {
+    const { service, session } = await createSession()
+    const firstMessage = {
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'Refactor storage only; never touch renderer files.' }]
+    }
+
+    const firstAttempt = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'retained-turn-1',
+      userMessage: firstMessage,
+      profile,
+      retry: false
+    })
+    // Idempotent replay of the exact same requestId must not insert a duplicate retained intent.
+    service.beginTurn({
+      sessionId: session.id,
+      requestId: 'retained-turn-1',
+      userMessage: firstMessage,
+      profile,
+      retry: false
+    })
+    firstAttempt.fail({ code: 'provider_error', message: 'Transient outage.' })
+
+    // Retrying the failed turn must also not duplicate the original user intent.
+    const retryAttempt = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'retained-turn-1-retry',
+      userMessage: firstMessage,
+      profile,
+      retry: true,
+      retryRunId: firstAttempt.runId
+    })
+    retryAttempt.complete({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Completed storage refactor.' }]
+    })
+
+    const source = service.getCompactionSource(session.id)
+    expect(source).not.toBeNull()
+    if (source !== null) {
+      service.acceptContextCheckpoint({
+        sessionId: session.id,
+        summary: 'Summary dropping early restrictions.',
+        coverage: { throughSequence: source.throughSequence },
+        sourceDigest: source.sourceDigest,
+        trigger: 'manual'
+      })
+    }
+
+    const secondTurn = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'retained-turn-2',
+      userMessage: {
+        role: 'user',
+        parts: [{ type: 'text', text: 'Now verify the database migrations.' }]
+      },
+      profile,
+      retry: false
+    })
+    secondTurn.complete({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Verified.' }]
+    })
+
+    const retained = service.retainedIntents.list(session.id)
+    expect(retained.integrityValid).toBe(true)
+    expect(retained.truncated).toBe(false)
+    expect(retained.totalCount).toBe(2)
+    expect(
+      retained.entries.map((entry) => ({
+        seq: entry.seq,
+        kind: entry.kind,
+        content: entry.content
+      }))
+    ).toEqual([
+      {
+        seq: 1,
+        kind: 'user_message',
+        content: 'Refactor storage only; never touch renderer files.'
+      },
+      {
+        seq: 2,
+        kind: 'user_message',
+        content: 'Now verify the database migrations.'
+      }
+    ])
+  })
+
+  it('user records classifier and policy authorization decisions when auditing calls, then decisionSource and rationale attribute cleanly', async () => {
+    const { service, session } = await createSession()
+
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      toolCallId: 'tc-cls-allow',
+      toolName: 'Edit',
+      argsSha256: '1'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'classifier: Scoped workspace edit matches user goal.'
+    })
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      toolCallId: 'tc-cls-deny',
+      toolName: 'Bash',
+      argsSha256: '2'.repeat(64),
+      decision: 'policy_blocked',
+      reason: 'classifier: Violates explicit user restriction on deployments.'
+    })
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      toolCallId: 'tc-usr-allow',
+      toolName: 'Write',
+      argsSha256: '3'.repeat(64),
+      decision: 'user_approved',
+      reason: 'User approved file write.'
+    })
+    service.recordAuthorizationDecision({
+      sessionId: session.id,
+      toolCallId: 'tc-pol-allow',
+      toolName: 'Read',
+      argsSha256: '4'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'Auto-approved Read by active permission policy.'
+    })
+
+    const decisions = service.authorizationLedger.listDecisions(session.id)
+    expect(
+      decisions.map((entry) => ({
+        toolCallId: entry.toolCallId,
+        actor: entry.actor,
+        decisionSource: entry.decisionSource,
+        rationale: entry.rationale
+      }))
+    ).toEqual([
+      {
+        toolCallId: 'tc-cls-allow',
+        actor: 'classifier',
+        decisionSource: 'classifier',
+        rationale: 'Scoped workspace edit matches user goal.'
+      },
+      {
+        toolCallId: 'tc-cls-deny',
+        actor: 'classifier',
+        decisionSource: 'classifier',
+        rationale: 'Violates explicit user restriction on deployments.'
+      },
+      {
+        toolCallId: 'tc-usr-allow',
+        actor: 'user',
+        decisionSource: 'user',
+        rationale: null
+      },
+      {
+        toolCallId: 'tc-pol-allow',
+        actor: 'policy',
+        decisionSource: 'policy',
+        rationale: null
+      }
+    ])
+    expect(service.authorizationLedger.verifyChain(session.id)).toEqual({ valid: true, count: 4 })
+  })
 })

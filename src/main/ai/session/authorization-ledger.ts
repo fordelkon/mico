@@ -18,6 +18,8 @@ type AuthorizationLedgerDecision =
   | 'approval_expired'
   | 'approval_cancelled'
 
+type AuthorizationDecisionSource = 'policy' | 'user' | 'classifier'
+
 type AuthorizationLedgerDependencies = {
   database: SessionDatabase
   createId?: () => string
@@ -41,6 +43,8 @@ type RecordAuthorizationDecisionInput = {
   ruleScope?: PermissionSessionRule | null
   modifiedArgsSha256?: string | null
   feedback?: string | null
+  decisionSource?: AuthorizationDecisionSource | null
+  rationale?: string | null
   createdAt?: number
 }
 
@@ -62,6 +66,8 @@ type AuthorizationDecisionRecord = {
   ruleScope: PermissionSessionRule | null
   modifiedArgsSha256: string | null
   feedback: string | null
+  decisionSource: AuthorizationDecisionSource | null
+  rationale: string | null
   dischargedAt: number | null
   witnessDigest: string | null
   prevHash: string | null
@@ -109,6 +115,8 @@ type DecisionRow = {
   rule_scope_json: string | null
   modified_args_sha256: string | null
   feedback: string | null
+  decision_source: AuthorizationDecisionSource | null
+  rationale: string | null
   discharged_at: number | null
   witness_digest: string | null
   prev_hash: string | null
@@ -172,11 +180,13 @@ type DecisionHashPayload = {
   ruleScopeJson: string | null
   modifiedArgsSha256: string | null
   feedback: string | null
+  decisionSource: AuthorizationDecisionSource | null
+  rationale: string | null
   createdAt: number
 }
 
 function computeDecisionEntryHash(prevHash: string | null, payload: DecisionHashPayload): string {
-  const canonical = canonicalJson({
+  const basePayload = {
     id: payload.id,
     txId: payload.txId,
     sessionId: payload.sessionId,
@@ -195,7 +205,17 @@ function computeDecisionEntryHash(prevHash: string | null, payload: DecisionHash
     modifiedArgsSha256: payload.modifiedArgsSha256,
     feedback: payload.feedback,
     createdAt: payload.createdAt
-  })
+  }
+  // Preserve byte-for-byte hash compatibility for legacy pre-0005 rows where both
+  // `decisionSource` and `rationale` are null.
+  const canonical =
+    payload.decisionSource !== null || payload.rationale !== null
+      ? canonicalJson({
+          ...basePayload,
+          decisionSource: payload.decisionSource,
+          rationale: payload.rationale
+        })
+      : canonicalJson(basePayload)
   return createHash('sha256')
     .update(`${prevHash ?? ''}${canonical}`)
     .digest('hex')
@@ -220,6 +240,8 @@ function toDecisionRecord(row: DecisionRow): AuthorizationDecisionRecord {
     ruleScope: parseStoredRuleScope(row.rule_scope_json),
     modifiedArgsSha256: row.modified_args_sha256,
     feedback: row.feedback,
+    decisionSource: row.decision_source,
+    rationale: row.rationale,
     dischargedAt: row.discharged_at,
     witnessDigest: row.witness_digest,
     prevHash: row.prev_hash,
@@ -282,6 +304,8 @@ class AuthorizationLedger {
       const sandboxMode = input.sandboxMode ?? null
       const modifiedArgsSha256 = input.modifiedArgsSha256 ?? null
       const feedback = input.feedback ?? null
+      const decisionSource = input.decisionSource ?? null
+      const rationale = input.rationale ?? null
 
       const entryHash = computeDecisionEntryHash(prevHash, {
         id,
@@ -301,6 +325,8 @@ class AuthorizationLedger {
         ruleScopeJson,
         modifiedArgsSha256,
         feedback,
+        decisionSource,
+        rationale,
         createdAt
       })
 
@@ -309,8 +335,9 @@ class AuthorizationLedger {
            id, tx_id, session_id, run_id, step_index, approval_id,
            tool_call_id, tool_name, args_sha256, decision, reason,
            intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-           feedback, discharged_at, witness_digest, prev_hash, entry_hash, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`
+           feedback, decision_source, rationale, discharged_at, witness_digest,
+           prev_hash, entry_hash, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`
       ).run(
         id,
         txId,
@@ -329,6 +356,8 @@ class AuthorizationLedger {
         ruleScopeJson,
         modifiedArgsSha256,
         feedback,
+        decisionSource,
+        rationale,
         prevHash,
         entryHash,
         createdAt
@@ -352,6 +381,8 @@ class AuthorizationLedger {
         ruleScope: input.ruleScope ? { ...input.ruleScope } : null,
         modifiedArgsSha256,
         feedback,
+        decisionSource,
+        rationale,
         dischargedAt: null,
         witnessDigest: null,
         prevHash,
@@ -381,7 +412,7 @@ class AuthorizationLedger {
           `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                   tool_call_id, tool_name, args_sha256, decision, reason,
                   intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                  feedback, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                  feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
            FROM authorization_decisions
            WHERE id = ?`
         )
@@ -409,7 +440,7 @@ class AuthorizationLedger {
           `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                   tool_call_id, tool_name, args_sha256, decision, reason,
                   intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                  feedback, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                  feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
            FROM authorization_decisions
            WHERE id = ?`
         )
@@ -447,7 +478,7 @@ class AuthorizationLedger {
         `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                 tool_call_id, tool_name, args_sha256, decision, reason,
                 intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                feedback, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
          FROM authorization_decisions
          WHERE session_id = ?
          ORDER BY rowid ASC`
@@ -482,6 +513,8 @@ class AuthorizationLedger {
         ruleScopeJson: row.rule_scope_json,
         modifiedArgsSha256: row.modified_args_sha256,
         feedback: row.feedback,
+        decisionSource: row.decision_source,
+        rationale: row.rationale,
         createdAt: row.created_at
       })
       if (row.entry_hash !== expectedEntryHash) {
@@ -507,7 +540,7 @@ class AuthorizationLedger {
           `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                   tool_call_id, tool_name, args_sha256, decision, reason,
                   intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                  feedback, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                  feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
            FROM authorization_decisions
            WHERE session_id = ?
            ORDER BY tx_id ASC, rowid ASC
@@ -521,7 +554,7 @@ class AuthorizationLedger {
         `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                 tool_call_id, tool_name, args_sha256, decision, reason,
                 intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                feedback, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
          FROM authorization_decisions
          WHERE session_id = ?
          ORDER BY tx_id ASC, rowid ASC`
@@ -628,6 +661,7 @@ export { AuthorizationLedger }
 export type {
   AuthorizationChainVerification,
   AuthorizationDecisionRecord,
+  AuthorizationDecisionSource,
   AuthorizationLedgerDecision,
   AuthorizationLedgerDependencies,
   DischargeDecisionForToolCallInput,

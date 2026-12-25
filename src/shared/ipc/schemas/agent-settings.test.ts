@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { AgentSettingsSchema, HookRuleSchema, matchesHook } from './agent-settings'
+import {
+  AgentPermissionsPatchSchema,
+  AgentSettingsSchema,
+  AutoClassifySettingsSchema,
+  HookRuleSchema,
+  matchesHook
+} from './agent-settings'
 
 describe('AgentSettingsSchema safe defaults', () => {
   it('user parses empty agent settings when loading defaults, then credential and danger guards enable while failClosed stays safe', () => {
@@ -50,5 +56,48 @@ describe('AgentSettingsSchema safe defaults', () => {
     })
     expect(matchesHook(rule, 'Read', { file_path: '.env.local' }, 'proj-1')).toBe(true)
     expect(matchesHook(rule, 'Read', { file_path: 'README.md' }, 'proj-1')).toBe(false)
+  })
+
+  it('user parses autoClassify defaults and bounds when configuring agent permissions, then enabled defaults false and limits validate', () => {
+    const defaults = AgentSettingsSchema.parse({})
+    expect(defaults.permissions.autoClassify).toEqual({
+      enabled: false,
+      timeoutMs: 15_000,
+      maxConsecutiveDenials: 3,
+      maxWindowDenials: 10
+    })
+    expect(defaults.permissions.autoClassify.model).toBeUndefined()
+
+    const custom = AgentSettingsSchema.parse({
+      permissions: {
+        autoClassify: {
+          enabled: true,
+          model: '  anthropic:claude-haiku  ',
+          timeoutMs: 12_000,
+          maxConsecutiveDenials: 5,
+          maxWindowDenials: 20
+        }
+      }
+    })
+    expect(custom.permissions.autoClassify).toEqual({
+      enabled: true,
+      model: 'anthropic:claude-haiku',
+      timeoutMs: 12_000,
+      maxConsecutiveDenials: 5,
+      maxWindowDenials: 20
+    })
+
+    const patch = AgentPermissionsPatchSchema.parse({
+      autoClassify: custom.permissions.autoClassify
+    })
+    expect(patch.autoClassify).toEqual(custom.permissions.autoClassify)
+
+    expect(AutoClassifySettingsSchema.safeParse({ timeoutMs: 2_999 }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ timeoutMs: 60_001 }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ maxConsecutiveDenials: 0 }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ maxConsecutiveDenials: 21 }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ maxWindowDenials: 0 }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ maxWindowDenials: 51 }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ model: '   ' }).success).toBe(false)
   })
 })

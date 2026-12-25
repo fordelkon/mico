@@ -37,6 +37,7 @@ const EXPECTED_SCHEMA_TABLES = [
   'mvcc_tx',
   'projection_blob_refs',
   'projection_snapshots',
+  'retained_user_intents',
   'runs',
   'session_branches',
   'session_constraints',
@@ -67,7 +68,8 @@ describe('Session migrations', () => {
       '0001_mvcc_session_store',
       '0002_tier2_tier3_harness',
       '0003_step_context_projections',
-      '0004_projection_cas_blocks'
+      '0004_projection_cas_blocks',
+      '0005_auto_classification_permission'
     ])
     expect(
       database.connection
@@ -78,7 +80,8 @@ describe('Session migrations', () => {
       '0001_mvcc_session_store',
       '0002_tier2_tier3_harness',
       '0003_step_context_projections',
-      '0004_projection_cas_blocks'
+      '0004_projection_cas_blocks',
+      '0005_auto_classification_permission'
     ])
 
     const tables = database.connection
@@ -135,9 +138,16 @@ describe('Session migrations', () => {
         'goals_session_status',
         'model_step_projections_session',
         'model_step_projections_session_run',
-        'projection_blob_refs_digest'
+        'projection_blob_refs_digest',
+        'retained_user_intents_session_seq'
       ])
     )
+
+    const authColumns = database.connection
+      .prepare<[], { name: string }>('PRAGMA table_info(authorization_decisions)')
+      .all()
+      .map((row) => row.name)
+    expect(authColumns).toEqual(expect.arrayContaining(['decision_source', 'rationale']))
 
     const projectionColumns = database.connection
       .prepare<[], { name: string }>('PRAGMA table_info(model_step_projections)')
@@ -340,5 +350,127 @@ describe('Session migrations', () => {
     expect(blobs.stat(blobB.digest)?.refCount).toBe(0)
     expect(blobs.pruneUnreferenced()).toBe(3)
     expect(db.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
+  })
+
+  it('user upgrades a 0004 database when 0005 applies, then retained intents and classifier columns work without losing existing rows', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v5-upgrade-'))
+    paths.push(directory)
+
+    const preUpgrade = new Database(join(directory, 'sessions.db'))
+    try {
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 4)) {
+        preUpgrade.exec(migration.sql)
+        preUpgrade
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(migration.id, 1)
+      }
+      preUpgrade
+        .prepare(
+          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+        )
+        .run('session-v4', 'Pre-0005')
+      preUpgrade
+        .prepare(
+          `INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+           VALUES ('turn-v4', 'session-v4', 'main', 1, 1, 1)`
+        )
+        .run()
+      preUpgrade
+        .prepare(
+          `INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+           VALUES ('run-v4', 'session-v4', 'main', 'turn-v4', 1, 'req-v4', 'completed', 1)`
+        )
+        .run()
+      preUpgrade
+        .prepare(
+          `INSERT INTO authorization_decisions (
+             id, tx_id, session_id, run_id, tool_call_id, tool_name, args_sha256,
+             decision, reason, actor, entry_hash, created_at
+           ) VALUES ('dec-v4', 1, 'session-v4', 'run-v4', 'call-1', 'Read', ?, 'auto_approved', 'Legacy policy', 'policy', ?, 10)`
+        )
+        .run('a'.repeat(64), 'b'.repeat(64))
+      preUpgrade
+        .prepare(
+          `INSERT INTO auxiliary_model_steps (
+             id, session_id, run_id, source_kind, trace_id, span_id,
+             role, total_tokens, duration_ms, created_tx, created_at
+           ) VALUES ('aux-v4', 'session-v4', 'run-v4', 'subagent_step', 'trace-1', 'span-1', 'explorer', 250, 80, 1, 20)`
+        )
+        .run()
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+
+    const db = upgraded.connection
+    const legacyDecision = db
+      .prepare<[], { id: string; decision_source: string | null; rationale: string | null }>(
+        "SELECT id, decision_source, rationale FROM authorization_decisions WHERE id = 'dec-v4'"
+      )
+      .get()
+    expect(legacyDecision).toEqual({
+      id: 'dec-v4',
+      decision_source: null,
+      rationale: null
+    })
+
+    // Invalid decision_source values fail the CHECK constraint.
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO authorization_decisions (
+             id, tx_id, session_id, run_id, tool_call_id, tool_name, args_sha256,
+             decision, reason, actor, decision_source, entry_hash, created_at
+           ) VALUES ('dec-bad', 2, 'session-v4', 'run-v4', 'call-2', 'Bash', ?, 'auto_approved', 'bad', 'policy', 'bogus', ?, 11)`
+        )
+        .run('c'.repeat(64), 'd'.repeat(64))
+    ).toThrow(/CHECK/i)
+
+    // Pre-existing auxiliary step survives and new classifier_step inserts cleanly.
+    const existingAux = db
+      .prepare<[], { id: string; source_kind: string; total_tokens: number }>(
+        "SELECT id, source_kind, total_tokens FROM auxiliary_model_steps WHERE id = 'aux-v4'"
+      )
+      .get()
+    expect(existingAux).toEqual({
+      id: 'aux-v4',
+      source_kind: 'subagent_step',
+      total_tokens: 250
+    })
+
+    db.prepare(
+      `INSERT INTO auxiliary_model_steps (
+         id, session_id, run_id, source_kind, trace_id, span_id,
+         role, total_tokens, duration_ms, created_tx, created_at
+       ) VALUES ('aux-cls', 'session-v4', 'run-v4', 'classifier_step', 'trace-1', 'span-2', 'classifier', 90, 35, 2, 30)`
+    ).run()
+    expect(
+      db.prepare("SELECT source_kind FROM auxiliary_model_steps WHERE id = 'aux-cls'").pluck().get()
+    ).toBe('classifier_step')
+
+    // retained_user_intents enforces UNIQUE(session_id, seq) and cascades on session delete.
+    db.prepare(
+      `INSERT INTO retained_user_intents (id, session_id, seq, kind, content, content_hash, created_at)
+       VALUES ('ri-1', 'session-v4', 1, 'user_message', 'Do not delete prod', ?, 40)`
+    ).run('e'.repeat(64))
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO retained_user_intents (id, session_id, seq, kind, content, content_hash, created_at)
+           VALUES ('ri-dup', 'session-v4', 1, 'user_message', 'Duplicate seq', ?, 41)`
+        )
+        .run('f'.repeat(64))
+    ).toThrow(/UNIQUE/i)
+
+    db.prepare('DELETE FROM sessions WHERE id = ?').run('session-v4')
+    expect(db.prepare('SELECT COUNT(*) FROM retained_user_intents').pluck().get()).toBe(0)
+    expect(db.prepare('SELECT COUNT(*) FROM auxiliary_model_steps').pluck().get()).toBe(0)
   })
 })

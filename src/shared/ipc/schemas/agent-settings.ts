@@ -38,6 +38,23 @@ const PromptPresetSchema = z.enum(['standard', 'frontier', 'minimal'])
 const BashSandboxModeSchema = z.enum(['auto', 'seatbelt', 'bwrap', 'none'])
 
 const permissionBehavior = z.enum(['default', 'ask', 'block'])
+
+const AutoClassifySettingsSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  model: z.string().trim().min(1).max(256).optional(),
+  timeoutMs: z.int().min(3_000).max(60_000).default(15_000),
+  maxConsecutiveDenials: z.int().min(1).max(20).default(3),
+  maxWindowDenials: z.int().min(1).max(50).default(10)
+})
+
+const AutoClassifySettingsPatchSchema = z.strictObject({
+  enabled: z.boolean(),
+  model: z.string().trim().min(1).max(256).optional(),
+  timeoutMs: z.int().min(3_000).max(60_000),
+  maxConsecutiveDenials: z.int().min(1).max(20),
+  maxWindowDenials: z.int().min(1).max(50)
+})
+
 const AgentPermissionsSchema = z.strictObject({
   read: permissionBehavior.default('default'),
   change: permissionBehavior.default('default'),
@@ -46,7 +63,8 @@ const AgentPermissionsSchema = z.strictObject({
   memory: permissionBehavior.default('default'),
   autoAllowSafeCommands: z.boolean().default(false),
   protectSensitiveReads: z.boolean().default(true),
-  blockDangerousCommands: z.boolean().default(true)
+  blockDangerousCommands: z.boolean().default(true),
+  autoClassify: AutoClassifySettingsSchema.prefault({})
 })
 
 const AgentPermissionsPatchSchema = z.strictObject({
@@ -57,7 +75,8 @@ const AgentPermissionsPatchSchema = z.strictObject({
   memory: permissionBehavior.optional(),
   autoAllowSafeCommands: z.boolean().optional(),
   protectSensitiveReads: z.boolean().optional(),
-  blockDangerousCommands: z.boolean().optional()
+  blockDangerousCommands: z.boolean().optional(),
+  autoClassify: AutoClassifySettingsPatchSchema.optional()
 })
 
 const deniedReadPathsField = z
@@ -242,6 +261,7 @@ const AgentSettingsSchema = z
   )
 
 type AgentSettings = z.output<typeof AgentSettingsSchema>
+type AutoClassifySettings = z.output<typeof AutoClassifySettingsSchema>
 type HookRule = z.output<typeof HookRuleSchema>
 type ResearchRole = z.output<typeof role>
 type SandboxSettings = z.output<typeof SandboxSettingsSchema>
@@ -275,6 +295,7 @@ function matchesHook(
 
 export type {
   AgentSettings,
+  AutoClassifySettings,
   BashSandboxModeSetting,
   ExcludableToolName,
   HarnessSettings,
@@ -291,6 +312,8 @@ export {
   AgentResearchPatchSchema,
   AgentResearchSchema,
   AgentSettingsSchema,
+  AutoClassifySettingsPatchSchema,
+  AutoClassifySettingsSchema,
   BashSandboxModeSchema,
   EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,

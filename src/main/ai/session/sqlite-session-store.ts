@@ -54,10 +54,15 @@ import type {
   PendingTurnContext,
   TurnRunHandle as AgentTurnHandle
 } from '@mico/coding-agent'
-import { AuthorizationLedger } from './authorization-ledger'
+import {
+  AuthorizationLedger,
+  type AuthorizationDecisionSource,
+  type AuthorizationLedgerDecision
+} from './authorization-ledger'
 import { AuxiliaryUsageStore } from './auxiliary-usage'
 import { DurableApprovalStore } from './durable-approvals'
 import { GoalRunner } from './goal-runner'
+import { RetainedUserIntentStore } from './retained-intents'
 import { SessionTaskGraphStore } from './task-graph'
 import {
   type CompactionNotice,
@@ -94,6 +99,59 @@ const NON_EXECUTED_ERROR_KINDS = new Set([
   'not_found',
   'aborted'
 ])
+
+const CLASSIFIER_REASON_PREFIX = 'classifier:'
+
+const USER_AUTHORIZATION_DECISIONS = new Set<AuthorizationLedgerDecision>([
+  'user_approved',
+  'user_denied',
+  'user_modified'
+])
+
+function extractVerbatimUserMessageText(message: ChatMessage): string | null {
+  if (message.role !== 'user') return null
+  const textParts: string[] = []
+  for (const part of message.parts) {
+    if (part.type === 'text' && part.text.trim().length > 0) {
+      textParts.push(part.text)
+    }
+  }
+  if (textParts.length === 0) return null
+  return textParts.join('\n')
+}
+
+type AuthorizationAttribution = {
+  readonly actor: string
+  readonly decisionSource: AuthorizationDecisionSource
+  readonly rationale: string | null
+}
+
+function resolveAuthorizationAttribution(input: {
+  readonly decision: AuthorizationLedgerDecision
+  readonly reason: string
+}): AuthorizationAttribution {
+  if (input.reason.startsWith(CLASSIFIER_REASON_PREFIX)) {
+    const rationale = input.reason.slice(CLASSIFIER_REASON_PREFIX.length).trim() || null
+    return {
+      actor: 'classifier',
+      decisionSource: 'classifier',
+      rationale
+    }
+  }
+  if (USER_AUTHORIZATION_DECISIONS.has(input.decision)) {
+    return {
+      actor: 'user',
+      decisionSource: 'user',
+      rationale: null
+    }
+  }
+  return {
+    actor:
+      input.decision === 'auto_approved' || input.decision === 'policy_blocked' ? 'policy' : 'user',
+    decisionSource: 'policy',
+    rationale: null
+  }
+}
 
 function computeExecutionWitnessDigest(
   runId: string,
@@ -342,6 +400,7 @@ class SqliteSessionStore implements SessionStore {
   readonly taskGraph: SessionTaskGraphStore
   readonly durableApprovals: DurableApprovalStore
   readonly goalRunner: GoalRunner
+  readonly #retainedIntents: RetainedUserIntentStore
   private readonly dependencies: {
     database: SessionDatabase
     createId: () => string
@@ -381,6 +440,7 @@ class SqliteSessionStore implements SessionStore {
     this.taskGraph = new SessionTaskGraphStore({ database, now })
     this.durableApprovals = new DurableApprovalStore({ database, createId, now })
     this.goalRunner = new GoalRunner({ database, createId, now })
+    this.#retainedIntents = new RetainedUserIntentStore({ database, createId, now })
     this.eventLog = new SessionEventLog(this.dependencies)
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
@@ -392,6 +452,10 @@ class SqliteSessionStore implements SessionStore {
       this.followUps,
       this.steering
     )
+  }
+
+  get retainedIntents(): RetainedUserIntentStore {
+    return this.#retainedIntents
   }
 
   private get leases(): SessionLeaseManager {
@@ -564,8 +628,10 @@ class SqliteSessionStore implements SessionStore {
     }
   ): void {
     this.findSession(input.sessionId)
-    const actor =
-      input.decision === 'auto_approved' || input.decision === 'policy_blocked' ? 'policy' : 'user'
+    const { actor, decisionSource, rationale } = resolveAuthorizationAttribution({
+      decision: input.decision,
+      reason: input.reason
+    })
     this.authorizationLedger.recordDecision({
       sessionId: input.sessionId,
       runId: input.runId ?? null,
@@ -579,7 +645,9 @@ class SqliteSessionStore implements SessionStore {
       actor,
       ruleScope: input.ruleScope ?? null,
       modifiedArgsSha256: input.modifiedArgsSha256 ?? null,
-      feedback: input.feedback ?? null
+      feedback: input.feedback ?? null,
+      decisionSource,
+      rationale
     })
   }
 
@@ -1559,7 +1627,21 @@ class SqliteSessionStore implements SessionStore {
       this.assertNoCompaction(request.input.sessionId)
       if (request.kind === 'retry') return this.runs.retry(request.input)
       this.findSession(request.input.sessionId)
-      return this.runs.start(request.input)
+      const isIdempotentReplay =
+        this.eventLog.findRunByRequestId(request.input.sessionId, request.input.requestId) !==
+        undefined
+      const accepted = this.runs.start(request.input)
+      if (!isIdempotentReplay) {
+        const verbatimText = extractVerbatimUserMessageText(request.input.userMessage)
+        if (verbatimText !== null) {
+          this.#retainedIntents.record({
+            sessionId: request.input.sessionId,
+            kind: 'user_message',
+            content: verbatimText
+          })
+        }
+      }
+      return accepted
     })
   }
 

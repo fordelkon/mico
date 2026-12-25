@@ -3,7 +3,8 @@ import {
   createLocalBashOperations,
   resolveActiveBashSandbox,
   type CodingAgentOptions,
-  type ToolInterceptors
+  type ToolInterceptors,
+  type ToolPermissionOptions
 } from '@mico/coding-agent'
 import { READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/coding-agent/contracts'
 import {
@@ -23,6 +24,7 @@ type AgentPolicyContext = {
   workspace?: WorkspacePreferences
   network?: NetworkPreferences
   userDataDir?: string
+  classifyPermission?: ToolPermissionOptions['classifyPermission']
 }
 
 function buildDeniedReadPaths(
@@ -171,6 +173,11 @@ function createAgentPolicy(
     appendSystemPrompt: settings.appendSystemPrompt || undefined,
     discoverGuidance,
     interceptors
+  }
+
+  if (permissions.autoClassify.enabled && context.classifyPermission) {
+    policy.classifyPermission = context.classifyPermission
+    policy.classifyPermissionTimeoutMs = permissions.autoClassify.timeoutMs
   }
 
   if (context.desktop) {

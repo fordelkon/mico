@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
+
+import { canonicalJson } from '@main/data/canonical-json'
+import type { SessionDatabase } from '@main/data/sessions/database'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { SessionDatabase } from '@main/data/sessions/database'
 import { AuthorizationLedger } from './authorization-ledger'
 import { openSessionDatabase, removeTemporaryPaths } from './test-helpers'
 
@@ -295,5 +298,188 @@ describe('AuthorizationLedger', () => {
     expect(attemptedReset.privateDataRead).toBe(true)
     expect(attemptedReset.untrustedExternalIngested).toBe(true)
     expect(attemptedReset.taintedAtTx).toBe(afterExternal.taintedAtTx)
+  })
+
+  it('user mixes legacy null-source rows with classifier rows when verifying ledger, then backward-compatible hash chain validates cleanly', async () => {
+    const database = await openSessionDatabase()
+    insertSessionRow(database, 'session-compat')
+
+    // Construct a genuine legacy pre-0005 row whose hash omits decisionSource and rationale.
+    const legacyCanonical = canonicalJson({
+      id: 'dec-legacy',
+      txId: 1,
+      sessionId: 'session-compat',
+      runId: null,
+      stepIndex: null,
+      approvalId: null,
+      toolCallId: 'call-legacy',
+      toolName: 'Read',
+      argsSha256: '1'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'Auto-approved Read by legacy policy.',
+      intent: null,
+      sandboxMode: null,
+      actor: 'policy',
+      ruleScopeJson: null,
+      modifiedArgsSha256: null,
+      feedback: null,
+      createdAt: 10_000
+    })
+    const legacyEntryHash = createHash('sha256').update(legacyCanonical).digest('hex')
+
+    database.connection
+      .prepare(
+        `INSERT INTO authorization_decisions (
+           id, tx_id, session_id, run_id, step_index, approval_id,
+           tool_call_id, tool_name, args_sha256, decision, reason,
+           intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
+           feedback, decision_source, rationale, discharged_at, witness_digest,
+           prev_hash, entry_hash, created_at
+         ) VALUES (
+           'dec-legacy', 1, 'session-compat', NULL, NULL, NULL,
+           'call-legacy', 'Read', ?, 'auto_approved', 'Auto-approved Read by legacy policy.',
+           NULL, NULL, 'policy', NULL, NULL,
+           NULL, NULL, NULL, NULL, NULL,
+           NULL, ?, 10000
+         )`
+      )
+      .run('1'.repeat(64), legacyEntryHash)
+
+    let counter = 0
+    const ledger = new AuthorizationLedger({
+      database,
+      createId: () => `dec-new-${++counter}`,
+      now: () => 20_000 + counter
+    })
+
+    const classifierDecision = ledger.recordDecision({
+      sessionId: 'session-compat',
+      toolCallId: 'call-cls',
+      toolName: 'Edit',
+      argsSha256: '2'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'classifier: Edit aligns with user request.',
+      actor: 'classifier',
+      decisionSource: 'classifier',
+      rationale: 'Edit aligns with user request.'
+    })
+
+    const userDecision = ledger.recordDecision({
+      sessionId: 'session-compat',
+      toolCallId: 'call-usr',
+      toolName: 'Bash',
+      argsSha256: '3'.repeat(64),
+      decision: 'user_approved',
+      reason: 'User approved command.',
+      actor: 'user',
+      decisionSource: 'user'
+    })
+
+    expect(classifierDecision.prevHash).toBe(legacyEntryHash)
+    expect(classifierDecision.decisionSource).toBe('classifier')
+    expect(classifierDecision.rationale).toBe('Edit aligns with user request.')
+    expect(userDecision.prevHash).toBe(classifierDecision.entryHash)
+    expect(userDecision.decisionSource).toBe('user')
+    expect(userDecision.rationale).toBeNull()
+
+    expect(ledger.verifyChain('session-compat')).toEqual({ valid: true, count: 3 })
+    const listed = ledger.listDecisions('session-compat')
+    expect(
+      listed.map((row) => ({ id: row.id, source: row.decisionSource, rationale: row.rationale }))
+    ).toEqual([
+      { id: 'dec-legacy', source: null, rationale: null },
+      { id: 'dec-new-1', source: 'classifier', rationale: 'Edit aligns with user request.' },
+      { id: 'dec-new-2', source: 'user', rationale: null }
+    ])
+  })
+
+  it('user tampers with decision_source or rationale when verifying integrity, then verifyChain flags the exact broken entry', async () => {
+    const database = await openSessionDatabase()
+    insertSessionRow(database, 'session-tamper-source')
+    insertSessionRow(database, 'session-tamper-rationale')
+    insertSessionRow(database, 'session-tamper-nullify')
+    insertSessionRow(database, 'session-tamper-inject-legacy')
+
+    const ledger = new AuthorizationLedger({ database, now: () => 30_000 })
+
+    const rowA = ledger.recordDecision({
+      id: 'dec-src',
+      sessionId: 'session-tamper-source',
+      toolCallId: 'c1',
+      toolName: 'Edit',
+      argsSha256: '1'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'classifier: Safe edit.',
+      actor: 'classifier',
+      decisionSource: 'classifier',
+      rationale: 'Safe edit.'
+    })
+    database.connection
+      .prepare('UPDATE authorization_decisions SET decision_source = ? WHERE id = ?')
+      .run('user', rowA.id)
+    expect(ledger.verifyChain('session-tamper-source')).toMatchObject({
+      valid: false,
+      brokenAtId: 'dec-src'
+    })
+
+    const rowB = ledger.recordDecision({
+      id: 'dec-rat',
+      sessionId: 'session-tamper-rationale',
+      toolCallId: 'c2',
+      toolName: 'Edit',
+      argsSha256: '2'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'classifier: Safe edit.',
+      actor: 'classifier',
+      decisionSource: 'classifier',
+      rationale: 'Safe edit.'
+    })
+    database.connection
+      .prepare('UPDATE authorization_decisions SET rationale = ? WHERE id = ?')
+      .run('Forged rationale.', rowB.id)
+    expect(ledger.verifyChain('session-tamper-rationale')).toMatchObject({
+      valid: false,
+      brokenAtId: 'dec-rat'
+    })
+
+    const rowC = ledger.recordDecision({
+      id: 'dec-null',
+      sessionId: 'session-tamper-nullify',
+      toolCallId: 'c3',
+      toolName: 'Edit',
+      argsSha256: '3'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'classifier: Safe edit.',
+      actor: 'classifier',
+      decisionSource: 'classifier',
+      rationale: 'Safe edit.'
+    })
+    database.connection
+      .prepare(
+        'UPDATE authorization_decisions SET decision_source = NULL, rationale = NULL WHERE id = ?'
+      )
+      .run(rowC.id)
+    expect(ledger.verifyChain('session-tamper-nullify')).toMatchObject({
+      valid: false,
+      brokenAtId: 'dec-null'
+    })
+
+    const rowD = ledger.recordDecision({
+      id: 'dec-legacy-row',
+      sessionId: 'session-tamper-inject-legacy',
+      toolCallId: 'c4',
+      toolName: 'Read',
+      argsSha256: '4'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'Legacy auto-approved read.',
+      actor: 'policy'
+    })
+    database.connection
+      .prepare('UPDATE authorization_decisions SET decision_source = ? WHERE id = ?')
+      .run('classifier', rowD.id)
+    expect(ledger.verifyChain('session-tamper-inject-legacy')).toMatchObject({
+      valid: false,
+      brokenAtId: 'dec-legacy-row'
+    })
   })
 })

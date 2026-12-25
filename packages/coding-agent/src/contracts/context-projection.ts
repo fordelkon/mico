@@ -390,7 +390,7 @@ const ContextProjectionArtifactPreviewSchema = z.object({
 const ContextProjectionAuxiliaryStepSchema = z.object({
   id: z.string().min(1),
   runId: z.string().min(1).nullable(),
-  sourceKind: z.enum(['subagent_step', 'critic_step', 'compaction_step']),
+  sourceKind: z.enum(['subagent_step', 'critic_step', 'compaction_step', 'classifier_step']),
   role: z.string().nullable(),
   modelId: z.string().nullable(),
   providerId: z.string().nullable(),
