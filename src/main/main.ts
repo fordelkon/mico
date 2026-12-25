@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
-import { app, dialog } from 'electron'
 import { IpcChannel } from '@shared/IpcChannel'
+import { app, dialog } from 'electron'
 import { McpServers } from './ai/mcp'
 import { Memories } from './ai/memory'
 import { Models } from './ai/models'
@@ -17,6 +17,7 @@ import { PreferencesStore } from './desktop/preferences'
 import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
 import { TaskScheduler } from './desktop/task-scheduler'
 import { SystemTray } from './desktop/tray'
+import { WorkspaceTerminalManager } from './desktop/workspace-terminal'
 import { sendIpcEvent } from './ipc/define-channel'
 import { registerIpc } from './ipc/register'
 import { SystemSettings } from './ipc/system-settings'
@@ -36,6 +37,7 @@ type MainServices = {
   catalogDatabase: CatalogDatabase
   sessionDatabase: SessionDatabase
   tray: SystemTray
+  terminal: WorkspaceTerminalManager
   workspace: Workspaces
 }
 
@@ -176,6 +178,7 @@ async function createMainServices(): Promise<MainServices> {
 
   mainWindow.initialize()
   tray.initialize()
+  const terminal = new WorkspaceTerminalManager()
 
   const services: MainServices = {
     preferences,
@@ -191,6 +194,7 @@ async function createMainServices(): Promise<MainServices> {
     catalogDatabase,
     sessionDatabase,
     tray,
+    terminal,
     workspace
   }
   servicesRef = services
@@ -202,6 +206,7 @@ function startApp(services: MainServices): void {
     activity: new DesktopActivity(() => services.preferences.get().desktop),
     preferences: services.preferences,
     tasks: services.tasks,
+    terminal: services.terminal,
     secretVault: services.secretVault,
     systemSettings: services.systemSettings,
     memories: services.memories,
@@ -281,7 +286,11 @@ if (gotTheLock) {
     confirm: () => confirmQuitDialog(services),
     prepareToQuit: async () => {
       await startup
-      services?.tasks.dispose()
+      try {
+        services?.tasks.dispose()
+      } finally {
+        services?.terminal.dispose()
+      }
       services?.tray.beginQuit()
       services?.sessionHost.agent.beginShutdown()
       const mcpClose = services?.mcp.close()
@@ -300,21 +309,25 @@ if (gotTheLock) {
         services?.tasks.dispose()
       } finally {
         try {
-          services?.sessionHost.agent.dispose()
+          services?.terminal.dispose()
         } finally {
           try {
-            services?.models.close()
+            services?.sessionHost.agent.dispose()
           } finally {
             try {
-              services?.memories.close()
+              services?.models.close()
             } finally {
               try {
-                services?.catalogDatabase.close()
+                services?.memories.close()
               } finally {
                 try {
-                  services?.sessionDatabase.close()
+                  services?.catalogDatabase.close()
                 } finally {
-                  services?.tray.dispose()
+                  try {
+                    services?.sessionDatabase.close()
+                  } finally {
+                    services?.tray.dispose()
+                  }
                 }
               }
             }

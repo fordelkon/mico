@@ -1,25 +1,31 @@
 import type { ReadOptions } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
-import { IpcChannel } from '@shared/IpcChannel'
-import Database from 'better-sqlite3'
-import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
-import { describe, expect, it, vi } from 'vitest'
 import type { McpServers } from '@main/ai/mcp'
+import type { Memories } from '@main/ai/memory'
 import { Models } from '@main/ai/models'
 import type { SessionHost } from '@main/ai/session'
 import { Workspaces } from '@main/ai/workspace'
 import { ProviderDatabase } from '@main/data/providers/database'
-import type { AppearancePreferences } from '@main/desktop/appearance-preferences'
-import type { MainWindow } from '@main/desktop/main-window'
-import { registerIpc } from './register'
-
-import type { Memories } from '@main/ai/memory'
-import type { PreferencesStore } from '@main/desktop/preferences'
-import type { SystemSettings } from './system-settings'
 import type { DesktopActivity } from '@main/desktop/activity'
+import type { AppearancePreferences } from '@main/desktop/appearance-preferences'
+import type { OpenExternalAppInput } from '@main/desktop/external-apps'
+import type { MainWindow } from '@main/desktop/main-window'
+import type { PreferencesStore } from '@main/desktop/preferences'
+import {
+  type TerminalProcessHandle,
+  WorkspaceTerminalManager
+} from '@main/desktop/workspace-terminal'
+import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import { IpcChannel } from '@shared/IpcChannel'
+import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
+import Database from 'better-sqlite3'
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
+import { describe, expect, it, vi } from 'vitest'
+import { registerIpc } from './register'
+import type { SystemSettings } from './system-settings'
+
 type Handler = Parameters<IpcMain['handle']>[1]
 // SAFETY: structural subset of the fs FileHandle that the IPC attachment handlers consume;
 // the offset union mirrors both fs read overloads so the double stays assignable to the real handle.
@@ -45,7 +51,7 @@ function createFileHandle(bytes: Uint8Array, maxChunkSize = bytes.byteLength) {
   }
 }
 
-function createHarness(options: { hasWindow?: boolean } = {}) {
+function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTerminalManager } = {}) {
   const handlers = new Map<string, Handler>()
   // SAFETY: structural subset of BrowserWindow with only the state accessors
   // the window-control handlers call directly; the full window is never used.
@@ -94,6 +100,11 @@ function createHarness(options: { hasWindow?: boolean } = {}) {
     listSessions: vi.fn<SessionHost['sessions']['listSessions']>(),
     loadSession: vi.fn<SessionHost['sessions']['loadSession']>(),
     getSessionDiagnostics: vi.fn<SessionHost['sessions']['getSessionDiagnostics']>(),
+    getSessionContextProjections: vi.fn<SessionHost['sessions']['getSessionContextProjections']>(),
+    getStepContextProjectionDetail:
+      vi.fn<SessionHost['sessions']['getStepContextProjectionDetail']>(),
+    readArtifactPreview: vi.fn<SessionHost['sessions']['readArtifactPreview']>(),
+    getSessionPlanState: vi.fn<SessionHost['sessions']['getSessionPlanState']>(),
     updateFollowUps: vi.fn<SessionHost['sessions']['updateFollowUps']>(),
     renameSession: vi.fn<SessionHost['sessions']['renameSession']>()
   }
@@ -113,9 +124,18 @@ function createHarness(options: { hasWindow?: boolean } = {}) {
     getProjectContext: vi.fn<Workspaces['getProjectContext']>(),
     listProjects: vi.fn<Workspaces['listProjects']>(),
     renameProject: vi.fn<Workspaces['renameProject']>(),
-    setDefaultProject: vi.fn<Workspaces['setDefaultProject']>()
+    setDefaultProject: vi.fn<Workspaces['setDefaultProject']>(),
+    listFiles: vi.fn<Workspaces['listFiles']>(),
+    readFilePreview: vi.fn<Workspaces['readFilePreview']>(),
+    gitChanges: vi.fn<Workspaces['gitChanges']>(),
+    gitFileDiff: vi.fn<Workspaces['gitFileDiff']>()
   })
   const openPath = vi.fn<(fullPath: string) => Promise<string>>().mockResolvedValue('')
+  const showItemInFolder = vi.fn<(fullPath: string) => void>()
+  const externalApps = {
+    list: vi.fn<() => Promise<readonly ExternalAppDescriptor[]>>().mockResolvedValue([]),
+    open: vi.fn<(input: OpenExternalAppInput) => Promise<void>>().mockResolvedValue(undefined)
+  }
   const pickCodeDocuments =
     vi.fn<(window: BrowserWindow) => Promise<{ canceled: boolean; filePaths: string[] }>>()
   pickCodeDocuments.mockResolvedValue({ canceled: true, filePaths: [] })
@@ -135,6 +155,7 @@ function createHarness(options: { hasWindow?: boolean } = {}) {
   registerIpc(
     {
       activity,
+      terminal: options.terminal,
       memories: { manage: vi.fn<Memories['manage']>() },
       systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
       preferences: {
@@ -176,6 +197,8 @@ function createHarness(options: { hasWindow?: boolean } = {}) {
       // SAFETY: The chat handlers only use this value to establish a trusted calling window.
       getWindow: () => (options.hasWindow === false ? null : window),
       openPath,
+      showItemInFolder,
+      externalApps,
       pickDirectory: async () => undefined,
       pickCodeDocuments,
       openFile,
@@ -187,6 +210,7 @@ function createHarness(options: { hasWindow?: boolean } = {}) {
     activity,
     confirmMcpProgram,
     discover,
+    externalApps,
     turnExecutor,
     modelProfile,
     handlers,
@@ -196,6 +220,7 @@ function createHarness(options: { hasWindow?: boolean } = {}) {
     session,
     sessionCompactor,
     openPath,
+    showItemInFolder,
     pickCodeDocuments,
     openFile,
     stat,
@@ -235,6 +260,10 @@ function createEvent({
   trusted?: boolean
 }) {
   const destroyedListeners: Array<() => void> = []
+  const goneListeners: Array<() => void> = []
+  const navigationListeners: Array<
+    (details: { isMainFrame: boolean; isSameDocument: boolean }) => void
+  > = []
   const senderFrame = { isDestroyed: vi.fn<() => boolean>(() => frameDestroyed) }
   const sender = {
     id,
@@ -248,7 +277,14 @@ function createEvent({
         event: string,
         listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void
       ) => void
-    >(),
+    >((event, listener) => {
+      if (event === 'render-process-gone') {
+        goneListeners.push(() => listener({ isMainFrame: true, isSameDocument: false }))
+      }
+      if (event === 'did-start-navigation') {
+        navigationListeners.push(listener)
+      }
+    }),
     send: vi.fn<(channel: string, ...args: unknown[]) => void>()
   }
   const invokingFrame = isMainFrame ? sender.mainFrame : {}
@@ -259,7 +295,7 @@ function createEvent({
     senderFrame: invokingFrame
   })
 
-  return { destroyedListeners, event, sender, trusted }
+  return { destroyedListeners, event, goneListeners, navigationListeners, sender, trusted }
 }
 
 const startTurnRequest = {
@@ -1012,6 +1048,105 @@ describe('registerIpc workspace handlers', () => {
       'Invalid workspace project ID'
     )
   })
+
+  it('user lists external apps when invoking IPC, then detected descriptors return through the contract', async () => {
+    const { handlers, externalApps, event } = createHarness()
+    const detected: readonly ExternalAppDescriptor[] = [
+      { id: 'terminal', name: 'Terminal', category: 'terminal' },
+      { id: 'vscode', name: 'VS Code', category: 'editor' },
+      { id: 'file-manager', name: 'Finder', category: 'file-manager' }
+    ]
+    externalApps.list.mockResolvedValue(detected)
+
+    await expect(
+      handlers.get(IpcChannel.Workspaces_ListExternalApps)?.(event, undefined)
+    ).resolves.toEqual({ apps: detected })
+    expect(externalApps.list).toHaveBeenCalledOnce()
+  })
+
+  it('user opens a workspace root or contained file externally when paths are valid, then escapes are blocked before launch', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'mico-open-external-'))
+    try {
+      const root = join(parent, 'repo')
+      const outside = join(parent, 'outside.txt')
+      await mkdir(join(root, 'src'), { recursive: true })
+      await writeFile(join(root, 'src', 'app.ts'), 'export const ok = true\n')
+      await writeFile(outside, 'secret')
+      await symlink(outside, join(root, 'escape.txt'))
+      await symlink(join(parent, 'missing.txt'), join(root, 'dangling.txt'))
+
+      const realRoot = await realpath(root)
+      const { handlers, externalApps, workspace, event } = createHarness()
+      workspace.getProjectContext.mockReturnValue({
+        kind: 'project',
+        projectId: 'project-1',
+        rootPath: root
+      })
+
+      await expect(
+        handlers.get(IpcChannel.Workspaces_OpenExternal)?.(event, {
+          projectId: 'project-1',
+          appId: 'terminal'
+        })
+      ).resolves.toBeUndefined()
+      expect(externalApps.open).toHaveBeenNthCalledWith(1, {
+        rootPath: realRoot,
+        targetPath: realRoot,
+        isFile: false,
+        appId: 'terminal'
+      })
+
+      await expect(
+        handlers.get(IpcChannel.Workspaces_OpenExternal)?.(event, {
+          projectId: 'project-1',
+          appId: 'vscode',
+          relativePath: 'src/app.ts'
+        })
+      ).resolves.toBeUndefined()
+      expect(externalApps.open).toHaveBeenNthCalledWith(2, {
+        rootPath: realRoot,
+        targetPath: join(realRoot, 'src', 'app.ts'),
+        isFile: true,
+        appId: 'vscode'
+      })
+
+      for (const [badPath, expectedError] of [
+        ['../outside.txt', /escapes workspace root/],
+        ['/etc/passwd', /must be relative/],
+        ['escape.txt', /escapes workspace root/],
+        ['dangling.txt', /ENOENT/]
+      ] as const) {
+        await expect(
+          handlers.get(IpcChannel.Workspaces_OpenExternal)?.(event, {
+            projectId: 'project-1',
+            appId: 'vscode',
+            relativePath: badPath
+          })
+        ).rejects.toThrow(expectedError)
+      }
+      expect(externalApps.open).toHaveBeenCalledTimes(2)
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    { projectId: 'project-1', appId: 'bash' },
+    { projectId: '', appId: 'vscode' },
+    { projectId: 'project-1', appId: 'vscode', relativePath: '   ' },
+    { projectId: 'project-1', appId: 'vscode', extra: true }
+  ])(
+    'user submits an invalid external launch request when invoking IPC, then it rejects without launching',
+    (invalidRequest) => {
+      const { handlers, externalApps, workspace, event } = createHarness()
+
+      expect(() =>
+        handlers.get(IpcChannel.Workspaces_OpenExternal)?.(event, invalidRequest)
+      ).toThrow('Invalid external app launch request')
+      expect(workspace.getProjectContext).not.toHaveBeenCalled()
+      expect(externalApps.open).not.toHaveBeenCalled()
+    }
+  )
 })
 
 describe('registerIpc theme handlers', () => {
@@ -1036,4 +1171,395 @@ describe('registerIpc theme handlers', () => {
     ).toThrow('Invalid theme preferences')
     expect(appearancePreferences.setThemePreferences).not.toHaveBeenCalled()
   })
+
+  it('user requests session context projections when input is valid, then IPC validates and delegates to the session owner', async () => {
+    const { handlers, session, event } = createHarness()
+    const overview = {
+      sessionId: 'session-1',
+      diagnostics: {
+        sessionId: 'session-1',
+        turns: 1,
+        runs: 1,
+        failedRuns: 0,
+        interruptedRuns: 0,
+        cancelledRuns: 0,
+        modelSteps: 1,
+        toolCalls: 0,
+        toolSuccesses: 0,
+        toolFailures: 0,
+        updatesReceived: 0,
+        updatesApplied: 0,
+        checkpoints: 0,
+        compactionNotices: 0,
+        recent: []
+      },
+      steps: []
+    }
+    session.getSessionContextProjections.mockReturnValue(overview)
+    session.getStepContextProjectionDetail.mockReturnValue(null)
+
+    await expect(
+      Promise.resolve(handlers.get(IpcChannel.Sessions_ContextProjections)?.(event, 'session-1'))
+    ).resolves.toEqual(overview)
+    expect(session.getSessionContextProjections).toHaveBeenCalledWith('session-1')
+
+    await expect(
+      Promise.resolve(
+        handlers.get(IpcChannel.Sessions_ContextProjectionDetail)?.(event, {
+          sessionId: 'session-1',
+          runId: 'run-1',
+          stepIndex: 1
+        })
+      )
+    ).resolves.toBeNull()
+    expect(session.getStepContextProjectionDetail).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      runId: 'run-1',
+      stepIndex: 1
+    })
+
+    expect(() =>
+      handlers.get(IpcChannel.Sessions_ContextProjectionDetail)?.(event, {
+        sessionId: 'session-1',
+        runId: 'run-1',
+        stepIndex: 0
+      })
+    ).toThrow('Invalid context projection request')
+
+    const artifactPreview = {
+      handle: 'abcdef0123456789abcdef01',
+      text: 'Redacted [REDACTED_SECRET]',
+      rawBytes: 42,
+      truncated: false,
+      redactedSecretsCount: 1
+    }
+    session.readArtifactPreview.mockReturnValueOnce(artifactPreview).mockReturnValueOnce(null)
+
+    await expect(
+      Promise.resolve(
+        handlers.get(IpcChannel.Sessions_ReadArtifactPreview)?.(event, {
+          sessionId: 'session-1',
+          handle: 'abcdef0123456789abcdef01'
+        })
+      )
+    ).resolves.toEqual(artifactPreview)
+    expect(session.readArtifactPreview).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      handle: 'abcdef0123456789abcdef01'
+    })
+
+    await expect(
+      Promise.resolve(
+        handlers.get(IpcChannel.Sessions_ReadArtifactPreview)?.(event, {
+          sessionId: 'session-1',
+          handle: 'missing-handle'
+        })
+      )
+    ).resolves.toBeNull()
+
+    expect(() =>
+      handlers.get(IpcChannel.Sessions_ReadArtifactPreview)?.(event, {
+        sessionId: 'session-1',
+        handle: '   '
+      })
+    ).toThrow('Invalid artifact preview request')
+  })
+
+  it('user requests session plan state and workspace inspector views when inputs are valid, then IPC delegates cleanly', async () => {
+    const { handlers, session, workspace, event } = createHarness()
+    const planState = {
+      sessionId: 'session-1',
+      taskGraph: { graphRevision: 1, nodes: [] },
+      taskProgress: null,
+      constraints: [],
+      folds: [],
+      taint: { privateDataRead: false, untrustedExternalIngested: false }
+    }
+    session.getSessionPlanState.mockReturnValue(planState)
+    workspace.listFiles.mockResolvedValue({ projectId: 'project-1', entries: [], truncated: false })
+    workspace.readFilePreview.mockResolvedValue({
+      path: 'README.md',
+      text: '# Hello',
+      rawBytes: 7,
+      truncated: false,
+      isBinary: false,
+      redactedSecretsCount: 0,
+      language: 'md'
+    })
+    workspace.gitChanges.mockResolvedValue({
+      projectId: 'project-1',
+      isGitRepo: true,
+      branch: 'main',
+      files: [],
+      truncated: false
+    })
+    workspace.gitFileDiff.mockResolvedValue({
+      path: 'README.md',
+      diff: '@@ -1 +1 @@\n-old\n+new',
+      truncated: false,
+      isBinary: false,
+      redactedSecretsCount: 0
+    })
+
+    await expect(
+      Promise.resolve(handlers.get(IpcChannel.Sessions_PlanState)?.(event, 'session-1'))
+    ).resolves.toEqual(planState)
+    expect(session.getSessionPlanState).toHaveBeenCalledWith('session-1')
+
+    await expect(
+      handlers.get(IpcChannel.Workspaces_ListFiles)?.(event, 'project-1')
+    ).resolves.toMatchObject({ projectId: 'project-1', entries: [] })
+    await expect(
+      handlers.get(IpcChannel.Workspaces_ReadFilePreview)?.(event, {
+        projectId: 'project-1',
+        relativePath: 'README.md'
+      })
+    ).resolves.toMatchObject({ path: 'README.md', text: '# Hello' })
+    await expect(
+      handlers.get(IpcChannel.Workspaces_GitChanges)?.(event, 'project-1')
+    ).resolves.toMatchObject({ isGitRepo: true, branch: 'main' })
+    await expect(
+      handlers.get(IpcChannel.Workspaces_GitFileDiff)?.(event, {
+        projectId: 'project-1',
+        relativePath: 'README.md'
+      })
+    ).resolves.toMatchObject({ path: 'README.md' })
+
+    expect(() =>
+      handlers.get(IpcChannel.Workspaces_ReadFilePreview)?.(event, {
+        projectId: 'project-1',
+        relativePath: '   '
+      })
+    ).toThrow('Invalid workspace file preview request')
+  })
+})
+
+describe('registerIpc terminal handlers', () => {
+  function createTerminalFixture() {
+    const spawned: Array<{
+      readonly cwd: string
+      readonly cols: number
+      readonly rows: number
+      readonly writes: string[]
+      readonly resizes: Array<{ readonly cols: number; readonly rows: number }>
+      readonly emitData: (chunk: string) => void
+      readonly emitExit: (exitCode: number | null) => void
+      killCount: number
+    }> = []
+
+    let idCounter = 1
+    const terminal = new WorkspaceTerminalManager({
+      platform: 'darwin',
+      flushIntervalMs: 0,
+      flushMaxChars: 1,
+      createId: () => `term-${idCounter++}`,
+      now: () => 1_700_000_000_000,
+      processFactory: (input): TerminalProcessHandle => {
+        const dataListeners = new Set<(chunk: string) => void>()
+        const exitListeners = new Set<(exitCode: number | null) => void>()
+        const writes: string[] = []
+        const resizes: Array<{ readonly cols: number; readonly rows: number }> = []
+        const record = {
+          cwd: input.cwd,
+          cols: input.cols,
+          rows: input.rows,
+          writes,
+          resizes,
+          killCount: 0,
+          emitData: (chunk: string) => {
+            for (const listener of Array.from(dataListeners)) listener(chunk)
+          },
+          emitExit: (exitCode: number | null) => {
+            for (const listener of Array.from(exitListeners)) listener(exitCode)
+          }
+        }
+        spawned.push(record)
+        return {
+          write: (data) => record.writes.push(data),
+          resize: (cols, rows) => record.resizes.push({ cols, rows }),
+          kill: () => {
+            record.killCount += 1
+          },
+          onData: (listener) => {
+            dataListeners.add(listener)
+            return () => dataListeners.delete(listener)
+          },
+          onExit: (listener) => {
+            exitListeners.add(listener)
+            return () => exitListeners.delete(listener)
+          }
+        }
+      }
+    })
+
+    return { spawned, terminal }
+  }
+
+  it('user creates, lists, attaches, writes, resizes, restarts, and kills a terminal when IPC is invoked, then cwd comes from active workspace', () => {
+    const { spawned, terminal } = createTerminalFixture()
+    const { handlers, workspace } = createHarness({ terminal })
+    const { event, sender } = createEvent({ id: 77 })
+
+    workspace.getActiveProjectContext.mockReturnValue({
+      kind: 'project',
+      projectId: 'project-1',
+      rootPath: '/workspaces/project-1'
+    })
+
+    expect(handlers.get(IpcChannel.Terminal_List)?.(event, 'project-1')).toEqual({ sessions: [] })
+
+    const created = handlers.get(IpcChannel.Terminal_Create)?.(event, {
+      projectId: 'project-1',
+      name: 'Main Shell',
+      cols: 100,
+      rows: 30
+    })
+
+    expect(workspace.getActiveProjectContext).toHaveBeenCalledWith('project-1')
+    expect(spawned[0]?.cwd).toBe('/workspaces/project-1')
+    expect(created).toEqual({
+      session: {
+        id: 'term-1',
+        projectId: 'project-1',
+        name: 'Main Shell',
+        status: 'connected',
+        exitCode: null,
+        createdAt: 1_700_000_000_000
+      },
+      scrollback: ''
+    })
+
+    expect(handlers.get(IpcChannel.Terminal_List)?.(event, 'project-1')).toEqual({
+      sessions: [
+        {
+          id: 'term-1',
+          projectId: 'project-1',
+          name: 'Main Shell',
+          status: 'connected',
+          exitCode: null,
+          createdAt: 1_700_000_000_000
+        }
+      ]
+    })
+
+    handlers.get(IpcChannel.Terminal_Write)?.(event, {
+      sessionId: 'term-1',
+      data: 'pwd\n'
+    })
+    handlers.get(IpcChannel.Terminal_Resize)?.(event, {
+      sessionId: 'term-1',
+      cols: 132,
+      rows: 42
+    })
+    expect(spawned[0]?.writes).toEqual(['pwd\n'])
+    expect(spawned[0]?.resizes).toEqual([{ cols: 132, rows: 42 }])
+
+    spawned[0]?.emitData('/workspaces/project-1\r\n')
+    expect(sender.send).toHaveBeenCalledTimes(1)
+    expect(sender.send).toHaveBeenCalledWith(IpcChannel.Terminal_Event, {
+      type: 'data',
+      sessionId: 'term-1',
+      data: '/workspaces/project-1\r\n'
+    })
+
+    expect(handlers.get(IpcChannel.Terminal_Attach)?.(event, 'term-1')).toEqual({
+      session: expect.objectContaining({ id: 'term-1', status: 'connected' }),
+      scrollback: '/workspaces/project-1\r\n'
+    })
+
+    const restarted = handlers.get(IpcChannel.Terminal_Restart)?.(event, 'term-1')
+    expect(spawned[0]?.killCount).toBe(1)
+    expect(spawned[1]?.cwd).toBe('/workspaces/project-1')
+    expect(restarted).toEqual({
+      session: expect.objectContaining({ id: 'term-1', status: 'connected', exitCode: null }),
+      scrollback: ''
+    })
+
+    spawned[1]?.emitExit(0)
+    expect(sender.send).toHaveBeenLastCalledWith(IpcChannel.Terminal_Event, {
+      type: 'exit',
+      sessionId: 'term-1',
+      exitCode: 0
+    })
+
+    handlers.get(IpcChannel.Terminal_Kill)?.(event, 'term-1')
+    expect(handlers.get(IpcChannel.Terminal_List)?.(event, 'project-1')).toEqual({ sessions: [] })
+  })
+
+  it('user navigates or destroys a window when subscribed to terminal events, then event forwarding detaches cleanly', () => {
+    const { spawned, terminal } = createTerminalFixture()
+    const { handlers, workspace } = createHarness({ terminal })
+    const { event, sender, navigationListeners, destroyedListeners } = createEvent({ id: 88 })
+
+    workspace.getActiveProjectContext.mockReturnValue({
+      kind: 'project',
+      projectId: 'project-1',
+      rootPath: '/workspaces/project-1'
+    })
+
+    handlers.get(IpcChannel.Terminal_Create)?.(event, { projectId: 'project-1' })
+    spawned[0]?.emitData('live-1')
+    expect(sender.send).toHaveBeenCalledTimes(1)
+
+    // Same-document navigation must keep the subscription alive.
+    for (const listener of navigationListeners) {
+      listener({ isMainFrame: true, isSameDocument: true })
+    }
+    spawned[0]?.emitData('live-2')
+    expect(sender.send).toHaveBeenCalledTimes(2)
+
+    // Cross-document navigation detaches the old sender subscription.
+    for (const listener of navigationListeners) {
+      listener({ isMainFrame: true, isSameDocument: false })
+    }
+    spawned[0]?.emitData('dropped-after-nav')
+    expect(sender.send).toHaveBeenCalledTimes(2)
+
+    // Re-attaching after reload subscribes again once, and destroyed detaches permanently.
+    handlers.get(IpcChannel.Terminal_Attach)?.(event, 'term-1')
+    spawned[0]?.emitData('live-after-reload')
+    expect(sender.send).toHaveBeenCalledTimes(3)
+
+    for (const listener of destroyedListeners) {
+      listener()
+    }
+    spawned[0]?.emitData('dropped-after-destroy')
+    expect(sender.send).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    [IpcChannel.Terminal_List, '', 'Invalid workspace project ID'],
+    [
+      IpcChannel.Terminal_Create,
+      { projectId: 'project-1', cwd: '/etc' },
+      'Invalid terminal create request'
+    ],
+    [
+      IpcChannel.Terminal_Create,
+      { projectId: 'project-1', cols: 1 },
+      'Invalid terminal create request'
+    ],
+    [IpcChannel.Terminal_Attach, '   ', 'Invalid terminal session ID'],
+    [
+      IpcChannel.Terminal_Write,
+      { sessionId: 'term-1', data: 'a'.repeat(65_537) },
+      'Invalid terminal write request'
+    ],
+    [
+      IpcChannel.Terminal_Resize,
+      { sessionId: 'term-1', cols: 500, rows: 30 },
+      'Invalid terminal resize request'
+    ],
+    [IpcChannel.Terminal_Kill, '', 'Invalid terminal session ID'],
+    [IpcChannel.Terminal_Restart, '', 'Invalid terminal session ID']
+  ])(
+    'user submits malformed payload when calling %s, then IPC validation rejects it',
+    (channel, payload, expectedError) => {
+      const { terminal } = createTerminalFixture()
+      const { handlers, workspace, event } = createHarness({ terminal })
+
+      expect(() => handlers.get(channel)?.(event, payload)).toThrow(expectedError)
+      expect(workspace.getActiveProjectContext).not.toHaveBeenCalled()
+    }
+  )
 })

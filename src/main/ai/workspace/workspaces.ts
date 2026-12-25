@@ -1,16 +1,30 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { app } from 'electron'
+import { JsonDocument } from '@main/data/atomic-json'
+import type { CatalogStore, StoredSkillEntry } from '@main/data/catalog'
 import { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from '@mico/coding-agent'
 import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
-import * as z from 'zod'
 
 import { WorkspaceProjectSchema } from '@shared/data/schemas/workspace'
 import type { SkillSettings } from '@shared/ipc/schemas/skill-settings'
+import type {
+  WorkspaceFilePreview,
+  WorkspaceFileTree,
+  WorkspaceGitChanges,
+  WorkspaceGitFileDiff
+} from '@shared/ipc/schemas/workspace-inspector'
+import { app } from 'electron'
+import * as z from 'zod'
 
-import { JsonDocument } from '@main/data/atomic-json'
-import type { CatalogStore, StoredSkillEntry } from '@main/data/catalog'
+import {
+  getWorkspaceGitChanges,
+  getWorkspaceGitFileDiff,
+  type ListWorkspaceFilesOptions,
+  listWorkspaceFiles,
+  readWorkspaceFilePreview,
+  resolveContainedPath
+} from './workspace-inspector'
 
 type StoredWorkspaceProject = {
   id: string
@@ -26,6 +40,11 @@ type WorkspaceProject = {
   available: boolean
 }
 type WorkspaceContext = { kind: 'project'; projectId: string; rootPath: string }
+type WorkspaceOpenTarget = {
+  readonly rootPath: string
+  readonly targetPath: string
+  readonly isFile: boolean
+}
 type StoredWorkspaceCatalog = {
   defaultProjectId: string
   projects: StoredWorkspaceProject[]
@@ -235,6 +254,53 @@ class Workspaces {
     return (await createSkillSnapshot(rootPath)).readDocument(skillId)
   }
 
+  async listFiles(
+    projectId: string,
+    options?: ListWorkspaceFilesOptions
+  ): Promise<WorkspaceFileTree> {
+    const { projectId: resolvedProjectId, rootPath } = this.getProjectContext(projectId)
+    const result = await listWorkspaceFiles(rootPath, options)
+    return { projectId: resolvedProjectId, ...result }
+  }
+
+  async readFilePreview(projectId: string, relativePath: string): Promise<WorkspaceFilePreview> {
+    const { rootPath } = this.getProjectContext(projectId)
+    return readWorkspaceFilePreview(rootPath, relativePath)
+  }
+
+  async gitChanges(projectId: string): Promise<WorkspaceGitChanges> {
+    const { projectId: resolvedProjectId, rootPath } = this.getProjectContext(projectId)
+    const result = await getWorkspaceGitChanges(rootPath)
+    return { projectId: resolvedProjectId, ...result }
+  }
+
+  async gitFileDiff(projectId: string, relativePath: string): Promise<WorkspaceGitFileDiff> {
+    const { rootPath } = this.getProjectContext(projectId)
+    return getWorkspaceGitFileDiff(rootPath, relativePath)
+  }
+
+  async resolveOpenTarget(projectId: string, relativePath?: string): Promise<WorkspaceOpenTarget> {
+    const { rootPath } = this.getProjectContext(projectId)
+    if (relativePath === undefined) {
+      const realRoot = await realpath(rootPath)
+      const rootStat = await stat(realRoot)
+      if (!rootStat.isDirectory()) {
+        throw new Error('Workspace root must be a directory.')
+      }
+      return { rootPath: realRoot, targetPath: realRoot, isFile: false }
+    }
+    const contained = await resolveContainedPath(rootPath, relativePath, { allowMissing: false })
+    const targetStat = await stat(contained.targetPath)
+    if (!targetStat.isFile() && !targetStat.isDirectory()) {
+      throw new Error('Workspace target must be a file or directory.')
+    }
+    return {
+      rootPath: contained.realRoot,
+      targetPath: contained.targetPath,
+      isFile: targetStat.isFile()
+    }
+  }
+
   private syncSkillsToCatalog(
     projectId: string,
     snapshot: Awaited<ReturnType<typeof createSkillSnapshot>>
@@ -304,5 +370,6 @@ class Workspaces {
     return join(this.dependencies.getUserDataPath(), 'workspace-projects.json')
   }
 }
+
+export type { WorkspaceOpenTarget, WorkspacesDependencies }
 export { Workspaces }
-export type { WorkspacesDependencies }

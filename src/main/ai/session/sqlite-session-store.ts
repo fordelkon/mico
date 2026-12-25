@@ -1,6 +1,10 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   ChatMessage,
+  ContextProjectionArtifactPreview,
+  ContextProjectionArtifactRequest,
+  ContextProjectionDetailRequest,
+  ContextProjectionSnapshot,
   ExecutionProfileSnapshot,
   PersistedSession,
   SessionSummary,
@@ -22,11 +26,21 @@ import {
 import * as z from 'zod'
 import { SessionFollowUps } from './follow-ups'
 import {
+  getSessionContextProjections,
+  getStepContextProjectionDetail,
+  prepareStepContextProjection,
+  readArtifactPreview,
+  recordStepContextProjection
+} from './context-projections'
+import {
   getSessionCacheDiagnostics,
   getSessionDiagnostics,
   type SessionTokenCacheSummary
 } from './diagnostics'
+import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
+import type { SessionPlanState } from '@shared/ipc/schemas/plan-state'
+import { getSessionPlanState } from './plan-state'
 import type { TaskProgress } from '@mico/coding-agent'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type {
@@ -442,6 +456,46 @@ class SqliteSessionStore implements SessionStore {
   getSessionCacheDiagnostics(sessionId: string): SessionTokenCacheSummary {
     this.findSession(sessionId)
     return getSessionCacheDiagnostics(this.dependencies.database, sessionId)
+  }
+
+  getSessionContextProjections(sessionId: string): SessionContextProjections {
+    this.findSession(sessionId)
+    return getSessionContextProjections(this.dependencies.database, sessionId)
+  }
+
+  getSessionPlanState(sessionId: string): SessionPlanState {
+    const session = this.findSession(sessionId)
+    return getSessionPlanState(
+      {
+        taskGraph: this.taskGraph,
+        readTaskProgress: (id) => this.readTaskProgress(id),
+        listConstraints: (id, options) => this.listConstraints(id, options),
+        listContextFolds: (id, options) => this.listContextFolds(id, options),
+        readSessionTaint: (id) => this.readSessionTaint(id)
+      },
+      sessionId,
+      session.active_branch_id
+    )
+  }
+
+  getStepContextProjectionDetail(
+    input: ContextProjectionDetailRequest
+  ): ContextProjectionSnapshot | null {
+    this.findSession(input.sessionId)
+    return getStepContextProjectionDetail(
+      this.dependencies.database,
+      this.eventLog.blobs,
+      input.sessionId,
+      input.runId,
+      input.stepIndex
+    )
+  }
+
+  readArtifactPreview(
+    input: ContextProjectionArtifactRequest
+  ): ContextProjectionArtifactPreview | null {
+    this.findSession(input.sessionId)
+    return readArtifactPreview(this.eventLog.artifacts, input.sessionId, input.handle)
   }
 
   getObservationBackingStore(sessionId: string): ObservationBackingStore {
@@ -1529,6 +1583,24 @@ class SqliteSessionStore implements SessionStore {
         }),
       contextMessages: this.eventLog.getTurnContext(started.turnId),
       recordContext: (messages) => this.recordTurnContext(runId, messages),
+      recordContextProjection: (stepIndex, projection) => {
+        const prepared = prepareStepContextProjection(stepIndex, projection, {
+          runId,
+          defaultModelId: started.profile.modelId,
+          defaultProviderId: started.profile.providerId
+        })
+        this.dependencies.database.transaction(() =>
+          recordStepContextProjection(
+            this.dependencies.database,
+            this.eventLog.blobs,
+            this.runs.get(runId),
+            stepIndex,
+            projection,
+            this.dependencies.ownerId,
+            { prepared }
+          )
+        )
+      },
       recordStep: (step) => this.recordAgentStep(runId, step),
       recordTrace: (trace) => this.recordToolTrace(runId, trace),
       complete: (assistant) => this.finishRun(runId, { status: 'completed', assistant }),

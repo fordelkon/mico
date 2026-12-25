@@ -30,7 +30,18 @@ import { ThemePreferencesSchema, ThemeStateSchema } from '../data/schemas/theme'
 import { WorkspaceProjectSchema } from '../data/schemas/workspace'
 import { IpcChannel, ipcManifest } from '../IpcChannel'
 import { CodeDocumentPartsSchema } from './schemas/attachments'
+import {
+  ContextProjectionArtifactPreviewSchema,
+  ContextProjectionArtifactRequestSchema,
+  ContextProjectionDetailRequestSchema,
+  ContextProjectionSnapshotSchema,
+  SessionContextProjectionsSchema
+} from './schemas/context-projection'
 import { SessionCacheDiagnosticsSchema, SessionDiagnosticsSchema } from './schemas/diagnostics'
+import {
+  WorkspaceExternalAppsSchema,
+  WorkspaceOpenExternalRequestSchema
+} from './schemas/external-apps'
 import { FollowUpRequestSchema, FollowUpsSchema } from './schemas/follow-ups'
 import {
   McpDiscoverySchema,
@@ -38,6 +49,13 @@ import {
   McpServerSchema,
   McpServersSchema
 } from './schemas/mcp'
+import { MemoryRequestSchema, MemoryResultSchema } from './schemas/memory'
+import { SessionPlanStateSchema } from './schemas/plan-state'
+import {
+  LegacyPreferencesMigrationSchema,
+  PreferencePatchSchema,
+  PreferencesSchema
+} from './schemas/preferences'
 import {
   AddModelRequestSchema,
   DiscoveredModelSchema,
@@ -45,21 +63,32 @@ import {
   SyncModelsRequestSchema,
   TestModelRequestSchema
 } from './schemas/providers'
+
+import { SecretRequestSchema, SecretViewSchema } from './schemas/secrets'
 import {
   CompactionOutcomeSchema,
   CompactionRequestSchema,
   CreateSessionRequestSchema
 } from './schemas/sessions'
-
-import { SecretRequestSchema, SecretViewSchema } from './schemas/secrets'
-import { MemoryRequestSchema, MemoryResultSchema } from './schemas/memory'
 import { SystemSettingsRequestSchema, SystemSettingsResultSchema } from './schemas/system-settings'
-import {
-  LegacyPreferencesMigrationSchema,
-  PreferencePatchSchema,
-  PreferencesSchema
-} from './schemas/preferences'
 import { TasksRequestSchema, TasksViewSchema, TaskTriggeredEventSchema } from './schemas/tasks'
+import {
+  TerminalAttachResponseSchema,
+  TerminalCreateRequestSchema,
+  TerminalEventSchema,
+  TerminalListResponseSchema,
+  TerminalResizeRequestSchema,
+  TerminalSessionIdSchema,
+  TerminalWriteRequestSchema
+} from './schemas/terminal'
+import {
+  WorkspaceFilePreviewRequestSchema,
+  WorkspaceFilePreviewSchema,
+  WorkspaceFileTreeSchema,
+  WorkspaceGitChangesSchema,
+  WorkspaceGitFileDiffRequestSchema,
+  WorkspaceGitFileDiffSchema
+} from './schemas/workspace-inspector'
 
 const empty = z.undefined()
 const completion = z.void()
@@ -104,6 +133,26 @@ const invokeContracts = {
   [IpcChannel.Sessions_CacheDiagnostics]: {
     input: SessionIdSchema,
     output: SessionCacheDiagnosticsSchema
+  },
+  [IpcChannel.Sessions_ContextProjections]: {
+    input: SessionIdSchema,
+    output: SessionContextProjectionsSchema,
+    invalidMessage: 'Invalid session ID'
+  },
+  [IpcChannel.Sessions_ContextProjectionDetail]: {
+    input: ContextProjectionDetailRequestSchema,
+    output: ContextProjectionSnapshotSchema.nullable(),
+    invalidMessage: 'Invalid context projection request'
+  },
+  [IpcChannel.Sessions_ReadArtifactPreview]: {
+    input: ContextProjectionArtifactRequestSchema,
+    output: ContextProjectionArtifactPreviewSchema.nullable(),
+    invalidMessage: 'Invalid artifact preview request'
+  },
+  [IpcChannel.Sessions_PlanState]: {
+    input: SessionIdSchema,
+    output: SessionPlanStateSchema,
+    invalidMessage: 'Invalid session ID'
   },
   [IpcChannel.Mcp_List]: { input: empty, output: McpServersSchema },
   [IpcChannel.Mcp_Discover]: { input: McpServerSchema, output: McpDiscoverySchema.nullable() },
@@ -244,6 +293,70 @@ const invokeContracts = {
     output: completion,
     invalidMessage: 'Invalid workspace project ID'
   },
+  [IpcChannel.Workspaces_ListFiles]: {
+    input: ProjectIdSchema,
+    output: WorkspaceFileTreeSchema,
+    invalidMessage: 'Invalid workspace project ID'
+  },
+  [IpcChannel.Workspaces_ReadFilePreview]: {
+    input: WorkspaceFilePreviewRequestSchema,
+    output: WorkspaceFilePreviewSchema,
+    invalidMessage: 'Invalid workspace file preview request'
+  },
+  [IpcChannel.Workspaces_GitChanges]: {
+    input: ProjectIdSchema,
+    output: WorkspaceGitChangesSchema,
+    invalidMessage: 'Invalid workspace project ID'
+  },
+  [IpcChannel.Workspaces_GitFileDiff]: {
+    input: WorkspaceGitFileDiffRequestSchema,
+    output: WorkspaceGitFileDiffSchema,
+    invalidMessage: 'Invalid workspace git diff request'
+  },
+  [IpcChannel.Workspaces_ListExternalApps]: {
+    input: empty,
+    output: WorkspaceExternalAppsSchema
+  },
+  [IpcChannel.Workspaces_OpenExternal]: {
+    input: WorkspaceOpenExternalRequestSchema,
+    output: completion,
+    invalidMessage: 'Invalid external app launch request'
+  },
+  [IpcChannel.Terminal_List]: {
+    input: ProjectIdSchema,
+    output: TerminalListResponseSchema,
+    invalidMessage: 'Invalid workspace project ID'
+  },
+  [IpcChannel.Terminal_Create]: {
+    input: TerminalCreateRequestSchema,
+    output: TerminalAttachResponseSchema,
+    invalidMessage: 'Invalid terminal create request'
+  },
+  [IpcChannel.Terminal_Attach]: {
+    input: TerminalSessionIdSchema,
+    output: TerminalAttachResponseSchema,
+    invalidMessage: 'Invalid terminal session ID'
+  },
+  [IpcChannel.Terminal_Write]: {
+    input: TerminalWriteRequestSchema,
+    output: completion,
+    invalidMessage: 'Invalid terminal write request'
+  },
+  [IpcChannel.Terminal_Resize]: {
+    input: TerminalResizeRequestSchema,
+    output: completion,
+    invalidMessage: 'Invalid terminal resize request'
+  },
+  [IpcChannel.Terminal_Kill]: {
+    input: TerminalSessionIdSchema,
+    output: completion,
+    invalidMessage: 'Invalid terminal session ID'
+  },
+  [IpcChannel.Terminal_Restart]: {
+    input: TerminalSessionIdSchema,
+    output: TerminalAttachResponseSchema,
+    invalidMessage: 'Invalid terminal session ID'
+  },
   [IpcChannel.Providers_GetLibrary]: { input: empty, output: ProviderLibrarySchema },
   [IpcChannel.Providers_SaveLibrary]: {
     input: ProviderLibraryDraftSchema,
@@ -283,6 +396,7 @@ const eventContracts = {
     sessionId: SessionIdSchema,
     title: SessionTitleSchema
   }),
+  [IpcChannel.Terminal_Event]: TerminalEventSchema,
   [IpcChannel.WindowControls_FocusChanged]: z.boolean(),
   [IpcChannel.WindowControls_FullscreenChanged]: z.boolean(),
   [IpcChannel.WindowControls_MaximizedChanged]: z.boolean()
@@ -326,6 +440,7 @@ type McpAPI = InvokeDomainApi<'mcp'>
 type ProvidersAPI = InvokeDomainApi<'providers'>
 type SessionsAPI = InvokeDomainApi<'sessions'> & EventDomainApi<'sessions'>
 type SkillsAPI = InvokeDomainApi<'skills'>
+type TerminalAPI = InvokeDomainApi<'terminal'> & EventDomainApi<'terminal'>
 type WindowControlsAPI = {
   readonly platform: 'darwin' | 'win32' | 'linux'
 } & InvokeDomainApi<'windowControls'> &
@@ -349,6 +464,7 @@ type DesktopApi = {
   providers: ProvidersAPI
   sessions: SessionsAPI
   skills: SkillsAPI
+  terminal: TerminalAPI
   windowControls: WindowControlsAPI
   workspaces: WorkspacesAPI
 }
@@ -385,18 +501,14 @@ function eventSchema<C extends EventChannel>(channel: C): z.ZodType<IpcEventPayl
 }
 
 export {
-  eventContracts,
-  eventSchema,
-  inputSchema,
-  invalidMessageFor,
-  invokeContracts,
-  outputSchema,
   type AckChannel,
   type AppearanceAPI,
   type AttachmentsAPI,
   type ChatAPI,
   type DesktopApi,
   type EventChannel,
+  eventContracts,
+  eventSchema,
   type InvokeChannel,
   type IpcAckEventMethod,
   type IpcArgs,
@@ -405,12 +517,17 @@ export {
   type IpcInput,
   type IpcMethod,
   type IpcOutput,
+  inputSchema,
+  invalidMessageFor,
+  invokeContracts,
   type McpAPI,
+  outputSchema,
   type PreferencesAPI,
   type ProvidersAPI,
   type SessionsAPI,
   type SkillsAPI,
   type TasksAPI,
+  type TerminalAPI,
   type WindowControlsAPI,
   type WorkspacesAPI
 }

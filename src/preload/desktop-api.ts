@@ -130,6 +130,10 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
       ...mapEvents(ipcManifest.events.sessions)
     },
     skills: mapInvoke(ipcManifest.invoke.skills),
+    terminal: {
+      ...mapInvoke(ipcManifest.invoke.terminal),
+      ...mapEvents(ipcManifest.events.terminal)
+    },
     windowControls: {
       platform: normalizePlatform(platform),
       ...mapInvoke(ipcManifest.invoke.windowControls),

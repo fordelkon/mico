@@ -131,6 +131,8 @@ type RunRow = {
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
   branch_id?: string
   request_id?: string
+  provider_id?: string
+  model_id?: string
   retry_source_run_id?: string | null
   lease_epoch?: number | null
   started_seq?: number | null

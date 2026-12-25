@@ -10,6 +10,14 @@ export enum IpcChannel {
   Tasks_Triggered = 'tasks:triggered',
   Sessions_Diagnostics = 'sessions:diagnostics',
   Sessions_CacheDiagnostics = 'sessions:cache-diagnostics',
+  /** Returns recent turn diagnostics and per-step context projection summaries. */
+  Sessions_ContextProjections = 'sessions:context-projections',
+  /** Returns the full redacted context projection assembled for one model step. */
+  Sessions_ContextProjectionDetail = 'sessions:context-projection-detail',
+  /** Reads a redacted, bounded preview of a CAS artifact handle for a session. */
+  Sessions_ReadArtifactPreview = 'sessions:read-artifact-preview',
+  /** Returns durable task graph, task progress, constraints, folds, and taint for one session. */
+  Sessions_PlanState = 'sessions:plan-state',
   Mcp_List = 'mcp:list',
   Mcp_Discover = 'mcp:discover',
   Mcp_Save = 'mcp:save',
@@ -81,6 +89,35 @@ export enum IpcChannel {
   Workspaces_SetDefault = 'workspaces:set-default',
   /** Reveals an active workspace directory in the operating system file manager. */
   Workspaces_Reveal = 'workspaces:reveal',
+  /** Lists bounded workspace files and directories for a registered project. */
+  Workspaces_ListFiles = 'workspaces:list-files',
+  /** Reads a bounded redacted file preview inside a registered project workspace. */
+  Workspaces_ReadFilePreview = 'workspaces:read-file-preview',
+  /** Reads read-only git status entries for a registered project workspace. */
+  Workspaces_GitChanges = 'workspaces:git-changes',
+  /** Reads a bounded redacted unified git diff for one path inside a registered project. */
+  Workspaces_GitFileDiff = 'workspaces:git-file-diff',
+  /** Lists detected external terminals, editors, and the OS file manager. */
+  Workspaces_ListExternalApps = 'workspaces:list-external-apps',
+  /** Opens a workspace root or contained path in a detected external application. */
+  Workspaces_OpenExternal = 'workspaces:open-external',
+
+  /** Lists interactive terminal sessions for a registered workspace project. */
+  Terminal_List = 'terminal:list',
+  /** Spawns a new interactive terminal session in a registered workspace project. */
+  Terminal_Create = 'terminal:create',
+  /** Attaches to an existing terminal session and returns its buffered scrollback. */
+  Terminal_Attach = 'terminal:attach',
+  /** Sends raw input bytes to a running terminal session. */
+  Terminal_Write = 'terminal:write',
+  /** Updates the PTY window dimensions for a terminal session. */
+  Terminal_Resize = 'terminal:resize',
+  /** Terminates and removes a terminal session. */
+  Terminal_Kill = 'terminal:kill',
+  /** Restarts a terminal session in the same workspace directory and slot. */
+  Terminal_Restart = 'terminal:restart',
+  /** Streams batched terminal output and exit lifecycle events to the renderer. */
+  Terminal_Event = 'terminal:event',
 
   /** Adds a model entry to the provider library. */
   Providers_AddModel = 'providers:add-model',
@@ -173,6 +210,10 @@ export const ipcManifest = {
     sessions: {
       diagnostics: IpcChannel.Sessions_Diagnostics,
       cacheDiagnostics: IpcChannel.Sessions_CacheDiagnostics,
+      contextProjections: IpcChannel.Sessions_ContextProjections,
+      contextProjectionDetail: IpcChannel.Sessions_ContextProjectionDetail,
+      readArtifactPreview: IpcChannel.Sessions_ReadArtifactPreview,
+      planState: IpcChannel.Sessions_PlanState,
       compact: IpcChannel.Sessions_Compact,
       cancelCompact: IpcChannel.Sessions_CancelCompact,
       create: IpcChannel.Sessions_Create,
@@ -204,7 +245,22 @@ export const ipcManifest = {
       list: IpcChannel.Workspaces_List,
       rename: IpcChannel.Workspaces_Rename,
       reveal: IpcChannel.Workspaces_Reveal,
-      setDefault: IpcChannel.Workspaces_SetDefault
+      setDefault: IpcChannel.Workspaces_SetDefault,
+      listFiles: IpcChannel.Workspaces_ListFiles,
+      readFilePreview: IpcChannel.Workspaces_ReadFilePreview,
+      gitChanges: IpcChannel.Workspaces_GitChanges,
+      gitFileDiff: IpcChannel.Workspaces_GitFileDiff,
+      listExternalApps: IpcChannel.Workspaces_ListExternalApps,
+      openExternal: IpcChannel.Workspaces_OpenExternal
+    },
+    terminal: {
+      list: IpcChannel.Terminal_List,
+      create: IpcChannel.Terminal_Create,
+      attach: IpcChannel.Terminal_Attach,
+      write: IpcChannel.Terminal_Write,
+      resize: IpcChannel.Terminal_Resize,
+      kill: IpcChannel.Terminal_Kill,
+      restart: IpcChannel.Terminal_Restart
     }
   },
   events: {
@@ -222,6 +278,9 @@ export const ipcManifest = {
     },
     sessions: {
       onTitleUpdated: IpcChannel.Sessions_TitleUpdated
+    },
+    terminal: {
+      onEvent: IpcChannel.Terminal_Event
     },
     windowControls: {
       onFocusChange: IpcChannel.WindowControls_FocusChanged,

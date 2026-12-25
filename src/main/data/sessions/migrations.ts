@@ -1,6 +1,10 @@
 import type { SqliteMigration } from '../sqlite-database'
 
-type SessionMigrationId = '0001_mvcc_session_store' | '0002_tier2_tier3_harness'
+type SessionMigrationId =
+  | '0001_mvcc_session_store'
+  | '0002_tier2_tier3_harness'
+  | '0003_step_context_projections'
+  | '0004_projection_cas_blocks'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -821,6 +825,82 @@ const sessionMigrations: readonly SessionMigration[] = [
       );
       CREATE INDEX goal_attempts_goal_num
         ON goal_attempts(goal_id, attempt_number DESC);
+    `
+  },
+  {
+    id: '0003_step_context_projections',
+    sql: `
+      CREATE TABLE model_step_projections (
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        step_index INTEGER NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+        projection_blob_digest TEXT NOT NULL REFERENCES blobs(digest),
+        model_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        user_prompt_preview TEXT NOT NULL DEFAULT '',
+        estimated_input_tokens INTEGER NOT NULL,
+        budget_tokens INTEGER,
+        context_window INTEGER,
+        max_tokens INTEGER,
+        breakdown_json TEXT,
+        block_count INTEGER NOT NULL DEFAULT 0,
+        tool_count INTEGER NOT NULL DEFAULT 0,
+        shortened_tool_results INTEGER NOT NULL DEFAULT 0,
+        archived_tool_inputs INTEGER NOT NULL DEFAULT 0,
+        snipped_count INTEGER NOT NULL DEFAULT 0,
+        folded_count INTEGER NOT NULL DEFAULT 0,
+        reclaimed_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_stable_blocks INTEGER NOT NULL DEFAULT 0,
+        first_divergence_index INTEGER,
+        has_runtime_meter INTEGER NOT NULL DEFAULT 0 CHECK(has_runtime_meter IN (0, 1)),
+        created_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (run_id, step_index)
+      );
+      CREATE INDEX model_step_projections_session
+        ON model_step_projections(session_id, created_at DESC, step_index DESC);
+      CREATE INDEX model_step_projections_turn
+        ON model_step_projections(turn_id, run_id, step_index);
+
+      CREATE TRIGGER model_step_projections_ad AFTER DELETE ON model_step_projections BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.projection_blob_digest;
+      END;
+      CREATE TRIGGER model_step_projections_au AFTER UPDATE OF projection_blob_digest ON model_step_projections
+        WHEN OLD.projection_blob_digest IS NOT NEW.projection_blob_digest BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.projection_blob_digest;
+      END;
+    `
+  },
+  {
+    id: '0004_projection_cas_blocks',
+    sql: `
+      ALTER TABLE model_step_projections ADD COLUMN thinking_effort TEXT;
+      ALTER TABLE model_step_projections ADD COLUMN task_phase TEXT;
+      ALTER TABLE model_step_projections ADD COLUMN wire_protocol TEXT;
+      ALTER TABLE model_step_projections ADD COLUMN calibration_factor REAL;
+      ALTER TABLE model_step_projections ADD COLUMN idle_ttl_expired INTEGER NOT NULL DEFAULT 0 CHECK(idle_ttl_expired IN (0, 1));
+      ALTER TABLE model_step_projections ADD COLUMN tools_digest_changed INTEGER NOT NULL DEFAULT 0 CHECK(tools_digest_changed IN (0, 1));
+      ALTER TABLE model_step_projections ADD COLUMN budget_exceeded INTEGER NOT NULL DEFAULT 0 CHECK(budget_exceeded IN (0, 1));
+
+      CREATE INDEX model_step_projections_session_run
+        ON model_step_projections(session_id, run_id, step_index);
+
+      CREATE TABLE projection_blob_refs (
+        run_id TEXT NOT NULL,
+        step_index INTEGER NOT NULL,
+        blob_digest TEXT NOT NULL REFERENCES blobs(digest),
+        PRIMARY KEY (run_id, step_index, blob_digest),
+        FOREIGN KEY (run_id, step_index) REFERENCES model_step_projections(run_id, step_index) ON DELETE CASCADE
+      );
+      CREATE INDEX projection_blob_refs_digest ON projection_blob_refs(blob_digest);
+      CREATE TRIGGER projection_blob_refs_ad AFTER DELETE ON projection_blob_refs BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.blob_digest;
+      END;
+      CREATE TRIGGER projection_blob_refs_au AFTER UPDATE OF blob_digest ON projection_blob_refs
+        WHEN OLD.blob_digest IS NOT NEW.blob_digest BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.blob_digest;
+      END;
     `
   }
 ]

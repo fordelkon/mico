@@ -1,5 +1,28 @@
 import { open, stat as statFile } from 'node:fs/promises'
+import type { McpServers } from '@main/ai/mcp'
+import type { Memories } from '@main/ai/memory'
+import type { Models } from '@main/ai/models'
+import type { SessionHost } from '@main/ai/session'
+import type { Workspaces } from '@main/ai/workspace'
+import {
+  type CodeDocumentPickerDependencies,
+  pickCodeDocuments
+} from '@main/attachments/code-document-picker'
+import type { DesktopActivity } from '@main/desktop/activity'
+import type { AppearancePreferences } from '@main/desktop/appearance-preferences'
+import {
+  detectExternalApps,
+  type OpenExternalAppInput,
+  openInExternalApp
+} from '@main/desktop/external-apps'
+import type { MainWindow } from '@main/desktop/main-window'
+import type { PreferencesStore } from '@main/desktop/preferences'
+import type { TaskScheduler } from '@main/desktop/task-scheduler'
+import type { WorkspaceTerminalManager } from '@main/desktop/workspace-terminal'
+import type { SecretVault } from '@main/security/secret-vault'
 import { IpcChannel } from '@shared/IpcChannel'
+import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
+import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
 import {
   BrowserWindow,
   dialog,
@@ -8,35 +31,29 @@ import {
   ipcMain,
   shell
 } from 'electron'
-import type { McpServers } from '@main/ai/mcp'
-import type { Models } from '@main/ai/models'
-import type { SessionHost } from '@main/ai/session'
-import type { Workspaces } from '@main/ai/workspace'
-import {
-  type CodeDocumentPickerDependencies,
-  pickCodeDocuments
-} from '@main/attachments/code-document-picker'
-import type { AppearancePreferences } from '@main/desktop/appearance-preferences'
-import type { DesktopActivity } from '@main/desktop/activity'
-import type { MainWindow } from '@main/desktop/main-window'
-import type { PreferencesStore } from '@main/desktop/preferences'
-import type { TaskScheduler } from '@main/desktop/task-scheduler'
-import type { SecretVault } from '@main/security/secret-vault'
-import type { Memories } from '@main/ai/memory'
-import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
-import { registerInvokeChannels } from './define-channel'
+import { registerInvokeChannels, sendIpcEvent } from './define-channel'
 import { manageMemory } from './memory'
 import { RendererSenderGate } from './renderer-sender-gate'
 import { manageSecrets } from './secrets'
 import type { SystemSettings } from './system-settings'
 
 type IpcMainRegistrar = Pick<IpcMain, 'handle'>
+type ExternalAppsGateway = {
+  readonly list: () => Promise<readonly ExternalAppDescriptor[]>
+  readonly open: (input: OpenExternalAppInput) => Promise<void>
+}
+type WorkspaceTerminalService = Pick<
+  WorkspaceTerminalManager,
+  'list' | 'create' | 'attach' | 'write' | 'resize' | 'kill' | 'restart' | 'subscribe'
+>
 type IpcDependencies = CodeDocumentPickerDependencies & {
   confirmMcpProgram: (window: BrowserWindow, command: string, args: string[]) => Promise<boolean>
   getWindow: typeof BrowserWindow.fromWebContents
   ipcMain: IpcMainRegistrar
   openPath: (fullPath: string) => Promise<string>
+  showItemInFolder?: (fullPath: string) => void
   pickDirectory: (window: BrowserWindow) => Promise<string | undefined>
+  externalApps?: ExternalAppsGateway
 }
 
 interface IpcServices {
@@ -44,6 +61,7 @@ interface IpcServices {
   preferences: Pick<PreferencesStore, 'get' | 'update'> &
     Partial<Pick<PreferencesStore, 'migrateLegacy' | 'patchDesktop'>>
   tasks?: Pick<TaskScheduler, 'manage'>
+  terminal?: WorkspaceTerminalService
   secretVault?: Pick<SecretVault, 'manage'>
   systemSettings: Pick<SystemSettings, 'manage'>
   memories: Pick<Memories, 'manage'>
@@ -73,7 +91,16 @@ interface IpcServices {
       | 'updateFollowUps'
       | 'renameSession'
     > &
-      Partial<Pick<SessionHost['sessions'], 'getSessionCacheDiagnostics'>>
+      Partial<
+        Pick<
+          SessionHost['sessions'],
+          | 'getSessionCacheDiagnostics'
+          | 'getSessionContextProjections'
+          | 'getStepContextProjectionDetail'
+          | 'readArtifactPreview'
+          | 'getSessionPlanState'
+        >
+      >
     respondToPermission: SessionHost['respondToPermission']
   }
   mainWindow: Pick<MainWindow, 'isTrustedRendererUrl'>
@@ -98,7 +125,13 @@ interface IpcServices {
     | 'listProjects'
     | 'renameProject'
     | 'setDefaultProject'
-  >
+  > &
+    Partial<
+      Pick<
+        Workspaces,
+        'listFiles' | 'readFilePreview' | 'gitChanges' | 'gitFileDiff' | 'resolveOpenTarget'
+      >
+    >
 }
 
 function registerIpc(
@@ -106,6 +139,7 @@ function registerIpc(
     activity,
     preferences,
     tasks,
+    terminal,
     secretVault,
     systemSettings,
     memories,
@@ -131,6 +165,15 @@ function registerIpc(
       return response === 1
     },
     openPath: (fullPath) => shell.openPath(fullPath),
+    showItemInFolder: (fullPath) => shell.showItemInFolder(fullPath),
+    externalApps: {
+      list: () => detectExternalApps(),
+      open: (input) =>
+        openInExternalApp(input, {
+          openPath: (fullPath) => shell.openPath(fullPath),
+          showItemInFolder: (fullPath) => shell.showItemInFolder(fullPath)
+        })
+    },
     pickDirectory: async (window) => {
       const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
       return result.canceled ? undefined : result.filePaths[0]
@@ -173,6 +216,61 @@ function registerIpc(
   const onSecretChanged = (secretId: string): void => {
     models.invalidateCache?.()
     mcp.invalidateSecret?.(secretId)
+  }
+
+  const terminalUnsubscribers = new Map<number, () => void>()
+  const trackedTerminalSenders = new Set<number>()
+
+  const detachTerminalSender = (senderId: number): void => {
+    const unsubscribe = terminalUnsubscribers.get(senderId)
+    if (!unsubscribe) return
+    terminalUnsubscribers.delete(senderId)
+    unsubscribe()
+  }
+
+  const requireTerminal = (): WorkspaceTerminalService => {
+    if (!terminal) throw new Error('Workspace terminal is unavailable.')
+    return terminal
+  }
+
+  const ensureTerminalSubscription = (event: IpcMainInvokeEvent): void => {
+    if (!terminal) return
+    const { sender, senderFrame } = event
+    if (!senderFrame || sender.isDestroyed() || senderFrame.isDestroyed()) return
+
+    if (!trackedTerminalSenders.has(sender.id)) {
+      trackedTerminalSenders.add(sender.id)
+      sender.on('render-process-gone', () => {
+        detachTerminalSender(sender.id)
+      })
+      sender.on('did-start-navigation', (details) => {
+        if (details.isMainFrame && !details.isSameDocument) {
+          detachTerminalSender(sender.id)
+        }
+      })
+      sender.once('destroyed', () => {
+        trackedTerminalSenders.delete(sender.id)
+        detachTerminalSender(sender.id)
+      })
+    }
+
+    if (terminalUnsubscribers.has(sender.id)) return
+
+    const unsubscribe = terminal.subscribe((terminalEvent) => {
+      if (sender.isDestroyed() || senderFrame.isDestroyed()) {
+        detachTerminalSender(sender.id)
+        return
+      }
+      try {
+        const delivered = sendIpcEvent(sender, IpcChannel.Terminal_Event, terminalEvent)
+        if (!delivered && sender.isDestroyed()) {
+          detachTerminalSender(sender.id)
+        }
+      } catch {
+        detachTerminalSender(sender.id)
+      }
+    })
+    terminalUnsubscribers.set(sender.id, unsubscribe)
   }
 
   registerInvokeChannels(dependencies.ipcMain, getCallingWindow, {
@@ -320,6 +418,30 @@ function registerIpc(
       }
       return sessionHost.sessions.getSessionCacheDiagnostics(id)
     },
+    [IpcChannel.Sessions_ContextProjections]: (id) => {
+      if (!sessionHost.sessions.getSessionContextProjections) {
+        throw new Error('Session context projections are unavailable.')
+      }
+      return sessionHost.sessions.getSessionContextProjections(id)
+    },
+    [IpcChannel.Sessions_ContextProjectionDetail]: (input) => {
+      if (!sessionHost.sessions.getStepContextProjectionDetail) {
+        throw new Error('Step context projection details are unavailable.')
+      }
+      return sessionHost.sessions.getStepContextProjectionDetail(input)
+    },
+    [IpcChannel.Sessions_ReadArtifactPreview]: (input) => {
+      if (!sessionHost.sessions.readArtifactPreview) {
+        throw new Error('Session artifact preview is unavailable.')
+      }
+      return sessionHost.sessions.readArtifactPreview(input)
+    },
+    [IpcChannel.Sessions_PlanState]: (sessionId) => {
+      if (!sessionHost.sessions.getSessionPlanState) {
+        throw new Error('Session plan state is unavailable.')
+      }
+      return sessionHost.sessions.getSessionPlanState(sessionId)
+    },
     [IpcChannel.Sessions_FollowUps]: (input) => sessionHost.sessions.updateFollowUps(input),
     [IpcChannel.Sessions_Rename]: ({ sessionId, title }) =>
       sessionHost.sessions.renameSession(sessionId, title),
@@ -339,6 +461,94 @@ function registerIpc(
       if (error) throw new Error('Unable to open workspace folder')
     },
     [IpcChannel.Workspaces_Archive]: (projectId) => workspace.archiveProject(projectId),
+    [IpcChannel.Workspaces_ListFiles]: (projectId) => {
+      if (!workspace.listFiles) {
+        throw new Error('Workspace file listing is unavailable.')
+      }
+      return workspace.listFiles(projectId)
+    },
+    [IpcChannel.Workspaces_ReadFilePreview]: ({ projectId, relativePath }) => {
+      if (!workspace.readFilePreview) {
+        throw new Error('Workspace file preview is unavailable.')
+      }
+      return workspace.readFilePreview(projectId, relativePath)
+    },
+    [IpcChannel.Workspaces_GitChanges]: (projectId) => {
+      if (!workspace.gitChanges) {
+        throw new Error('Workspace git changes are unavailable.')
+      }
+      return workspace.gitChanges(projectId)
+    },
+    [IpcChannel.Workspaces_GitFileDiff]: ({ projectId, relativePath }) => {
+      if (!workspace.gitFileDiff) {
+        throw new Error('Workspace git diff is unavailable.')
+      }
+      return workspace.gitFileDiff(projectId, relativePath)
+    },
+    [IpcChannel.Workspaces_ListExternalApps]: async () => {
+      const apps = dependencies.externalApps
+        ? await dependencies.externalApps.list()
+        : await detectExternalApps()
+      return { apps: [...apps] }
+    },
+    [IpcChannel.Workspaces_OpenExternal]: async ({ projectId, appId, relativePath }) => {
+      if (!workspace.resolveOpenTarget) {
+        throw new Error('Workspace external launch is unavailable.')
+      }
+      const target = await workspace.resolveOpenTarget(projectId, relativePath)
+      const launchInput: OpenExternalAppInput = {
+        rootPath: target.rootPath,
+        targetPath: target.targetPath,
+        isFile: target.isFile,
+        appId
+      }
+      if (dependencies.externalApps) {
+        await dependencies.externalApps.open(launchInput)
+        return
+      }
+      await openInExternalApp(launchInput, {
+        openPath: dependencies.openPath,
+        showItemInFolder:
+          dependencies.showItemInFolder ?? ((fullPath) => shell.showItemInFolder(fullPath))
+      })
+    },
+
+    [IpcChannel.Terminal_List]: (projectId, { event }) => {
+      const terminalManager = requireTerminal()
+      ensureTerminalSubscription(event)
+      return { sessions: [...terminalManager.list(projectId)] }
+    },
+    [IpcChannel.Terminal_Create]: (request, { event }) => {
+      const terminalManager = requireTerminal()
+      ensureTerminalSubscription(event)
+      const context = workspace.getActiveProjectContext(request.projectId)
+      return terminalManager.create({
+        projectId: context.projectId,
+        cwd: context.rootPath,
+        name: request.name,
+        cols: request.cols,
+        rows: request.rows
+      })
+    },
+    [IpcChannel.Terminal_Attach]: (sessionId, { event }) => {
+      const terminalManager = requireTerminal()
+      ensureTerminalSubscription(event)
+      return terminalManager.attach(sessionId)
+    },
+    [IpcChannel.Terminal_Write]: ({ sessionId, data }) => {
+      requireTerminal().write(sessionId, data)
+    },
+    [IpcChannel.Terminal_Resize]: ({ sessionId, cols, rows }) => {
+      requireTerminal().resize(sessionId, cols, rows)
+    },
+    [IpcChannel.Terminal_Kill]: (sessionId) => {
+      requireTerminal().kill(sessionId)
+    },
+    [IpcChannel.Terminal_Restart]: (sessionId, { event }) => {
+      const terminalManager = requireTerminal()
+      ensureTerminalSubscription(event)
+      return terminalManager.restart(sessionId)
+    },
 
     [IpcChannel.Providers_GetLibrary]: () => models.getLibrary(),
     [IpcChannel.Providers_SaveLibrary]: (library) => models.saveLibrary(library),

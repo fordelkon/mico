@@ -32,8 +32,10 @@ const EXPECTED_SCHEMA_TABLES = [
   'goal_attempts',
   'goals',
   'kind_registry',
+  'model_step_projections',
   'model_steps',
   'mvcc_tx',
+  'projection_blob_refs',
   'projection_snapshots',
   'runs',
   'session_branches',
@@ -63,14 +65,21 @@ describe('Session migrations', () => {
 
     expect(sessionMigrations.map((migration) => migration.id)).toEqual([
       '0001_mvcc_session_store',
-      '0002_tier2_tier3_harness'
+      '0002_tier2_tier3_harness',
+      '0003_step_context_projections',
+      '0004_projection_cas_blocks'
     ])
     expect(
       database.connection
         .prepare('SELECT id FROM session_schema_migrations ORDER BY id')
         .pluck()
         .all()
-    ).toEqual(['0001_mvcc_session_store', '0002_tier2_tier3_harness'])
+    ).toEqual([
+      '0001_mvcc_session_store',
+      '0002_tier2_tier3_harness',
+      '0003_step_context_projections',
+      '0004_projection_cas_blocks'
+    ])
 
     const tables = database.connection
       .prepare<[], { name: string }>(
@@ -123,7 +132,26 @@ describe('Session migrations', () => {
         'auxiliary_model_steps_session',
         'working_task_nodes_session_status',
         'durable_approvals_session_status',
-        'goals_session_status'
+        'goals_session_status',
+        'model_step_projections_session',
+        'model_step_projections_session_run',
+        'projection_blob_refs_digest'
+      ])
+    )
+
+    const projectionColumns = database.connection
+      .prepare<[], { name: string }>('PRAGMA table_info(model_step_projections)')
+      .all()
+      .map((row) => row.name)
+    expect(projectionColumns).toEqual(
+      expect.arrayContaining([
+        'thinking_effort',
+        'task_phase',
+        'wire_protocol',
+        'calibration_factor',
+        'idle_ttl_expired',
+        'tools_digest_changed',
+        'budget_exceeded'
       ])
     )
   })
@@ -207,5 +235,110 @@ describe('Session migrations', () => {
     reopened.connection.prepare('DELETE FROM sessions WHERE id = ?').run('session-1')
     expect(new CasBlobStore(reopened.connection).pruneUnreferenced()).toBe(2)
     expect(reopened.connection.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
+  })
+
+  it('user upgrades a 0003 database when 0004 applies, then projection columns default and blob ref triggers stay exact on update and cascade', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v4-upgrade-'))
+    paths.push(directory)
+
+    // Build a genuine pre-0004 database containing an existing model_step_projections row.
+    const preUpgrade = new Database(join(directory, 'sessions.db'))
+    try {
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 3)) {
+        preUpgrade.exec(migration.sql)
+        preUpgrade
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(migration.id, 1)
+      }
+      preUpgrade
+        .prepare(
+          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+        )
+        .run('session-1', 'Pre-0004')
+      preUpgrade
+        .prepare(
+          `INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+           VALUES ('turn-1', 'session-1', 'main', 1, 1, 1)`
+        )
+        .run()
+      preUpgrade
+        .prepare(
+          `INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+           VALUES ('run-1', 'session-1', 'main', 'turn-1', 1, 'req-1', 'completed', 1)`
+        )
+        .run()
+      const preBlobs = new CasBlobStore(preUpgrade)
+      const manifestBlob = preBlobs.putText('{"schemaVersion":1}', {
+        encoding: 'json',
+        txId: 1,
+        now: 1
+      })
+      preUpgrade
+        .prepare(
+          `INSERT INTO model_step_projections (
+             run_id, step_index, session_id, turn_id, projection_blob_digest,
+             model_id, provider_id, estimated_input_tokens, created_tx, created_at
+           ) VALUES ('run-1', 1, 'session-1', 'turn-1', ?, 'claude', 'anthropic', 100, 1, 1)`
+        )
+        .run(manifestBlob.digest)
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+
+    const db = upgraded.connection
+    const migratedRow = db
+      .prepare<
+        [],
+        {
+          thinking_effort: string | null
+          task_phase: string | null
+          wire_protocol: string | null
+          calibration_factor: number | null
+          idle_ttl_expired: number
+          tools_digest_changed: number
+          budget_exceeded: number
+        }
+      >(
+        `SELECT thinking_effort, task_phase, wire_protocol, calibration_factor,
+                idle_ttl_expired, tools_digest_changed, budget_exceeded
+         FROM model_step_projections WHERE run_id = 'run-1' AND step_index = 1`
+      )
+      .get()
+    expect(migratedRow).toEqual({
+      thinking_effort: null,
+      task_phase: null,
+      wire_protocol: null,
+      calibration_factor: null,
+      idle_ttl_expired: 0,
+      tools_digest_changed: 0,
+      budget_exceeded: 0
+    })
+
+    // Exercise projection_blob_refs INSERT -> UPDATE (fires _au) -> CASCADE DELETE (fires _ad).
+    const blobs = new CasBlobStore(db)
+    const blobA = blobs.putText('part-text-a', { encoding: 'utf-8', txId: 2, now: 2 })
+    const blobB = blobs.putText('part-text-b', { encoding: 'utf-8', txId: 2, now: 2 })
+    db.prepare(
+      `INSERT INTO projection_blob_refs (run_id, step_index, blob_digest) VALUES ('run-1', 1, ?)`
+    ).run(blobA.digest)
+    db.prepare(
+      `UPDATE projection_blob_refs SET blob_digest = ? WHERE run_id = 'run-1' AND step_index = 1`
+    ).run(blobB.digest)
+    expect(blobs.stat(blobA.digest)?.refCount).toBe(0)
+    expect(blobs.stat(blobB.digest)?.refCount).toBe(1)
+
+    db.prepare('DELETE FROM sessions WHERE id = ?').run('session-1')
+    expect(db.prepare('SELECT COUNT(*) FROM projection_blob_refs').pluck().get()).toBe(0)
+    expect(blobs.stat(blobB.digest)?.refCount).toBe(0)
+    expect(blobs.pruneUnreferenced()).toBe(3)
+    expect(db.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
   })
 })

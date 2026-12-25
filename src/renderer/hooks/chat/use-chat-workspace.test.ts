@@ -64,6 +64,10 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
   readonly sessions: FakeSessionsAPI = {
     diagnostics: vi.fn<SessionsAPI['diagnostics']>(),
     cacheDiagnostics: vi.fn<SessionsAPI['cacheDiagnostics']>(),
+    contextProjections: vi.fn<SessionsAPI['contextProjections']>(),
+    contextProjectionDetail: vi.fn<SessionsAPI['contextProjectionDetail']>(),
+    readArtifactPreview: vi.fn<SessionsAPI['readArtifactPreview']>(),
+    planState: vi.fn<SessionsAPI['planState']>(),
     followUps: vi.fn<SessionsAPI['followUps']>(),
     compact: (sessionId) => this.compact(sessionId),
     cancelCompact: (sessionId) => this.cancelCompact(sessionId),
