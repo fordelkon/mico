@@ -8,6 +8,20 @@ import {
 } from './secret-redactor'
 
 describe('secret redactor', () => {
+  it('user binds a short secret when echoes flood a result, then the response stays bounded', () => {
+    const safe = redactSecrets('xy '.repeat(8192), ['xy'])
+    expect(safe).toEqual({ text: '[REDACTED_SECRET]', redactedCount: 1 })
+  })
+
+  it('user binds overlapping values when a token is echoed, then no exposed suffix remains', () => {
+    const input = 'ghp_abcdefghijkl12345678 / opaque%2Dbinding / alpha-beta-gamma'
+    const safe = redactSecrets(input, ['ghp_abc', 'opaque-binding', 'alpha-beta', 'beta-gamma'])
+    expect(safe).toEqual({
+      text: '[REDACTED_SECRET] / [REDACTED_SECRET] / [REDACTED_SECRET]',
+      redactedCount: 3
+    })
+  })
+
   it('user redacts provider tokens and private keys when scanning raw text, then every credential is scrubbed', () => {
     const fakeAwsIdSuffix = 'FAKE2345'.repeat(2)
     const samples = [

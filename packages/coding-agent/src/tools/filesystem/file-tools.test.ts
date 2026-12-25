@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { registerTool } from '../contract'
+import { MAX_WRITE_BYTES, registerTool } from '../contract'
 import { createEditTool, prepareEditArguments } from './edit-tool'
 import { FileContentTracker, computeContentHash, shortContentHash } from './file-content-tracker'
 import { createReadTool } from './read-tool'
@@ -69,6 +69,57 @@ describe('workspace file tools', () => {
     await expect(tool.execute({ file_path: 'log.txt', offset: 4 }, context)).rejects.toThrow(
       /beyond the end/
     )
+  })
+
+  it('user edits a file when unrelated bytes are invalid UTF-8, then all bytes survive', async () => {
+    const context = await createStreamingContext()
+    const path = join(context.cwd, 'mixed.txt')
+    const original = Buffer.concat([Buffer.from('before\n'), Buffer.from([0xff])])
+    await writeFile(path, original)
+
+    await expect(
+      createEditTool().execute(
+        { file_path: 'mixed.txt', old_string: 'before', new_string: 'after' },
+        context
+      )
+    ).rejects.toThrow(/UTF-8/)
+    expect(context.deltas).toEqual([])
+    expect(await readFile(path)).toEqual(original)
+  })
+
+  it('user replaces all matches when UTF-8 output exceeds the limit, then no change is previewed or written', async () => {
+    const context = await createStreamingContext()
+    const path = join(context.cwd, 'repeat.txt')
+    const original = 'x'.repeat(1024)
+    await writeFile(path, original)
+    await expect(
+      createEditTool().execute(
+        {
+          file_path: 'repeat.txt',
+          old_string: 'x',
+          new_string: '世'.repeat(342),
+          replace_all: true
+        },
+        context
+      )
+    ).rejects.toThrow(/size limit/)
+    expect(context.deltas).toEqual([])
+    expect(await readFile(path, 'utf8')).toBe(original)
+  })
+
+  it('user edits at the byte limit when a file has BOM and CRLF, then one extra byte is refused', async () => {
+    const context = await createContext()
+    const path = join(context.cwd, 'limit.txt')
+    const prefix = '\uFEFFa\r\n'
+    const original = prefix + 'x'.repeat(MAX_WRITE_BYTES - Buffer.byteLength(prefix))
+    await writeFile(path, original)
+    const tool = createEditTool()
+    const input = { file_path: 'limit.txt', old_string: 'a' }
+    await expect(tool.execute({ ...input, new_string: 'bb' }, context)).rejects.toThrow(
+      /size limit/
+    )
+    await tool.execute({ ...input, new_string: 'b' }, context)
+    expect(await readFile(path, 'utf8')).toBe(original.replace('a', 'b'))
   })
 
   it('user gets an error when an edit is ambiguous or misses nearby lines, then line diagnostics aid recovery without modifying the file', async () => {

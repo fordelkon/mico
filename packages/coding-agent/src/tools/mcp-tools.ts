@@ -542,35 +542,30 @@ function findMaxArrayLength(value: JsonValue, depth: number): number {
 function capArraysInJson(value: JsonValue, maxKept: number, depth: number): JsonValue {
   if (depth >= MAX_JSON_TRAVERSAL_DEPTH) return value
   if (Array.isArray(value)) {
+    // Both size candidates share the same compacted children. Rewalking the
+    // retained ends at each level multiplies work for deeply nested arrays.
+    const compacted = value.map((item) => capArraysInJson(item, maxKept, depth + 1))
     if (value.length > maxKept && value.length > 1) {
       const headCount = Math.ceil(maxKept / 2)
       const tailCount = Math.floor(maxKept / 2)
       const omittedItems = value.length - headCount - tailCount
-      const head = value
-        .slice(0, headCount)
-        .map((item) => capArraysInJson(item, maxKept, depth + 1))
-      const tail =
-        tailCount > 0
-          ? value
-              .slice(value.length - tailCount)
-              .map((item) => capArraysInJson(item, maxKept, depth + 1))
-          : []
       const marker: JsonObject = {
         _truncated: true,
         omittedItems,
         totalItems: value.length
       }
-      const truncated: JsonValue[] = [...head, marker, ...tail]
-      const recursedFull = value.map((item) => capArraysInJson(item, maxKept, depth + 1))
+      const truncated: JsonValue[] = [
+        ...compacted.slice(0, headCount),
+        marker,
+        ...compacted.slice(compacted.length - tailCount)
+      ]
       if (
-        Buffer.byteLength(JSON.stringify(truncated)) <
-        Buffer.byteLength(JSON.stringify(recursedFull))
+        Buffer.byteLength(JSON.stringify(truncated)) < Buffer.byteLength(JSON.stringify(compacted))
       ) {
         return truncated
       }
-      return recursedFull
     }
-    return value.map((item) => capArraysInJson(item, maxKept, depth + 1))
+    return compacted
   }
   if (!isJsonObject(value)) return value
   const next: JsonObject = {}
@@ -756,7 +751,7 @@ function buildL0McpServerMap(
   tools: readonly McpTool[],
   maxBytes = DEFAULT_MCP_L0_MAX_BYTES
 ): McpL0ServerMap {
-  const budget = Math.max(128, Math.trunc(maxBytes))
+  const budget = Math.max(128, Math.trunc(maxBytes) || 0)
   if (tools.length === 0) {
     return { text: '', totalServers: 0, totalTools: 0, omittedServers: 0, servers: [] }
   }
@@ -798,31 +793,28 @@ function buildL0McpServerMap(
   const headerPrefix = (entry: (typeof grouped)[number]): string =>
     `${entry.serverName} [${entry.tools.length} ${entry.tools.length === 1 ? 'tool' : 'tools'}: ${entry.readOnlyCount}R/${entry.writeCount}W]`
 
-  // Determine how many servers fit within budget.
+  // Reserve complete headers and the discovery hint before sharing the sample budget.
   const active: typeof grouped = []
-  let minBytes = 0
+  const allocations: number[] = []
+  let pool = budget + 1 // Last line has no trailing newline.
   for (const entry of grouped) {
     const compactBytes = Buffer.byteLength(headerPrefix(entry), 'utf8') + 1
-    if (minBytes + compactBytes > budget) break
+    if (compactBytes > pool) continue
     active.push(entry)
-    minBytes += compactBytes
+    allocations.push(compactBytes)
+    pool -= compactBytes
   }
-  const omittedServers = grouped.length - active.length
-  const omittedFooter =
-    omittedServers > 0
-      ? `[+${omittedServers} more MCP ${omittedServers === 1 ? 'server' : 'servers'}; use SearchMcpTools]`
-      : ''
-  const footerBytes = omittedFooter ? Buffer.byteLength(omittedFooter, 'utf8') + 1 : 0
-  const usableBudget = Math.max(0, budget - footerBytes)
-
-  // Re-trim active list if footer pushed minBytes over budget.
-  while (active.length > 0) {
-    const required = active.reduce(
-      (sum, entry) => sum + Buffer.byteLength(headerPrefix(entry), 'utf8') + 1,
-      0
-    )
-    if (required <= usableBudget) break
+  let footer = ''
+  while (active.length < grouped.length) {
+    const omitted = grouped.length - active.length
+    footer = `[+${omitted} more MCP ${omitted === 1 ? 'server' : 'servers'}; use SearchMcpTools]`
+    const footerBytes = Buffer.byteLength(footer) + 1
+    if (footerBytes <= pool) {
+      pool -= footerBytes
+      break
+    }
     active.pop()
+    pool += allocations.pop()!
   }
 
   const fullNeeds = active.map((entry) => {
@@ -831,9 +823,7 @@ function buildL0McpServerMap(
   })
 
   // Water-filling allocation across active servers.
-  const allocations = Array.from({ length: active.length }, () => 0)
   const unsettled = new Set<number>(active.map((_, idx) => idx))
-  let pool = usableBudget
   while (unsettled.size > 0 && pool > 0) {
     const share = Math.floor(pool / unsettled.size)
     if (share <= 0) break
@@ -887,7 +877,7 @@ function buildL0McpServerMap(
         line = remaining > 0 ? `${current} (+${remaining})` : current
       }
     }
-    lines.push(sliceUtf8ToMaxBytes(line, lineBudget).text)
+    lines.push(line)
     digests.push({
       serverId: entry.serverId,
       serverName: entry.serverName,
@@ -898,19 +888,12 @@ function buildL0McpServerMap(
     })
   }
 
-  const finalOmitted = grouped.length - active.length
-  if (finalOmitted > 0) {
-    lines.push(
-      `[+${finalOmitted} more MCP ${finalOmitted === 1 ? 'server' : 'servers'}; use SearchMcpTools]`
-    )
-  }
-
-  const joined = sliceUtf8ToMaxBytes(lines.join('\n'), budget).text
+  if (footer) lines.push(footer)
   return {
-    text: joined,
+    text: lines.join('\n'),
     totalServers: grouped.length,
     totalTools: tools.length,
-    omittedServers: finalOmitted,
+    omittedServers: grouped.length - active.length,
     servers: digests
   }
 }
@@ -1010,8 +993,10 @@ function createMcpTools(
         }
       } catch (error) {
         signal.throwIfAborted()
-        const rawDetail = error instanceof Error ? error.message.slice(0, 2048).toWellFormed() : ''
-        const detail = redactMcpSecrets(rawDetail).text
+        const detail =
+          error instanceof Error
+            ? redactMcpSecrets(error.message).text.slice(0, 2048).toWellFormed()
+            : ''
         throw new Error(`MCP call failed. ${detail} Check for partial effects before retrying.`)
       }
     }

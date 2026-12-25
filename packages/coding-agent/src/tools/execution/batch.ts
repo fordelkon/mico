@@ -1,6 +1,8 @@
 import type { ToolCall, ToolExecution } from '@mico/agent-core'
 import { snapshotToolCall, type ResolvedBeforeToolCall } from './interceptors'
 
+const MAX_PARALLEL_CALLS = 6
+
 type ScheduledCall = {
   call: ToolCall
   parallel: boolean
@@ -59,18 +61,36 @@ async function executeToolBatch(
         continue
       }
 
-      // Drain every in-flight call before propagating a journal failure or abort.
-      // Settlement callbacks fire live, while allSettled preserves submission order.
-      const settlements = await Promise.allSettled(
-        group.map(({ call, decision }) => execute(call, decision))
-      )
-      for (const settlement of settlements) {
-        if (settlement.status === 'rejected') throw settlement.reason
-        results.push(settlement.value)
-      }
+      await executeParallelGroup(group, signal, execute, results)
     }
   }
   return results
+}
+
+async function executeParallelGroup(
+  group: readonly ScheduledCall[],
+  signal: AbortSignal,
+  execute: Dispatch['execute'],
+  results: ToolExecution[]
+): Promise<void> {
+  const offset = results.length
+  let next = 0
+  let failure: { reason: unknown } | undefined
+  async function worker(): Promise<void> {
+    try {
+      while (!failure && next < group.length) {
+        signal.throwIfAborted()
+        const index = next++
+        const { call, decision } = group[index]
+        results[offset + index] = await execute(call, decision)
+      }
+    } catch (reason) {
+      // A rejected dispatch leaves its outcome unknown. Stop admission and drain siblings.
+      failure ??= { reason }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(group.length, MAX_PARALLEL_CALLS) }, worker))
+  if (failure) throw failure.reason
 }
 
 export { executeToolBatch }

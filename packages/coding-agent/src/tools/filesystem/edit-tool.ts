@@ -9,7 +9,6 @@ import {
 import {
   defineAgentTool,
   emitToolOutputDelta,
-  MAX_WRITE_BYTES,
   ToolExecutionFailureError,
   type AgentTool
 } from '../contract'
@@ -23,6 +22,7 @@ import {
   generateWindowedDiff,
   splitBom
 } from './edit-diff'
+import { assertEditSize } from './edit-size'
 import {
   computeContentHash,
   shortContentHash,
@@ -135,7 +135,7 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
   return defineAgentTool({
     name: 'Edit',
     description:
-      'Edit an existing workspace file by exact string replacement. Read the file first. Supply file_path, old_string and new_string (and optional additional_edits for multiple atomic replacements in one file). Use replace_all only when every occurrence should change. This is not a regex or patch tool; use Write to create or fully replace a file.',
+      'Edit an existing UTF-8 workspace file by exact string replacement. Source and result must each fit in 1 MiB. Read the file first. Supply file_path, old_string and new_string (and optional additional_edits for multiple atomic replacements in one file). Use replace_all only when every occurrence should change. Use Write to create or fully replace a file.',
     promptSnippet:
       'Make targeted single or multi-hunk replacements in an existing workspace file while preserving BOM and line endings.',
     promptGuidelines: [
@@ -174,11 +174,7 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
           context.signal.throwIfAborted()
           await target.revalidate()
           const original = await operations.readFile(target.canonical)
-          if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
-            throw new Error(
-              `File exceeds the ${MAX_WRITE_BYTES / 1024} KiB Edit size limit. Narrow edits or use a targeted script.`
-            )
-          }
+          assertEditSize(Buffer.byteLength(original, 'utf8'), 'File')
           const { bom, content: withoutBom } = splitBom(original)
           const lineEnding = detectLineEnding(withoutBom)
           const sourceLf = withoutBom.replaceAll('\r\n', '\n')
@@ -214,6 +210,9 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
           }
 
           const applied = applyEditHunks(sourceLf, hunks)
+          const finalContent =
+            bom + (lineEnding === '\r\n' ? applied.nextLf.replaceAll('\n', '\r\n') : applied.nextLf)
+          assertEditSize(Buffer.byteLength(finalContent, 'utf8'), 'Edited content')
 
           const summary = generateWindowedDiff(sourceLf, applied.nextLf)
           context.signal.throwIfAborted()
@@ -222,8 +221,6 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
             stream: 'preview',
             delta: applied.previewLines.join('\n')
           })
-          const finalContent =
-            bom + (lineEnding === '\r\n' ? applied.nextLf.replaceAll('\n', '\r\n') : applied.nextLf)
           await operations.writeFile(target.canonical, finalContent)
 
           const contentHash = shortContentHash(

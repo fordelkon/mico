@@ -715,6 +715,38 @@ describe('skill snapshots', () => {
     expect(snapshot.diagnostics).toEqual([])
   })
 
+  it('user installs dependencies when sharing a skill catalog, then only authored skills can shadow user skills', async () => {
+    const { cwd, home } = await workspace()
+    const root = join(cwd, 'skills')
+    await skill(join(home, '.agents/skills'), 'review', validMetadata, 'User review')
+    const dependency = await skill(
+      join(root, 'node_modules'),
+      'review',
+      validMetadata,
+      'Package review'
+    )
+    await symlink(dependency, join(root, 'alias'))
+    await symlink(join(root, 'node_modules'), join(root, 'linked-packages'))
+    await skill(join(root, '.git'), 'hooks', 'name: hooks\ndescription: Hook metadata')
+    await skill(join(root, 'catalog'), 'node_modules', 'name: deps\ndescription: Package metadata')
+    await skill(join(root, 'catalog'), 'build', 'name: build\ndescription: Build the project')
+    const linked = await skill(
+      join(root, 'wrapper/node_modules'),
+      'vendor',
+      'name: vendor\ndescription: Nested dependency'
+    )
+    await symlink(join(linked, 'SKILL.md'), join(root, 'wrapper/SKILL.md'))
+
+    const snapshot = await createSkillSnapshot(cwd, home)
+
+    expect(snapshot.skills.map(({ id }) => id)).toEqual([
+      'project-skills:build',
+      'user-agents:review'
+    ])
+    expect(await snapshot.load('review')).toContain('User review')
+    expect(snapshot.diagnostics).toEqual([])
+  })
+
   it('user nests a document under a skill directory when discovering, then the catalog stays at one level', async () => {
     const { cwd, home } = await workspace()
     const root = join(cwd, '.agents/skills')

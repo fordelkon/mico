@@ -494,5 +494,18 @@ describe('hashline v2', () => {
         context
       )
     ).rejects.toThrow(/HashlineEdit size limit/)
+
+    await expect(
+      createHashlineEditTool().execute(
+        {
+          file_path: 'ok.txt',
+          edits: [
+            { op: 'append', after: anchorFor(['hello'], 1), lines: ['x'.repeat(MAX_WRITE_BYTES)] }
+          ]
+        },
+        context
+      )
+    ).rejects.toThrow(/HashlineEdit size limit/)
+    expect(await readFile(join(cwd, 'ok.txt'), 'utf8')).toBe('hello\n')
   })
 })

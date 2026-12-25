@@ -510,10 +510,12 @@ describe('MCP tools', () => {
     })
 
     // Error details from failing MCP calls must also redact echoed secrets.
-    entry.call.mockRejectedValueOnce(new Error(`Rejected token ${anthropicKey}`))
+    const nearLimit = `Rejected token ${anthropicKey}`.padEnd(2048 - 10)
+    entry.call.mockRejectedValueOnce(new Error(`${nearLimit}${openaiKey}`))
     const failed = await registry.execute(comment, new AbortController().signal)
     expect(failed.result.isError).toBe(true)
-    expect(failed.result.output).not.toContain(anthropicKey)
+    expect(failed.result.output).not.toContain('sk-ant-')
+    expect(failed.result.output).not.toContain('sk-proj-')
     expect(failed.result.output).toContain('[REDACTED_SECRET]')
   })
 
@@ -573,6 +575,22 @@ describe('MCP tools', () => {
     expect(tight.text).toBe('OK😀😀')
     expect(Buffer.byteLength(tight.text)).toBe(10)
     expect(tight.text.isWellFormed()).toBe(true)
+  })
+
+  it('user receives nested MCP arrays when results overflow, then both ends retain context', () => {
+    const rows = Array.from({ length: 10 }, (_, index) => ({
+      index,
+      tags: Array.from({ length: 100 }, () => 'repeated-tag')
+    }))
+    const reply = presentMcpCallOutput(JSON.stringify(rows), { maxInlineBytes: 400 })
+    expect(reply.isTruncated).toBe(true)
+    expect(Buffer.byteLength(reply.text)).toBeLessThanOrEqual(400)
+    const shown = JSON.parse(reply.text)
+    expect(shown[0].index).toBe(0)
+    expect(shown.at(-1).index).toBe(9)
+    expect(shown).toContainEqual(expect.objectContaining({ _truncated: true, totalItems: 10 }))
+    expect(shown[0].tags).toContainEqual(expect.objectContaining({ totalItems: 100 }))
+    expect(shown.at(-1).tags.at(-1)).toBe('repeated-tag')
   })
 
   it('user filters MCP tools with facets, extract projection, spill handles, concurrency safety, and L0 map when scaling, then governance holds', async () => {
@@ -743,6 +761,27 @@ describe('MCP tools', () => {
     expect(Buffer.byteLength(l0.text, 'utf8')).toBeLessThanOrEqual(1536)
     expect(l0.text).toContain('github [1 tool: 1R/0W] — get_issue')
     expect(l0.text).toContain('postgres [1 tool: 0R/1W] — drop_table')
+  })
+
+  it('user connects servers when names vary in width, then every listed header is complete', () => {
+    const wide = '追踪'.repeat(12)
+    const catalog = [
+      { ...entry, name: 'a'.repeat(80), serverName: 'A' },
+      { ...entry, serverId: crypto.randomUUID(), serverName: wide }
+    ]
+    const map = buildL0McpServerMap(catalog, 128)
+    expect(Buffer.byteLength(map.text)).toBeLessThanOrEqual(128)
+    expect(map.text).toContain('A [1 tool: 0R/1W]')
+    expect(map.text).toContain(`${wide} [1 tool: 0R/1W]`)
+    expect(map.omittedServers).toBe(0)
+
+    const overflow = buildL0McpServerMap(
+      [...catalog, { ...entry, serverId: crypto.randomUUID(), serverName: '另'.repeat(50) }],
+      128
+    )
+    expect(overflow.omittedServers).toBe(2)
+    expect(overflow.text).toContain('[+2 more MCP servers; use SearchMcpTools]')
+    expect(Buffer.byteLength(overflow.text)).toBeLessThanOrEqual(128)
   })
 
   it('user requests ts_stub format when searching MCP tools, then compact TypeScript stubs save tokens without leaking targets', async () => {

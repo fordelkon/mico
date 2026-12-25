@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
-import { defineAgentTool, emitToolOutputDelta, MAX_WRITE_BYTES, type AgentTool } from '../contract'
+import { defineAgentTool, emitToolOutputDelta, type AgentTool } from '../contract'
 import { defaultEditOperations, type EditOperations } from '../operations'
 import { resolveWorkspacePath } from '../path-policy'
 import { detectLineEnding, generateWindowedDiff, splitBom } from './edit-diff'
+import { assertEditSize } from './edit-size'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
 import { checkWrittenFileSyntax } from './syntax-check'
@@ -722,7 +723,7 @@ function createHashlineEditTool(
   return defineAgentTool({
     name: 'HashlineEdit',
     description:
-      'Edit an existing workspace file using hash-anchored line operations (replace, append, prepend). Every anchor is validated against live line hashes before applying edits atomically bottom-up while preserving BOM and line endings.',
+      'Edit an existing UTF-8 workspace file using hash-anchored line operations (replace, append, prepend). Source and result must each fit in 1 MiB. Every anchor is validated against live line hashes before applying edits atomically bottom-up while preserving BOM and line endings.',
     promptSnippet:
       'Apply atomic hash-anchored replace, append, or prepend edits to an existing workspace file.',
     promptGuidelines: [
@@ -751,13 +752,14 @@ function createHashlineEditTool(
           context.signal.throwIfAborted()
           await target.revalidate()
           const original = await operations.readFile(target.canonical)
-          if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
-            throw new Error(
-              `File exceeds the ${MAX_WRITE_BYTES / 1024} KiB HashlineEdit size limit. Narrow edits or use a targeted script.`
-            )
-          }
+          assertEditSize(Buffer.byteLength(original, 'utf8'), 'File', 'HashlineEdit')
 
           const applied = applyHashlineEdits(original, edits)
+          assertEditSize(
+            Buffer.byteLength(applied.content, 'utf8'),
+            'Edited content',
+            'HashlineEdit'
+          )
           const summary = generateWindowedDiff(applied.sourceLf, applied.nextLf)
 
           context.signal.throwIfAborted()

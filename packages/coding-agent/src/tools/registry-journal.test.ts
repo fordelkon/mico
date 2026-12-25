@@ -11,6 +11,33 @@ afterEach(async () => {
   await removeTemporaryPaths()
 })
 describe('Tool execution journal boundary', () => {
+  it('user batches reads when the journal fails, then queued calls stay undispatched', async () => {
+    const cwd = await createTemporaryWorkspace('mico-journal-')
+    await writeFile(join(cwd, 'a'), 'contents')
+    const started: string[] = []
+    const settled: string[] = []
+    const batch = createWorkspaceTools(cwd).executeBatch({
+      calls: Array.from({ length: 12 }, (_, index) => ({
+        toolCallId: String(index),
+        toolName: 'Read',
+        input: { file_path: 'a' }
+      })),
+      signal: new AbortController().signal,
+      callbacks: {
+        onExecutionStarted(call) {
+          started.push(call.toolCallId)
+        },
+        onExecutionSettled({ result }) {
+          settled.push(result.toolCallId)
+          if (settled.length === 1) throw new Error('Storage unavailable')
+        }
+      }
+    })
+    await expect(batch).rejects.toThrow('Storage unavailable')
+    expect(started.sort()).toEqual(['0', '1', '2', '3', '4', '5'])
+    expect(settled.sort()).toEqual(started)
+  })
+
   it('user cancels parallel reads when one result arrives, then all started siblings drain', async () => {
     const cwd = await createTemporaryWorkspace('mico-journal-')
     await writeFile(join(cwd, 'a'), 'contents')

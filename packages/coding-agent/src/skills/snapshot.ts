@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import type {
   SkillCatalog,
   SkillCollision,
@@ -30,6 +30,8 @@ import { gradeSkillTrust } from './trust'
 const MAX_STAT_CACHE_ENTRIES = 2_048
 const MAX_STAT_CACHE_DOCUMENT_BYTES = 16 * 1024 * 1024
 const MAX_SKILL_TRUST_FINDINGS = 32
+const MAX_CONCURRENT_ROOTS = 4
+const MAX_CONCURRENT_PROBES_PER_ROOT = 16
 
 const TRUST_SEVERITY_TO_GRADE = {
   caution: 'CAUTION',
@@ -387,6 +389,37 @@ function buildSkillMetadata(
   return Object.freeze(metadata)
 }
 
+// Bound open files while preserving the input order used to resolve shadowing.
+async function mapDiscovery<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  probe: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = []
+  const pending = items.entries()
+  await Promise.all(
+    Array.from({ length: Math.min(items.length, concurrency) }, async () => {
+      for (const [index, item] of pending) results[index] = await probe(item, index)
+    })
+  )
+  return results
+}
+
+// Hidden catalogs such as .curated and .system are intentional skill sources.
+function isExcludedDirectory(name: string): boolean {
+  return /^(?:node_modules|\.git)$/i.test(name)
+}
+
+async function listSkillCandidates(path: string): Promise<string[]> {
+  const entries = await readdir(path, { withFileTypes: true })
+  return entries
+    .filter(
+      (entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !isExcludedDirectory(entry.name)
+    )
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b, 'en'))
+}
+
 async function discoverEntry(
   root: SkillRoot,
   canonicalRoot: string,
@@ -401,10 +434,17 @@ async function discoverEntry(
   try {
     // Identity is only used to reconcile rejected aliases after another root validates the skill.
     canonicalDirectory = await realpath(lexicalDirectory)
+    // A visible alias must not reintroduce a dependency or Git metadata directory.
+    if (relative(canonicalRoot, canonicalDirectory).split(sep).some(isExcludedDirectory)) {
+      return { kind: 'missing' }
+    }
     canonicalDocument = await realpath(path)
     assertContained(canonicalRoot, canonicalDirectory)
     hasValidatedRootContainment = true
     assertContained(canonicalDirectory, canonicalDocument)
+    if (relative(canonicalDirectory, canonicalDocument).split(sep).some(isExcludedDirectory)) {
+      return { kind: 'missing' }
+    }
     const baseDirectory = canonicalDirectory
     const folderName = basename(lexicalDirectory)
 
@@ -591,41 +631,28 @@ async function discoverRoot(
     assertContained(canonicalOwner, canonicalRoot)
     const rootIdentity = await stat(canonicalRoot, { bigint: true })
     const ownerIdentity = await stat(canonicalOwner, { bigint: true })
-    const entries = await readdir(root.path, { withFileTypes: true })
-    const candidates = entries
-      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-      .sort((a, b) => a.name.localeCompare(b.name, 'en'))
-    const results = await Promise.all(
-      candidates.map((entry) => discoverEntry(root, canonicalRoot, entry.name, options))
-    )
+    const candidates = await listSkillCandidates(root.path)
+    const probe = (name: string) => discoverEntry(root, canonicalRoot, name, options)
+    const results = await mapDiscovery(candidates, MAX_CONCURRENT_PROBES_PER_ROOT, probe)
     // Catalog layouts nest one extra level under directories without their own
     // SKILL.md. Every descent is gated by canonical containment, so external
     // aliases are skipped instead of being read or enumerated.
-    const nestedProbes: Promise<EntryDiscovery[]>[] = []
-    for (const [index, result] of results.entries()) {
-      if (result.kind !== 'missing' || !result.canonicalDirectory) continue
-      try {
-        assertContained(canonicalRoot, result.canonicalDirectory)
-      } catch {
-        continue
+    const groups = await mapDiscovery(
+      results,
+      MAX_CONCURRENT_PROBES_PER_ROOT,
+      async (result, index) => {
+        if (result.kind !== 'missing' || !result.canonicalDirectory) return []
+        try {
+          assertContained(canonicalRoot, result.canonicalDirectory)
+          const children = await listSkillCandidates(result.canonicalDirectory)
+          return children.map((child) => join(candidates[index]!, child))
+        } catch {
+          return []
+        }
       }
-      const parent = candidates[index]!.name
-      nestedProbes.push(
-        readdir(result.canonicalDirectory, { withFileTypes: true })
-          .then((childEntries) =>
-            Promise.all(
-              childEntries
-                .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-                .sort((a, b) => a.name.localeCompare(b.name, 'en'))
-                .map((child) =>
-                  discoverEntry(root, canonicalRoot, join(parent, child.name), options)
-                )
-            )
-          )
-          .catch(() => [])
-      )
-    }
-    const discoveries = [...results, ...(await Promise.all(nestedProbes)).flat()]
+    )
+    const nested = await mapDiscovery(groups.flat(), MAX_CONCURRENT_PROBES_PER_ROOT, probe)
+    const discoveries = [...results, ...nested]
     const currentRoot = await stat(canonicalRoot, { bigint: true })
     const currentOwner = await stat(canonicalOwner, { bigint: true })
     if (
@@ -736,7 +763,9 @@ async function createSkillSnapshot(
     path: scope === 'project' ? resolve(resolvedCwd, directory) : join(resolvedHome, directory),
     owner: scope === 'project' ? resolvedCwd : resolvedHome
   }))
-  const discoveries = await Promise.all(roots.map((root) => discoverRoot(root, options)))
+  const discoveries = await mapDiscovery(roots, MAX_CONCURRENT_ROOTS, (root) =>
+    discoverRoot(root, options)
+  )
   const discoveredSkills = discoveries.flatMap(({ skills }) => skills)
   const validatedDocuments = new Set<string>()
   const allSkills = discoveredSkills.filter(({ canonicalDocument }) => {

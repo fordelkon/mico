@@ -170,6 +170,47 @@ describe('ToolRegistry', () => {
     expect(results.map((result) => result.isError)).toEqual([false, false])
   })
 
+  it('user batches calls when one stalls, then six slots refill and results stay ordered', async () => {
+    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
+    const releaseFirst = Promise.withResolvers<void>()
+    const echo = registerTool(
+      defineAgentTool({
+        name: 'Echo',
+        description: 'Returns the call ID.',
+        inputSchema: z.strictObject({}),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        async execute(_, { toolCallId }) {
+          if (toolCallId === '0') await releaseFirst.promise
+          if (toolCallId === '6') releaseFirst.resolve()
+          return { output: toolCallId }
+        }
+      })
+    )
+    const calls = Array.from({ length: 15 }, (_, index) => ({
+      toolCallId: String(index),
+      toolName: 'Echo',
+      input: {}
+    }))
+    let active = 0
+    let peak = 0
+    const executions = await new ToolRegistry(cwd, [echo]).executeBatch({
+      calls,
+      signal: new AbortController().signal,
+      callbacks: {
+        onExecutionStarted() {
+          active++
+          peak = Math.max(peak, active)
+        },
+        onExecutionSettled() {
+          active--
+        }
+      }
+    })
+    expect(peak).toBe(6)
+    expect(executions.map(({ result }) => result.output)).toEqual(calls.map((c) => c.toolCallId))
+  })
+
   it('user changes a queued read when another call is reviewed, then reads the original file', async () => {
     const cwd = await createTemporaryWorkspace('mico-tool-registry-')
     await writeFile(join(cwd, 'original.txt'), 'original')

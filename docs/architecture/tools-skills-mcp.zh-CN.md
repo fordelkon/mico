@@ -12,6 +12,8 @@ Mico 将模型提议与宿主执行权限严格分离（[ADR-006](../adr/006-sid
 
 ### 工具配置档、拦截器与可插拔操作后端
 
+[批调度器](../../packages/coding-agent/src/tools/execution/batch.ts)对同一批中相邻且可安全并行的调用最多同时执行 6 个。拦截器改写参数后，调度器会重新检查并行条件。需要独占执行的调用会等待之前的调用结束。空出的并发名额由后续调用补上。取消或派发异常会阻止继续派发，已启动的调用仍会收尾。普通工具错误作为结果返回，回放时按提交顺序排列。
+
 | `ToolProfile` | 绑定 `cwd` 时包含的内置工具 |
 | --- | --- |
 | `'minimal'` | `Read`、`Write`、`Edit`、`Bash` |
@@ -26,6 +28,8 @@ Mico 将模型提议与宿主执行权限严格分离（[ADR-006](../adr/006-sid
 - **可插拔 `WorkspaceOperations`**（[`operations/types.ts`](../../packages/coding-agent/src/tools/operations/types.ts)）：调用方可按需替换 `read`、`write`、`edit`、`bash`、`search` 五类操作后端，以接入虚拟工作区、远程沙箱或确定性测试，而无需改动授权与参数校验逻辑。
 
 ### 路径约束、同路径串行化、`Edit` 与受保护路径
+
+本地 `Edit`、`HashlineEdit` 和[事务编辑计划](../../packages/coding-agent/src/tools/code-mode-edit-plan.ts)要求文件为有效 UTF-8，原文件和最终内容各自最多 1 MiB。读取时保留 BOM，若文件长度变化则停止编辑。批量替换会预先检查重复文本的总大小，写入前再计入恢复后的换行符和 BOM。
 
 - **规范路径约束与审批后重验**：[`resolveWorkspacePath`](../../packages/coding-agent/src/tools/path-policy.ts) 同时校验词法路径与规范路径（`realpath`）必须位于工作区根目录下。当 `allowMissing: true` 时，`resolveMissingPath` 沿悬空符号链接最多追踪 `40` 跳，并迭代解析 `..`（`MAX_DOT_DOT_ITERATIONS = 128`），避免跨符号链接提前词法归一化。[`authorizeTool`](../../packages/coding-agent/src/tools/permissions.ts) 在每次审批等待结束后调用 `target.revalidate()`（`Read` 与 `SaveSkill` 在 I/O 前亦执行重验），若等待期间规范目标发生变化则立即中止。
 - **同路径写入串行化**：[`withFileMutationQueue`](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts) 对指向同一规范路径的并发修改按序排队（在 macOS 与 Windows 上忽略大小写，并追踪悬空符号链接最多 `40` 跳），同时允许不同文件的修改并发执行。
@@ -73,7 +77,7 @@ Mico 将模型提议与宿主执行权限严格分离（[ADR-006](../adr/006-sid
 
 ### `RunToolProgram`、`DelegateResearch` 与 `FoldContext`
 
-- **`RunToolProgram`**（[`tool-program.ts`](../../packages/coding-agent/src/tools/tool-program.ts)、[`contracts/tool-program.ts`](../../packages/coding-agent/src/contracts/tool-program.ts)）：在只读子 `ToolRegistry` 中顺序串联 `1–8` 步（`MAX_STEPS = 8`）`Read`、`Glob` 或 `Grep` 调用（通过 `parentToolCallId` 保持审批关联）。参数支持 `{ from_step: N }` 引用前序步骤输出（上限 `MAX_ARGUMENT_CHARS = 4,096` 字符；前向或自引用在执行前即被校验拒绝），并可通过 `select`（`contains`、`skip`、`take <= 2,000`、`count`）过滤每步输出；最终仅向模型返回最后一步结果，上限 `16 KiB`。
+- [`RunToolProgram`](../../packages/coding-agent/src/tools/tool-program.ts) 按依赖关系执行只读任务图。[子调用预算](../../packages/coding-agent/src/contracts/tool-program.ts)独立计算，每个程序最多 12 步、24 次子调用，同时执行最多 6 次。支持工作区读取、技能与记忆搜索、结果回读、MCP 发现及符合条件的只读幂等 MCP 调用。可选择返回多个步骤的输出，内联上限为 16 KiB。
 - **`DelegateResearch`**（[`delegate-research-tool.ts`](../../packages/coding-agent/src/tools/delegate-research-tool.ts)、[`contracts/research.ts`](../../packages/coding-agent/src/contracts/research.ts)）：在严格预算内并行派发只读研究子代理：
   - **预算上限**：`MAX_TASKS_PER_BATCH = 3`、`MAX_TASKS_PER_TURN = 6`、`MAX_MODEL_STEPS = 5`、单个子代理 `MAX_TOOL_CALLS = 8` 次只读调用；输入预算在 `'isolated'` 模式下为 `32,000` Token、`'fork'` 模式下默认 `128,000` Token（下限 `32K`）；原始流上限 `512 KiB`（`boundedResearchProvider`）、报告上限 `8,192` 字符、单任务超时 `TASK_TIMEOUT_MS = 120,000 ms`（`120 s`）。
   - **确定性 Premise-Guard（`validateResearchPremises`）**：若任务文本包含未标注来源的 `Fact:` 或 `Memory:` 断言行，必须显式标记 `[checked: ...]`、`[verified: ...]`、`[memory: ...]` 或 `[hypothesis]`，或改传结构化 `premises: [{ kind, source, claim }]`（最多 `16` 条），否则失败关闭拒绝执行。只要存在结构化 `premises` 或 `[memory: ...]` 标签，子代理报告末尾就必须输出 `Premise Verdicts:` 小节，逐条给出 `confirmed`、`contradicted (evidence)` 或 `not checked` 裁定。
@@ -90,6 +94,8 @@ Mico 将模型提议与宿主执行权限严格分离（[ADR-006](../adr/006-sid
 | 用户级（`userHome`） | 7–12 | `user-agents`、`user-claude`、`user-config-agents`、`user-codex`、`user-cursor`、`user-gemini` | `~/.agents/skills`、`~/.claude/skills`、`~/.config/agents/skills`、`~/.codex/skills`、`~/.cursor/skills`、`~/.gemini/skills` |
 
 ### 路径约束、目录布局下探、覆盖规则、解析与 TOCTOU 防护
+
+每份[技能快照](../../packages/coding-agent/src/skills/snapshot.ts)最多并行扫描 4 个根目录，每个根目录最多并行探测 16 个候选项。结果保留原有优先顺序。扫描会跳过根目录下的 `node_modules` 与 `.git`，也会排除实际指向这些目录内部的目录或文档别名。`.curated`、`.system` 等兼容目录仍可参与发现。
 
 - **路径约束与 1 层目录布局下探**：每个根目录都必须规范落于其所属主体（`cwd` 或 `userHome`）之内，每个技能目录与 `SKILL.md` 均受 `assertContained` 约束。若一级子目录本身不含 `SKILL.md` 且规范路径仍在 `canonicalRoot` 内，`discoverRoot` 会额外下探 **1 层**以支持合集目录布局；指向外部的符号链接别名会被直接跳过。发现结束后重新校验根目录与所属主体的 `(dev, ino)` 及 `realpath`。
 - **去重与覆盖优先级**：先按规范路径对同一 `SKILL.md` 去重；不同文件若 `name` 相同，由最高优先级根目录胜出（项目级始终高于用户级）。在同一作用域层级（`project` 或 `user`）内，字节完全一致（`contentHash` SHA-256 相同）的兼容副本保持静默；跨层级覆盖或内容分歧会产生遮蔽诊断。用户的禁用偏好（`disabledSources`、`disabledSkills`）在冲突裁决**之后**生效，因此禁用高优先级副本绝不会意外激活未经审查的被遮蔽副本。
@@ -179,12 +185,14 @@ Mico 将模型提议与宿主执行权限严格分离（[ADR-006](../adr/006-sid
 
 ### 工具发现、Presenter 防火墙、SERF 错误信封与 `McpAnnotationGate`
 
+服务摘要先为完整服务名、读写计数和省略提示预留空间，剩余字节再分给工具名示例。[桌面连接](../../src/main/ai/mcp/connection.ts)先遮盖已绑定的凭据值和能识别的敏感信息，再将成功输出限制在 64 KiB 内、错误详情限制在 1,536 字节内（含省略号）。[脱敏器](../../packages/coding-agent/src/tools/security/secret-redactor.ts)合并重叠匹配区间，单个视图内的绑定值匹配超过 4,096 次时遮盖整个视图。短凭据可能误遮普通文本。主进程以 `[REDACTED_SECRET]` 标记替换位置，`redactedSecrets` 只统计工具层新增的替换。
+
 - **`SearchMcpTools` 与 L0 能力图**（[`tools/mcp-tools.ts`](../../packages/coding-agent/src/tools/mcp-tools.ts)）：当已接入目录超过 `16` 个工具（`MCP_DEFERRED_TOOL_COUNT_THRESHOLD`）或总 Schema 体积超过 `12 KiB`（`MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD`）时，多工具检索自动延迟返回 `inputSchema` 正文（标记 `schemaDeferred: true` 并仅暴露 `requiredParams` 与 `schemaBytes`），每次关键词搜索默认返回 `MCP_SEARCH_PAGE_SIZE = 5` 条排序摘要（单页上限 `32 KiB`）。支持 `serverId`、`serverName`、`namespace`、`readOnly`、`excludeDestructive`、`openWorld`、`exactTool`、`includeSchema` 分面与 Hybrid BM25 排序（附结构化弃权信息）。[`buildL0McpServerMap`](../../packages/coding-agent/src/tools/mcp-tools.ts) 使用公平注水算法在 Ring-1 注入 `1,536 B` 服务器能力摘要（`server [N tools: XR/YW] — sample (+more)`）。
 - **`CallMcpTool` 出站 Presenter 防火墙**：参数上限 `16 KiB`，仅在 `readOnlyHint && idempotentHint` 时允许并发，每次调用均需审批（`operation.kind === 'mcp'`）。输出依次经过 4 道管线：
   1. **先执行密钥脱敏（`redactMcpSecrets` — Late Guillotine）**：在投影与溢出落盘**之前**，将 PEM 私钥及内联 Bearer/`sk-ant-`/`sk-`/`gh*`/`github_pat_`/`AKIA`/`ASIA` 凭据替换为 `[REDACTED_SECRET]`。
   2. **可选 JSON 字段投影（`extract`）**：按最多 `32` 条点分/数组/下标路径提取目标字段（`applyJsonFieldProjection`）。
   3. **空字段裁剪与结构化压缩（`presentMcpCallOutput`）**：移除 `null`/`""`/`[]`/`{}`，优先对 JSON 数组做二分首尾截断，再在代理对安全前提下强制满足 `MAX_MCP_INLINE_BYTES = 12 KiB`（外层信封上限 `32 KiB`）。
-  4. **脱敏后 CAS 溢出存储**：发生截断时，将完整的**脱敏后**负载交由 `onSpillObservation` 写入 CAS，并返回 24 位十六进制 `handle` 与 `spillHint` 供 `ReadToolResult` 按需回读。
+  4. **脱敏后 CAS 溢出存储**。展示层截断结果时，将其收到的脱敏内容交给 `onSpillObservation`，并返回 24 位十六进制 `handle` 与 `spillHint` 供 `ReadToolResult` 回读。主进程已截掉的字节无法回读。
 - **SERF 9 类错误信封**（[`connection.ts`](../../src/main/ai/mcp/connection.ts)、[`contracts/mcp.ts`](../../packages/coding-agent/src/contracts/mcp.ts)）：将故障归类为 `validation`、`auth`、`rate_limit`、`timeout`、`transport`、`tool_error`、`schema_drift`、`not_found`、`unknown`，统一携带 `{ errorClass, retryable, suggestedAction, detail }`（经密钥脱敏且 `detail` 上限 `1,536 B`）。
 - **缓存安全的 `McpAnnotationGate`**：[`setMcpAnnotationGate`](../../packages/coding-agent/src/harness/active-tools.ts) 注册失败关闭的 `beforeToolCall` 谓词（`createMcpAnnotationPredicate`），按 `readOnlyOnly` 与/或 `excludeDestructive`（可选工作流 `phase` 标签）拦截 `CallMcpTool`，全程不修改 Token-0 `tools[]`，确保在规划/审查/执行阶段切换时提示词缓存前缀保持字节级一致。
 

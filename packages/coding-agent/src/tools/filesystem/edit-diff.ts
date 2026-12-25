@@ -1,3 +1,5 @@
+import { assertEditSize } from './edit-size'
+
 type EditSpan = {
   start: number
   end: number
@@ -711,6 +713,7 @@ function applyEditHunks(sourceLf: string, hunks: readonly EditHunkInput[]): Appl
   const planned: PlannedEditReplacement[] = []
   const previewLines: string[] = []
   let totalReplacements = 0
+  let replacementBytes = 0
   let matchMode: 'exact' | 'fuzzy' = 'exact'
 
   for (let index = 0; index < hunks.length; index += 1) {
@@ -752,6 +755,10 @@ function applyEditHunks(sourceLf: string, hunks: readonly EditHunkInput[]): Appl
     }
 
     const selectedSpans = replaceAll ? matchResult.spans : [matchResult.spans[0]]
+    // Bound replace_all expansion before materializing repeated text. The final check
+    // also counts unchanged spans, the BOM and restored line endings.
+    replacementBytes += Buffer.byteLength(afterLf, 'utf8') * selectedSpans.length
+    assertEditSize(replacementBytes, 'Edited content')
     const hunkChangesAnything = selectedSpans.some(
       (span) => sourceLf.slice(span.start, span.end) !== afterLf
     )

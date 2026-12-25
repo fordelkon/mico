@@ -4,6 +4,7 @@ import { access, lstat, mkdir, open, realpath, stat, type FileHandle } from 'nod
 import { rgPath } from '@vscode/ripgrep'
 
 import { MAX_READ_BYTES } from '../contract'
+import { assertEditSize } from '../filesystem/edit-size'
 import { scrubbedParentEnv } from './process'
 import type {
   EditOperations,
@@ -49,7 +50,25 @@ async function readRegularFileNoFollow(targetPath: string): Promise<string> {
         'The file target changed while opening for edit. The operation was not executed.'
       )
     }
-    return await handle.readFile({ encoding: 'utf8' })
+    const size = Number(handleStat.size)
+    assertEditSize(size, 'File', 'inspection')
+    // The extra byte detects growth without letting a growing file bypass the allocation cap.
+    const buffer = Buffer.alloc(size + 1)
+    let used = 0
+    while (used < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, used, buffer.length - used, used)
+      if (bytesRead === 0) break
+      used += bytesRead
+    }
+    if (used !== size) throw new Error('File size changed during the edit. Re-read it and retry.')
+    try {
+      // Keep the BOM in the edit baseline and reject lossy decoding before any rewrite.
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        buffer.subarray(0, used)
+      )
+    } catch {
+      throw new Error('File contains invalid UTF-8. Check its encoding before editing.')
+    }
   } finally {
     await handle.close()
   }

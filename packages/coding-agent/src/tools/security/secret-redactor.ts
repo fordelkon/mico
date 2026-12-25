@@ -1,4 +1,5 @@
 const REDACTED_SECRET_PLACEHOLDER = '[REDACTED_SECRET]'
+const MAX_KNOWN_SECRET_MATCHES = 4096
 
 interface SourceSpan {
   readonly start: number
@@ -510,11 +511,31 @@ function collectSecretSpansInView(
   viewText: string,
   spanStarts: Int32Array | null,
   spanEnds: Int32Array | null,
-  out: SourceSpan[]
+  out: SourceSpan[],
+  knownSecrets?: readonly string[]
 ): void {
   const pushMapped = (start: number, end: number): void => {
     const mapped = mapViewRangeToSource(start, end, spanStarts, spanEnds)
     if (mapped) out.push(mapped)
+  }
+
+  // Match bindings on the same unmodified view as token patterns. Sequential
+  // replacement could otherwise hide a token prefix while exposing its suffix.
+  if (knownSecrets) {
+    let matches = 0
+    for (const secret of knownSecrets) {
+      if (!secret) continue
+      let start = viewText.indexOf(secret)
+      while (start !== -1) {
+        // Repeated short bindings must not amplify untrusted output without bound.
+        if (++matches > MAX_KNOWN_SECRET_MATCHES) {
+          pushMapped(0, viewText.length)
+          return
+        }
+        pushMapped(start, start + secret.length)
+        start = viewText.indexOf(secret, start + 1)
+      }
+    }
   }
 
   // 1. PEM & PGP private keys (full blocks and truncated headers with base64 lines).
@@ -684,14 +705,14 @@ function mergeSpans(spans: readonly SourceSpan[]): SourceSpan[] {
  * Redacts raw and single-layer encoded/obfuscated secret material (NFKD, zero-width/bidi,
  * URL percent-encoding, JSON `\uXXXX` escapes) back to original source spans.
  */
-function redactSecrets(text: string): SecretRedactionResult {
+function redactSecrets(text: string, knownSecrets?: readonly string[]): SecretRedactionResult {
   if (!text) return { text, redactedCount: 0 }
   const found: SourceSpan[] = []
   const view = buildDecodedSafetyView(text)
-  collectSecretSpansInView(view.text, view.spanStarts, view.spanEnds, found)
+  collectSecretSpansInView(view.text, view.spanStarts, view.spanEnds, found, knownSecrets)
   if (view.hasDecodedTransforms) {
     // Also scan the raw view directly in case a raw token contains literal `%` bytes.
-    collectSecretSpansInView(text, null, null, found)
+    collectSecretSpansInView(text, null, null, found, knownSecrets)
   }
   if (found.length === 0) return { text, redactedCount: 0 }
 

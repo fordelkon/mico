@@ -16,6 +16,7 @@ import {
   type Result
 } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject } from '@mico/ai-providers'
+import { redactSecrets } from '@mico/coding-agent'
 import {
   DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_TIMEOUT_MS,
@@ -29,14 +30,8 @@ import { parameterHeaders } from './parameter-headers'
 const MODERN = '2026-07-28'
 const MCP_TERMINATE_TIMEOUT_MS = 3_000
 const MAX_ERROR_DETAIL_BYTES = 1_536
-const REDACTED_SECRET_PLACEHOLDER = '[REDACTED_SECRET]'
 const clientInfo = { name: 'Mico', version: '1.0.0' }
 const maxBytes = 1024 * 1024
-
-const PEM_BEGIN_PATTERN = /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
-const PEM_END_PATTERN = /-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
-const INLINE_SECRET_PATTERN =
-  /(?<![A-Za-z0-9_-])(?:[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+[A-Za-z0-9._~+/=-]{16,}|sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9_-])/g
 
 type McpProtocolMode = 'modern' | 'legacy'
 type McpSerfErrorClass =
@@ -122,38 +117,15 @@ function clampMcpTimeoutMs(timeoutMs?: number): number {
   return Math.min(MAX_MCP_TIMEOUT_MS, Math.max(MIN_MCP_TIMEOUT_MS, Math.trunc(timeoutMs)))
 }
 
-function redactErrorSecrets(text: string): string {
-  let working = text
-  if (working.includes('PRIVATE KEY-----')) {
-    PEM_BEGIN_PATTERN.lastIndex = 0
-    let cursor = 0
-    let output = ''
-    let beginMatch = PEM_BEGIN_PATTERN.exec(working)
-    while (beginMatch !== null) {
-      const beginStart = beginMatch.index
-      const beginEnd = beginStart + beginMatch[0].length
-      PEM_END_PATTERN.lastIndex = beginEnd
-      const endMatch = PEM_END_PATTERN.exec(working)
-      if (endMatch === null) break
-      const endEnd = endMatch.index + endMatch[0].length
-      output += working.slice(cursor, beginStart) + REDACTED_SECRET_PLACEHOLDER
-      cursor = endEnd
-      PEM_BEGIN_PATTERN.lastIndex = endEnd
-      beginMatch = PEM_BEGIN_PATTERN.exec(working)
-    }
-    if (cursor > 0) working = output + working.slice(cursor)
-  }
-  return working.replace(INLINE_SECRET_PATTERN, REDACTED_SECRET_PLACEHOLDER)
-}
-
 function boundUtf8Detail(text: string, maxByteLen: number): string {
   const safe = text.trim().toWellFormed()
   if (Buffer.byteLength(safe, 'utf8') <= maxByteLen) return safe
+  const contentBudget = maxByteLen - Buffer.byteLength('…')
   let low = 0
-  let high = Math.min(safe.length, maxByteLen)
+  let high = Math.min(safe.length, contentBudget)
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (Buffer.byteLength(safe.slice(0, mid), 'utf8') <= maxByteLen) low = mid
+    if (Buffer.byteLength(safe.slice(0, mid), 'utf8') <= contentBudget) low = mid
     else high = mid - 1
   }
   const split =
@@ -281,7 +253,7 @@ type ConnectionOptions = {
   extraHeaders?: Record<string, string>
   /** Pre-resolved secret environment variables for stdio transport (in-memory only, never persisted). */
   extraEnv?: Record<string, string>
-  /** Secret plaintext values to scrub from any error message produced by this connection. */
+  /** Resolved bindings to scrub from successful and failed tool results. */
   secretValues?: readonly string[]
 }
 
@@ -313,7 +285,11 @@ class Connection {
   ) {
     this.#onCatalogDirty = options?.onCatalogDirty
     this.#onClose = options?.onClose
-    this.#secretValues = options?.secretValues ?? []
+    this.#secretValues = [
+      ...new Set(
+        options?.secretValues?.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)])
+      )
+    ]
     this.#modern = options?.initialProtocolMode !== 'legacy'
     const extraHeaders = options?.extraHeaders
     const stdioEnv =
@@ -533,20 +509,14 @@ class Connection {
     const text = result.content
       .flatMap((part) => (part.type === 'text' && part.text !== undefined ? [part.text] : []))
       .join('\n')
-    const structuredText =
-      result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : ''
+    const raw =
+      text ||
+      (result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : '')
+    // The host knows the bindings and still has the complete response. Scrub before either byte cap.
+    const safe = redactSecrets(raw, this.#secretValues).text
 
     if (result.isError) {
-      let rawErrorText = text || structuredText
-      for (const secret of this.#secretValues) {
-        if (secret.length >= 4 && rawErrorText.includes(secret)) {
-          rawErrorText = rawErrorText.replaceAll(secret, '[REDACTED]')
-        }
-      }
-      const redactedDetail = boundUtf8Detail(
-        redactErrorSecrets(rawErrorText),
-        MAX_ERROR_DETAIL_BYTES
-      )
+      const redactedDetail = boundUtf8Detail(safe, MAX_ERROR_DETAIL_BYTES)
       const envelope = classifyMcpToolError(redactedDetail)
       throw new McpFailure(formatSerfFailureMessage(envelope), {
         envelope,
@@ -554,7 +524,7 @@ class Connection {
       })
     }
 
-    const output = text || structuredText || 'The MCP tool returned no text.'
+    const output = safe || 'The MCP tool returned no text.'
     if (Buffer.byteLength(output) <= 64 * 1024) return output
     return (
       new TextDecoder().decode(Buffer.from(output).subarray(0, 64 * 1024 - 64), { stream: true }) +

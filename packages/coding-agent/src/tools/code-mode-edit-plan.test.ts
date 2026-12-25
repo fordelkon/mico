@@ -15,6 +15,7 @@ import {
   type PlanCodeModeEditsResult
 } from './code-mode-edit-plan'
 import { computeContentHash, FileContentTracker } from './filesystem/file-content-tracker'
+import { MAX_WRITE_BYTES } from './contract'
 import { defaultWriteOperations } from './operations'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
@@ -120,6 +121,53 @@ describe('code-mode transactional edit plan engine', () => {
     )
     expect(await readFile(fileB, 'utf8')).toBe('export const gamma = 30\nexport const delta = 40\n')
     expect(await readFile(fileC, 'utf8')).toBe('export const created = true\n')
+  })
+
+  it('user applies a plan when invalid bytes replace a literal replacement character, then disk stays untouched', async () => {
+    const cwd = await createTemporaryWorkspace('mico-edit-plan-charset-')
+    const path = join(cwd, 'mixed.txt')
+    await writeFile(path, 'before\n\uFFFD')
+    const store = new CodeModeEditPlanStore()
+    const { summary } = await planCodeModeEdits({
+      cwd,
+      store,
+      operations: [
+        {
+          kind: 'edit',
+          file_path: 'mixed.txt',
+          edits: [{ old_string: 'before', new_string: 'after' }]
+        }
+      ]
+    })
+    const changed = Buffer.concat([Buffer.from('before\n'), Buffer.from([0xff])])
+    await writeFile(path, changed)
+    const error = await expectPlanError(
+      applyCodeModeEditPlan({ planHash: summary.planHash, store })
+    )
+    expect(error.code).toBe('toctou_violation')
+    expect(await readFile(path)).toEqual(changed)
+  })
+
+  it('user plans changes when source or expanded output exceeds the file limit, then the size error is explicit', async () => {
+    const cwd = await createTemporaryWorkspace('mico-edit-plan-file-limit-')
+    await writeFile(join(cwd, 'large.txt'), 'x'.repeat(MAX_WRITE_BYTES + 1))
+    await writeFile(join(cwd, 'small.txt'), 'x'.repeat(1024))
+    for (const operation of [
+      { kind: 'edit', file_path: 'large.txt', edits: [{ old_string: 'y', new_string: 'a' }] },
+      { kind: 'write', file_path: 'large.txt', content: 'small' },
+      {
+        kind: 'edit',
+        file_path: 'small.txt',
+        edits: [{ old_string: 'x', new_string: 'a'.repeat(1025), replace_all: true }]
+      }
+    ] satisfies CodeModeEditPlanOp[]) {
+      const error = await expectPlanError(planCodeModeEdits({ cwd, operations: [operation] }))
+      expect(error.code).toBe('size_limit_exceeded')
+      expect(error.details).toMatchObject({
+        path: operation.file_path,
+        limitBytes: MAX_WRITE_BYTES
+      })
+    }
   })
 
   it('user plans oversized preview or total bytes when calling planEdits, then preview caps at 16 KiB and over 2 MiB rejects', async () => {

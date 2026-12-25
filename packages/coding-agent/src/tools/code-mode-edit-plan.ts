@@ -17,6 +17,7 @@ import {
   splitBom,
   type WindowedDiffResult
 } from './filesystem/edit-diff'
+import { assertEditSize, EditSizeLimitError } from './filesystem/edit-size'
 import {
   computeContentHash,
   shortContentHash,
@@ -354,23 +355,6 @@ async function openNoFollow(targetPath: string, flags: number, mode?: number): P
   }
 }
 
-async function readRegularFileBufferNoFollow(targetPath: string): Promise<Buffer> {
-  const handle = await openNoFollow(targetPath, constants.O_RDONLY | O_NONBLOCK_FLAG)
-  try {
-    const handleStat = await handle.stat({ bigint: true })
-    if (!handleStat.isFile()) {
-      throw new Error('Target must be a regular file.')
-    }
-    const pathStat = await lstat(targetPath, { bigint: true })
-    if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
-      throw new Error('The file target changed while opening for verification.')
-    }
-    return await handle.readFile()
-  } finally {
-    await handle.close()
-  }
-}
-
 async function writeRegularFileBufferNoFollow(targetPath: string, content: Buffer): Promise<void> {
   const handle = await openNoFollow(
     targetPath,
@@ -650,6 +634,38 @@ function formatPlanCasConflict(
   )
 }
 
+function planFileError(
+  path: string,
+  context: string,
+  error: Error | string
+): CodeModeEditPlanError {
+  const message = error instanceof Error ? error.message : String(error)
+  const tooLarge = error instanceof EditSizeLimitError
+  return new CodeModeEditPlanError(
+    tooLarge ? 'size_limit_exceeded' : 'edit_failed',
+    `${context} "${path}": ${message}`,
+    { details: tooLarge ? { path, limitBytes: MAX_WRITE_BYTES } : { path } }
+  )
+}
+
+async function readPlanFile(
+  readFile: CodeModeEditPlanFileOperations['readFile'],
+  canonical: string,
+  path: string
+): Promise<string> {
+  try {
+    const original = await readFile(canonical)
+    assertEditSize(Buffer.byteLength(original, 'utf8'), 'File')
+    return original
+  } catch (error) {
+    throw planFileError(
+      path,
+      'Edit plan could not read',
+      error instanceof Error ? error : String(error)
+    )
+  }
+}
+
 /**
  * Pure dry-run multi-file edit planner (zero disk writes).
  * Validates schemas, workspace containment, protected-path policy, duplicate targets,
@@ -730,25 +746,7 @@ async function planCodeModeEdits(input: PlanCodeModeEditsInput): Promise<PlanCod
     seenLockKeys.set(lockKey, op.file_path)
 
     if (op.kind === 'edit') {
-      let original: string
-      try {
-        original = await readFile(target.canonical)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        throw new CodeModeEditPlanError(
-          'edit_failed',
-          `Edit plan could not read "${op.file_path}": ${message}`,
-          { details: { path: op.file_path } }
-        )
-      }
-
-      if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
-        throw new CodeModeEditPlanError(
-          'size_limit_exceeded',
-          `File "${op.file_path}" exceeds the ${MAX_WRITE_BYTES / 1024} KiB per-file edit size limit.`,
-          { details: { path: op.file_path, limitBytes: MAX_WRITE_BYTES } }
-        )
-      }
+      const original = await readPlanFile(readFile, target.canonical, op.file_path)
 
       const verification = verifyFileContent(
         input.contentTracker,
@@ -774,11 +772,10 @@ async function planCodeModeEdits(input: PlanCodeModeEditsInput): Promise<PlanCod
       try {
         applied = applyEditHunks(sourceLf, op.edits)
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        throw new CodeModeEditPlanError(
-          'edit_failed',
-          `Edit plan failed for ${op.file_path}: ${message}`,
-          { details: { path: op.file_path } }
+        throw planFileError(
+          op.file_path,
+          'Edit plan failed for',
+          error instanceof Error ? error : String(error)
         )
       }
 
@@ -895,25 +892,7 @@ async function planCodeModeEdits(input: PlanCodeModeEditsInput): Promise<PlanCod
           isProtected: target.isProtected
         })
       } else {
-        let original: string
-        try {
-          original = await readFile(target.canonical)
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          throw new CodeModeEditPlanError(
-            'edit_failed',
-            `Write plan could not read existing file "${op.file_path}": ${message}`,
-            { details: { path: op.file_path } }
-          )
-        }
-
-        if (Buffer.byteLength(original, 'utf8') > MAX_WRITE_BYTES) {
-          throw new CodeModeEditPlanError(
-            'size_limit_exceeded',
-            `Existing file "${op.file_path}" exceeds the ${MAX_WRITE_BYTES / 1024} KiB inspection limit.`,
-            { details: { path: op.file_path, limitBytes: MAX_WRITE_BYTES } }
-          )
-        }
+        const original = await readPlanFile(readFile, target.canonical, op.file_path)
 
         const verification = verifyFileContent(
           input.contentTracker,
@@ -1054,19 +1033,10 @@ function sortDirsDeepestFirst(dirs: Iterable<string>): string[] {
 async function isFileAlreadyMatchingBackup(
   canonicalPath: string,
   backup: Buffer,
-  expectedBaseHash: string | null,
-  usesDefaultRead: boolean,
   readFile: (targetPath: string) => Promise<string>
 ): Promise<boolean> {
   try {
-    if (usesDefaultRead) {
-      const current = await readRegularFileBufferNoFollow(canonicalPath)
-      return current.equals(backup)
-    }
     const currentText = await readFile(canonicalPath)
-    if (expectedBaseHash !== null) {
-      return computeContentHash(currentText) === expectedBaseHash
-    }
     return Buffer.from(currentText, 'utf8').equals(backup)
   } catch {
     return false
@@ -1200,7 +1170,6 @@ async function applyCodeModeEditPlan(
     writeFile: input.fileOperations?.writeFile ?? defaultCodeModeEditPlanFileOperations.writeFile,
     removeFile: input.fileOperations?.removeFile ?? defaultCodeModeEditPlanFileOperations.removeFile
   }
-  const usesDefaultRead = input.fileOperations?.readFile === undefined
   const usesDefaultWrite = input.fileOperations?.writeFile === undefined
   const shouldCheckSyntax = input.checkSyntax ?? input.fileOperations === undefined
 
@@ -1288,16 +1257,9 @@ async function applyCodeModeEditPlan(
           )
         }
 
-        let liveBuffer: Buffer
         let liveText: string
         try {
-          if (usesDefaultRead) {
-            liveBuffer = await readRegularFileBufferNoFollow(entry.canonicalPath)
-            liveText = liveBuffer.toString('utf8')
-          } else {
-            liveText = await fileOps.readFile(entry.canonicalPath)
-            liveBuffer = Buffer.from(liveText, 'utf8')
-          }
+          liveText = await fileOps.readFile(entry.canonicalPath)
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)
           throw new CodeModeEditPlanError(
@@ -1323,7 +1285,8 @@ async function applyCodeModeEditPlan(
           )
         }
 
-        preWriteBackups.set(entry.canonicalPath, liveBuffer)
+        // The local reader rejects invalid UTF-8 and retains BOM, so the backup is byte-exact.
+        preWriteBackups.set(entry.canonicalPath, Buffer.from(liveText, 'utf8'))
       }
 
       // Phase 3: Optional shadow-git WorkspaceSnapshotStore backup alongside exact in-memory backup.
@@ -1393,13 +1356,7 @@ async function applyCodeModeEditPlan(
               } else {
                 const alreadyPristine =
                   isFailingEntry &&
-                  (await isFileAlreadyMatchingBackup(
-                    entry.canonicalPath,
-                    backup,
-                    entry.baseHash,
-                    usesDefaultRead,
-                    fileOps.readFile
-                  ))
+                  (await isFileAlreadyMatchingBackup(entry.canonicalPath, backup, fileOps.readFile))
                 if (!alreadyPristine) {
                   if (usesDefaultWrite) {
                     await writeRegularFileBufferNoFollow(entry.canonicalPath, backup)

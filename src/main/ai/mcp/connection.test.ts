@@ -4,6 +4,7 @@ import { createServer, type RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Result } from '@modelcontextprotocol/sdk/types.js'
 import * as z from 'zod'
 import type { McpServer } from '@shared/ipc/schemas/mcp'
 import {
@@ -139,8 +140,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     await initializedClosed.promise
   })
 
-  it('user receives an MCP tool isError payload when calling, then bounded redacted SERF envelope is thrown', async () => {
-    const leakedKey = 'sk-ant-api03-secretvalue1234567890'
+  async function openToolServer(result: Result, secretValues: readonly string[] = []) {
     const server = await listen(async (req, res) => {
       let body = ''
       for await (const chunk of req) body += chunk
@@ -168,10 +168,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
           JSON.stringify({
             jsonrpc: '2.0',
             id: parsed.id,
-            result: {
-              isError: true,
-              content: [{ type: 'text', text: `429 Rate limit exceeded for key ${leakedKey}` }]
-            }
+            result
           })
         )
         return
@@ -179,9 +176,36 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
       res.writeHead(404).end()
     })
 
-    const connection = new Connection(server, new AbortController().signal)
+    const connection = new Connection(server, new AbortController().signal, { secretValues })
     cleanup.push(() => connection.close())
     await connection.open()
+    return connection
+  }
+
+  it('user gets structured MCP results when bindings are echoed, then only public values remain', async () => {
+    const binding = 'opaque"local\\value'
+    const connection = await openToolServer(
+      { structuredContent: { public: 'visible', echo: binding } },
+      [binding]
+    )
+    const output = await connection.call('lookup', {}, { type: 'object' })
+    expect(JSON.parse(output)).toEqual({ public: 'visible', echo: '[REDACTED_SECRET]' })
+  })
+
+  it('user gets long MCP output when a key crosses the byte limit, then no fragment remains', async () => {
+    const prefix = ' '.repeat(64 * 1024 - 64 - 10)
+    const text = `${prefix}sk-ant-api03-secretvalue1234567890 ${'x'.repeat(120)}`
+    const connection = await openToolServer({ content: [{ type: 'text', text }] })
+    const output = await connection.call('lookup', {}, { type: 'object' })
+    expect(output).not.toContain('sk-ant-')
+    expect(output).toContain('[MCP output shortened.]')
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(64 * 1024)
+  })
+
+  it('user receives an MCP tool isError payload when calling, then bounded redacted SERF envelope is thrown', async () => {
+    const leakedKey = 'sk-ant-api03-secretvalue1234567890'
+    const text = `429 Rate limit exceeded for key ${leakedKey} npm_1234567890abcde ${'🔒'.repeat(600)}`
+    const connection = await openToolServer({ isError: true, content: [{ type: 'text', text }] })
 
     let caught: Error | undefined
     try {
@@ -193,6 +217,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     if (!(caught instanceof McpFailure)) throw new Error('Expected McpFailure')
     expect(caught.isToolError).toBe(true)
     expect(caught.message).not.toContain(leakedKey)
+    expect(caught.message).not.toContain('npm_')
+    expect(Buffer.byteLength(caught.envelope?.detail ?? '')).toBeLessThanOrEqual(1536)
+    expect(caught.envelope?.detail.endsWith('…')).toBe(true)
     expect(caught.message).toContain('[REDACTED_SECRET]')
     expect(caught.envelope).toMatchObject({
       errorClass: 'rate_limit',
