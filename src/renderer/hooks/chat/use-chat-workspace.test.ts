@@ -62,6 +62,8 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
     }
   }
   readonly sessions: FakeSessionsAPI = {
+    manage: vi.fn<SessionsAPI['manage']>(),
+    toolRecovery: vi.fn<SessionsAPI['toolRecovery']>(),
     diagnostics: vi.fn<SessionsAPI['diagnostics']>(),
     cacheDiagnostics: vi.fn<SessionsAPI['cacheDiagnostics']>(),
     contextProjections: vi.fn<SessionsAPI['contextProjections']>(),
@@ -164,6 +166,140 @@ afterEach(() => {
 })
 
 describe('useChatWorkspaceState', () => {
+  it('user changes thinking effort when saving fails, then the previous effort and a retry message return', async () => {
+    const { result } = renderWorkspaceState((api) => {
+      api.sessions.setThinkingEffort = async () => {
+        throw new Error('Storage unavailable')
+      }
+    })
+    await act(async () => result.current.session.selectConversation('session-1'))
+    const before = result.current.session.thinkingEffort
+    await act(async () => result.current.session.setThinkingEffort('high'))
+    expect(result.current.session.thinkingEffort).toBe(before)
+    expect(result.current.session.activationError).toMatch(/save.*thinking effort/i)
+  })
+
+  it('user sends a draft when the host rejects admission, then it returns to the correct chat after navigation', async () => {
+    const restoreDraft = vi.fn<(id: string) => void>()
+    const { api, result } = renderWorkspaceState()
+    await act(async () => {
+      await result.current.responses.sendMessage({
+        text: 'Long prompt',
+        documents: [],
+        restoreDraft
+      })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    act(() => result.current.session.startNewChat())
+    act(() =>
+      api.emit({
+        type: 'error',
+        requestId: api.startedRequests[0].requestId,
+        message: 'Too long',
+        admissionRejected: true
+      })
+    )
+    await waitFor(() => expect(restoreDraft).toHaveBeenCalledWith('session-new'))
+    expect(result.current.session.activeSession).toBeNull()
+  })
+
+  it('user receives a completed task when drafting, then the sidebar updates without switching chats', async () => {
+    const { api, result } = renderWorkspaceState()
+    await waitFor(() => expect(result.current.isLoadingConversations).toBe(false))
+    api.sessions.list = async () => [
+      {
+        id: 'new-task',
+        title: 'Check code',
+        defaultProfile: null,
+        createdAt: 1,
+        updatedAt: 2,
+        lastActivityAt: 2
+      }
+    ]
+    await act(async () => result.current.registerTaskConversation('new-task'))
+    expect(result.current.conversations).toMatchObject([{ id: 'new-task', title: 'Check code' }])
+    expect(result.current.session.activeSession).toBeNull()
+  })
+
+  it('user refreshes an idle conversation when switching branches, then the new transcript replaces the cached one', async () => {
+    const { api, result } = renderWorkspaceState()
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() => expect(result.current.transcriptMessages).toHaveLength(2))
+    const prior = await api.sessions.load('session-1')
+    api.sessions.load = async () => ({
+      ...prior,
+      branchId: 'side',
+      recovery: null,
+      messages: [prior.messages[0]]
+    })
+    act(() => result.current.reloadConversation('session-1'))
+    await waitFor(() => expect(result.current.transcriptMessages).toHaveLength(1))
+    expect(result.current.session.activeConversation?.branchId).toBe('side')
+    expect(result.current.responses.response.status).toBe('idle')
+  })
+
+  it('user leaves a chat when a branch change is in flight, then the late refresh preserves the new selection', async () => {
+    const { api, result } = renderWorkspaceState()
+    const load = api.sessions.load
+    api.sessions.load = async (id) => ({ ...(await load(id)), id })
+    await act(async () => result.current.session.selectConversation('first'))
+    const reload = result.current.reloadConversation
+    await act(async () => result.current.session.selectConversation('second'))
+    const { composerFocusKey } = result.current.session
+    await act(async () => reload('first'))
+    expect(result.current.session.activeConversation?.id).toBe('second')
+    expect(result.current.session.composerFocusKey).toBe(composerFocusKey)
+  })
+
+  it('user navigates back when the initial turn pinned a model, then the conversation retains that model', async () => {
+    const { api, result } = renderWorkspaceState()
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Hello', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    const requestId = api.startedRequests[0].requestId
+    act(() => {
+      api.emit({
+        type: 'context-measurement',
+        requestId,
+        measurement: {
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 20,
+          modelEntryId: 'model-a'
+        }
+      })
+      api.emit({ type: 'finish', requestId })
+    })
+    await waitFor(() => expect(result.current.session.selectedModelEntryId).toBe('model-a'))
+    act(() => result.current.session.startNewChat())
+    act(() => result.current.session.selectConversation('session-new'))
+    expect(result.current.session.selectedModelEntryId).toBe('model-a')
+  })
+
+  it('user sends to an archived draft workspace when it disappears, then the default workspace is never substituted', async () => {
+    const { api, result } = renderWorkspaceState()
+    await act(async () => {
+      await result.current.session.addProjectToNewChat()
+    })
+    await act(async () => {
+      await result.current.session.refreshProjects()
+    })
+    await expect(
+      result.current.responses.sendMessage({ text: 'Keep this here', documents: [] })
+    ).rejects.toThrow(/workspace/i)
+    expect(api.createSession).not.toHaveBeenCalled()
+  })
+
+  it('user opens a new task session when the sidebar is already loaded, then the session appears as the active chat', async () => {
+    const { result } = renderWorkspaceState()
+    await waitFor(() => expect(result.current.isLoadingConversations).toBe(false))
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+    )
+    expect(result.current.session.activeConversation?.title).toBe('Saved chat')
+  })
+
   it('user checks status when acknowledgement fails, then recovers the correction without resending', async () => {
     const { api, result } = renderWorkspaceState()
     await act(async () => {

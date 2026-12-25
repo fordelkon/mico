@@ -56,6 +56,8 @@ flowchart LR
 7. [`SessionHost`](../../src/main/ai/session/session-host.ts) 装配 `CodingAgent`、`SqliteSessionStore`、`ToolApprovals`、`models`、`memories`、`mcp` 以及实时偏好读取器（自动压缩阈值、后台压缩/标题模型、Agent 与工作区策略）。构造完成后立即执行 `sessionHost.sessions.recoverInterruptedRuns()`，结算上次崩溃中断的运行记录（详见[存储与持久化](storage-and-durability.zh-CN.md)）。
 8. 初始化 [`MainWindow`](../../src/main/desktop/main-window.ts)（使用 `appearancePreferences.getWindowBackgroundColor()` 避免启动闪烁）与 [`SystemTray`](../../src/main/desktop/tray.ts)，再由 `startApp()` 调用 [`registerIpc`](../../src/main/ipc/register.ts) 并绑定 `app.on('activate')` 与 `second-instance` 聚焦回调。
 
+启动失败时，应用显示原生提示框并退出。遇到未知 SQLite 迁移时，应使用兼容版本或独立的数据目录。应用会保留原有数据。安装检查直接加载 SQLite 和 Windows ConPTY 随包分发的原生模块。
+
 ### 有序退出与窗口关闭
 
 [`registerAppQuitHandler`](../../src/main/desktop/lifecycle.ts) 仅拦截一次 Electron 的 `before-quit` 事件；当启用 `preferences.get().desktop.confirmQuit` 时先弹出原生确认框，随后执行确定性的排空与关闭链再恢复 `app.quit()`：
@@ -115,6 +117,27 @@ Provider 配置与模型目录横跨主进程 SQLite 持久化与渲染进程的
   - `Skills_List`（`Workspaces.skillSettingsCatalog`）不过滤输入框偏好，使设置页展示全部有效技能（包含不可直接在输入框用 `$` 调用的技能）。[`useSkillsCatalog`](../../src/renderer/components/settings/skills/use-skills-catalog.ts) 跟随当前活动工作区，不可用时依次回退到默认项目或首个可用项目。
   - `Skills_ReadDocument`（`Workspaces.readSkillDocument(projectId, skillId)`）在新的工作区快照内按规范路径约束精确解析 `skillId`，仅返回来源元数据与 Markdown 正文，不授予模型/用户调用权限或任意文件访问权限。
 
+### 编辑技能与浏览文件
+
+- 技能编辑器仅写入项目或用户的 `.agents/skills` 目录。其他来源可编辑副本。表单保留未编辑的 YAML 字段，改名时连同辅助文件移动整个技能目录。删除仅移除 `SKILL.md`，父目录为空时才移除该目录。
+- 导入 Markdown 文件时只导入该文档。导入文件夹时，主进程预览 `SKILL.md` 并暂存辅助文件，上限为 16 MiB 和 512 项。导入器跳过 `.git`，拒绝链接和特殊文件，将预览令牌绑定到项目。再次预览会替换之前的快照。
+- [文件面板](../../src/renderer/components/chat/workspace-dock/files-tab.tsx)初次显示最多 600 项，最深到第 6 层（根目录的直接子项为第 0 层）。目录树不完整时，搜索和 **Touched** 会把筛选条件交给主进程，继续搜索更深的目录，最多返回 600 个匹配文件。两种视图均跳过忽略目录和符号链接。
+- **Plan** 在创建会话后可用。**Changes** 统计成功的编辑与写入，区分创建和覆盖。Windows 使用 `node-pty` 连接 PowerShell 与 ConPTY，并把视口尺寸同步到控制台。
+- 未指定项目的只读定时任务在执行时使用默认工作区。若已有任务在运行，**Run now** 会提示此次执行已跳过。
+
+### 会话管理
+
+分支按钮打开 [Session controls](../../src/renderer/components/chat/conversation/session-controls.tsx)。主进程会先核对当前会话与分支，再执行[操作](../../src/shared/ipc/schemas/session-actions.ts)。
+
+- **Branches** 从当前会话末尾分叉，继承分叉点之前的历史、有效约束和任务图。切换时清理运行时缓存并重新加载消息。各分支共享工作区文件和模型设置。切换前需清空待发消息并核对未知工具结果。
+- **Plan** 支持添加、替换和撤销约束，或撤销已记录的折叠。后续轮次读取更新后的分支状态。
+- **Goals** 每次由用户手动启动一轮只读研究。验收仅检查最终报告中是否出现指定文字。重启恢复不会自动发起模型请求。
+- **Permissions** 展示整个会话最近 100 条授权决策、来源和脱敏理由，支持核对工具结果。待审批请求及参数会写入持久化审批记录。关闭中断提醒会取消该审批，重试时需要重新授权。
+
+**Settings → Permissions → Model approvals** 默认关闭。开启后，只有符合条件的操作会进入两阶段审批分类器。分类器可以读取当前分支与分叉点之前的用户意图、最近 24 条可见工具决策、工作区和操作信息。无法定位到运行记录的历史意图留在原分支。定时任务与研究目标不使用自动审批。Runs 单独展示分类器的模型用量。
+
+Agents 允许在默认工具访问模式下按需开启 QuickJS 程序与按角色委派。研究工作线程支持单独选模、共享令牌预算和失败上限。MCP 默认设置控制市场能否查询在线目录。
+
 ## 渲染端聊天与输入框
 
 ### 聊天状态边界与传输层
@@ -137,17 +160,24 @@ Provider 配置与模型目录横跨主进程 SQLite 持久化与渲染进程的
 - 在侧栏选择已注册项目会打开绑定该项目工作区的新建聊天视图，同时保留共享的 `'new-chat'` 输入草稿；侧栏展开/折叠控件仅切换历史记录可见性。
 - 选择已保存会话会恢复该会话及其绑定的工作区。请求配置（`modelEntryId`、`thinkingEffort`、`permissionMode`）由发送会话提供；能力刷新（`refreshCapabilities`）与选择规范化归属于活动会话（包含在输入框切换模型时）。
 - 首次发送创建会话前会先捕获草稿的项目与请求配置；若用户在会话创建完成前导航到其他会话或新建聊天，已接受的首次回复会在后台继续执行（`queueFirstMessage`），不会强行切回新创建的会话。
+- 如果明确选择的项目已不可用，发送前需重新选择工作区。尚未绑定模型的会话在首步获接纳后记录使用的模型，随后更改全局模型不影响这个会话。
+- 定时任务完成后，其聊天会出现在侧栏。用户可通过通知主动打开结果。加载已保存的会话时也会补齐侧栏缺失的条目。
 
 ### 输入框草稿
 
 草稿状态封装在 [`src/renderer/components/chat/composer/draft/`](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)，菜单、焦点与视觉渲染留在输入框组件：
 
-- **按会话隔离的内存草稿**：草稿在当前应用运行期存于渲染进程内存，按会话 ID 隔离（新建聊天共享 `'new-chat'` 键）。
+- **内存草稿隔离**：草稿在当前应用运行期存于渲染进程内存，按会话和分支隔离。新建聊天共享 `'new-chat'` 草稿。
+- **接纳失败**：`admissionRejected` 表示主进程没有创建持久化轮次。输入框会恢复文本、粘贴标记和附件。如果已有新输入，用户可通过 **Switch drafts** 切换两份草稿。接纳后失败的请求保留在聊天记录中。
 - **发送前捕获**：`submitDraft` 在任何异步步骤前捕获草稿键、内容标识（`text`、`documents`、`pasteTokens`）及发送回调。发送被接受后仅清空匹配的内容快照（`acceptDraft`）；发送失败保留草稿并记录 `sendError`。
 - **粘贴标签与原生撤销/重做**：[`createComposerDraftEditor`](../../src/renderer/components/chat/composer/draft/composer-draft-editor.ts) 先写入 `ComposerPasteToken` 元数据再触发原生文本区编辑，若原生编辑被拒绝则立即回滚元数据。文本观测（`observe`）在编辑过程中对账可见标签，但不接管浏览器原生撤销/重做栈。发送与复制会展开捕获的长文本载荷（包含技能参数及其长度校验）。受损标签保留原始载荷并在修复或删除前阻止发送；无原始载荷的孤立标签无法发送。
 - **统一词法投影**：[`projectComposerDraft`](../../src/renderer/components/chat/composer/draft/composer-draft-model.ts) 输出单一有序、无重叠的 token 投影（`command`、`skill`、`paste`），确保内置命令（`/compact`、`/context`）在识别、补全与提交间身份一致。
 
 ### 显示拼装与共享工具展示
+
+审批卡会逐项显示拟议修改和替换范围。会话规则标签超过显示限制时，系统会略去这条建议，并保留单次审批选项。用户可在选择 **Deny** 时附上理由。
+
+工具操作中断后，**Review tool outcome** 会逐一展示结果未知的调用及经过脱敏和长度限制的请求参数。用户自行核实结果，选择执行状态并填写依据。确认时会核实待处理调用的身份并更新[工具台账](storage-and-durability.zh-CN.md)。重试仍需用户单独发起。
 
 [`TurnDisplayAssembler`](../../packages/coding-agent/src/presentation/display.ts) 过滤实时 `UIMessageChunk` 流，在实时增量、持久化助手消息与中断恢复 `restore()` 路径上统一执行 `DEFAULT_MAX_ASSISTANT_TEXT_CHARS`（256 KiB）上限，并在完成或取消前保持推理、正文、工具观测与 `data-steering` 标记的严格相对顺序。显示截断绝不改变 Provider 重放内容。共享工具展示模块（[`tool-trace-presentation.ts`](../../packages/coding-agent/src/presentation/tool-trace-presentation.ts)，单条展示上限 `TOOL_TRACE_PRESENTATION_MAX_BYTES = 64 KiB`）负责环境无关摘要事实；渲染端负责图标以及运行中/已完成/折叠展开投影。
 

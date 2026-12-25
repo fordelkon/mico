@@ -56,6 +56,8 @@ Services initialize in strict dependency order:
 7. [`SessionHost`](../../src/main/ai/session/session-host.ts) wires `CodingAgent`, `SqliteSessionStore`, `ToolApprovals`, `models`, `memories`, `mcp`, and live preference readers (auto-compaction threshold, background compaction/title models, agent/workspace policy). Immediately after construction, `sessionHost.sessions.recoverInterruptedRuns()` settles any runs interrupted by a prior crash (see [Storage and Durability](storage-and-durability.md)).
 8. [`MainWindow`](../../src/main/desktop/main-window.ts) and [`SystemTray`](../../src/main/desktop/tray.ts) initialize (using `appearancePreferences.getWindowBackgroundColor()` to avoid startup flash), followed by `startApp()` calling [`registerIpc`](../../src/main/ipc/register.ts) and attaching `app.on('activate')` and `second-instance` focus handlers.
 
+A startup failure shows a native dialog and exits. An unknown SQLite migration requires a compatible application version or an isolated directory. The app leaves the existing data in place. Both SQLite and Windows ConPTY ship native binaries, which the install check loads without rebuilding them for one Electron ABI.
+
 ### Ordered Shutdown and Window Closing
 
 [`registerAppQuitHandler`](../../src/main/desktop/lifecycle.ts) intercepts Electron's `before-quit` event once, optionally shows a native confirmation dialog when `preferences.get().desktop.confirmQuit` is enabled, and runs a deterministic drain before resuming `app.quit()`:
@@ -115,6 +117,27 @@ Provider configuration and model catalogs span SQLite persistence in main and a 
   - `Skills_List` (`Workspaces.skillSettingsCatalog`) omits composer preference filtering so Settings displays all effective skills, including those unavailable for direct `$` invocation. [`useSkillsCatalog`](../../src/renderer/components/settings/skills/use-skills-catalog.ts) follows the active workspace and falls back to the default project or first available project when the active workspace is unavailable.
   - `Skills_ReadDocument` (`Workspaces.readSkillDocument(projectId, skillId)`) constructs a fresh workspace snapshot and resolves an exact catalog `skillId` under canonical containment, returning source metadata and Markdown body without granting model/user invocation permission or arbitrary filesystem access.
 
+### Editing skills and browsing files
+
+- The skill editor writes only to project or user `.agents/skills`. Other sources support editing a copy. The form preserves unrelated YAML fields. Renaming moves the folder with its resources. Deleting removes `SKILL.md` and removes the parent directory only when empty.
+- Importing a Markdown file includes only that document. Importing a folder previews `SKILL.md` and snapshots supporting files in main, up to 16 MiB and 512 entries. The importer skips `.git`, rejects links and special files, and binds the preview token to its project. A subsequent preview replaces the previous snapshot.
+- [Files](../../src/renderer/components/chat/workspace-dock/files-tab.tsx) starts with up to 600 entries through depth 6 (root children are depth 0). If this tree is incomplete, search and **Touched** send filters to main. Main searches deeper folders and applies the 600-entry limit to matching files. Both views skip ignored directories and symlinks.
+- The **Plan** tab requires a saved session. **Changes** counts completed edits and writes, distinguishing new files from replacements. The Windows terminal uses PowerShell in ConPTY via `node-pty` and forwards viewport dimensions to the console.
+- Scheduled read-only tasks with no explicit project run in the default workspace at execution time. **Run now** reports skipped runs when another task is already running.
+
+### Session controls
+
+The branch button opens [Session controls](../../src/renderer/components/chat/conversation/session-controls.tsx). Main validates each [action](../../src/shared/ipc/schemas/session-actions.ts) against the current session and branch before changing state.
+
+- **Branches** forks at the current head, inheriting the prefix of accepted history, active constraints and task graph. Switching clears the runtime cache and reloads the transcript. Branches share workspace files and model settings. Clear queued follow-ups and reconcile uncertain tool results before switching.
+- **Plan** adds, replaces and revokes constraints, and reverts stored folds. Subsequent turns read the updated branch state.
+- **Goals** runs one user-initiated, read-only research attempt at a time. The check matches literal text in the final report. A passing receipt verifies only that text check. Restart recovery never starts a new model request.
+- **Permissions** shows the last 100 decisions across the session, including their source and redacted rationale, and supports tool reconciliation. Pending reviews are mirrored to the durable approval store with their arguments. Dismissing a reminder after interruption cancels the pending review. A retry needs fresh authorization.
+
+**Settings → Permissions → Model approvals** is off by default. If enabled, only eligible operations enter the two-stage classifier. Its context includes retained user intents on the active branch and its inherited prefix, up to 24 visible tool decisions, workspace and operation details. Historical intents without a known run stay on the original branch. Scheduled work and research goals bypass automatic approval. Classifier model usage appears separately in the Runs view.
+
+The Agents page provides opt-in QuickJS programs and role delegation under default tool access. Research workers can use separate model selections and shared token and failure limits. The MCP defaults control whether a marketplace lookup may use the online registry.
+
 ## Renderer Chat and Composer
 
 ### Chat State Boundary and Transport
@@ -137,17 +160,24 @@ Product UI accesses chat state exclusively through [`@renderer/hooks/chat`](../.
 - Selecting a registered sidebar project opens the new-chat surface bound to that project while preserving the shared `'new-chat'` composer draft; sidebar disclosure controls only toggle conversation history visibility.
 - Selecting a saved conversation restores that conversation and its bound workspace. Request configuration (`modelEntryId`, `thinkingEffort`, `permissionMode`) comes from the sending session; capability refreshes (`refreshCapabilities`) and selection normalization belong to active session ownership, including when the composer switches models.
 - First-send session creation captures the draft's project and request selections before persistence. If the user navigates to another session or new chat while the session is being created, the accepted turn runs in the background (`queueFirstMessage`) instead of pulling focus back to the newly created session.
+- If the explicitly selected project disappears, sending waits for the user to choose an available workspace. The first admitted step supplies the model entry for an unbound session. Later global model changes leave this selection intact.
+- A completed scheduled task adds its chat to the sidebar. Its notification opens the chat only on request. Loading a saved session also adopts any missing sidebar entry.
 
 ### Composer Drafts
 
 Draft ownership is encapsulated in [`src/renderer/components/chat/composer/draft/`](../../src/renderer/components/chat/composer/draft/composer-drafts.ts), keeping menu, focus, and visual rendering in the composer component:
 
-- **In-memory per-conversation isolation**: Drafts live in renderer memory for the application run, keyed by conversation ID (with `'new-chat'` shared across new-chat project selections).
+- **In-memory isolation**: Drafts live in renderer memory for the application run, keyed by conversation and branch. New-chat project selections share the `'new-chat'` draft.
+- **Admission failures**: An `admissionRejected` error means no durable turn was created. The composer restores its text, paste tokens and attachments to that chat. **Switch drafts** preserves subsequent edits if a new draft already exists. A failure after admission keeps the recorded prompt in the transcript.
 - **Capture-before-send**: `submitDraft` captures the draft key, content identities (`text`, `documents`, `pasteTokens`), and dispatch callbacks before asynchronous work. Accepted sends clear only a matching captured draft (`acceptDraft`); failures retain the draft and record `sendError`.
 - **Paste labels and native undo/redo**: [`createComposerDraftEditor`](../../src/renderer/components/chat/composer/draft/composer-draft-editor.ts) publishes `ComposerPasteToken` metadata before executing the native textarea edit and rolls back metadata if the native edit is refused. Text observation (`observe`) reconciles visible labels across edits without taking ownership of native browser undo/redo. Sending and copying expand captured payloads (including skill arguments and their length validation). Damaged labels retain their payload and block sending until repaired or removed; complete orphan labels cannot send without original text.
 - **Unified projection**: [`projectComposerDraft`](../../src/renderer/components/chat/composer/draft/composer-draft-model.ts) produces one sorted, non-overlapping token projection (`command`, `skill`, `paste`) so built-in command identity (`/compact`, `/context`) stays consistent across recognition, completion, and submission.
 
 ### Display Assembly and Tool Presentation
+
+The approval card shows each proposed edit and its replacement scope. A session rule that exceeds its display limits is omitted without suppressing the one-time decision. Users may send a reason with **Deny**.
+
+For interrupted operations, **Review tool outcome** shows one unresolved call at a time with a bounded, redacted preview of the requested arguments. The user verifies the result separately, selects an outcome and records evidence. Confirmation checks the exact pending call and updates the [tool ledger](storage-and-durability.md). A retry always requires a separate user action.
 
 [`TurnDisplayAssembler`](../../packages/coding-agent/src/presentation/display.ts) filters live `UIMessageChunk` streams, enforces `DEFAULT_MAX_ASSISTANT_TEXT_CHARS` (256 KiB) consistently across live deltas, persisted assistant text, and interrupted `restore()`, and preserves the exact interleaving of reasoning, text, tool observations, and `data-steering` markers through completion or cancellation. Display truncation never alters provider replay. Shared tool presentation ([`tool-trace-presentation.ts`](../../packages/coding-agent/src/presentation/tool-trace-presentation.ts), capped at `TOOL_TRACE_PRESENTATION_MAX_BYTES = 64 KiB`) owns environment-neutral summary facts, while renderer views own icons and running/completed/disclosure projections.
 

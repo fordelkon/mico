@@ -60,6 +60,7 @@ type ChatComposerProps = {
    * submitted identity when the first message goes out.
    */
   draftConversationId?: string | null
+  draftBranchId?: string
   onSend: (content: {
     text: string
     documents: ChatDocumentPart[]
@@ -141,6 +142,7 @@ function ChatComposer({
   selectedModelEntryId,
   selectSessionModel,
   draftConversationId = null,
+  draftBranchId,
   onSend,
   onCompact,
   onContext,
@@ -151,11 +153,16 @@ function ChatComposer({
   thinkingEffort,
   onThinkingEffortChange
 }: ChatComposerProps): React.JSX.Element {
-  const { currentModelId, hasSelectedModel, library, selectionError, selectModel } =
-    useComposerModelSelection({ onModelSelected, selectedModelEntryId, selectSessionModel })
   // Drafts live in the renderer-owned store, so switching conversations keeps
   // each draft separate and leaving for Settings keeps the draft alive.
-  const draftKey = composerDraftKey(draftConversationId)
+  const draftKey = composerDraftKey(draftConversationId, draftBranchId)
+  const { currentModelId, hasSelectedModel, isSelecting, library, selectionError, selectModel } =
+    useComposerModelSelection({
+      draftKey,
+      onModelSelected,
+      selectedModelEntryId,
+      selectSessionModel
+    })
   const [draft, draftActions] = useChatComposerDraft(draftKey)
   // The caret position at the latest edit; the menu opens only while the user
   // is still editing the leading token.
@@ -232,7 +239,7 @@ function ChatComposer({
     clientWidth: 0
   })
   const isDisabled = mode === 'disabled' || draft.isSending
-  const configurationDisabled = mode !== 'send' || draft.isSending
+  const configurationDisabled = mode !== 'send' || draft.isSending || isSelecting
   const showCompletions =
     skills.isOpen &&
     !isDisabled &&
@@ -379,7 +386,7 @@ function ChatComposer({
 
   const submit = (): void => {
     void draftActions.submit({
-      canSend: mode === 'send',
+      canSend: mode === 'send' && !isSelecting,
       hasSelectedModel,
       onSend,
       onCompact,
@@ -761,6 +768,20 @@ function ChatComposer({
               value={draft.text}
             />
           </div>
+          {draft.waiting?.length ? (
+            <div className="flex items-center gap-2 text-xs text-text-secondary">
+              Another unsent draft is available.
+              <Button
+                disabled={draft.isSending}
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={draftActions.switchDraft}
+              >
+                Switch drafts
+              </Button>
+            </div>
+          ) : null}
           {activeError ? (
             <Alert
               variant="destructive"
@@ -810,7 +831,7 @@ function ChatComposer({
                 />
               )}
               <ComposerActionGroup
-                mode={mode}
+                mode={isSelecting && mode === 'send' ? 'disabled' : mode}
                 isSending={draft.isSending}
                 isComposing={isComposing}
                 canSubmitDraft={canSubmitDraft}

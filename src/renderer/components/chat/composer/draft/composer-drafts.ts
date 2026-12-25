@@ -40,6 +40,43 @@ function clearDraft(key: string): void {
   for (const listener of listeners) listener()
 }
 
+// A rejected first message belongs to its newly created chat, even after navigation.
+function captureDraftRecovery(conversationId?: string, branchId?: string): (id: string) => void {
+  const submitted = getDraft(composerDraftKey(conversationId, branchId))
+  return (id) => {
+    const restored: ChatComposerDraft = {
+      ...submitted,
+      documents: [...submitted.documents],
+      waiting: undefined,
+      isSending: false,
+      sendError: 'This message was not saved. Review your draft and try again.'
+    }
+    updateDraft(composerDraftKey(id, branchId), (current) => {
+      if (
+        (!current.text && !current.documents.length) ||
+        (current.text === submitted.text &&
+          current.documents === submitted.documents &&
+          current.pasteTokens === submitted.pasteTokens)
+      ) {
+        return { ...restored, waiting: current.waiting }
+      }
+      return { ...current, waiting: [restored, ...(current.waiting ?? [])] }
+    })
+  }
+}
+
+function showNextDraft(key: string, keepCurrent: boolean): void {
+  const current = getDraft(key)
+  const [next, ...rest] = current.waiting ?? []
+  if (!next) {
+    clearDraft(key)
+    return
+  }
+  if (keepCurrent && (current.text || current.documents.length))
+    rest.push({ ...current, waiting: undefined })
+  updateDraft(key, () => ({ ...next, waiting: rest }))
+}
+
 /** Compare captured content identities, including payload metadata, before clearing an accepted send. */
 function acceptDraft(key: string, submitted: ChatComposerDraft): void {
   const current = getDraft(key)
@@ -48,7 +85,7 @@ function acceptDraft(key: string, submitted: ChatComposerDraft): void {
     current.documents === submitted.documents &&
     current.pasteTokens === submitted.pasteTokens
   )
-    clearDraft(key)
+    showNextDraft(key, false)
 }
 
 type SubmitOptions = {
@@ -98,7 +135,7 @@ async function submitDraft(key: string, options: SubmitOptions): Promise<void> {
       return
     }
     setError(null)
-    clearDraft(key)
+    showNextDraft(key, false)
     run()
     return
   }
@@ -126,13 +163,16 @@ async function submitDraft(key: string, options: SubmitOptions): Promise<void> {
   }
 }
 
-function composerDraftKey(conversationId: string | null | undefined): string {
+function composerDraftKey(conversationId: string | null | undefined, branchId?: string): string {
+  if (conversationId && branchId && branchId !== 'main')
+    return `branch:${conversationId}:${branchId}`
   return conversationId ? `conversation:${conversationId}` : NEW_CHAT_COMPOSER_DRAFT_KEY
 }
 
-const chatComposerDrafts = { subscribe, getDraft, updateDraft, clearDraft }
+const chatComposerDrafts = { subscribe, getDraft, updateDraft, clearDraft, captureDraftRecovery }
 
 type ComposerDraftActions = ReturnType<typeof createComposerDraftEditor> & {
+  switchDraft: () => void
   setDocuments: (documents: ChatDocumentPart[]) => void
   captureAcknowledge: () => () => void
   submit: (options: SubmitOptions) => Promise<void>
@@ -148,6 +188,7 @@ function useChatComposerDraft(key: string): readonly [ChatComposerDraft, Compose
         get: () => getDraft(key),
         update: (change) => updateDraft(key, change)
       }),
+      switchDraft: () => showNextDraft(key, true),
       setDocuments(documents: ChatDocumentPart[]): void {
         updateDraft(key, (current) => ({ ...current, documents, sendError: null }))
       },

@@ -13,7 +13,7 @@ import {
 
 type TurnTerminalEvent =
   | { type: 'cancelled'; requestId: string }
-  | { type: 'error'; requestId: string; message: string }
+  | { type: 'error'; requestId: string; message: string; admissionRejected?: true }
   | { type: 'finish'; requestId: string }
 /** Ephemeral output emitted while a workspace tool is still executing. */
 type ToolOutputDeltaData = {
@@ -63,7 +63,8 @@ const TurnStreamEventSchema: z.ZodType<TurnStreamEvent> = z.discriminatedUnion('
   z.object({
     type: z.literal('error'),
     requestId: TurnRequestIdSchema,
-    message: z.string().min(1)
+    message: z.string().min(1),
+    admissionRejected: z.literal(true).optional()
   }),
   z.object({
     type: z.literal('retry'),

@@ -81,6 +81,7 @@ function areCapabilitiesEqual(
   if (left === right) return true
   if (!left || !right) return false
   if (
+    left.availability !== right.availability ||
     left.defaultEffort !== right.defaultEffort ||
     left.selectableEfforts.length !== right.selectableEfforts.length
   )
@@ -88,14 +89,16 @@ function areCapabilitiesEqual(
   return left.selectableEfforts.every((effort, index) => effort === right.selectableEfforts[index])
 }
 
-function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
-  ChatActiveSessionSlice,
-  'activeConversation'
-> & {
+function useActiveSession(options: {
+  sessions: ChatSessionActions
+  addConversation: (conversation: Conversation) => void
+}): Omit<ChatActiveSessionSlice, 'activeConversation'> & {
   createNewSession: () => Promise<Conversation>
+  reloadIfActive: (conversationId: string) => void
   closeSessionIfActive: (conversationId: string) => void
 } {
   const { createSession, getSession, refreshRecoveryIfStale, setRequestConfig } = options.sessions
+  const { addConversation } = options
   const { value: desktopPrefs, patch: patchDesktop } = usePreferences('desktop')
   const { value: agentPrefs } = usePreferences('agents')
   const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
@@ -117,7 +120,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   const [reasoningCapabilities, setReasoningCapabilities] =
     React.useState<ModelReasoningCapabilities | null>(null)
   const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>(initialDepth)
-  const [selectedModelEntryId, setSelectedModelEntryId] = React.useState<string | null>(null)
+  const [selectedModelOverride, setSelectedModelEntryId] = React.useState<string | null>(null)
   const [activationError, setActivationError] = React.useState<string | null>(null)
   const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
   const [projects, setProjects] = React.useState<WorkspaceProject[]>([])
@@ -182,6 +185,9 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
   )
 
   const conversationId = activeSession?.conversationId
+  // Admission may pin a model after the draft has already become an active conversation.
+  const pinnedModel = conversationId ? getSession(conversationId)?.requestConfig.modelEntryId : null
+  const selectedModelEntryId = pinnedModel ?? selectedModelOverride
   const draftDepth = conversationId
     ? undefined
     : thinkingDepth === 'last'
@@ -191,7 +197,12 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
     async (adjustSelection: boolean): Promise<void> => {
       const activation = activationRef.current
       if (activation.conversationId !== (conversationId ?? null)) return
-      const modelKey = modelCacheKey(selectedModelEntryIdRef.current)
+      const modelKey = modelCacheKey(
+        conversationId
+          ? (getSession(conversationId)?.requestConfig.modelEntryId ??
+              selectedModelEntryIdRef.current)
+          : null
+      )
       const revision = ++capabilitiesRevisionRef.current
       try {
         const capabilities = await window.api.chat.getCapabilities(conversationId)
@@ -222,7 +233,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
         throw cause
       }
     },
-    [conversationId, draftDepth, setRequestConfig]
+    [conversationId, draftDepth, getSession, setRequestConfig]
   )
 
   const refreshCapabilities = React.useCallback(
@@ -247,19 +258,36 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
 
   const setThinkingEffort = React.useCallback(
     (next: ThinkingSelection): void => {
+      const previous = thinkingEffortRef.current
       if (!activeSession) draftDepthOverridden.current = true
       thinkingEffortRef.current = next
       setThinkingEffortState(next)
       if (activeSession) {
-        setRequestConfig(activeSession.conversationId, { thinkingEffort: next })
+        const id = activeSession.conversationId
+        setActivationError(null)
+        setRequestConfig(id, { thinkingEffort: next })
         void window.api.sessions
-          .setThinkingEffort({ sessionId: activeSession.conversationId, thinkingEffort: next })
-          .catch(() => undefined)
+          .setThinkingEffort({ sessionId: id, thinkingEffort: next })
+          .catch(() => {
+            const current = getSession(id)
+            if (
+              current?.transcript !== activeSession.transcript ||
+              current.requestConfig.thinkingEffort !== next
+            )
+              return
+            setRequestConfig(id, { thinkingEffort: previous })
+            if (activationRef.current.conversationId !== id) return
+            thinkingEffortRef.current = previous
+            setThinkingEffortState(previous)
+            setActivationError(
+              'Could not save the thinking effort. Check the selected model and try again.'
+            )
+          })
       } else {
         void patchDesktop({ lastThinkingEffort: next })
       }
     },
-    [activeSession, patchDesktop, setRequestConfig]
+    [activeSession, getSession, patchDesktop, setRequestConfig]
   )
 
   const addProjectToNewChat = React.useCallback(async (): Promise<void> => {
@@ -347,12 +375,23 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
                     name: persisted.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Workspace',
                     rootPath: persisted.cwd,
                     isDefault: false,
-                    available: true
+                    available: false
                   }
                 : null))
             : null
+          const { id, title, projectId, cwd, lastActivityAt, branchId } = persisted
+          const summary = {
+            id,
+            title,
+            projectId,
+            cwd,
+            lastActivityAt,
+            branchId,
+            branchName: persisted.branchName
+          }
+          addConversation(summary)
           const instance = createSession(
-            { id: persisted.id, title: persisted.title },
+            summary,
             persisted.messages,
             {
               modelEntryId: persisted.defaultProfile?.modelEntryId ?? null,
@@ -375,12 +414,32 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
             setActivationError('Could not open this conversation. Select it again to retry.')
         })
     },
-    [applySelectedModel, createSession, focusComposer, getSession, refreshRecoveryIfStale]
+    [
+      addConversation,
+      applySelectedModel,
+      createSession,
+      focusComposer,
+      getSession,
+      refreshRecoveryIfStale
+    ]
+  )
+
+  const reloadIfActive = React.useCallback(
+    (id: string): void => {
+      if (activationRef.current.conversationId === id)
+        selectConversation(id, { focusComposer: false })
+    },
+    [selectConversation]
   )
 
   const createNewSession = React.useCallback(async (): Promise<Conversation> => {
     const activation = activationRef.current
     const project = resolvePendingProject(projects, selectedProjectId)
+    if ((selectedProjectId && !project) || project?.available === false) {
+      throw new Error(
+        'The selected workspace is unavailable. Choose another workspace or restore the folder.'
+      )
+    }
     const thinkingEffort = thinkingEffortRef.current
     const summary = await window.api.sessions.create(
       project ? { title: 'New chat', projectId: project.id } : { title: 'New chat' }
@@ -396,7 +455,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
       conversation,
       [],
       {
-        modelEntryId: null,
+        modelEntryId: summary.defaultProfile?.modelEntryId ?? null,
         thinkingEffort,
         permissionMode
       },
@@ -405,7 +464,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
     if (activationRef.current !== activation) return conversation
     activationRef.current = { revision: activation.revision + 1, conversationId: conversation.id }
     setActivationError(null)
-    applySelectedModel(null)
+    applySelectedModel(instance.requestConfig.modelEntryId)
     setSelection(selectSession(instance))
     setSelectedProjectId(null)
     return conversation
@@ -464,6 +523,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
       selectProjectForNewChat,
       startNewChat,
       selectConversation,
+      reloadIfActive,
       createNewSession,
       closeSessionIfActive
     }),
@@ -487,6 +547,7 @@ function useActiveSession(options: { sessions: ChatSessionActions }): Omit<
       selectProjectForNewChat,
       startNewChat,
       selectConversation,
+      reloadIfActive,
       createNewSession,
       closeSessionIfActive
     ]

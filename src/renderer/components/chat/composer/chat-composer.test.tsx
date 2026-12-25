@@ -201,6 +201,32 @@ function renderWorkspaceComposer(
 }
 
 describe('ChatComposer', () => {
+  it('user switches models when capability refresh fails, then sending waits for selection and the error identifies the refresh', async () => {
+    const user = userEvent.setup()
+    const selected = Promise.withResolvers<void>()
+    const onSend = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    renderWithLibrary(
+      <ChatComposer
+        {...props}
+        onSend={onSend}
+        selectSessionModel={() => selected.promise}
+        onModelSelected={async () => {
+          throw new Error('Offline')
+        }}
+      />
+    )
+    await waitForModelButton('Qwen 3 8B')
+    await user.type(screen.getByRole('textbox'), 'Hello')
+    await user.click(screen.getByRole('button', { name: 'Qwen 3 8B' }))
+    await user.click(screen.getByRole('option', { name: 'Qwen 3 8B' }))
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+    await act(async () => selected.resolve())
+    expect(await screen.findByText(/selected.*refresh.*thinking/i)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
   it.each(['Tab', 'Enter'])(
     'user completes /compact when pressing %s, then submission runs locally',
     async (key) => {

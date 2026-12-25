@@ -26,6 +26,7 @@ type ChatComposerDraft = {
   pasteTokens: ComposerPasteToken[]
   isSending: boolean
   sendError: string | null
+  waiting?: ChatComposerDraft[]
 }
 
 export type { ChatComposerDraft, ComposerPasteToken, ComposerToken }

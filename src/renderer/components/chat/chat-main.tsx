@@ -1,4 +1,6 @@
 import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import { ToolRecovery } from './conversation/tool-recovery'
+import { SessionControls } from './conversation/session-controls'
 import {
   Alert,
   Button,
@@ -34,6 +36,7 @@ import {
 import * as React from 'react'
 import { ChatApproval } from './composer/chat-approval'
 import { ChatComposer } from './composer/chat-composer'
+import { chatComposerDrafts } from './composer/draft/composer-drafts'
 import { FollowUpPanel } from './composer/follow-up-panel'
 import { ProjectSelector } from './composer/project-selector'
 import type { SelectedStepKey } from './conversation/context-projection-shared'
@@ -103,6 +106,7 @@ function useIsCompactDesktopViewport(): boolean {
 }
 
 type ChatMainProps = {
+  reloadConversation?: (id: string) => void
   session: ChatActiveSessionSlice
   responses: ChatResponseSlice
   compactions: ChatCompactionsStore
@@ -591,7 +595,12 @@ function ChatCompactionStatus({
   )
 }
 
-function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX.Element {
+function ChatMain({
+  session,
+  responses,
+  compactions,
+  reloadConversation
+}: ChatMainProps): React.JSX.Element {
   const {
     isTurnActive: isActiveResponse,
     composerMode,
@@ -613,6 +622,8 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     ReadonlyMap<string, ChatCompactionState>
   >(() => new Map())
   const conversationId = session.activeConversation?.id
+  const draftBranchId = session.activeConversation?.branchId
+  const branchKey = JSON.stringify([conversationId, draftBranchId])
   const activeProjectId = session.activeProject?.id ?? null
   const hasWorkspaceDock = Boolean(conversationId || activeProjectId)
   const pendingApprovals = usePendingApprovals(
@@ -620,7 +631,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
   )
   const hasActiveApproval = isActiveResponse && pendingApprovals.pending.length > 0
   const [contextRequest, setContextRequest] = React.useState<{
-    conversationId?: string
+    branchKey: string
     revision: number
   } | null>(null)
   const chatPaperRef = React.useRef<HTMLDivElement | null>(null)
@@ -632,7 +643,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
   const [workspaceDockOpen, setWorkspaceDockOpen] = React.useState(false)
   const [workspaceDockTab, setWorkspaceDockTab] = React.useState<WorkspaceDockTab>('changes')
   const [dockedStepState, setDockedStepState] = React.useState<{
-    readonly conversationId: string
+    readonly branchKey: string
     readonly selection: ExternalStepSelection
   } | null>(null)
   const [focusAfterClose, setFocusAfterClose] = React.useState(0)
@@ -699,7 +710,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     }
   }, [activeProjectId, terminalRunningCount, workspaceDockOpen])
 
-  if (contextRequest && contextRequest.conversationId !== conversationId) setContextRequest(null)
+  if (contextRequest && contextRequest.branchKey !== branchKey) setContextRequest(null)
   React.useLayoutEffect(() => {
     if (contextRequest) scrollToEndRef.current?.()
   }, [contextRequest])
@@ -761,12 +772,12 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       setWorkspaceDockOpen(true)
       if (step && conversationId) {
         setDockedStepState((prev) => ({
-          conversationId,
+          branchKey,
           selection: { step, nonce: (prev?.selection.nonce ?? 0) + 1 }
         }))
       }
     },
-    [collapseLeftSidebarIfCompact, conversationId]
+    [collapseLeftSidebarIfCompact, conversationId, branchKey]
   )
 
   const handleHeaderOpenTab = React.useCallback(
@@ -876,9 +887,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
   }, [activeProjectId, openInApp, preferredTerminal])
 
   const externalSelection =
-    dockedStepState && dockedStepState.conversationId === conversationId
-      ? dockedStepState.selection
-      : null
+    dockedStepState && dockedStepState.branchKey === branchKey ? dockedStepState.selection : null
 
   const contextReport = contextRequest && (
     <ContextReport
@@ -915,14 +924,17 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     async (content: Parameters<ChatResponseSlice['sendMessage']>[0]): Promise<boolean> => {
       // Keep the jump scoped to the conversation that submitted the draft.
       const scrollToEnd = scrollToEndRef.current
-      const sent = await sendMessage(content)
+      const sent = await sendMessage({
+        ...content,
+        restoreDraft: chatComposerDrafts.captureDraftRecovery(conversationId, draftBranchId)
+      })
       if (sent) {
         setContextRequest((current) => (current === contextRequest ? null : current))
         scrollToEnd?.()
       }
       return sent
     },
-    [sendMessage, contextRequest]
+    [sendMessage, contextRequest, conversationId, draftBranchId]
   )
   const handleCompact = conversationId
     ? () => {
@@ -932,6 +944,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     : undefined
   const composer = (
     <ChatComposer
+      key={draftBranchId ?? 'main'}
       approval={
         session.activeConversation && session.transcript ? (
           <ChatApproval
@@ -946,6 +959,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       onPermissionModeChange={session.setPermissionMode}
       canAddProject={!session.activeConversation}
       draftConversationId={conversationId}
+      draftBranchId={draftBranchId}
       focusKey={session.composerFocusKey + focusAfterClose}
       mode={composerMode}
       onAddProject={session.addProjectToNewChat}
@@ -958,7 +972,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       onSend={handleSend}
       onCompact={handleCompact}
       onContext={() =>
-        setContextRequest((current) => ({ conversationId, revision: (current?.revision ?? 0) + 1 }))
+        setContextRequest((current) => ({ branchKey, revision: (current?.revision ?? 0) + 1 }))
       }
       onStop={responses.stopResponse}
       onQueue={responses.followUps?.add}
@@ -1044,6 +1058,20 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                 {session.activeConversation.title}
               </span>
             </div>
+            {session.activeConversation.branchName && (
+              <span
+                className="max-w-28 truncate text-xs text-text-secondary"
+                title={session.activeConversation.branchName}
+              >
+                {session.activeConversation.branchName}
+              </span>
+            )}
+            <SessionControls
+              key={session.activeConversation.id + '-controls'}
+              sessionId={session.activeConversation.id}
+              busy={isActiveResponse || isCompacting}
+              onReload={reloadConversation}
+            />
             <ConversationWorkspaceControls
               key={session.activeConversation.id}
               activeProject={session.activeProject}
@@ -1151,6 +1179,13 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                     <>
                       {contextReport}
                       {compactionStatus}
+                      {conversationId && responses.toolRecovery && (
+                        <ToolRecovery
+                          key={conversationId}
+                          sessionId={conversationId}
+                          onResolved={responses.toolRecovery}
+                        />
+                      )}
                     </>
                   }
                 />
@@ -1199,6 +1234,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
 
       {hasWorkspaceDock && (
         <SubscribedWorkspaceDock
+          key={branchKey}
           activeTab={workspaceDockTab}
           availableWidth={availableWidth}
           canCompact={canCompact}

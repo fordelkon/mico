@@ -19,11 +19,28 @@ function useConversationList(): ConversationListStore {
   const [isLoading, setIsLoading] = React.useState(true)
 
   const seedConversations = React.useCallback((loaded: Conversation[]): void => {
-    setConversations((current) => (current.length ? current : loaded))
+    setConversations((current) => {
+      if (!current.length) return loaded
+      const seen = new Set(current.map(({ id }) => id))
+      return [...current, ...loaded.filter(({ id }) => !seen.has(id))]
+    })
   }, [])
 
   const addConversation = React.useCallback((conversation: Conversation): void => {
-    setConversations((current) => [...current, conversation])
+    setConversations((current) => {
+      const previous = current.find(({ id }) => id === conversation.id)
+      if (!previous) return [...current, conversation]
+      if (
+        previous.branchId === conversation.branchId &&
+        previous.branchName === conversation.branchName
+      )
+        return current
+      return current.map((item) =>
+        item === previous
+          ? { ...item, branchId: conversation.branchId, branchName: conversation.branchName }
+          : item
+      )
+    })
   }, [])
 
   const removeConversation = React.useCallback((conversationId: string): void => {
@@ -64,8 +81,9 @@ function useConversationList(): ConversationListStore {
         if (!active) return
 
         seedConversations(
-          sessions.map(({ id, title, projectId, cwd, lastActivityAt }) => ({
+          sessions.map(({ id, branchId, title, projectId, cwd, lastActivityAt }) => ({
             id,
+            branchId,
             title,
             projectId,
             cwd,
@@ -76,7 +94,6 @@ function useConversationList(): ConversationListStore {
       },
       () => {
         if (active) {
-          setConversations([])
           setIsLoading(false)
         }
       }

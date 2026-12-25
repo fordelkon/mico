@@ -117,23 +117,21 @@ function AppContent(): React.JSX.Element {
     selectConversation,
     activeConversation,
     refreshProjects,
-    refreshCapabilities,
-    activeSession
+    refreshCapabilities
   } = workspace.session
 
+  const { registerTaskConversation } = workspace
   React.useEffect(() => {
     const unsubscribe = window.api?.tasks?.onTriggered?.((event) => {
       if (!event.sessionId) return
-      if (activePageRef.current === 'settings') {
-        setTaskNotification({ title: event.title, sessionId: event.sessionId })
-        return
-      }
-      selectConversation(event.sessionId)
+      setTaskNotification({ title: event.title, sessionId: event.sessionId })
+      // Opening the notification also adopts the summary if the initial refresh failed.
+      void registerTaskConversation(event.sessionId).catch(() => undefined)
     })
     return () => {
       unsubscribe?.()
     }
-  }, [selectConversation])
+  }, [registerTaskConversation])
   const leaveSettings = React.useCallback(
     async (changePage: () => void): Promise<void> => {
       pendingExitActionRef.current = changePage
@@ -142,7 +140,7 @@ function AppContent(): React.JSX.Element {
       try {
         // Every settings exit observes the same draft and workspace snapshot boundary.
         await commitProviderDrafts()
-        if (!activeSession) void refreshCapabilities().catch(() => undefined)
+        void refreshCapabilities().catch(() => undefined)
         await refreshProjects().catch(() => undefined)
         const nextAction = pendingExitActionRef.current
         pendingExitActionRef.current = null
@@ -153,7 +151,7 @@ function AppContent(): React.JSX.Element {
         leavingSettingsRef.current = false
       }
     },
-    [activeSession, commitProviderDrafts, refreshCapabilities, refreshProjects]
+    [commitProviderDrafts, refreshCapabilities, refreshProjects]
   )
 
   const handleOpenSettings = React.useCallback((): void => {
@@ -331,6 +329,7 @@ function AppContent(): React.JSX.Element {
           </React.Suspense>
         ) : (
           <ChatMain
+            reloadConversation={workspace.reloadConversation}
             session={workspace.session}
             responses={workspace.responses}
             compactions={workspace.compactions}

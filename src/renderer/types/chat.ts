@@ -35,6 +35,8 @@ type ChatRetryState = {
 
 type Conversation = {
   id: string
+  branchId?: string
+  branchName?: string
   title: string
   projectId?: string | null
   cwd?: string | null
@@ -57,6 +59,7 @@ type ChatResponseState =
       conversationId: string
       message: string
       canRetry?: boolean
+      needsToolReview?: boolean
       failureCode?: TurnFailureCode
     }
 

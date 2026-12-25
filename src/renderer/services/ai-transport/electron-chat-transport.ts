@@ -55,6 +55,7 @@ type ElectronChatTransportOptions = {
   onStatusChange?: (status: TurnTransportStatus) => void
   onApproval?: (event: ApprovalTransportEvent) => void
   onCancelled?: () => void
+  onAdmissionRejected?: () => void
   onRequestChange?: (requestId: string | undefined) => void
   onSteering?: (receipt: SteeringReceipt) => void
   onContextMeasurement?: (measurement: ContextMeasurement) => void
@@ -74,6 +75,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   readonly #onStatusChange?: ElectronChatTransportOptions['onStatusChange']
   readonly #onApproval?: ElectronChatTransportOptions['onApproval']
   readonly #onCancelled?: () => void
+  readonly #onAdmissionRejected?: () => void
   readonly #onRequestChange?: ElectronChatTransportOptions['onRequestChange']
   readonly #onSteering?: ElectronChatTransportOptions['onSteering']
   readonly #onContextMeasurement?: ElectronChatTransportOptions['onContextMeasurement']
@@ -88,6 +90,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
       onStatusChange,
       onApproval,
       onCancelled,
+      onAdmissionRejected,
       onRequestChange,
       onSteering,
       onContextMeasurement
@@ -101,6 +104,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     this.#onStatusChange = onStatusChange
     this.#onApproval = onApproval
     this.#onCancelled = onCancelled
+    this.#onAdmissionRejected = onAdmissionRejected
     this.#onRequestChange = onRequestChange
     this.#onSteering = onSteering
     this.#onContextMeasurement = onContextMeasurement
@@ -233,6 +237,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           stop?.()
           switch (event.type) {
             case 'error':
+              if (event.admissionRejected) this.#onAdmissionRejected?.()
               controller.error(new Error(event.message))
               return
             case 'cancelled':
@@ -293,6 +298,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             if (!active) return
 
             stop?.()
+            this.#onAdmissionRejected?.()
             controller.error(new Error('Unable to start chat. Please try again.'))
           })
         }

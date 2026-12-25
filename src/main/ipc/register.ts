@@ -87,6 +87,7 @@ interface IpcServices {
       disconnect?: (serverId: string) => Promise<McpSavedServer[]>
     }
   sessionHost: {
+    manageSession?: SessionHost['manageSession']
     agent: Pick<
       SessionHost['agent'],
       | 'abortAllTurns'
@@ -118,6 +119,7 @@ interface IpcServices {
           | 'getStepContextProjectionDetail'
           | 'readArtifactPreview'
           | 'getSessionPlanState'
+          | 'toolRecovery'
         >
       >
     respondToPermission: SessionHost['respondToPermission']
@@ -498,6 +500,14 @@ function registerIpc(
       senderGate.runCompaction(event, request, () => sessionHost.agent.compact(request.sessionId)),
     [IpcChannel.Sessions_CancelCompact]: (request, { event }) =>
       senderGate.cancelCompaction(event, request),
+    [IpcChannel.Sessions_Manage]: (request) => {
+      if (!sessionHost.manageSession) throw new Error('Session controls are unavailable.')
+      return sessionHost.manageSession(request)
+    },
+    [IpcChannel.Sessions_ToolRecovery]: (request) => {
+      if (!sessionHost.sessions.toolRecovery) throw new Error('Tool recovery is unavailable.')
+      return sessionHost.sessions.toolRecovery(request)
+    },
     [IpcChannel.Sessions_List]: () => sessionHost.sessions.listSessions(),
     [IpcChannel.Sessions_Create]: ({ title, projectId }) => {
       const context = projectId

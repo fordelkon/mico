@@ -2,9 +2,40 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { assistantMessages, composer, waitForReply } from '../utils/chat'
+import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { disableVerificationGate } from '../utils/provider'
 import { selectWorkspace } from '../utils/workspace'
+
+test('user opts into model approvals when creating a file, then the classifier decision is visible in the session', async ({
+  app,
+  provider
+}) => {
+  const page = app.window
+  await disableVerificationGate(page)
+  await selectWorkspace(app)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Permissions', exact: true }).click()
+  const enabled = page.getByRole('switch', { name: 'Let a model decide tool requests' })
+  await expect(enabled).not.toBeChecked()
+  await enabled.click()
+  await expect(enabled).toBeChecked()
+  await expect(enabled).toBeEnabled()
+  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
+  provider.enqueue({
+    type: 'tool',
+    name: 'Write',
+    id: 'model-approval',
+    input: { file_path: 'decision.txt', content: 'reviewed' }
+  })
+  provider.enqueue({ type: 'text', text: 'ALLOW' })
+  provider.enqueue({ type: 'text', text: 'Created decision.txt.' })
+  await sendUserMessage(page, 'Create decision.txt containing reviewed.')
+  expect(await readFile(join(app.workspaceDir, 'decision.txt'), 'utf8')).toBe('reviewed')
+  await page.getByRole('button', { name: 'Session controls' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Session controls' })
+  await dialog.getByRole('tab', { name: 'Permissions' }).click()
+  await expect(dialog.getByText(/Write.*auto approved.*AI classifier/)).toBeVisible()
+})
 
 test('user denies then approves a write when reviewing operations, then only the approved file is created', async ({
   app,

@@ -22,6 +22,7 @@ type ChatSendInput = {
   text: string
   documents: ChatDocumentPart[]
   skillInvocation?: ChatSkillInvocationPart['data']
+  restoreDraft?: (conversationId: string) => void
 }
 
 /** Response control for the workspace: state, and the actions that drive it. */
@@ -37,6 +38,7 @@ type ChatResponseSlice = {
   failureCode?: Extract<ChatResponseState, { status: 'error' }>['failureCode']
   retry?: ChatRetryState
   canRetry: boolean
+  toolRecovery?: () => void
   sendMessage: (content: ChatSendInput) => Promise<boolean>
   retryResponse: () => void
   stopResponse: () => void
@@ -46,6 +48,8 @@ type ChatWorkspace = {
   awaitingApprovalIds: ReadonlySet<string>
   conversations: ReturnType<typeof useConversationList>['conversations']
   isLoadingConversations: boolean
+  reloadConversation: (id: string) => void
+  registerTaskConversation: (id: string) => Promise<void>
   renameConversation: (conversationId: string, title: string) => Promise<void>
   deleteConversation: (conversationId: string) => Promise<void>
   compactions: ChatCompactionsStore
@@ -80,7 +84,7 @@ function useChatWorkspaceState(): ChatWorkspace {
     touchConversationActivity
   } = conversationList
   const { getSession, updateConversationTitle } = sessions.actions
-  const activeSessionSlice = useActiveSession({ sessions: sessions.actions })
+  const activeSessionSlice = useActiveSession({ sessions: sessions.actions, addConversation })
   const { activeSession, createNewSession, closeSessionIfActive, refreshProjects } =
     activeSessionSlice
   const [isLoadingProjects, setIsLoadingProjects] = React.useState(true)
@@ -111,12 +115,30 @@ function useChatWorkspaceState(): ChatWorkspace {
   const session = React.useMemo<ChatActiveSessionSlice>(() => {
     const {
       createNewSession: _createNewSession,
+      reloadIfActive: _reloadIfActive,
       closeSessionIfActive: _closeSessionIfActive,
       ...publicSessionSlice
     } = activeSessionSlice
     return { ...publicSessionSlice, activeConversation }
   }, [activeConversation, activeSessionSlice])
   const isCreatingSessionRef = React.useRef(false)
+  const { forgetIdleSession, refreshRecovery } = sessions
+  const { reloadIfActive } = activeSessionSlice
+  const reloadConversation = React.useCallback(
+    (id: string): void => {
+      if (forgetIdleSession(id)) reloadIfActive(id)
+    },
+    [forgetIdleSession, reloadIfActive]
+  )
+  const registerTaskConversation = React.useCallback(
+    async (id: string): Promise<void> => {
+      const summary = (await window.api.sessions.list()).find((item) => item.id === id)
+      if (!summary) return
+      const { title, projectId, cwd, lastActivityAt, branchId } = summary
+      addConversation({ id, title, projectId, cwd, lastActivityAt, branchId })
+    },
+    [addConversation]
+  )
 
   React.useEffect(
     () =>
@@ -129,17 +151,18 @@ function useChatWorkspaceState(): ChatWorkspace {
   )
 
   const sendMessage = React.useCallback(
-    async ({ text, documents, skillInvocation }: ChatSendInput): Promise<boolean> => {
+    async ({ text, documents, skillInvocation, restoreDraft }: ChatSendInput): Promise<boolean> => {
       if (!text.trim() && !documents.length) return false
 
       const existingSession = activeSession ? getSession(activeSession.conversationId) : undefined
+      if (activeSession && !existingSession) return false
       const parts: MicoUIMessage['parts'] = []
       if (text.trim()) parts.push({ type: 'text', text })
       for (const document of documents) parts.push({ type: 'data-document', data: document })
       if (skillInvocation) parts.push({ type: 'data-skill-invocation', data: skillInvocation })
 
       if (existingSession) {
-        const sent = sendSessionMessage(existingSession.conversation.id, parts)
+        const sent = sendSessionMessage(existingSession.conversation.id, parts, restoreDraft)
         if (sent) touchConversationActivity(existingSession.conversation.id, Date.now())
         return sent
       }
@@ -150,7 +173,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       try {
         const conversation = await createNewSession()
         addConversation(conversation)
-        queueFirstMessage(conversation.id, parts)
+        queueFirstMessage(conversation.id, parts, restoreDraft)
         return true
       } finally {
         isCreatingSessionRef.current = false
@@ -233,6 +256,15 @@ function useChatWorkspaceState(): ChatWorkspace {
     errorMessage && response.status === 'error' && response.canRetry !== false
   )
   const steering = useTurnSteering(activeSession?.transcript)
+  const toolRecovery = React.useMemo(
+    () =>
+      response.status === 'error' && response.needsToolReview
+        ? () => {
+            void refreshRecovery(response.conversationId)
+          }
+        : undefined,
+    [refreshRecovery, response]
+  )
   const followUps = activeSession ? sessions.queues.get(activeSession.conversationId) : undefined
   const contextMeasurement = activeSession
     ? sessions.contextEstimates.get(activeSession.conversationId)
@@ -248,6 +280,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       failureCode,
       retry,
       canRetry,
+      toolRecovery,
       contextMeasurement,
       respondingConversationIds,
       sendMessage,
@@ -264,6 +297,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       failureCode,
       retry,
       canRetry,
+      toolRecovery,
       contextMeasurement,
       respondingConversationIds,
       retryResponse,
@@ -277,6 +311,8 @@ function useChatWorkspaceState(): ChatWorkspace {
       awaitingApprovalIds: sessions.awaitingApprovalIds,
       conversations,
       isLoadingConversations,
+      reloadConversation,
+      registerTaskConversation,
       compactions: sessions.compactions,
       renameConversation,
       deleteConversation,
@@ -287,6 +323,8 @@ function useChatWorkspaceState(): ChatWorkspace {
       sessions.awaitingApprovalIds,
       conversations,
       isLoadingConversations,
+      reloadConversation,
+      registerTaskConversation,
       sessions.compactions,
       renameConversation,
       deleteConversation,

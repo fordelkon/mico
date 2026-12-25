@@ -18,6 +18,8 @@ export enum IpcChannel {
   Sessions_ReadArtifactPreview = 'sessions:read-artifact-preview',
   /** Returns durable task graph, task progress, constraints, folds, and taint for one session. */
   Sessions_PlanState = 'sessions:plan-state',
+  Sessions_Manage = 'sessions:manage',
+  Sessions_ToolRecovery = 'sessions:tool-recovery',
   Mcp_List = 'mcp:list',
   Mcp_Discover = 'mcp:discover',
   Mcp_Save = 'mcp:save',
@@ -232,6 +234,8 @@ export const ipcManifest = {
       contextProjectionDetail: IpcChannel.Sessions_ContextProjectionDetail,
       readArtifactPreview: IpcChannel.Sessions_ReadArtifactPreview,
       planState: IpcChannel.Sessions_PlanState,
+      manage: IpcChannel.Sessions_Manage,
+      toolRecovery: IpcChannel.Sessions_ToolRecovery,
       compact: IpcChannel.Sessions_Compact,
       cancelCompact: IpcChannel.Sessions_CancelCompact,
       create: IpcChannel.Sessions_Create,

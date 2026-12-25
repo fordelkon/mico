@@ -8,6 +8,55 @@ const key = composerDraftKey('in-flight-draft')
 afterEach(() => chatComposerDrafts.clearDraft(key))
 
 describe('composer draft acceptance', () => {
+  it('user switches branches when a rejected draft returns, then each branch keeps its own text', () => {
+    const branch = composerDraftKey('in-flight-draft', 'side')
+    const { result, rerender } = renderHook((id: string) => useChatComposerDraft(id), {
+      initialProps: key
+    })
+    act(() => result.current[1].observe('Main branch'))
+    rerender(branch)
+    expect(result.current[0].text).toBe('')
+    act(() => result.current[1].observe('Side branch'))
+    const restore = chatComposerDrafts.captureDraftRecovery('in-flight-draft', 'side')
+    act(() => chatComposerDrafts.clearDraft(branch))
+    rerender(key)
+    act(() => restore('in-flight-draft'))
+    expect(result.current[0].text).toBe('Main branch')
+    rerender(branch)
+    expect(result.current[0].text).toBe('Side branch')
+    act(() => chatComposerDrafts.clearDraft(branch))
+  })
+
+  it('user starts writing again when admission fails, then both drafts and attachments remain available', async () => {
+    const document: ChatDocumentPart = { type: 'document', name: 'note.txt', text: 'original' }
+    const { result } = renderHook(() => useChatComposerDraft(key))
+    act(() => {
+      result.current[1].observe('Original request')
+      result.current[1].setDocuments([document])
+    })
+    const restore = chatComposerDrafts.captureDraftRecovery('in-flight-draft')
+    await act(async () =>
+      result.current[1].submit({
+        canSend: true,
+        hasSelectedModel: true,
+        onSend: async () => true,
+        resolveInvocation: () => undefined
+      })
+    )
+    expect(result.current[0].text).toBe('')
+    act(() => result.current[1].observe('Follow-up'))
+    act(() => restore('in-flight-draft'))
+    expect(result.current[0].text).toBe('Follow-up')
+    act(() => result.current[1].switchDraft())
+    expect(result.current[0]).toMatchObject({
+      text: 'Original request',
+      documents: [document],
+      isSending: false
+    })
+    act(() => result.current[1].switchDraft())
+    expect(result.current[0].text).toBe('Follow-up')
+  })
+
   it('user edits the same draft during a send when it is accepted, then the new text stays', async () => {
     const { result } = renderHook(() => useChatComposerDraft(key))
     act(() => result.current[1].observe('submitted text'))

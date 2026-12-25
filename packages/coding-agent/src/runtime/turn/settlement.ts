@@ -88,11 +88,13 @@ class ActiveTurn {
     }
     this.settled = true
     await this.emitAfterTurn(false, stopped ? getMessageText(stopped) : '', failure.message)
-    return {
+    const event: TurnTerminalEvent = {
       type: 'error',
       requestId: this.requestId,
       message: failure.message
     }
+    if (!this.handle) event.admissionRejected = true
+    return event
   }
 
   cancel(): void {

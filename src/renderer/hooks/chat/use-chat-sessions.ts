@@ -59,6 +59,7 @@ type ChatSession = {
   recoveryRevision?: number
   recoveryNeedsRefresh?: boolean
   retryInProgress?: boolean
+  restoreDraft?: (conversationId: string) => void
 }
 
 // The public view of a session instance: no SDK object and no lifecycle flags.
@@ -78,8 +79,16 @@ function toSessionView(instance: ChatSession): ChatSessionView {
 type ChatResponseControl = {
   responses: ReadonlyMap<string, ChatResponseUpdate>
   respondingConversationIds: ReadonlySet<string>
-  sendMessage: (conversationId: string, parts: MicoUIMessage['parts']) => boolean
-  queueFirstMessage: (conversationId: string, parts: MicoUIMessage['parts']) => void
+  sendMessage: (
+    conversationId: string,
+    parts: MicoUIMessage['parts'],
+    restoreDraft?: ChatSession['restoreDraft']
+  ) => boolean
+  queueFirstMessage: (
+    conversationId: string,
+    parts: MicoUIMessage['parts'],
+    restoreDraft?: ChatSession['restoreDraft']
+  ) => void
   stopResponse: (conversationId: string) => void
   retryResponse: (conversationId: string) => void
   deleteConversation: (conversationId: string) => Promise<void>
@@ -103,6 +112,8 @@ type ChatSessionActions = {
 
 type ChatSessionsStore = ChatSessionActions & {
   actions: ChatSessionActions
+  forgetIdleSession: (conversationId: string) => boolean
+  refreshRecovery: (conversationId: string) => Promise<void>
   awaitingApprovalIds: ReadonlySet<string>
   queues: ReadonlyMap<string, FollowUpQueueView>
   responseControl: ChatResponseControl
@@ -182,6 +193,18 @@ function useChatSessions(): ChatSessionsStore {
     []
   )
 
+  const forgetIdleSession = React.useCallback(
+    (id: string): boolean => {
+      const response = getResponse(id)
+      if (isClosing(id) || isCompacting(id) || (response && isActiveChatResponse(response)))
+        return false
+      removeSession(id)
+      onResponseSettled(id)
+      return true
+    },
+    [getResponse, isClosing, isCompacting, removeSession, onResponseSettled]
+  )
+
   const setRequestConfig = React.useCallback(
     (conversationId: string, config: Partial<SessionRequestConfig>): void => {
       const instance = sessionsRef.current.get(conversationId)
@@ -244,6 +267,17 @@ function useChatSessions(): ChatSessionsStore {
       try {
         const persisted = await window.api.sessions.load(conversationId)
         if (!isCurrent()) return
+        if (
+          reconcilingStop &&
+          instance.restoreDraft &&
+          instance.chat.messages.at(-1)?.role === 'user' &&
+          persisted.messages.filter((item) => item.role === 'user').length <
+            instance.chat.messages.filter((item) => item.role === 'user').length
+        ) {
+          instance.restoreDraft(conversationId)
+        }
+        instance.restoreDraft = undefined
+        instance.modelEntryId ??= persisted.defaultProfile?.modelEntryId ?? null
         instance.chat.messages = toUiMessages(persisted.messages, persisted.steering)
         for (const receipt of persisted.steering ?? []) instance.steering.receive(receipt)
         instance.recovery = persisted.recovery
@@ -254,6 +288,7 @@ function useChatSessions(): ChatSessionsStore {
             conversationId,
             message: persisted.recovery.blockedReason ?? persisted.recovery.failure.message,
             canRetry: persisted.recovery.canRetry,
+            needsToolReview: !persisted.recovery.canRetry,
             failureCode: persisted.recovery.failure.code
           })
         else if (admissionError)
@@ -334,6 +369,12 @@ function useChatSessions(): ChatSessionsStore {
         onCancelled: () => {
           cancelledByHost = true
         },
+        onAdmissionRejected: () => {
+          const instance = sessionsRef.current.get(conversationId)
+          if (instance?.transport !== transport) return
+          instance.restoreDraft?.(conversationId)
+          instance.restoreDraft = undefined
+        },
         getRetryRunId: () => sessionsRef.current.get(conversationId)?.recovery?.runId,
         getThinkingEffort: () =>
           sessionsRef.current.get(conversationId)?.thinkingEffort ?? 'default',
@@ -363,6 +404,11 @@ function useChatSessions(): ChatSessionsStore {
           }
         },
         onContextMeasurement: (measurement) => {
+          const instance = sessionsRef.current.get(conversationId)
+          if (instance?.transport !== transport) return
+          instance.restoreDraft = undefined
+          if (!instance.retryInProgress && measurement.modelEntryId)
+            instance.modelEntryId ??= measurement.modelEntryId
           setContextEstimate(conversationId, measurement)
         }
       })
@@ -373,6 +419,7 @@ function useChatSessions(): ChatSessionsStore {
         onFinish: ({ isError, isAbort, isDisconnect }) => {
           if (!sessionsRef.current.get(conversationId)?.stopping) steering.reconcile()
           const interrupted = isAbort || isDisconnect || cancelledByHost
+          if (!interrupted) session.restoreDraft = undefined
           cancelledByHost = false
           if (!isError && !sessionsRef.current.get(conversationId)?.stopping) {
             const wasQueued = interrupted && queue.reconcile()
@@ -420,6 +467,7 @@ function useChatSessions(): ChatSessionsStore {
           conversationId,
           message: recovery.blockedReason ?? recovery.failure.message,
           canRetry: recovery.canRetry,
+          needsToolReview: !recovery.canRetry,
           failureCode: recovery.failure.code
         })
       return toSessionView(session)
@@ -438,7 +486,12 @@ function useChatSessions(): ChatSessionsStore {
   )
 
   const sendMessage = React.useCallback(
-    (conversationId: string, parts: MicoUIMessage['parts'], followUpId?: string): boolean => {
+    (
+      conversationId: string,
+      parts: MicoUIMessage['parts'],
+      restoreDraft?: ChatSession['restoreDraft'],
+      followUpId?: string
+    ): boolean => {
       const instance = sessionsRef.current.get(conversationId)
       const current = getResponse(conversationId)
       if (
@@ -453,6 +506,7 @@ function useChatSessions(): ChatSessionsStore {
       instance.recovery = null
       instance.recoveryNeedsRefresh = false
       instance.retryInProgress = false
+      instance.restoreDraft = restoreDraft
       setContextEstimate(conversationId, null)
       onResponseState({ status: 'submitted', conversationId })
       if (followUpId) instance.queue.dispatch(followUpId)
@@ -470,14 +524,19 @@ function useChatSessions(): ChatSessionsStore {
         continue
       const instance = sessionsRef.current.get(id)
       const head = instance?.queue.next()
-      if (head) sendMessage(id, [{ type: 'text', text: head.text }], head.id)
+      if (head) sendMessage(id, [{ type: 'text', text: head.text }], undefined, head.id)
     }
   }, [queues, responses, compactions.states, getResponse, sendMessage])
 
   const queueFirstMessage = React.useCallback(
-    (conversationId: string, parts: MicoUIMessage['parts']): void => {
+    (
+      conversationId: string,
+      parts: MicoUIMessage['parts'],
+      restoreDraft?: ChatSession['restoreDraft']
+    ): void => {
       const instance = sessionsRef.current.get(conversationId)
       if (!instance) return
+      instance.restoreDraft = restoreDraft
       setContextEstimate(conversationId, null)
       onResponseState({ status: 'submitted', conversationId })
       // The newly active chat must reach subscribers before its first message starts.
@@ -647,6 +706,8 @@ function useChatSessions(): ChatSessionsStore {
   return React.useMemo<ChatSessionsStore>(
     () => ({
       actions,
+      forgetIdleSession,
+      refreshRecovery,
       awaitingApprovalIds,
       queues,
       getSession,
@@ -660,6 +721,8 @@ function useChatSessions(): ChatSessionsStore {
     }),
     [
       actions,
+      forgetIdleSession,
+      refreshRecovery,
       awaitingApprovalIds,
       queues,
       getSession,

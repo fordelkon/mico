@@ -161,6 +161,44 @@ function ChatFailure({
   )
 }
 
+// Chromium can latch a wheel gesture to the inner trace even after it reaches
+// its boundary. Forward only vertical edge gestures and leave native zoom,
+// horizontal panning and scrolling inside the trace alone.
+function handleTraceWheel(viewport: HTMLDivElement | null) {
+  if (!viewport) return
+  const onWheel = (event: WheelEvent): void => {
+    if (
+      !event.cancelable ||
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
+      !(event.target instanceof Element)
+    )
+      return
+    const trace = event.target.closest<HTMLElement>(
+      '.tool-trace__content, .thinking-block__reading, .agent-activity__terminal-viewport'
+    )
+    if (!trace || !viewport.contains(trace)) return
+    const atEdge =
+      event.deltaY < 0
+        ? trace.scrollTop <= 1
+        : trace.scrollTop + trace.clientHeight >= trace.scrollHeight - 1
+    if (!atEdge) return
+    const unit =
+      event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+        ? viewport.clientHeight
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : 1
+    event.preventDefault()
+    viewport.scrollTop += event.deltaY * unit
+  }
+  viewport.addEventListener('wheel', onWheel, { passive: false })
+  return () => viewport.removeEventListener('wheel', onWheel)
+}
+
 function ChatMessageList({
   receipts,
   conversationId,
@@ -225,7 +263,7 @@ function ChatMessageList({
         className="chat-message-scroller"
         data-streaming={isResponding ? 'true' : undefined}
       >
-        <MessageScrollerViewport>
+        <MessageScrollerViewport ref={handleTraceWheel}>
           <MessageScrollerContent
             aria-busy={isResponding && !retry}
             className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] gap-0 px-4 pt-6 pb-8 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"

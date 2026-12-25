@@ -53,6 +53,8 @@ import {
 } from './schemas/mcp'
 import { MemoryRequestSchema, MemoryResultSchema } from './schemas/memory'
 import { SessionPlanStateSchema } from './schemas/plan-state'
+import { SessionActionSchema, SessionOverviewSchema } from './schemas/session-actions'
+import { ToolRecoveryRequestSchema, ToolRecoveryStateSchema } from './schemas/tool-recovery'
 import {
   LegacyPreferencesMigrationSchema,
   PreferencePatchSchema,
@@ -163,6 +165,11 @@ const invokeContracts = {
     input: ContextProjectionArtifactRequestSchema,
     output: ContextProjectionArtifactPreviewSchema.nullable(),
     invalidMessage: 'Invalid artifact preview request'
+  },
+  [IpcChannel.Sessions_Manage]: { input: SessionActionSchema, output: SessionOverviewSchema },
+  [IpcChannel.Sessions_ToolRecovery]: {
+    input: ToolRecoveryRequestSchema,
+    output: ToolRecoveryStateSchema
   },
   [IpcChannel.Sessions_PlanState]: {
     input: SessionIdSchema,
