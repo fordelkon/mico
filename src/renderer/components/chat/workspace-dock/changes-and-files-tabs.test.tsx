@@ -1,0 +1,777 @@
+import type {
+  WorkspaceFilePreview,
+  WorkspaceFilePreviewRequest,
+  WorkspaceFileTree,
+  WorkspaceGitChanges,
+  WorkspaceGitFileDiff,
+  WorkspaceGitFileDiffRequest
+} from '@shared/ipc/schemas/workspace-inspector'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { MicoUIMessage } from '../../../types/chat'
+import { ChangesTab } from './changes-tab'
+import { extractChatFileActivity, normalizeWorkspaceRelativePath } from './chat-file-activity'
+import { FilesTab } from './files-tab'
+
+const originalApiDescriptor = Object.getOwnPropertyDescriptor(window, 'api')
+
+type DeferredPromise<T> = {
+  readonly promise: Promise<T>
+  readonly resolve: (value: T) => void
+  readonly reject: (reason: Error) => void
+}
+
+function createDeferred<T>(): DeferredPromise<T> {
+  let resolvePromise: ((value: T) => void) | undefined
+  let rejectPromise: ((reason: Error) => void) | undefined
+  const promise = new Promise<T>((resolve, reject) => {
+    resolvePromise = resolve
+    rejectPromise = reject
+  })
+  return {
+    promise,
+    resolve: (value: T) => resolvePromise?.(value),
+    reject: (reason: Error) => rejectPromise?.(reason)
+  }
+}
+
+type WorkspacesApiStub = {
+  listFiles?: (projectId: string) => Promise<WorkspaceFileTree>
+  readFilePreview?: (request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>
+  gitChanges?: (projectId: string) => Promise<WorkspaceGitChanges>
+  gitFileDiff?: (request: WorkspaceGitFileDiffRequest) => Promise<WorkspaceGitFileDiff>
+}
+
+function installWorkspacesApi(workspaces: WorkspacesApiStub): void {
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { workspaces }
+  })
+}
+
+function createAssistantToolMessage(id: string, parts: MicoUIMessage['parts']): MicoUIMessage {
+  return {
+    id,
+    role: 'assistant',
+    parts
+  }
+}
+
+afterEach(() => {
+  if (originalApiDescriptor) {
+    Object.defineProperty(window, 'api', originalApiDescriptor)
+  } else {
+    Reflect.deleteProperty(window, 'api')
+  }
+  vi.restoreAllMocks()
+})
+
+describe('chat-file-activity', () => {
+  it('user reviews file activity when edits writes and reads touch normalized paths, then counts precedence and totals are accurate', () => {
+    const messages: MicoUIMessage[] = [
+      createAssistantToolMessage('msg-1', [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-read-1',
+          toolName: 'Read',
+          state: 'output-available',
+          input: { file_path: './src\\utils\\math.ts' },
+          output: 'export const add = (a: number, b: number) => a + b'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-read-2',
+          toolName: 'ReadFile',
+          state: 'output-available',
+          input: { path: ' README.md ' },
+          output: '# Mico'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-write-1',
+          toolName: 'Write',
+          state: 'output-available',
+          input: {
+            file_path: './src/new-feature.ts',
+            content: 'export const version = 1\nexport const enabled = true'
+          },
+          output: 'Created src/new-feature.ts'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-edit-1',
+          toolName: 'Edit',
+          state: 'output-available',
+          input: {
+            file_path: 'src/utils/math.ts',
+            old_string: 'const a = 1\nconst b = 2',
+            new_string: 'const a = 1\nconst b = 3\nconst c = 4'
+          },
+          output: 'Updated src/utils/math.ts'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-edit-2',
+          toolName: 'Edit',
+          state: 'output-error',
+          input: {
+            path: 'src/utils/math.ts',
+            __micoPresentation: {
+              type: 'edit',
+              isTruncated: true,
+              edits: [{ oldText: 'const c = 4', newText: 'const c = 5' }]
+            }
+          },
+          errorText: 'Match not found'
+        }
+      ])
+    ]
+
+    const activity = extractChatFileActivity(messages)
+
+    expect(activity.readPaths).toEqual(['src/utils/math.ts', 'README.md'])
+    expect(activity.editedFiles).toHaveLength(2)
+
+    const createdFile = activity.editedFiles[0]
+    expect(createdFile.path).toBe('src/new-feature.ts')
+    expect(createdFile.kind).toBe('created')
+    expect(createdFile.language).toBe('ts')
+    expect(createdFile.editCount).toBe(1)
+    expect(createdFile.addedLines).toBe(2)
+    expect(createdFile.removedLines).toBe(0)
+    expect(createdFile.latestWriteContent).toBe(
+      'export const version = 1\nexport const enabled = true'
+    )
+    expect(createdFile.hasFailure).toBe(false)
+
+    const editedFile = activity.editedFiles[1]
+    expect(editedFile.path).toBe('src/utils/math.ts')
+    expect(editedFile.kind).toBe('edited')
+    expect(editedFile.editCount).toBe(2)
+    expect(editedFile.addedLines).toBe(3)
+    expect(editedFile.removedLines).toBe(2)
+    expect(editedFile.edits).toHaveLength(2)
+    expect(editedFile.isTruncated).toBe(true)
+    expect(editedFile.hasFailure).toBe(true)
+
+    expect(activity.totalAdded).toBe(5)
+    expect(activity.totalRemoved).toBe(2)
+    expect(activity.touchedPaths.get('src/new-feature.ts')).toBe('created')
+    expect(activity.touchedPaths.get('src/utils/math.ts')).toBe('edited')
+    expect(activity.touchedPaths.get('README.md')).toBe('read')
+  })
+
+  it('user normalizes workspace paths when absolute paths lie inside project root, then relative paths strip root safely', () => {
+    expect(normalizeWorkspaceRelativePath('/Users/me/repo/src/app.ts', '/Users/me/repo')).toBe(
+      'src/app.ts'
+    )
+    expect(normalizeWorkspaceRelativePath('/Users/me/repo/./src/app.ts', '/Users/me/repo/')).toBe(
+      'src/app.ts'
+    )
+    expect(
+      normalizeWorkspaceRelativePath('C:\\Users\\Me\\Repo\\src\\App.tsx', 'c:/users/me/repo')
+    ).toBe('src/App.tsx')
+    expect(
+      normalizeWorkspaceRelativePath('/Users/me/repo-other/src/app.ts', '/Users/me/repo')
+    ).toBe('/Users/me/repo-other/src/app.ts')
+    expect(normalizeWorkspaceRelativePath('  ././nested\\file.ts  ')).toBe('nested/file.ts')
+  })
+})
+
+describe('ChangesTab', () => {
+  it('user inspects chat changes when files were edited and created, then first file expands inline with jump and multiplier', async () => {
+    const user = userEvent.setup()
+    const onSelectFile = vi.fn<(relativePath: string) => void>()
+
+    const messages: MicoUIMessage[] = [
+      createAssistantToolMessage('msg-1', [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-1',
+          toolName: 'Edit',
+          state: 'output-available',
+          input: {
+            file_path: '/Users/dev/mico/src/app.ts',
+            old_string: 'const mode = "old"',
+            new_string: 'const mode = "new"\nconst ready = true'
+          },
+          output: 'Updated'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-2',
+          toolName: 'Edit',
+          state: 'output-available',
+          input: {
+            file_path: 'src/app.ts',
+            old_string: 'const ready = true',
+            new_string: 'const ready = false'
+          },
+          output: 'Updated'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-3',
+          toolName: 'Write',
+          state: 'output-available',
+          input: {
+            file_path: 'src/helper.ts',
+            content: 'export function greet(): string {\n  return "hi"\n}'
+          },
+          output: 'Created'
+        }
+      ])
+    ]
+
+    const { container } = render(
+      <ChangesTab
+        messages={messages}
+        onSelectFile={onSelectFile}
+        projectId="proj-1"
+        projectRootPath="/Users/dev/mico"
+      />
+    )
+
+    // Quiet single-line totals live in the top bar without a redundant summary card or Reveal button.
+    const summaryTotals = screen.getByLabelText('2 files changed, 6 additions, 2 deletions')
+    expect(summaryTotals).toHaveTextContent('+6')
+    expect(summaryTotals).toHaveTextContent('-2')
+    expect(screen.queryByRole('button', { name: 'Reveal workspace' })).not.toBeInTheDocument()
+    expect(screen.getByText('×2')).toBeVisible()
+    expect(container.textContent).not.toContain('·')
+
+    // First file is expanded by default, showing flat inline diff without an outer card wrapper.
+    const firstToggle = screen.getByRole('button', { name: /^app\.ts/ })
+    expect(firstToggle).toHaveAttribute('aria-expanded', 'true')
+    const diffRegion = screen.getByRole('region', { name: 'File diff for src/app.ts' })
+    expect(diffRegion).toHaveTextContent('const ready = true')
+
+    // Second file starts collapsed and expands on click to show borderless WorkspaceCodeViewer.
+    const secondToggle = screen.getByRole('button', { name: /^helper\.ts/ })
+    expect(secondToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(secondToggle)
+    expect(secondToggle).toHaveAttribute('aria-expanded', 'true')
+    const writePreview = screen.getByRole('region', { name: 'File preview for src/helper.ts' })
+    expect(writePreview).toHaveTextContent('export function greet(): string {')
+    expect(writePreview.querySelector('[data-line-number="1"]')).toHaveTextContent('1')
+    expect(writePreview.querySelector('[data-line-number="3"]')).toHaveTextContent('3')
+
+    // Open in Files passes normalized relative path.
+    await user.click(screen.getByRole('button', { name: 'Open in Files: src/app.ts' }))
+    expect(onSelectFile).toHaveBeenCalledWith('src/app.ts')
+  })
+
+  it('user switches to git changes when files are dirty, then branch glyphs and stripped unified diff render with notices', async () => {
+    const user = userEvent.setup()
+    const onSelectFile = vi.fn<(relativePath: string) => void>()
+    const gitChanges = vi
+      .fn<(projectId: string) => Promise<WorkspaceGitChanges>>()
+      .mockResolvedValue({
+        projectId: 'proj-1',
+        isGitRepo: true,
+        branch: 'feat/workspace-dock',
+        truncated: true,
+        files: [
+          { path: 'src/index.ts', status: 'modified', staged: true, unstaged: true },
+          {
+            path: 'src/renamed.ts',
+            status: 'renamed',
+            staged: true,
+            unstaged: false,
+            originalPath: 'src/legacy.ts'
+          },
+          { path: 'src/removed.ts', status: 'deleted', staged: false, unstaged: true }
+        ]
+      })
+    const gitFileDiff = vi
+      .fn<(request: WorkspaceGitFileDiffRequest) => Promise<WorkspaceGitFileDiff>>()
+      .mockResolvedValue({
+        path: 'src/index.ts',
+        diff: [
+          'diff --git a/src/index.ts b/src/index.ts',
+          'index 1111111..2222222 100644',
+          '--- a/src/index.ts',
+          '+++ b/src/index.ts',
+          '@@ -1,3 +1,4 @@',
+          ' const keep = true',
+          '---- old markdown separator',
+          '-const oldVal = 1',
+          '+const newVal = 2',
+          '+const extra = 3'
+        ].join('\n'),
+        truncated: true,
+        isBinary: false,
+        redactedSecretsCount: 2
+      })
+
+    installWorkspacesApi({ gitChanges, gitFileDiff })
+
+    const { container } = render(
+      <ChangesTab messages={[]} onSelectFile={onSelectFile} projectId="proj-1" />
+    )
+
+    await user.click(screen.getByRole('tab', { name: /^Git/ }))
+
+    expect(await screen.findByText('feat/workspace-dock')).toBeVisible()
+    expect(screen.getByLabelText('Modified')).toHaveTextContent('M')
+    expect(screen.getByLabelText('Renamed')).toHaveTextContent('R')
+    expect(screen.getByLabelText('Deleted')).toHaveTextContent('D')
+    expect(screen.getAllByLabelText('Staged')).toHaveLength(2)
+    expect(screen.getByText('from src/legacy.ts')).toBeVisible()
+    expect(screen.getByText(/additional working tree entries were omitted/i)).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Open in Files: src/removed.ts' })
+    ).not.toBeInTheDocument()
+    expect(container.textContent).not.toContain('·')
+
+    // Diff is fetched lazily only when expanding the file row.
+    expect(gitFileDiff).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /^index\.ts/ }))
+
+    const diffRegion = await screen.findByRole('region', { name: 'Git diff for src/index.ts' })
+    expect(diffRegion).toHaveAttribute('tabindex', '0')
+    expect(within(diffRegion).getByText('@@ -1,3 +1,4 @@')).toBeVisible()
+    expect(within(diffRegion).getByText('const newVal = 2')).toBeVisible()
+    // Raw git plumbing headers are stripped while removed content inside hunks stays intact.
+    expect(diffRegion.textContent).not.toContain('diff --git')
+    expect(diffRegion.textContent).not.toContain('index 1111111..2222222')
+    expect(diffRegion.textContent).not.toContain('--- a/src/index.ts')
+    expect(diffRegion.textContent).not.toContain('+++ b/src/index.ts')
+    expect(diffRegion.textContent).toContain('--- old markdown separator')
+    expect(screen.getByText('Redacted 2 potential secrets.')).toBeVisible()
+    expect(screen.getByText('Diff truncated to 128 KiB.')).toBeVisible()
+    expect(gitFileDiff).toHaveBeenCalledTimes(1)
+
+    // Collapsing and re-expanding reuses cache until Refresh.
+    await user.click(screen.getByRole('button', { name: /^index\.ts/ }))
+    await user.click(screen.getByRole('button', { name: /^index\.ts/ }))
+    expect(gitFileDiff).toHaveBeenCalledTimes(1)
+
+    // Clicking Refresh invalidates cache and re-fetches both gitChanges and expanded diff.
+    await user.click(screen.getByRole('button', { name: 'Refresh git changes' }))
+    await waitFor(() => {
+      expect(gitChanges).toHaveBeenCalledTimes(2)
+      expect(gitFileDiff).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('user opens git tab when workspace is unbound non-git or fails, then empty states and retry work', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ChangesTab messages={[]} projectId={null} />)
+
+    await user.click(screen.getByRole('tab', { name: /^Git/ }))
+    expect(screen.getByText('Bind a workspace to inspect Git working tree changes.')).toBeVisible()
+
+    const gitChanges = vi
+      .fn<(projectId: string) => Promise<WorkspaceGitChanges>>()
+      .mockRejectedValueOnce(new Error('git status failed'))
+      .mockResolvedValueOnce({
+        projectId: 'proj-non-git',
+        isGitRepo: false,
+        branch: null,
+        files: [],
+        truncated: false
+      })
+      .mockResolvedValueOnce({
+        projectId: 'proj-clean',
+        isGitRepo: true,
+        branch: null,
+        files: [],
+        truncated: false
+      })
+    installWorkspacesApi({ gitChanges })
+
+    rerender(<ChangesTab messages={[]} projectId="proj-non-git" />)
+    expect(await screen.findByText('git status failed')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('This workspace is not a Git repository.')).toBeVisible()
+
+    rerender(<ChangesTab messages={[]} projectId="proj-clean" />)
+    expect(await screen.findByText('Detached HEAD')).toBeVisible()
+    expect(screen.getByText('Working tree clean.')).toBeVisible()
+  })
+
+  it('user finishes a chat response when git changes load or workspace switches, then quiet refresh runs and stale responses drop', async () => {
+    const user = userEvent.setup()
+    const firstDeferred = createDeferred<WorkspaceGitChanges>()
+    const secondDeferred = createDeferred<WorkspaceGitChanges>()
+    const thirdResult: WorkspaceGitChanges = {
+      projectId: 'proj-2',
+      isGitRepo: true,
+      branch: 'main',
+      files: [{ path: 'src/updated.ts', status: 'modified', staged: false, unstaged: true }],
+      truncated: false
+    }
+
+    const gitChanges = vi
+      .fn<(projectId: string) => Promise<WorkspaceGitChanges>>()
+      .mockReturnValueOnce(firstDeferred.promise)
+      .mockReturnValueOnce(secondDeferred.promise)
+      .mockResolvedValueOnce(thirdResult)
+    installWorkspacesApi({ gitChanges })
+
+    const { rerender } = render(<ChangesTab isResponding={true} messages={[]} projectId="proj-1" />)
+    await user.click(screen.getByRole('tab', { name: /^Git/ }))
+    await waitFor(() => {
+      expect(gitChanges).toHaveBeenCalledWith('proj-1')
+    })
+
+    // Switch project before proj-1 resolves.
+    rerender(<ChangesTab isResponding={true} messages={[]} projectId="proj-2" />)
+    await waitFor(() => {
+      expect(gitChanges).toHaveBeenCalledWith('proj-2')
+    })
+
+    await act(async () => {
+      secondDeferred.resolve({
+        projectId: 'proj-2',
+        isGitRepo: true,
+        branch: 'main',
+        files: [],
+        truncated: false
+      })
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('Working tree clean.')).toBeVisible()
+
+    // Late response from proj-1 must not overwrite proj-2.
+    await act(async () => {
+      firstDeferred.resolve({
+        projectId: 'proj-1',
+        isGitRepo: true,
+        branch: 'stale-branch',
+        files: [{ path: 'stale.ts', status: 'added', staged: true, unstaged: false }],
+        truncated: false
+      })
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('stale-branch')).not.toBeInTheDocument()
+    expect(screen.getByText('Working tree clean.')).toBeVisible()
+
+    // Transitioning isResponding true -> false triggers quiet refresh.
+    rerender(<ChangesTab isResponding={false} messages={[]} projectId="proj-2" />)
+    expect(await screen.findByText('updated.ts')).toBeVisible()
+    expect(gitChanges).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('FilesTab', () => {
+  const sampleTree: WorkspaceFileTree = {
+    projectId: 'proj-1',
+    truncated: false,
+    entries: [
+      { path: 'src', name: 'src', kind: 'directory', depth: 0 },
+      { path: 'src/components', name: 'components', kind: 'directory', depth: 1 },
+      { path: 'src/components/App.tsx', name: 'App.tsx', kind: 'file', depth: 2, size: 120 },
+      { path: 'src/index.ts', name: 'index.ts', kind: 'file', depth: 1, size: 64 },
+      { path: 'README.md', name: 'README.md', kind: 'file', depth: 0, size: 32 }
+    ]
+  }
+
+  it('user browses workspace files when tree loads, then folders expand and search or touched toggle narrows results', async () => {
+    const user = userEvent.setup()
+    const listFiles = vi
+      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .mockResolvedValue(sampleTree)
+    const onSelectFilePath = vi.fn<(path: string | null) => void>()
+    installWorkspacesApi({ listFiles })
+
+    const touchedPaths = new Map<string, 'created' | 'edited' | 'read'>([
+      ['/Users/dev/repo/src/components/App.tsx', 'edited'],
+      ['README.md', 'read'],
+      ['outside/not-in-tree.ts', 'created']
+    ])
+
+    const { container } = render(
+      <FilesTab
+        onSelectFilePath={onSelectFilePath}
+        projectId="proj-1"
+        projectRootPath="/Users/dev/repo"
+        selectedFilePath={null}
+        touchedPaths={touchedPaths}
+      />
+    )
+
+    // Root dir `src` starts expanded -> `index.ts` and `components` are visible; nested `App.tsx` is hidden.
+    expect(await screen.findByRole('button', { name: /index\.ts/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /components/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /App\.tsx/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reveal workspace' })).not.toBeInTheDocument()
+    expect(container.textContent).not.toContain('·')
+
+    // Expanding nested directory reveals its child.
+    await user.click(screen.getByRole('button', { name: /components/ }))
+    expect(screen.getByRole('button', { name: /App\.tsx/ })).toBeVisible()
+
+    // Collapsing root directory hides descendants.
+    await user.click(screen.getByRole('button', { name: 'src' }))
+    expect(screen.queryByRole('button', { name: /index\.ts/ })).not.toBeInTheDocument()
+
+    // Touched toggle shows workspace match count (2) and flat list with single-letter status glyphs.
+    const touchedButton = screen.getByRole('button', { name: /^Touched/ })
+    expect(touchedButton).toHaveAttribute('aria-pressed', 'false')
+    expect(touchedButton).toHaveTextContent('2')
+    await user.click(touchedButton)
+    expect(touchedButton).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Edited in chat')).toHaveTextContent('M')
+    expect(screen.getByLabelText('Read in chat')).toHaveTextContent('R')
+    expect(screen.queryByRole('button', { name: /index\.ts/ })).not.toBeInTheDocument()
+
+    // Searching filters directly and clear button resets search.
+    const searchInput = screen.getByLabelText('Search workspace files')
+    await user.type(searchInput, 'App')
+    expect(screen.getByRole('button', { name: /App\.tsx/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /README\.md/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Clear file search' }))
+    expect(searchInput).toHaveValue('')
+    expect(screen.getByRole('button', { name: /README\.md/ })).toBeVisible()
+  })
+
+  it('user previews a selected file when opening from changes or tree, then master-detail reader supports wrap copy editor and back', async () => {
+    const user = userEvent.setup()
+    // Browser seam stub: jsdom does not provide a real clipboard implementation.
+    const writeText = vi.fn<(value: string) => Promise<void>>().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+
+    const listFiles = vi
+      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .mockResolvedValue(sampleTree)
+    const readFilePreview = vi
+      .fn<(request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>>()
+      .mockResolvedValueOnce({
+        path: 'src/index.ts',
+        text: 'export const answer = 42\nexport const ready = true',
+        rawBytes: 2_048,
+        truncated: true,
+        isBinary: false,
+        redactedSecretsCount: 1,
+        language: 'ts'
+      })
+      .mockResolvedValueOnce({
+        path: 'assets/logo.png',
+        text: '',
+        rawBytes: 4_096,
+        truncated: false,
+        isBinary: true,
+        redactedSecretsCount: 0
+      })
+    const onSelectFilePath = vi.fn<(path: string | null) => void>()
+    const onOpenExternalFile = vi.fn<(relativePath: string) => void>()
+    installWorkspacesApi({ listFiles, readFilePreview })
+
+    const { container, rerender } = render(
+      <FilesTab
+        externalEditorLabel="Cursor"
+        onOpenExternalFile={onOpenExternalFile}
+        onSelectFilePath={onSelectFilePath}
+        projectId="proj-1"
+        projectRootPath="/Users/dev/repo"
+        selectedFilePath="/Users/dev/repo/src/index.ts"
+        touchedPaths={new Map()}
+      />
+    )
+
+    await waitFor(() => {
+      expect(readFilePreview).toHaveBeenCalledWith({
+        projectId: 'proj-1',
+        relativePath: 'src/index.ts'
+      })
+    })
+
+    // Master-Detail Read Mode hides the file tree and search bar so the code canvas fills full height.
+    expect(screen.queryByRole('region', { name: 'Workspace file tree' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Search workspace files')).not.toBeInTheDocument()
+    expect(container.textContent).not.toContain('·')
+
+    const previewRegion = await screen.findByRole('region', {
+      name: 'File preview for src/index.ts'
+    })
+    expect(previewRegion).toHaveTextContent('export const answer = 42')
+    expect(previewRegion).toHaveAttribute('data-wrap', 'false')
+    expect(previewRegion.querySelector('[data-line-number="1"]')).toHaveTextContent('1')
+    expect(previewRegion.querySelector('[data-line-number="2"]')).toHaveTextContent('2')
+    expect(screen.getByText('index.ts')).toBeVisible()
+    expect(screen.getByText('2.0 KiB')).toBeVisible()
+    expect(screen.getByText('Preview truncated to 64 KiB.')).toBeVisible()
+    expect(screen.getByText('Redacted 1 potential secret.')).toBeVisible()
+
+    // Word wrap toggles cleanly on WorkspaceCodeViewer.
+    const wrapButton = screen.getByRole('button', { name: 'Toggle word wrap' })
+    expect(wrapButton).toHaveAttribute('aria-pressed', 'false')
+    await user.click(wrapButton)
+    expect(screen.getByRole('button', { name: 'Disable word wrap' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(previewRegion).toHaveAttribute('data-wrap', 'true')
+
+    // Copy file content writes code text to clipboard; Open in Cursor delegates relative path.
+    await user.click(screen.getByRole('button', { name: 'Copy file content' }))
+    expect(writeText).toHaveBeenCalledWith('export const answer = 42\nexport const ready = true')
+
+    await user.click(screen.getByRole('button', { name: 'Open in Cursor' }))
+    expect(onOpenExternalFile).toHaveBeenCalledWith('src/index.ts')
+
+    // Back to files returns to browse mode by clearing selection.
+    await user.click(screen.getByRole('button', { name: 'Back to files' }))
+    expect(onSelectFilePath).toHaveBeenCalledWith(null)
+
+    // Binary preview shows calm borderless notice and byte size instead of code canvas.
+    rerender(
+      <FilesTab
+        onSelectFilePath={onSelectFilePath}
+        projectId="proj-1"
+        projectRootPath="/Users/dev/repo"
+        selectedFilePath="assets/logo.png"
+        touchedPaths={new Map()}
+      />
+    )
+    expect(await screen.findByText('Binary file preview is not available.')).toBeVisible()
+    expect(screen.getAllByText('4.0 KiB').length).toBeGreaterThan(0)
+
+    // Close preview also clears selection.
+    await user.click(screen.getByRole('button', { name: 'Close preview' }))
+    expect(onSelectFilePath).toHaveBeenCalledTimes(2)
+    expect(onSelectFilePath).toHaveBeenLastCalledWith(null)
+  })
+
+  it('user switches files when preview is loading or unbinds workspace, then stale previews drop and empty state shows', async () => {
+    const firstDeferred = createDeferred<WorkspaceFilePreview>()
+    const secondDeferred = createDeferred<WorkspaceFilePreview>()
+    const listFiles = vi
+      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .mockResolvedValue(sampleTree)
+    const readFilePreview = vi
+      .fn<(request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>>()
+      .mockReturnValueOnce(firstDeferred.promise)
+      .mockReturnValueOnce(secondDeferred.promise)
+    installWorkspacesApi({ listFiles, readFilePreview })
+
+    const { rerender } = render(
+      <FilesTab
+        onSelectFilePath={vi.fn<(path: string | null) => void>()}
+        projectId="proj-1"
+        selectedFilePath="src/index.ts"
+        touchedPaths={new Map()}
+      />
+    )
+
+    await waitFor(() => {
+      expect(readFilePreview).toHaveBeenCalledWith({
+        projectId: 'proj-1',
+        relativePath: 'src/index.ts'
+      })
+    })
+
+    // Switch to another file before the first preview resolves.
+    rerender(
+      <FilesTab
+        onSelectFilePath={vi.fn<(path: string | null) => void>()}
+        projectId="proj-1"
+        selectedFilePath="README.md"
+        touchedPaths={new Map()}
+      />
+    )
+
+    await act(async () => {
+      secondDeferred.resolve({
+        path: 'README.md',
+        text: '# Latest Preview',
+        rawBytes: 16,
+        truncated: false,
+        isBinary: false,
+        redactedSecretsCount: 0,
+        language: 'md'
+      })
+      await Promise.resolve()
+    })
+    const latestRegion = await screen.findByRole('region', {
+      name: 'File preview for README.md'
+    })
+    expect(latestRegion).toHaveTextContent('# Latest Preview')
+
+    // Late resolution of the older preview must be ignored.
+    await act(async () => {
+      firstDeferred.resolve({
+        path: 'src/index.ts',
+        text: 'STALE CONTENT',
+        rawBytes: 13,
+        truncated: false,
+        isBinary: false,
+        redactedSecretsCount: 0,
+        language: 'ts'
+      })
+      await Promise.resolve()
+    })
+    expect(latestRegion).not.toHaveTextContent('STALE CONTENT')
+    expect(latestRegion).toHaveTextContent('# Latest Preview')
+
+    // Unbound workspace shows clean empty state.
+    rerender(
+      <FilesTab
+        onSelectFilePath={vi.fn<(path: string | null) => void>()}
+        projectId={null}
+        selectedFilePath={null}
+        touchedPaths={new Map()}
+      />
+    )
+    expect(screen.getByText('Bind a workspace to browse project files.')).toBeVisible()
+  })
+
+  it('user retries workspace files when listing fails or finishes a turn, then retry refresh and quiet turn reload work', async () => {
+    const user = userEvent.setup()
+    const listFiles = vi
+      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .mockRejectedValueOnce(new Error('disk offline'))
+      .mockResolvedValueOnce(sampleTree)
+      .mockResolvedValueOnce({
+        projectId: 'proj-1',
+        truncated: false,
+        entries: [{ path: 'manual.ts', name: 'manual.ts', kind: 'file', depth: 0, size: 10 }]
+      })
+      .mockResolvedValueOnce({
+        projectId: 'proj-1',
+        truncated: false,
+        entries: [{ path: 'fresh.ts', name: 'fresh.ts', kind: 'file', depth: 0, size: 12 }]
+      })
+    installWorkspacesApi({ listFiles })
+
+    const { rerender } = render(
+      <FilesTab
+        isResponding={true}
+        onSelectFilePath={vi.fn<(path: string | null) => void>()}
+        projectId="proj-1"
+        selectedFilePath={null}
+        touchedPaths={new Map()}
+      />
+    )
+
+    expect(await screen.findByText('disk offline')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: /index\.ts/ })).toBeVisible()
+
+    // Manual Refresh button reloads workspace file tree.
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    expect(await screen.findByRole('button', { name: /manual\.ts/ })).toBeVisible()
+
+    // Transitioning isResponding true -> false refreshes workspace files quietly.
+    rerender(
+      <FilesTab
+        isResponding={false}
+        onSelectFilePath={vi.fn<(path: string | null) => void>()}
+        projectId="proj-1"
+        selectedFilePath={null}
+        touchedPaths={new Map()}
+      />
+    )
+    expect(await screen.findByRole('button', { name: /fresh\.ts/ })).toBeVisible()
+    expect(listFiles).toHaveBeenCalledTimes(4)
+  })
+})

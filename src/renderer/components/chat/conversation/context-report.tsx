@@ -1,49 +1,80 @@
 import {
   type ContextMeasurement,
-  type ContextTokenBreakdown,
+  type ContextProjectionStepSummary,
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit
 } from '@mico/coding-agent/contracts'
 import { Button, EnsureTooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from '@mico/ui'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
-import { ChevronDownIcon, InfoIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import {
+  ChartPieIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  LayersIcon,
+  TriangleAlertIcon,
+  XIcon
+} from 'lucide-react'
 import * as React from 'react'
-
-type BreakdownBucketDescriptor = {
-  readonly key: keyof ContextTokenBreakdown
-  readonly label: string
-  readonly swatchClass: string
-}
+import { PROJECTION_BUCKETS } from './context-projection-shared'
 
 const VISIBLE_TOOLS_CAP = 5
 
-/**
- * Non-status Looseleaf swatch tokens for the context breakdown waterfall.
- * Every fill resolves through Mico semantic tokens or light/dark-calibrated `--ll-*` accents
- * so light, dark, and theme presets stay legible without hardcoded hex literals.
- */
-const BREAKDOWN_BUCKETS: readonly BreakdownBucketDescriptor[] = [
-  { key: 'systemAndTools', label: 'System & tools', swatchClass: 'bg-brand' },
-  { key: 'workspaceGuidance', label: 'Workspace instructions', swatchClass: 'bg-(--ll-grass)' },
-  {
-    key: 'skillsAndMcpCatalog',
-    label: 'Skills & integrations',
-    swatchClass: 'bg-(--ll-teal)'
-  },
-  { key: 'recalledMemory', label: 'Memory', swatchClass: 'bg-(--ll-grape)' },
-  {
-    key: 'compactionCheckpoint',
-    label: 'Conversation summary',
-    swatchClass: 'bg-(--ll-bubblegum)'
-  },
-  { key: 'conversationText', label: 'Conversation', swatchClass: 'bg-(--ll-sky)' },
-  { key: 'toolObservations', label: 'Tool outputs', swatchClass: 'bg-(--ll-tangerine)' },
-  { key: 'reasoning', label: 'Thinking', swatchClass: 'bg-text-tertiary' }
-]
-
 const number = new Intl.NumberFormat('en-US')
+
+type ContextReportMeasurement = Omit<ContextMeasurement, 'policyId'> & {
+  readonly policyId: ContextMeasurement['policyId'] | 'persisted-projection'
+}
+
+type PersistedProjectionState = {
+  readonly conversationId: string
+  readonly measurement: ContextReportMeasurement | null
+  readonly diagnostics?: SessionDiagnostics
+}
+
+type InFlightProjectionRequest = {
+  readonly conversationId: string
+  readonly promise: Promise<SessionContextProjections>
+}
+
+type PersistedMeasurementResult = {
+  readonly loading: boolean
+  readonly measurement: ContextReportMeasurement | null
+  readonly diagnostics?: SessionDiagnostics
+}
+
+type InfoHintProps = {
+  readonly label: string
+  readonly text: string
+}
+
+type HistorySummaryProps = {
+  readonly conversationId: string
+  readonly prefetchedReport?: SessionDiagnostics
+}
+
+type ToolDetailsProps = {
+  readonly label: string
+  readonly swatchClass: string
+  readonly tokens: number
+  readonly shareLabel: string
+  readonly tools: NonNullable<ContextMeasurement['toolDefinitions']>
+}
+
+type BreakdownProps = {
+  readonly measurement: ContextReportMeasurement
+}
+
+type ContextReportProps = {
+  readonly conversationId?: string
+  readonly selectedModelEntryId?: string | null
+  readonly measurement?: ContextMeasurement
+  readonly isResponding?: boolean
+  readonly onClose: () => void
+  readonly onOpenInspector?: () => void
+}
 
 function share(part: number, total: number): string {
   if (!total) return '—'
@@ -57,10 +88,106 @@ function formatAutoSummarize(threshold: string | number): string {
   return `${threshold}%`
 }
 
-function InfoHint({ label, text }: { label: string; text: string }): React.JSX.Element {
+function computeStepCacheHitRate(step: ContextProjectionStepSummary): number | undefined {
+  if (step.reportedInputTokens === null || step.reportedCachedInputTokens === null) {
+    return undefined
+  }
+  const denominator =
+    step.reportedInputTokens + step.reportedCachedInputTokens + (step.reportedCacheWriteTokens ?? 0)
+  if (denominator <= 0) return undefined
+  return Math.min(1, Math.max(0, step.reportedCachedInputTokens / denominator))
+}
+
+function synthesizeMeasurementFromStep(
+  step: ContextProjectionStepSummary | undefined
+): ContextReportMeasurement | null {
+  if (!step || step.estimatedInputTokens === null) {
+    return null
+  }
+  return {
+    policyId: 'persisted-projection',
+    estimatedInputTokens: step.estimatedInputTokens,
+    applicationInputBudgetTokens: step.applicationInputBudgetTokens ?? undefined,
+    contextWindow: step.contextWindow ?? undefined,
+    maxTokens: step.maxTokens ?? undefined,
+    breakdown: step.breakdown ?? undefined,
+    shortenedToolResults: step.shortenedToolResults > 0 ? step.shortenedToolResults : undefined,
+    archivedToolInputs: step.archivedToolInputs > 0 ? step.archivedToolInputs : undefined,
+    cacheHitRate: computeStepCacheHitRate(step)
+  }
+}
+
+function usePersistedContextMeasurement(
+  conversationId: string | undefined,
+  enabled: boolean
+): PersistedMeasurementResult {
+  const [state, setState] = React.useState<PersistedProjectionState | null>(null)
+  const inFlightRef = React.useRef<InFlightProjectionRequest | null>(null)
+  const hasContextProjections = Boolean(
+    enabled && conversationId && window.api?.sessions?.contextProjections
+  )
+
+  React.useEffect(() => {
+    const sessionsApi = window.api?.sessions
+    if (!enabled || !conversationId || !sessionsApi?.contextProjections) return
+
+    let active = true
+    let requestPromise: Promise<SessionContextProjections>
+    if (inFlightRef.current?.conversationId === conversationId) {
+      requestPromise = inFlightRef.current.promise
+    } else {
+      requestPromise = sessionsApi.contextProjections(conversationId)
+      inFlightRef.current = { conversationId, promise: requestPromise }
+      void requestPromise.finally(() => {
+        if (inFlightRef.current?.promise === requestPromise) {
+          inFlightRef.current = null
+        }
+      })
+    }
+
+    void requestPromise.then(
+      (result) => {
+        if (!active) return
+        setState({
+          conversationId,
+          measurement: synthesizeMeasurementFromStep(result.steps[0]),
+          diagnostics: result.diagnostics
+        })
+      },
+      () => {
+        if (!active) return
+        setState({
+          conversationId,
+          measurement: null,
+          diagnostics: undefined
+        })
+      }
+    )
+
+    return () => {
+      active = false
+    }
+  }, [enabled, conversationId, hasContextProjections])
+
+  if (!hasContextProjections || !conversationId) {
+    return { loading: false, measurement: null, diagnostics: undefined }
+  }
+
+  if (!state || state.conversationId !== conversationId) {
+    return { loading: true, measurement: null, diagnostics: undefined }
+  }
+
+  return {
+    loading: false,
+    measurement: state.measurement,
+    diagnostics: state.diagnostics
+  }
+}
+
+function InfoHint({ label, text }: InfoHintProps): React.JSX.Element {
   return (
-    <EnsureTooltipProvider delayDuration={300}>
-      <Tooltip>
+    <EnsureTooltipProvider delayDuration={300} disableHoverableContent>
+      <Tooltip disableHoverableContent>
         <TooltipTrigger asChild>
           <button
             aria-label={label}
@@ -70,23 +197,38 @@ function InfoHint({ label, text }: { label: string; text: string }): React.JSX.E
             <InfoIcon aria-hidden="true" className="size-3" />
           </button>
         </TooltipTrigger>
-        <TooltipContent side="top">{text}</TooltipContent>
+        <TooltipContent side="top" sideOffset={6}>
+          {text}
+        </TooltipContent>
       </Tooltip>
     </EnsureTooltipProvider>
   )
 }
 
-function HistorySummary({ conversationId }: { conversationId: string }): React.JSX.Element {
+function HistorySummary({
+  conversationId,
+  prefetchedReport
+}: HistorySummaryProps): React.JSX.Element {
   const [attempt, setAttempt] = React.useState(0)
   const [state, setState] = React.useState<{
-    conversationId: string
-    attempt: number
-    report: SessionDiagnostics | null
+    readonly conversationId: string
+    readonly attempt: number
+    readonly report: SessionDiagnostics | null
   } | null>(null)
 
   React.useEffect(() => {
+    if (prefetchedReport) return
     let active = true
-    void window.api.sessions.diagnostics(conversationId).then(
+    const sessionsApi = window.api?.sessions
+    if (!sessionsApi?.diagnostics) {
+      queueMicrotask(() => {
+        if (active) setState({ conversationId, attempt, report: null })
+      })
+      return () => {
+        active = false
+      }
+    }
+    void sessionsApi.diagnostics(conversationId).then(
       (report) => {
         if (active) setState({ conversationId, attempt, report })
       },
@@ -97,12 +239,13 @@ function HistorySummary({ conversationId }: { conversationId: string }): React.J
     return () => {
       active = false
     }
-  }, [conversationId, attempt])
+  }, [conversationId, attempt, prefetchedReport])
 
   const report =
-    state && state.conversationId === conversationId && state.attempt === attempt
+    prefetchedReport ??
+    (state && state.conversationId === conversationId && state.attempt === attempt
       ? state.report
-      : undefined
+      : undefined)
 
   if (report === undefined) {
     return <p className="text-text-secondary">Reading session history…</p>
@@ -145,13 +288,7 @@ function ToolDetails({
   tokens,
   shareLabel,
   tools
-}: {
-  label: string
-  swatchClass: string
-  tokens: number
-  shareLabel: string
-  tools: NonNullable<ContextMeasurement['toolDefinitions']>
-}): React.JSX.Element {
+}: ToolDetailsProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false)
   const [showAll, setShowAll] = React.useState(false)
   const toolTokens = tools.reduce((sum, tool) => sum + tool.tokens, 0)
@@ -168,7 +305,7 @@ function ToolDetails({
         onClick={() => setOpen((current) => !current)}
       >
         <span className="flex min-w-0 items-center gap-2">
-          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-none ${swatchClass}`} />
+          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[3px] ${swatchClass}`} />
           <span className="truncate">{label}</span>
           <ChevronDownIcon
             aria-hidden="true"
@@ -216,7 +353,7 @@ function ToolDetails({
   )
 }
 
-function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.JSX.Element {
+function Breakdown({ measurement }: BreakdownProps): React.JSX.Element {
   const {
     breakdown,
     estimatedInputTokens: input,
@@ -229,7 +366,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
   } = measurement
   const total = contextWindow ?? budget ?? input
   const parts = breakdown
-    ? BREAKDOWN_BUCKETS.map(({ key, label, swatchClass }) => ({
+    ? PROJECTION_BUCKETS.map(({ key, label, swatchClass }) => ({
         key,
         label,
         swatchClass,
@@ -246,20 +383,21 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
         <div
           role="img"
           aria-label="Context token breakdown"
-          className="flex h-2 overflow-hidden rounded-none bg-surface-well-strong"
+          className="flex h-2.5 overflow-hidden rounded-full bg-border-subtle/75"
         >
           {parts.map(({ key, label, tokens, swatchClass }) => (
             <span
               key={key}
               data-bucket={key}
               title={`${label}: ${number.format(tokens)} tokens`}
-              className={`min-w-px ${swatchClass}`}
+              className={`min-w-[3px] ${swatchClass}`}
               style={{ width: `${(tokens / total) * 100}%` }}
             />
           ))}
           {reserved > 0 && (
             <span
-              className="ml-auto bg-text-tertiary/50"
+              title={`Reserved for output: ${number.format(reserved)} tokens`}
+              className="ml-auto bg-text-tertiary/45"
               style={{ width: `${(reserved / total) * 100}%` }}
             />
           )}
@@ -281,7 +419,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
                 <span className="flex min-w-0 items-center gap-2">
                   <span
                     aria-hidden="true"
-                    className={`size-2.5 shrink-0 rounded-none ${swatchClass}`}
+                    className={`size-2.5 shrink-0 rounded-[3px] ${swatchClass}`}
                   />
                   <span className="truncate">{label}</span>
                 </span>
@@ -298,7 +436,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
             <>
               <dt className="flex items-center gap-2">
                 <span
-                  className="size-2.5 shrink-0 rounded-none bg-text-tertiary/50"
+                  className="size-2.5 shrink-0 rounded-[3px] bg-text-tertiary/45"
                   aria-hidden="true"
                 />
                 Reserved for output
@@ -311,7 +449,7 @@ function Breakdown({ measurement }: { measurement: ContextMeasurement }): React.
             <>
               <dt className="flex items-center gap-2">
                 <span
-                  className="size-2.5 shrink-0 rounded-none bg-surface-well-strong ring-1 ring-inset ring-border-hairline"
+                  className="size-2.5 shrink-0 rounded-[3px] bg-border-subtle/75 ring-1 ring-inset ring-border-hairline"
                   aria-hidden="true"
                 />
                 Free input space
@@ -362,30 +500,39 @@ function ContextReport({
   selectedModelEntryId,
   measurement,
   isResponding,
-  onClose
-}: {
-  conversationId?: string
-  selectedModelEntryId?: string | null
-  measurement?: ContextMeasurement
-  isResponding?: boolean
-  onClose: () => void
-}): React.JSX.Element {
+  onClose,
+  onOpenInspector
+}: ContextReportProps): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(true)
   const { library } = useProviderLibraryState()
   const { value: preferences } = usePreferences('desktop')
-  const modelId = measurement?.modelEntryId ?? selectedModelEntryId ?? library.selectedModelId
+  const persisted = usePersistedContextMeasurement(
+    conversationId,
+    measurement === undefined && !isResponding
+  )
+  const effectiveMeasurement: ContextReportMeasurement | undefined =
+    measurement ?? persisted.measurement ?? undefined
+  const isPersistedMeasurement = measurement === undefined && effectiveMeasurement !== undefined
+  const modelId =
+    effectiveMeasurement?.modelEntryId ?? selectedModelEntryId ?? library.selectedModelId
   const model = library.models.find((entry) => entry.id === modelId)
-  const windowSize = measurement ? measurement.contextWindow : model?.parameters?.contextWindow
-  const maxTokens = measurement ? measurement.maxTokens : model?.parameters?.maxTokens
-  const budget = measurement
-    ? measurement.applicationInputBudgetTokens
+  const windowSize = effectiveMeasurement
+    ? effectiveMeasurement.contextWindow
+    : model?.parameters?.contextWindow
+  const maxTokens = effectiveMeasurement
+    ? effectiveMeasurement.maxTokens
+    : model?.parameters?.maxTokens
+  const budget = effectiveMeasurement
+    ? effectiveMeasurement.applicationInputBudgetTokens
     : model
       ? (resolveModelInputLimit(windowSize, maxTokens) ?? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS)
       : undefined
   const total = windowSize ?? budget
-  const input = measurement?.estimatedInputTokens
+  const input = effectiveMeasurement?.estimatedInputTokens
+  const fallbackTotal = windowSize ?? budget ?? 0
+  const fallbackReserved = windowSize && budget ? Math.max(0, windowSize - budget) : 0
   const threshold = preferences?.autoCompaction
-  const estimateNote = measurement?.schemaTruncated
+  const estimateNote = effectiveMeasurement?.schemaTruncated
     ? 'Estimated tokens; excludes hidden state. Covers only part of the tool definitions.'
     : 'Estimated tokens; excludes hidden state.'
 
@@ -404,6 +551,7 @@ function ContextReport({
             variant="ghost"
             onClick={() => setExpanded(!expanded)}
           >
+            <ChartPieIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
             <span>Context usage</span>
             {input !== undefined && (
               <span className="ml-auto text-xs font-normal text-text-secondary">
@@ -420,30 +568,55 @@ function ContextReport({
               }
             />
           </Button>
+          {onOpenInspector && (
+            <Button
+              className="h-6 gap-1 px-2 text-[11px] font-normal text-text-secondary"
+              ink={false}
+              size="xs"
+              type="button"
+              variant="ghost"
+              onClick={onOpenInspector}
+            >
+              <LayersIcon aria-hidden="true" className="size-3" />
+              Open workbench
+            </Button>
+          )}
           <Button
             ink={false}
             aria-label="Close context"
             className="size-6 text-text-tertiary"
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon-xs"
             onClick={onClose}
           >
-            <XIcon aria-hidden="true" className="size-3.5" />
+            <XIcon aria-hidden="true" className="size-3" />
           </Button>
         </div>
         {expanded && (
           <div className="mt-2.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-text-secondary">
               <span className="inline-flex items-center gap-1">
-                {measurement ? 'Last request' : 'Selected model'}
-                {measurement && <InfoHint label="About token estimates" text={estimateNote} />}
+                {measurement
+                  ? 'Last request'
+                  : isPersistedMeasurement
+                    ? 'Saved snapshot'
+                    : 'Selected model'}
+                {effectiveMeasurement && (
+                  <InfoHint label="About token estimates" text={estimateNote} />
+                )}
               </span>
               {model && <span className="min-w-0 truncate text-text-primary">{model.name}</span>}
             </div>
-            {measurement ? (
+            {effectiveMeasurement ? (
               <>
-                <Breakdown measurement={measurement} />
+                {isPersistedMeasurement && conversationId && !isResponding && (
+                  <HistorySummary
+                    conversationId={conversationId}
+                    prefetchedReport={persisted.diagnostics}
+                  />
+                )}
+                <Breakdown measurement={effectiveMeasurement} />
                 {threshold && (
                   <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t border-border-hairline pt-2 text-[11px] text-text-tertiary">
                     <dt>Auto-summarize</dt>
@@ -453,10 +626,30 @@ function ContextReport({
                   </dl>
                 )}
               </>
+            ) : persisted.loading ? (
+              <p className="text-text-secondary">Reading session history…</p>
             ) : (
               <>
                 {conversationId && !isResponding && (
-                  <HistorySummary conversationId={conversationId} />
+                  <HistorySummary
+                    conversationId={conversationId}
+                    prefetchedReport={persisted.diagnostics}
+                  />
+                )}
+                {fallbackTotal > 0 && (
+                  <div
+                    role="img"
+                    aria-label="Context capacity overview"
+                    className="flex h-2 overflow-hidden rounded-full bg-border-subtle/75"
+                  >
+                    {fallbackReserved > 0 && (
+                      <span
+                        title={`Reserved for output: ${number.format(fallbackReserved)} tokens`}
+                        className="ml-auto bg-text-tertiary/45"
+                        style={{ width: `${(fallbackReserved / fallbackTotal) * 100}%` }}
+                      />
+                    )}
+                  </div>
                 )}
                 {(budget || windowSize || maxTokens || threshold) && (
                   <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-border-hairline pt-2 text-text-secondary">

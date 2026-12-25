@@ -9,6 +9,7 @@ import {
   IconTooltipButton,
   RadioSelect
 } from '@mico/ui'
+import { PROJECTION_BUCKETS } from '@renderer/components/chat/conversation/context-projection-shared'
 import type { SessionCacheDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { UsagePeriod, UsageRow } from '@shared/ipc/schemas/system-settings'
 import { DownloadIcon, RefreshCwIcon } from 'lucide-react'
@@ -241,19 +242,10 @@ function ContextInspector({
     ['Input limit', budget ? `${budget.toLocaleString()} tokens` : '—']
   ]
   if (breakdown) {
-    const breakdownRows: readonly [string, number | undefined][] = [
-      ['System & tools', breakdown.systemAndTools],
-      ['Workspace guidance', breakdown.workspaceGuidance],
-      ['Skills & MCP', breakdown.skillsAndMcpCatalog],
-      ['Recalled memory', breakdown.recalledMemory],
-      ['Conversation summary', breakdown.compactionCheckpoint],
-      ['Conversation', breakdown.conversationText],
-      ['Tool outputs', breakdown.toolObservations],
-      ['Reasoning', breakdown.reasoning]
-    ]
-    for (const [label, value] of breakdownRows) {
+    for (const bucket of PROJECTION_BUCKETS) {
+      const value = breakdown[bucket.key]
       if (value && value > 0) {
-        items.push([label, `${value.toLocaleString()} tokens`])
+        items.push([bucket.label, `${value.toLocaleString()} tokens`])
       }
     }
   }

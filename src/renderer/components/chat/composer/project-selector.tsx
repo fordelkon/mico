@@ -113,14 +113,14 @@ function ProjectSelector({
     >
       {projectLabel ? (
         <>
-          <FolderIcon aria-hidden="true" />
+          <FolderIcon aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">{projectLabel}</span>
           {canSelectProject ? (
             <ChevronDownIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
           ) : null}
         </>
       ) : (
-        <FolderPlusIcon aria-hidden="true" />
+        <FolderPlusIcon aria-hidden="true" className="size-3.5 shrink-0" />
       )}
     </Button>
   )

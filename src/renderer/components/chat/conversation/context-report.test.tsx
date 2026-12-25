@@ -1,4 +1,5 @@
 import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -210,5 +211,162 @@ describe('ContextReport', () => {
       />
     )
     expect(within(report).queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('user opens context usage on a restored chat when persisted steps exist, then the bar, buckets, and cache rate render', async () => {
+    const projections: SessionContextProjections = {
+      sessionId: '00000000-0000-4000-8000-000000000002',
+      diagnostics: {
+        cancelledRuns: 0,
+        checkpoints: 1,
+        compactionNotices: 0,
+        failedRuns: 0,
+        interruptedRuns: 0,
+        modelSteps: 3,
+        recent: [],
+        runs: 2,
+        sessionId: '00000000-0000-4000-8000-000000000002',
+        toolCalls: 4,
+        toolFailures: 0,
+        toolSuccesses: 4,
+        turns: 2,
+        updatesApplied: 0,
+        updatesReceived: 0
+      },
+      steps: [
+        {
+          runId: 'run-restored-1',
+          turnOrdinal: 2,
+          attempt: 1,
+          stepIndex: 1,
+          createdAt: 1_700_000_000_000,
+          runStatus: 'completed',
+          userPromptPreview: 'Summarize recent changes',
+          modelId: 'claude-sonnet-4-5',
+          providerId: 'anthropic',
+          estimatedInputTokens: 4_500,
+          applicationInputBudgetTokens: 10_000,
+          contextWindow: 12_000,
+          maxTokens: 2_000,
+          breakdown: {
+            systemAndTools: 1_200,
+            workspaceGuidance: 500,
+            skillsAndMcpCatalog: 300,
+            recalledMemory: 200,
+            compactionCheckpoint: 400,
+            conversationText: 1_100,
+            toolObservations: 600,
+            reasoning: 200
+          },
+          blockCount: 8,
+          toolCount: 2,
+          shortenedToolResults: 1,
+          archivedToolInputs: 2,
+          snippedCount: 0,
+          foldedCount: 0,
+          reclaimedObservationTokens: 0,
+          cacheStableBlocks: 4,
+          firstDivergenceIndex: null,
+          hasRuntimeMeter: false,
+          reportedInputTokens: 1_000,
+          reportedOutputTokens: 420,
+          reportedCachedInputTokens: 3_000,
+          reportedCacheWriteTokens: 1_000,
+          reportedReasoningTokens: null,
+          reportedTotalTokens: 5_420,
+          toolCallCount: 2,
+          hasDetail: true
+        }
+      ]
+    }
+    const contextProjections = vi
+      .fn<(sessionId: string) => Promise<SessionContextProjections>>()
+      .mockResolvedValue(projections)
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { sessions: { contextProjections } }
+    })
+
+    const { rerender } = render(
+      <ContextReport conversationId="session-restored" onClose={vi.fn<() => void>()} />
+    )
+
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    const waterfall = await within(report).findByRole('img', {
+      name: 'Context token breakdown'
+    })
+
+    expect(contextProjections).toHaveBeenCalledWith('session-restored')
+    expect(waterfall.querySelectorAll('[data-bucket]')).toHaveLength(8)
+    expect(within(report).getAllByRole('listitem')).toHaveLength(8)
+    expect(report).toHaveTextContent('4,500 / 12,000 (37.5%)')
+    expect(report).toHaveTextContent('System & tools')
+    expect(report).toHaveTextContent('Workspace instructions')
+    expect(report).toHaveTextContent('Skills & integrations')
+    expect(report).toHaveTextContent('Memory')
+    expect(report).toHaveTextContent('Conversation summary')
+    expect(report).toHaveTextContent('Conversation')
+    expect(report).toHaveTextContent('Tool outputs')
+    expect(report).toHaveTextContent('Thinking')
+    expect(report).toHaveTextContent('Reserved for output2,00016.7%')
+    expect(report).toHaveTextContent('Free input space5,50045.8%')
+    expect(report).toHaveTextContent('Cached input')
+    expect(report).toHaveTextContent('60%')
+    expect(report).toHaveTextContent('1 tool result shortened')
+    expect(report).toHaveTextContent('2 tool inputs archived')
+    expect(report.textContent).not.toContain('·')
+
+    const liveMeasurement: ContextMeasurement = {
+      policyId: 'unicode-heuristic-v1',
+      estimatedInputTokens: 6_000,
+      applicationInputBudgetTokens: 10_000,
+      contextWindow: 12_000
+    }
+    rerender(
+      <ContextReport
+        conversationId="session-restored"
+        measurement={liveMeasurement}
+        onClose={vi.fn<() => void>()}
+      />
+    )
+    expect(report).toHaveTextContent('6,000 / 12,000 (50%)')
+  })
+
+  it('user opens context usage on a restored chat when projections have no steps, then session history fallback renders', async () => {
+    const contextProjections = vi
+      .fn<(sessionId: string) => Promise<SessionContextProjections>>()
+      .mockResolvedValue({
+        sessionId: '00000000-0000-4000-8000-000000000003',
+        diagnostics: {
+          cancelledRuns: 0,
+          checkpoints: 1,
+          compactionNotices: 0,
+          failedRuns: 0,
+          interruptedRuns: 0,
+          modelSteps: 0,
+          recent: [],
+          runs: 0,
+          sessionId: '00000000-0000-4000-8000-000000000003',
+          toolCalls: 0,
+          toolFailures: 0,
+          toolSuccesses: 0,
+          turns: 3,
+          updatesApplied: 0,
+          updatesReceived: 0
+        },
+        steps: []
+      })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { sessions: { contextProjections } }
+    })
+
+    render(<ContextReport conversationId="session-empty" onClose={vi.fn<() => void>()} />)
+
+    const report = screen.getByRole('region', { name: 'Context usage' })
+    expect(await within(report).findByText('3 messages')).toBeVisible()
+    expect(within(report).getByText('1 summary')).toBeVisible()
+    expect(within(report).queryByRole('img', { name: 'Context token breakdown' })).toBeNull()
+    expect(report.textContent).not.toContain('·')
   })
 })

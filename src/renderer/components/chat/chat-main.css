@@ -648,6 +648,124 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   .agent-activity[data-live="true"] .thinking-block__panel-inner > .thinking-block[data-state] {
     animation: none;
   }
+
+  .workspace-dock-aside,
+  .workspace-dock-sash::after {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Electron frameless titlebar drag/no-drag parity and Windows caption handoff for the docked right workspace bar. */
+.home-workspace[data-platform="win32"] .workspace-dock-header,
+.home-workspace[data-platform="darwin"] .workspace-dock-header {
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+
+.workspace-dock-header
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    [role="button"],
+    [role="tab"],
+    [role="combobox"],
+    [tabindex]:not([tabindex="-1"])
+  ),
+.workspace-dock-header
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    [role="button"],
+    [role="tab"],
+    [role="combobox"],
+    [tabindex]:not([tabindex="-1"])
+  )
+  * {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.home-workspace[data-platform="win32"] .workspace-dock-header {
+  padding-right: var(--workspace-header-safe-right);
+}
+
+.home-workspace[data-platform="win32"]
+  .chat-paper[data-workspace-dock-open="true"]
+  .workspace-header-safe {
+  padding-right: 1.25rem;
+}
+
+.workspace-dock-aside {
+  width: var(--workspace-dock-width, 440px);
+  transition: width 200ms var(--ll-ease-out);
+}
+
+@starting-style {
+  .workspace-dock-aside {
+    width: 0px;
+  }
+}
+
+.workspace-dock-aside[data-resizing="true"] {
+  transition: none;
+}
+
+.workspace-dock-surface {
+  background-color: color-mix(in oklab, var(--surface-sidebar) 62%, var(--chat-canvas));
+}
+
+.workspace-terminal-pane .xterm {
+  height: 100%;
+  width: 100%;
+}
+
+.workspace-terminal-pane .xterm-viewport {
+  background-color: var(--surface-code-body);
+}
+
+/* Let top-level inspector tab roots inherit the recessed dock paper surface while inner code canvases keep their own surface. */
+.workspace-dock-panel > .bg-surface-primary {
+  background-color: transparent;
+}
+
+.workspace-dock-sash {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  z-index: 20;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.workspace-dock-sash::after {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 5px;
+  width: 2px;
+  border-radius: 9999px;
+  content: "";
+  background: transparent;
+  transition: background-color 140ms ease-out;
+}
+
+.workspace-dock-sash:hover::after,
+.workspace-dock-sash:focus-visible::after {
+  background: var(--border-strong);
+}
+
+[data-resizing="true"] > .workspace-dock-sash::after {
+  background: color-mix(in oklab, var(--brand) 65%, var(--border-strong));
 }
 
 .tool-trace__command {

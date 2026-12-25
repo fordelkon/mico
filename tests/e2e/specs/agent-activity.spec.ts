@@ -96,9 +96,9 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   )
   expect(await handoff.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
   await app.window.getByRole('button', { name: /^Save handoff / }).click()
-  const latest = app.window.getByRole('button', { name: 'Task progress' })
-  await latest.click()
-  const panel = app.window.getByRole('dialog', { name: 'Task progress' })
+  const planButton = app.window.getByRole('button', { name: /^Plan/ })
+  await planButton.click()
+  const panel = app.window.getByRole('complementary', { name: 'Workspace inspector' })
   await expect(panel.getByRole('list', { name: 'Blockers' })).toContainText(
     'One research request failed'
   )
@@ -109,7 +109,7 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await expect(panel).toHaveCSS('opacity', '1')
   await app.window.keyboard.press('Escape')
   await expect(panel).toBeHidden()
-  await expect(latest).toBeFocused()
+  await expect(planButton).toBeFocused()
 
   await app.window.getByRole('button', { name: /^Read sequence 2 steps/ }).click()
   const sequence = app.window.getByRole('region', { name: 'Read sequence' })

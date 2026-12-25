@@ -4,6 +4,7 @@ import type {
   ToolPermissionData,
   TurnStreamEvent
 } from '@mico/coding-agent/contracts'
+import { Sidebar, SidebarProvider, SidebarTrigger, TooltipProvider } from '@mico/ui'
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import {
   type ChatActiveSessionSlice,
@@ -15,11 +16,22 @@ import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/wind
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import type { ChatAPI, ProvidersAPI, SessionsAPI, WindowControlsAPI } from '@shared/ipc/contracts'
-import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import type {
+  ChatAPI,
+  ProvidersAPI,
+  SessionsAPI,
+  TerminalAPI,
+  WindowControlsAPI,
+  WorkspacesAPI
+} from '@shared/ipc/contracts'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatMain } from './chat-main'
+import {
+  PREFERRED_EDITOR_STORAGE_KEY,
+  PREFERRED_TERMINAL_STORAGE_KEY
+} from './workspace-dock/external-app-menu'
 
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
   configurable: true,
@@ -173,6 +185,21 @@ async function createTranscriptDriver({ id, messages }: { id: string; messages: 
             input: part.input,
             dynamic: true
           })
+        if (part.type === 'dynamic-tool' && part.state === 'output-available') {
+          emit({
+            type: 'tool-input-available',
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            input: part.input,
+            dynamic: true
+          })
+          emit({
+            type: 'tool-output-available',
+            toolCallId: part.toolCallId,
+            output: part.output,
+            dynamic: true
+          })
+        }
       }
     }
     publish(messages)
@@ -229,7 +256,103 @@ function idleResponses(overrides?: Partial<ChatResponseSlice>): ChatResponseSlic
   }
 }
 
+interface ViewportMediaController {
+  readonly setWidth: (nextWidth: number) => void
+  readonly restore: () => void
+}
+
+function stubViewportWidth(initialWidth: number): ViewportMediaController {
+  const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+  const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+  let currentWidth = initialWidth
+  const listenersByQuery = new Map<string, Set<EventListenerOrEventListenerObject>>()
+
+  const evaluateQuery = (query: string): boolean => {
+    const maxWidthMatch = /^\(max-width:\s*([\d.]+)px\)$/.exec(query)
+    if (!maxWidthMatch) return false
+    return currentWidth <= Number(maxWidthMatch[1])
+  }
+
+  const getListeners = (query: string): Set<EventListenerOrEventListenerObject> => {
+    let set = listenersByQuery.get(query)
+    if (!set) {
+      set = new Set()
+      listenersByQuery.set(query, set)
+    }
+    return set
+  }
+
+  // Viewport media queries are external to jsdom; drive max-width breakpoints deterministically.
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    value: currentWidth,
+    writable: true
+  })
+
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string): MediaQueryList => {
+      const queryListeners = getListeners(query)
+      return {
+        get matches() {
+          return evaluateQuery(query)
+        },
+        media: query,
+        onchange: null,
+        addEventListener: (_type, listener) => {
+          if (listener) queryListeners.add(listener)
+        },
+        removeEventListener: (_type, listener) => {
+          if (listener) queryListeners.delete(listener)
+        },
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        dispatchEvent: () => false
+      }
+    },
+    writable: true
+  })
+
+  return {
+    setWidth: (nextWidth: number): void => {
+      currentWidth = nextWidth
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: currentWidth,
+        writable: true
+      })
+      for (const listeners of listenersByQuery.values()) {
+        const changeEvent = new Event('change')
+        for (const listener of listeners) {
+          if ('handleEvent' in listener) {
+            listener.handleEvent(changeEvent)
+          } else {
+            listener(changeEvent)
+          }
+        }
+      }
+    },
+    restore: (): void => {
+      if (originalMatchMedia) {
+        Object.defineProperty(window, 'matchMedia', originalMatchMedia)
+      }
+      if (originalInnerWidth) {
+        Object.defineProperty(window, 'innerWidth', originalInnerWidth)
+      }
+    }
+  }
+}
+
 describe('ChatMain', () => {
+  let activeViewportStub: ViewportMediaController | null = null
+
+  afterEach(() => {
+    activeViewportStub?.restore()
+    activeViewportStub = null
+    window.localStorage.removeItem(PREFERRED_TERMINAL_STORAGE_KEY)
+    window.localStorage.removeItem(PREFERRED_EDITOR_STORAGE_KEY)
+  })
+
   beforeEach(async () => {
     // These scenarios verify layout and approvals after the lazy transcript is available.
     await import('./conversation/chat-message-list')
@@ -708,5 +831,553 @@ describe('ChatMain', () => {
 
     await user.click(within(queue).getByRole('button', { name: 'Remove message 2' }))
     expect(remove).toHaveBeenCalledWith('fu-2')
+  })
+
+  it('user opens the unified workspace dock when clicking Context or pressing shortcut, then chrome stays seamless and restores focus', async () => {
+    const user = userEvent.setup()
+    const session = createSessionSlice()
+    session.transcript = await createTranscript({ id: 'conversation-1', messages: [] })
+    const contextProjections = vi.fn<SessionsAPI['contextProjections']>().mockResolvedValue({
+      sessionId: '00000000-0000-4000-8000-000000000001',
+      diagnostics: {
+        cancelledRuns: 0,
+        checkpoints: 0,
+        compactionNotices: 0,
+        failedRuns: 0,
+        interruptedRuns: 0,
+        modelSteps: 1,
+        recent: [],
+        runs: 1,
+        sessionId: '00000000-0000-4000-8000-000000000001',
+        toolCalls: 0,
+        toolFailures: 0,
+        toolSuccesses: 0,
+        turns: 1,
+        updatesApplied: 0,
+        updatesReceived: 0
+      },
+      steps: [
+        {
+          runId: 'run-1',
+          turnOrdinal: 1,
+          attempt: 1,
+          stepIndex: 1,
+          createdAt: 1_700_000_000_000,
+          runStatus: 'completed',
+          userPromptPreview: 'Inspect docked context',
+          modelId: 'claude-sonnet-4-5',
+          providerId: 'anthropic',
+          estimatedInputTokens: 8_200,
+          applicationInputBudgetTokens: 10_000,
+          contextWindow: 128_000,
+          maxTokens: 4_096,
+          breakdown: {
+            systemAndTools: 3_000,
+            workspaceGuidance: 1_200,
+            skillsAndMcpCatalog: 0,
+            recalledMemory: 0,
+            conversationText: 4_000,
+            toolObservations: 0,
+            reasoning: 0
+          },
+          blockCount: 1,
+          toolCount: 0,
+          shortenedToolResults: 0,
+          archivedToolInputs: 0,
+          snippedCount: 0,
+          foldedCount: 0,
+          reclaimedObservationTokens: 0,
+          cacheStableBlocks: 1,
+          firstDivergenceIndex: null,
+          hasRuntimeMeter: false,
+          reportedInputTokens: 8_000,
+          reportedOutputTokens: 200,
+          reportedCachedInputTokens: 4_000,
+          reportedCacheWriteTokens: 0,
+          reportedReasoningTokens: null,
+          reportedTotalTokens: 8_200,
+          toolCallCount: 0,
+          hasDetail: true
+        }
+      ]
+    })
+    const contextProjectionDetail = vi
+      .fn<SessionsAPI['contextProjectionDetail']>()
+      .mockResolvedValue({
+        schemaVersion: 1,
+        runId: 'run-1',
+        turnOrdinal: 1,
+        attempt: 1,
+        stepIndex: 1,
+        createdAt: 1_700_000_000_000,
+        modelId: 'claude-sonnet-4-5',
+        providerId: 'anthropic',
+        userPromptPreview: 'Inspect docked context',
+        measurement: {
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 8_200,
+          applicationInputBudgetTokens: 10_000,
+          contextWindow: 128_000
+        },
+        pipeline: {
+          promptPreset: 'standard',
+          taskPhase: 'focused_execution',
+          cacheRetention: 'short',
+          toolChoice: 'auto',
+          toolsAllowed: true,
+          toolsPinnedForCache: false,
+          toolCount: 0,
+          thinkingEffort: 'medium',
+          idleTtlExpired: false,
+          midTurnSnipEnabled: false,
+          snippedCount: 0,
+          foldedCount: 0,
+          shortenedToolResults: 0,
+          archivedToolInputs: 0,
+          reclaimedObservationTokens: 0,
+          calibrationFactor: 1,
+          calibrationSamples: 1,
+          firstDivergenceIndex: null,
+          toolsDigestChanged: false,
+          prefixCacheStableBlocks: 1
+        },
+        decisions: [],
+        tools: [],
+        blocks: [
+          {
+            index: 0,
+            role: 'system',
+            ring: 'ring1_system',
+            source: 'system_prompt',
+            bucket: 'systemAndTools',
+            label: 'System prompt (standard)',
+            estimatedTokens: 3_000,
+            rawBytes: 12_000,
+            projectedBytes: 12_000,
+            cacheStatus: 'cached_prefix',
+            transforms: [],
+            parts: [
+              {
+                type: 'text',
+                text: 'You are Mico.',
+                rawBytes: 13,
+                projectedBytes: 13,
+                estimatedTokens: 4,
+                transforms: []
+              }
+            ]
+          }
+        ]
+      })
+    const planState = vi.fn<SessionsAPI['planState']>().mockResolvedValue({
+      sessionId: '00000000-0000-4000-8000-000000000001',
+      taskGraph: { graphRevision: 0, nodes: [] },
+      taskProgress: null,
+      constraints: [],
+      folds: [],
+      taint: { privateDataRead: false, untrustedExternalIngested: false }
+    })
+    stubWindowApi({
+      ...window.api,
+      windowControls: {
+        ...window.api.windowControls,
+        platform: 'linux'
+      },
+      sessions: {
+        ...window.api.sessions,
+        contextProjections,
+        contextProjectionDetail,
+        planState
+      }
+    })
+
+    renderChatMain({
+      session,
+      responses: idleResponses({
+        contextMeasurement: {
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 8_200,
+          applicationInputBudgetTokens: 10_000
+        }
+      })
+    })
+
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    const changesLauncher = within(header).getByRole('button', { name: 'Changes' })
+    const contextLauncher = within(header).getByRole('button', { name: 'Context 82%' })
+    const planLauncher = within(header).getByRole('button', { name: 'Plan' })
+    expect(changesLauncher).toBeVisible()
+    expect(contextLauncher).toHaveTextContent('82%')
+    expect(planLauncher).toBeVisible()
+    expect(header.textContent).not.toContain('·')
+
+    await user.click(contextLauncher)
+
+    // Alma-faithful handoff: top-right icon strip hides cleanly once the docked right sidebar takes over.
+    expect(within(header).queryByRole('button', { name: 'Context 82%' })).not.toBeInTheDocument()
+    expect(within(header).queryByRole('button', { name: 'Changes' })).not.toBeInTheDocument()
+    expect(within(header).queryByRole('button', { name: 'Plan' })).not.toBeInTheDocument()
+
+    const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    expect(await within(dock).findByText('Message 1 / Step 1')).toBeVisible()
+    expect(within(dock).getByText('System prompt (standard)')).toBeVisible()
+    expect(dock.textContent).not.toContain('·')
+
+    // Interacting with the transcript and composer does not dismiss the docked workspace inspector.
+    const transcript = await screen.findByLabelText('Messages')
+    await user.click(transcript)
+    const composerInput = screen.getByRole('textbox', { name: 'Message' })
+    await user.type(composerInput, 'Still reading')
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+
+    // Switching tabs inside the dock works across Changes, Plan, and Context.
+    const tablist = within(dock).getByRole('tablist', { name: 'Workspace panels' })
+    await user.click(within(tablist).getByRole('tab', { name: /^Changes/ }))
+    expect(within(dock).getByText('No file changes in this chat yet')).toBeVisible()
+    await user.click(within(tablist).getByRole('tab', { name: /^Plan/ }))
+    expect(await within(dock).findByText('No active plan yet')).toBeVisible()
+    await user.click(within(tablist).getByRole('tab', { name: /^Context/ }))
+    expect(await within(dock).findByText('Message 1 / Step 1')).toBeVisible()
+
+    // Closing remounts the icon strip and restores focus directly to the Context button that opened the dock.
+    await user.click(within(dock).getByRole('button', { name: 'Close workspace panel' }))
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+    const restoredContextButton = within(header).getByRole('button', { name: 'Context 82%' })
+    expect(restoredContextButton).toHaveFocus()
+
+    // Ctrl+Alt+B toggles the workspace dock open and closed on non-macOS platforms.
+    fireEvent.keyDown(window, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+    expect(within(header).queryByRole('button', { name: 'Changes' })).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'Changes' })).toBeVisible()
+  })
+
+  it('user opens in-app Terminal, external handoff, and Plan when a workspace is bound, then preferences and focus restore', async () => {
+    const user = userEvent.setup()
+    const listExternalApps = vi.fn<WorkspacesAPI['listExternalApps']>().mockResolvedValue({
+      apps: [
+        { id: 'terminal', name: 'Terminal', category: 'terminal' },
+        { id: 'ghostty', name: 'Ghostty', category: 'terminal' },
+        { id: 'cursor', name: 'Cursor', category: 'editor' },
+        { id: 'vscode', name: 'VS Code', category: 'editor' },
+        { id: 'file-manager', name: 'Finder', category: 'file-manager' }
+      ]
+    })
+    const openExternal = vi.fn<WorkspacesAPI['openExternal']>().mockResolvedValue(undefined)
+    const listTerminals = vi.fn<TerminalAPI['list']>().mockResolvedValue({ sessions: [] })
+    const createTerminal = vi.fn<TerminalAPI['create']>().mockResolvedValue({
+      session: {
+        id: 'term-1',
+        projectId: 'project-1',
+        name: 'Terminal 1',
+        status: 'connected',
+        exitCode: null,
+        createdAt: 1_700_000_000_000
+      },
+      scrollback: ''
+    })
+    const planState = vi.fn<SessionsAPI['planState']>().mockResolvedValue({
+      sessionId: '00000000-0000-4000-8000-000000000001',
+      taskGraph: { graphRevision: 0, nodes: [] },
+      taskProgress: {
+        goal: 'Ship top-right chrome',
+        completed: ['Built external menu'],
+        next: ['Verify shortcuts'],
+        blockers: ['Waiting on CI']
+      },
+      constraints: [],
+      folds: [],
+      taint: { privateDataRead: false, untrustedExternalIngested: false }
+    })
+
+    const session = createSessionSlice()
+    session.activeProject = {
+      id: 'project-1',
+      name: 'Project one',
+      rootPath: '/projects/one',
+      isDefault: false,
+      available: true
+    }
+    session.transcript = await createTranscript({
+      id: 'conversation-1',
+      messages: [
+        {
+          id: 'assistant-progress',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'handoff-1',
+              toolName: 'RecordTaskProgress',
+              state: 'output-available',
+              input: {
+                goal: 'Ship top-right chrome',
+                completed: ['Built external menu'],
+                next: ['Verify shortcuts'],
+                blockers: ['Waiting on CI']
+              },
+              output: JSON.stringify({
+                goal: 'Ship top-right chrome',
+                completed: ['Built external menu'],
+                next: ['Verify shortcuts'],
+                blockers: ['Waiting on CI']
+              })
+            }
+          ]
+        }
+      ]
+    })
+
+    stubWindowApi({
+      ...window.api,
+      windowControls: {
+        ...window.api.windowControls,
+        platform: 'linux'
+      },
+      sessions: {
+        ...window.api.sessions,
+        planState
+      },
+      terminal: {
+        list: listTerminals,
+        create: createTerminal,
+        attach: vi.fn<TerminalAPI['attach']>(),
+        write: vi.fn<TerminalAPI['write']>().mockResolvedValue(undefined),
+        resize: vi.fn<TerminalAPI['resize']>().mockResolvedValue(undefined),
+        kill: vi.fn<TerminalAPI['kill']>().mockResolvedValue(undefined),
+        restart: vi.fn<TerminalAPI['restart']>(),
+        onEvent: vi.fn<TerminalAPI['onEvent']>().mockReturnValue(() => undefined)
+      },
+      workspaces: {
+        ...window.api.workspaces,
+        listExternalApps,
+        openExternal
+      }
+    })
+
+    renderChatMain({
+      session,
+      responses: idleResponses({
+        contextMeasurement: {
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 4_200,
+          applicationInputBudgetTokens: 10_000
+        }
+      })
+    })
+
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    // Context below 70% stays icon-only without a percentage label.
+    const contextButton = within(header).getByRole('button', { name: 'Context 42%' })
+    expect(contextButton).not.toHaveTextContent('42%')
+    expect(within(header).getByRole('button', { name: 'Files' })).toBeVisible()
+    expect(within(header).getByRole('button', { name: 'Terminal' })).toBeVisible()
+
+    // Open external handoff popover and select preferred terminal and editor.
+    const externalTrigger = within(header).getByRole('button', {
+      name: 'Open workspace externally'
+    })
+    await user.click(externalTrigger)
+    const externalMenu = await screen.findByRole('group', { name: 'Open workspace externally' })
+    expect(within(externalMenu).getByRole('button', { name: 'Reveal in Finder' })).toBeVisible()
+    expect(within(externalMenu).getByRole('button', { name: 'Copy workspace path' })).toBeVisible()
+    expect(externalMenu.textContent).not.toContain('·')
+
+    await user.click(within(externalMenu).getByRole('button', { name: 'Ghostty' }))
+    expect(openExternal).toHaveBeenCalledWith({ projectId: 'project-1', appId: 'ghostty' })
+    expect(window.localStorage.getItem(PREFERRED_TERMINAL_STORAGE_KEY)).toBe('ghostty')
+
+    await user.click(externalTrigger)
+    const reopenedMenu = await screen.findByRole('group', { name: 'Open workspace externally' })
+    await user.click(within(reopenedMenu).getByRole('button', { name: 'VS Code' }))
+    expect(openExternal).toHaveBeenCalledWith({ projectId: 'project-1', appId: 'vscode' })
+    expect(window.localStorage.getItem(PREFERRED_EDITOR_STORAGE_KEY)).toBe('vscode')
+
+    // Ctrl+Alt+T opens the docked right sidebar directly to the in-app Terminal tab.
+    fireEvent.keyDown(window, { key: 't', code: 'KeyT', ctrlKey: true, altKey: true })
+    const terminalDock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    expect(await within(terminalDock).findByRole('button', { name: 'Terminal 1' })).toBeVisible()
+    expect(within(terminalDock).getByRole('status')).toHaveTextContent('Connected')
+    expect(within(header).getByRole('button', { name: 'Open workspace externally' })).toBeVisible()
+    expect(within(header).queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument()
+
+    // Pressing Ctrl+Alt+T again closes the Terminal dock and restores focus to the Terminal icon.
+    fireEvent.keyDown(window, { key: 't', code: 'KeyT', ctrlKey: true, altKey: true })
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'Terminal' })).toHaveFocus()
+
+    // Plan header trigger shows blocker accessible label without a badge pill and restores focus on Escape.
+    expect(header.querySelector('[data-slot="badge"]')).toBeNull()
+    const planButton = within(header).getByRole('button', { name: 'Plan (1 blocker)' })
+    await user.click(planButton)
+    const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    expect(await within(dock).findByText('Waiting on CI')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'Plan (1 blocker)' })).toHaveFocus()
+  })
+
+  it('user opens the right inspector or expands the left sidebar when width is below 1200px, then only one sidebar stays open', async () => {
+    const user = userEvent.setup()
+    activeViewportStub = stubViewportWidth(1_000)
+
+    const session = createSessionSlice()
+    session.transcript = await createTranscript({ id: 'compact-mutual-exclusion', messages: [] })
+
+    const { container } = render(
+      <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
+        <ProviderLibraryProvider>
+          <SidebarProvider defaultOpen={true}>
+            <Sidebar>
+              <div>Navigation</div>
+            </Sidebar>
+            <SidebarTrigger />
+            <ChatMain
+              compactions={createCompactions()}
+              responses={idleResponses()}
+              session={session}
+            />
+          </SidebarProvider>
+        </ProviderLibraryProvider>
+      </TooltipProvider>
+    )
+
+    const leftSidebar = container.querySelector('[data-slot="sidebar"]')
+    expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    await user.click(within(header).getByRole('button', { name: 'Changes' }))
+
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+    expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
+
+    await user.click(screen.getByRole('button', { name: 'Toggle Sidebar' }))
+
+    expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+
+    // Reopening via keyboard shortcut in a compact desktop window also collapses the left sidebar.
+    fireEvent.keyDown(window, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+    expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
+  })
+
+  it('user shrinks a wide window below 1200px when both sidebars are open, then the left sidebar collapses and inspector stays', async () => {
+    const user = userEvent.setup()
+    const viewport = stubViewportWidth(1_440)
+    activeViewportStub = viewport
+
+    const session = createSessionSlice()
+    session.transcript = await createTranscript({ id: 'wide-to-compact-resize', messages: [] })
+
+    const { container } = render(
+      <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
+        <ProviderLibraryProvider>
+          <SidebarProvider defaultOpen={true}>
+            <Sidebar>
+              <div>Navigation</div>
+            </Sidebar>
+            <SidebarTrigger />
+            <ChatMain
+              compactions={createCompactions()}
+              responses={idleResponses()}
+              session={session}
+            />
+          </SidebarProvider>
+        </ProviderLibraryProvider>
+      </TooltipProvider>
+    )
+
+    const leftSidebar = container.querySelector('[data-slot="sidebar"]')
+    expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
+
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    await user.click(within(header).getByRole('button', { name: 'Changes' }))
+
+    // Wide desktop (>= 1200px) permits both sidebars open simultaneously.
+    expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+
+    act(() => {
+      viewport.setWidth(1_100)
+    })
+
+    expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+  })
+
+  it('user opens and closes the external workspace menu when focused on its trigger, then no tooltip sticks open', async () => {
+    const user = userEvent.setup()
+    const listExternalApps = vi.fn<WorkspacesAPI['listExternalApps']>().mockResolvedValue({
+      apps: [{ id: 'file-manager', name: 'Finder', category: 'file-manager' }]
+    })
+    const openExternal = vi.fn<WorkspacesAPI['openExternal']>().mockResolvedValue(undefined)
+
+    const session = createSessionSlice()
+    session.activeProject = {
+      id: 'project-1',
+      name: 'Project one',
+      rootPath: '/projects/one',
+      isDefault: false,
+      available: true
+    }
+    session.transcript = await createTranscript({ id: 'external-menu-tooltip', messages: [] })
+
+    stubWindowApi({
+      ...window.api,
+      workspaces: {
+        ...window.api.workspaces,
+        listExternalApps,
+        openExternal
+      }
+    })
+
+    renderChatMain({ session, responses: idleResponses() })
+
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    const externalTrigger = within(header).getByRole('button', {
+      name: 'Open workspace externally'
+    })
+
+    // Keyboard focus opens the tooltip when the menu is closed.
+    act(() => {
+      externalTrigger.focus()
+    })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Open workspace externally')
+
+    // Opening the popover immediately suppresses the trigger tooltip.
+    await user.click(externalTrigger)
+    expect(await screen.findByRole('group', { name: 'Open workspace externally' })).toBeVisible()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Closing via Escape restores focus to the trigger without reopening or sticking the tooltip.
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('group', { name: 'Open workspace externally' })
+    ).not.toBeInTheDocument()
+    expect(externalTrigger).toHaveFocus()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Selecting an external action also closes cleanly with no stuck tooltip.
+    await user.click(externalTrigger)
+    const reopenedMenu = await screen.findByRole('group', { name: 'Open workspace externally' })
+    await user.click(within(reopenedMenu).getByRole('button', { name: 'Reveal in Finder' }))
+    expect(openExternal).toHaveBeenCalledWith({ projectId: 'project-1', appId: 'file-manager' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 })

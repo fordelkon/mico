@@ -49,6 +49,8 @@
     "@mico/coding-agent": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@vscode/ripgrep": "catalog:",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "ajv": "8.20.0",
     "better-sqlite3": "^13.2.0",
     "dotenv": "^18.0.10",
