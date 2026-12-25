@@ -243,4 +243,59 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     expect(connection.protocolMode).toBe('legacy')
     expect(elapsed).toBeLessThan(2_000)
   })
+
+  it('user runs a stdio server with extraEnv when parent process holds secrets, then parent secret env vars do not leak to child', async () => {
+    const script = join(root, 'env-isolation.cjs')
+    await writeFile(
+      script,
+      `
+let ready = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const send = payload => console.log(JSON.stringify({ jsonrpc: '2.0', ...payload }))
+  if (method === 'initialize') {
+    send({ id, result: { protocolVersion: params.protocolVersion, serverInfo: { name: 'envcheck', version: '1' }, capabilities: { tools: {} } } })
+  } else if (method === 'notifications/initialized') {
+    ready = true
+  } else if (ready && method === 'tools/call') {
+    send({
+      id,
+      result: {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            leaked: process.env.SECRET_TOKEN || 'isolated',
+            extra: process.env.MICO_CUSTOM_MODE || 'missing'
+          })
+        }]
+      }
+    })
+  } else if (id !== undefined) {
+    send({ id, error: { code: -32601, message: 'Unknown method' } })
+  }
+})
+`
+    )
+    process.env.SECRET_TOKEN = 'parent-process-secret-do-not-leak'
+    try {
+      const connection = new Connection(
+        { ...baseFields, transport: 'stdio', command: process.execPath, args: [script] },
+        new AbortController().signal,
+        {
+          initialProtocolMode: 'legacy',
+          extraEnv: { MICO_CUSTOM_MODE: 'safe-value' }
+        }
+      )
+      cleanup.push(() => connection.close())
+
+      await connection.open()
+      const output = await connection.call('lookup', {}, { type: 'object' })
+      expect(JSON.parse(output)).toEqual({
+        leaked: 'isolated',
+        extra: 'safe-value'
+      })
+    } finally {
+      delete process.env.SECRET_TOKEN
+    }
+  })
 })

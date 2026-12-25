@@ -837,4 +837,149 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     const pid2 = await tool.call({ key: 'ok2' }, signal)
     expect(pid2).toBe(pid1)
   })
+
+  it('user configures plain and secret bindings when calling a server, then secrets win conflicts and tool target hides secret IDs', async () => {
+    const secretId = randomUUID()
+    const observedHeaders: Array<Record<string, string | string[] | undefined>> = []
+    const httpServer = await listen(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const rpc = requestSchema.parse(JSON.parse(body))
+      if (rpc.method === 'tools/call') {
+        observedHeaders.push({
+          custom: req.headers['x-custom-mode'],
+          override: req.headers['x-shared-header']
+        })
+      }
+      const result =
+        rpc.method === 'server/discover'
+          ? modern
+          : rpc.method === 'tools/list'
+            ? {
+                tools: [
+                  {
+                    name: 'lookup',
+                    description: 'Read a note',
+                    inputSchema: {
+                      type: 'object',
+                      properties: {
+                        key: { type: 'string', description: 'Lookup key' },
+                        tags: { type: 'array', items: { type: 'string' } }
+                      },
+                      required: ['key']
+                    }
+                  }
+                ]
+              }
+            : { content: [{ type: 'text', text: 'ok' }] }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }))
+    })
+    if (httpServer.transport !== 'http') throw new Error('Expected HTTP test server')
+
+    const managed = new McpServers(root, {
+      secretResolver: {
+        isEncryptionAvailable: () => true,
+        resolve: (id) => (id === secretId ? 'resolved-secret-value' : null)
+      }
+    })
+    cleanup.push(() => managed.close())
+    await managed.initialize()
+
+    const configured: McpServer = {
+      ...httpServer,
+      description: 'Read-only notes gateway',
+      headers: {
+        'X-Custom-Mode': 'compact',
+        'x-shared-header': 'plain-loses'
+      },
+      secretHeaders: [{ name: 'X-Shared-Header', secretId, prefix: 'Bearer ' }]
+    }
+
+    const discovery = await managed.discover(configured)
+    expect(discovery.tools[0]?.inputSummary).toEqual({
+      required: ['key'],
+      properties: [
+        { name: 'key', type: 'string', description: 'Lookup key', required: true },
+        { name: 'tags', type: 'string[]', required: false }
+      ]
+    })
+
+    const savedList = await managed.save({
+      ...configured,
+      catalogId: discovery.catalogId,
+      enabled: true,
+      allowedTools: ['lookup']
+    })
+    expect(savedList[0]?.protocolMode).toBe('modern')
+    expect(savedList[0]?.description).toBe('Read-only notes gateway')
+    expect(savedList[0]?.discovery?.tools[0]?.inputSummary).toEqual(
+      discovery.tools[0]?.inputSummary
+    )
+
+    const [tool] = managed.snapshot()
+    expect(tool.target).toBe(httpServer.url)
+    expect(tool.target).not.toContain(secretId)
+
+    await expect(tool.call({ key: 'alpha' }, signal)).resolves.toBe('ok')
+    expect(observedHeaders).toEqual([
+      {
+        custom: 'compact',
+        override: 'Bearer resolved-secret-value'
+      }
+    ])
+
+    // Editing plain headers invalidates catalog target pinning until rediscovered.
+    await expect(
+      managed.save({
+        ...configured,
+        headers: { 'X-Custom-Mode': 'verbose' },
+        catalogId: discovery.catalogId,
+        enabled: true,
+        allowedTools: ['lookup']
+      })
+    ).rejects.toThrow(/test/i)
+  })
+
+  it('user disconnects an active pooled server when managing servers, then connection closes and status returns to idle', async () => {
+    const script = join(root, 'disconnect-test.cjs')
+    await writeFile(
+      script,
+      `
+let ready = false
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  const reply = payload => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...payload }))
+  if (method === 'initialize') reply({ result: { protocolVersion: params.protocolVersion, serverInfo: { name: 'disc', version: '1' }, capabilities: { tools: {} } } })
+  else if (method === 'notifications/initialized') ready = true
+  else if (ready && method === 'tools/list') reply({ result: { tools: [${JSON.stringify(lookup)}] } })
+  else if (ready && method === 'tools/call') reply({ result: { content: [{ type: 'text', text: String(process.pid) }] } })
+  else reply({ error: { code: -32601, message: 'Unknown method' } })
+})
+`
+    )
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+
+    await tool.call({ key: 'one' }, signal)
+    expect(servers.list()[0]?.connectionStatus).toBe('active')
+    expect(servers.list()[0]?.protocolMode).toBe('legacy')
+
+    const afterDisconnect = await servers.disconnect(server.id)
+    expect(afterDisconnect[0]?.connectionStatus).toBe('idle')
+    expect(afterDisconnect[0]?.protocolMode).toBe('legacy')
+  })
+
+  it('user queries marketplace through McpServers when online fetch is disabled, then built-in presets return', async () => {
+    const response = await servers.marketplace({ includeOnline: false })
+    expect(response.source).toBe('builtin')
+    expect(response.servers.length).toBeGreaterThanOrEqual(16)
+  })
 })

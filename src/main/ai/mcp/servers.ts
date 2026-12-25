@@ -16,10 +16,14 @@ import {
   MAX_MCP_SERVERS,
   type McpDiscovery,
   McpDiscoverySchema,
+  type McpMarketplaceRequest,
+  type McpMarketplaceResponse,
   type McpSavedServer,
   type McpServer,
   McpServerSchema,
   McpServersSchema,
+  type McpToolInputProperty,
+  type McpToolInputSummary,
   McpToolSummarySchema
 } from '@shared/ipc/schemas/mcp'
 import {
@@ -32,6 +36,7 @@ import {
   withConnection,
   type McpProtocolMode
 } from './connection'
+import { McpMarketplaceService, type McpMarketplaceServiceOptions } from './marketplace'
 import { parameterHeaders } from './parameter-headers'
 import { isMcpInputSchemaDeclarable, McpInputSchema, validArguments } from './tool-input'
 
@@ -130,6 +135,7 @@ type McpServersOptions = {
   readonly now?: () => number
   readonly catalogStore?: CatalogStore
   readonly secretResolver?: SecretResolver
+  readonly marketplace?: McpMarketplaceServiceOptions
 }
 
 function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -148,23 +154,102 @@ function waitForQueue(previous: Promise<void>, signal: AbortSignal): Promise<voi
 
 function target(server: McpServer): string {
   if (server.transport === 'http') {
-    const headersKey = server.secretHeaders?.length
-      ? JSON.stringify(
-          server.secretHeaders.map((item) => [item.name.toLowerCase(), item.secretId, item.prefix])
-        )
-      : ''
-    return headersKey ? `${server.url}|headers:${headersKey}` : server.url
+    const plainEntries = server.headers
+      ? Object.entries(server.headers)
+          .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+          .sort(([a], [b]) => a.localeCompare(b))
+      : []
+    const secretEntries = server.secretHeaders?.length
+      ? server.secretHeaders
+          .map((item): [string, string, string] => [
+            item.name.toLowerCase(),
+            item.secretId,
+            item.prefix
+          ])
+          .sort(([a], [b]) => a.localeCompare(b))
+      : []
+    const parts: string[] = [server.url]
+    if (secretEntries.length > 0) parts.push(`headers:${JSON.stringify(secretEntries)}`)
+    if (plainEntries.length > 0) parts.push(`plain:${JSON.stringify(plainEntries)}`)
+    return parts.join('|')
   }
-  const envKey = server.secretEnv?.length
-    ? JSON.stringify(server.secretEnv.map((item) => [item.envVar, item.secretId]))
-    : ''
-  return envKey
-    ? JSON.stringify([server.command, ...server.args, envKey])
-    : JSON.stringify([server.command, ...server.args])
+  const plainEnvEntries = server.env
+    ? Object.entries(server.env).sort(([a], [b]) => a.localeCompare(b))
+    : []
+  const secretEnvEntries = server.secretEnv?.length
+    ? server.secretEnv
+        .map((item): [string, string] => [item.envVar, item.secretId])
+        .sort(([a], [b]) => a.localeCompare(b))
+    : []
+  const parts: string[] = [server.command, ...server.args]
+  if (secretEnvEntries.length > 0) parts.push(JSON.stringify(secretEnvEntries))
+  if (plainEnvEntries.length > 0) parts.push(`plain:${JSON.stringify(plainEnvEntries)}`)
+  return JSON.stringify(parts)
+}
+
+function displayTarget(server: McpServer): string {
+  if (server.transport === 'http') return server.url
+  return server.args.length > 0 ? `${server.command} ${server.args.join(' ')}` : server.command
 }
 
 function isJsonObject(value: JsonValue | undefined): value is JsonObject {
   return value !== undefined && value !== null && !Array.isArray(value) && Object(value) === value
+}
+
+const schemaString = z.string()
+
+function formatSchemaPropertyType(schema: JsonObject): string {
+  const rawType = schema.type
+  const parsedScalar = schemaString.safeParse(rawType)
+  if (parsedScalar.success) {
+    if (parsedScalar.data === 'array' && isJsonObject(schema.items)) {
+      const itemType = schemaString.safeParse(schema.items.type)
+      if (itemType.success) return `${itemType.data}[]`.slice(0, 64)
+    }
+    return parsedScalar.data.slice(0, 64)
+  }
+  if (Array.isArray(rawType)) {
+    const names = rawType
+      .map((entry) => schemaString.safeParse(entry).data)
+      .filter((entry): entry is string => Boolean(entry))
+    if (names.length > 0) return names.join(' | ').slice(0, 64)
+  }
+  return 'any'
+}
+
+function summarizeInputSchema(inputSchema: JsonObject): McpToolInputSummary | undefined {
+  const requiredList: string[] = []
+  const requiredSet = new Set<string>()
+  if (Array.isArray(inputSchema.required)) {
+    for (const item of inputSchema.required) {
+      const parsed = schemaString.safeParse(item)
+      if (!parsed.success) continue
+      const key = parsed.data.trim()
+      if (key.length === 0 || key.length > 64 || requiredSet.has(key)) continue
+      requiredSet.add(key)
+      requiredList.push(key)
+      if (requiredList.length >= 64) break
+    }
+  }
+
+  const properties: McpToolInputProperty[] = []
+  if (isJsonObject(inputSchema.properties)) {
+    for (const [name, propValue] of Object.entries(inputSchema.properties)) {
+      if (properties.length >= 64) break
+      if (name.length === 0 || name.length > 64 || !isJsonObject(propValue)) continue
+      const prop: McpToolInputProperty = {
+        name,
+        type: formatSchemaPropertyType(propValue),
+        required: requiredSet.has(name)
+      }
+      const desc = schemaString.safeParse(propValue.description).data?.trim()
+      if (desc) prop.description = desc.slice(0, 512)
+      properties.push(prop)
+    }
+  }
+
+  if (properties.length === 0 && requiredList.length === 0) return undefined
+  return { required: requiredList, properties }
 }
 
 function extractTopLevelParamNames(inputSchema: JsonObject): string[] {
@@ -216,12 +301,14 @@ async function readCatalog(
         continue
       }
       const annotations = normalizeMcpToolAnnotations(tool.annotations, tool.title)
+      const inputSummary = summarizeInputSchema(inputSchema)
       const entry: CatalogTool = {
         name: tool.name,
         description: tool.description ?? '',
         inputSchema,
         annotations
       }
+      if (inputSummary) entry.inputSummary = inputSummary
       const title = tool.title?.trim().slice(0, 256)
       if (title) entry.title = title
       tools.push(entry)
@@ -256,6 +343,7 @@ class McpServers implements McpToolSource {
   readonly #now: () => number
   readonly #catalogStore: CatalogStore | undefined
   readonly #secretResolver: SecretResolver | undefined
+  readonly #marketplace: McpMarketplaceService
   #document?: JsonDocument<Storage>
 
   constructor(userDataPath: string, options: McpServersOptions = {}) {
@@ -267,6 +355,7 @@ class McpServers implements McpToolSource {
     this.#now = options.now ?? Date.now
     this.#catalogStore = options.catalogStore
     this.#secretResolver = options.secretResolver
+    this.#marketplace = new McpMarketplaceService(options.marketplace)
   }
 
   #effectiveCatalogTtlMs(): number {
@@ -280,32 +369,43 @@ class McpServers implements McpToolSource {
 
   #resolveServerSecrets(server: McpServer): ResolvedMcpSecrets {
     const secretValues: string[] = []
-    if (server.transport === 'http' && server.secretHeaders?.length) {
-      if (!this.#secretResolver) {
-        throw new McpFailure(
-          `Secrets vault is unavailable for MCP server “${server.name}”. Update credentials in MCP settings.`
-        )
-      }
-      const extraHeaders: Record<string, string> = {}
-      for (const item of server.secretHeaders) {
-        const value = this.#secretResolver.resolve(item.secretId)
-        if (!value) {
+    if (server.transport === 'http') {
+      const extraHeaders: Record<string, string> = server.headers ? { ...server.headers } : {}
+      if (server.secretHeaders?.length) {
+        if (!this.#secretResolver) {
           throw new McpFailure(
-            `A secret referenced by MCP server “${server.name}” is missing. Update credentials in MCP settings.`
+            `Secrets vault is unavailable for MCP server “${server.name}”. Update credentials in MCP settings.`
           )
         }
-        secretValues.push(value)
-        extraHeaders[item.name] = `${item.prefix}${value}`
+        for (const item of server.secretHeaders) {
+          const value = this.#secretResolver.resolve(item.secretId)
+          if (!value) {
+            throw new McpFailure(
+              `A secret referenced by MCP server “${server.name}” is missing. Update credentials in MCP settings.`
+            )
+          }
+          secretValues.push(value)
+          // Remove any case-insensitive plain duplicate so secret bindings always win on conflict.
+          const lower = item.name.toLowerCase()
+          for (const existingKey of Object.keys(extraHeaders)) {
+            if (existingKey.toLowerCase() === lower) {
+              delete extraHeaders[existingKey]
+            }
+          }
+          extraHeaders[item.name] = `${item.prefix}${value}`
+        }
       }
-      return { extraHeaders, secretValues }
+      return Object.keys(extraHeaders).length > 0
+        ? { extraHeaders, secretValues }
+        : { secretValues }
     }
-    if (server.transport === 'stdio' && server.secretEnv?.length) {
+    const extraEnv: Record<string, string> = server.env ? { ...server.env } : {}
+    if (server.secretEnv?.length) {
       if (!this.#secretResolver) {
         throw new McpFailure(
           `Secrets vault is unavailable for MCP server “${server.name}”. Update credentials in MCP settings.`
         )
       }
-      const extraEnv: Record<string, string> = {}
       for (const item of server.secretEnv) {
         const value = this.#secretResolver.resolve(item.secretId)
         if (!value) {
@@ -314,11 +414,11 @@ class McpServers implements McpToolSource {
           )
         }
         secretValues.push(value)
+        // Secret bindings always override plain env vars on conflict.
         extraEnv[item.envVar] = value
       }
-      return { extraEnv, secretValues }
     }
-    return { secretValues }
+    return Object.keys(extraEnv).length > 0 ? { extraEnv, secretValues } : { secretValues }
   }
 
   getSecretConsumers(secretId: string): SecretConsumer[] {
@@ -606,7 +706,7 @@ class McpServers implements McpToolSource {
 
   list(): McpSavedServer[] {
     return McpServersSchema.parse(
-      this.#store.value.entries.map(({ server, catalog, revision }) => {
+      this.#store.value.entries.map(({ server, catalog, revision, protocolMode: savedMode }) => {
         const pooled = this.#pool.get(server.id)
         const connection = pooled?.revision === revision ? pooled.connection : undefined
         const connectionStatus =
@@ -617,9 +717,29 @@ class McpServers implements McpToolSource {
               : connection.catalogDirty
                 ? 'changed'
                 : 'active'
-        return { ...server, discovery: catalog, connectionStatus }
+        const protocolMode =
+          connection?.protocolMode ?? this.#resolveProtocolMode(server.id, revision, savedMode)
+        const discovery: McpDiscovery = {
+          ...catalog,
+          tools: catalog.tools.map((tool) => {
+            const summary = tool.inputSummary ?? summarizeInputSchema(tool.inputSchema)
+            return summary ? { ...tool, inputSummary: summary } : tool
+          })
+        }
+        const savedServer: McpSavedServer = { ...server, discovery, connectionStatus }
+        if (protocolMode !== undefined) savedServer.protocolMode = protocolMode
+        return savedServer
       })
     )
+  }
+
+  marketplace(request?: McpMarketplaceRequest): Promise<McpMarketplaceResponse> {
+    return this.#marketplace.fetch(request)
+  }
+
+  async disconnect(serverId: string): Promise<McpSavedServer[]> {
+    await this.#evictPooled(serverId)
+    return this.list()
   }
 
   async discover(input: McpServer, signal?: AbortSignal): Promise<McpDiscovery> {
@@ -775,7 +895,7 @@ class McpServers implements McpToolSource {
             annotations,
             schemaBytes,
             timeoutMs: effectiveServerTimeout,
-            target: target(server),
+            target: displayTarget(server),
             assertCallable,
             call: async (args, signal) => {
               assertCallable(args)

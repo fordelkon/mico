@@ -1,5 +1,8 @@
 import { homedir } from 'node:os'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import {
+  StdioClientTransport,
+  getDefaultEnvironment
+} from '@modelcontextprotocol/sdk/client/stdio.js'
 import {
   StreamableHTTPClientTransport,
   StreamableHTTPError
@@ -315,15 +318,8 @@ class Connection {
     const extraHeaders = options?.extraHeaders
     const stdioEnv =
       server.transport === 'stdio' && options?.extraEnv && Object.keys(options.extraEnv).length > 0
-        ? { ...process.env, ...options.extraEnv }
+        ? { ...getDefaultEnvironment(), ...options.extraEnv }
         : undefined
-    const filteredStdioEnv: Record<string, string> | undefined = stdioEnv
-      ? Object.fromEntries(
-          Object.entries(stdioEnv).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined
-          )
-        )
-      : undefined
     if (server.transport === 'stdio') {
       const stdioOptions: ConstructorParameters<typeof StdioClientTransport>[0] = {
         command: server.command,
@@ -332,7 +328,7 @@ class Connection {
         stderr: 'ignore',
         maxBufferSize: maxBytes
       }
-      if (filteredStdioEnv) stdioOptions.env = filteredStdioEnv
+      if (stdioEnv) stdioOptions.env = stdioEnv
       this.#transport = new StdioClientTransport(stdioOptions)
     } else {
       this.#transport = new StreamableHTTPClientTransport(new URL(server.url), {

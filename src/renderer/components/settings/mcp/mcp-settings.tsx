@@ -28,6 +28,9 @@ import {
   InputGroupInput,
   RadioSelect,
   Spinner,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   Textarea,
   Toggle
 } from '@mico/ui'
@@ -39,6 +42,9 @@ import {
   MAX_MCP_SERVERS,
   MAX_MCP_TIMEOUT_MS,
   type McpDiscovery,
+  type McpMarketplaceServer,
+  McpPlainEnvSchema,
+  McpPlainHeadersSchema,
   type McpSavedServer,
   type McpSecretEnv,
   McpSecretEnvSchema,
@@ -46,7 +52,6 @@ import {
   McpSecretHeaderSchema,
   type McpServer,
   McpServerSchema,
-  type McpToolAnnotations,
   MIN_MCP_TIMEOUT_MS
 } from '@shared/ipc/schemas/mcp'
 import type { SecretEntry } from '@shared/ipc/schemas/secrets'
@@ -55,14 +60,19 @@ import {
   ArrowRightIcon,
   CheckIcon,
   ChevronRightIcon,
+  CopyIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  ServerIcon,
+  StoreIcon,
   Trash2Icon,
+  UnplugIcon,
   XIcon
 } from 'lucide-react'
 import * as React from 'react'
 
+import { cleanIpcMessage } from '../ipc-error'
 import { SettingsNumberInput, SettingsSegmentedControl } from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
@@ -75,7 +85,14 @@ import {
   SettingsSectionCard
 } from '../settings-shell'
 import { ImportServers } from './import-servers'
-import { useMcpServers } from './use-mcp-servers'
+import {
+  InlineSecretCreator,
+  McpInstallDialog,
+  ToolAnnotationBadges,
+  ToolInputSummaryDisclosure
+} from './mcp-install-dialog'
+import { McpMarketplace } from './mcp-marketplace'
+import { EMPTY_RUNTIMES, useMcpMarketplace, useMcpServers } from './use-mcp-servers'
 
 const DEFAULT_MCP_POLICY = AgentSettingsSchema.parse({}).mcp
 const SERVERS_VISIBLE_CAP = 10
@@ -86,17 +103,40 @@ const SECRET_PREFIX_OPTIONS: readonly { value: McpSecretHeader['prefix']; label:
   { value: 'Basic ', label: 'Basic' }
 ]
 
-function ToolAnnotationBadges({
-  annotations
-}: {
-  annotations?: McpToolAnnotations
-}): React.JSX.Element | null {
-  if (!annotations?.destructiveHint) return null
-  return (
-    <Badge ink={false} size="sm" variant="destructive">
-      Destructive
-    </Badge>
-  )
+type ExportedHttpServer = {
+  url: string
+  headers?: Record<string, string>
+}
+
+type ExportedStdioServer = {
+  command: string
+  args?: string[]
+  env?: Record<string, string>
+}
+
+/** Builds a sanitized Claude Desktop-compatible `mcpServers` JSON export with secret placeholders. */
+function buildSanitizedServerJson(server: McpSavedServer): string {
+  if (server.transport === 'http') {
+    const headers: Record<string, string> = server.headers ? { ...server.headers } : {}
+    for (const item of server.secretHeaders ?? []) {
+      const placeholderName = item.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')
+      headers[item.name] = `${item.prefix}\${${placeholderName}}`
+    }
+    const entry: ExportedHttpServer = { url: server.url }
+    if (Object.keys(headers).length > 0) entry.headers = headers
+    return JSON.stringify({ mcpServers: { [server.name]: entry } }, null, 2)
+  }
+
+  const env: Record<string, string> = server.env ? { ...server.env } : {}
+  for (const item of server.secretEnv ?? []) {
+    env[item.envVar] = `\${${item.envVar}}`
+  }
+  const entry: ExportedStdioServer = {
+    command: server.command
+  }
+  if (server.args.length > 0) entry.args = [...server.args]
+  if (Object.keys(env).length > 0) entry.env = env
+  return JSON.stringify({ mcpServers: { [server.name]: entry } }, null, 2)
 }
 
 function GlobalMcpDefaults(): React.JSX.Element | null {
@@ -112,64 +152,66 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
     (mcp.catalogTtlSeconds !== DEFAULT_MCP_POLICY.catalogTtlSeconds ? 1 : 0)
 
   return (
-    <SettingsAdvancedDisclosure
-      customizedCount={customizedCount}
-      onReset={() => {
-        void patch({ mcp: DEFAULT_MCP_POLICY })
-      }}
-      placement="standalone"
-      resetDisabled={saving}
-      resetLabel="Reset MCP defaults"
-      title="Global MCP defaults"
-    >
-      <SettingsRow
-        help="Default timeout for discovery and tool calls unless overridden per server (5–120 sec)."
-        htmlFor={timeoutId}
-        title="Default request timeout"
+    <div data-settings-anchor="settings-mcp-defaults" id="settings-mcp-defaults">
+      <SettingsAdvancedDisclosure
+        customizedCount={customizedCount}
+        onReset={() => {
+          void patch({ mcp: DEFAULT_MCP_POLICY })
+        }}
+        placement="standalone"
+        resetDisabled={saving}
+        resetLabel="Reset MCP defaults"
+        title="Global MCP defaults"
       >
-        <SettingsNumberInput
-          aria-label="Default MCP request timeout (seconds)"
-          coarseStep={15}
-          id={timeoutId}
-          max={120}
-          min={5}
-          onCommit={(next) => {
-            if (next === null) return undefined
-            return patch((current) => ({
-              mcp: { ...current.mcp, defaultTimeoutSeconds: next }
-            }))
-          }}
-          step={5}
-          unit="sec"
-          value={mcp.defaultTimeoutSeconds}
-        />
-      </SettingsRow>
-      <SettingsRow
-        help="How long a verified tool list is trusted before re-checking. Leave empty to check every call."
-        htmlFor={ttlId}
-        title="Re-verify tool list after"
-      >
-        <SettingsNumberInput
-          aria-label="Re-verify tool list after (seconds)"
-          clearLabel="Verify tool list on every call"
-          coarseStep={60}
-          emptyStartValue={30}
-          id={ttlId}
-          max={300}
-          min={1}
-          nullable
-          onCommit={(next) =>
-            patch((current) => ({
-              mcp: { ...current.mcp, catalogTtlSeconds: next ?? 0 }
-            }))
-          }
-          placeholder="Every call"
-          step={10}
-          unit="sec"
-          value={mcp.catalogTtlSeconds === 0 ? null : mcp.catalogTtlSeconds}
-        />
-      </SettingsRow>
-    </SettingsAdvancedDisclosure>
+        <SettingsRow
+          help="Default timeout for discovery and tool calls unless overridden per server (5–120 sec)."
+          htmlFor={timeoutId}
+          title="Default request timeout"
+        >
+          <SettingsNumberInput
+            aria-label="Default MCP request timeout (seconds)"
+            coarseStep={15}
+            id={timeoutId}
+            max={120}
+            min={5}
+            onCommit={(next) => {
+              if (next === null) return undefined
+              return patch((current) => ({
+                mcp: { ...current.mcp, defaultTimeoutSeconds: next }
+              }))
+            }}
+            step={5}
+            unit="sec"
+            value={mcp.defaultTimeoutSeconds}
+          />
+        </SettingsRow>
+        <SettingsRow
+          help="How long a verified tool list is trusted before re-checking. Leave empty to check every call."
+          htmlFor={ttlId}
+          title="Re-verify tool list after"
+        >
+          <SettingsNumberInput
+            aria-label="Re-verify tool list after (seconds)"
+            clearLabel="Verify tool list on every call"
+            coarseStep={60}
+            emptyStartValue={30}
+            id={ttlId}
+            max={300}
+            min={1}
+            nullable
+            onCommit={(next) =>
+              patch((current) => ({
+                mcp: { ...current.mcp, catalogTtlSeconds: next ?? 0 }
+              }))
+            }
+            placeholder="Every call"
+            step={10}
+            unit="sec"
+            value={mcp.catalogTtlSeconds === 0 ? null : mcp.catalogTtlSeconds}
+          />
+        </SettingsRow>
+      </SettingsAdvancedDisclosure>
+    </div>
   )
 }
 
@@ -205,19 +247,39 @@ function countSelectedTools(servers: readonly McpSavedServer[], excludeId?: stri
 }
 
 function McpSettings(): React.JSX.Element {
-  const { servers, busy, error, reload, accept, remove, toggleEnabled } = useMcpServers()
+  const { servers, busy, error, reload, accept, remove, toggleEnabled, toggleTool, disconnect } =
+    useMcpServers()
+  const marketplace = useMcpMarketplace()
+  const [activeTab, setActiveTab] = React.useState<'installed' | 'marketplace'>('installed')
+  const [marketplaceRequested, setMarketplaceRequested] = React.useState(false)
+  const [installPreset, setInstallPreset] = React.useState<McpMarketplaceServer | null>(null)
   const [editing, setEditing] = React.useState<McpSavedServer>()
+  const [importQueue, setImportQueue] = React.useState<McpServer[]>([])
+  const [importTotal, setImportTotal] = React.useState(0)
   const [serverToRemove, setServerToRemove] = React.useState<McpSavedServer | null>(null)
   const [query, setQuery] = React.useState('')
   const [status, setStatus] = React.useState<'all' | 'enabled' | 'disabled'>('all')
   const [showAllServers, setShowAllServers] = React.useState(false)
 
+  const openMarketplaceTab = React.useCallback((): void => {
+    setActiveTab('marketplace')
+    if (!marketplaceRequested) {
+      setMarketplaceRequested(true)
+      void marketplace.load()
+    }
+  }, [marketplace, marketplaceRequested])
+
   const normalizedQuery = query.trim().toLowerCase()
   const visibleServers =
     servers?.flatMap((server) => {
       if (status !== 'all' && (status === 'enabled') !== server.enabled) return []
-      const destination = server.transport === 'http' ? server.url : server.command
-      const matchesServer = [server.name, destination].some((value) =>
+      const destination =
+        server.transport === 'http'
+          ? server.url
+          : server.args.length > 0
+            ? `${server.command} ${server.args.join(' ')}`
+            : server.command
+      const matchesServer = [server.name, server.description ?? '', destination].some((value) =>
         value.toLowerCase().includes(normalizedQuery)
       )
       const tools = server.discovery?.tools ?? []
@@ -245,12 +307,38 @@ function McpSettings(): React.JSX.Element {
   const serverCount = servers?.length ?? 0
   const totalAllowedTools = servers ? countSelectedTools(servers) : 0
   const approachingToolLimit = totalAllowedTools >= Math.floor(MAX_MCP_ALLOWED_TOOLS * 0.85)
+
+  const startManualEdit = (server: McpSavedServer): void => {
+    setImportQueue([])
+    setImportTotal(0)
+    setEditing(server)
+  }
+
+  const startImportReview = (first: McpServer, remainingQueue?: McpServer[]): void => {
+    const queue = remainingQueue ?? []
+    setImportQueue(queue)
+    setImportTotal(queue.length > 0 ? queue.length + 1 : 0)
+    setEditing(first)
+  }
+
+  const advanceImportQueue = (): void => {
+    const [next, ...rest] = importQueue
+    if (next) {
+      setImportQueue(rest)
+      setEditing(next)
+      return
+    }
+    setImportQueue([])
+    setImportTotal(0)
+    setEditing(undefined)
+  }
+
   const addServer = (
     <Button
       className="shrink-0 whitespace-nowrap"
       disabled={busy || serverCount >= MAX_MCP_SERVERS}
       ink={true}
-      onClick={() => setEditing(blankServer())}
+      onClick={() => startManualEdit(blankServer())}
       size="sm"
       type="button"
     >
@@ -259,25 +347,40 @@ function McpSettings(): React.JSX.Element {
     </Button>
   )
   const importServers = (
-    <ImportServers disabled={busy || serverCount >= MAX_MCP_SERVERS} onSelect={setEditing} />
+    <ImportServers disabled={busy || serverCount >= MAX_MCP_SERVERS} onSelect={startImportReview} />
   )
 
   return (
     <>
       <SettingsPageShell
         actions={
-          !editing && serverCount > 0 ? (
+          !editing && (activeTab === 'marketplace' || serverCount > 0) ? (
             <>
               {importServers}
               {addServer}
             </>
           ) : undefined
         }
-        description="Connect external MCP servers and approve the tools they expose."
+        description="Browse curated MCP servers, connect custom endpoints, and approve exposed tools."
         title="MCP servers"
       >
         {editing ? (
           <ServerEditor
+            importQueueBanner={
+              importTotal > 1
+                ? {
+                    current: importTotal - importQueue.length,
+                    total: importTotal,
+                    hasNext: importQueue.length > 0,
+                    onSkip: advanceImportQueue,
+                    onStop: () => {
+                      setImportQueue([])
+                      setImportTotal(0)
+                      setEditing(undefined)
+                    }
+                  }
+                : undefined
+            }
             initial={editing}
             key={editing.id}
             onClose={(updated) => {
@@ -285,162 +388,234 @@ function McpSettings(): React.JSX.Element {
                 accept(updated)
                 setQuery('')
                 setStatus('all')
+                setActiveTab('installed')
               }
+              if (updated && importQueue.length > 0) {
+                advanceImportQueue()
+                return
+              }
+              setImportQueue([])
+              setImportTotal(0)
               setEditing(undefined)
             }}
             otherServersToolCount={servers ? countSelectedTools(servers, editing.id) : 0}
           />
         ) : (
           <>
-            {error ? (
-              <SettingsAlert
-                action={
-                  <Button
-                    disabled={busy}
-                    ink={false}
-                    onClick={() => {
-                      void reload()
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    Reload servers
-                  </Button>
+            <Tabs
+              onValueChange={(next) => {
+                if (next === 'marketplace') {
+                  openMarketplaceTab()
+                } else {
+                  setActiveTab('installed')
                 }
-                variant="destructive"
-              >
-                {error}
-              </SettingsAlert>
-            ) : null}
-            {!servers && busy ? (
-              <SettingsSectionCard aria-label="Loading MCP servers" padded={false}>
-                <SettingsRowsSkeleton label="Loading MCP servers" />
-              </SettingsSectionCard>
-            ) : null}
-            {servers ? (
-              servers.length === 0 ? (
-                <SettingsSectionCard aria-label="Empty MCP servers" padded={false}>
-                  <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
-                    <EmptyHeader>
-                      <EmptyTitle>No servers configured</EmptyTitle>
-                      <EmptyDescription>
-                        Connect an HTTP endpoint or a trusted local command to discover its tools.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent className="flex-row flex-wrap justify-center">
-                      {addServer}
-                      {importServers}
-                    </EmptyContent>
-                  </Empty>
-                </SettingsSectionCard>
-              ) : (
-                <SettingsSectionCard
-                  aria-label="MCP servers list"
-                  contentClassName="overflow-hidden rounded-xl"
-                  padded={false}
-                >
-                  <div className="flex flex-wrap items-center gap-2.5 border-b border-border-hairline bg-surface-well px-4 py-3">
-                    <InputGroup
-                      className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
-                      ink={false}
+              }}
+              value={activeTab}
+            >
+              <TabsList aria-label="MCP sections" className="w-full sm:w-fit" variant="segmented">
+                <TabsTrigger value="installed">
+                  <ServerIcon aria-hidden="true" className="size-3.5" />
+                  Installed ({serverCount})
+                </TabsTrigger>
+                <TabsTrigger value="marketplace">
+                  <StoreIcon aria-hidden="true" className="size-3.5" />
+                  Marketplace
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            {activeTab === 'marketplace' ? (
+              <McpMarketplace
+                data={marketplace.data}
+                disabled={busy || serverCount >= MAX_MCP_SERVERS}
+                error={marketplace.error}
+                installedServers={servers ?? []}
+                loading={marketplace.loading}
+                onInstall={(preset) => setInstallPreset(preset)}
+                onRefresh={() => {
+                  setMarketplaceRequested(true)
+                  void marketplace.load({ refresh: true })
+                }}
+                refreshing={marketplace.refreshing}
+              />
+            ) : (
+              <>
+                {error ? (
+                  <SettingsAlert
+                    action={
+                      <Button
+                        disabled={busy}
+                        ink={false}
+                        onClick={() => {
+                          void reload()
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Reload servers
+                      </Button>
+                    }
+                    variant="destructive"
+                  >
+                    {error}
+                  </SettingsAlert>
+                ) : null}
+                {!servers && busy ? (
+                  <SettingsSectionCard aria-label="Loading MCP servers" padded={false}>
+                    <SettingsRowsSkeleton label="Loading MCP servers" />
+                  </SettingsSectionCard>
+                ) : null}
+                {servers ? (
+                  servers.length === 0 ? (
+                    <SettingsSectionCard
+                      anchorId="settings-mcp-servers"
+                      aria-label="Empty MCP servers"
+                      padded={false}
                     >
-                      <InputGroupAddon>
-                        <SearchIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
-                      </InputGroupAddon>
-                      <InputGroupInput
-                        aria-label="Search servers and tools"
-                        onChange={(event) => setQuery(event.target.value)}
-                        placeholder="Search servers and tools…"
-                        value={query}
-                      />
-                      {query ? (
-                        <InputGroupAddon align="inline-end">
-                          <InputGroupButton
-                            aria-label="Clear search"
-                            onClick={() => setQuery('')}
-                            size="icon-xs"
-                          >
-                            <XIcon aria-hidden="true" className="size-3" />
-                          </InputGroupButton>
-                        </InputGroupAddon>
-                      ) : null}
-                    </InputGroup>
-                    <RadioSelect
-                      aria-label="Filter by server status"
-                      ink={false}
-                      onValueChange={setStatus}
-                      options={statusFilterOptions}
-                      value={status}
-                    />
-                    <IconTooltipButton
-                      className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                      disabled={busy}
-                      icon={<RefreshCwIcon aria-hidden="true" className="size-3.5" />}
-                      ink={false}
-                      label="Refresh server status"
-                      onClick={() => void reload()}
-                      size="icon"
-                      type="button"
-                      variant="ghost"
-                    />
-                  </div>
-                  {visibleServers.length === 0 ? (
-                    <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
-                      <EmptyHeader>
-                        <EmptyTitle>No matching servers</EmptyTitle>
-                        <EmptyDescription>No servers match these filters.</EmptyDescription>
-                      </EmptyHeader>
-                      {query || status !== 'all' ? (
-                        <EmptyContent>
+                      <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
+                        <EmptyHeader>
+                          <EmptyTitle>No servers configured</EmptyTitle>
+                          <EmptyDescription>
+                            Install a curated server from the Marketplace, or connect an HTTP
+                            endpoint or trusted local command to discover its tools.
+                          </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent className="flex-row flex-wrap justify-center">
                           <Button
-                            ink={false}
-                            onClick={() => {
-                              setQuery('')
-                              setStatus('all')
-                            }}
-                            size="xs"
+                            disabled={busy}
+                            ink={true}
+                            onClick={openMarketplaceTab}
+                            size="sm"
                             type="button"
-                            variant="outline"
                           >
-                            Reset filters
+                            <StoreIcon aria-hidden="true" />
+                            Browse Marketplace
                           </Button>
+                          {addServer}
+                          {importServers}
                         </EmptyContent>
-                      ) : null}
-                    </Empty>
+                      </Empty>
+                    </SettingsSectionCard>
                   ) : (
-                    <div className="divide-y divide-border-hairline">
-                      {displayedServers.map(({ server, destination, tools, matching }) => (
-                        <ServerRow
-                          busy={busy}
-                          destination={destination}
-                          key={server.id}
-                          matching={matching}
-                          onEdit={() => setEditing(server)}
-                          onRemove={() => setServerToRemove(server)}
-                          onToggle={(enabled) => void toggleEnabled(server, enabled)}
-                          server={server}
-                          tools={tools}
+                    <SettingsSectionCard
+                      anchorId="settings-mcp-servers"
+                      aria-label="MCP servers list"
+                      contentClassName="overflow-hidden rounded-xl"
+                      padded={false}
+                    >
+                      <div className="flex flex-wrap items-center gap-2.5 border-b border-border-hairline bg-surface-well px-4 py-3">
+                        <InputGroup
+                          className="min-w-0 flex-1 basis-52 border-border-subtle bg-surface-primary shadow-none"
+                          ink={false}
+                        >
+                          <InputGroupAddon>
+                            <SearchIcon
+                              aria-hidden="true"
+                              className="size-3.5 text-text-tertiary"
+                            />
+                          </InputGroupAddon>
+                          <InputGroupInput
+                            aria-label="Search servers and tools"
+                            onChange={(event) => setQuery(event.target.value)}
+                            placeholder="Search servers and tools…"
+                            value={query}
+                          />
+                          {query ? (
+                            <InputGroupAddon align="inline-end">
+                              <InputGroupButton
+                                aria-label="Clear search"
+                                onClick={() => setQuery('')}
+                                size="icon-xs"
+                              >
+                                <XIcon aria-hidden="true" className="size-3" />
+                              </InputGroupButton>
+                            </InputGroupAddon>
+                          ) : null}
+                        </InputGroup>
+                        <RadioSelect
+                          aria-label="Filter by server status"
+                          ink={false}
+                          onValueChange={setStatus}
+                          options={statusFilterOptions}
+                          value={status}
                         />
-                      ))}
-                      {visibleServers.length > SERVERS_VISIBLE_CAP ? (
-                        <div className="flex justify-center px-4 py-2">
-                          <Button
-                            ink={false}
-                            onClick={() => setShowAllServers((prev) => !prev)}
-                            size="xs"
-                            type="button"
-                            variant="ghost"
-                          >
-                            {showAllServers ? 'Show less' : `Show more (${hiddenServersCount})`}
-                          </Button>
+                        <IconTooltipButton
+                          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                          disabled={busy}
+                          icon={<RefreshCwIcon aria-hidden="true" className="size-3.5" />}
+                          ink={false}
+                          label="Refresh server status"
+                          onClick={() => void reload()}
+                          size="icon"
+                          type="button"
+                          variant="ghost"
+                        />
+                      </div>
+                      {visibleServers.length === 0 ? (
+                        <Empty className="rounded-none border-0 bg-transparent py-12" ink={false}>
+                          <EmptyHeader>
+                            <EmptyTitle>No matching servers</EmptyTitle>
+                            <EmptyDescription>No servers match these filters.</EmptyDescription>
+                          </EmptyHeader>
+                          {query || status !== 'all' ? (
+                            <EmptyContent>
+                              <Button
+                                ink={false}
+                                onClick={() => {
+                                  setQuery('')
+                                  setStatus('all')
+                                }}
+                                size="xs"
+                                type="button"
+                                variant="outline"
+                              >
+                                Reset filters
+                              </Button>
+                            </EmptyContent>
+                          ) : null}
+                        </Empty>
+                      ) : (
+                        <div className="divide-y divide-border-hairline">
+                          {displayedServers.map(({ server, destination, tools, matching }) => (
+                            <ServerRow
+                              busy={busy}
+                              destination={destination}
+                              key={server.id}
+                              matching={matching}
+                              onDisconnect={() => void disconnect(server.id)}
+                              onEdit={() => startManualEdit(server)}
+                              onRemove={() => setServerToRemove(server)}
+                              onToggle={(enabled) => void toggleEnabled(server, enabled)}
+                              onToggleTool={(toolName, allowed) =>
+                                void toggleTool(server, toolName, allowed)
+                              }
+                              server={server}
+                              tools={tools}
+                              totalAllowedTools={totalAllowedTools}
+                            />
+                          ))}
+                          {visibleServers.length > SERVERS_VISIBLE_CAP ? (
+                            <div className="flex justify-center px-4 py-2">
+                              <Button
+                                ink={false}
+                                onClick={() => setShowAllServers((prev) => !prev)}
+                                size="xs"
+                                type="button"
+                                variant="ghost"
+                              >
+                                {showAllServers ? 'Show less' : `Show more (${hiddenServersCount})`}
+                              </Button>
+                            </div>
+                          ) : null}
                         </div>
-                      ) : null}
-                    </div>
-                  )}
-                </SettingsSectionCard>
-              )
-            ) : null}
+                      )}
+                    </SettingsSectionCard>
+                  )
+                ) : null}
+              </>
+            )}
+
             {serverCount >= MAX_MCP_SERVERS ? (
               <SettingsAlert role="note" variant="warning">
                 Server limit reached ({MAX_MCP_SERVERS}). Remove a server to add another.
@@ -455,6 +630,28 @@ function McpSettings(): React.JSX.Element {
           </>
         )}
       </SettingsPageShell>
+
+      <McpInstallDialog
+        availableRuntimes={marketplace.data?.availableRuntimes ?? EMPTY_RUNTIMES}
+        onCustomize={(draft, discovery) => {
+          setInstallPreset(null)
+          startManualEdit(discovery ? { ...draft, discovery } : draft)
+        }}
+        onInstalled={(updated) => {
+          accept(updated)
+          setInstallPreset(null)
+          setQuery('')
+          setStatus('all')
+          setActiveTab('installed')
+        }}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setInstallPreset(null)
+        }}
+        open={installPreset !== null}
+        otherServersToolCount={totalAllowedTools}
+        server={installPreset}
+      />
+
       <AlertDialog
         onOpenChange={(open) => {
           if (!open) setServerToRemove(null)
@@ -492,27 +689,88 @@ function McpSettings(): React.JSX.Element {
   )
 }
 
+function ConnectionStatusBadge({ server }: { server: McpSavedServer }): React.JSX.Element | null {
+  if (!server.enabled) {
+    return <span className="text-xs text-text-tertiary">Disabled</span>
+  }
+  switch (server.connectionStatus) {
+    case 'active':
+      return (
+        <Badge ink={false} size="sm" variant="success">
+          Active
+        </Badge>
+      )
+    case 'opening':
+      return (
+        <Badge ink={false} size="sm" variant="secondary">
+          <Spinner className="size-2.5" />
+          Connecting
+        </Badge>
+      )
+    case 'changed':
+      return (
+        <Badge ink={false} size="sm" variant="warning">
+          Catalog changed
+        </Badge>
+      )
+    case 'idle':
+      return (
+        <Badge ink={false} size="sm" variant="outline">
+          Idle
+        </Badge>
+      )
+    default:
+      return null
+  }
+}
+
 function ServerRow({
   server,
   destination,
   tools,
   matching,
   busy,
+  totalAllowedTools,
+  onDisconnect,
   onEdit,
   onRemove,
-  onToggle
+  onToggle,
+  onToggleTool
 }: {
   server: McpSavedServer
   destination: string
   tools: McpDiscovery['tools']
   matching: boolean
   busy: boolean
+  totalAllowedTools: number
+  onDisconnect: () => void
   onEdit: () => void
   onRemove: () => void
   onToggle: (enabled: boolean) => void
+  onToggleTool: (toolName: string, allowed: boolean) => void
 }): React.JSX.Element {
+  const [copied, setCopied] = React.useState(false)
+  const copyTimerRef = React.useRef<number | null>(null)
   const canEnable = server.allowedTools.length > 0 && Boolean(server.catalogId)
-  const catalogChanged = server.enabled && server.connectionStatus === 'changed'
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  const handleCopyJson = (): void => {
+    const json = buildSanitizedServerJson(server)
+    if (!navigator.clipboard?.writeText) return
+    void navigator.clipboard
+      .writeText(json)
+      .then(() => {
+        setCopied(true)
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
+      })
+      .catch(() => undefined)
+  }
 
   return (
     <section aria-label={server.name}>
@@ -536,26 +794,32 @@ function ServerRow({
             onClick={onEdit}
             type="button"
           >
-            <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="min-w-0 flex-1 space-y-1">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-sm font-medium text-text-primary wrap-anywhere">
                   {server.name}
                 </span>
-                {!server.enabled ? (
-                  <span className="text-xs text-text-tertiary">Disabled</span>
-                ) : null}
-                {catalogChanged ? (
-                  <Badge ink={false} size="sm" variant="warning">
-                    Catalog changed
+                <ConnectionStatusBadge server={server} />
+                {server.protocolMode ? (
+                  <Badge ink={false} size="sm" variant="outline">
+                    {server.protocolMode === 'modern' ? 'Modern' : 'Legacy'}
                   </Badge>
                 ) : null}
               </span>
-              <span className="block font-mono text-xs text-text-tertiary wrap-anywhere" dir="ltr">
+              {server.description ? (
+                <span className="block line-clamp-1 text-xs text-text-secondary">
+                  {server.description}
+                </span>
+              ) : null}
+              <span
+                className="inline-block max-w-full truncate rounded-md bg-surface-well px-1.5 py-0.5 font-mono text-[11px] text-text-tertiary"
+                dir="ltr"
+              >
                 {destination}
               </span>
             </span>
           </button>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             {tools.length ? (
               <CollapsibleTrigger
                 aria-label={`Tools for ${server.name}, ${server.allowedTools.length} of ${server.discovery?.tools.length} selected`}
@@ -573,6 +837,34 @@ function ServerRow({
             ) : (
               <span className="px-1.5 text-xs text-text-tertiary">No tools</span>
             )}
+            {server.connectionStatus === 'active' ? (
+              <IconTooltipButton
+                className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                disabled={busy}
+                icon={<UnplugIcon aria-hidden="true" className="size-3.5" />}
+                ink={false}
+                label={`Disconnect ${server.name}`}
+                onClick={onDisconnect}
+                size="icon-sm"
+                type="button"
+              />
+            ) : null}
+            <IconTooltipButton
+              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+              disabled={busy}
+              icon={
+                copied ? (
+                  <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
+                ) : (
+                  <CopyIcon aria-hidden="true" className="size-3.5" />
+                )
+              }
+              ink={false}
+              label={`Copy JSON for ${server.name}`}
+              onClick={handleCopyJson}
+              size="icon-sm"
+              type="button"
+            />
             <IconTooltipButton
               className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
               disabled={busy}
@@ -595,32 +887,51 @@ function ServerRow({
         <CollapsibleContent ink={false}>
           <div className="border-t border-border-hairline px-4 pt-2 pb-3">
             <ul className="max-h-[36vh] divide-y divide-border-hairline overflow-y-auto">
-              {tools.map(({ name, description, annotations }) => {
+              {tools.map(({ name, description, annotations, inputSummary }) => {
                 const selected = server.allowedTools.includes(name)
+                const atQuota = !selected && totalAllowedTools >= MAX_MCP_ALLOWED_TOOLS
+                const checkboxId = `row-tool-${server.id}-${name}`
                 return (
                   <li className="py-2 pr-2 wrap-anywhere" key={name}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-xs font-medium text-text-primary">
-                          {name}
-                        </span>
-                        <ToolAnnotationBadges annotations={annotations} />
+                    <div className="flex items-start gap-2.5">
+                      <Checkbox
+                        aria-label={`Allow ${name} on ${server.name}`}
+                        checked={selected}
+                        className="mt-0.5"
+                        disabled={busy || !server.catalogId || atQuota}
+                        id={checkboxId}
+                        ink={false}
+                        onCheckedChange={(next) => onToggleTool(name, next === true)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            className="flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5"
+                            htmlFor={checkboxId}
+                          >
+                            <span className="font-mono text-xs font-medium text-text-primary">
+                              {name}
+                            </span>
+                            <ToolAnnotationBadges annotations={annotations} />
+                          </label>
+                          <span
+                            className={
+                              selected
+                                ? 'shrink-0 text-xs text-text-secondary'
+                                : 'shrink-0 text-xs text-text-tertiary'
+                            }
+                          >
+                            {selected ? 'Selected' : 'Not selected'}
+                          </span>
+                        </div>
+                        {description ? (
+                          <p className="mt-1 text-xs leading-relaxed whitespace-pre-wrap text-text-secondary">
+                            {description}
+                          </p>
+                        ) : null}
+                        <ToolInputSummaryDisclosure inputSummary={inputSummary} />
                       </div>
-                      <span
-                        className={
-                          selected
-                            ? 'shrink-0 text-xs text-text-secondary'
-                            : 'shrink-0 text-xs text-text-tertiary'
-                        }
-                      >
-                        {selected ? 'Selected' : 'Not selected'}
-                      </span>
                     </div>
-                    {description ? (
-                      <p className="mt-1 text-xs leading-relaxed whitespace-pre-wrap text-text-secondary">
-                        {description}
-                      </p>
-                    ) : null}
                   </li>
                 )
               })}
@@ -696,14 +1007,24 @@ function CatalogChanges({
   )
 }
 
+type ImportQueueBanner = {
+  readonly current: number
+  readonly total: number
+  readonly hasNext: boolean
+  readonly onSkip: () => void
+  readonly onStop: () => void
+}
+
 function ServerEditor({
   initial,
   onClose,
-  otherServersToolCount
+  otherServersToolCount,
+  importQueueBanner
 }: {
   initial: McpSavedServer
   onClose: (servers?: McpSavedServer[]) => void
   otherServersToolCount: number
+  importQueueBanner?: ImportQueueBanner
 }): React.JSX.Element {
   const navigate = useSettingsNavigation()
   const editorRootRef = React.useRef<HTMLDivElement>(null)
@@ -714,6 +1035,9 @@ function ServerEditor({
   const [query, setQuery] = React.useState('')
   const [readOnlyFilter, setReadOnlyFilter] = React.useState(false)
   const [secrets, setSecrets] = React.useState<SecretEntry[]>([])
+  const [plainFieldKey, setPlainFieldKey] = React.useState('')
+  const [plainFieldValue, setPlainFieldValue] = React.useState('')
+  const [plainBindingError, setPlainBindingError] = React.useState('')
   const [secretFieldKey, setSecretFieldKey] = React.useState('')
   const [secretPrefix, setSecretPrefix] = React.useState<McpSecretHeader['prefix']>('Bearer ')
   const [selectedSecretId, setSelectedSecretId] = React.useState('')
@@ -765,7 +1089,11 @@ function ServerEditor({
   }
 
   const submit = async (action: 'discover' | 'save'): Promise<void> => {
-    const parsed = McpServerSchema.safeParse(draft)
+    const cleanedDraft: McpServer = {
+      ...draft,
+      description: draft.description?.trim() || undefined
+    }
+    const parsed = McpServerSchema.safeParse(cleanedDraft)
     if (!parsed.success) {
       setError(!draft.name.trim() ? 'Enter a server name.' : parsed.error.issues[0].message)
       return
@@ -795,21 +1123,58 @@ function ServerEditor({
         allowedTools: preservedTools,
         enabled: parsed.data.enabled && preservedTools.length > 0
       })
-    } catch {
+    } catch (cause) {
       if (action === 'discover') {
         setCatalog(undefined)
         setDraft({ ...draft, allowedTools: [], enabled: false, catalogId: undefined })
         setError(
-          'Could not discover tools. Check the address, server availability and MCP support, then try again.'
+          cleanIpcMessage(
+            cause,
+            'Could not discover tools. Check the address, server availability and MCP support, then try again.'
+          )
         )
       } else {
         setError(
-          `Could not confirm the saved server. Check the limit of ${MAX_MCP_ALLOWED_TOOLS.toLocaleString()} selected tools across all servers and rediscover tools before retrying.`
+          cleanIpcMessage(
+            cause,
+            `Could not confirm the saved server. Check the limit of ${MAX_MCP_ALLOWED_TOOLS.toLocaleString()} selected tools across all servers and rediscover tools before retrying.`
+          )
         )
       }
     } finally {
       setBusy(undefined)
     }
+  }
+
+  const addPlainBinding = (): void => {
+    const key = plainFieldKey.trim()
+    const value = plainFieldValue.trim()
+    if (draft.transport === 'http') {
+      const nextHeaders = { ...draft.headers, [key]: value }
+      const parsed = McpPlainHeadersSchema.safeParse(nextHeaders)
+      if (!parsed.success) {
+        setPlainBindingError(parsed.error.issues[0]?.message ?? 'Enter a valid non-secret header.')
+        return
+      }
+      setPlainBindingError('')
+      setPlainFieldKey('')
+      setPlainFieldValue('')
+      changeTarget({ ...draft, headers: parsed.data })
+      return
+    }
+
+    const nextEnv = { ...draft.env, [key]: value }
+    const parsed = McpPlainEnvSchema.safeParse(nextEnv)
+    if (!parsed.success) {
+      setPlainBindingError(
+        parsed.error.issues[0]?.message ?? 'Enter a valid non-secret environment variable.'
+      )
+      return
+    }
+    setPlainBindingError('')
+    setPlainFieldKey('')
+    setPlainFieldValue('')
+    changeTarget({ ...draft, env: parsed.data })
   }
 
   const addSecretBinding = (): void => {
@@ -837,7 +1202,7 @@ function ServerEditor({
       setSecretBindingError('')
       setSecretFieldKey('')
       setSelectedSecretId('')
-      setDraft({ ...draft, secretHeaders: [...current, parsed.data] })
+      changeTarget({ ...draft, secretHeaders: [...current, parsed.data] })
       return
     }
 
@@ -863,12 +1228,17 @@ function ServerEditor({
     setSecretBindingError('')
     setSecretFieldKey('')
     setSelectedSecretId('')
-    setDraft({ ...draft, secretEnv: [...current, parsed.data] })
+    changeTarget({ ...draft, secretEnv: [...current, parsed.data] })
   }
 
+  const plainBindingsEntries =
+    draft.transport === 'http'
+      ? Object.entries(draft.headers ?? {})
+      : Object.entries(draft.env ?? {})
   const secretBindingsCount =
     draft.transport === 'http' ? (draft.secretHeaders?.length ?? 0) : (draft.secretEnv?.length ?? 0)
-  const editorAdvancedCount = (draft.timeoutMs !== undefined ? 1 : 0) + secretBindingsCount
+  const editorAdvancedCount =
+    (draft.timeoutMs !== undefined ? 1 : 0) + plainBindingsEntries.length + secretBindingsCount
 
   const hasReadOnlyAnnotations = Boolean(
     catalog?.tools.some((tool) => tool.annotations?.readOnlyHint)
@@ -916,6 +1286,43 @@ function ServerEditor({
           {initial.discovery ? 'Edit server' : 'Add server'}
         </h2>
       </div>
+
+      {importQueueBanner ? (
+        <SettingsAlert
+          action={
+            <div className="flex items-center gap-1.5">
+              {importQueueBanner.hasNext ? (
+                <Button
+                  disabled={busy !== undefined}
+                  ink={false}
+                  onClick={importQueueBanner.onSkip}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  Skip to next
+                </Button>
+              ) : null}
+              <Button
+                disabled={busy !== undefined}
+                ink={false}
+                onClick={importQueueBanner.onStop}
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                Stop importing
+              </Button>
+            </div>
+          }
+          role="status"
+          variant="info"
+        >
+          Reviewing imported server {importQueueBanner.current} of {importQueueBanner.total}. Save
+          to continue to the next server.
+        </SettingsAlert>
+      ) : null}
+
       <fieldset className="min-w-0 space-y-5 text-sm" disabled={busy !== undefined}>
         <SettingsSectionCard contentClassName="overflow-hidden" padded={false}>
           <div className="space-y-5 p-5">
@@ -936,16 +1343,52 @@ function ServerEditor({
                 disabled={busy !== undefined}
                 onValueChange={(transport) => {
                   if (draft.transport === transport) return
+                  setPlainBindingError('')
+                  setSecretBindingError('')
                   changeTarget(
                     transport === 'http'
-                      ? { ...draft, transport, url: '' }
-                      : { ...draft, transport, command: '', args: [] }
+                      ? {
+                          id: draft.id,
+                          name: draft.name,
+                          description: draft.description,
+                          enabled: false,
+                          allowedTools: [],
+                          timeoutMs: draft.timeoutMs,
+                          transport: 'http',
+                          url: ''
+                        }
+                      : {
+                          id: draft.id,
+                          name: draft.name,
+                          description: draft.description,
+                          enabled: false,
+                          allowedTools: [],
+                          timeoutMs: draft.timeoutMs,
+                          transport: 'stdio',
+                          command: '',
+                          args: []
+                        }
                   )
                 }}
                 options={transportOptions}
                 value={draft.transport}
               />
             </div>
+
+            <Field>
+              <FieldLabel htmlFor="mcp-description">Description</FieldLabel>
+              <Input
+                id="mcp-description"
+                ink={false}
+                maxLength={256}
+                onChange={(event) =>
+                  setDraft({ ...draft, description: event.target.value || undefined })
+                }
+                placeholder="Optional summary of what this server provides"
+                value={draft.description ?? ''}
+              />
+            </Field>
+
             {draft.transport === 'http' ? (
               <Field>
                 <div className="flex items-center gap-1.5">
@@ -1030,12 +1473,28 @@ function ServerEditor({
             <SettingsAdvancedDisclosure
               customizedCount={editorAdvancedCount}
               onReset={() => {
+                setPlainBindingError('')
                 setSecretBindingError('')
-                setDraft(
-                  draft.transport === 'http'
-                    ? { ...draft, timeoutMs: undefined, secretHeaders: undefined }
-                    : { ...draft, timeoutMs: undefined, secretEnv: undefined }
-                )
+                const hasTargetBindings = plainBindingsEntries.length > 0 || secretBindingsCount > 0
+                if (draft.transport === 'http') {
+                  const next: McpServer = {
+                    ...draft,
+                    timeoutMs: undefined,
+                    headers: undefined,
+                    secretHeaders: undefined
+                  }
+                  if (hasTargetBindings) changeTarget(next)
+                  else setDraft(next)
+                } else {
+                  const next: McpServer = {
+                    ...draft,
+                    timeoutMs: undefined,
+                    env: undefined,
+                    secretEnv: undefined
+                  }
+                  if (hasTargetBindings) changeTarget(next)
+                  else setDraft(next)
+                }
               }}
               placement="card-footer"
               resetLabel="Reset advanced"
@@ -1065,7 +1524,119 @@ function ServerEditor({
                 />
               </SettingsRow>
 
-              <div className="space-y-3 px-4">
+              <div className="space-y-3 border-t border-border-hairline px-4 pt-4">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-[13px] font-medium text-text-primary">
+                    {draft.transport === 'http'
+                      ? 'Headers (non-secret)'
+                      : 'Environment variables (non-secret)'}
+                  </p>
+                  <SettingsHelpTip
+                    content={
+                      draft.transport === 'http'
+                        ? 'Plain HTTP headers sent with requests. Use Secret HTTP headers below for API keys or tokens.'
+                        : 'Non-secret environment variables passed to the command. Use Secret environment variables below for credentials.'
+                    }
+                    label="About non-secret configuration"
+                  />
+                </div>
+
+                {plainBindingsEntries.length > 0 ? (
+                  <div className="divide-y divide-border-hairline">
+                    {plainBindingsEntries.map(([key, value]) => (
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs first:pt-0 last:pb-0"
+                        key={key}
+                      >
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <code className="font-mono text-text-primary">{key}</code>
+                          <span className="truncate font-mono text-text-secondary">{value}</span>
+                        </div>
+                        <Button
+                          aria-label={`Remove ${draft.transport === 'http' ? 'header' : 'env'} ${key}`}
+                          className="size-6 rounded-md text-text-tertiary hover:bg-danger-surface hover:text-danger"
+                          ink={false}
+                          onClick={() => {
+                            if (draft.transport === 'http') {
+                              const next = { ...draft.headers }
+                              delete next[key]
+                              changeTarget({
+                                ...draft,
+                                headers: Object.keys(next).length ? next : undefined
+                              })
+                            } else {
+                              const next = { ...draft.env }
+                              delete next[key]
+                              changeTarget({
+                                ...draft,
+                                env: Object.keys(next).length ? next : undefined
+                              })
+                            }
+                          }}
+                          size="icon-xs"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <XIcon className="size-3" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <Input
+                    aria-label={
+                      draft.transport === 'http'
+                        ? 'Plain header name'
+                        : 'Plain environment variable name'
+                    }
+                    className="h-8 font-mono text-xs"
+                    ink={false}
+                    maxLength={draft.transport === 'http' ? 128 : 64}
+                    onChange={(event) => {
+                      setPlainBindingError('')
+                      setPlainFieldKey(event.target.value)
+                    }}
+                    placeholder={draft.transport === 'http' ? 'X-Region' : 'LOG_LEVEL'}
+                    value={plainFieldKey}
+                  />
+                  <Input
+                    aria-label={
+                      draft.transport === 'http'
+                        ? 'Plain header value'
+                        : 'Plain environment variable value'
+                    }
+                    className="h-8 font-mono text-xs"
+                    ink={false}
+                    maxLength={1024}
+                    onChange={(event) => {
+                      setPlainBindingError('')
+                      setPlainFieldValue(event.target.value)
+                    }}
+                    placeholder={draft.transport === 'http' ? 'us-east' : 'info'}
+                    value={plainFieldValue}
+                  />
+                  <Button
+                    disabled={!plainFieldKey.trim() || !plainFieldValue.trim()}
+                    ink={false}
+                    onClick={addPlainBinding}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <PlusIcon aria-hidden="true" />
+                    {draft.transport === 'http' ? 'Add plain header' : 'Add plain variable'}
+                  </Button>
+                </div>
+                {plainBindingError ? (
+                  <p className="text-xs text-danger" role="alert">
+                    {plainBindingError}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-3 border-t border-border-hairline px-4 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <p className="text-[13px] font-medium text-text-primary">
@@ -1082,18 +1653,33 @@ function ServerEditor({
                       label="About secret bindings"
                     />
                   </div>
-                  {navigate ? (
-                    <Button
-                      ink={false}
-                      onClick={() => navigate('secrets')}
-                      size="xs"
-                      type="button"
-                      variant="ghost"
-                    >
-                      Manage secrets
-                      <ArrowRightIcon className="size-3" />
-                    </Button>
-                  ) : null}
+                  <div className="flex items-center gap-1.5">
+                    <InlineSecretCreator
+                      defaultName={secretFieldKey.trim()}
+                      description={
+                        draft.name ? `${draft.name} credential` : 'MCP server credential'
+                      }
+                      disabled={busy !== undefined}
+                      existingSecrets={secrets}
+                      onCreated={(created, allEntries) => {
+                        setSecrets(allEntries)
+                        setSelectedSecretId(created.id)
+                        setSecretBindingError('')
+                      }}
+                    />
+                    {navigate ? (
+                      <Button
+                        ink={false}
+                        onClick={() => navigate('secrets')}
+                        size="xs"
+                        type="button"
+                        variant="ghost"
+                      >
+                        Manage secrets
+                        <ArrowRightIcon className="size-3" />
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
 
                 {draft.transport === 'http' && (draft.secretHeaders?.length ?? 0) > 0 ? (
@@ -1126,7 +1712,7 @@ function ServerEditor({
                               const next = (draft.secretHeaders ?? []).filter(
                                 (entry) => entry.name !== item.name
                               )
-                              setDraft({
+                              changeTarget({
                                 ...draft,
                                 secretHeaders: next.length ? next : undefined
                               })
@@ -1170,7 +1756,7 @@ function ServerEditor({
                               const next = (draft.secretEnv ?? []).filter(
                                 (entry) => entry.envVar !== item.envVar
                               )
-                              setDraft({
+                              changeTarget({
                                 ...draft,
                                 secretEnv: next.length ? next : undefined
                               })
@@ -1390,22 +1976,23 @@ function ServerEditor({
                         })
                       }}
                     />
-                    <label
-                      className="min-w-0 flex-1 cursor-pointer space-y-0.5 wrap-anywhere"
-                      htmlFor={checkboxId}
-                    >
-                      <span className="flex flex-wrap items-center gap-1.5">
+                    <div className="min-w-0 flex-1 space-y-0.5 wrap-anywhere">
+                      <label
+                        className="flex cursor-pointer flex-wrap items-center gap-1.5"
+                        htmlFor={checkboxId}
+                      >
                         <span className="font-mono text-xs font-medium text-foreground">
                           {tool.name}
                         </span>
                         <ToolAnnotationBadges annotations={tool.annotations} />
-                      </span>
+                      </label>
                       {tool.description ? (
-                        <span className="block whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
+                        <p className="whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
                           {tool.description}
-                        </span>
+                        </p>
                       ) : null}
-                    </label>
+                      <ToolInputSummaryDisclosure inputSummary={tool.inputSummary} />
+                    </div>
                   </div>
                 )
               })}
@@ -1449,4 +2036,4 @@ function ServerEditor({
   )
 }
 
-export { McpSettings }
+export { McpSettings, buildSanitizedServerJson }
