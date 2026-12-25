@@ -54,6 +54,7 @@ const MIN_WEAK_QUALITY_SCORE = 0.15
 const VERIFICATION_PHASE_BOOST = 1.35
 const MAX_PARTIAL_MISSING_RECORDS = 10
 const RESERVED_SLOT3_TOPIC_BYTES = 1_536
+const MAX_BACKGROUND_STYLE_VARIANTS = 6
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 const commonWords = new Set([
@@ -138,6 +139,7 @@ interface SelectedRecallRecords {
   pinnedGuardrails?: MemoryRecord[]
   exactTopics: MemoryRecord[]
   preferences: MemoryRecord[]
+  repeatedStyles?: ReadonlySet<MemoryRecord>
   relatedTopics: MemoryRecord[]
 }
 
@@ -459,8 +461,7 @@ function buildFtsMatchQuery(query: string): string | null {
 }
 
 /**
- * Extracts distinctive non-stopword terms (stems + Han bigrams) for sibling
- * overlap detection on `ForgetMemory`.
+ * Extracts distinctive non-stopword terms (stems + Han bigrams) for recall and sibling lookup.
  */
 function extractDistinctiveTerms(text: string): string[] {
   const normalized = normalizeMemoryText(text)
@@ -779,6 +780,68 @@ function distinctSummaries(records: MemoryRecord[], mentionedKeys: Set<string>):
   })
 }
 
+// A long series of similar style notes can crowd out an unrelated global preference.
+// Sample only repeated wording in the background of a topic lookup. Keep the ranked
+// originals intact for explicit requests, topic-free recall and SearchMemory.
+function repeatedBackgroundStyles(
+  preferences: readonly MemoryRecord[],
+  query: string,
+  mentionedKeys: ReadonlySet<string>
+): ReadonlySet<MemoryRecord> {
+  const repeated = new Set<MemoryRecord>()
+  if (preferences.length <= MAX_BACKGROUND_STYLE_VARIANTS) return repeated
+  const queryTerms = new Set(extractDistinctiveTerms(query))
+  if (!queryTerms.size) return repeated
+  const namedNumbers = new Set(query.match(/\b\d+\b/g))
+  const variants = new Map<string, number>()
+  for (const record of preferences) {
+    const { knowledgeClass, enforcement } = resolveKnowledgeDefaults(
+      record.category,
+      record.knowledgeClass,
+      record.enforcement
+    )
+    if (
+      knowledgeClass !== 'preference' ||
+      enforcement !== 'soft_style' ||
+      record.conditions?.length ||
+      record.exceptions?.length ||
+      record.evidence?.length ||
+      mentionedKeys.has(record.key)
+    ) {
+      continue
+    }
+
+    // Group numbered variants without stemming away differences such as "do not".
+    // Keep numbers the user mentioned, along with any units attached to a number.
+    const wording = record.summary.replace(/\b\d+\b/g, (n) => (namedNumbers.has(n) ? n : '#'))
+    const signature = JSON.stringify([
+      record.scope,
+      record.projectId,
+      record.category,
+      record.provenance?.sourceKind,
+      hasSource(record),
+      record.taintLevel,
+      record.verificationState,
+      record.driftState,
+      wording
+    ])
+    const count = variants.get(signature) ?? 0
+    if (count < MAX_BACKGROUND_STYLE_VARIANTS) {
+      variants.set(signature, count + 1)
+      continue
+    }
+    // A lone shared word in a longer question is weak evidence of relevance.
+    const terms = extractDistinctiveTerms(record.summary)
+    if (
+      terms.length >= 4 &&
+      terms.filter((term) => queryTerms.has(term)).length < Math.min(2, queryTerms.size) &&
+      !extractDistinctiveTerms(record.key).some((term) => queryTerms.has(term))
+    )
+      repeated.add(record)
+  }
+  return repeated
+}
+
 function isPinnedGuardrailRecord(record: MemoryRecord): boolean {
   return record.enforcement === 'hard_guardrail' || record.pinned === true
 }
@@ -1042,6 +1105,9 @@ function selectRecallRecords(
     pinnedGuardrails,
     exactTopics: topics.filter((record) => mentionedKeys.has(record.key)),
     preferences,
+    repeatedStyles: topics.length
+      ? repeatedBackgroundStyles(preferences, query, mentionedKeys)
+      : undefined,
     relatedTopics: topics.filter((record) => !mentionedKeys.has(record.key))
   }
 }
@@ -1176,6 +1242,7 @@ function packRecallSummaries(
     : MAX_MEMORY_PREFERENCES_BYTES
   const deferredPreferences: MemoryRecord[] = []
   for (const record of selected.preferences) {
+    if ((topics > 0 || hasWaitingTopics) && selected.repeatedStyles?.has(record)) continue
     if (!append(record, preferenceCap)) {
       deferredPreferences.push(record)
     }

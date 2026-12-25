@@ -97,6 +97,77 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
     expect(selectRecallRecords([stale, fresh], stale.key).preferences).toEqual([stale, fresh])
   })
 
+  it('user asks about a saved topic when style notes repeat, then distinct preferences and rules still fit', () => {
+    const styles = Array.from({ length: 64 }, (_, index) =>
+      makeRecord({
+        key: `section-${index}`,
+        category: 'user',
+        summary: `Use active verbs and short headings in the release notes for appendix ${index}.`
+      })
+    )
+    const topic = makeRecord({ key: 'lifetime', summary: 'Active session expiry is 30 minutes.' })
+    const output = recallSummaries(
+      [
+        ...styles,
+        makeRecord({ key: 'language', category: 'user', summary: 'Reply in Chinese.' }),
+        {
+          ...styles[0],
+          key: 'reserved',
+          summary: 'Do not use active verbs and short headings in the release notes for appendix 0.'
+        },
+        { ...styles[0], key: 'brief', conditions: ['For internal reports.'] },
+        { ...styles[1], key: 'public', exceptions: ['Except public announcements.'] },
+        { ...styles[2], key: 'policy', enforcement: 'default_policy' },
+        { ...styles[3], key: 'guard', enforcement: 'hard_guardrail' },
+        { ...styles[4], key: 'session-format', content: 'Apply this to the session overview.' },
+        { ...styles[5], key: 'named-layout', content: 'Apply this to the appendix.' },
+        topic
+      ],
+      'What is the active session expiry? Also recall named-layout and item 47.'
+    )
+    const lines = output.split('\n').map((line) => JSON.parse(line))
+    expect(lines[0].key).toBe('guard')
+    expect(lines.map((line) => line.key)).toEqual(
+      expect.arrayContaining([
+        'named-layout',
+        'language',
+        'reserved',
+        'policy',
+        'session-format',
+        'lifetime',
+        'section-47'
+      ])
+    )
+    expect(lines.find((line) => line.key === 'brief')?.conditions).toEqual([
+      'For internal reports.'
+    ])
+    expect(lines.find((line) => line.key === 'public')?.exceptions).toEqual([
+      'Except public announcements.'
+    ])
+    expect(Buffer.byteLength(output)).toBeLessThan(3 * 1024)
+  })
+
+  it('user asks for related style guidance when notes repeat, then all matching variations stay in order', () => {
+    const styles = Array.from({ length: 12 }, (_, section) =>
+      makeRecord({
+        key: `layout-${section}`,
+        category: 'user',
+        summary: `Prefer short paragraphs in release notes for section ${section}.`
+      })
+    )
+    const topic = makeRecord({ key: 'guide', summary: 'Release notes go in the project log.' })
+    const records = [...styles, topic]
+    const output = recallSummaries(records, 'Where should release notes go?')
+    expect(output.split('\n').map((line) => JSON.parse(line).key)).toEqual(
+      records.map((record) => record.key)
+    )
+    const unrelated = selectRecallRecords(records, 'project log')
+    expect(formatRecallSummaries(unrelated)).not.toContain('layout-11')
+    expect(formatRecallSummaries(unrelated, undefined, 0)).toEqual(
+      recallSummaries(styles, 'project log')
+    )
+  })
+
   it('user has pinned hard_guardrail constraints when many preferences exist, then Slot 0 reserves space and never gets crowded out', () => {
     const preferences = Array.from({ length: 40 }, (_, index) =>
       makeRecord({

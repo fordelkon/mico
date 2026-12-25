@@ -255,7 +255,7 @@ Persistent cross-session memory lives in the main process inside SQLite `memory.
 - **TypeRetrieve 4-slot prompt budget**: `formatRecallSummaries` serializes JSONL summaries (escaping `<` as `\u003c`) within `MAX_MEMORY_PREFERENCES_BYTES = 8 KiB`:
   - **Slot 0**: Pinned `constraint` / `hard_guardrail` in a dedicated `2,560 B` (`2.5 KiB`, `MAX_SLOT0_GUARDRAIL_BYTES`) slice that preferences or topics cannot crowd out.
   - **Slot 1**: Explicitly named keys (`exactTopics`).
-  - **Slot 2**: Conditional `preference` / `default_policy` (reserving `1,536 B` for waiting Slot 3 topics, then backfilling unused room).
+  - **Slot 2** reserves `1,536 B` for waiting Slot 3 topics, then backfills unused room with preferences and policies. During a topic lookup, the prompt retains up to six background `soft_style` preferences per repeated wording and trust context. Standalone numbers may vary unless the request mentions them. Named keys, relevant preferences, conditions, exceptions and evidence bypass this sampling. Topic-free recall and `SearchMemory` retain their existing budgets.
   - **Slot 3**: BM25 + proximity topics (`procedural`, `belief`, and `episodic` when permitted).
 - **Deterministic `taskPhase` routing**: `classifyTaskPhase` ([`runtime/turn/context.ts`](../../packages/coding-agent/src/runtime/turn/context.ts)) routes recall into three phases:
   - `focused_execution`: suppresses `episodic` records and non-file-bound `belief` records.
