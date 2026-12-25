@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  buildDecodedSafetyView,
   hasEncodedSecretMaterial,
   REDACTED_SECRET_PLACEHOLDER,
   redactSecrets
@@ -62,6 +63,254 @@ describe('secret redactor', () => {
     )
   })
 
+  it('user scans compound env and camelCase assignments when redacting config, then secrets are scrubbed and metadata keys stay intact', () => {
+    const raw = [
+      'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCY99887766',
+      'STRIPE_SECRET_LIVE=v9K2mP8qR4tX7zL1',
+      'APP_TOKEN_V2=Ab3dEf9gHi2jKl8m',
+      'JWT_SIGNING_KEY=xK9mP2qR7vL4nW8z',
+      'PRIVATE_KEY=qW3eR5tY7uI9oP1a',
+      'DB_PASS=MyS3cur3DbP@ss!',
+      'DATABASE_PASSWORD=Tr0ub4dor&3Secret',
+      'CLIENT_CREDENTIALS=mN7bV5cX3zL1kJ9h',
+      '{"awsSecretAccessKey":"v9K2mP8qR4tX7zL1","jwtSigningKey":"xK9mP2qR7vL4nW8z","dbPass":"MyS3cur3DbP@ss!","clientCredentials":"mN7bV5cX3zL1kJ9h"}',
+      'PRIVATE_KEY_PATH=/etc/ssl/private/AppServer2026.pem',
+      'API_KEY_HEADER=X-Api-Key-Auth2',
+      'TOKEN_URL=https://auth.example.com/oauth/token',
+      'TOKEN_ENDPOINT="https://api.example.com/v1?api_key=Ab3dEf9gHi2jKl8m"',
+      '{"privateKeyPath":"/Users/alice/.ssh/ProdKey2026","tokenURL":"https://auth.example.com/v2"}'
+    ].join('\n')
+
+    const result = redactSecrets(raw)
+
+    expect(result.redactedCount).toBe(13)
+    expect(result.text).toContain(`AWS_SECRET_ACCESS_KEY=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`STRIPE_SECRET_LIVE=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`APP_TOKEN_V2=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`JWT_SIGNING_KEY=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`PRIVATE_KEY=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`DB_PASS=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`DATABASE_PASSWORD=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`CLIENT_CREDENTIALS=${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(
+      `{"awsSecretAccessKey":"${REDACTED_SECRET_PLACEHOLDER}","jwtSigningKey":"${REDACTED_SECRET_PLACEHOLDER}","dbPass":"${REDACTED_SECRET_PLACEHOLDER}","clientCredentials":"${REDACTED_SECRET_PLACEHOLDER}"}`
+    )
+    expect(result.text).toContain('PRIVATE_KEY_PATH=/etc/ssl/private/AppServer2026.pem')
+    expect(result.text).toContain('API_KEY_HEADER=X-Api-Key-Auth2')
+    expect(result.text).toContain('TOKEN_URL=https://auth.example.com/oauth/token')
+    expect(result.text).toContain(
+      `TOKEN_ENDPOINT="https://api.example.com/v1?api_key=${REDACTED_SECRET_PLACEHOLDER}"`
+    )
+    expect(result.text).toContain(
+      '{"privateKeyPath":"/Users/alice/.ssh/ProdKey2026","tokenURL":"https://auth.example.com/v2"}'
+    )
+    expect(redactSecrets(result.text).redactedCount).toBe(0)
+  })
+
+  it('user redacts connection URIs with embedded credentials when scanning logs, then passwords are scrubbed and normal URLs stay intact', () => {
+    const raw = [
+      'DATABASE_URL=postgres://alice:s3cr3tPass@db.example.com:5432/prod',
+      'postgresql://ops:ops@10.0.0.5:5432/analytics',
+      'mysql://root:MySqlP@ss1@mysql.internal:3306/app',
+      'mariadb://admin:Maria99Secret@db.local/shop',
+      'mongodb://writer:MongoPass2026@mongo1.internal:27017/events',
+      'mongodb+srv://app:MyP%40ss99@cluster0.example.mongodb.net/prod',
+      'redis://:RedisAuthToken99@cache.internal:6379/0',
+      'rediss://default:TlsRedisSecret@cache.example.com:6380/1',
+      'amqp://worker:QueuePass42@mq.internal:5672/vhost',
+      'amqps://svc:SecureMqPass@mq.example.com:5671/',
+      'http://ci:BuildToken99@registry.internal/packages',
+      'https://deploy:ReleaseSecret@artifacts.example.com/v1/upload',
+      'https://example.com:8443/users/@alice',
+      'https://example.com/path?email=alice@example.com',
+      'https://git@github.com/org/repo.git',
+      'postgres://localhost:5432/app',
+      'postgres://alice:${DB_PASSWORD}@db.example.com:5432/prod'
+    ].join('\n')
+
+    const result = redactSecrets(raw)
+
+    expect(result.redactedCount).toBe(12)
+    expect(result.text).toContain(
+      `DATABASE_URL=postgres://alice:${REDACTED_SECRET_PLACEHOLDER}@db.example.com:5432/prod`
+    )
+    expect(result.text).toContain(
+      `postgresql://ops:${REDACTED_SECRET_PLACEHOLDER}@10.0.0.5:5432/analytics`
+    )
+    expect(result.text).toContain(
+      `mysql://root:${REDACTED_SECRET_PLACEHOLDER}@mysql.internal:3306/app`
+    )
+    expect(result.text).toContain(`mariadb://admin:${REDACTED_SECRET_PLACEHOLDER}@db.local/shop`)
+    expect(result.text).toContain(
+      `mongodb://writer:${REDACTED_SECRET_PLACEHOLDER}@mongo1.internal:27017/events`
+    )
+    expect(result.text).toContain(
+      `mongodb+srv://app:${REDACTED_SECRET_PLACEHOLDER}@cluster0.example.mongodb.net/prod`
+    )
+    expect(result.text).toContain(`redis://:${REDACTED_SECRET_PLACEHOLDER}@cache.internal:6379/0`)
+    expect(result.text).toContain(
+      `rediss://default:${REDACTED_SECRET_PLACEHOLDER}@cache.example.com:6380/1`
+    )
+    expect(result.text).toContain(
+      `amqp://worker:${REDACTED_SECRET_PLACEHOLDER}@mq.internal:5672/vhost`
+    )
+    expect(result.text).toContain(`amqps://svc:${REDACTED_SECRET_PLACEHOLDER}@mq.example.com:5671/`)
+    expect(result.text).toContain(
+      `http://ci:${REDACTED_SECRET_PLACEHOLDER}@registry.internal/packages`
+    )
+    expect(result.text).toContain(
+      `https://deploy:${REDACTED_SECRET_PLACEHOLDER}@artifacts.example.com/v1/upload`
+    )
+    expect(result.text).toContain('https://example.com:8443/users/@alice')
+    expect(result.text).toContain('https://example.com/path?email=alice@example.com')
+    expect(result.text).toContain('https://git@github.com/org/repo.git')
+    expect(result.text).toContain('postgres://localhost:5432/app')
+    expect(result.text).toContain('postgres://alice:${DB_PASSWORD}@db.example.com:5432/prod')
+    expect(redactSecrets(result.text).redactedCount).toBe(0)
+  })
+
+  it('user scans AI, SaaS, VCS, Google, raw JWT, and HTTP Basic credentials when redacting text, then tokens are scrubbed cleanly', () => {
+    const googleKey = 'AIzaSyA1234567890abcdefghij_KLMNOPQRSTU'
+    const rawJwt =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
+    const samples = [
+      googleKey,
+      rawJwt,
+      'whsec_1234567890abcdef123456',
+      'hf_abcdefghijklmnopqrstuvwxyz1234',
+      'glpat-1234567890abcdefghij',
+      'gsk_1234567890abcdefghijklmno',
+      'xai-1234567890abcdefghijklmno',
+      'SG.abcdefghijklmnop1234.uvwxyz0123456789ABCD',
+      'Basic dXNlcjpwYXNzd29yZA=='
+    ]
+
+    const input = [
+      ...samples,
+      'Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==',
+      'Proxy-Authorization: basic AbCdEfGhIjKlMnOpQrSt',
+      'Basic responsibilities and Basic internationalization stay untouched.'
+    ].join('\n')
+
+    const result = redactSecrets(input)
+
+    expect(result.redactedCount).toBe(samples.length + 2)
+    for (const secret of samples) {
+      expect(result.text).not.toContain(secret)
+    }
+    expect(result.text).toContain(`Authorization: ${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(`Proxy-Authorization: ${REDACTED_SECRET_PLACEHOLDER}`)
+    expect(result.text).toContain(
+      'Basic responsibilities and Basic internationalization stay untouched.'
+    )
+  })
+
+  it('user scans netrc entries when redacting config output, then only password tokens are scrubbed without breaking prose', () => {
+    const raw = [
+      'machine api.github.com login alice password ghp_netrcSecretValue99',
+      'machine registry.example.com',
+      '  login deploy-bot',
+      '  password MultiLineNetrcSecret42',
+      'machine artifacts.internal password DirectHostSecret77',
+      '{"netrc":"machine git.corp.local\\nlogin ci\\npassword JsonEscapedNetrc88"}',
+      'This machine requires a password reset.',
+      'Explain machine learning password strength metrics.'
+    ].join('\n')
+
+    const result = redactSecrets(raw)
+
+    expect(result.redactedCount).toBe(4)
+    expect(result.text).toContain(
+      `machine api.github.com login alice password ${REDACTED_SECRET_PLACEHOLDER}`
+    )
+    expect(result.text).toContain(
+      `machine registry.example.com\n  login deploy-bot\n  password ${REDACTED_SECRET_PLACEHOLDER}`
+    )
+    expect(result.text).toContain(
+      `machine artifacts.internal password ${REDACTED_SECRET_PLACEHOLDER}`
+    )
+    expect(result.text).toContain(
+      `{"netrc":"machine git.corp.local\\nlogin ci\\npassword ${REDACTED_SECRET_PLACEHOLDER}"}`
+    )
+    expect(result.text).toContain('This machine requires a password reset.')
+    expect(result.text).toContain('Explain machine learning password strength metrics.')
+    expect(redactSecrets(result.text).redactedCount).toBe(0)
+  })
+
+  it('user scans PGP and PuTTY private keys when redacting output, then private blocks and lines are scrubbed while public keys stay intact', () => {
+    const pgpFull = [
+      '-----BEGIN PGP PRIVATE KEY BLOCK-----',
+      'Version: GnuPG v2',
+      '',
+      'lQOYBGX1234567890abcdef+/==',
+      'MIIEpAIBAAKCAQEA1234567890abcdef',
+      '=AbCd',
+      '-----END PGP PRIVATE KEY BLOCK-----'
+    ].join('\n')
+    const pgpTruncated = [
+      '-----BEGIN PGP PRIVATE KEY BLOCK-----',
+      'Comment: truncated export',
+      '',
+      'lQOYBGX9876543210fedcba+/=='
+    ].join('\n')
+    const pgpHeaderOnly = '-----BEGIN PGP PRIVATE KEY BLOCK-----'
+    const pgpPublic = [
+      '-----BEGIN PGP PUBLIC KEY BLOCK-----',
+      'mQENBGX1234567890abcdef+/==',
+      '-----END PGP PUBLIC KEY BLOCK-----'
+    ].join('\n')
+    const puttyV3 = [
+      'PuTTY-User-Key-File-3: ssh-ed25519',
+      'Encryption: none',
+      'Comment: prod-deploy-key',
+      'Public-Lines: 1',
+      'AAAAC3NzaC1lZDI1NTE5AAAAIBenignPublicKeyLine',
+      'Private-Lines: 2',
+      'AAAAIGZha2VQcml2YXRlS2V5TGluZTEyMzQ1Njc4OTA=',
+      'AAAAIGZha2VQcml2YXRlS2V5TGluZTk4NzY1NDMyMTA=',
+      'Private-MAC: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    ].join('\n')
+    const puttyV2Truncated = [
+      'PuTTY-User-Key-File-2: ssh-rsa',
+      'Encryption: none',
+      'Comment: legacy-key',
+      'Public-Lines: 1',
+      'AAAAB3NzaC1yc2EAAAABJQAAAQEABenignPublic',
+      'Private-Lines: 3',
+      'AAABAQC7x9SecretPrivateLineOne1234567890=='
+    ].join('\n')
+
+    const input = [
+      pgpFull,
+      pgpTruncated,
+      'after truncated pgp line',
+      pgpHeaderOnly,
+      'after header-only pgp line',
+      pgpPublic,
+      puttyV3,
+      puttyV2Truncated,
+      'done'
+    ].join('\n')
+
+    const result = redactSecrets(input)
+
+    expect(result.redactedCount).toBe(5)
+    expect(result.text).not.toContain('-----BEGIN PGP PRIVATE KEY BLOCK-----')
+    expect(result.text).not.toContain('lQOYBGX1234567890abcdef+/==')
+    expect(result.text).not.toContain('lQOYBGX9876543210fedcba+/==')
+    expect(result.text).toContain('after truncated pgp line')
+    expect(result.text).toContain('after header-only pgp line')
+    expect(result.text).toContain(pgpPublic)
+    expect(result.text).toContain('PuTTY-User-Key-File-3: ssh-ed25519')
+    expect(result.text).toContain('AAAAC3NzaC1lZDI1NTE5AAAAIBenignPublicKeyLine')
+    expect(result.text).not.toContain('AAAAIGZha2VQcml2YXRlS2V5TGluZTEyMzQ1Njc4OTA=')
+    expect(result.text).not.toContain('AAAAIGZha2VQcml2YXRlS2V5TGluZTk4NzY1NDMyMTA=')
+    expect(result.text).not.toContain('0123456789abcdef0123456789abcdef')
+    expect(result.text).not.toContain('AAABAQC7x9SecretPrivateLineOne1234567890==')
+    expect(result.text).toContain('done')
+    expect(redactSecrets(result.text).redactedCount).toBe(0)
+  })
+
   it('user writes benign words and public keys when redacting output, then word boundaries prevent false positives', () => {
     const benign = [
       'The Secretary completed secretarial duties and called tokenize("hello").',
@@ -69,6 +318,8 @@ describe('secret redactor', () => {
       'secretarial=Ab3dEf9gHi2jKl8m',
       'tokenize: "v9K2mP8qR4tX7zL1"',
       'tokenizer=P@ssw0rd!9xK2mQ7',
+      'bypass=Ab3dEf9gHi2jKl8m',
+      'passport=Ab3dEf9gHi2jKl8m',
       'task-0123456789abcdefghijkl',
       'Bearer short',
       'api_key=placeholder',
@@ -84,6 +335,33 @@ describe('secret redactor', () => {
     expect(result.redactedCount).toBe(0)
     expect(result.text).toBe(benign)
     expect(hasEncodedSecretMaterial(benign)).toBe(false)
+  })
+
+  it('user scans CJK prose and ellipsis text when building decoded safety views, then fast path avoids transforms and false positives', () => {
+    const benignProse = [
+      '系统日志：任务执行完成（耗时 12ms），状态正常！是否继续？请查看输出…',
+      'Truncated output preview… — en-dash – quotes “hello” and ‘world’.',
+      '日本語テスト：設定が完了しました。パッケージを確認しています…',
+      '한국어 로그: 모든 검사가 정상적으로 완료되었습니다…'
+    ].join('\n')
+    const withInvalidPercent = `${benignProse}\nInvalid percent markers stay untouched: 100%ZZ and 100%FF.`
+
+    const fastView = buildDecodedSafetyView(benignProse)
+    expect(fastView.hasDecodedTransforms).toBe(false)
+    expect(fastView.spanStarts).toBeNull()
+    expect(fastView.spanEnds).toBeNull()
+    expect(fastView.text).toBe(benignProse)
+
+    const fallbackView = buildDecodedSafetyView(withInvalidPercent)
+    expect(fallbackView.hasDecodedTransforms).toBe(false)
+    expect(fallbackView.spanStarts).toBeNull()
+    expect(fallbackView.spanEnds).toBeNull()
+    expect(fallbackView.text).toBe(withInvalidPercent)
+
+    const result = redactSecrets(benignProse)
+    expect(result.redactedCount).toBe(0)
+    expect(result.text).toBe(benignProse)
+    expect(hasEncodedSecretMaterial(benignProse)).toBe(false)
   })
 
   it('user encounters percent, unicode escape, zero-width, or fullwidth obfuscated secrets when redacting, then original spans are scrubbed', () => {
@@ -118,6 +396,33 @@ describe('secret redactor', () => {
     expect(pemResult.redactedCount).toBe(1)
     expect(pemResult.text).toBe(REDACTED_SECRET_PLACEHOLDER)
     expect(hasEncodedSecretMaterial(encodedPem)).toBe(true)
+  })
+
+  it('user scans encoded and unicode-obfuscated secrets when building safety views, then compact spans map exact original ranges', () => {
+    const mathBold = 'key=𝐬𝐤-1234567890abcdef1234'
+    const combiningMark = 'key=s\u0301k-1234567890abcdef1234'
+    const encodedUri = 'db=postgres%3A%2F%2Fadmin%3As3cr3tPass%40db.example.com%3A5432%2Fapp'
+
+    const mathView = buildDecodedSafetyView(mathBold)
+    expect(mathView.hasDecodedTransforms).toBe(true)
+    expect(mathView.spanStarts).toBeInstanceOf(Int32Array)
+    expect(mathView.spanEnds).toBeInstanceOf(Int32Array)
+    expect(mathView.spanStarts?.length).toBe(mathView.text.length)
+    expect(mathView.spanEnds?.length).toBe(mathView.text.length)
+
+    const mathResult = redactSecrets(mathBold)
+    expect(mathResult.redactedCount).toBe(1)
+    expect(mathResult.text).toBe(`key=${REDACTED_SECRET_PLACEHOLDER}`)
+
+    const combiningResult = redactSecrets(combiningMark)
+    expect(combiningResult.redactedCount).toBe(1)
+    expect(combiningResult.text).toBe(`key=${REDACTED_SECRET_PLACEHOLDER}`)
+
+    const uriResult = redactSecrets(encodedUri)
+    expect(uriResult.redactedCount).toBe(1)
+    expect(uriResult.text).toBe(
+      `db=postgres%3A%2F%2Fadmin%3A${REDACTED_SECRET_PLACEHOLDER}%40db.example.com%3A5432%2Fapp`
+    )
   })
 
   it('user passes double-encoded non-secret strings when scanning single-layer decoded views, then decoding does not recurse', () => {

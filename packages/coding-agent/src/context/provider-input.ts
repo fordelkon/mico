@@ -6,8 +6,13 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 import * as z from 'zod'
-import type { ContextMeasurement } from '../contracts'
+import type {
+  ContextMeasurement,
+  ContextProjectionSnapshot,
+  ContextProjectionTransformKind
+} from '../contracts'
 import { ResearchResultsSchema } from '../contracts/research'
+import type { ProjectionTraceCollector } from './context-builder'
 import {
   addContextMeasurementBucket,
   estimatePreparedContextTokens,
@@ -21,6 +26,7 @@ import {
   INDEXABLE_OBSERVATIONS,
   pagePreview,
   searchPreview,
+  type BudgetLatchKind,
   type TurnObservations
 } from './observations'
 import { crushStructuredJsonObservation } from './smart-crusher'
@@ -71,7 +77,10 @@ interface ActiveContextFold {
 
 interface TurnInput {
   history: readonly ChatProviderMessage[]
-  prepareMessages: (history: readonly ChatProviderMessage[]) => ChatProviderMessage[]
+  prepareMessages: (
+    history: readonly ChatProviderMessage[],
+    mapHistoryIndex?: (originalIndex: number) => number
+  ) => ChatProviderMessage[]
   toolContext?: ToolContext
   toolsAllowed?: boolean
   applicationInputBudgetTokens?: number | false
@@ -84,6 +93,8 @@ interface TurnInput {
   activeFolds?: readonly ActiveContextFold[]
   /** Explicitly trigger Stage-3 zero-LLM snip of superseded read-only explorations. */
   snipSuperseded?: boolean
+  /** Optional per-part transform collector for real dynamic context projection inspection. */
+  trace?: ProjectionTraceCollector
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
 }
@@ -121,6 +132,8 @@ interface PreparedProviderInput {
    * `lastReportedInputTokens` watermarks.
    */
   reclaimedObservationTokens: number
+  /** Full redacted dynamic context projection snapshot built for live model steps. */
+  projection?: ContextProjectionSnapshot
 }
 
 interface SnipSupersededOptions {
@@ -128,6 +141,7 @@ interface SnipSupersededOptions {
   occurrences?: ReadonlyMap<number, readonly number[]>
   retroactivelyMutatedIndices?: Set<number>
   measurement?: ContextMeasurement
+  trace?: ProjectionTraceCollector
 }
 
 interface SnipSupersededResult {
@@ -207,23 +221,75 @@ function resolveObservationAgeSteps(
   return batchDistance
 }
 
+type ShortenCrusherKind =
+  | 'smart_crusher'
+  | 'log_crusher'
+  | 'head_tail_slice'
+  | 'page_preview'
+  | 'search_preview'
+  | 'research_preview'
+
+const LATCH_KIND_TO_TRANSFORM = {
+  duplicate: 'duplicate_collapse',
+  idle_ttl: 'idle_ttl_sweep',
+  sawtooth_p1: 'sawtooth_phase1',
+  sawtooth_p2: 'sawtooth_phase2',
+  eviction: 'sawtooth_phase2'
+} as const satisfies Record<BudgetLatchKind, ContextProjectionTransformKind>
+
 function renderToolResultAtBudget(
   result: ChatProviderToolResultPart,
   budget: number,
-  handle?: string
+  handle?: string,
+  onCrushed?: (crusher: ShortenCrusherKind, detail: string) => void
 ): ChatProviderToolResultPart {
   const size = Buffer.byteLength(result.output)
   if (size <= budget) return result
   if (!result.isError) {
-    const preview =
-      result.toolName === 'ReadToolResult' ? pagePreview(result) : searchPreview(result)
-    if (preview) return preview(budget)
+    if (result.toolName === 'ReadToolResult') {
+      const preview = pagePreview(result)
+      if (preview) {
+        const rendered = preview(budget)
+        if (rendered !== result) {
+          onCrushed?.('page_preview', 'ReadToolResult JSON page preview')
+        }
+        return rendered
+      }
+    } else {
+      const preview = searchPreview(result)
+      if (preview) {
+        const rendered = preview(budget)
+        if (rendered !== result) {
+          onCrushed?.('search_preview', `${result.toolName} whole-entry JSON preview`)
+        }
+        return rendered
+      }
+    }
   }
   if (result.toolName === 'DelegateResearch' && !result.isError) {
     const preview = researchPreview(result)?.(Math.floor(budget / 8))
-    if (preview && Buffer.byteLength(preview.output) <= budget) return preview
+    if (preview && Buffer.byteLength(preview.output) <= budget) {
+      onCrushed?.('research_preview', 'DelegateResearch per-task report preview')
+      return preview
+    }
   }
-  return shortenToolResult(result, budget, handle)
+  const shortened = shortenToolResultWithKind(result, budget, handle)
+  onCrushed?.(shortened.crusher, shortened.detail)
+  return shortened.part
+}
+
+function measureMessageRawBytes(message: ChatProviderMessage): number {
+  let bytes = 0
+  for (const part of message.parts) {
+    if (part.type === 'text' || part.type === 'reasoning') {
+      bytes += Buffer.byteLength(part.text, 'utf8')
+    } else if (part.type === 'tool-call') {
+      bytes += Buffer.byteLength(part.argumentsJson, 'utf8')
+    } else {
+      bytes += Buffer.byteLength(part.output, 'utf8')
+    }
+  }
+  return bytes
 }
 
 function formatFoldedSpanNotice(
@@ -243,6 +309,19 @@ function formatFoldedSpanNotice(
   return `[Folded span ${fold.spanKey}: ${fold.gist} (raw observations remain queryable via ReadToolResult${handleSuffix})]`
 }
 
+interface AppliedRangeFoldSpan {
+  readonly outputIndex: number
+  readonly fromMessageIndex: number
+  readonly toMessageIndex: number
+  readonly spanKey: string
+  readonly rawBytes: number
+  readonly originalTokens: number
+  readonly handles: readonly string[]
+  readonly removedCount: number
+  readonly newlyFolded: boolean
+  readonly message: ChatProviderMessage
+}
+
 /**
  * Applies message-index range folds (`fromMessageIndex`..`toMessageIndex`) onto a
  * shallow copy of conversation history without mutating durable journal messages.
@@ -252,6 +331,12 @@ function formatFoldedSpanNotice(
 interface RangeFoldResult {
   readonly messages: ChatProviderMessage[]
   readonly newlyFolded: boolean
+  readonly foldedSpans: readonly AppliedRangeFoldSpan[]
+  readonly mapIndex: (originalIndex: number) => number
+}
+
+function identityHistoryIndex(originalIndex: number): number {
+  return originalIndex
 }
 
 function applyMessageRangeFolds(
@@ -260,7 +345,12 @@ function applyMessageRangeFolds(
   observations?: TurnObservations
 ): RangeFoldResult {
   if (!activeFolds?.length || history.length === 0) {
-    return { messages: [...history], newlyFolded: false }
+    return {
+      messages: [...history],
+      newlyFolded: false,
+      foldedSpans: [],
+      mapIndex: identityHistoryIndex
+    }
   }
   const rangeFolds = activeFolds
     .filter(
@@ -275,10 +365,16 @@ function applyMessageRangeFolds(
     .toSorted((a, b) => (a.fromMessageIndex ?? 0) - (b.fromMessageIndex ?? 0))
 
   if (rangeFolds.length === 0) {
-    return { messages: [...history], newlyFolded: false }
+    return {
+      messages: [...history],
+      newlyFolded: false,
+      foldedSpans: [],
+      mapIndex: identityHistoryIndex
+    }
   }
 
   const out: ChatProviderMessage[] = []
+  const foldedSpans: AppliedRangeFoldSpan[] = []
   let cursor = 0
   let newlyFolded = false
 
@@ -297,29 +393,62 @@ function applyMessageRangeFolds(
     }
 
     const handles: string[] = []
+    let rawBytes = 0
     for (let i = start; i <= end; i += 1) {
       const msg = history[i]
+      rawBytes += measureMessageRawBytes(msg)
       if (msg.role !== 'tool') continue
       for (const part of msg.parts) {
         const handle = observations?.index(part)
         if (handle && !handles.includes(handle)) handles.push(handle)
       }
     }
-
-    out.push({
+    const originalTokens = estimatePreparedContextTokens(
+      history.slice(start, end + 1)
+    ).estimatedInputTokens
+    const foldedMessage: ChatProviderMessage = {
       role: 'user',
       parts: [{ type: 'text', text: formatFoldedSpanNotice(fold, handles, false) }]
-    })
-    if (observations ? observations.markFoldApplied(fold.spanKey) : true) {
+    }
+    const outputIndex = out.length
+    out.push(foldedMessage)
+    const spanNewlyFolded = observations ? observations.markFoldApplied(fold.spanKey) : true
+    if (spanNewlyFolded) {
       newlyFolded = true
     }
+    foldedSpans.push({
+      outputIndex,
+      fromMessageIndex: start,
+      toMessageIndex: end,
+      spanKey: fold.spanKey,
+      rawBytes,
+      originalTokens,
+      handles,
+      removedCount: end - start + 1,
+      newlyFolded: spanNewlyFolded,
+      message: foldedMessage
+    })
     cursor = end + 1
   }
 
   for (let i = cursor; i < history.length; i += 1) {
     out.push(history[i])
   }
-  return { messages: out, newlyFolded }
+
+  const mapIndex = (originalIndex: number): number => {
+    const clamped = Math.max(0, Math.min(originalIndex, history.length))
+    let shift = 0
+    for (const span of foldedSpans) {
+      if (clamped < span.fromMessageIndex) break
+      if (clamped <= span.toMessageIndex) {
+        return span.outputIndex
+      }
+      shift += span.removedCount - 1
+    }
+    return clamped - shift
+  }
+
+  return { messages: out, newlyFolded, foldedSpans, mapIndex }
 }
 
 interface CallTargetKey {
@@ -385,7 +514,7 @@ function snipSupersededExplorations(
   messages: ChatProviderMessage[],
   options: SnipSupersededOptions = {}
 ): SnipSupersededResult {
-  const { observations, occurrences, retroactivelyMutatedIndices, measurement } = options
+  const { observations, occurrences, retroactivelyMutatedIndices, measurement, trace } = options
   const { lastToolMessageIndex } = computeToolBatchDistances(messages)
   if (lastToolMessageIndex <= 0) return { snippedCount: 0, reclaimedTokens: 0 }
 
@@ -462,6 +591,12 @@ function snipSupersededExplorations(
       const existingSnip = observations?.getLatchedSnip(part, occurrence)
       if (existingSnip !== undefined) {
         if (part.output === existingSnip) return part
+        trace?.recordSnip(msgIndex, partIndex, {
+          rawBytes: Buffer.byteLength(part.output, 'utf8'),
+          originalTokens: estimateTextTokens(part.output),
+          artifactHandle: observations?.index(part),
+          latchedFromPriorStep: true
+        })
         modifiedMessage = true
         return { ...part, output: existingSnip }
       }
@@ -473,12 +608,19 @@ function snipSupersededExplorations(
         return part
       }
 
+      const rawBytes = Buffer.byteLength(part.output, 'utf8')
       const beforeTokens = estimateTextTokens(part.output)
       const afterTokens = estimateTextTokens(receipt)
       if (afterTokens >= beforeTokens) return part
 
       observations?.latchSnip(part, receipt, occurrence)
       retroactivelyMutatedIndices?.add(msgIndex)
+      trace?.recordSnip(msgIndex, partIndex, {
+        rawBytes,
+        originalTokens: beforeTokens,
+        artifactHandle: handle,
+        latchedFromPriorStep: false
+      })
       modifiedMessage = true
       snippedCount += 1
       const saved = beforeTokens - afterTokens
@@ -506,7 +648,7 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
       ? { calibrationFactor: input.calibrationFactor }
       : undefined
   const rangeFolded = applyMessageRangeFolds(input.history, input.activeFolds, observations)
-  const history = input.prepareMessages(rangeFolded.messages)
+  const history = input.prepareMessages(rangeFolded.messages, rangeFolded.mapIndex)
   const occurrences = computeToolPartOccurrences(history, observations)
   const batchInfo = computeToolBatchDistances(history)
   const retroactivelyMutatedIndices = new Set<number>()
@@ -515,6 +657,7 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   }
   const idleReclaimed = { tokens: 0 }
   const archivedTracker = { count: 0 }
+  const trace = input.trace
   const request: ChatProviderStreamInput = {
     messages: projectToolHistory(
       history,
@@ -526,10 +669,28 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
       input.stepIndex,
       idleReclaimed,
       input.activeFolds,
-      archivedTracker
+      archivedTracker,
+      trace
     ),
     thinkingEffort: input.thinkingEffort,
     signal: input.signal
+  }
+  if (trace && rangeFolded.foldedSpans.length > 0) {
+    const spanByMessage = new Map<ChatProviderMessage, AppliedRangeFoldSpan>()
+    for (const span of rangeFolded.foldedSpans) {
+      spanByMessage.set(span.message, span)
+    }
+    for (let msgIndex = 0; msgIndex < request.messages.length; msgIndex += 1) {
+      const span = spanByMessage.get(request.messages[msgIndex])
+      if (!span) continue
+      trace.recordFold(msgIndex, 0, {
+        rawBytes: span.rawBytes,
+        originalTokens: span.originalTokens,
+        artifactHandle: span.handles[0],
+        foldSpanKey: span.spanKey,
+        latchedFromPriorStep: !span.newlyFolded
+      })
+    }
   }
   if (input.toolContext && input.toolsAllowed !== false)
     request.tools = input.toolContext.definitions
@@ -546,7 +707,8 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
       observations,
       occurrences,
       retroactivelyMutatedIndices,
-      measurement
+      measurement,
+      trace
     })
     if (snipped.reclaimedTokens > 0 && input.idleTtlExpired) {
       // Already reflected in `tokensAfterInitialProject - measurement.estimatedInputTokens`.
@@ -561,7 +723,8 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
         observations,
         occurrences,
         retroactivelyMutatedIndices,
-        measurement
+        measurement,
+        trace
       })
     }
     if (measurement.estimatedInputTokens > budget) {
@@ -574,10 +737,12 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
         occurrences,
         retroactivelyMutatedIndices,
         batchInfo,
-        input.stepIndex
+        input.stepIndex,
+        trace
       )
     }
     if (measurement.estimatedInputTokens > budget && observations) {
+      const beforeArchive = trace ? [...request.messages] : undefined
       const archived = observations.archiveWrites(
         request.messages,
         measurement.estimatedInputTokens - budget,
@@ -586,8 +751,14 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
         }
       )
       if (archived) {
+        if (trace && beforeArchive) {
+          recordArchivedWriteDiffs(beforeArchive, request.messages, trace, undefined, false)
+        }
         archivedTracker.count += archived
         const nextArchived = { count: 0 }
+        // Clear tool-result traces before re-projecting from original history so reclaimed
+        // headroom never leaves stale sawtooth transforms or double-counts snips/folds.
+        trace?.clearToolResultTraces(request.messages)
         // Spend the reclaimed room on recent evidence again. Only the projection changes.
         request.messages = projectToolHistory(
           request.messages.map((message, i) => (message.role === 'tool' ? history[i] : message)),
@@ -599,7 +770,8 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
           input.stepIndex,
           undefined,
           input.activeFolds,
-          nextArchived
+          nextArchived,
+          trace
         )
         measurement = estimatePreparedContextTokens(
           request.messages,
@@ -617,7 +789,8 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
             occurrences,
             retroactivelyMutatedIndices,
             batchInfo,
-            input.stepIndex
+            input.stepIndex,
+            trace
           )
         }
       }
@@ -631,7 +804,8 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
     history,
     request.messages,
     retroactivelyMutatedIndices,
-    observations
+    observations,
+    trace
   )
   if (shortened) measurement.shortenedToolResults = shortened
   const reclaimedObservationTokens =
@@ -669,6 +843,46 @@ function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamIn
  *   aged `isError: true` logs) and settled older `Write`/`Edit` inputs with
  *   `ageSteps >= HOT_WINDOW_STEPS` while keeping the 2-turn hot window and newest batch intact.
  */
+function extractArchivedHandle(argumentsJson: string): string | undefined {
+  const match = /handle=([0-9a-f]{24})/.exec(argumentsJson)
+  return match?.[1]
+}
+
+function recordArchivedWriteDiffs(
+  before: readonly ChatProviderMessage[],
+  after: readonly ChatProviderMessage[],
+  trace: ProjectionTraceCollector,
+  extraTransform?: 'idle_ttl_sweep',
+  latchedFromPriorStep = false
+): void {
+  const len = Math.min(before.length, after.length)
+  for (let msgIndex = 0; msgIndex < len; msgIndex += 1) {
+    const prev = before[msgIndex]
+    const next = after[msgIndex]
+    if (prev === next || prev.role !== 'assistant' || next.role !== 'assistant') continue
+    for (let partIndex = 0; partIndex < next.parts.length; partIndex += 1) {
+      const prevPart = prev.parts[partIndex]
+      const nextPart = next.parts[partIndex]
+      if (
+        prevPart?.type === 'tool-call' &&
+        nextPart?.type === 'tool-call' &&
+        prevPart.argumentsJson !== nextPart.argumentsJson
+      ) {
+        const meta = {
+          rawBytes: Buffer.byteLength(prevPart.argumentsJson, 'utf8'),
+          originalTokens: estimateTextTokens(prevPart.argumentsJson),
+          artifactHandle: extractArchivedHandle(nextPart.argumentsJson),
+          latchedFromPriorStep
+        }
+        trace.recordPartTransform(msgIndex, partIndex, 'write_archived', meta)
+        if (extraTransform) {
+          trace.recordPartTransform(msgIndex, partIndex, extraTransform, meta)
+        }
+      }
+    }
+  }
+}
+
 function projectToolHistory(
   history: readonly ChatProviderMessage[],
   toolContext?: ToolContext,
@@ -679,20 +893,26 @@ function projectToolHistory(
   stepIndex?: number,
   idleReclaimed?: { tokens: number },
   activeFolds?: readonly ActiveContextFold[],
-  archivedTracker?: { count: number }
+  archivedTracker?: { count: number },
+  trace?: ProjectionTraceCollector
 ): ChatProviderMessage[] {
   const projected = [...history]
   const observations = toolContext?.observations
 
   // Monotonically re-apply previously archived Write/Edit inputs so they never re-inflate.
   if (observations) {
+    const beforeLatched = trace ? [...projected] : undefined
     const reapplied = observations.applyLatchedArchivedWrites(projected)
     if (archivedTracker && reapplied > 0) archivedTracker.count += reapplied
+    if (trace && beforeLatched && reapplied > 0) {
+      recordArchivedWriteDiffs(beforeLatched, projected, trace, undefined, true)
+    }
   }
 
   // On idle-TTL cache expiry, also archive aged settled Write/Edit arguments (> 512 B)
   // while keeping the newest batch intact.
   if (idleTtlExpired && observations && batchInfo.totalToolBatches >= 2) {
+    const beforeIdleArchive = trace ? [...projected] : undefined
     const beforeArchiveTokens = idleReclaimed
       ? estimatePreparedContextTokens(projected).estimatedInputTokens
       : 0
@@ -702,6 +922,9 @@ function projectToolHistory(
       onArchivedMessageIndex: (idx) => retroactivelyMutatedIndices?.add(idx)
     })
     if (archivedOnIdle > 0) {
+      if (trace && beforeIdleArchive) {
+        recordArchivedWriteDiffs(beforeIdleArchive, projected, trace, 'idle_ttl_sweep', false)
+      }
       if (archivedTracker) archivedTracker.count += archivedOnIdle
       if (idleReclaimed) {
         const afterArchiveTokens = estimatePreparedContextTokens(projected).estimatedInputTokens
@@ -757,18 +980,36 @@ function projectToolHistory(
           foldHandle ? [foldHandle] : [],
           isContinuation
         )
+        trace?.recordFold(index, partIndex, {
+          rawBytes: size,
+          originalTokens: estimateTextTokens(result.output),
+          artifactHandle: foldHandle,
+          foldSpanKey: activeFold.spanKey,
+          latchedFromPriorStep: !isNewFold
+        })
         return { ...result, output: foldedText }
       }
 
       // Stage 3: previously latched snip receipt stays monotonically collapsed.
       const latchedSnip = observations?.getLatchedSnip(result, occurrence)
       if (latchedSnip !== undefined) {
+        trace?.recordSnip(index, partIndex, {
+          rawBytes: size,
+          originalTokens: estimateTextTokens(result.output),
+          artifactHandle: observations?.index(result),
+          latchedFromPriorStep: true
+        })
         return { ...result, output: latchedSnip }
       }
 
       let budget = limit
       const handle =
         size > OLDER_OBSERVATION_PREVIEW_BYTES ? observations?.index(result) : undefined
+      let primaryTransform: ContextProjectionTransformKind | undefined
+      let isLatchedPrimary = false
+      let observationAgeSteps: number | undefined
+      let inHotWindow: boolean | undefined
+
       if (OBSERVATION_TOOLS.has(result.toolName)) {
         const ingestCap = Math.min(limit, INGEST_OBSERVATION_BYTES)
         budget = ingestCap
@@ -779,13 +1020,25 @@ function projectToolHistory(
           observations,
           stepIndex
         )
-        const latched = observations?.getLatchedBudget(result, occurrence)
-        if (latched !== undefined) {
-          budget = Math.min(budget, latched)
+        observationAgeSteps = ageSteps
+        inHotWindow = ageSteps < HOT_WINDOW_STEPS
+        trace?.recordPartMetadata(index, partIndex, {
+          observationAgeSteps,
+          inHotWindow
+        })
+        const latchedEntry = observations?.getLatchedBudgetEntry(result, occurrence)
+        if (latchedEntry !== undefined) {
+          budget = Math.min(budget, latchedEntry.budget)
         }
         const allowLegacyTwoBatchSweep = stepIndex === undefined && totalToolBatches === 2
         if (handle && seen.has(handle)) {
-          budget = Math.min(budget, MIN_OBSERVATION_PREVIEW_BYTES)
+          const dupBudget = Math.min(budget, MIN_OBSERVATION_PREVIEW_BYTES)
+          isLatchedPrimary =
+            latchedEntry !== undefined &&
+            latchedEntry.kind === 'duplicate' &&
+            latchedEntry.budget <= dupBudget
+          budget = dupBudget
+          primaryTransform = 'duplicate_collapse'
           // Latch collapsed duplicates so later TTL/sawtooth compaction of copy 1
           // can never cause copy 2 to re-inflate on subsequent steps.
           observations?.latchBudget(result, budget, occurrence, 'duplicate')
@@ -797,10 +1050,34 @@ function projectToolHistory(
         ) {
           const preSweepBudget = budget
           budget = Math.min(budget, OLDER_OBSERVATION_PREVIEW_BYTES)
-          observations?.latchBudget(result, budget, occurrence, 'eviction')
+          observations?.latchBudget(result, budget, occurrence, 'idle_ttl')
           retroactivelyMutatedIndices?.add(index)
           if (handle) seen.add(handle)
-          const sweptPart = renderToolResultAtBudget(result, budget, handle)
+          const rawTokens = trace ? estimateTextTokens(result.output) : undefined
+          const sweptPart = renderToolResultAtBudget(
+            result,
+            budget,
+            handle,
+            (crusher, crusherDetail) => {
+              trace?.recordPartTransform(index, partIndex, crusher, {
+                rawBytes: size,
+                originalTokens: rawTokens,
+                artifactHandle: handle,
+                latchedFromPriorStep: false,
+                observationAgeSteps,
+                inHotWindow,
+                crusherDetail
+              })
+            }
+          )
+          trace?.recordPartTransform(index, partIndex, 'idle_ttl_sweep', {
+            rawBytes: size,
+            originalTokens: rawTokens,
+            artifactHandle: handle,
+            latchedFromPriorStep: false,
+            observationAgeSteps,
+            inHotWindow
+          })
           if (idleReclaimed !== undefined) {
             const preSweepPart = renderToolResultAtBudget(result, preSweepBudget, handle)
             const saved =
@@ -810,15 +1087,68 @@ function projectToolHistory(
           return sweptPart
         }
         if (handle) seen.add(handle)
-      }
-      if (result.toolName === 'DelegateResearch' && !result.isError) {
-        const latched = observations?.getLatchedBudget(result, occurrence)
-        if (latched !== undefined) {
-          const preview = researchPreview(result)?.(latched)
-          if (preview && Buffer.byteLength(preview.output) <= budget) return preview
+        if (!primaryTransform && size > budget) {
+          if (latchedEntry !== undefined && size > latchedEntry.budget) {
+            primaryTransform = LATCH_KIND_TO_TRANSFORM[latchedEntry.kind]
+            isLatchedPrimary = true
+          } else {
+            primaryTransform = 'ingest_cap'
+          }
         }
       }
-      return renderToolResultAtBudget(result, budget, handle)
+      if (result.toolName === 'DelegateResearch' && !result.isError) {
+        const latchedEntry = observations?.getLatchedBudgetEntry(result, occurrence)
+        if (latchedEntry !== undefined) {
+          const preview = researchPreview(result)?.(latchedEntry.budget)
+          if (preview && Buffer.byteLength(preview.output) <= budget) {
+            if (trace && preview.output !== result.output) {
+              const rawTokens = estimateTextTokens(result.output)
+              const meta = {
+                rawBytes: size,
+                originalTokens: rawTokens,
+                latchedFromPriorStep: true,
+                crusherDetail: 'DelegateResearch latched report preview'
+              }
+              trace.recordPartTransform(
+                index,
+                partIndex,
+                LATCH_KIND_TO_TRANSFORM[latchedEntry.kind],
+                meta
+              )
+              trace.recordPartTransform(index, partIndex, 'research_preview', meta)
+            }
+            return preview
+          }
+        }
+      }
+      const rawTokens = trace && size > budget ? estimateTextTokens(result.output) : undefined
+      const rendered = renderToolResultAtBudget(
+        result,
+        budget,
+        handle,
+        (crusher, crusherDetail) => {
+          trace?.recordPartTransform(index, partIndex, crusher, {
+            rawBytes: size,
+            originalTokens: rawTokens,
+            artifactHandle: handle,
+            latchedFromPriorStep: isLatchedPrimary,
+            observationAgeSteps,
+            inHotWindow,
+            crusherDetail
+          })
+        }
+      )
+      if (trace && rendered !== result && primaryTransform) {
+        trace.recordPartTransform(index, partIndex, primaryTransform, {
+          rawBytes: size,
+          originalTokens: rawTokens,
+          artifactHandle: handle,
+          latchedFromPriorStep: isLatchedPrimary,
+          observationAgeSteps,
+          inHotWindow
+        })
+      }
+      return rendered
     })
     projected[index] = { ...message, parts }
   }
@@ -865,7 +1195,8 @@ function fitObservations(
   occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
   retroactivelyMutatedIndices?: Set<number>,
   batchInfo = computeToolBatchDistances(projected),
-  stepIndex?: number
+  stepIndex?: number,
+  trace?: ProjectionTraceCollector
 ): void {
   const { distances, lastToolMessageIndex } = batchInfo
 
@@ -915,9 +1246,17 @@ function fitObservations(
               ? pagePreview(result)
               : searchPreview(result)
             : undefined
-          const preview = page
-            ? page(OLDER_OBSERVATION_PREVIEW_BYTES)
-            : shortenToolResult(sourcePart, OLDER_OBSERVATION_PREVIEW_BYTES, handle)
+          const shortenedResult: ShortenedToolResult = page
+            ? {
+                part: page(OLDER_OBSERVATION_PREVIEW_BYTES),
+                crusher: result.toolName === 'ReadToolResult' ? 'page_preview' : 'search_preview',
+                detail:
+                  result.toolName === 'ReadToolResult'
+                    ? 'ReadToolResult JSON page preview'
+                    : `${result.toolName} whole-entry JSON preview`
+              }
+            : shortenToolResultWithKind(sourcePart, OLDER_OBSERVATION_PREVIEW_BYTES, handle)
+          const preview = shortenedResult.part
           const current = estimateTextTokens(result.output)
           const cost = estimateTextTokens(preview.output)
           if (cost >= current) continue
@@ -926,10 +1265,23 @@ function fitObservations(
               original,
               OLDER_OBSERVATION_PREVIEW_BYTES,
               occurrence,
-              'eviction'
+              'sawtooth_p1'
             )
           }
           retroactivelyMutatedIndices?.add(messageIndex)
+          if (trace) {
+            const meta = {
+              rawBytes: Buffer.byteLength(sourcePart.output, 'utf8'),
+              originalTokens: estimateTextTokens(sourcePart.output),
+              artifactHandle: handle,
+              latchedFromPriorStep: false,
+              observationAgeSteps: ageSteps,
+              inHotWindow: isHotWindow,
+              crusherDetail: shortenedResult.detail
+            }
+            trace.recordPartTransform(messageIndex, index, 'sawtooth_phase1', meta)
+            trace.recordPartTransform(messageIndex, index, shortenedResult.crusher, meta)
+          }
           message.parts[index] = preview
           addContextMeasurementBucket(measurement, 'toolObservations', cost - current)
         }
@@ -953,6 +1305,7 @@ function fitObservations(
     for (const [messageIndex, message] of projected.entries()) {
       if (message.role !== 'tool') continue
       const isNewest = messageIndex === lastToolMessageIndex
+      const batchDistance = distances.get(messageIndex) ?? 0
       const partOccurrences = occurrences.get(messageIndex)
       for (const [index, result] of message.parts.entries()) {
         if (measurement.estimatedInputTokens <= phase2TargetBudget) return
@@ -974,8 +1327,29 @@ function fitObservations(
             ? pagePreview(result)
             : searchPreview(result)
           : undefined
-        const previewAt =
-          page ?? research ?? ((bytes: number) => shortenToolResult(sourcePart, bytes, handle))
+        let lastCrusher: ShortenCrusherKind | undefined
+        let lastCrusherDetail: string | undefined
+        const previewAt = page
+          ? (bytes: number) => {
+              lastCrusher = result.toolName === 'ReadToolResult' ? 'page_preview' : 'search_preview'
+              lastCrusherDetail =
+                result.toolName === 'ReadToolResult'
+                  ? 'ReadToolResult JSON page preview'
+                  : `${result.toolName} whole-entry JSON preview`
+              return page(bytes)
+            }
+          : research
+            ? (bytes: number) => {
+                lastCrusher = 'research_preview'
+                lastCrusherDetail = 'DelegateResearch per-task report preview'
+                return research(bytes)
+              }
+            : (bytes: number) => {
+                const res = shortenToolResultWithKind(sourcePart, bytes, handle)
+                lastCrusher = res.crusher
+                lastCrusherDetail = res.detail
+                return res.part
+              }
         const current = estimateTextTokens(result.output)
         const target = current - (measurement.estimatedInputTokens - phase2TargetBudget)
         let preview = previewAt(MIN_OBSERVATION_PREVIEW_BYTES)
@@ -1004,9 +1378,33 @@ function fitObservations(
           original.type === 'tool-result' &&
           (OBSERVATION_TOOLS.has(result.toolName) || research !== undefined)
         ) {
-          observations?.latchBudget(original, low, occurrence, 'eviction')
+          observations?.latchBudget(original, low, occurrence, 'sawtooth_p2')
         }
         retroactivelyMutatedIndices?.add(messageIndex)
+        if (trace) {
+          const ageSteps = OBSERVATION_TOOLS.has(result.toolName)
+            ? resolveObservationAgeSteps(
+                sourcePart,
+                occurrence,
+                batchDistance,
+                observations,
+                stepIndex
+              )
+            : undefined
+          const meta = {
+            rawBytes: Buffer.byteLength(sourcePart.output, 'utf8'),
+            originalTokens: estimateTextTokens(sourcePart.output),
+            artifactHandle: handle,
+            latchedFromPriorStep: false,
+            observationAgeSteps: ageSteps,
+            inHotWindow: ageSteps !== undefined ? ageSteps < HOT_WINDOW_STEPS : undefined,
+            crusherDetail: lastCrusherDetail
+          }
+          trace.recordPartTransform(messageIndex, index, 'sawtooth_phase2', meta)
+          if (lastCrusher) {
+            trace.recordPartTransform(messageIndex, index, lastCrusher, meta)
+          }
+        }
         message.parts[index] = preview
         addContextMeasurementBucket(measurement, 'toolObservations', cost - current)
       }
@@ -1023,7 +1421,8 @@ function finalizeHistory(
   history: readonly ChatProviderMessage[],
   projected: ChatProviderMessage[],
   retroactivelyMutatedIndices: ReadonlySet<number>,
-  observations?: TurnObservations
+  observations?: TurnObservations,
+  trace?: ProjectionTraceCollector
 ): number {
   let shortened = 0
   let mutated = false
@@ -1045,6 +1444,7 @@ function finalizeHistory(
       (mutated || observations?.isResponseIdInvalidated(message.replay.responseId))
     ) {
       observations?.invalidateResponseId(message.replay.responseId)
+      trace?.recordAnchorStripped(index)
       const { replay: _replay, ...explicit } = message
       projected[index] = explicit
     }
@@ -1052,17 +1452,37 @@ function finalizeHistory(
   return shortened
 }
 
-function shortenToolResult(
+interface ShortenedToolResult {
+  readonly part: ChatProviderToolResultPart
+  readonly crusher: ShortenCrusherKind
+  readonly detail: string
+}
+
+function classifyLogCrusherDetail(crushedLog: string): string {
+  if (crushedLog.includes('[Crushed unified diff')) {
+    return 'Unified diff crushed preserving headers & hunks'
+  }
+  if (crushedLog.includes('[Crushed grep output')) {
+    return 'Grep listing crushed preserving per-file samples'
+  }
+  return 'Command log crushed preserving causal errors & summary'
+}
+
+function shortenToolResultWithKind(
   result: ChatProviderToolResultPart,
   budget: number,
   handle?: string
-): ChatProviderToolResultPart {
+): ShortenedToolResult {
   // Structured JSON observation outputs use SmartCrusher so object keys, high-entropy
   // identifiers, and array boundary samples survive without producing broken JSON.
   if (!result.isError && OBSERVATION_TOOLS.has(result.toolName)) {
     const crushed = crushStructuredJsonObservation(result.output, budget, handle)
     if (crushed !== null) {
-      return { ...result, output: crushed }
+      return {
+        part: { ...result, output: crushed },
+        crusher: 'smart_crusher',
+        detail: 'Structured JSON crushed preserving keys & boundary samples'
+      }
     }
   }
   // Non-JSON bulky logs, diffs, and grep listings (including failed Bash test/build logs)
@@ -1075,7 +1495,11 @@ function shortenToolResult(
       isError: result.isError
     })
     if (crushedLog !== undefined) {
-      return { ...result, output: crushedLog }
+      return {
+        part: { ...result, output: crushedLog },
+        crusher: 'log_crusher',
+        detail: classifyLogCrusherDetail(crushedLog)
+      }
     }
   }
   const marker = handle
@@ -1084,7 +1508,11 @@ function shortenToolResult(
   const bytes = Buffer.from(result.output)
   const contentBytes = budget - Buffer.byteLength(marker)
   if (contentBytes <= 0)
-    return { ...result, output: TOOL_RESULT_TRUNCATION_MARKER.slice(0, budget) }
+    return {
+      part: { ...result, output: TOOL_RESULT_TRUNCATION_MARKER.slice(0, budget) },
+      crusher: 'head_tail_slice',
+      detail: 'Tight budget truncation marker'
+    }
   // Keep Bash output tail-biased so failing test assertions and error summaries survive shortening.
   const headRatio = result.toolName === 'Bash' ? 0.25 : 0.75
   const headBytes = Math.floor(contentBytes * headRatio)
@@ -1094,9 +1522,24 @@ function shortenToolResult(
   let tailStart = bytes.byteLength - tailBytes
   while (tailStart < bytes.byteLength && (bytes[tailStart] & 0xc0) === 0x80) tailStart += 1
   return {
-    ...result,
-    output: `${bytes.subarray(0, headEnd).toString()}${marker}${bytes.subarray(tailStart).toString()}`
+    part: {
+      ...result,
+      output: `${bytes.subarray(0, headEnd).toString()}${marker}${bytes.subarray(tailStart).toString()}`
+    },
+    crusher: 'head_tail_slice',
+    detail:
+      result.toolName === 'Bash'
+        ? '25% head / 75% tail byte slice'
+        : '75% head / 25% tail byte slice'
   }
+}
+
+function shortenToolResult(
+  result: ChatProviderToolResultPart,
+  budget: number,
+  handle?: string
+): ChatProviderToolResultPart {
+  return shortenToolResultWithKind(result, budget, handle).part
 }
 
 /** Keep all summary evidence or refuse before dispatch; never silently accept a partial source. */

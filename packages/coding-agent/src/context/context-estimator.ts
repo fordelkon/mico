@@ -24,6 +24,7 @@ const SKILLS_AND_MCP_PREFIXES: readonly string[] = [
   'Skill instructions',
   'Skill discovery data for this request.',
   'The user explicitly invoked this skill.',
+  'MCP server capability map',
   'MCP tools are available',
   'MCP tools are unavailable',
   'MCP servers are unavailable',
@@ -139,9 +140,20 @@ function classifyAttributedUserBucket(message: ChatProviderMessage): ContextToke
 function estimateTextTokens(text: string): number {
   let ascii = 0
   let nonAscii = 0
-  for (const codepoint of text) {
-    if (codepoint.codePointAt(0)! <= 0x7f) ascii += 1
-    else nonAscii += 1
+  const len = text.length
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code <= 0x7f) {
+      ascii += 1
+    } else {
+      nonAscii += 1
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const next = text.charCodeAt(i + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i += 1
+        }
+      }
+    }
   }
   return Math.ceil(ascii / 4 + nonAscii)
 }

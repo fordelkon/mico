@@ -221,11 +221,19 @@ const DEFAULT_REGEX_MAX_MATCHES = 50
 const HOT_WINDOW_STEPS = 2
 const HOT_OBSERVATION_MIN_BYTES = 10 * 1024
 
-type BudgetLatchKind = 'eviction' | 'duplicate'
+type BudgetLatchKind = 'duplicate' | 'idle_ttl' | 'sawtooth_p1' | 'sawtooth_p2' | 'eviction'
+
+const BUDGET_LATCH_KIND_PRIORITY = {
+  duplicate: 1,
+  eviction: 2,
+  idle_ttl: 3,
+  sawtooth_p1: 4,
+  sawtooth_p2: 5
+} as const satisfies Record<BudgetLatchKind, number>
 
 interface BudgetLatch {
-  budget: number
-  kind: BudgetLatchKind
+  readonly budget: number
+  readonly kind: BudgetLatchKind
 }
 
 interface ArchiveWritesOptions {
@@ -348,17 +356,24 @@ class TurnObservations {
       return
     }
     if (budget < existing.budget) {
-      this.#latchedBudgets.set(key, {
-        budget,
-        kind: existing.kind === 'eviction' || kind === 'eviction' ? 'eviction' : 'duplicate'
-      })
-    } else if (budget === existing.budget && kind === 'eviction' && existing.kind !== 'eviction') {
-      this.#latchedBudgets.set(key, { budget, kind: 'eviction' })
+      this.#latchedBudgets.set(key, { budget, kind })
+    } else if (
+      budget === existing.budget &&
+      BUDGET_LATCH_KIND_PRIORITY[kind] > BUDGET_LATCH_KIND_PRIORITY[existing.kind]
+    ) {
+      this.#latchedBudgets.set(key, { budget, kind })
     }
   }
 
   getLatchedBudget(result: ChatProviderToolResultPart, occurrence = 0): number | undefined {
     return this.#latchedBudgets.get(this.#latchKey(result, occurrence))?.budget
+  }
+
+  getLatchedBudgetEntry(
+    result: ChatProviderToolResultPart,
+    occurrence = 0
+  ): BudgetLatch | undefined {
+    return this.#latchedBudgets.get(this.#latchKey(result, occurrence))
   }
 
   /** Monotonically latches a Stage-3 zero-LLM snip receipt so superseded reads never re-inflate. */
@@ -759,6 +774,8 @@ export {
 }
 export type {
   ArchiveWritesOptions,
+  BudgetLatch,
+  BudgetLatchKind,
   ObservationBackingStore,
   ObservationLineSlice,
   ObservationRegexMatch,

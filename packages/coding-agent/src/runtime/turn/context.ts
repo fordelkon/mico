@@ -11,7 +11,27 @@ import type {
 } from '@mico/ai-providers'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import { ReplayAnchors } from '../../context/replay-anchors'
-import type { ChatMessage, ChatSkillInvocationPart } from '../../contracts'
+import type {
+  ChatMessage,
+  ChatSkillInvocationPart,
+  ContextProjectionCompactionDecision,
+  ContextProjectionOptionalDecision,
+  ContextProjectionPlanFence,
+  ContextProjectionPromptSection,
+  ContextProjectionYoungDaly
+} from '../../contracts'
+import {
+  buildContextProjectionSnapshot,
+  classifyHistoryEntry,
+  ContextBuilder,
+  createTaggedDynamicEntry,
+  createTaggedScopedGuidanceEntry,
+  createTaggedStaticEntry,
+  ProjectionTraceCollector,
+  type BuildContextProjectionInput,
+  type ClassifyHistoryEntryOptions
+} from '../../context/context-builder'
+import { redactSecrets } from '../../tools/security/secret-redactor'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import { prepareWorkspaceSources, type WorkspaceSources } from '../../workspace/sources'
 import type { SkillPreferences } from '../../skills/snapshot'
@@ -45,7 +65,8 @@ import { buildL0McpServerMap, type McpTool, type McpToolSource } from '../../too
 import { skillDiscovery } from '../../prompt/agent-instructions'
 import {
   buildAttributedContextMessages,
-  buildSystemPrompt,
+  buildSystemPromptSections,
+  type BuildSystemPromptOptions,
   type PromptPreset
 } from '../../prompt/system-prompt'
 import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
@@ -160,6 +181,10 @@ type TurnContextOptions = Omit<
   promptPreset?: PromptPreset
   appendSystemPrompt?: string
   cacheRetention?: CacheRetention
+  /** Provider wire protocol (e.g., `anthropic-compatible`, `openai-responses`) for projection framing previews. */
+  wireProtocol?: string
+  /** Optional getter for the pre-turn automatic compaction ROI decision. */
+  getCompactionDecision?: () => ContextProjectionCompactionDecision | undefined
   sessionId?: string
   sessionState?: SessionTurnState
   observationBackingStore?: ObservationBackingStore
@@ -174,6 +199,19 @@ type TurnContextOptions = Omit<
     estimatedTokensSaved?: number
   }) => void
 }
+interface StepPrepareDiagnostics {
+  readonly thinkingEffortOriginal?: ThinkingSelection
+  readonly thinkingEffortOverrideReason?: string
+  readonly activeExtensions?: readonly string[]
+  readonly extensionInjectedMessages?: ReadonlySet<ChatProviderMessage>
+  readonly continuationPromptTexts?: ReadonlySet<string>
+}
+
+interface MidTurnBudgetEstimate {
+  readonly estimatedInputTokens: number
+  readonly applicationInputBudgetTokens?: number
+}
+
 type PreparedTurnContext = {
   registry: ToolRegistry | undefined
   history: ChatProviderMessage[]
@@ -183,18 +221,19 @@ type PreparedTurnContext = {
     thinkingEffort: ThinkingSelection,
     toolsAllowed: boolean,
     stepBoundary?: number,
-    stepContext?: ModelLoopPrepareStepContext
+    stepContext?: ModelLoopPrepareStepContext,
+    diagnostics?: StepPrepareDiagnostics
   ) => PreparedProviderInput
   estimateMidTurnBudget: (
     history: readonly ChatProviderMessage[],
     thinkingEffort: ThinkingSelection,
     toolsAllowed: boolean,
     stepBoundary?: number
-  ) => {
-    readonly estimatedInputTokens: number
-    readonly applicationInputBudgetTokens?: number
-  }
-  applyMidTurnCompaction: (retainedHandles?: readonly string[]) => void
+  ) => MidTurnBudgetEstimate
+  applyMidTurnCompaction: (
+    retainedHandles?: readonly string[],
+    compactionDecision?: ContextProjectionCompactionDecision
+  ) => void
   recordStepUsage: (usage: ProviderUsage | undefined) => void
   enableMidTurnSnip: () => void
 }
@@ -493,6 +532,8 @@ async function captureTurnContext(
     promptPreset,
     appendSystemPrompt,
     cacheRetention,
+    wireProtocol,
+    getCompactionDecision,
     sessionId,
     sessionState,
     observationBackingStore,
@@ -975,15 +1016,29 @@ async function captureTurnContext(
     historyBudgets: registry.historyBudgets
   }
   const extensionPromptSections = extensions?.getPromptSections() ?? []
-  const promptOptions: Parameters<typeof buildSystemPrompt>[0] = {
-    preset: promptPreset ?? 'standard',
+  const effectivePreset: PromptPreset = promptPreset ?? 'standard'
+  const promptOptions: BuildSystemPromptOptions = {
+    preset: effectivePreset,
     cwd,
     tools: registry?.toolPromptDescriptors ?? [],
     customSections: extensionPromptSections
   }
   const trimmedAppend = appendSystemPrompt?.trim()
   if (trimmedAppend) promptOptions.appendText = trimmedAppend
-  const system = buildSystemPrompt(promptOptions)
+  const rawSystemSections = buildSystemPromptSections(promptOptions)
+  const renderedSystemSections = rawSystemSections.map((section) => {
+    const heading = section.heading?.trim()
+    const rendered = heading ? `# ${heading}\n${section.content}` : section.content
+    return {
+      id: section.id,
+      title: heading || section.id,
+      rendered,
+      tokens: estimateTextTokens(rendered)
+    }
+  })
+  const system = renderedSystemSections.map((section) => section.rendered).join('\n\n')
+  const systemSectionAnatomy: readonly ContextProjectionPromptSection[] =
+    renderedSystemSections.map(({ id, title, tokens }) => ({ id, title, tokens }))
   const discovery =
     workspace && automaticSkills ? skillDiscovery(workspace.skills, preferences) : undefined
   const catalog = discovery?.summary
@@ -1014,40 +1069,130 @@ async function captureTurnContext(
           `<session-constraints>\n${persistedConstraints.map((item) => `- ${item.content}`).join('\n')}\n</session-constraints>`
         )
       : undefined
-  const prepareMessages = (
+  // Hoist immutable Ring-1 token counts once per turn so prepareStep() stays fast on steps 2..N.
+  const rootGuidanceTokens = workspace?.projectInstructions?.trim()
+    ? estimateTextTokens(workspace.projectInstructions)
+    : 0
+  const mcpMapTokens = mcpServerMap ? estimateTextTokens(mcpServerMap) : 0
+  const projectRefTokens = references ? estimateTextTokens(references) : 0
+  const constraintsTokens = quarantinedConstraints
+    ? estimateMessagesTokens([quarantinedConstraints])
+    : 0
+
+  const assembleContext = (
     history: readonly ChatProviderMessage[],
     boundary = history.length,
     staticExtras: readonly ChatProviderMessage[] = [],
-    dynamicExtras: readonly ChatProviderMessage[] = []
-  ): ChatProviderMessage[] => {
-    const result: ChatProviderMessage[] = [...prefix, ...staticWorkspaceContext, ...staticExtras]
-    if (quarantinedConstraints) result.push(quarantinedConstraints)
-    const clampedBoundary = Math.max(0, Math.min(boundary, history.length))
-    if (latchedScopedGuidance.length === 0) {
-      result.push(
-        ...history.slice(0, clampedBoundary),
-        ...dynamicExtras,
-        ...history.slice(clampedBoundary)
-      )
-      return result
+    dynamicExtras: readonly ChatProviderMessage[] = [],
+    mapHistoryIndex?: (originalIndex: number) => number,
+    classifyOptions?: ClassifyHistoryEntryOptions,
+    tailNotices: readonly LatchedScopedGuidance[] = []
+  ): ContextBuilder => {
+    const builder = new ContextBuilder()
+    for (const msg of prefix) {
+      builder.add({
+        message: msg,
+        ring: 'ring1_system',
+        source: 'system_prompt',
+        bucket: 'systemAndTools',
+        label: `System prompt (${effectivePreset})`,
+        detail:
+          extensionPromptSections.length > 0
+            ? `${extensionPromptSections.length} extension ${extensionPromptSections.length === 1 ? 'section' : 'sections'}`
+            : undefined,
+        sections: systemSectionAnatomy.length > 0 ? systemSectionAnatomy : undefined
+      })
+    }
+    for (const msg of staticWorkspaceContext) {
+      builder.add(createTaggedStaticEntry(msg))
+    }
+    for (const msg of staticExtras) {
+      builder.add(createTaggedStaticEntry(msg))
+    }
+    if (quarantinedConstraints) {
+      builder.add({
+        message: quarantinedConstraints,
+        ring: 'quarantine',
+        source: 'session_constraints',
+        bucket: 'conversationText',
+        label: 'Quarantined session constraints',
+        detail: `${persistedConstraints.length} durable ${persistedConstraints.length === 1 ? 'rule' : 'rules'} outside checkpoint wrapper`
+      })
+    }
+    const mappedBoundary = mapHistoryIndex ? mapHistoryIndex(boundary) : boundary
+    const clampedBoundary = Math.max(0, Math.min(mappedBoundary, history.length))
+    const counters = { userTurns: 0, assistantTurns: 0 }
+    if (latchedScopedGuidance.length === 0 && tailNotices.length === 0) {
+      for (let i = 0; i < clampedBoundary; i += 1) {
+        builder.add(classifyHistoryEntry(history[i], i, clampedBoundary, counters, classifyOptions))
+      }
+      builder.markDynamicInsertIndex()
+      for (const msg of dynamicExtras) {
+        builder.add(createTaggedDynamicEntry(msg))
+      }
+      for (let i = clampedBoundary; i < history.length; i += 1) {
+        builder.add(classifyHistoryEntry(history[i], i, clampedBoundary, counters, classifyOptions))
+      }
+      return builder
     }
     const guidanceByIndex = new Map<number, ChatProviderMessage[]>()
     for (const entry of latchedScopedGuidance) {
-      const slot = resolveSafeGuidanceSlot(history, entry.insertAt)
+      const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
+      const slot = resolveSafeGuidanceSlot(history, remappedSlot)
       const bucket = guidanceByIndex.get(slot)
       if (bucket) bucket.push(entry.message)
       else guidanceByIndex.set(slot, [entry.message])
     }
+    const noticesByIndex = new Map<number, ChatProviderMessage[]>()
+    for (const entry of tailNotices) {
+      const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
+      const slot = resolveSafeGuidanceSlot(history, remappedSlot)
+      const bucket = noticesByIndex.get(slot)
+      if (bucket) bucket.push(entry.message)
+      else noticesByIndex.set(slot, [entry.message])
+    }
     for (let index = 0; index <= history.length; index += 1) {
-      if (index === clampedBoundary && dynamicExtras.length > 0) {
-        result.push(...dynamicExtras)
+      if (index === clampedBoundary) {
+        builder.markDynamicInsertIndex()
+        for (const msg of dynamicExtras) {
+          builder.add(createTaggedDynamicEntry(msg))
+        }
       }
       const latchedAtSlot = guidanceByIndex.get(index)
-      if (latchedAtSlot) result.push(...latchedAtSlot)
-      if (index < history.length) result.push(history[index])
+      if (latchedAtSlot) {
+        for (const msg of latchedAtSlot) {
+          builder.add(createTaggedScopedGuidanceEntry(msg))
+        }
+      }
+      const noticesAtSlot = noticesByIndex.get(index)
+      if (noticesAtSlot) {
+        for (const msg of noticesAtSlot) {
+          builder.add({
+            message: msg,
+            ring: 'tail',
+            source: 'runtime_warning',
+            bucket: 'conversationText',
+            label: 'PlanFence currency warning',
+            detail: 'Tail-latched derivation currency notice'
+          })
+        }
+      }
+      if (index < history.length) {
+        builder.add(
+          classifyHistoryEntry(history[index], index, clampedBoundary, counters, classifyOptions)
+        )
+      }
     }
-    return result
+    return builder
   }
+  const prepareMessages = (
+    history: readonly ChatProviderMessage[],
+    boundary = history.length,
+    staticExtras: readonly ChatProviderMessage[] = [],
+    dynamicExtras: readonly ChatProviderMessage[] = [],
+    mapHistoryIndex?: (originalIndex: number) => number
+  ): ChatProviderMessage[] =>
+    assembleContext(history, boundary, staticExtras, dynamicExtras, mapHistoryIndex).getMessages()
   const shared = { prepareMessages, toolContext, signal }
   const withAcceptedContext = (replay: ChatProviderMessage[]): ChatProviderMessage[] =>
     contextMessages.length ? [...replay, ...contextMessages] : replay
@@ -1057,7 +1202,8 @@ async function captureTurnContext(
       const dynamic = memoryReference.preview(full)
       return prepareTurnInput({
         ...shared,
-        prepareMessages: (messages) => prepareMessages(messages, messages.length, [], dynamic),
+        prepareMessages: (messages, mapHistoryIndex) =>
+          prepareMessages(messages, full.length, [], dynamic, mapHistoryIndex),
         toolContext: toolContext && {
           ...toolContext,
           observations: cwd ? new TurnObservations() : undefined
@@ -1072,14 +1218,22 @@ async function captureTurnContext(
         acceptedHandle.recordContext(contextMessages)
       activeTaskProgress =
         acceptedHandle.checkpointTaskProgress ?? toolOptions.readTaskProgress?.() ?? null
+      let planFenceStaleFiles: string[] =
+        cwd && acceptedHandle.checkpointTaskProgress
+          ? findStaleTaskDependencies(acceptedHandle.checkpointTaskProgress, cwd)
+          : []
+      let planFenceStaleMemories: string[] = []
       const handoff = cwd ? prepareHandoff(acceptedHandle.checkpointTaskProgress, cwd) : null
-      let asyncHandoffNotice: string | undefined
+      let pendingAsyncHandoffNotice: string | undefined
+      const latchedTailNotices: LatchedScopedGuidance[] = []
       if (cwd && acceptedHandle.checkpointTaskProgress) {
         const progress = acceptedHandle.checkpointTaskProgress
         void Promise.all([
           findStaleTaskDependenciesAsync(progress, cwd),
           memory ? checkTaskMemoryDependencies(progress, memory) : Promise.resolve([])
         ]).then(([staleFiles, staleMemories]) => {
+          planFenceStaleFiles = [...staleFiles]
+          planFenceStaleMemories = [...staleMemories]
           const notices: string[] = []
           if (staleFiles.length > 0) {
             notices.push(`workspace files changed (${staleFiles.join(', ')})`)
@@ -1088,7 +1242,7 @@ async function captureTurnContext(
             notices.push(`referenced memories changed (${staleMemories.join(', ')})`)
           }
           if (notices.length > 0) {
-            asyncHandoffNotice = `[Derivation currency warning: ${notices.join('; ')}; re-check before executing next steps.]`
+            pendingAsyncHandoffNotice = `[Derivation currency warning: ${notices.join('; ')}; re-check before executing next steps.]`
           }
         })
       }
@@ -1108,7 +1262,10 @@ async function captureTurnContext(
       let localLastStepAtMs: number | undefined
       let localModelStepCount = 0
       let localLastCacheHitRate: number | undefined
+      let lastStepFinalEstimatedTokens: number | undefined
       let midTurnSnipEnabled = false
+      let midTurnCompactionDecision: ContextProjectionCompactionDecision | undefined
+      let midTurnCompactedCount = 0
       const replayState = sessionState ?? { anchors: new ReplayAnchors() }
       const pinnedMemory = memoryReference.forAttempt()
       const staticExtras: ChatProviderMessage[] = []
@@ -1129,42 +1286,214 @@ async function captureTurnContext(
         )
       }
       let referencesPending = Boolean(catalog || handoff || matches)
+      let referencesAdmittedStep: number | undefined
+      let catalogDecision: ContextProjectionOptionalDecision = catalog
+        ? {
+            source: 'skill_catalog',
+            label: 'L0 skill domain map',
+            status: 'skipped_policy',
+            tokens: catalog.cost,
+            reason: 'Pending step-1 admission'
+          }
+        : {
+            source: 'skill_catalog',
+            label: 'L0 skill domain map',
+            status: 'empty',
+            tokens: 0,
+            reason: automaticSkills
+              ? 'No workspace skills available'
+              : 'Automatic skill discovery disabled'
+          }
+      let handoffDecision: ContextProjectionOptionalDecision = handoff
+        ? {
+            source: 'task_handoff',
+            label: 'PlanFence task handoff',
+            status: 'skipped_policy',
+            tokens: handoff.cost,
+            reason: 'Pending step-1 admission'
+          }
+        : {
+            source: 'task_handoff',
+            label: 'PlanFence task handoff',
+            status: 'empty',
+            tokens: 0,
+            reason: 'No pending checkpoint handoff'
+          }
+      let matchesDecision: ContextProjectionOptionalDecision = matches
+        ? {
+            source: 'skill_suggestions',
+            label: 'Hybrid BM25 skill suggestions',
+            status: 'skipped_policy',
+            tokens: matches.cost,
+            reason: 'Pending step-1 admission'
+          }
+        : {
+            source: 'skill_suggestions',
+            label: 'Hybrid BM25 skill suggestions',
+            status: invocation ? 'skipped_policy' : 'empty',
+            tokens: 0,
+            reason: invocation
+              ? 'Skipped: user explicitly invoked a skill'
+              : 'No matching skills above threshold'
+          }
 
-      // Choose once per attempt. The handoff gets space first, but skill matches
-      // precede it in the request, just as they do on subsequent steps.
+      const formatStepDecision = (
+        decision: ContextProjectionOptionalDecision,
+        currentStep: number,
+        isRing1 = false
+      ): ContextProjectionOptionalDecision => {
+        if (decision.status !== 'admitted') return decision
+        if (midTurnCompactedCount > 0) {
+          return {
+            ...decision,
+            reason: isRing1
+              ? 'Carried forward after mid-turn compaction (Ring-1)'
+              : 'Carried forward after mid-turn compaction'
+          }
+        }
+        if (referencesAdmittedStep !== undefined && currentStep > referencesAdmittedStep) {
+          return {
+            ...decision,
+            reason: isRing1
+              ? `Carried forward from step ${referencesAdmittedStep} (Ring-1)`
+              : `Carried forward from step ${referencesAdmittedStep}`
+          }
+        }
+        return decision
+      }
+
+      // Choose once per attempt. The handoff gets space first, then skill matches
+      // unshift ahead of handoff so Step 1 and Step 2 emit the exact same order:
+      // `[matches?, handoff?, ...initialDynamicExtras, ...memoryMessages]`.
       function admitReferences(
         { request: { messages }, measurement }: PreparedProviderInput,
         history: readonly ChatProviderMessage[],
         boundary: number,
-        toolsAllowed: boolean
+        toolsAllowed: boolean,
+        stepNumber: number,
+        builder?: ContextBuilder,
+        trace?: ProjectionTraceCollector
       ): void {
         const prefixEnd = prefix.length + staticWorkspaceContext.length
-        if (catalog && insertOptionalReference(messages, measurement, catalog, prefixEnd)) {
-          staticExtras.push(catalog.message)
+        if (catalog) {
+          if (insertOptionalReference(messages, measurement, catalog, prefixEnd)) {
+            staticExtras.push(catalog.message)
+            builder?.insertAt(prefixEnd, {
+              message: catalog.message,
+              ring: 'ring1_static',
+              source: 'skill_catalog',
+              bucket: 'skillsAndMcpCatalog',
+              label: 'L0 skill domain map',
+              detail: 'Ring-1 immutable skill catalog'
+            })
+            trace?.shiftFrom(prefixEnd, 1)
+            catalogDecision = {
+              source: 'skill_catalog',
+              label: 'L0 skill domain map',
+              status: 'admitted',
+              tokens: catalog.cost,
+              reason: 'Admitted at Ring-1 prefix end'
+            }
+          } else {
+            catalogDecision = {
+              source: 'skill_catalog',
+              label: 'L0 skill domain map',
+              status: 'skipped_budget',
+              tokens: catalog.cost,
+              reason: 'Skipped: exceeds remaining input budget'
+            }
+          }
         }
         const turnStart =
-          prefixEnd +
-          staticExtras.length +
-          (quarantinedConstraints ? 1 : 0) +
-          boundary +
-          latchedScopedGuidance.filter(
-            (entry) => resolveSafeGuidanceSlot(history, entry.insertAt) < boundary
-          ).length
-        if (
-          handoff &&
-          needsHandoff(history, boundary) &&
-          insertOptionalReference(messages, measurement, handoff, turnStart)
-        ) {
-          dynamicExtras.push(handoff.message)
+          builder !== undefined
+            ? builder.dynamicInsertIndex
+            : prefixEnd +
+              staticExtras.length +
+              (quarantinedConstraints ? 1 : 0) +
+              boundary +
+              latchedScopedGuidance.filter(
+                (entry) => resolveSafeGuidanceSlot(history, entry.insertAt) < boundary
+              ).length +
+              latchedTailNotices.filter(
+                (entry) => resolveSafeGuidanceSlot(history, entry.insertAt) < boundary
+              ).length
+        if (handoff) {
+          if (!needsHandoff(history, boundary)) {
+            handoffDecision = {
+              source: 'task_handoff',
+              label: 'PlanFence task handoff',
+              status: 'skipped_policy',
+              tokens: handoff.cost,
+              reason: 'Retired: superseded by post-checkpoint turn or progress update'
+            }
+          } else if (insertOptionalReference(messages, measurement, handoff, turnStart)) {
+            // Unshift so handoff stays ahead of initialDynamicExtras identically on Step 1 & Step 2.
+            dynamicExtras.unshift(handoff.message)
+            builder?.insertAt(turnStart, {
+              message: handoff.message,
+              ring: 'dynamic',
+              source: 'task_handoff',
+              bucket: 'recalledMemory',
+              label: 'PlanFence task handoff',
+              detail: 'Checkpoint progress reminder'
+            })
+            trace?.shiftFrom(turnStart, 1)
+            handoffDecision = {
+              source: 'task_handoff',
+              label: 'PlanFence task handoff',
+              status: 'admitted',
+              tokens: handoff.cost,
+              reason: 'Admitted at turn boundary'
+            }
+          } else {
+            handoffDecision = {
+              source: 'task_handoff',
+              label: 'PlanFence task handoff',
+              status: 'skipped_budget',
+              tokens: handoff.cost,
+              reason: 'Skipped: exceeds remaining input budget'
+            }
+          }
         }
-        if (
-          matches &&
-          toolsAllowed &&
-          insertOptionalReference(messages, measurement, matches, turnStart)
-        ) {
-          dynamicExtras.unshift(matches.message)
+        if (matches) {
+          if (!toolsAllowed) {
+            matchesDecision = {
+              source: 'skill_suggestions',
+              label: 'Hybrid BM25 skill suggestions',
+              status: 'skipped_policy',
+              tokens: matches.cost,
+              reason: 'Skipped: tools disallowed on this step'
+            }
+          } else if (insertOptionalReference(messages, measurement, matches, turnStart)) {
+            dynamicExtras.unshift(matches.message)
+            builder?.insertAt(turnStart, {
+              message: matches.message,
+              ring: 'dynamic',
+              source: 'skill_suggestions',
+              bucket: 'skillsAndMcpCatalog',
+              label: 'Hybrid BM25 skill suggestions',
+              detail: 'Top matched skills for prompt'
+            })
+            trace?.shiftFrom(turnStart, 1)
+            matchesDecision = {
+              source: 'skill_suggestions',
+              label: 'Hybrid BM25 skill suggestions',
+              status: 'admitted',
+              tokens: matches.cost,
+              reason: 'Admitted ahead of handoff at turn boundary'
+            }
+          } else {
+            matchesDecision = {
+              source: 'skill_suggestions',
+              label: 'Hybrid BM25 skill suggestions',
+              status: 'skipped_budget',
+              tokens: matches.cost,
+              reason: 'Skipped: exceeds remaining input budget'
+            }
+          }
         }
         referencesPending = false
+        referencesAdmittedStep = stepNumber
       }
 
       const preparedContext: PreparedTurnContext = {
@@ -1184,8 +1513,14 @@ async function captureTurnContext(
           const effectiveToolsAllowed = keepToolsForCache ? true : toolsAllowed
           const turnInput: Parameters<typeof prepareTurnInput>[0] = {
             ...shared,
-            prepareMessages: (messages) =>
-              prepareMessages(messages, effectiveBoundary, staticExtras, turnReferences),
+            prepareMessages: (messages, mapHistoryIndex) =>
+              prepareMessages(
+                messages,
+                effectiveBoundary,
+                staticExtras,
+                turnReferences,
+                mapHistoryIndex
+              ),
             history,
             thinkingEffort,
             toolsAllowed: effectiveToolsAllowed,
@@ -1207,7 +1542,7 @@ async function captureTurnContext(
             estimatedInputTokens: dryRun.measurement.estimatedInputTokens
           }
         },
-        applyMidTurnCompaction(retainedHandles) {
+        applyMidTurnCompaction(retainedHandles, compactionDecision) {
           if (retainedHandles && retainedHandles.length > 0 && observations) {
             observations.pruneRetaining(new Set(retainedHandles))
           } else {
@@ -1215,7 +1550,12 @@ async function captureTurnContext(
           }
           activeFolds.length = 0
           latchedScopedGuidance.length = 0
+          latchedTailNotices.length = 0
           midTurnSnipEnabled = false
+          midTurnCompactedCount += 1
+          if (compactionDecision !== undefined) {
+            midTurnCompactionDecision = compactionDecision
+          }
           currentBoundary = 1
           preparedContext.boundary = 1
           if (sessionState) {
@@ -1245,14 +1585,14 @@ async function captureTurnContext(
             localLastCacheHitRate = parsed.cacheHitRate
           }
         },
-        prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary, stepContext) {
+        prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary, stepContext, diagnostics) {
           latestFoldHistory = history
           const now = Date.now()
           const prevStepAtMs = sessionState ? sessionState.lastStepAtMs : localLastStepAtMs
+          const idleElapsedMs =
+            prevStepAtMs !== undefined ? Math.max(0, Math.round(now - prevStepAtMs)) : undefined
           const idleTtlExpired =
-            prevStepAtMs !== undefined &&
-            cacheTtlMs !== undefined &&
-            now - prevStepAtMs > cacheTtlMs
+            idleElapsedMs !== undefined && cacheTtlMs !== undefined && idleElapsedMs > cacheTtlMs
           if (sessionState) sessionState.lastStepAtMs = now
           else localLastStepAtMs = now
 
@@ -1263,6 +1603,14 @@ async function captureTurnContext(
               insertAt: resolveSafeGuidanceSlot(history, history.length),
               message
             })
+          }
+          // Tail-latch asynchronous PlanFence derivation currency notices so earlier prefix indices stay cached.
+          if (pendingAsyncHandoffNotice) {
+            latchedTailNotices.push({
+              insertAt: resolveSafeGuidanceSlot(history, history.length),
+              message: textMessage('user', pendingAsyncHandoffNotice)
+            })
+            pendingAsyncHandoffNotice = undefined
           }
 
           const stepIndex =
@@ -1276,19 +1624,44 @@ async function captureTurnContext(
             0,
             Math.min(stepBoundary ?? currentBoundary, history.length)
           )
-          const turnReferences = [...dynamicExtras, ...pinnedMemory(history)]
-          if (asyncHandoffNotice) {
-            turnReferences.push(textMessage('user', asyncHandoffNotice))
-            asyncHandoffNotice = undefined
-          }
+          const memoryMessages = pinnedMemory(history)
+          const turnReferences = [...dynamicExtras, ...memoryMessages]
+
+          const classifyOptions: ClassifyHistoryEntryOptions | undefined =
+            diagnostics?.extensionInjectedMessages || diagnostics?.continuationPromptTexts
+              ? {
+                  extensionInjectedMessages: diagnostics.extensionInjectedMessages,
+                  continuationPromptTexts: diagnostics.continuationPromptTexts
+                }
+              : undefined
 
           // Keep tool definitions pinned at Token 0 with toolChoice='none' when caching is active.
           const keepToolsForCache = effectiveCacheRetention !== 'none'
           const effectiveToolsAllowed = keepToolsForCache ? true : toolsAllowed
+          const captureProjection = stepContext !== undefined
+          const trace = captureProjection ? new ProjectionTraceCollector() : undefined
+          let stepBuilder: ContextBuilder | undefined
+          let mappedHistoryForAdmit: readonly ChatProviderMessage[] = history
+          let mappedBoundaryForAdmit = effectiveBoundary
           const turnInput: Parameters<typeof prepareTurnInput>[0] = {
             ...shared,
-            prepareMessages: (messages) =>
-              prepareMessages(messages, effectiveBoundary, staticExtras, turnReferences),
+            prepareMessages: (messages, mapHistoryIndex) => {
+              mappedHistoryForAdmit = messages
+              mappedBoundaryForAdmit = mapHistoryIndex
+                ? Math.max(0, Math.min(mapHistoryIndex(effectiveBoundary), messages.length))
+                : effectiveBoundary
+              const builder = assembleContext(
+                messages,
+                effectiveBoundary,
+                staticExtras,
+                turnReferences,
+                mapHistoryIndex,
+                classifyOptions,
+                latchedTailNotices
+              )
+              if (captureProjection || referencesPending) stepBuilder = builder
+              return builder.getMessages()
+            },
             history,
             thinkingEffort,
             toolsAllowed: effectiveToolsAllowed,
@@ -1296,6 +1669,7 @@ async function captureTurnContext(
             idleTtlExpired,
             snipSuperseded: midTurnSnipEnabled || idleTtlExpired
           }
+          if (trace) turnInput.trace = trace
           if (activeFolds.length > 0) turnInput.activeFolds = activeFolds
           if (sessionState && sessionState.usageCalibration.samples > 0) {
             turnInput.calibrationFactor = sessionState.usageCalibration.factor
@@ -1305,22 +1679,68 @@ async function captureTurnContext(
           if (sessionState) {
             sessionState.lastEstimatedInputTokens = prepared.measurement.estimatedInputTokens
           }
-          if (!toolsAllowed && keepToolsForCache && prepared.request.tools?.length) {
+          const toolsPinnedForCache = Boolean(
+            !toolsAllowed && keepToolsForCache && prepared.request.tools?.length
+          )
+          if (toolsPinnedForCache) {
             prepared.request.toolChoice = 'none'
           }
 
           const { messages } = prepared.request
           if (referencesPending) {
-            admitReferences(prepared, history, effectiveBoundary, toolsAllowed)
+            admitReferences(
+              prepared,
+              mappedHistoryForAdmit,
+              mappedBoundaryForAdmit,
+              toolsAllowed,
+              stepContext?.step ?? 1,
+              stepBuilder,
+              trace
+            )
           }
+          let verifyNudgeDecision: ContextProjectionOptionalDecision | undefined
           if (toolsAllowed && repeatedFileChanges(history, effectiveBoundary)) {
-            insertOptionalReference(messages, prepared.measurement, verifyChanges)
+            const inserted = insertOptionalReference(messages, prepared.measurement, verifyChanges)
+            if (inserted) {
+              stepBuilder?.add({
+                message: verifyChanges.message,
+                ring: 'tail',
+                source: 'runtime_warning',
+                bucket: 'conversationText',
+                label: 'Verification nudge',
+                detail: 'Triggered after repeated edits to the same file'
+              })
+              verifyNudgeDecision = {
+                source: 'verify_nudge',
+                label: 'Verification nudge',
+                status: 'admitted',
+                tokens: verifyChanges.cost,
+                reason: 'Appended after repeated edits to one file'
+              }
+            } else {
+              verifyNudgeDecision = {
+                source: 'verify_nudge',
+                label: 'Verification nudge',
+                status: 'skipped_budget',
+                tokens: verifyChanges.cost,
+                reason: 'Skipped: exceeds remaining input budget'
+              }
+            }
           }
 
-          replayState.anchors.reconcile(
+          const resolvedToolChoice: 'auto' | 'none' =
+            prepared.request.toolChoice === 'none' ? 'none' : 'auto'
+          const anchorReconcile = replayState.anchors.reconcile(
             messages,
             prepared.request.tools,
-            Boolean(workspace || memory)
+            Boolean(workspace || memory),
+            {
+              toolChoice: resolvedToolChoice,
+              thinkingEffort,
+              cacheRetention: effectiveCacheRetention,
+              stepIndex: stepContext?.step,
+              estimatedTokens: prepared.measurement.estimatedInputTokens
+            }
           )
           if (sessionState) {
             const attributedContextMessages: ChatProviderMessage[] = [
@@ -1380,23 +1800,26 @@ async function captureTurnContext(
             }
           }
 
-          if (runtimeMeter !== false) {
-            const foldableSpans = workspaceToolOptions.foldContext
+          const foldableSpans =
+            workspaceToolOptions.foldContext && (runtimeMeter !== false || captureProjection)
               ? computeFoldableSpans(history, collectFoldedCallIds(activeFolds))
               : undefined
+          const stepsSinceLastVerify = sessionState
+            ? sessionState.stepsSinceLastVerify
+            : localStepsSinceLastVerify
+          const recommendedVerifyInterval =
+            computeYoungDalyOptimalInterval(
+              DEFAULT_YOUNG_DALY_VERIFY_COST,
+              DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE
+            ) ?? undefined
+
+          let runtimeMeterDecision: ContextProjectionOptionalDecision
+          if (runtimeMeter !== false) {
             const remainingDurationMs =
               maxDurationMs !== undefined && stepContext?.elapsedMs !== undefined
                 ? Math.max(0, maxDurationMs - stepContext.elapsedMs)
                 : undefined
-            const stepsSinceLastVerify = sessionState
-              ? sessionState.stepsSinceLastVerify
-              : localStepsSinceLastVerify
-            const recommendedVerifyInterval =
-              computeYoungDalyOptimalInterval(
-                DEFAULT_YOUNG_DALY_VERIFY_COST,
-                DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE
-              ) ?? undefined
-            appendRuntimeMeter(prepared.request, prepared.measurement, {
+            const meterResult = appendRuntimeMeter(prepared.request, prepared.measurement, {
               history,
               step: stepContext?.step,
               maxSteps: stepContext?.maxSteps,
@@ -1410,17 +1833,240 @@ async function captureTurnContext(
               foldableSpans,
               foldContextAvailable: Boolean(workspaceToolOptions.foldContext)
             })
+            if (meterResult.appended) {
+              const meterMessage = prepared.request.messages[prepared.request.messages.length - 1]
+              if (meterMessage) {
+                stepBuilder?.add({
+                  message: meterMessage,
+                  ring: 'tail',
+                  source: 'runtime_meter',
+                  bucket: 'conversationText',
+                  label: 'Transient runtime meter',
+                  detail: meterResult.reason
+                })
+              }
+              runtimeMeterDecision = {
+                source: 'runtime_meter',
+                label: 'Transient runtime meter',
+                status: 'admitted',
+                tokens: meterResult.cost ?? 0,
+                reason: meterResult.reason
+              }
+            } else {
+              runtimeMeterDecision = {
+                source: 'runtime_meter',
+                label: 'Transient runtime meter',
+                status: meterResult.cost !== undefined ? 'skipped_budget' : 'skipped_policy',
+                tokens: meterResult.cost ?? 0,
+                reason: meterResult.reason
+              }
+            }
+          } else {
+            runtimeMeterDecision = {
+              source: 'runtime_meter',
+              label: 'Transient runtime meter',
+              status: 'skipped_policy',
+              tokens: 0,
+              reason: 'Disabled by turn policy'
+            }
           }
 
           prepared.request.cacheRetention = effectiveCacheRetention
           prepared.request.collectPerformanceMetrics = true
           if (sessionId !== undefined) prepared.request.sessionId = sessionId
+
+          if (captureProjection && stepBuilder && trace) {
+            const recalledMemoryTokens = estimateMessagesTokens(memoryMessages)
+            const memoryUnavailable = memoryMessages.some((msg) =>
+              msg.parts.some(
+                (part) => part.type === 'text' && part.text.includes('Saved memory is unavailable')
+              )
+            )
+            const scopedGuidanceTokens = estimateMessagesTokens(
+              latchedScopedGuidance.map((item) => item.message)
+            )
+            const stepNum = stepContext.step
+            const decisions: ContextProjectionOptionalDecision[] = [
+              {
+                source: 'root_guidance',
+                label: 'Root project guidance',
+                status: rootGuidanceTokens > 0 ? 'admitted' : 'empty',
+                tokens: rootGuidanceTokens,
+                reason:
+                  rootGuidanceTokens > 0
+                    ? workspace?.rootGuidanceExceedsRecommended
+                      ? `Admitted in Ring-1 (${((workspace.rootGuidanceBytes ?? 0) / 1024).toFixed(1)} KiB, exceeds 32 KiB target)`
+                      : 'Admitted in Ring-1 immutable prefix'
+                    : 'No root AGENTS.md / CLAUDE.md found'
+              },
+              {
+                source: 'mcp_server_map',
+                label: 'L0 MCP server map',
+                status: mcpMapTokens > 0 ? 'admitted' : catalogFailed ? 'skipped_policy' : 'empty',
+                tokens: mcpMapTokens,
+                reason:
+                  mcpMapTokens > 0
+                    ? `Admitted in Ring-1 (${mcpTools?.length ?? 0} MCP tools indexed)`
+                    : catalogFailed
+                      ? 'MCP catalog unavailable (notice placed in dynamic turn context)'
+                      : 'No enabled MCP servers'
+              },
+              {
+                source: 'project_references',
+                label: 'Project references',
+                status: projectRefTokens > 0 ? 'admitted' : 'empty',
+                tokens: projectRefTokens,
+                reason:
+                  projectRefTokens > 0
+                    ? 'Admitted in Ring-1 workspace context'
+                    : 'No configured project references'
+              },
+              formatStepDecision(catalogDecision, stepNum, true),
+              {
+                source: 'session_constraints',
+                label: 'Quarantined session constraints',
+                status: constraintsTokens > 0 ? 'admitted' : 'empty',
+                tokens: constraintsTokens,
+                reason:
+                  constraintsTokens > 0
+                    ? `Admitted outside checkpoint wrapper (${persistedConstraints.length} active)`
+                    : 'No active durable session constraints'
+              },
+              {
+                source: 'recalled_memory',
+                label: 'Recalled memory (4-slot)',
+                status: memoryUnavailable
+                  ? 'skipped_policy'
+                  : recalledMemoryTokens > 0
+                    ? 'admitted'
+                    : 'empty',
+                tokens: recalledMemoryTokens,
+                reason: memoryUnavailable
+                  ? 'Saved memory unavailable (fallback notice emitted)'
+                  : recalledMemoryTokens > 0
+                    ? `Admitted at turn boundary (taskPhase=${taskPhase})`
+                    : `No matching memories for taskPhase=${taskPhase}`
+              },
+              formatStepDecision(handoffDecision, stepNum),
+              formatStepDecision(matchesDecision, stepNum),
+              {
+                source: 'scoped_guidance',
+                label: 'Lazy scoped AGENTS.md / DESIGN.md',
+                status: scopedGuidanceTokens > 0 ? 'admitted' : 'empty',
+                tokens: scopedGuidanceTokens,
+                reason:
+                  scopedGuidanceTokens > 0
+                    ? `${latchedScopedGuidance.length} tail-latched scoped ${latchedScopedGuidance.length === 1 ? 'file' : 'files'}`
+                    : 'No subdirectory guidance triggered yet'
+              },
+              ...(verifyNudgeDecision ? [verifyNudgeDecision] : []),
+              runtimeMeterDecision
+            ]
+
+            const activeExtensions =
+              diagnostics?.activeExtensions ??
+              (extensions?.extensionNames.length ? [...extensions.extensionNames] : undefined)
+            const compactionDecision = midTurnCompactionDecision ?? getCompactionDecision?.()
+            const youngDaly: ContextProjectionYoungDaly = {
+              stepsSinceLastVerify,
+              recommendedInterval: recommendedVerifyInterval ?? null,
+              unverifiedModifiedFiles: activity.unverifiedCount
+            }
+            let planFence: ContextProjectionPlanFence | undefined
+            if (
+              activeTaskProgress !== null ||
+              planFenceStaleFiles.length > 0 ||
+              planFenceStaleMemories.length > 0
+            ) {
+              planFence = {
+                nextCount: activeTaskProgress?.next.length ?? 0,
+                blockerCount: activeTaskProgress?.blockers.length ?? 0,
+                staleFiles: [...planFenceStaleFiles],
+                staleMemories: [...planFenceStaleMemories]
+              }
+              if (activeTaskProgress?.goal) {
+                planFence.goal = activeTaskProgress.goal
+              }
+            }
+
+            const projectionInput: BuildContextProjectionInput = {
+              stepIndex: stepNum,
+              createdAt: now,
+              runId: acceptedHandle.runId,
+              modelId: acceptedHandle.profile.modelId,
+              providerId: acceptedHandle.profile.providerId,
+              userPromptText: userRequestText,
+              entries: stepBuilder.getEntries(),
+              messages: prepared.request.messages,
+              tools: prepared.request.tools,
+              toolChoice: resolvedToolChoice,
+              toolsAllowed,
+              toolsPinnedForCache: wireProtocol === 'ollama' ? false : toolsPinnedForCache,
+              thinkingEffort,
+              thinkingEffortOriginal: diagnostics?.thinkingEffortOriginal,
+              thinkingEffortOverrideReason: diagnostics?.thinkingEffortOverrideReason,
+              activeExtensions,
+              promptPreset: effectivePreset,
+              taskPhase,
+              cacheRetention: effectiveCacheRetention,
+              wireProtocol,
+              measurement: prepared.measurement,
+              trace,
+              decisions,
+              idleTtlExpired,
+              idleElapsedMs,
+              cacheTtlMs,
+              midTurnSnipEnabled,
+              reclaimedObservationTokens: prepared.reclaimedObservationTokens,
+              calibrationFactor: sessionState?.usageCalibration.factor ?? 1,
+              calibrationSamples: sessionState?.usageCalibration.samples ?? 0,
+              anchorReconcile,
+              previousStepEstimatedTokens: lastStepFinalEstimatedTokens,
+              compactionDecision,
+              foldableSpans: foldableSpans?.map((span) => ({
+                spanKey: span.spanKey,
+                label: span.label,
+                toolCount: span.toolCount,
+                estimatedTokens: span.estimatedTokens
+              })),
+              sessionTaint: sessionState
+                ? {
+                    privateDataRead: sessionState.privateDataRead,
+                    untrustedExternalIngested: sessionState.untrustedExternalIngested
+                  }
+                : undefined,
+              planFence,
+              youngDaly,
+              redactText: redactSecrets
+            }
+
+            prepared.projection = buildContextProjectionSnapshot(projectionInput)
+          }
+
+          lastStepFinalEstimatedTokens = prepared.measurement.estimatedInputTokens
           return prepared
         }
       }
       return preparedContext
     }
   }
+}
+
+function estimateMessagesTokens(messages: readonly ChatProviderMessage[]): number {
+  let total = 0
+  for (const msg of messages) {
+    total += estimateTextTokens(msg.role)
+    for (const part of msg.parts) {
+      if (part.type === 'text' || part.type === 'reasoning') {
+        total += estimateTextTokens(part.text)
+      } else if (part.type === 'tool-call') {
+        total += estimateTextTokens(part.toolName) + estimateTextTokens(part.argumentsJson)
+      } else {
+        total += estimateTextTokens(part.toolName) + estimateTextTokens(part.output)
+      }
+    }
+  }
+  return total
 }
 
 function needsHandoff(history: readonly ChatProviderMessage[], boundary: number): boolean {
@@ -1460,4 +2106,4 @@ function textMessage<Role extends 'system' | 'user'>(role: Role, text: string) {
 }
 
 export { captureTurnContext, resolveTransformedBoundary }
-export type { CapturedTurnContext, TurnContextOptions }
+export type { CapturedTurnContext, StepPrepareDiagnostics, TurnContextOptions }

@@ -119,6 +119,13 @@ function formatSpanExamples(spans: readonly FoldableSpanHint[]): string {
     .join(', ')
 }
 
+interface RuntimeMeterResult {
+  readonly appended: boolean
+  readonly reason: string
+  readonly text?: string
+  readonly cost?: number
+}
+
 /** Append after capturing any replay or fork prefix. Never carry the meter into history. */
 function appendRuntimeMeter(
   request: Pick<ChatProviderStreamInput, 'messages' | 'tools'>,
@@ -139,7 +146,7 @@ function appendRuntimeMeter(
     foldableSpans,
     foldContextAvailable
   }: RuntimeMeterInput
-): void {
+): RuntimeMeterResult {
   const hasStepCap = step !== undefined && maxSteps !== undefined && maxSteps > 0
   const stepPressure = hasStepCap && step / maxSteps >= RUNTIME_METER_STEP_RATIO
   const budgetTokens = measurement?.applicationInputBudgetTokens
@@ -189,7 +196,17 @@ function appendRuntimeMeter(
     stepsSinceLastVerify >= recommendedVerifyInterval
 
   if (!stepPressure && !budgetPressure && !timePressure && !costPressure && !verifyCadenceDue) {
-    return
+    const coldStepSuppressed =
+      budgetRatio !== undefined &&
+      budgetRatio >= RUNTIME_METER_BUDGET_RATIO &&
+      step === 1 &&
+      !history.some((message) => message.role === 'assistant' || message.role === 'tool')
+    return {
+      appended: false,
+      reason: coldStepSuppressed
+        ? 'Suppressed on cold step 1 to keep prefix cache-aligned'
+        : 'Below step (60%), budget (70%), time, cost, and verification thresholds'
+    }
   }
 
   const estimatedInputTokens =
@@ -280,8 +297,23 @@ function appendRuntimeMeter(
       segments.push('consider FoldContext to fold completed exploration spans')
     }
   }
-  const meter = optionalReference(`[Runtime meter: ${segments.join(', ')}]`, 'conversationText')
-  insertOptionalReference(request.messages, measurement, meter)
+  const text = `[Runtime meter: ${segments.join(', ')}]`
+  const meter = optionalReference(text, 'conversationText')
+  const appended = insertOptionalReference(request.messages, measurement, meter)
+  const triggers: string[] = []
+  if (stepPressure) triggers.push('step >= 60%')
+  if (budgetPressure) triggers.push('budget >= 70%')
+  if (timePressure) triggers.push('remaining time <= 30%')
+  if (costPressure) triggers.push('cost >= 70%')
+  if (verifyCadenceDue) triggers.push('verification cadence due')
+  return {
+    appended,
+    reason: appended
+      ? `Appended at tail (${triggers.join(', ')})`
+      : 'Skipped: exceeds remaining input budget',
+    text,
+    cost: meter.cost
+  }
 }
 
 export {
@@ -296,4 +328,4 @@ export {
   insertOptionalReference,
   optionalReference
 }
-export type { FoldableSpanHint, RuntimeMeterInput }
+export type { FoldableSpanHint, RuntimeMeterInput, RuntimeMeterResult }

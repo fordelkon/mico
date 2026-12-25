@@ -24,7 +24,7 @@ import { findSafeCutPoint } from '../../context/compaction/cut-point'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import { getMessageText, toProviderCheckpointContext } from '../../context/provider-messages'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
-import { resolveTransformedBoundary } from './context'
+import { resolveTransformedBoundary, type StepPrepareDiagnostics } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
 import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './admission'
@@ -302,6 +302,7 @@ class TurnExecutor {
       const projection = new StepProjection(request.sessionId)
       let transformedBoundary: number | undefined
       let midTurnCompacted = false
+      const injectedContinuationPrompts = new Set<string>()
       const prepareExtensionStep = async (
         stepNumber: number,
         history: readonly ChatProviderMessage[],
@@ -375,12 +376,36 @@ class TurnExecutor {
           const adjustedStepContext = stepContext
             ? { ...stepContext, elapsedMs: effectiveElapsedMs }
             : undefined
+          const originalHistorySet = extensionRunner ? new Set(history) : undefined
+          const extensionInjectedMessages =
+            originalHistorySet && messages !== history
+              ? new Set(messages.filter((msg) => !originalHistorySet.has(msg)))
+              : undefined
+          const resolvedThinkingEffort = thinkingEffort ?? effectiveThinkingEffort
+          const activeExtensions = extensionRunner?.extensionNames
+          const diagnostics: StepPrepareDiagnostics = {
+            thinkingEffortOriginal: effectiveThinkingEffort,
+            thinkingEffortOverrideReason:
+              thinkingEffort !== undefined && thinkingEffort !== effectiveThinkingEffort
+                ? activeExtensions?.includes('reasoning-sandwich')
+                  ? `Overridden by reasoning-sandwich extension (${effectiveThinkingEffort} -> ${thinkingEffort})`
+                  : `Overridden by beforeModelStep extension hook (${effectiveThinkingEffort} -> ${thinkingEffort})`
+                : undefined,
+            activeExtensions: activeExtensions?.length ? activeExtensions : undefined,
+            extensionInjectedMessages:
+              extensionInjectedMessages && extensionInjectedMessages.size > 0
+                ? extensionInjectedMessages
+                : undefined,
+            continuationPromptTexts:
+              injectedContinuationPrompts.size > 0 ? injectedContinuationPrompts : undefined
+          }
           const prepared = context.prepareStep(
             messages,
-            thinkingEffort ?? effectiveThinkingEffort,
+            resolvedThinkingEffort,
             toolsAllowed,
             stepBoundary,
-            adjustedStepContext
+            adjustedStepContext,
+            diagnostics
           )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
           if (
@@ -389,10 +414,9 @@ class TurnExecutor {
           ) {
             context.enableMidTurnSnip()
           }
-          if (applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens)
-            throw new StepBudgetExceeded(
-              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
-            )
+          const budgetExceeded = Boolean(
+            applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens
+          )
           if (!turn.controller.signal.aborted && !turn.terminal) {
             const measurement = {
               ...prepared.measurement,
@@ -401,11 +425,41 @@ class TurnExecutor {
             if (contextWindow !== undefined) measurement.contextWindow = contextWindow
             const outputLimit = prepared.request.maxTokens ?? maxTokens
             if (outputLimit !== undefined) measurement.maxTokens = outputLimit
-            emit({
-              type: 'context-measurement',
-              requestId: request.requestId,
-              measurement
-            })
+            if (prepared.projection && handle.recordContextProjection) {
+              const stepNumber = stepContext?.step ?? prepared.projection.stepIndex
+              const snapshot = budgetExceeded
+                ? {
+                    ...prepared.projection,
+                    measurement,
+                    pipeline: {
+                      ...prepared.projection.pipeline,
+                      budgetExceeded: true
+                    }
+                  }
+                : {
+                    ...prepared.projection,
+                    measurement
+                  }
+              persist(() => {
+                try {
+                  handle.recordContextProjection?.(stepNumber, snapshot)
+                } catch {
+                  // Best-effort diagnostic persistence never disrupts model execution.
+                }
+              })
+            }
+            if (!budgetExceeded) {
+              emit({
+                type: 'context-measurement',
+                requestId: request.requestId,
+                measurement
+              })
+            }
+          }
+          if (budgetExceeded) {
+            throw new StepBudgetExceeded(
+              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
+            )
           }
           return prepared.request
         },
@@ -499,7 +553,12 @@ class TurnExecutor {
         if (outcome.status !== 'accepted') {
           return undefined
         }
-        context.applyMidTurnCompaction(outcome.retainedObservationHandles)
+        context.applyMidTurnCompaction(outcome.retainedObservationHandles, {
+          outcome: 'compacted',
+          effectiveTokens: budgetCheck.estimatedInputTokens,
+          thresholdTokens: budget,
+          reason: 'Mid-turn automatic compaction accepted'
+        })
         return [toProviderCheckpointContext(outcome.summary), ...toKeep]
       }
       if (extensionRunner || this.compactor?.compactMidTurn) {
@@ -530,7 +589,11 @@ class TurnExecutor {
           event.remainingSteps = afterContext.remainingSteps
         }
         if (afterContext.elapsedMs !== undefined) event.elapsedMs = afterContext.elapsedMs
-        return extensionRunner.runAfterModelStep(event)
+        const afterDecision = await extensionRunner.runAfterModelStep(event)
+        if (afterDecision?.action === 'continue' && afterDecision.continuationPrompt?.trim()) {
+          injectedContinuationPrompts.add(afterDecision.continuationPrompt.trim())
+        }
+        return afterDecision
       }
 
       await runModelLoop(loopInput)

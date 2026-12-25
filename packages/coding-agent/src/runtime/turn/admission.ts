@@ -2,6 +2,7 @@ import type { TelemetryContext, TelemetrySink } from '@mico/agent-core'
 import type { CacheRetention } from '@mico/ai-providers'
 import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
+  type ContextProjectionCompactionDecision,
   type ToolPermissionData,
   type TurnStartRequest
 } from '../../contracts'
@@ -252,10 +253,12 @@ function createTurnAdmission({
         }
       : undefined
     let approvalWaitMs = 0
+    let latestCompactionDecision: ContextProjectionCompactionDecision | undefined
     const preparationOptions: TurnContextOptions = {
       ...contextOptions,
       applicationInputBudgetTokens,
       extensions: extensionRunner,
+      getCompactionDecision: () => latestCompactionDecision,
       sessionState,
       observationBackingStore,
       readSessionTaint,
@@ -368,6 +371,7 @@ function createTurnAdmission({
         }
         if (policy.disableResearch) delete preparationOptions.researchProvider
       }
+      preparationOptions.wireProtocol = selection.configuration.provider
       return waitForSetup(
         signal,
         captureTurnContext(request.userMessage, source, preparationOptions, signal)
@@ -399,7 +403,10 @@ function createTurnAdmission({
         thinkingEffort: effectiveThinkingEffort,
         signal,
         providerId: selection.configuration.provider,
-        remainingSteps: effectiveRemainingSteps
+        remainingSteps: effectiveRemainingSteps,
+        onDecision: (decision) => {
+          latestCompactionDecision = decision
+        }
       }
       if (contextWindow !== undefined) pendingOptions.contextWindow = contextWindow
       if (reserveTokens !== undefined) pendingOptions.reserveTokens = reserveTokens

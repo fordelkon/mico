@@ -1,9 +1,27 @@
 export {
+  buildContextProjectionSnapshot,
+  ContextBuilder,
+  ProjectionTraceCollector,
+  type BuildContextProjectionInput,
+  type ClassifyHistoryEntryOptions,
+  type ContextDraftEntry,
+  type PartTransformMeta,
+  type RedactTextFn
+} from './context/context-builder'
+export {
+  computeMessageDigest,
+  ReplayAnchors,
+  type ReplayAnchorReconcileMeta,
+  type ReplayAnchorReconcileResult
+} from './context/replay-anchors'
+export {
   toProviderCheckpointContext,
   toProviderReplayContext
 } from './context/provider-messages'
 export { crushLogOrDiffObservation, type LogCrusherOptions } from './context/log-crusher'
 export {
+  type BudgetLatch,
+  type BudgetLatchKind,
   type ObservationBackingStore,
   type ObservationLineSlice,
   type ObservationRegexMatch,
@@ -422,6 +440,7 @@ export {
   type BuildSystemPromptOptions,
   buildAttributedContextMessages,
   buildSystemPrompt,
+  buildSystemPromptSections,
   type PromptPreset,
   type ToolPromptInfo
 } from './prompt/system-prompt'

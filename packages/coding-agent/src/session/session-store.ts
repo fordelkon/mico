@@ -5,6 +5,7 @@ import type { TaskProgress } from '../contracts/task-progress'
 import type {
   ChatMessage,
   CommandIntent,
+  ContextProjectionSnapshot,
   ExecutionProfileSnapshot,
   PermissionSessionRule,
   SteeringReceipt,
@@ -48,6 +49,7 @@ interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
   checkpointTaskProgress?: TaskProgress | null
   shouldGenerateTitle: boolean
   recordContext(messages: ProviderUserMessage[]): void
+  recordContextProjection?(stepIndex: number, projection: ContextProjectionSnapshot): void
   recordStep(this: void, step: AgentStep): void
   complete(assistant: ChatMessage): void
   fail(failure: TurnFailure, assistant?: ChatMessage): void
