@@ -53,7 +53,7 @@ const MAX_REPORTED_SYMBOLS = 12
 const MemoryRememberToolInputSchema = MemoryToolRememberInputSchema.omit({ evidence: true }).extend(
   {
     evidencePaths: MemoryEvidencePathsSchema.optional().describe(
-      'Optional workspace-relative files ("path/to/file.ts") or top-level symbols ("path/to/file.ts#symbolName") bound as drift-checked evidence.'
+      'Project scope only. Optional workspace-relative files ("path/to/file.ts") or symbols ("path/to/file.ts#symbolName") bound as drift-checked evidence.'
     )
   }
 )
@@ -246,7 +246,7 @@ function buildSearchMemoryOutput(searchResult: MemorySearchResult): ToolExecutio
   }
 
   for (const record of searchResult.records) {
-    if (record.driftState === undefined) continue
+    if (record.scope === 'user' || record.driftState === undefined) continue
     const entry: SearchMemoryDriftHint = {
       scope: record.scope,
       key: record.key,
@@ -275,23 +275,58 @@ function buildSearchMemoryOutput(searchResult: MemorySearchResult): ToolExecutio
     }
   }
 
+  // The desktop resolves citations on demand. Model tools never need a chat locator or verbatim quote.
+  const records = searchResult.records.map(({ provenance, sourceQuote, ...record }) => {
+    const visible: MemoryRecord & { hasSource?: true } = record
+    // Older shared records can contain paths from another workspace.
+    if (visible.scope === 'user') {
+      delete visible.evidence
+      delete visible.driftDetail
+      delete visible.resolvedFilePath
+      delete visible.resolvedSymbol
+    }
+    if (provenance?.sourceKind) visible.provenance = { sourceKind: provenance.sourceKind }
+    if (provenance?.sourceSessionId || sourceQuote) visible.hasSource = true
+    return visible
+  })
   const payload: MemorySearchResult & {
     hints?: string[]
     driftHints?: SearchMemoryDriftHint[]
-  } = { ...searchResult }
+  } = { ...searchResult, records }
   if (hints.length > 0) payload.hints = hints
   if (driftHints.length > 0) payload.driftHints = driftHints
 
+  // Hints duplicate drift information. Keep complete records ahead of optional diagnostics.
+  let output = JSON.stringify(payload)
+  if (Buffer.byteLength(output) > MAX_MEMORY_SEARCH_BYTES) {
+    delete payload.driftHints
+    delete payload.hints
+    payload.truncated = true
+    output = JSON.stringify(payload)
+  }
+  if (Buffer.byteLength(output) > MAX_MEMORY_SEARCH_BYTES) {
+    const bounded: MemorySearchResult = { records: [], truncated: true }
+    if (searchResult.abstained) bounded.abstained = true
+    let size = Buffer.byteLength(JSON.stringify(bounded))
+    for (const record of records) {
+      const bytes = Buffer.byteLength(JSON.stringify(record)) + (bounded.records.length ? 1 : 0)
+      if (size + bytes > MAX_MEMORY_SEARCH_BYTES) continue
+      bounded.records.push(record)
+      size += bytes
+    }
+    payload.records = bounded.records
+    output = JSON.stringify(bounded)
+  }
   const details: JsonObject = {
-    recordCount: searchResult.records.length,
-    truncated: searchResult.truncated
+    recordCount: payload.records.length,
+    truncated: payload.truncated
   }
   if (searchResult.abstained !== undefined) details.abstained = searchResult.abstained
   if (searchResult.corpusMissing && searchResult.corpusMissing.length > 0) {
     details.corpusMissing = [...searchResult.corpusMissing]
   }
-  if (driftHints.length > 0) {
-    details.driftHints = driftHints.map((item) => {
+  if (payload.driftHints) {
+    details.driftHints = payload.driftHints.map((item) => {
       const serialized: JsonObject = {
         scope: item.scope,
         key: item.key,
@@ -304,7 +339,7 @@ function buildSearchMemoryOutput(searchResult: MemorySearchResult): ToolExecutio
     })
   }
 
-  return { output: JSON.stringify(payload), details }
+  return { output, details }
 }
 
 function buildForgetMemoryOutput(receipt: MemoryReceipt): ToolExecutionResult {
@@ -355,7 +390,18 @@ function createMemoryTools(memory: MemoryContext): MemoryTools {
       isConcurrencySafe: () => false,
       operation: (input) => ({ kind: 'memory-write', scope: input.scope }),
       async validateInput(input, context) {
+        if (input.sourceQuote) {
+          if (!memory.validateSourceQuote)
+            return { message: 'This memory host cannot verify quotes. Omit the source quote.' }
+          const message = memory.validateSourceQuote(input.sourceQuote)
+          if (message) return { message }
+        }
         if (!input.evidencePaths?.length) return null
+        if (input.scope !== 'project')
+          return {
+            message:
+              'File evidence requires project scope. Remove evidencePaths from a shared preference.'
+          }
         try {
           await resolveEvidenceFiles(context.cwd, input.evidencePaths, context.signal, false)
           return null

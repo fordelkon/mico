@@ -38,6 +38,8 @@ import {
 } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import {
+  MAX_MEMORY_HISTORY_LIMIT,
+  MAX_MEMORY_VERIFY_TARGETS,
   MAX_RECALLED_TOPICS,
   type MemoryDriftResult,
   type MemoryItem,
@@ -76,6 +78,7 @@ import {
 } from '../settings-shell'
 import { projectOptions } from '../workspaces/project-options'
 import { MemoryEditor } from './memory-editor'
+import { formatProvenance, formatTimestamp, MemoryEvidence } from './memory-evidence'
 
 type EditorState =
   | { kind: 'edit'; item?: MemoryItem }
@@ -130,19 +133,25 @@ const exceptionDriftBadges = {
   { label: string; variant: 'warning' | 'destructive' }
 >
 
-function formatProvenance(sourceKind?: 'user' | 'assistant'): string {
-  if (sourceKind === 'user') return 'Added by you'
-  if (sourceKind === 'assistant') return 'Saved by Mico'
-  return 'Unknown source'
-}
-
-function formatTimestamp(timestamp: number): string {
-  return new Date(timestamp).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+function MemoryConditions({
+  record
+}: {
+  record: Pick<MemoryItem, 'conditions' | 'exceptions'>
+}): React.JSX.Element {
+  return (
+    <>
+      {record.conditions?.length ? (
+        <p className="text-xs text-text-secondary wrap-anywhere">
+          Applies when · {record.conditions.join(' · ')}
+        </p>
+      ) : null}
+      {record.exceptions?.length ? (
+        <p className="text-xs text-text-secondary wrap-anywhere">
+          Except · {record.exceptions.join(' · ')}
+        </p>
+      ) : null}
+    </>
+  )
 }
 
 function MemoryHistoryDialog({
@@ -159,7 +168,9 @@ function MemoryHistoryDialog({
   const [versions, setVersions] = React.useState<MemoryVersionView[]>()
   const [currentRevision, setCurrentRevision] = React.useState(item.revision)
   const [rollingBackRev, setRollingBackRev] = React.useState<number | null>(null)
+  const [comparing, setComparing] = React.useState<number>()
   const [error, setError] = React.useState<string>()
+  const currentVersion = versions?.find((version) => version.revision === currentRevision)
 
   React.useEffect(() => {
     let active = true
@@ -169,7 +180,7 @@ function MemoryHistoryDialog({
         projectId,
         scope: item.scope,
         key: item.key,
-        limit: 50
+        limit: MAX_MEMORY_HISTORY_LIMIT
       })
       .then(
         (result) => {
@@ -197,6 +208,7 @@ function MemoryHistoryDialog({
         projectId,
         scope: item.scope,
         key: item.key,
+        expectedRevision: currentRevision,
         targetRevision
       })
       if (result.kind === 'rolled-back') {
@@ -222,24 +234,34 @@ function MemoryHistoryDialog({
           <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
             Version history for {item.key}
           </DialogTitle>
-          <DialogDescription>Restore an earlier version of this memory.</DialogDescription>
+          <DialogDescription>
+            Compare earlier versions before restoring. Restoring adds a new version.
+          </DialogDescription>
         </DialogHeader>
         <DialogBody className="-mx-(--dialog-p) space-y-3 px-(--dialog-p) py-1">
           {error ? <SettingsAlert>{error}</SettingsAlert> : null}
           {!versions ? (
-            <SettingsRowsSkeleton
-              className="-mx-(--dialog-p)"
-              label="Loading memory history"
-              rows={3}
-            />
+            error ? null : (
+              <SettingsRowsSkeleton
+                className="-mx-(--dialog-p)"
+                label="Loading memory history"
+                rows={3}
+              />
+            )
           ) : versions.length === 0 ? (
             <p className="py-8 text-center text-sm text-text-secondary">
               No version history found.
             </p>
           ) : (
             <div className="divide-y divide-border-hairline border-t border-border-hairline">
+              {versions.length === MAX_MEMORY_HISTORY_LIMIT && (
+                <p className="py-2 text-xs text-text-secondary">
+                  Showing the latest {MAX_MEMORY_HISTORY_LIMIT} versions.
+                </p>
+              )}
               {versions.map((version) => {
                 const isCurrent = version.revision === currentRevision
+                const showComparison = version.revision === comparing && !!currentVersion
                 return (
                   <div className="space-y-1.5 py-3.5 last:pb-0" key={version.revision}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -251,12 +273,65 @@ function MemoryHistoryDialog({
                         <span>{formatTimestamp(version.recordedAt)}</span>
                         <span>{formatProvenance(version.provenance?.sourceKind)}</span>
                       </div>
-                      {!isCurrent ? (
+                      {!isCurrent && currentVersion ? (
+                        <Button
+                          aria-expanded={showComparison}
+                          aria-label={`Compare version ${version.revision}`}
+                          disabled={rollingBackRev !== null}
+                          ink={false}
+                          onClick={() =>
+                            setComparing(showComparison ? undefined : version.revision)
+                          }
+                          size="xs"
+                          type="button"
+                          variant="outline"
+                        >
+                          {showComparison ? 'Close comparison' : 'Compare'}
+                        </Button>
+                      ) : null}
+                    </div>
+                    {showComparison && currentVersion ? (
+                      <section
+                        aria-label={`Compare versions ${version.revision} and ${currentRevision}`}
+                        className="space-y-3"
+                      >
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          {[version, currentVersion].map((entry) => (
+                            <div key={entry.revision} className="min-w-0 space-y-2">
+                              <p className="text-xs font-medium text-text-secondary">
+                                {entry === version ? 'Earlier' : 'Current'} · Version{' '}
+                                {entry.revision}
+                              </p>
+                              <p className="text-sm font-medium text-text-primary wrap-anywhere">
+                                {entry.summary}
+                              </p>
+                              <p className="whitespace-pre-wrap text-sm text-text-primary wrap-anywhere">
+                                {entry.content}
+                              </p>
+                              <p className="text-xs text-text-secondary">
+                                {categoryLabels[entry.category]} ·{' '}
+                                {entry.verificationState ?? 'unverified'}
+                                {entry.pinned ? ' · Pinned' : ''}
+                              </p>
+                              {entry.supersededAt !== null && (
+                                <p className="text-xs text-text-tertiary">
+                                  Replaced {formatTimestamp(entry.supersededAt)}
+                                </p>
+                              )}
+                              <MemoryConditions record={entry} />
+                              <MemoryEvidence
+                                record={entry}
+                                identity={item}
+                                projectId={projectId}
+                              />
+                            </div>
+                          ))}
+                        </div>
                         <Button
                           disabled={rollingBackRev !== null}
                           ink={false}
                           onClick={() => void rollback(version.revision)}
-                          size="xs"
+                          size="sm"
                           type="button"
                           variant="outline"
                         >
@@ -265,16 +340,19 @@ function MemoryHistoryDialog({
                           ) : (
                             <RotateCcw className="size-3" />
                           )}
-                          Restore
+                          Restore version {version.revision}
                         </Button>
-                      ) : null}
-                    </div>
-                    <p className="text-sm font-medium text-text-primary wrap-anywhere">
-                      {version.summary}
-                    </p>
-                    <p className="line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary wrap-anywhere">
-                      {version.content}
-                    </p>
+                      </section>
+                    ) : (
+                      <>
+                        <p className="text-sm font-medium text-text-primary wrap-anywhere">
+                          {version.summary}
+                        </p>
+                        <p className="line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary wrap-anywhere">
+                          {version.content}
+                        </p>
+                      </>
+                    )}
                   </div>
                 )
               })}
@@ -393,8 +471,6 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
     user: 0,
     project: 0
   })
-  const [hasMore, setHasMore] = React.useState(false)
-  const [loaded, setLoaded] = React.useState(false)
   const [preview, setPreview] = React.useState<MemoryPreviewItem[]>()
   const [query, setQuery] = React.useState('')
   const [debouncedQuery, setDebouncedQuery] = React.useState('')
@@ -404,10 +480,13 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
   const [category, setCategory] = React.useState<CategoryFilter>('all')
   const [pinnedOnly, setPinnedOnly] = React.useState(false)
   const [editor, setEditor] = React.useState<EditorState>()
-  const [busy, setBusy] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [loadingMore, setLoadingMore] = React.useState(false)
+  const busy = saving || loadingMore
   const [verifyingDrift, setVerifyingDrift] = React.useState(false)
   const [error, setError] = React.useState<string>()
   const [notice, setNotice] = React.useState<string>()
+  const [checkSummary, setCheckSummary] = React.useState<string>()
   const [reloadTick, setReloadTick] = React.useState(0)
 
   const autoRecallId = React.useId()
@@ -443,44 +522,68 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
     [category, effectiveSearch, pinnedOnly, projectId, scope]
   )
 
+  const firstPage = React.useMemo(
+    () => ({ reloadTick, request: buildListRequest(0) }),
+    [buildListRequest, reloadTick]
+  )
+  const [page, setPage] = React.useState<{
+    owner: typeof firstPage
+    signal: AbortSignal
+    nextOffset: number | null
+  }>()
+  const pageCurrent = page?.owner === firstPage
+  const hasMore = pageCurrent && page.nextOffset != null
+
   React.useEffect(() => {
-    let active = true
+    // Pagination and file checks share the same lifetime as the list they started from.
+    const controller = new AbortController()
+    const { signal } = controller
     void window.api.memory
-      .manage(buildListRequest(0))
+      .manage(firstPage.request)
       .then(
         (result) => {
-          if (!active) return
+          if (signal.aborted) return
           if (result.kind === 'page') {
             setSettings(result.settings)
             setRecords(result.records)
             setScopeCounts(result.scopeCounts)
-            setHasMore(result.hasMore)
-            setLoaded(true)
+            setPage({
+              owner: firstPage,
+              signal,
+              nextOffset: result.hasMore ? result.offset + result.records.length : null
+            })
+            setCheckSummary(undefined)
             setError(undefined)
           }
         },
         (reason) => {
-          if (active) setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
+          if (!signal.aborted) setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
         }
       )
       .finally(() => {
-        if (active) setBusy(false)
+        if (!signal.aborted) {
+          setLoadingMore(false)
+          setVerifyingDrift(false)
+        }
       })
-    return () => {
-      active = false
-    }
-  }, [buildListRequest, reloadTick])
+    return () => controller.abort()
+  }, [firstPage])
 
   const loadMore = async (): Promise<void> => {
-    if (busy || !hasMore) return
-    setBusy(true)
+    if (busy || !pageCurrent || page.nextOffset == null || verifyingDrift) return
+    setLoadingMore(true)
     setError(undefined)
     try {
-      const result = await window.api.memory.manage(buildListRequest(records.length))
+      const result = await window.api.memory.manage(buildListRequest(page.nextOffset))
+      if (page.signal.aborted) return
       if (result.kind === 'page') {
         setSettings(result.settings)
         setScopeCounts(result.scopeCounts)
-        setHasMore(result.hasMore)
+        setPage({
+          ...page,
+          nextOffset: result.hasMore ? result.offset + result.records.length : null
+        })
+        setCheckSummary(undefined)
         setRecords((current) => {
           const seen = new Set(current.map((item) => `${item.scope}:${item.key}`))
           const appended = result.records.filter((item) => !seen.has(`${item.scope}:${item.key}`))
@@ -488,18 +591,19 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
         })
       }
     } catch (reason) {
-      setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
+      if (!page.signal.aborted) setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
     } finally {
-      setBusy(false)
+      if (!page.signal.aborted) setLoadingMore(false)
     }
   }
 
   const mutate = async (request: ParsedMemoryRequest): Promise<void> => {
-    setBusy(true)
+    setSaving(true)
     setError(undefined)
     setNotice(undefined)
     try {
       const result = await window.api.memory.manage({ ...request, projectId })
+      if (result.kind !== 'preview') setPreview(undefined)
       if (result.kind === 'settings') {
         setSettings(result.settings)
       } else if (result.kind === 'preview') {
@@ -522,7 +626,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
     } catch (reason) {
       setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
     } finally {
-      setBusy(false)
+      setSaving(false)
     }
   }
 
@@ -532,51 +636,64 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
   )
 
   const verifyVisibleDrift = async (): Promise<void> => {
-    const targets = linkedRecords.slice(0, 50).map((item) => ({ scope: item.scope, key: item.key }))
-    if (targets.length === 0) return
+    if (!pageCurrent || !linkedRecords.length || verifyingDrift || busy) return
     setVerifyingDrift(true)
     setError(undefined)
     setNotice(undefined)
+    setCheckSummary(undefined)
     try {
-      const result = await window.api.memory.manage({
-        action: 'verify',
-        projectId,
-        targets
-      })
-      if (result.kind === 'verified') {
-        const byId = new Map<string, MemoryDriftResult>(
-          result.results.map((entry) => [`${entry.scope}:${entry.key}`, entry])
-        )
-        setRecords((current) =>
-          current.map((item) => {
-            const match = byId.get(`${item.scope}:${item.key}`)
-            if (!match) return item
-            return {
-              ...item,
-              driftState: match.driftState,
-              driftDetail: match.driftDetail,
-              resolvedFilePath: match.resolvedFilePath,
-              resolvedSymbol: match.resolvedSymbol
-            }
-          })
-        )
-        const drifted = result.results.filter(
-          (entry) => entry.driftState !== 'fresh' && entry.driftState !== 'unverified'
-        ).length
-        const loadedOnlyNote =
-          hasMore || linkedRecords.length > 50
-            ? ' Only currently loaded pages were verified; load more to check remaining memories.'
-            : ''
-        setNotice(
-          drifted > 0
-            ? `Checked ${result.results.length} linked memories. ${drifted} flagged for review.${loadedOnlyNote}`
-            : `Checked ${result.results.length} linked memories. All linked files are up to date.${loadedOnlyNote}`
-        )
+      const byId = new Map<string, MemoryDriftResult>()
+      for (let offset = 0; offset < linkedRecords.length; offset += MAX_MEMORY_VERIFY_TARGETS) {
+        const batch = linkedRecords.slice(offset, offset + MAX_MEMORY_VERIFY_TARGETS)
+        const result = await window.api.memory.manage({
+          action: 'verify',
+          projectId,
+          targets: batch.map(({ scope, key }) => ({ scope, key }))
+        })
+        if (page.signal.aborted) return
+        if (result.kind !== 'verified')
+          throw new Error('Could not verify linked files. Refresh and retry.')
+        for (const entry of result.results) byId.set(`${entry.scope}:${entry.key}`, entry)
       }
+      let unverified = 0
+      let flagged = 0
+      let stale = 0
+      const checked = records.map((item) => {
+        if (!item.evidence?.length) return item
+        const match = byId.get(`${item.scope}:${item.key}`)
+        if (!match || (match.revision !== undefined && match.revision !== item.revision)) {
+          stale++
+          return {
+            ...item,
+            driftState: 'unverified' as const,
+            driftDetail: 'Memory changed. Refresh and check again.',
+            resolvedFilePath: undefined,
+            resolvedSymbol: undefined
+          }
+        }
+        if (match.driftState === 'unverified') unverified++
+        else if (match.driftState !== 'fresh') flagged++
+        return {
+          ...item,
+          driftState: match.driftState,
+          driftDetail: match.driftDetail,
+          resolvedFilePath: match.resolvedFilePath,
+          resolvedSymbol: match.resolvedSymbol
+        }
+      })
+      setRecords(checked)
+      const checkedCount = linkedRecords.length - stale
+      const summary = [
+        `Checked ${checkedCount} linked ${checkedCount === 1 ? 'memory' : 'memories'}.`,
+        `${checkedCount - flagged - unverified} up to date, ${flagged} flagged for review, ${unverified} unverified.`,
+        stale ? `${stale} changed or removed. Refresh and check again.` : '',
+        hasMore ? 'Only loaded pages were checked. Load more to include other memories.' : ''
+      ]
+      setCheckSummary(summary.filter(Boolean).join(' '))
     } catch (reason) {
-      setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
+      if (!page.signal.aborted) setError(cleanIpcMessage(reason, DEFAULT_MEMORY_ERROR))
     } finally {
-      setVerifyingDrift(false)
+      if (!page.signal.aborted) setVerifyingDrift(false)
     }
   }
 
@@ -603,7 +720,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
     />
   )
 
-  if (!loaded || !settings) {
+  if (!page || !settings) {
     return error ? (
       <SettingsAlert action={refreshButton}>{error}</SettingsAlert>
     ) : (
@@ -712,7 +829,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {linkedRecords.length > 0 ? (
                   <Button
-                    disabled={busy || verifyingDrift}
+                    disabled={busy || verifyingDrift || !pageCurrent}
                     ink={false}
                     onClick={() => void verifyVisibleDrift()}
                     size="sm"
@@ -749,7 +866,16 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
               </div>
             </div>
 
-            {totalMemories === 0 && scope === 'all' ? (
+            {pageCurrent && checkSummary ? (
+              <SettingsAlert role="status" variant="info">
+                {checkSummary}
+              </SettingsAlert>
+            ) : null}
+            {!pageCurrent ? (
+              error ? null : (
+                <SettingsRowsSkeleton label="Refreshing memories" rows={3} />
+              )
+            ) : totalMemories === 0 && scope === 'all' ? (
               <SettingsSectionCard aria-label="Empty memories" padded={false}>
                 <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
                   <EmptyHeader>
@@ -894,6 +1020,13 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                                   </span>
                                   <span>{categoryLabels[item.category]}</span>
                                   <span>{formatProvenance(item.provenance?.sourceKind)}</span>
+                                  <span>Updated {formatTimestamp(item.updatedAt)}</span>
+                                  {item.taintLevel === 'untrusted_context' && (
+                                    <span className="text-warning">Untrusted context</span>
+                                  )}
+                                  {item.driftState === 'unverified' && item.evidence?.length ? (
+                                    <span>File unverified</span>
+                                  ) : null}
                                 </span>
                               </span>
                               <ChevronRight
@@ -945,7 +1078,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
             {hasMore ? (
               <div className="flex justify-center">
                 <Button
-                  disabled={busy}
+                  disabled={busy || verifyingDrift}
                   ink={false}
                   onClick={() => void loadMore()}
                   size="sm"
@@ -1115,6 +1248,21 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                           <span className="min-w-0 flex-1 text-sm text-text-primary wrap-anywhere">
                             {item.summary}
                           </span>
+                          <div className="w-full space-y-0.5 text-xs text-text-secondary">
+                            <p>
+                              {formatProvenance(item.sourceKind)}
+                              {item.revision !== undefined && ` · Version ${item.revision}`}
+                              {item.hasSource ? ' · Source recorded' : ''}
+                              {item.hasEvidence ? ` · Files ${item.driftState ?? 'unchecked'}` : ''}
+                              {item.verificationState
+                                ? ` · Recorded status ${item.verificationState}`
+                                : ''}
+                              {item.taintLevel === 'untrusted_context'
+                                ? ' · Untrusted context'
+                                : ''}
+                            </p>
+                            <MemoryConditions record={item} />
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -1129,6 +1277,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
       {editor?.kind === 'edit' ? (
         <MemoryEditor
           busy={busy}
+          projectId={projectId}
           error={error}
           item={editor.item}
           onCancel={closeEditor}
@@ -1143,6 +1292,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
           onClose={closeEditor}
           onRolledBack={(_record, nextSettings) => {
             setSettings(nextSettings)
+            setPreview(undefined)
             setReloadTick((tick) => tick + 1)
           }}
           projectId={projectId}

@@ -106,6 +106,7 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
       vi.fn<SessionHost['sessions']['getStepContextProjectionDetail']>(),
     readArtifactPreview: vi.fn<SessionHost['sessions']['readArtifactPreview']>(),
     getSessionPlanState: vi.fn<SessionHost['sessions']['getSessionPlanState']>(),
+    getMemorySource: vi.fn<SessionHost['sessions']['getMemorySource']>(),
     updateFollowUps: vi.fn<SessionHost['sessions']['updateFollowUps']>(),
     renameSession: vi.fn<SessionHost['sessions']['renameSession']>()
   }
@@ -158,11 +159,12 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
   const pickSkillImportSource = vi
     .fn<(window: BrowserWindow) => Promise<string | undefined>>()
     .mockResolvedValue(undefined)
+  const getSourceAnchor = vi.fn<Memories['getSourceAnchor']>()
   registerIpc(
     {
       activity,
       terminal: options.terminal,
-      memories: { manage: vi.fn<Memories['manage']>() },
+      memories: { manage: vi.fn<Memories['manage']>(), getSourceAnchor },
       systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
       preferences: {
         get: () =>
@@ -223,6 +225,7 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
 
   return {
     activity,
+    getSourceAnchor,
     confirmMcpProgram,
     discover,
     mcpMarketplace,
@@ -321,6 +324,28 @@ const startTurnRequest = {
   requestId: 'request-1',
   userMessage: { role: 'user', parts: [{ type: 'text', text: 'Hello' }] }
 }
+
+describe('Memory source lookup', () => {
+  it('user opens a memory citation when its version exists, then only a host-resolved event may be read', () => {
+    const { getSourceAnchor, handlers, event, session } = createHarness()
+    const lookup = handlers.get(IpcChannel.Memory_Source)
+    const identity = { scope: 'user', key: 'project-language', revision: 2 }
+    expect(() =>
+      lookup?.(event, { ...identity, sessionId: 'unrelated', sourceEventSeq: 11 })
+    ).toThrow('Invalid request for memory:source')
+    expect(getSourceAnchor).not.toHaveBeenCalled()
+    getSourceAnchor.mockReturnValueOnce(null)
+    expect(lookup?.(event, identity)).toBeNull()
+    expect(session.getMemorySource).not.toHaveBeenCalled()
+    getSourceAnchor.mockReturnValue({ sessionId: 'original', sourceEventSeq: 4 })
+    session.getMemorySource.mockReturnValue(null)
+    expect(lookup?.(event, identity)).toBeNull()
+    expect(session.getMemorySource).toHaveBeenCalledWith(
+      { sessionId: 'original', sourceEventSeq: 4 },
+      null
+    )
+  })
+})
 
 describe('MCP discovery', () => {
   it('user cancels when asked to run an MCP program, then discovery never starts', async () => {

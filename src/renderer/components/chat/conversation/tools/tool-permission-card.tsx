@@ -15,10 +15,73 @@ import {
   TerminalIcon
 } from 'lucide-react'
 import * as React from 'react'
+import * as z from 'zod'
 
 import { editPreview } from './edit-preview'
 import { DiffPreview } from './edit-tool-trace'
 import { getToolCodeLanguage } from './tool-code-preview'
+
+const memoryText = z.string()
+const memoryDetailLabels = new Map(
+  Object.entries({
+    category: 'Category',
+    knowledgeClass: 'Memory type',
+    enforcement: 'Rule strength',
+    conditions: 'Applies when',
+    exceptions: 'Except',
+    evidencePaths: 'Linked files',
+    sourceQuote: 'Proposed source quote',
+    verificationState: 'Proposed status',
+    pinned: 'Always include'
+  })
+)
+
+function memoryValue(value: ToolPermissionData['input'][string]): string {
+  const text = memoryText.safeParse(value)
+  return text.success ? text.data : JSON.stringify(value)
+}
+
+function MemoryApproval({ input }: { input: ToolPermissionData['input'] }): React.JSX.Element {
+  const { scope, key, summary, content, expectedRevision, ...details } = input
+  const destination =
+    scope === 'user'
+      ? 'All workspaces'
+      : scope === 'project'
+        ? 'This workspace'
+        : memoryValue(scope)
+  return (
+    <section
+      aria-label="Proposed memory"
+      className="space-y-1.5 px-0.5 text-xs leading-relaxed text-text-secondary wrap-anywhere"
+    >
+      <p className="flex flex-wrap items-center gap-1.5">
+        <Badge ink={false} size="sm" variant={scope === 'user' ? 'warning' : 'secondary'}>
+          {destination}
+        </Badge>
+        <code className="text-foreground">{memoryValue(key)}</code>
+        <span>
+          {expectedRevision ? `Update · Version ${memoryValue(expectedRevision)}` : 'New memory'}
+        </span>
+      </p>
+      <p className="font-medium text-foreground">{memoryValue(summary)}</p>
+      <p className="whitespace-pre-wrap text-foreground">{memoryValue(content)}</p>
+      <dl className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-x-2 gap-y-1">
+        {Object.entries(details).map(([name, value]) => (
+          <React.Fragment key={name}>
+            <dt>{memoryDetailLabels.get(name) ?? name}</dt>
+            <dd className="whitespace-pre-wrap text-foreground">{memoryValue(value)}</dd>
+          </React.Fragment>
+        ))}
+        {input.verificationState === undefined && (
+          <>
+            <dt>Proposed status</dt>
+            <dd>Unspecified</dd>
+          </>
+        )}
+      </dl>
+    </section>
+  )
+}
 
 function ToolPermissionStatus({
   permission
@@ -403,6 +466,8 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               value={draftText}
             />
           </div>
+        ) : !permission.mcp && permission.toolName === 'RememberMemory' ? (
+          <MemoryApproval input={permission.input} />
         ) : input?.command !== undefined ? (
           <pre
             aria-label="Command"
@@ -424,7 +489,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               />
             ))}
           </div>
-        ) : input?.content !== undefined ? (
+        ) : permission.toolName === 'Write' && !permission.mcp && input?.content !== undefined ? (
           <pre
             aria-label="Proposed file content"
             className="whitespace-pre-wrap break-all rounded-lg bg-code-body p-2.5 font-mono text-xs text-foreground"

@@ -271,7 +271,13 @@ score = BM25_pos * proximity + exactIdBoost - lambda * BM25_negOnly
 | `unresolved` | 存在 `>= 2` 个歧义迁移候选符号 | `0.5x` 降权 + `[Stale memory: ...]` 横幅 |
 | `missing` | 文件已删除/越界，或找到 `0` 个符号候选 | 搜索 `0.2x`；除非为钉选/护栏或显式提及，否则从自动召回中排除 |
 
-- **编辑前路径绑定提示**：`runtimeAfterToolCall`（[`runtime/turn/context.ts`](../../packages/coding-agent/src/runtime/turn/context.ts)）在 `Read`（真正的编辑前时机）以及未读直改的 `Edit`/`Write` 回退路径上调用 `memory.forFilePath(filePath, { cwd })`，并在 `surfacedMemoryHintPaths` 中按会话路径去重。`forFilePath` 最多返回 `3` 条经漂移校验的项目候选（`MAX_FILE_PATH_MEMORIES`，按 `feedback > project > reference > user` 排序），运行时最多向工具输出追加 `2` 行简洁提示（`MAX_MEMORY_HINT_LINES_PER_EDIT`），并对 `rejected` 条目标注 `"Rejected example, do not follow:"`。
+- **路径绑定提示**。[轮次上下文](../../packages/coding-agent/src/runtime/turn/context.ts) 在读取文件时查询最多三条经漂移检查的项目候选，编辑或写入时也会补查。每个会话按路径去重，最多输出两条提示，每条不超过 1 KiB。提示携带键、版本及信任标识。文件已改变、缺失或定位有歧义时，只提示复核，不复述旧规则。
+
+### 记忆来源与复核
+
+- **保存。** 用户偏好可跨项目使用，项目规则只在对应工作区生效。你批准保存后，Mico 会关联原始消息。模型提供的引文必须与原话逐字匹配。
+- **召回。** 每轮对话按需选取摘要，保留适用条件和例外。优先规则过长时，Mico 会提示模型查阅完整记录。[SearchMemory](../../packages/coding-agent/src/tools/memory-tools.ts) 不返回引文字段和会话标识。
+- **复核。** 在 **Settings → Memory** 编辑记忆，点击 **View original message** 可查看仍可访问的脱敏原文片段。恢复旧版本会保留后续修改记录。忘记一条记忆后，新对话不再召回它，已有聊天仍保留。
 
 ## PlanFence 任务交接
 

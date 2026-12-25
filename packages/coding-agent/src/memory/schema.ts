@@ -74,6 +74,7 @@ const MemoryEvidencePathsSchema = z
   .max(MAX_MEMORY_EVIDENCE_ITEMS)
 const MemoryProvenanceSchema = z.strictObject({
   sourceSessionId: z.string().trim().min(1).max(128).optional(),
+  sourceEventSeq: z.int().positive().optional(),
   sourceKind: z.enum(['user', 'assistant']).optional()
 })
 const MemoryClauseListSchema = z
@@ -107,7 +108,15 @@ const MemoryRememberInputSchema = z.strictObject({
   conditions: MemoryClauseListSchema.optional(),
   exceptions: MemoryClauseListSchema.optional(),
   pinned: z.boolean().optional(),
-  sourceQuote: z.string().trim().min(1).max(320).optional(),
+  sourceQuote: z
+    .string()
+    .trim()
+    .min(1)
+    .max(320)
+    .optional()
+    .describe(
+      'Optional exact excerpt of the current user message supporting this memory. Omit it when no exact quote applies.'
+    ),
   taintLevel: MemoryTaintLevelSchema.optional()
 })
 /**
@@ -199,6 +208,8 @@ interface MemoryRevisionCheckResult {
 }
 
 interface MemoryContext {
+  /** A citation is a literal span of the current human message, never an assistant inference. */
+  validateSourceQuote?(quote: string): string | null
   /** One JSON line per summary with scope, key and revision enables in-turn invalidation. */
   preferences(requestText?: string, options?: MemoryQueryOptions): Promise<string>
   search(input: MemorySearchInput, options?: MemoryQueryOptions): Promise<MemorySearchResult>

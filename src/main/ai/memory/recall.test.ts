@@ -23,6 +23,80 @@ function makeRecord(overrides: Partial<MemoryRecord> & { key: string }): MemoryR
 }
 
 describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
+  it('user recalls similar rules when exceptions differ, then both keep their qualifiers and sources stay private', () => {
+    const first = makeRecord({
+      key: 'deploy-weekend',
+      category: 'feedback',
+      summary: 'Deploy automatically.',
+      content: 'Internal runbook.',
+      conditions: ['Only on staging <branch>.'],
+      exceptions: ['Except weekends.'],
+      provenance: { sourceKind: 'assistant', sourceSessionId: 'private-session' },
+      sourceQuote: 'Private quote.',
+      taintLevel: 'untrusted_context',
+      evidence: [{ filePath: 'private/path.txt', sha256: 'a'.repeat(64) }]
+    })
+    const second = { ...first, key: 'deploy-freeze', exceptions: ['Except freezes.'] }
+    const output = recallSummaries([first, second], 'Plan the release')
+    expect(output).not.toMatch(
+      /private-session|Private quote|private\/path|Internal runbook|<branch>/
+    )
+    expect(output.split('\n').map((line) => JSON.parse(line))).toMatchObject([
+      {
+        scope: 'project',
+        key: first.key,
+        revision: 1,
+        sourceKind: 'assistant',
+        hasSource: true,
+        hasEvidence: true,
+        taintLevel: 'untrusted_context',
+        conditions: first.conditions,
+        exceptions: first.exceptions
+      },
+      { key: second.key, conditions: first.conditions, exceptions: second.exceptions }
+    ])
+  })
+
+  it('user pins a rule when its conditions exceed the budget, then recall links to the rule without asserting it', () => {
+    const guardrail = makeRecord({
+      key: 'deploy-checks',
+      pinned: true,
+      enforcement: 'hard_guardrail',
+      summary: 'Approve deployment.',
+      conditions: Array.from({ length: 6 }, () => '测'.repeat(190))
+    })
+    const output = recallSummaries([guardrail], 'deploy')
+    expect(output).not.toContain(guardrail.summary)
+    expect(JSON.parse(output)).toMatchObject({
+      key: guardrail.key,
+      revision: 1,
+      summary: expect.stringContaining('SearchMemory')
+    })
+  })
+
+  it('user recalls a topic when top matches cannot fit intact, then the next complete topic fills the budget', () => {
+    const clauses = Array.from({ length: 8 }, () => '测'.repeat(200))
+    const large = Array.from({ length: 3 }, (_, i) =>
+      makeRecord({
+        key: 'cache-policy-' + i,
+        summary: 'Cache policy',
+        conditions: clauses,
+        exceptions: clauses
+      })
+    )
+    const small = makeRecord({ key: 'reference', summary: 'Cache policy requirements.' })
+    const output = recallSummaries([...large, small], 'cache policy')
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(MAX_MEMORY_PREFERENCES_BYTES)
+    expect(output.split('\n').map((line) => JSON.parse(line).key)).toEqual([small.key])
+  })
+
+  it('user recalls preferences when evidence changes, then fresh entries lead unless the stale key is named', () => {
+    const stale = makeRecord({ key: 'old-format', category: 'user', driftState: 'changed' })
+    const fresh = makeRecord({ key: 'new-format', category: 'user', driftState: 'fresh' })
+    expect(selectRecallRecords([stale, fresh], '').preferences).toEqual([fresh, stale])
+    expect(selectRecallRecords([stale, fresh], stale.key).preferences).toEqual([stale, fresh])
+  })
+
   it('user has pinned hard_guardrail constraints when many preferences exist, then Slot 0 reserves space and never gets crowded out', () => {
     const preferences = Array.from({ length: 40 }, (_, index) =>
       makeRecord({

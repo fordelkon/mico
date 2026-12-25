@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto'
+import { visibleNodes } from '@main/data/sessions/branch-history'
+import { redactSecrets } from '@mico/coding-agent'
+import type { MemorySource } from '@shared/ipc/schemas/memory'
 
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import type { ToolRecoveryRequest, ToolRecoveryState } from '@shared/ipc/schemas/tool-recovery'
@@ -573,6 +576,49 @@ class SqliteSessionStore implements SessionStore {
 
   activeBranchId(sessionId: string): string {
     return this.findSession(sessionId).active_branch_id
+  }
+
+  /** Resolve a host-owned anchor without disclosing attachments, tools or assistant output. */
+  getMemorySource(
+    anchor: { sessionId: string; sourceEventSeq: number; sourceQuote?: string },
+    projectId: string | null
+  ): MemorySource | null {
+    const { sessionId, sourceEventSeq, sourceQuote } = anchor
+    const row = this.dependencies.database.connection
+      .prepare<
+        [string, number, string | null, string],
+        { sessionTitle: string; turnId: string; turnOrdinal: number; recordedAt: number }
+      >(`SELECT s.title AS sessionTitle, t.id AS turnId, t.ordinal AS turnOrdinal, n.created_at AS recordedAt
+        FROM session_nodes n JOIN sessions s ON s.id = n.session_id
+        JOIN turns t ON t.session_id = s.id AND t.id = n.turn_id
+        WHERE n.session_id = ? AND n.session_sequence = ? AND s.project_id IS ?
+          AND n.kind = 'user_message_recorded' AND n.payload_digest = t.user_message_digest
+          AND n.id IN (${visibleNodes})`)
+      .get(sessionId, sourceEventSeq, projectId, sessionId)
+    if (!row) return null
+    const message = this.eventLog.getTurnUserMessage(row.turnId)
+    if (message.role !== 'user') return null
+    const original = message.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n')
+    if (!original.trim()) return null
+    // Redact before slicing so neither edge can expose part of a credential.
+    const safe = redactSecrets(original).text
+    const index = sourceQuote && original.includes(sourceQuote) ? safe.indexOf(sourceQuote) : -1
+    let start = Math.max(0, Math.min(index - 120, safe.length - 640))
+    if (start > 0 && /[\uDC00-\uDFFF]/.test(safe.charAt(start))) start++
+    const excerpt = safe.slice(start, start + 640).replace(/[\uD800-\uDBFF]$/, '')
+    return {
+      sessionTitle: redactSecrets(row.sessionTitle)
+        .text.slice(0, 256)
+        .replace(/[\uD800-\uDBFF]$/, ''),
+      turnOrdinal: row.turnOrdinal,
+      recordedAt: row.recordedAt,
+      excerpt,
+      quoteMatched: index >= 0,
+      truncated: excerpt.length < safe.length
+    }
   }
 
   getSessionPlanState(sessionId: string): SessionPlanState {
@@ -1698,6 +1744,17 @@ class SqliteSessionStore implements SessionStore {
     const replay = acceptedReplay ?? this.getRunReplay(runId)
     return {
       runId,
+      // A retry has its own run but refers to the same original user message.
+      getSourceEventSeq: () =>
+        this.dependencies.database.connection
+          .prepare<[string], number>(
+            `SELECT n.session_sequence FROM runs accepted
+         JOIN runs first ON first.turn_id = accepted.turn_id AND first.attempt = 1
+         JOIN session_nodes n ON n.run_id = first.id AND n.kind = 'user_message_recorded'
+         WHERE accepted.id = ?`
+          )
+          .pluck()
+          .get(runId),
       profile: started.profile,
       steering: {
         receive: (request) => this.steering.receive(runId, request),

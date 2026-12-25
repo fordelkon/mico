@@ -80,7 +80,7 @@ interface IpcServices {
   terminal?: WorkspaceTerminalService
   secretVault?: Pick<SecretVault, 'manage'>
   systemSettings: Pick<SystemSettings, 'manage'>
-  memories: Pick<Memories, 'manage'>
+  memories: Pick<Memories, 'manage' | 'getSourceAnchor'>
   mcp: Pick<McpServers, 'list' | 'save' | 'discover' | 'remove'> &
     Partial<Pick<McpServers, 'getSecretConsumers' | 'invalidateSecret'>> & {
       marketplace?: (request?: McpMarketplaceRequest) => Promise<McpMarketplaceResponse>
@@ -106,6 +106,7 @@ interface IpcServices {
       | 'deleteSession'
       | 'listSessions'
       | 'loadSession'
+      | 'getMemorySource'
       | 'listSteering'
       | 'getSessionDiagnostics'
       | 'updateFollowUps'
@@ -334,6 +335,11 @@ function registerIpc(
         ? secretVault.manage(request, { getConsumers: getSecretConsumers, onSecretChanged })
         : manageSecrets(request, undefined, { getConsumers: getSecretConsumers, onSecretChanged }),
     [IpcChannel.Memory_Manage]: (request) => manageMemory(memories, workspace, request),
+    [IpcChannel.Memory_Source]: (request) => {
+      if (request.projectId) workspace.getActiveProjectContext(request.projectId)
+      const anchor = memories.getSourceAnchor(request)
+      return anchor ? sessionHost.sessions.getMemorySource(anchor, request.projectId ?? null) : null
+    },
     [IpcChannel.SystemSettings_Manage]: (request, { window }) =>
       systemSettings.manage(request, window),
     [IpcChannel.Mcp_List]: () => mcp.list(),

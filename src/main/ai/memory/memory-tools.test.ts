@@ -50,6 +50,30 @@ describe('Memory tools', () => {
     return { owner, directory, memory: owner.openContext({ projectId: 'project-a' }) }
   }
 
+  it('user receives a proposed quote when saving a preference, then only an exact excerpt reaches approval', async () => {
+    const { owner } = await createMemory()
+    const memory = owner.openContext({
+      projectId: 'project-a',
+      sourceText: 'Please answer in Chinese.'
+    })
+    const prompts: string[] = []
+    const tools = createWorkspaceTools(null, {
+      memory,
+      requestApproval: async (request) => {
+        prompts.push(request.toolCallId)
+        return true
+      }
+    })
+    const save = (toolCallId: string, sourceQuote: string) =>
+      tools.execute(
+        { toolCallId, toolName: 'RememberMemory', input: { ...preference, sourceQuote } },
+        new AbortController().signal
+      )
+    expect((await save('fabricated', 'Always answer in English.')).result.isError).toBe(true)
+    expect((await save('real', 'answer in Chinese.')).result.isError).toBe(false)
+    expect(prompts).toEqual(['real'])
+  })
+
   it('user approves memory tools when saving and revising a preference, then forgetting removes the committed record', async () => {
     const { memory, directory } = await createMemory()
     const approvals: ToolApprovalRequest[] = []

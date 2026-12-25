@@ -1,6 +1,7 @@
 export enum IpcChannel {
   Secrets_Manage = 'secrets:manage',
   Memory_Manage = 'memory:manage',
+  Memory_Source = 'memory:source',
   SystemSettings_Manage = 'system-settings:manage',
   Preferences_Get = 'preferences:get',
   Preferences_Update = 'preferences:update',
@@ -192,7 +193,7 @@ export const ipcManifest = {
     },
     tasks: { manage: IpcChannel.Tasks_Manage },
     secrets: { manage: IpcChannel.Secrets_Manage },
-    memory: { manage: IpcChannel.Memory_Manage },
+    memory: { manage: IpcChannel.Memory_Manage, source: IpcChannel.Memory_Source },
     systemSettings: { manage: IpcChannel.SystemSettings_Manage },
     appearance: {
       setPreference: IpcChannel.Appearance_SetPreference,

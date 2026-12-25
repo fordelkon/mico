@@ -47,8 +47,21 @@ const MemoryEvidenceViewSchema = z.strictObject({
 
 const MemoryProvenanceViewSchema = z.strictObject({
   sourceKind: z.enum(['user', 'assistant']).optional(),
-  sourceSessionId: z.string().optional()
+  sourceSessionId: z.string().optional(),
+  sourceEventSeq: z.int().positive().optional()
 })
+
+const MemorySourceRequestSchema = z.strictObject({ ...identity, projectId, revision })
+const MemorySourceSchema = z.strictObject({
+  sessionTitle: z.string().max(256),
+  turnOrdinal: z.int().positive(),
+  recordedAt: z.int().nonnegative(),
+  excerpt: z.string().max(640),
+  truncated: z.boolean(),
+  quoteMatched: z.boolean()
+})
+type MemorySourceRequest = z.infer<typeof MemorySourceRequestSchema>
+type MemorySource = z.infer<typeof MemorySourceSchema>
 
 const MemoryItemSchema = z.strictObject({
   ...fields,
@@ -75,6 +88,12 @@ const MemoryItemSchema = z.strictObject({
 const MemoryVersionViewSchema = z.strictObject({
   revision,
   commitSeq: z.number().int().nonnegative(),
+  sourceQuote: z.string().max(320).optional(),
+  evidence: z.array(MemoryEvidenceViewSchema).optional(),
+  taintLevel: MemoryTaintLevelSchema.optional(),
+  lastVerifiedAt: z.string().optional(),
+  conditions: MemoryClauseListSchema.optional(),
+  exceptions: MemoryClauseListSchema.optional(),
   summary: z.string(),
   content: z.string(),
   category: MemoryCategorySchema,
@@ -88,6 +107,13 @@ const MemoryVersionViewSchema = z.strictObject({
 })
 
 const MemoryPreviewItemSchema = z.strictObject({
+  verificationState: MemoryVerificationStateSchema.optional(),
+  sourceKind: z.enum(['user', 'assistant']).optional(),
+  hasSource: z.boolean().optional(),
+  hasEvidence: z.boolean().optional(),
+  conditions: MemoryClauseListSchema.optional(),
+  exceptions: MemoryClauseListSchema.optional(),
+  taintLevel: MemoryTaintLevelSchema.optional(),
   ...identity,
   summary: z.string(),
   category: MemoryCategorySchema.optional(),
@@ -97,11 +123,12 @@ const MemoryPreviewItemSchema = z.strictObject({
   driftState: MemoryDriftStateSchema.optional(),
   revision: revision.optional()
 })
-const MemoryPreviewSchema = z.array(MemoryPreviewItemSchema).max(64)
+const MemoryPreviewSchema = z.array(MemoryPreviewItemSchema).max(128)
 
 const MemoryVerifyTargetSchema = z.strictObject(identity)
 
 const MemoryDriftResultSchema = z.strictObject({
+  revision: revision.optional(),
   ...identity,
   driftState: MemoryDriftStateSchema,
   driftDetail: z.string().optional(),
@@ -139,8 +166,9 @@ const MemoryRequestSchema = z.discriminatedUnion('action', [
     projectId,
     ...fields,
     expectedRevision: z.number().int().nonnegative(),
-    knowledgeClass: MemoryKnowledgeClassSchema.optional(),
-    enforcement: MemoryEnforcementSchema.optional(),
+    // Omitted fields preserve the previous choice. Null restores category defaults.
+    knowledgeClass: MemoryKnowledgeClassSchema.nullable().optional(),
+    enforcement: MemoryEnforcementSchema.nullable().optional(),
     pinned: z.boolean().optional(),
     conditions: MemoryClauseListSchema.optional(),
     exceptions: MemoryClauseListSchema.optional(),
@@ -163,7 +191,8 @@ const MemoryRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('rollback'),
     projectId,
     ...identity,
-    targetRevision: revision
+    targetRevision: revision,
+    expectedRevision: revision
   }),
   z.strictObject({
     action: z.literal('verify'),
@@ -239,6 +268,10 @@ type MemoryVersionView = z.output<typeof MemoryVersionViewSchema>
 type MemoryDriftResult = z.output<typeof MemoryDriftResultSchema>
 
 export {
+  MemorySourceRequestSchema,
+  MemorySourceSchema,
+  type MemorySourceRequest,
+  type MemorySource,
   MAX_MEMORY_HISTORY_LIMIT,
   MAX_MEMORY_PAGE_LIMIT,
   MAX_MEMORY_RECORDS,

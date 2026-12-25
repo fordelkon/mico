@@ -141,6 +141,12 @@ interface SelectedRecallRecords {
   relatedTopics: MemoryRecord[]
 }
 
+interface PackedRecall {
+  output: string
+  records: readonly MemoryRecord[]
+  summaries: readonly SerializedRecallSummary[]
+}
+
 interface SelectRecallOptions {
   taskPhase?: MemoryTaskPhase
 }
@@ -738,6 +744,10 @@ function analyzeRecallQuery(query: string): RecallQueryAnalysis {
   return { queryWords, hanQueryTerms, conceptCount, mentionedKeys }
 }
 
+function hasSource(record: MemoryRecord): boolean {
+  return Boolean(record.sourceQuote || record.provenance?.sourceSessionId)
+}
+
 /**
  * Apply exact duplicate suppression at recall time, leaving every key searchable and editable.
  * Compare after ranking so a more relevant alias wins. Preserve explicitly requested keys
@@ -748,13 +758,19 @@ function distinctSummaries(records: MemoryRecord[], mentionedKeys: Set<string>):
   return records.filter((record) => {
     const identity = JSON.stringify([
       record.scope,
+      record.projectId,
       record.category,
       record.knowledgeClass,
       record.enforcement,
       record.summary,
       record.content,
+      record.conditions,
+      record.exceptions,
       record.verificationState,
+      record.taintLevel,
+      record.driftState,
       record.provenance?.sourceKind,
+      hasSource(record),
       record.evidence
     ])
     if (seen.has(identity) && !mentionedKeys.has(record.key)) return false
@@ -894,7 +910,9 @@ function selectRecallRecords(
   const pinnedGuardrails = distinctSummaries(pinnedRecords, mentionedKeys)
 
   preferenceRecords.sort(
-    (left, right) => Number(mentionedKeys.has(right.key)) - Number(mentionedKeys.has(left.key))
+    (left, right) =>
+      Number(mentionedKeys.has(right.key)) - Number(mentionedKeys.has(left.key)) ||
+      driftRankingMultiplier(right.driftState) - driftRankingMultiplier(left.driftState)
   )
   const preferences = distinctSummaries(preferenceRecords, mentionedKeys)
 
@@ -1018,15 +1036,13 @@ function selectRecallRecords(
     related.map((item) => item.record),
     mentionedKeys
   )
+  // Apply the topic limit only when complete lines fit. Oversized candidates
+  // must not consume a slot or prevent a later, smaller match from fitting.
   return {
     pinnedGuardrails,
-    exactTopics: topics
-      .filter((record) => mentionedKeys.has(record.key))
-      .slice(0, MAX_RECALLED_TOPICS),
+    exactTopics: topics.filter((record) => mentionedKeys.has(record.key)),
     preferences,
-    relatedTopics: topics
-      .filter((record) => !mentionedKeys.has(record.key))
-      .slice(0, MAX_RECALLED_TOPICS)
+    relatedTopics: topics.filter((record) => !mentionedKeys.has(record.key))
   }
 }
 
@@ -1039,16 +1055,22 @@ interface SerializedRecallSummary {
   summary: string
   verificationState?: MemoryRecord['verificationState']
   sourceKind?: 'user' | 'assistant'
+  hasSource?: true
+  hasEvidence?: true
+  taintLevel?: MemoryRecord['taintLevel']
+  conditions?: MemoryRecord['conditions']
+  exceptions?: MemoryRecord['exceptions']
   knowledgeClass?: MemoryRecord['knowledgeClass']
   enforcement?: MemoryRecord['enforcement']
   pinned?: boolean
   driftState?: MemoryRecord['driftState']
 }
 
-function serializeRecallSummaryLine(
+function projectRecallSummary(
   record: MemoryRecord,
-  staleAnnotations?: ReadonlyMap<string, string>
-): string {
+  staleAnnotations?: ReadonlyMap<string, string>,
+  lookupOnly = false
+): SerializedRecallSummary {
   const annotated = staleAnnotations ? applyStaleAnnotation(record, staleAnnotations) : record
   // Keep receipt identity and trust signals compact; omit redundant defaults to stay within tight budgets.
   const payload: SerializedRecallSummary = {
@@ -1056,11 +1078,20 @@ function serializeRecallSummaryLine(
     key: annotated.key,
     revision: annotated.revision,
     category: annotated.category,
-    summary: annotated.summary
+    summary: lookupOnly
+      ? 'Use SearchMemory with this key to check the full conditions and exceptions before applying.'
+      : annotated.summary
   }
   if (annotated.projectId) payload.projectId = annotated.projectId
   if (annotated.verificationState) payload.verificationState = annotated.verificationState
   if (annotated.provenance?.sourceKind) payload.sourceKind = annotated.provenance.sourceKind
+  if (hasSource(annotated)) payload.hasSource = true
+  if (annotated.evidence?.length) payload.hasEvidence = true
+  if (annotated.taintLevel === 'untrusted_context') payload.taintLevel = annotated.taintLevel
+  if (!lookupOnly) {
+    if (annotated.conditions?.length) payload.conditions = annotated.conditions
+    if (annotated.exceptions?.length) payload.exceptions = annotated.exceptions
+  }
   if (
     annotated.knowledgeClass &&
     annotated.knowledgeClass !== CATEGORY_DEFAULT_CLASS[annotated.category]
@@ -1081,6 +1112,10 @@ function serializeRecallSummaryLine(
   ) {
     payload.driftState = annotated.driftState
   }
+  return payload
+}
+
+function serializeRecallSummaryLine(payload: SerializedRecallSummary): string {
   return JSON.stringify(payload).replaceAll('<', '\\u003c')
 }
 
@@ -1088,44 +1123,54 @@ function serializeRecallSummaryLine(
  * Serializes TypeRetrieve slots into bounded JSONL summaries (total <= 8 KiB,
  * Slot 0 pinned/hard_guardrail reserved up to 2.5 KiB), escaping `<` as `\u003c`.
  */
-function formatRecallSummaries(
+function packRecallSummaries(
   selected: SelectedRecallRecords,
   staleAnnotations?: ReadonlyMap<string, string>,
   topicLimit = MAX_RECALLED_TOPICS
-): string {
+): PackedRecall {
   const lines: string[] = []
+  const records: MemoryRecord[] = []
+  const summaries: SerializedRecallSummary[] = []
   let bytes = 0
-  let slot0Bytes = 0
+  const limit = Math.min(MAX_RECALLED_TOPICS, topicLimit)
 
-  function append(record: MemoryRecord, budgetLimit = MAX_MEMORY_PREFERENCES_BYTES): boolean {
-    const line = serializeRecallSummaryLine(record, staleAnnotations)
-    const nextBytes = Buffer.byteLength(line, 'utf8') + (lines.length ? 1 : 0)
-    if (bytes + nextBytes > budgetLimit) return false
+  function append(
+    record: MemoryRecord,
+    budgetLimit = MAX_MEMORY_PREFERENCES_BYTES,
+    priority = false
+  ): boolean {
+    const start = bytes + (lines.length ? 1 : 0)
+    let summary = projectRecallSummary(record, staleAnnotations)
+    let line = serializeRecallSummaryLine(summary)
+    let end = start + Buffer.byteLength(line, 'utf8')
+    // Never present a conditional rule as unconditional by truncating its qualifiers.
+    if (end > budgetLimit && priority && (record.conditions?.length || record.exceptions?.length)) {
+      summary = projectRecallSummary(record, staleAnnotations, true)
+      line = serializeRecallSummaryLine(summary)
+      end = start + Buffer.byteLength(line, 'utf8')
+    }
+    if (end > budgetLimit) return false
     lines.push(line)
-    bytes += nextBytes
+    records.push(record)
+    summaries.push(summary)
+    bytes = end
     return true
   }
 
   // Slot 0: Pinned constraints / hard guardrails (reserved up to 2.5 KiB slice).
   for (const record of selected.pinnedGuardrails ?? []) {
-    const line = serializeRecallSummaryLine(record, staleAnnotations)
-    const nextBytes = Buffer.byteLength(line, 'utf8') + (lines.length ? 1 : 0)
-    if (slot0Bytes + nextBytes > MAX_SLOT0_GUARDRAIL_BYTES) continue
-    if (bytes + nextBytes > MAX_MEMORY_PREFERENCES_BYTES) break
-    lines.push(line)
-    bytes += nextBytes
-    slot0Bytes += nextBytes
+    append(record, MAX_SLOT0_GUARDRAIL_BYTES, true)
   }
 
   // Slot 1: Explicitly mentioned topic keys.
   let topics = 0
   for (const record of selected.exactTopics) {
-    if (topics === topicLimit) break
-    if (append(record)) topics++
+    if (topics >= limit) break
+    if (append(record, MAX_MEMORY_PREFERENCES_BYTES, true)) topics++
   }
 
   // Slot 2: Preferences / default policies (leave headroom for Slot 3 if related topics wait).
-  const hasWaitingTopics = topics < topicLimit && selected.relatedTopics.length > 0
+  const hasWaitingTopics = topics < limit && selected.relatedTopics.length > 0
   const preferenceCap = hasWaitingTopics
     ? Math.max(bytes, MAX_MEMORY_PREFERENCES_BYTES - RESERVED_SLOT3_TOPIC_BYTES)
     : MAX_MEMORY_PREFERENCES_BYTES
@@ -1138,7 +1183,7 @@ function formatRecallSummaries(
 
   // Slot 3: BM25 + proximity topics.
   for (const record of selected.relatedTopics) {
-    if (topics === topicLimit) break
+    if (topics >= limit) break
     if (append(record)) topics++
   }
 
@@ -1147,7 +1192,15 @@ function formatRecallSummaries(
     append(record)
   }
 
-  return lines.join('\n')
+  return { output: lines.join('\n'), records, summaries }
+}
+
+function formatRecallSummaries(
+  selected: SelectedRecallRecords,
+  staleAnnotations?: ReadonlyMap<string, string>,
+  topicLimit = MAX_RECALLED_TOPICS
+): string {
+  return packRecallSummaries(selected, staleAnnotations, topicLimit).output
 }
 
 /** A pinned guardrail or named topic gets first claim on space, followed by preferences and relevant topics. */
@@ -1470,6 +1523,7 @@ export {
   isWithinEditDistanceOne,
   MIN_FUZZY_TERM_LENGTH,
   normalizeMemoryText,
+  packRecallSummaries,
   PROXIMITY_BOOST,
   PROXIMITY_WINDOW_CHARS,
   rankSearchRecords,

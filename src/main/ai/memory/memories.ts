@@ -46,13 +46,11 @@ import {
 } from '@mico/coding-agent'
 import {
   MAX_RECALLED_TOPICS,
-  MemoryPreviewItemSchema,
   MemoryPreviewSchema,
   MemoryRequestSchema,
   MemorySettingsSchema,
   type MemoryDriftResult,
   type MemoryItem,
-  type MemoryPreviewItem,
   type MemoryRequest,
   type MemoryResult,
   type MemorySettings,
@@ -70,7 +68,7 @@ import {
   buildFtsMatchQuery,
   buildWideFtsTokens,
   extractDistinctiveTerms,
-  formatRecallSummaries,
+  packRecallSummaries,
   rankSearchRecordsDetailed,
   selectRecallRecords
 } from './recall'
@@ -113,6 +111,8 @@ interface MemoryBinding {
   projectId?: string | null
   cwd?: string | null
   sessionId?: string | null
+  getSourceEventSeq?: () => number | undefined
+  sourceText?: string
   taintLevel?: MemoryTaintLevel
   getTaintLevel?: () => MemoryTaintLevel
   snapshotCommitSeq?: number
@@ -131,6 +131,7 @@ interface SnapshotVisibility {
 interface WriteAuthority {
   actor: 'user' | 'assistant'
   sessionId?: string
+  sourceEventSeq?: number
   taintLevel: MemoryTaintLevel
   cwd?: string | null
 }
@@ -310,6 +311,27 @@ function evidenceRowToContract(row: EvidenceRow): MemoryEvidence {
   return entry
 }
 
+function readProvenance(row: JoinedRecordRow): MemoryRecord['provenance'] {
+  if (!row.source_kind && !row.source_session_id) return undefined
+  const provenance: NonNullable<MemoryRecord['provenance']> = {}
+  if (row.source_kind) provenance.sourceKind = row.source_kind
+  if (row.source_session_id) {
+    provenance.sourceSessionId = row.source_session_id
+    if (row.source_event_seq !== null) provenance.sourceEventSeq = row.source_event_seq
+  }
+  return provenance
+}
+
+function evidenceView(ev: MemoryEvidence): NonNullable<MemoryItem['evidence']>[number] {
+  const view: NonNullable<MemoryItem['evidence']>[number] = {
+    filePath: ev.filePath,
+    sha256: ev.sha256
+  }
+  if (ev.symbol !== undefined) view.symbol = ev.symbol
+  if (ev.gitBranch !== undefined) view.gitBranch = ev.gitBranch
+  return view
+}
+
 function rowToMemoryRecord(
   row: JoinedRecordRow,
   evidenceByVersion: ReadonlyMap<string, MemoryEvidence[]>
@@ -330,18 +352,15 @@ function rowToMemoryRecord(
   if (row.scope === 'project' && row.project_id) {
     record.projectId = row.project_id
   }
-  if (row.last_verified_at !== null) {
+  // Legacy versions assigned the save timestamp even if nobody marked the claim verified.
+  if (row.verification_state === 'verified' && row.last_verified_at !== null) {
     record.lastVerifiedAt = new Date(row.last_verified_at).toISOString()
   }
   if (row.verification_state !== null) {
     record.verificationState = row.verification_state
   }
-  if (row.source_kind !== null || row.source_session_id !== null) {
-    const provenance: NonNullable<MemoryRecord['provenance']> = {}
-    if (row.source_kind !== null) provenance.sourceKind = row.source_kind
-    if (row.source_session_id !== null) provenance.sourceSessionId = row.source_session_id
-    record.provenance = provenance
-  }
+  const provenance = readProvenance(row)
+  if (provenance) record.provenance = provenance
   if (row.conditions_json) {
     const parsed = StringArrayJsonSchema.parse(JSON.parse(row.conditions_json))
     if (parsed.length) record.conditions = parsed
@@ -380,7 +399,7 @@ function rowToVersionRecord(
     recordedAt: row.recorded_at,
     supersededByVer: row.superseded_by_ver,
     supersededCommitSeq: row.superseded_commit_seq,
-    lastVerifiedAt: row.last_verified_at
+    lastVerifiedAt: row.verification_state === 'verified' ? row.last_verified_at : null
   }
   if (row.scope === 'project' && row.project_id) version.projectId = row.project_id
   if (row.conditions_json) {
@@ -392,12 +411,8 @@ function rowToVersionRecord(
     if (parsed.length) version.exceptions = parsed
   }
   if (row.verification_state !== null) version.verificationState = row.verification_state
-  if (row.source_kind !== null || row.source_session_id !== null) {
-    const provenance: NonNullable<MemoryVersionRecord['provenance']> = {}
-    if (row.source_kind !== null) provenance.sourceKind = row.source_kind
-    if (row.source_session_id !== null) provenance.sourceSessionId = row.source_session_id
-    version.provenance = provenance
-  }
+  const provenance = readProvenance(row)
+  if (provenance) version.provenance = provenance
   if (row.source_event_seq !== null) version.sourceEventSeq = row.source_event_seq
   if (row.source_quote) version.sourceQuote = row.source_quote
   const evidence = evidenceByVersion.get(row.version_id)
@@ -835,11 +850,25 @@ class Memories {
     return scored.slice(0, MAX_SIBLING_SWEEP_KEYS).map(({ key }) => key)
   }
 
+  async #packRecall(
+    scopes: readonly BoundScope[],
+    visibility: SnapshotVisibility,
+    requestText: string,
+    cwd: string | null | undefined,
+    taskPhase: MemoryTaskPhase,
+    topics: number
+  ) {
+    const records = this.#queryRecords(scopes, visibility)
+    const verifications = await verifyMemoryEvidence(records, cwd)
+    const annotated = records.map((record) => applyDriftMetadataOnly(record, verifications))
+    const selected = selectRecallRecords(annotated, requestText, { taskPhase })
+    return packRecallSummaries(selected, buildBannerMap(verifications), topics)
+  }
+
   #recordRecallAudit(
     sessionId: string | null,
     snapshotCommitSeq: number,
     taskPhase: MemoryTaskPhase,
-    queryText: string,
     recalledLines: string,
     recalledRecords: readonly MemoryRecord[]
   ): void {
@@ -851,36 +880,62 @@ class Memories {
         revision
       }))
       const bytesInjected = Buffer.byteLength(recalledLines, 'utf8')
-      this.#database.connection
-        .prepare(
-          `INSERT INTO memory_recall_log (
+      this.#database.transaction(() => {
+        this.#database.connection
+          .prepare(
+            `INSERT INTO memory_recall_log (
             session_id, snapshot_commit_seq, task_phase, query_text,
             recalled_json, corpus_missing_json, bytes_injected, created_at
-          ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`
-        )
-        .run(
-          sessionId,
-          snapshotCommitSeq,
-          taskPhase,
-          queryText.slice(0, 512),
-          JSON.stringify(recalledPayload),
-          bytesInjected,
-          now
-        )
+          ) VALUES (?, ?, ?, '', ?, NULL, ?, ?)`
+          )
+          .run(
+            sessionId,
+            snapshotCommitSeq,
+            taskPhase,
+            JSON.stringify(recalledPayload),
+            bytesInjected,
+            now
+          )
 
-      if (recalledRecords.length > 0) {
-        const updateRecall = this.#database.connection.prepare(
-          `UPDATE memory_entries
+        if (recalledRecords.length > 0) {
+          const updateRecall = this.#database.connection.prepare(
+            `UPDATE memory_entries
            SET recall_count = recall_count + 1, last_recalled_at = ?
            WHERE scope = ? AND project_id = ? AND key = ?`
-        )
-        for (const record of recalledRecords) {
-          updateRecall.run(now, record.scope, record.projectId ?? '', record.key)
+          )
+          for (const record of recalledRecords) {
+            updateRecall.run(now, record.scope, record.projectId ?? '', record.key)
+          }
         }
-      }
+      })
     } catch {
       // Audit logging must never block prompt recall.
     }
+  }
+
+  /** Resolve only the host-bound citation. A forgotten entry cannot disclose old chat links. */
+  getSourceAnchor(input: {
+    scope: MemoryScope
+    projectId?: string | null
+    key: string
+    revision: number
+  }): { sessionId: string; sourceEventSeq: number; sourceQuote?: string } | null {
+    if (!this.#database.isInitialized) return null
+    const bound = this.#bind(input.scope === 'project' ? input.projectId : undefined).select(
+      input.scope
+    )
+    const row = this.#database.connection
+      .prepare<
+        [MemoryScope, string, string, number],
+        { sessionId: string; sourceEventSeq: number; sourceQuote: string | null }
+      >(`SELECT v.source_session_id AS sessionId, v.source_event_seq AS sourceEventSeq, v.source_quote AS sourceQuote
+       FROM memory_entries e JOIN memory_versions v ON v.entry_id = e.id
+       WHERE e.scope = ? AND e.project_id = ? AND e.key = ? AND e.status = 'active'
+         AND v.revision = ? AND v.source_session_id IS NOT NULL AND v.source_event_seq > 0`)
+      .get(bound.scope, bound.projectId, input.key, input.revision)
+    if (!row) return null
+    const { sessionId, sourceEventSeq, sourceQuote } = row
+    return sourceQuote ? { sessionId, sourceEventSeq, sourceQuote } : { sessionId, sourceEventSeq }
   }
 
   /** Returns the complete bi-temporal version history for a key ordered by revision ascending. */
@@ -928,7 +983,8 @@ class Memories {
     scope: MemoryScope,
     projectId: string | null | undefined,
     key: string,
-    targetRevision: number
+    targetRevision: number,
+    expectedRevision?: number
   ): Promise<MemoryReceipt> {
     if (!Number.isInteger(targetRevision) || targetRevision <= 0) {
       throw new Error('Target revision must be a positive integer.')
@@ -950,6 +1006,12 @@ class Memories {
           throw new Error(`Memory "${key}" was not found in ${bound.scope} memory.`)
         }
         const entry = EntryHeadRowSchema.parse(entryRaw)
+        if (
+          expectedRevision !== undefined &&
+          (entry.current_revision !== expectedRevision || entry.status !== 'active')
+        ) {
+          throw new Error('The memory changed. Refresh its history before restoring a revision.')
+        }
         const targetRaw = this.#database.connection
           .prepare(
             `${JOINED_VERSION_SELECT}
@@ -1010,7 +1072,7 @@ class Memories {
             target.taint_level,
             now,
             now,
-            now
+            target.verification_state === 'verified' ? target.last_verified_at : null
           )
 
         const targetEvidence = z.array(EvidenceRowSchema).parse(
@@ -1097,17 +1159,7 @@ class Memories {
       if (record.exceptions !== undefined) item.exceptions = record.exceptions
       if (record.sourceQuote !== undefined) item.sourceQuote = record.sourceQuote
       if (record.taintLevel !== undefined) item.taintLevel = record.taintLevel
-      if (record.evidence !== undefined) {
-        item.evidence = record.evidence.map((ev) => {
-          const view: NonNullable<MemoryItem['evidence']>[number] = {
-            filePath: ev.filePath,
-            sha256: ev.sha256
-          }
-          if (ev.symbol !== undefined) view.symbol = ev.symbol
-          if (ev.gitBranch !== undefined) view.gitBranch = ev.gitBranch
-          return view
-        })
-      }
+      if (record.evidence !== undefined) item.evidence = record.evidence.map(evidenceView)
       if (record.provenance !== undefined) item.provenance = record.provenance
       if (record.verificationState !== undefined) item.verificationState = record.verificationState
       if (record.driftState !== undefined) item.driftState = record.driftState
@@ -1132,43 +1184,21 @@ class Memories {
 
     if (request.action === 'preview') {
       await this.initialize()
-      const context = this.openContext({ projectId, cwd })
-      const lines = await context.preferences(request.query, {
-        taskPhase: request.taskPhase,
-        dryRun: true
-      })
-      const activeByIdentity = new Map<string, MemoryRecord>()
-      for (const record of this.#queryRecords(scopes, 'current')) {
-        activeByIdentity.set(`${record.scope}:${record.key}`, record)
-      }
-      const parsedItems: MemoryPreviewItem[] = lines
-        ? lines.split('\n').map((line) => {
-            const base = z
-              .object({
-                scope: z.enum(['user', 'project']),
-                key: z.string(),
-                summary: z.string()
-              })
-              .parse(JSON.parse(line))
-            const full = activeByIdentity.get(`${base.scope}:${base.key}`)
-            const enriched: MemoryPreviewItem = {
-              scope: base.scope,
-              key: base.key,
-              summary: base.summary
-            }
-            if (full?.category !== undefined) enriched.category = full.category
-            if (full?.knowledgeClass !== undefined) enriched.knowledgeClass = full.knowledgeClass
-            if (full?.enforcement !== undefined) enriched.enforcement = full.enforcement
-            if (full?.pinned !== undefined) enriched.pinned = full.pinned
-            if (full?.driftState !== undefined) enriched.driftState = full.driftState
-            if (full?.revision !== undefined) enriched.revision = full.revision
-            return MemoryPreviewItemSchema.parse(enriched)
-          })
-        : []
+      const settings = this.#readSettingsSync()
+      if (!settings.automatic) return { kind: 'preview', settings, preview: [] }
+      const { summaries } = await this.#packRecall(
+        settings.project ? scopes : [user],
+        { pinnedCommitSeq: this.#currentCommitSeq(), ownCommitSeqs: new Set() },
+        request.query,
+        cwd,
+        request.taskPhase,
+        settings.topics
+      )
+      const items = summaries.map(({ projectId: _projectId, ...item }) => item)
       return {
         kind: 'preview',
-        settings: this.#readSettingsSync(),
-        preview: MemoryPreviewSchema.parse(parsedItems)
+        settings,
+        preview: MemoryPreviewSchema.parse(items)
       }
     }
 
@@ -1207,12 +1237,13 @@ class Memories {
         provenance: { sourceKind: 'user' },
         verificationState: verificationState ?? previous?.verificationState ?? 'unverified'
       }
-      const resolvedKnowledgeClass = knowledgeClass ?? previous?.knowledgeClass
-      if (resolvedKnowledgeClass !== undefined) {
+      const resolvedKnowledgeClass =
+        knowledgeClass === undefined ? previous?.knowledgeClass : knowledgeClass
+      if (resolvedKnowledgeClass != null) {
         rememberPayload.knowledgeClass = resolvedKnowledgeClass
       }
-      const resolvedEnforcement = enforcement ?? previous?.enforcement
-      if (resolvedEnforcement !== undefined) {
+      const resolvedEnforcement = enforcement === undefined ? previous?.enforcement : enforcement
+      if (resolvedEnforcement != null) {
         rememberPayload.enforcement = resolvedEnforcement
       }
       const resolvedPinned = pinned ?? previous?.pinned
@@ -1235,6 +1266,10 @@ class Memories {
             : undefined
       if (resolvedSourceQuote !== undefined) {
         rememberPayload.sourceQuote = resolvedSourceQuote
+      }
+      // An edit is user-authored, but an unchanged citation still refers to the original turn.
+      if (previous?.provenance && resolvedSourceQuote === previous.sourceQuote) {
+        rememberPayload.provenance = { ...previous.provenance, sourceKind: 'user' }
       }
       if (previous?.evidence && previous.evidence.length > 0) {
         rememberPayload.evidence = previous.evidence
@@ -1300,6 +1335,13 @@ class Memories {
         if (item.enforcement !== undefined) view.enforcement = item.enforcement
         if (item.verificationState !== undefined) view.verificationState = item.verificationState
         if (item.provenance !== undefined) view.provenance = item.provenance
+        if (item.sourceQuote !== undefined) view.sourceQuote = item.sourceQuote
+        if (item.evidence) view.evidence = item.evidence.map(evidenceView)
+        if (item.lastVerifiedAt !== null)
+          view.lastVerifiedAt = new Date(item.lastVerifiedAt).toISOString()
+        if (item.conditions) view.conditions = item.conditions
+        if (item.exceptions) view.exceptions = item.exceptions
+        view.taintLevel = item.taintLevel
         return view
       })
       return {
@@ -1312,7 +1354,13 @@ class Memories {
     }
 
     if (request.action === 'rollback') {
-      await this.rollback(request.scope, projectId, request.key, request.targetRevision)
+      await this.rollback(
+        request.scope,
+        projectId,
+        request.key,
+        request.targetRevision,
+        request.expectedRevision
+      )
       const restored = this.#queryRecords([select(request.scope)], 'current').find(
         (item) => item.key === request.key
       )
@@ -1336,6 +1384,7 @@ class Memories {
         const item: MemoryDriftResult = {
           scope: record.scope,
           key: record.key,
+          revision: record.revision,
           driftState: verified.driftState ?? 'unverified'
         }
         if (verified.driftDetail !== undefined) item.driftDetail = verified.driftDetail
@@ -1403,6 +1452,8 @@ class Memories {
     projectId,
     cwd,
     sessionId,
+    sourceText,
+    getSourceEventSeq,
     taintLevel,
     getTaintLevel,
     snapshotCommitSeq
@@ -1410,6 +1461,10 @@ class Memories {
     const { user, project, scopes, select } = this.#bind(projectId)
     const resolveEffectiveTaint = (): MemoryTaintLevel => getTaintLevel?.() ?? taintLevel ?? 'clean'
     const normalizedSessionId = sessionId?.trim() ? sessionId.trim() : undefined
+    const validateSourceQuote = (quote: string): string | null =>
+      sourceText?.includes(quote)
+        ? null
+        : 'The memory source quote must match the current user message exactly. Omit it if no exact excerpt applies.'
     let pinnedCommitSeq: number | undefined =
       snapshotCommitSeq !== undefined
         ? snapshotCommitSeq
@@ -1430,33 +1485,26 @@ class Memories {
     }
 
     return {
+      validateSourceQuote,
       preferences: async (requestText = '', options?: MemoryQueryOptions) => {
         const settings = await this.#readSettings()
         if (!settings.automatic) return ''
         const activeScopes = settings.project ? scopes : [user]
         const visibility = await resolveVisibility(options?.snapshotCommitSeq)
-        const rawRecords = this.#queryRecords(activeScopes, visibility)
-        const activeCwd = options?.cwd ?? cwd
-        const verifications = await verifyMemoryEvidence(rawRecords, activeCwd)
-        const driftAnnotated = rawRecords.map((record) =>
-          applyDriftMetadataOnly(record, verifications)
-        )
         const taskPhase: MemoryTaskPhase = options?.taskPhase ?? 'planning_or_qa'
-        const selected = selectRecallRecords(driftAnnotated, requestText, { taskPhase })
-        const banners = buildBannerMap(verifications)
-        const output = formatRecallSummaries(selected, banners, settings.topics)
-        const recalledRecords = [
-          ...(selected.pinnedGuardrails ?? []),
-          ...selected.exactTopics,
-          ...selected.preferences,
-          ...selected.relatedTopics
-        ]
+        const { output, records: recalledRecords } = await this.#packRecall(
+          activeScopes,
+          visibility,
+          requestText,
+          options?.cwd ?? cwd,
+          taskPhase,
+          settings.topics
+        )
         if (!options?.dryRun) {
           this.#recordRecallAudit(
             normalizedSessionId ?? null,
             visibility.pinnedCommitSeq,
             taskPhase,
-            requestText,
             output,
             recalledRecords
           )
@@ -1480,6 +1528,8 @@ class Memories {
         signal?.throwIfAborted()
         const parsed = MemoryRememberInputSchema.parse(input)
         assertSafeMemoryWrite(parsed)
+        const citationError = parsed.sourceQuote && validateSourceQuote(parsed.sourceQuote)
+        if (citationError) throw new Error(citationError)
         const effectiveTaint = resolveEffectiveTaint()
         if (effectiveTaint === 'untrusted_context' && parsed.enforcement === 'hard_guardrail') {
           throw new Error(
@@ -1499,7 +1549,8 @@ class Memories {
           {
             actor: 'assistant',
             sessionId: normalizedSessionId,
-            taintLevel: resolveEffectiveTaint(),
+            sourceEventSeq: normalizedSessionId ? getSourceEventSeq?.() : undefined,
+            taintLevel: effectiveTaint,
             cwd
           },
           signal
@@ -1619,7 +1670,13 @@ class Memories {
   ): Promise<MemorySearchResult> {
     let candidates: MemoryRecord[]
     const activeCount = this.#countActiveInScopes(scopes)
-    if (allowFtsPrefilter && activeCount > FTS_PREFILTER_THRESHOLD) {
+    // FTS indexes only the current head. After an intervening foreign write it can
+    // omit still-visible historical content, even when the latest write was ours.
+    if (
+      allowFtsPrefilter &&
+      activeCount > FTS_PREFILTER_THRESHOLD &&
+      visibility.pinnedCommitSeq + visibility.ownCommitSeqs.size === this.#currentCommitSeq()
+    ) {
       const ftsIds = this.#prefilterSearchCandidateIds(scopes, query)
       candidates =
         ftsIds !== null
@@ -1891,6 +1948,10 @@ class Memories {
           authority.actor === 'user'
             ? (remembered.provenance?.sourceSessionId ?? null)
             : (authority.sessionId ?? null)
+        const stampedEventSeq =
+          authority.actor === 'user'
+            ? remembered.provenance?.sourceEventSeq
+            : authority.sourceEventSeq
         const stampedTaintLevel: MemoryTaintLevel =
           authority.actor === 'user' ? (remembered.taintLevel ?? 'clean') : authority.taintLevel
 
@@ -1945,7 +2006,7 @@ class Memories {
               verification_state, source_kind, source_session_id, source_event_seq,
               source_quote, taint_level, valid_from_at, valid_to_at, recorded_at,
               superseded_by_ver, superseded_commit_seq, last_verified_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, NULL, NULL, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, ?)`
           )
           .run(
             newVersionId,
@@ -1963,11 +2024,12 @@ class Memories {
             remembered.verificationState ?? null,
             stampedSourceKind,
             stampedSessionId,
+            stampedEventSeq ?? null,
             remembered.sourceQuote ?? null,
             stampedTaintLevel,
             now,
             now,
-            now
+            remembered.verificationState === 'verified' ? now : null
           )
 
         if (enrichedEvidence.length > 0) {

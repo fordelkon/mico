@@ -51,7 +51,12 @@ import {
   McpServerSchema,
   McpServersSchema
 } from './schemas/mcp'
-import { MemoryRequestSchema, MemoryResultSchema } from './schemas/memory'
+import {
+  MemoryRequestSchema,
+  MemoryResultSchema,
+  MemorySourceRequestSchema,
+  MemorySourceSchema
+} from './schemas/memory'
 import { SessionPlanStateSchema } from './schemas/plan-state'
 import { SessionActionSchema, SessionOverviewSchema } from './schemas/session-actions'
 import { ToolRecoveryRequestSchema, ToolRecoveryStateSchema } from './schemas/tool-recovery'
@@ -142,6 +147,10 @@ const invokeContracts = {
   [IpcChannel.Tasks_Manage]: { input: TasksRequestSchema, output: TasksViewSchema },
   [IpcChannel.Secrets_Manage]: { input: SecretRequestSchema, output: SecretViewSchema },
   [IpcChannel.Memory_Manage]: { input: MemoryRequestSchema, output: MemoryResultSchema },
+  [IpcChannel.Memory_Source]: {
+    input: MemorySourceRequestSchema,
+    output: MemorySourceSchema.nullable()
+  },
   [IpcChannel.SystemSettings_Manage]: {
     input: SystemSettingsRequestSchema,
     output: SystemSettingsResultSchema

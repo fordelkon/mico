@@ -27,6 +27,7 @@ async function* remember(): AsyncIterable<ProviderStreamPart> {
     input: {
       scope: 'project',
       key: 'answer-style',
+      sourceQuote: 'concise Chinese answers',
       category: 'feedback',
       summary: 'Prefer concise Chinese answers.',
       content: 'For this project, the user prefers concise Chinese answers.'
@@ -109,7 +110,11 @@ describe('Conversation memory', () => {
         cwd: alpha,
         defaultProfile: null
       })
-      const events = await send(first, request(original.id, 'learn'))
+      const learn = request(original.id, 'learn')
+      learn.userMessage.parts = [
+        { type: 'text', text: 'Please remember I prefer concise Chinese answers for this project.' }
+      ]
+      const events = await send(first, learn)
       expect(events.at(-1)?.type).toBe('finish')
       expect(
         events.some(
@@ -136,6 +141,21 @@ describe('Conversation memory', () => {
         summary: 'Check the importer contract.',
         content: 'Full importer record stays on demand.'
       })
+      const citation = {
+        scope: 'project',
+        projectId: 'alpha',
+        key: 'answer-style',
+        revision: 1
+      } as const
+      const anchor = memories.getSourceAnchor(citation)
+      if (!anchor) throw new Error('Expected a source event for the approved memory.')
+      expect(reopened.sessions.getMemorySource(anchor, 'alpha')).toMatchObject({
+        sessionTitle: 'Learning',
+        turnOrdinal: 1,
+        quoteMatched: true,
+        excerpt: 'Please remember I prefer concise Chinese answers for this project.'
+      })
+      expect(reopened.sessions.getMemorySource(anchor, 'beta')).toBeNull()
       const otherProject = reopened.sessions.createSession({
         title: 'Other project',
         projectId: 'beta',
@@ -159,6 +179,7 @@ describe('Conversation memory', () => {
       expect((await send(reopened, reuse)).at(-1)?.type).toBe('finish')
       const step1 = inputs.at(-2)!
       const step2 = inputs.at(-1)!
+      expect(memories.getSourceAnchor(citation)).toBeNull()
       expect(includesPreference(step1)).toBe(true)
       // Mid-turn prefix stays byte-identical after ForgetMemory so KV cache is preserved;
       // the deletion receipt at the tail supersedes the earlier memory reference.

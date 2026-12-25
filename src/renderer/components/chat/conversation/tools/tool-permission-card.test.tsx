@@ -16,6 +16,49 @@ const permission: ToolPermissionData = {
 }
 
 describe('tool permission card', () => {
+  it('user reviews a proposed memory when it spans projects, then scope, quote, exceptions and evidence precede approval', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    render(
+      <ToolPermissionCard
+        isActive
+        permission={{
+          ...permission,
+          toolName: 'RememberMemory',
+          input: {
+            scope: 'user',
+            key: 'tooling',
+            summary: 'Use pnpm',
+            content: 'Install with pnpm.',
+            category: 'user',
+            sourceQuote: 'I prefer pnpm.',
+            verificationState: 'verified',
+            conditions: ['Workspace tools'],
+            exceptions: ['Legacy apps'],
+            evidencePaths: ['README.md'],
+            expectedRevision: 2,
+            pinned: true
+          }
+        }}
+        onRespond={respond}
+      />
+    )
+    const preview = screen.getByLabelText('Proposed memory')
+    expect(preview).toHaveTextContent('All workspaces')
+    expect(preview).toHaveTextContent('tooling')
+    expect(preview).toHaveTextContent('Install with pnpm.')
+    expect(preview).toHaveTextContent('I prefer pnpm.')
+    expect(preview).toHaveTextContent('Proposed status')
+    expect(preview).toHaveTextContent('verified')
+    expect(preview).toHaveTextContent('Workspace tools')
+    expect(preview).toHaveTextContent('Legacy apps')
+    expect(preview).toHaveTextContent('README.md')
+    expect(preview).toHaveTextContent('Version 2')
+    expect(screen.queryByLabelText('Proposed file content')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(respond).toHaveBeenCalledWith({ approvalId: permission.approvalId, decision: 'deny' })
+  })
+
   it('user reviews an edit when the provider used aliases and a JSON hunk, then the preview shows both edits and the expected hash', () => {
     render(
       <ToolPermissionCard

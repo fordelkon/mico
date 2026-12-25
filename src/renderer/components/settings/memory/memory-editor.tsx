@@ -13,20 +13,25 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  FieldError,
   FieldLabel,
   Input,
   RadioSelect,
   Textarea,
   Toggle
 } from '@mico/ui'
-import type { MemoryItem, MemoryRequest } from '@shared/ipc/schemas/memory'
+import {
+  MemoryClauseListSchema,
+  type MemoryItem,
+  type MemoryRequest
+} from '@shared/ipc/schemas/memory'
 import * as React from 'react'
 
 import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
 import { SettingsAdvancedDisclosure, SettingsAlert, SettingsHelpTip } from '../settings-shell'
+import { formatTimestamp, MemoryEvidence } from './memory-evidence'
 
 const MAX_CONTENT_BYTES = 4096
-const MAX_CLAUSES = 8
 
 const categories = [
   { value: 'user', label: 'Preference' },
@@ -57,12 +62,20 @@ const ruleStrengthOptions: readonly { value: '' | MemoryEnforcement; label: stri
   { value: 'soft_style', label: 'Gentle preference' }
 ]
 
-function parseClauses(raw: string): string[] {
-  return raw
+function parseClauses(raw: string) {
+  const lines = raw
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-    .slice(0, MAX_CLAUSES)
+  const parsed = MemoryClauseListSchema.safeParse(lines)
+  if (parsed.success) return { lines: parsed.data, error: undefined }
+  const messages = parsed.error.issues.map((issue) => {
+    if (issue.code !== 'too_big') return 'Check each entry and try again.'
+    return issue.path.length
+      ? `Keep each entry to ${issue.maximum} characters or fewer.`
+      : `Use at most ${issue.maximum} entries.`
+  })
+  return { lines, error: [...new Set(messages)].join(' ') }
 }
 
 function slugifyMemoryKey(rawSummary: string): string {
@@ -77,6 +90,7 @@ function slugifyMemoryKey(rawSummary: string): string {
 
 interface MemoryEditorProps {
   item?: MemoryItem
+  projectId?: string
   workspaceName?: string
   busy: boolean
   error?: string
@@ -86,6 +100,7 @@ interface MemoryEditorProps {
 
 function MemoryEditor({
   item,
+  projectId,
   workspaceName,
   busy,
   error,
@@ -122,12 +137,16 @@ function MemoryEditor({
   const byteRatio = Math.min(100, (contentBytes / MAX_CONTENT_BYTES) * 100)
   const showByteMeter = overLimit || byteRatio >= 80
   const nearLimit = !overLimit && byteRatio >= 85
-  const hasMetadata = Boolean(item?.evidence?.length || item?.provenance?.sourceSessionId)
+  const { lines: parsedConditions, error: conditionsError } = parseClauses(conditionsText)
+  const { lines: parsedExceptions, error: exceptionsError } = parseClauses(exceptionsText)
   const canSubmit =
-    !busy && Boolean(key.trim()) && Boolean(summary.trim()) && Boolean(content.trim()) && !overLimit
-
-  const parsedConditions = parseClauses(conditionsText)
-  const parsedExceptions = parseClauses(exceptionsText)
+    !busy &&
+    Boolean(key.trim()) &&
+    Boolean(summary.trim()) &&
+    Boolean(content.trim()) &&
+    !overLimit &&
+    !conditionsError &&
+    !exceptionsError
   const advancedCustomizedCount =
     (knowledgeClass !== '' ? 1 : 0) +
     (enforcement !== '' ? 1 : 0) +
@@ -149,12 +168,12 @@ function MemoryEditor({
       expectedRevision: item?.revision ?? 0,
       pinned,
       verificationState,
+      knowledgeClass: knowledgeClass || null,
+      enforcement: enforcement || null,
       conditions: parsedConditions,
       exceptions: parsedExceptions,
       sourceQuote: trimmedQuote.length > 0 ? trimmedQuote : null
     }
-    if (knowledgeClass) request.knowledgeClass = knowledgeClass
-    if (enforcement) request.enforcement = enforcement
     onSave(request)
   }
 
@@ -380,7 +399,11 @@ function MemoryEditor({
               placement="dialog"
               resetDisabled={busy}
               resetLabel="Reset details"
-              title="Details & rules"
+              title={
+                conditionsError || exceptionsError
+                  ? 'Details & rules · Check entries'
+                  : 'Details & rules'
+              }
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field disabled={busy}>
@@ -409,9 +432,11 @@ function MemoryEditor({
                 </Field>
               </div>
 
-              <Field>
+              <Field invalid={Boolean(conditionsError)}>
                 <FieldLabel htmlFor={conditionsId}>Conditions (one per line, up to 8)</FieldLabel>
                 <Textarea
+                  aria-invalid={Boolean(conditionsError)}
+                  aria-describedby={conditionsError ? `${conditionsId}-error` : undefined}
                   className="min-h-16 text-[13px]"
                   disabled={busy}
                   id={conditionsId}
@@ -420,11 +445,16 @@ function MemoryEditor({
                   placeholder="Only when modifying database migrations"
                   value={conditionsText}
                 />
+                <FieldError id={`${conditionsId}-error`} ink={false}>
+                  {conditionsError}
+                </FieldError>
               </Field>
 
-              <Field>
+              <Field invalid={Boolean(exceptionsError)}>
                 <FieldLabel htmlFor={exceptionsId}>Exceptions (one per line, up to 8)</FieldLabel>
                 <Textarea
+                  aria-invalid={Boolean(exceptionsError)}
+                  aria-describedby={exceptionsError ? `${exceptionsId}-error` : undefined}
                   className="min-h-16 text-[13px]"
                   disabled={busy}
                   id={exceptionsId}
@@ -433,6 +463,9 @@ function MemoryEditor({
                   placeholder="Except throwaway prototype scripts"
                   value={exceptionsText}
                 />
+                <FieldError id={`${exceptionsId}-error`} ink={false}>
+                  {exceptionsError}
+                </FieldError>
               </Field>
 
               <Field>
@@ -449,36 +482,24 @@ function MemoryEditor({
               </Field>
             </SettingsAdvancedDisclosure>
 
-            {hasMetadata ? (
-              <div className="space-y-2 border-t border-border-hairline pt-3 text-xs text-text-secondary">
-                {item?.evidence?.length ? (
-                  <div className="space-y-1.5">
-                    <p className="font-medium text-text-secondary">Linked files</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {item.evidence.map((source, index) => {
-                        const reference = source.symbol
-                          ? `${source.filePath}#${source.symbol}`
-                          : source.filePath
-                        return (
-                          <span
-                            className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[11px] text-text-secondary wrap-anywhere"
-                            key={`${reference}:${index}`}
-                          >
-                            {reference}
-                          </span>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-                {item?.provenance?.sourceSessionId ? (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="font-medium text-text-secondary">Source session</span>
-                    <span className="font-mono text-[11px] text-text-tertiary wrap-anywhere">
-                      {item.provenance.sourceSessionId}
-                    </span>
-                  </div>
-                ) : null}
+            {item ? (
+              <div className="space-y-1.5 border-t border-border-hairline pt-3 text-xs text-text-secondary">
+                <p className="tabular-nums">
+                  Version {item.revision} · Updated {formatTimestamp(item.updatedAt)}
+                </p>
+                <MemoryEvidence record={item} identity={item} projectId={projectId} />
+                {item.driftState && (
+                  <p>
+                    File check · {item.driftState}
+                    {item.driftDetail && ` · ${item.driftDetail}`}
+                  </p>
+                )}
+                {item.resolvedFilePath && (
+                  <p className="font-mono text-[11px] wrap-anywhere">
+                    {item.resolvedFilePath}
+                    {item.resolvedSymbol && `#${item.resolvedSymbol}`}
+                  </p>
+                )}
               </div>
             ) : null}
           </DialogBody>

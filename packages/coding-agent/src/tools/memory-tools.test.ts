@@ -329,6 +329,48 @@ describe('Memory workspace tools', () => {
     expect(rememberSpy).not.toHaveBeenCalled()
   })
 
+  it('user shares a preference when files are workspace-specific, then no file references reach another project', async () => {
+    const cwd = await createTempDir('mico-evidence-boundary-')
+    await writeFile(join(cwd, 'private.ts'), 'export const local = 1')
+    const { memory, searchSpy } = createSpyMemory()
+    const approvals = vi.fn<() => Promise<boolean>>(async () => true)
+    const tools = createWorkspaceTools(cwd, { memory, requestApproval: approvals })
+    const record = {
+      key: 'language',
+      scope: 'user' as const,
+      category: 'user' as const,
+      summary: 'Language',
+      content: 'Reply in Chinese.'
+    }
+    const write = await tools.execute(
+      {
+        toolCallId: 'share',
+        toolName: 'RememberMemory',
+        input: { ...record, evidencePaths: ['private.ts'] }
+      },
+      new AbortController().signal
+    )
+    expect(write.result.isError).toBe(true)
+    expect(approvals).not.toHaveBeenCalled()
+    searchSpy.mockResolvedValue({
+      records: [
+        {
+          ...record,
+          revision: 1,
+          updatedAt: 1,
+          evidence: [{ filePath: 'private.ts', sha256: 'a'.repeat(64) }]
+        }
+      ],
+      truncated: false
+    })
+    const read = await tools.execute(
+      { toolCallId: 'recall', toolName: 'SearchMemory', input: { query: 'language' } },
+      new AbortController().signal
+    )
+    expect(read.result.output).not.toContain('private.ts')
+    expect(read.result.output).toContain('Reply in Chinese.')
+  })
+
   it('user attempts to spoof provenance or taintLevel when calling RememberMemory, then strict tool schema rejects before approval', async () => {
     const workspace = await createTempDir('mico-mem-spoof-')
     const { memory, rememberSpy } = createSpyMemory()
@@ -401,6 +443,49 @@ describe('Memory workspace tools', () => {
     expect(rememberDef?.description).toContain('tombstone revision')
     expect(rememberDef?.description).toContain('On conflict')
     expect(forgetDef?.description).toContain('relatedActiveKeys')
+  })
+
+  it('user retrieves sources when drift hints are long, then the tool returns bounded JSON without private chat locators or quotes', async () => {
+    const { memory, searchSpy } = createSpyMemory()
+    const records = Array.from({ length: 12 }, (_, index) => ({
+      scope: 'project' as const,
+      key: 'citation-' + index,
+      category: 'project' as const,
+      summary: 'Check the contract.',
+      content: 'The request uses a workspace header.',
+      revision: 3,
+      updatedAt: 1000,
+      provenance: {
+        sourceKind: 'assistant' as const,
+        sourceSessionId: 'private-chat',
+        sourceEventSeq: 99
+      },
+      sourceQuote: 'private words from the earlier request',
+      driftState: 'changed' as const,
+      driftDetail: '示'.repeat(190)
+    }))
+    searchSpy.mockResolvedValue({ records, truncated: false })
+    const tools = createWorkspaceTools(await createTempDir('mico-memory-privacy-'), { memory })
+    const result = await tools.execute(
+      { toolCallId: 'search', toolName: 'SearchMemory', input: { query: 'workspace', limit: 12 } },
+      new AbortController().signal
+    )
+    const output = result.result.output
+    expect(result.result.isError).toBe(false)
+    expect(output).not.toContain('private-chat')
+    expect(output).not.toContain('sourceEventSeq')
+    expect(output).not.toContain('private words')
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(16 * 1024)
+    const payload = JSON.parse(output)
+    expect(payload.records).toHaveLength(12)
+    expect(payload.records[0]).toMatchObject({
+      key: 'citation-0',
+      revision: 3,
+      provenance: { sourceKind: 'assistant' },
+      hasSource: true,
+      driftState: 'changed'
+    })
+    expect(records[0].sourceQuote).toContain('private words')
   })
 
   it('user searches drifting memory and forgets a key when siblings exist, then SearchMemory and ForgetMemory surface structured hints', async () => {

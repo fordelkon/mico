@@ -75,6 +75,52 @@ function failRun(
 }
 
 describe('SqliteSessionStore', () => {
+  it('user retries a cited turn when a branch is hidden or deleted, then the original bounded source is only visible on its path', async () => {
+    const { service, session } = await createSession()
+    const sessionId = session.id
+    const first = startTurn(service, session)
+    completeRun(service, first)
+    const head = service.listBranches(sessionId)[0].headNodeId
+    if (!head) throw new Error('Missing fork point')
+    const branch = service.branchSession(sessionId, head)
+    const quote = 'Use the checked source.'
+    const prompt: ChatMessage = {
+      role: 'user',
+      parts: [{ type: 'text', text: 'Before '.repeat(130) + quote + ' sk-' + 'x'.repeat(48) }]
+    }
+    const original = service.beginTurn({
+      sessionId,
+      requestId: 'branch',
+      userMessage: prompt,
+      profile,
+      retry: false
+    })
+    original.fail({ code: 'provider_error', message: 'Offline' })
+    const retry = service.beginTurn({
+      sessionId,
+      requestId: 'retry',
+      userMessage: prompt,
+      profile,
+      retry: true,
+      retryRunId: original.runId
+    })
+    retry.complete(assistantMessage)
+    const sourceEventSeq = retry.getSourceEventSeq?.()
+    if (!sourceEventSeq) throw new Error('Expected user message event.')
+    expect(original.getSourceEventSeq?.()).toBe(sourceEventSeq)
+    const anchor = { sessionId, sourceEventSeq, sourceQuote: quote }
+    const preview = service.getMemorySource(anchor, null)
+    expect(preview).toMatchObject({ turnOrdinal: 2, quoteMatched: true, truncated: true })
+    expect(preview?.excerpt).toContain(quote)
+    expect(preview?.excerpt).not.toContain('x'.repeat(48))
+    expect(preview?.excerpt.length).toBeLessThanOrEqual(640)
+    expect(service.getMemorySource({ ...anchor, sourceEventSeq: 1 }, null)).toBeNull()
+    service.switchBranch(sessionId, 'main')
+    expect(service.getMemorySource(anchor, null)).toBeNull()
+    service.switchBranch(sessionId, branch.id)
+    service.deleteSession(sessionId)
+    expect(service.getMemorySource(anchor, null)).toBeNull()
+  })
   it('user reopens when a turn was interrupted, then an unapplied update never transfers to a retry', async () => {
     const { database, service, session } = await createSession()
     const request = { sessionId: session.id, requestId: 'draft', id: 'steer', text: 'Review tests' }

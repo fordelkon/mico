@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MemoryDatabase } from '@main/data/memory/database'
 import {
   extractSymbolSourceBlock,
   MAX_MEMORY_SEARCH_BYTES,
@@ -326,6 +327,51 @@ describe('Memories', () => {
       { scope: 'project', verificationState: 'rejected' },
       { scope: 'user', summary: preference.summary }
     ])
+  })
+
+  it('user limits recalled topics when asking a private question, then only injected records count and query text stays private', async () => {
+    const { owner, directory, context } = await createOwner()
+    await context.remember(preference)
+    await context.remember({
+      ...preference,
+      key: 'release-guide',
+      category: 'reference',
+      summary: 'Check release notes.'
+    })
+    await owner.manage({
+      action: 'configure',
+      settings: { automatic: true, project: true, topics: 0 }
+    })
+    const query = 'Private detail about release-guide'
+    const output = await context.preferences(query)
+    expect(output).toContain(preference.key)
+    expect(output).not.toContain('release-guide')
+    await context.preferences(query, { dryRun: true })
+    const database = new MemoryDatabase({ directory })
+    try {
+      await database.initialize()
+      const rows = database.connection
+        .prepare<[], { query_text: string; recalled_json: string; bytes_injected: number }>(
+          'SELECT query_text, recalled_json, bytes_injected FROM memory_recall_log'
+        )
+        .all()
+      expect(rows).toHaveLength(1)
+      expect(rows[0].query_text).toBe('')
+      expect(rows[0].bytes_injected).toBe(Buffer.byteLength(output))
+      expect(JSON.parse(rows[0].recalled_json)).toEqual([
+        { scope: 'user', key: preference.key, revision: 1 }
+      ])
+      expect(
+        database.connection
+          .prepare('SELECT key,recall_count FROM memory_entries ORDER BY key')
+          .all()
+      ).toEqual([
+        { key: preference.key, recall_count: 1 },
+        { key: 'release-guide', recall_count: 0 }
+      ])
+    } finally {
+      database.close()
+    }
   })
 
   it('user names an identifier after a long paste when asking for guidance, then its topic is recalled', async () => {
@@ -672,6 +718,7 @@ describe('Memories', () => {
     // Model-supplied sourceKind: 'user' must be ignored in agent contexts.
     await context.remember({
       ...preference,
+      verificationState: 'verified',
       provenance: { sourceSessionId: 'spoofed-session', sourceKind: 'user' }
     })
 
@@ -686,9 +733,11 @@ describe('Memories', () => {
     await context.remember({
       ...preference,
       summary: 'Updated preference.',
+      verificationState: 'unverified',
       expectedRevision: 1
     })
     const updated = (await context.search({ query: preference.key })).records[0]
+    expect(updated?.lastVerifiedAt).toBeUndefined()
     expect(updated?.createdAt).toBe(initial?.createdAt)
     expect(updated?.revision).toBe(2)
 
@@ -706,6 +755,134 @@ describe('Memories', () => {
     expect(saved.kind).toBe('saved')
     if (saved.kind !== 'saved') throw new Error('Expected saved result')
     expect(saved.record.provenance).toEqual({ sourceKind: 'user' })
+    expect(saved.record.lastVerifiedAt).toBeUndefined()
+  })
+
+  it('user quotes a message when saving a memory, then invented and unbound quotations are rejected', async () => {
+    const { owner, context } = await createOwner()
+    const fabricated = { ...preference, sourceQuote: 'Always use English.' }
+    await expect(context.remember(fabricated)).rejects.toThrow(/quote/i)
+    const bound = owner.openContext({
+      sessionId: 'abc',
+      sourceText: 'Please answer in Chinese.',
+      getSourceEventSeq: () => 4
+    })
+    await expect(bound.remember(fabricated)).rejects.toThrow(/quote/i)
+    expect(await owner.getVersionHistory('user', null, preference.key)).toEqual([])
+  })
+
+  it('user edits a cited memory when reviewing its history, then only unchanged citations retain a traceable origin', async () => {
+    const { owner, directory } = await createOwner()
+    const identity = { projectId: 'project-a', key: 'release-rule', scope: 'project' } as const
+    const quote = 'Check release notes.'
+    const origin = { sessionId: 'source-chat', sourceEventSeq: 17, sourceQuote: quote }
+    let event: number | undefined
+    const bound = owner.openContext({
+      projectId: identity.projectId,
+      sessionId: origin.sessionId,
+      sourceText: 'Please remember: ' + quote,
+      getSourceEventSeq: () => event,
+      taintLevel: 'untrusted_context'
+    })
+    event = origin.sourceEventSeq
+    const evidence = [
+      { filePath: 'release.ts', sha256: 'a'.repeat(64), symbol: 'checks', gitBranch: 'main' }
+    ]
+    const fields = {
+      ...preference,
+      scope: identity.scope,
+      key: identity.key,
+      category: 'project' as const,
+      summary: quote
+    }
+    await bound.remember({
+      ...fields,
+      sourceQuote: quote,
+      verificationState: 'verified',
+      evidence,
+      conditions: ['tagged release'],
+      exceptions: ['previews'],
+      provenance: { sourceKind: 'user', sourceSessionId: 'spoofed', sourceEventSeq: 21 }
+    })
+    const initial = (await bound.search({ query: identity.key })).records[0]
+    expect(initial?.provenance).toEqual({
+      sourceKind: 'assistant',
+      sourceSessionId: origin.sessionId,
+      sourceEventSeq: origin.sourceEventSeq
+    })
+    const revised = await owner.manage({
+      ...fields,
+      action: 'save',
+      projectId: identity.projectId,
+      content: 'Clarify the checklist.',
+      expectedRevision: 1
+    })
+    expect(revised).toMatchObject({
+      record: {
+        provenance: {
+          sourceKind: 'user',
+          sourceSessionId: origin.sessionId,
+          sourceEventSeq: origin.sourceEventSeq
+        }
+      }
+    })
+    await owner.manage({
+      ...fields,
+      action: 'save',
+      projectId: identity.projectId,
+      expectedRevision: 2,
+      sourceQuote: 'New text supplied in Settings.'
+    })
+    owner.close()
+    const reopened = trackOwner(new Memories({ directory }))
+    const history = MemoryResultSchema.parse(
+      await reopened.manage({ ...identity, action: 'history' })
+    )
+    if (history.kind !== 'history') throw new Error('Expected history')
+    expect(history.versions[2]).toMatchObject({
+      sourceQuote: quote,
+      evidence,
+      taintLevel: 'untrusted_context',
+      provenance: initial?.provenance,
+      conditions: ['tagged release'],
+      exceptions: ['previews'],
+      lastVerifiedAt: initial?.lastVerifiedAt
+    })
+    expect(history.versions[0].provenance).toEqual({ sourceKind: 'user' })
+    expect(reopened.getSourceAnchor({ ...identity, revision: 2 })).toEqual(origin)
+    expect(reopened.getSourceAnchor({ ...identity, revision: 3 })).toBeNull()
+    expect(
+      reopened.getSourceAnchor({ ...identity, projectId: 'project-b', revision: 1 })
+    ).toBeNull()
+    await reopened.manage({
+      ...identity,
+      action: 'rollback',
+      targetRevision: 1,
+      expectedRevision: 3
+    })
+    expect(reopened.getSourceAnchor({ ...identity, revision: 4 })).toEqual(origin)
+    await reopened.manage({ ...identity, action: 'forget', expectedRevision: 4 })
+    expect(reopened.getSourceAnchor({ ...identity, revision: 1 })).toBeNull()
+  })
+
+  it('user restores a stale history view when another writer revised or removed the key, then the newer state survives', async () => {
+    const { owner, context } = await createOwner()
+    await context.remember(preference)
+    const restore = {
+      action: 'rollback',
+      scope: preference.scope,
+      key: preference.key,
+      targetRevision: 1,
+      expectedRevision: 1
+    } as const
+    await context.remember({ ...preference, expectedRevision: 1, content: 'A newer decision.' })
+    await expect(owner.manage(restore)).rejects.toThrow(/changed/i)
+    expect(
+      (await owner.getVersionHistory('user', null, preference.key)).map((v) => v.content)
+    ).toEqual([preference.content, 'A newer decision.'])
+    await context.forget({ scope: 'user', key: preference.key, expectedRevision: 2 })
+    await expect(owner.manage({ ...restore, expectedRevision: 2 })).rejects.toThrow(/changed/i)
+    expect((await owner.openContext().search({ query: preference.key })).records).toHaveLength(0)
   })
 
   it('user saves typed memory metadata when editing via settings, then history, rollback, pagination, and dry-run preview work', async () => {
@@ -774,7 +951,8 @@ describe('Memories', () => {
       projectId,
       scope: 'project',
       key: 'guardrail-rule',
-      targetRevision: 1
+      targetRevision: 1,
+      expectedRevision: history.currentRevision
     })
     expect(rolledBack.kind).toBe('rolled-back')
     if (rolledBack.kind !== 'rolled-back') throw new Error('Expected rolled-back result')
@@ -791,6 +969,26 @@ describe('Memories', () => {
     expect(preview.kind).toBe('preview')
     if (preview.kind !== 'preview') throw new Error('Expected preview result')
     expect(preview.preview.some((item) => item.key === 'guardrail-rule')).toBe(true)
+
+    // An explicit Auto selection restores the defaults for this category, unlike an omitted field.
+    const reset = await owner.manage({
+      action: 'save',
+      scope: 'project',
+      key: 'guardrail-rule',
+      projectId,
+      expectedRevision: 3,
+      category: 'reference',
+      summary: 'Review credentials.',
+      content: 'Check before continuing.',
+      knowledgeClass: null,
+      enforcement: null,
+      conditions: [],
+      exceptions: []
+    })
+    expect(reset).toMatchObject({
+      kind: 'saved',
+      record: { knowledgeClass: 'belief', enforcement: 'soft_style' }
+    })
 
     // Disabling fileReminders suppresses file-targeted recall.
     const page = await owner.manage({
@@ -1338,6 +1536,29 @@ describe('Memories', () => {
     expect(atCommit4.map((r) => [r.key, r.revision, r.summary])).toEqual([
       ['deploy-policy', 4, 'Version one deploy rule.']
     ])
+  })
+
+  it('user searches an older turn when a large library changes, then historical text remains searchable after local writes', async () => {
+    const { owner, context } = await createOwner()
+    for (let index = 0; index < 65; index++)
+      await context.remember({ ...preference, key: 'note-' + index })
+    await context.remember({
+      ...preference,
+      key: 'release-plan',
+      content: 'Consult the saffron ledger.'
+    })
+    const reader = owner.openContext()
+    await context.remember({
+      ...preference,
+      key: 'release-plan',
+      expectedRevision: 1,
+      content: 'Consult the cobalt ledger.'
+    })
+    await reader.remember({ ...preference, key: 'independent-note' })
+    expect((await reader.search({ query: 'saffron' })).records).toMatchObject([
+      { key: 'release-plan', revision: 1 }
+    ])
+    expect((await owner.openContext().search({ query: 'saffron' })).records).toEqual([])
   })
 
   it('user opens concurrent turn snapshots when another session commits changes, then snapshot isolation and checkRevisions detect drift', async () => {

@@ -271,7 +271,13 @@ Persistent cross-session memory lives in the main process inside SQLite `memory.
 | `unresolved` | `>= 2` ambiguous moved symbol candidates match | `0.5x` ranking penalty + `[Stale memory: ...]` banner |
 | `missing` | File deleted/outside root, or `0` symbol candidates found | `0.2x` in search; omitted from auto-recall unless pinned/guardrail or explicitly named |
 
-- **Pre-edit path-bound hints**: `runtimeAfterToolCall` ([`runtime/turn/context.ts`](../../packages/coding-agent/src/runtime/turn/context.ts)) calls `memory.forFilePath(filePath, { cwd })` on `Read` (true pre-edit timing) and on `Edit`/`Write` fallback, deduplicated per session path in `surfacedMemoryHintPaths`. `forFilePath` returns up to `3` drift-verified project candidates (`MAX_FILE_PATH_MEMORIES`, ordered `feedback > project > reference > user`), and the runtime appends up to `2` concise hint lines (`MAX_MEMORY_HINT_LINES_PER_EDIT`) to the tool output, tagging `rejected` entries as `"Rejected example, do not follow:"`.
+- **Path-bound hints.** [Turn context](../../packages/coding-agent/src/runtime/turn/context.ts) consults up to three drift-checked project candidates on Read and as an Edit/Write fallback. Each session surfaces a path once. At most two escaped hints of 1 KiB each carry the key, revision and trust markers. Changed, missing or ambiguous evidence gets a warning in place of the old rule.
+
+### Memory sources and review
+
+- **Save.** User preferences apply across projects. Project rules stay in one workspace. When you approve a memory, Mico links it to the original user message and checks any proposed quote against that message.
+- **Recall.** Each turn receives relevant summaries with their conditions and exceptions. If a priority rule is too long, Mico points the model to the full record. [SearchMemory](../../packages/coding-agent/src/tools/memory-tools.ts) omits the stored quote and chat identifiers.
+- **Review.** In **Settings → Memory**, edit a record and choose **View original message** to see a redacted excerpt when the source is accessible. Restoring a version preserves later history. Forgetting a record removes it from future recall and leaves past chats intact.
 
 ## PlanFence Task Handoff
 

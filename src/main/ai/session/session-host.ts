@@ -72,6 +72,7 @@ type DesktopSessions = Pick<
   | 'getSessionPlanState'
   | 'toolRecovery'
   | 'readArtifactPreview'
+  | 'getMemorySource'
   | 'renameSession'
   | 'deleteSession'
   | 'recoverInterruptedRuns'

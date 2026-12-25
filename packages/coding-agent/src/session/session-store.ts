@@ -36,6 +36,8 @@ interface PendingTurnContext extends TurnContextSource {
 
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
+  /** Resolves the original user message on this turn, including when retrying. */
+  getSourceEventSeq?: () => number | undefined
   readonly runId?: string
   profile: ExecutionProfileSnapshot
   /** End of the original request and accepted context in replay, before any retried steps. */

@@ -941,6 +941,12 @@ describe('Turn context skill admission', () => {
         category: 'feedback',
         summary: 'Keep port configurable via PORT env var.',
         content: 'Do not hardcode port 3000.',
+        provenance: { sourceKind: 'assistant', sourceSessionId: 'private-session' },
+        taintLevel: 'untrusted_context',
+        sourceQuote: 'Private quotation.',
+        conditions: ['Only in <production>.'],
+        exceptions: ['Except local\nexperiments.'],
+        evidence: [{ filePath: 'src/router.ts', sha256: 'a'.repeat(64) }],
         revision: 1,
         updatedAt: 100
       },
@@ -1018,12 +1024,20 @@ describe('Turn context skill admission', () => {
       signal
     )
     expect(edit1?.result.isError).toBe(false)
-    expect(edit1?.result.output).toContain(
-      '[Project memory for src/router.ts: (feedback) Keep port configurable via PORT env var.]'
-    )
-    expect(edit1?.result.output).toContain(
-      '[Project memory for src/router.ts: (project) Rejected example, do not follow: Preserve auth middleware order.]'
-    )
+    const hintLines = edit1?.result.output
+      .split('\n')
+      .filter((line) => line.startsWith('[Project memory for src/router.ts: '))
+    expect(hintLines).toHaveLength(2)
+    expect(hintLines?.[0]).toContain('Keep port configurable via PORT env var.')
+    expect(hintLines?.[0]).toContain('"key":"router-port"')
+    expect(hintLines?.[0]).toContain('"revision":1')
+    expect(hintLines?.[0]).toContain('"sourceKind":"assistant"')
+    expect(hintLines?.[0]).toContain('"taintLevel":"untrusted_context"')
+    expect(hintLines?.[0]).toContain('Only in \\u003cproduction>.')
+    expect(hintLines?.[0]).toContain('Except local\\nexperiments.')
+    expect(edit1?.result.output).not.toMatch(/private-session|Private quotation|Do not hardcode/)
+    expect(hintLines?.[1]).toContain('Rejected example, do not follow')
+    expect(hintLines?.[1]).toContain('Preserve auth middleware order.')
     expect(edit1?.result.output).not.toContain('Third entry must be capped at two lines.')
     expect(lookupCalls).toEqual([{ filePath: 'src/router.ts', options: { cwd } }])
 
@@ -1403,9 +1417,9 @@ describe('Turn context skill admission', () => {
       signal
     )
     expect(readRes?.result.isError).toBe(false)
-    expect(readRes?.result.output).toContain(
-      '[Project memory for src/service.ts: (feedback) Keep mode validated before switching environments.]'
-    )
+    expect(readRes?.result.output).toContain('[Project memory for src/service.ts:')
+    expect(readRes?.result.output).toContain('Keep mode validated before switching environments.')
+    expect(readRes?.result.output).toContain('Source unavailable')
 
     // Subsequent Edit does not duplicate the hint already surfaced pre-edit on Read.
     const editRes = await prepared.registry?.execute(
@@ -1640,10 +1654,72 @@ describe('Turn context skill admission', () => {
 
     expect(exec?.result.isError).toBe(false)
     expect(exec?.result.output).toContain('export const value = 7')
-    expect(exec?.result.output).toContain(
-      '[Project memory for index.txt: (feedback) index.txt lists the primary entry file.]'
-    )
+    expect(exec?.result.output).toContain('[Project memory for index.txt:')
+    expect(exec?.result.output).toContain('index.txt lists the primary entry file.')
+    expect(exec?.result.output).toContain('"key":"index-note"')
     expect(sessionState.privateDataRead).toBe(true)
+  })
+
+  it('user reads a file when memories are stale or too large, then bounded references replace unsafe summaries', async () => {
+    const cwd = await createTemporaryWorkspace('mico-file-memory-qualifiers-')
+    await writeFile(join(cwd, 'notes.txt'), 'notes')
+    const signal = new AbortController().signal
+    const stale: MemoryRecord = {
+      scope: 'project',
+      projectId: 'project',
+      category: 'feedback',
+      key: 'legacy',
+      revision: 3,
+      updatedAt: 100,
+      driftState: 'changed',
+      summary: 'Use legacy mode.',
+      content: 'Legacy rule.'
+    }
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Read notes.txt' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        requestApproval: async () => true,
+        memories: {
+          openContext: () => ({
+            preferences: async () => '',
+            search: async () => ({ records: [], truncated: false }),
+            remember: async () => ({ scope: 'project', key: 'k', revision: 1, deleted: false }),
+            forget: async () => ({ scope: 'project', key: 'k', revision: 1, deleted: true }),
+            forFilePath: async () => [
+              { ...stale, projectId: 'unrelated', summary: 'Other project.' },
+              stale,
+              {
+                ...stale,
+                key: 'conditional',
+                driftState: 'fresh',
+                summary: 'Enable overrides.',
+                conditions: Array.from({ length: 8 }, () => '条'.repeat(200))
+              }
+            ]
+          })
+        }
+      },
+      signal
+    )
+    const read = await captured
+      .accept(createMockHandle(cwd))
+      .registry?.execute(
+        { toolName: 'Read', toolCallId: 'file-hints', input: { file_path: 'notes.txt' } },
+        signal
+      )
+    expect(read?.result.isError).toBe(false)
+    expect(read?.result.output).not.toMatch(/Use legacy mode|Enable overrides|Other project/)
+    const lines =
+      read?.result.output
+        .split('\n')
+        .filter((line) => line.startsWith('[Project memory for notes.txt: ')) ?? []
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain('"driftState":"changed"')
+    expect(lines[0]).toContain('"key":"legacy"')
+    expect(lines[1]).toContain('"key":"conditional"')
+    expect(lines[1]).toContain('SearchMemory')
+    expect(Buffer.byteLength(lines.join('\n'))).toBeLessThanOrEqual(2048)
   })
 
   it('user folds spans by key and edits under PlanFence when files drift, then spans resolve and one replan is enforced', async () => {
