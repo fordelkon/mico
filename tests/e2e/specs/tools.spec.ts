@@ -22,8 +22,9 @@ test('user reviews an extracted skill when a check passes, then only approval cr
   const page = app.window
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Skills', exact: true }).click()
-  await page.getByRole('button', { name: /^Trust & extraction policy/ }).click()
-  const toggle = page.getByRole('switch', { name: 'Suggest reusable skills' })
+  const toggle = page
+    .getByRole('region', { name: 'Invocation & trust policy' })
+    .getByRole('switch', { name: 'Suggest reusable skills' })
   await toggle.click()
   await expect(toggle).toBeChecked()
   await expect(toggle).toBeEnabled()
