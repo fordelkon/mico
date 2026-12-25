@@ -546,6 +546,7 @@ class TurnExecutor {
 
         midTurnCompacted = true
         const outcome = await this.compactor.compactMidTurn(request.sessionId, {
+          runId: handle.runId,
           messagesToSummarize,
           signal: turn.controller.signal
         })

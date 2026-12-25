@@ -627,8 +627,8 @@ function createTelemetryUsageSink(options: TelemetryUsageSinkOptions): Telemetry
           parentSpanId: span.parentSpanId ?? null,
           role: classified.role ?? null,
           workerId: classified.workerId ?? null,
-          providerId: options.providerId ?? null,
-          modelId: options.modelId ?? null,
+          providerId: span.providerId ?? options.providerId ?? null,
+          modelId: span.modelId ?? options.modelId ?? null,
           usage: span.usage,
           durationMs: span.durationMs
         })

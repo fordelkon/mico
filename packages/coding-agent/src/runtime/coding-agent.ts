@@ -55,6 +55,18 @@ class CodingAgent {
       resolveCompactionModel,
       maxSummaryChars,
       getExtensionRunner,
+      createTelemetry: (sessionId, profile, runId) => {
+        if (!options.createTelemetrySink) return undefined
+        const traceId = crypto.randomUUID()
+        const sink = options.createTelemetrySink({
+          sessionId,
+          requestId: traceId,
+          getRunId: () => runId,
+          providerId: profile.providerId,
+          modelId: profile.modelId
+        })
+        return sink ? { traceId, sink } : undefined
+      },
       getHotCacheContext: (sessionId) => this.sessionStates.getHotCacheContext(sessionId),
       onCompacted: (sessionId, details) => this.sessionStates.reset(sessionId, details)
     })

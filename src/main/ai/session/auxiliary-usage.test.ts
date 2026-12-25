@@ -178,6 +178,8 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
     sink.onSpanEnd?.({
       traceId: 'trace-sink',
       spanId: 'critic-1',
+      providerId: 'anthropic-compatible',
+      modelId: 'reviewer',
       parentSpanId: 'turn-root',
       kind: 'model_step',
       name: 'spec-critic',
@@ -214,6 +216,8 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
     })
     expect(recorded[1]).toMatchObject({
       sourceKind: 'critic_step',
+      providerId: 'anthropic-compatible',
+      modelId: 'reviewer',
       role: 'critic',
       totalTokens: 190
     })

@@ -507,6 +507,8 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           if (activeTelemetry) {
             const finishedAtMs = performance.now()
             const spanEnd: TelemetrySpanEnd = {
+              providerId: criticProvider.provider,
+              modelId: criticProvider.modelId,
               traceId: activeTelemetry.traceId,
               spanId,
               kind: 'model_step',
@@ -540,6 +542,8 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           if (activeTelemetry) {
             const finishedAtMs = performance.now()
             const spanEnd: TelemetrySpanEnd = {
+              providerId: criticProvider.provider,
+              modelId: criticProvider.modelId,
               traceId: activeTelemetry.traceId,
               spanId,
               kind: 'model_step',

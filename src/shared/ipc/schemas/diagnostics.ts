@@ -55,7 +55,8 @@ const RunCacheDiagnosticsSchema = z.strictObject({
 const AuxiliaryTokenBreakdownSchema = z.strictObject({
   subagentTokens: count,
   criticTokens: count,
-  compactionTokens: count
+  compactionTokens: count,
+  classifierTokens: count
 })
 const SessionCacheDiagnosticsSchema = z.strictObject({
   sessionId: SessionIdSchema,

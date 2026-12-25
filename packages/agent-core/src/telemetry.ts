@@ -21,6 +21,9 @@ interface TelemetrySpanStart {
 
 /** Content-free span completion event with latency, outcome, and optional usage counters. */
 interface TelemetrySpanEnd {
+  /** Explicit identity for auxiliary steps that may use a different model than their parent. */
+  providerId?: string
+  modelId?: string
   traceId: string
   spanId: string
   parentSpanId?: string
@@ -136,7 +139,14 @@ interface ModelStepSpan {
   end(
     result: Pick<
       TelemetrySpanEnd,
-      'status' | 'errorKind' | 'finishReason' | 'usage' | 'thinkingEffort' | 'toolChoice'
+      | 'status'
+      | 'errorKind'
+      | 'finishReason'
+      | 'usage'
+      | 'thinkingEffort'
+      | 'toolChoice'
+      | 'providerId'
+      | 'modelId'
     >
   ): void
 }
@@ -170,7 +180,16 @@ function startModelStepSpan(
     firstToken() {
       firstTokenAtMs ??= telemetryNowMs()
     },
-    end({ status, errorKind, finishReason, usage, thinkingEffort, toolChoice }) {
+    end({
+      status,
+      errorKind,
+      finishReason,
+      usage,
+      thinkingEffort,
+      toolChoice,
+      providerId,
+      modelId
+    }) {
       const finishedAtMs = telemetryNowMs()
       const end: TelemetrySpanEnd = {
         ...start,
@@ -186,6 +205,8 @@ function startModelStepSpan(
       if (finishReason !== undefined) end.finishReason = finishReason
       if (usage !== undefined) end.usage = usage
       if (toolChoice !== undefined) end.toolChoice = toolChoice
+      if (providerId !== undefined) end.providerId = providerId
+      if (modelId !== undefined) end.modelId = modelId
       emitSpanEnd(context, end)
     }
   }
@@ -394,16 +415,6 @@ function createChildTelemetryContext(
   }
 }
 
-export {
-  createChildTelemetryContext,
-  createTelemetryCollector,
-  createTelemetryId,
-  emitSpanEnd,
-  emitSpanStart,
-  startModelStepSpan,
-  summarizeStepUsages,
-  telemetryNowMs
-}
 export type {
   NullableUsageSummary,
   TelemetryCollector,
@@ -416,4 +427,14 @@ export type {
   TelemetrySpanStart,
   TelemetrySpanStatus,
   UsageCoverageStatus
+}
+export {
+  createChildTelemetryContext,
+  createTelemetryCollector,
+  createTelemetryId,
+  emitSpanEnd,
+  emitSpanStart,
+  startModelStepSpan,
+  summarizeStepUsages,
+  telemetryNowMs
 }

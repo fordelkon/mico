@@ -184,7 +184,8 @@ const COMPACTION_OUTCOME_META = {
 const AUXILIARY_SOURCE_LABEL = {
   subagent_step: 'Subagent',
   critic_step: 'Spec critic',
-  compaction_step: 'Compaction'
+  compaction_step: 'Compaction',
+  classifier_step: 'Permission classifier'
 } as const
 
 const TASK_PHASE_LABEL = {

@@ -1,7 +1,7 @@
 import {
-  ProviderError,
   type ChatProvider,
   type ChatProviderStreamInput,
+  ProviderError,
   type ProviderFinishReason,
   type ProviderUsage
 } from '@mico/ai-providers'
@@ -228,6 +228,8 @@ class TextGeneration {
     } finally {
       span?.end({
         status: spanStatus,
+        providerId: provider.provider,
+        modelId: provider.modelId,
         errorKind: spanErrorKind,
         finishReason: telemetryFinishReason,
         usage,
@@ -238,5 +240,5 @@ class TextGeneration {
   }
 }
 
-export { TextGeneration, TextGenerationRejected }
 export type { TextGenerationRejection, TextGenerationRequest }
+export { TextGeneration, TextGenerationRejected }

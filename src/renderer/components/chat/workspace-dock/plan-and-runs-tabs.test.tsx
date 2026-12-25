@@ -182,7 +182,8 @@ function createCacheDiagnostics(
     auxiliaryTokens: {
       subagentTokens: 1_400,
       criticTokens: 620,
-      compactionTokens: 0
+      compactionTokens: 0,
+      classifierTokens: 180
     },
     recent: [],
     ...overrides
@@ -732,6 +733,7 @@ describe('RunsTab', () => {
     expect(within(cacheRegion).getByText('6.00k')).toBeVisible()
     expect(within(cacheRegion).getByText('subagent 1.40k')).toBeVisible()
     expect(within(cacheRegion).getByText('critic 620')).toBeVisible()
+    expect(within(cacheRegion).getByText('classifier 180')).toBeVisible()
     expect(within(cacheRegion).queryByText(/compaction/i)).not.toBeInTheDocument()
 
     // Per-run cards, metrics, issues, and step chips.

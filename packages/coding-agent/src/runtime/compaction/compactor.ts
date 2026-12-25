@@ -1,4 +1,4 @@
-import { TextGeneration, TextGenerationRejected } from '@mico/agent-core'
+import { TextGeneration, TextGenerationRejected, type TelemetryContext } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
@@ -151,6 +151,7 @@ export type MidTurnCompactionOutcome =
   | { status: 'failed'; message: string }
 
 export interface MidTurnCompactionOptions {
+  readonly runId?: string
   readonly messagesToSummarize: readonly ChatProviderMessage[]
   readonly signal?: AbortSignal
   /**
@@ -179,6 +180,11 @@ type SessionCompactorDependencies = {
   runtime: SessionCompactionStore & Pick<SessionStore, 'readSessionTaint'>
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   resolveCompactionModel?: () => ModelSelection | undefined
+  createTelemetry?: (
+    sessionId: string,
+    profile: ExecutionProfileSnapshot,
+    runId?: string
+  ) => TelemetryContext | undefined
   maxSummaryChars?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
   getHotCacheContext?: (sessionId: string) => HotCacheCompactionContext | undefined
@@ -469,6 +475,7 @@ class SessionCompactor {
               prior: mergedPriorConstraints
             })
         const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
+          telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile),
           textGeneration: this.textGeneration,
           provider: selection.provider,
           modelInputBudget: modelInputBudget(selection.configuration),
@@ -622,6 +629,7 @@ class SessionCompactor {
             })
 
         const { summary, retainedObservationHandles } = await generateCompactionSummary({
+          telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile, options.runId),
           textGeneration: this.textGeneration,
           provider: selection.provider,
           modelInputBudget: modelInputBudget(selection.configuration),

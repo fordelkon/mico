@@ -678,7 +678,8 @@ describe('Session diagnostics', () => {
       auxiliaryTokens: {
         subagentTokens: 500,
         criticTokens: 300,
-        compactionTokens: 600
+        compactionTokens: 600,
+        classifierTokens: 0
       },
       recent: [
         {
@@ -732,5 +733,23 @@ describe('Session diagnostics', () => {
         cacheWrite: null
       }
     ])
+
+    auxStore.recordStep({
+      sessionId,
+      runId: run.runId,
+      sourceKind: 'classifier_step',
+      traceId: 'trace-classifier',
+      spanId: 'span-classifier',
+      role: 'classifier',
+      modelId: 'permission-model',
+      usage: { inputTokens: 170, outputTokens: 10, totalTokens: 180 },
+      durationMs: 23
+    })
+    expect(
+      SessionCacheDiagnosticsSchema.parse(runtime.getSessionCacheDiagnostics(sessionId))
+    ).toMatchObject({
+      reportedTokens: 2780,
+      auxiliaryTokens: { classifierTokens: 180, criticTokens: 300 }
+    })
   })
 })

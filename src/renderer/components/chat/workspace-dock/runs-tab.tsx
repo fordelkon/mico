@@ -109,7 +109,11 @@ function SessionCacheCoverageStrip({
 
   const aux = cache.auxiliaryTokens
   const hasAuxiliary = Boolean(
-    aux && (aux.subagentTokens > 0 || aux.criticTokens > 0 || aux.compactionTokens > 0)
+    aux &&
+      (aux.subagentTokens > 0 ||
+        aux.criticTokens > 0 ||
+        aux.compactionTokens > 0 ||
+        aux.classifierTokens > 0)
   )
 
   return (
@@ -159,6 +163,9 @@ function SessionCacheCoverageStrip({
             <span>subagent {formatCompactTokens(aux.subagentTokens)}</span>
           )}
           {aux.criticTokens > 0 && <span>critic {formatCompactTokens(aux.criticTokens)}</span>}
+          {aux.classifierTokens > 0 && (
+            <span>classifier {formatCompactTokens(aux.classifierTokens)}</span>
+          )}
           {aux.compactionTokens > 0 && (
             <span>compaction {formatCompactTokens(aux.compactionTokens)}</span>
           )}

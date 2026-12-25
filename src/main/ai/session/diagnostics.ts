@@ -175,6 +175,7 @@ interface AuxiliaryTokenBreakdown {
   subagentTokens: number
   criticTokens: number
   compactionTokens: number
+  classifierTokens: number
 }
 
 interface RunTokenCacheSummary {
@@ -385,12 +386,14 @@ function getSessionCacheDiagnostics(
     const auxiliaryTokens: AuxiliaryTokenBreakdown = {
       subagentTokens: 0,
       criticTokens: 0,
-      compactionTokens: 0
+      compactionTokens: 0,
+      classifierTokens: 0
     }
     for (const row of breakdownRows) {
       if (row.sourceKind === 'subagent_step') auxiliaryTokens.subagentTokens += row.tokens
       else if (row.sourceKind === 'critic_step') auxiliaryTokens.criticTokens += row.tokens
       else if (row.sourceKind === 'compaction_step') auxiliaryTokens.compactionTokens += row.tokens
+      else if (row.sourceKind === 'classifier_step') auxiliaryTokens.classifierTokens += row.tokens
     }
     summary.auxiliaryTokens = auxiliaryTokens
   }
