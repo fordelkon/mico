@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -393,5 +393,76 @@ describe('createWorkspaceTools', () => {
     expect(classifyPermission).toHaveBeenCalledTimes(2)
     expect(recoveredWrite.result.isError).toBe(false)
     await expect(readFile(filePath, 'utf8')).resolves.toBe('export const count = 4\n')
+  })
+
+  it('user wires DelegateTask in workspace tools when at depth cap or worker denies, then depth gates and denials stay isolated', async () => {
+    const cwd = await createTemporaryWorkspace('mico-workspace-delegate-depth-')
+    await writeFile(join(cwd, 'note.txt'), 'secret-note\n', 'utf8')
+    const observedTaints: ProgramTaintSummary[] = []
+    const approvalCallIds: string[] = []
+
+    // Depth at effectiveMaxDepth omits DelegateTask cleanly.
+    const capped = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      delegateTask: {
+        enabled: true,
+        provider: createFauxChatProvider({ responses: [] }),
+        currentDepth: 4,
+        maxDelegationDepth: 4
+      }
+    })
+    expect(capped.definitions.map((tool) => tool.name)).not.toContain('DelegateTask')
+
+    // Below depth cap, worker denials stay isolated from parent and worker reads propagate taint.
+    const workerProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'note.txt' }, 'wrk-r1')]),
+        fauxResponse('Read completed or denied.')
+      ]
+    })
+    const registry = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      delegateTask: {
+        enabled: true,
+        provider: workerProvider
+      },
+      interceptors: {
+        beforeToolCall({ toolName, input }) {
+          if (toolName === 'Read' && input.file_path === 'note.txt') {
+            return { action: 'ask', reason: 'Confirm reading note.txt.' }
+          }
+          return { action: 'allow' }
+        }
+      },
+      requestApproval: async (request) => {
+        approvalCallIds.push(request.toolCallId)
+        // Deny subagent worker call, approve parent's own direct Read call.
+        return !request.toolCallId.includes('::worker:')
+      },
+      onProgramTaintObserved: (summary) => observedTaints.push(summary)
+    })
+
+    const signal = new AbortController().signal
+    const delegated = await registry.execute(
+      {
+        toolCallId: 'del-parent',
+        toolName: 'DelegateTask',
+        input: { role: 'explorer', task: 'Read note.txt' }
+      },
+      signal
+    )
+    expect(delegated.result.isError).toBe(false)
+    expect(approvalCallIds[0]).toMatch(/^del-parent::worker:/)
+
+    // Parent's own Read of note.txt is NOT blocked by the subagent worker's denial cache.
+    const parentRead = await registry.execute(
+      { toolCallId: 'parent-read-1', toolName: 'Read', input: { file_path: 'note.txt' } },
+      signal
+    )
+    expect(parentRead.result.isError).toBe(false)
+    expect(parentRead.result.output).toBe('secret-note\n')
+    expect(approvalCallIds).toHaveLength(2)
+    expect(approvalCallIds[1]).toBe('parent-read-1')
+    expect(observedTaints).toEqual([])
   })
 })

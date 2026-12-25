@@ -9,23 +9,33 @@ import type {
   ToolOutputDelta
 } from '@mico/agent-core'
 
+import type { PermissionMode } from '../contracts/permissions'
+import { attenuatePermissionMode } from '../contracts/subagent'
 import {
   ToolExecutionFailureError,
   ToolValidationError,
-  type RegisteredAgentTool
+  type RegisteredAgentTool,
+  type ToolInput
 } from './contract'
 import { executeToolBatch } from './execution/batch'
 import {
   applyAfterToolCall,
   resolveBeforeToolCall,
   snapshotToolCall,
+  type AfterToolCallContext,
+  type AfterToolCallModification,
+  type BeforeToolCallDecision,
   type ResolvedBeforeToolCall,
-  type ToolHookOptions
+  type ToolHookOptions,
+  type ToolInterceptors
 } from './execution/interceptors'
 import {
   authorizeTool,
+  rememberDenials,
+  SessionApprovalRules,
   ToolPermissionDeniedError,
   validateModifiedToolOperation,
+  type ToolApprovalRequest,
   type ToolPermissionOptions
 } from './permissions'
 
@@ -52,7 +62,220 @@ type MutableToolPromptDescriptor = {
   promptGuidelines?: readonly string[]
 }
 
-type ToolRegistryOptions = ToolPermissionOptions & ToolHookOptions
+type ToolRegistryOptions = ToolPermissionOptions &
+  ToolHookOptions & {
+    /**
+     * Optional unwrapped approval callback preserved alongside a parent's `rememberDenials(...)`
+     * wrapper so `createAttenuatedChild()` wraps each child worker with its own isolated denial cache.
+     */
+    childBaseRequestApproval?: ToolPermissionOptions['requestApproval']
+  }
+
+type AttenuatedChildRegistryOptions = {
+  /** Optional per-worker working directory (e.g., an isolated git worktree). Defaults to parent's cwd. */
+  readonly cwd?: string
+  /** Requested child permission mode; monotonically attenuated against parent's permissionMode (never widened). */
+  readonly permissionMode?: PermissionMode
+  /** Distinct worker identifier stamped onto approval requests and denial/rule isolation boundaries. */
+  readonly workerId?: string
+  /** Optional worker role name included in approval reason attribution. */
+  readonly role?: string
+  /** Parent toolCallId spawning this worker, combined with `workerId` to avoid parallel approval collisions. */
+  readonly parentToolCallId?: string
+  /** Additional child interceptors composed with parent interceptors so parent blocks/asks are never dropped. */
+  readonly interceptors?: ToolInterceptors
+  /** Optional child-scoped session approval rules; defaults to a fresh isolated `new SessionApprovalRules()`. */
+  readonly sessionRules?: SessionApprovalRules
+  /**
+   * Optional replacement tool implementations applied ONLY to tool names already present in
+   * the intersected `activeToolNames` set (preserving monotonic toolset attenuation, e.g.
+   * swapping `Bash` to an offline worktree-sandboxed `BashOperations` backend).
+   */
+  readonly toolOverrides?: readonly RegisteredAgentTool[]
+  /**
+   * When true, fails closed on any call requiring interactive approval (drops `requestApproval`
+   * for headless/background subagents and prevents nested children from re-enabling prompts).
+   */
+  readonly dontAsk?: boolean
+}
+
+const DEFAULT_INTERCEPTOR_ASK_REASON = 'A beforeToolCall hook requires your approval.'
+
+function combineAskReasons(first: string | undefined, second: string | undefined): string {
+  const left = first?.trim() || undefined
+  const right = second?.trim() || undefined
+  if (left && right) {
+    return left === right ? left : `${left} ${right}`
+  }
+  return left ?? right ?? DEFAULT_INTERCEPTOR_ASK_REASON
+}
+
+/**
+ * Composes parent and child `ToolInterceptors` monotonically: parent `beforeToolCall` blocks
+ * and asks can never be dropped or bypassed by child interceptors, and child `modify` rewrites
+ * are re-validated against parent `beforeToolCall`.
+ */
+function composeRegistryInterceptors(
+  parent: ToolInterceptors | undefined,
+  child: ToolInterceptors | undefined
+): ToolInterceptors | undefined {
+  if (!parent && !child) return undefined
+  if (!child) return parent
+  if (!parent) return child
+
+  const composed: ToolInterceptors = {}
+  const parentBefore = parent.beforeToolCall
+  const childBefore = child.beforeToolCall
+  if (parentBefore && childBefore) {
+    composed.beforeToolCall = async (context): Promise<BeforeToolCallDecision | undefined> => {
+      let currentContext = context
+      let modifiedInput: ToolInput | undefined
+      let askReason: string | undefined
+
+      const parentDecision = await parentBefore(currentContext)
+      if (parentDecision && parentDecision.action !== 'allow') {
+        if (parentDecision.action === 'block') {
+          return parentDecision
+        }
+        if (parentDecision.action === 'ask') {
+          askReason = combineAskReasons(parentDecision.reason, undefined)
+        } else if (parentDecision.action === 'modify') {
+          modifiedInput = parentDecision.input
+          currentContext = { ...currentContext, input: parentDecision.input }
+          if (parentDecision.askReason !== undefined) {
+            askReason = parentDecision.askReason
+          }
+        }
+      }
+
+      const childDecision = await childBefore(currentContext)
+      if (childDecision && childDecision.action !== 'allow') {
+        if (childDecision.action === 'block') {
+          return childDecision
+        }
+        if (childDecision.action === 'ask') {
+          const combinedAsk = combineAskReasons(askReason, childDecision.reason)
+          if (modifiedInput !== undefined) {
+            return { action: 'modify', input: modifiedInput, askReason: combinedAsk }
+          }
+          return { action: 'ask', reason: combinedAsk }
+        }
+        if (childDecision.action === 'modify') {
+          const recheck = await parentBefore({ ...context, input: childDecision.input })
+          if (recheck?.action === 'block') {
+            return recheck
+          }
+          if (recheck?.action === 'modify') {
+            return {
+              action: 'block',
+              reason:
+                'Tool call blocked: conflicting beforeToolCall input rewrites between parent and child interceptors.'
+            }
+          }
+          let combinedAsk = askReason
+          if (recheck?.action === 'ask') {
+            combinedAsk = combineAskReasons(combinedAsk, recheck.reason)
+          }
+          if (childDecision.askReason !== undefined) {
+            combinedAsk = combineAskReasons(combinedAsk, childDecision.askReason)
+          }
+          if (combinedAsk !== undefined) {
+            return { action: 'modify', input: childDecision.input, askReason: combinedAsk }
+          }
+          return { action: 'modify', input: childDecision.input }
+        }
+      }
+
+      if (modifiedInput !== undefined) {
+        if (askReason !== undefined) {
+          return { action: 'modify', input: modifiedInput, askReason }
+        }
+        return { action: 'modify', input: modifiedInput }
+      }
+      if (askReason !== undefined) {
+        return { action: 'ask', reason: askReason }
+      }
+      return { action: 'allow' }
+    }
+  } else if (parentBefore) {
+    composed.beforeToolCall = parentBefore
+  } else if (childBefore) {
+    composed.beforeToolCall = childBefore
+  }
+
+  const parentAfter = parent.afterToolCall
+  const childAfter = child.afterToolCall
+  if (parentAfter && childAfter) {
+    composed.afterToolCall = async (context) => {
+      let output = context.output
+      let details = context.details
+      let isError = context.isError
+      let errorKind = context.errorKind
+      let modified = false
+
+      const parentPatch = await parentAfter(context)
+      if (parentPatch) {
+        modified = true
+        if (parentPatch.output !== undefined) output = parentPatch.output
+        if (parentPatch.details !== undefined) details = parentPatch.details
+        if (parentPatch.isError !== undefined) {
+          isError = parentPatch.isError
+          if (!parentPatch.isError) errorKind = undefined
+        }
+      }
+
+      const nextContext: AfterToolCallContext = {
+        ...context,
+        output,
+        isError
+      }
+      if (details !== undefined) nextContext.details = details
+      if (errorKind !== undefined) nextContext.errorKind = errorKind
+
+      const childPatch = await childAfter(nextContext)
+      if (childPatch) {
+        modified = true
+        if (childPatch.output !== undefined) output = childPatch.output
+        if (childPatch.details !== undefined) details = childPatch.details
+        if (childPatch.isError !== undefined) isError = childPatch.isError
+      }
+      if (!modified) return undefined
+      const result: AfterToolCallModification = { output, isError }
+      if (details !== undefined) result.details = details
+      return result
+    }
+  } else if (parentAfter) {
+    composed.afterToolCall = parentAfter
+  } else if (childAfter) {
+    composed.afterToolCall = childAfter
+  }
+
+  return composed
+}
+
+function formatChildApprovalToolCallId(
+  childToolCallId: string,
+  parentToolCallId?: string,
+  workerId?: string
+): string {
+  if (parentToolCallId && workerId) {
+    return `${parentToolCallId}::worker:${workerId}:${childToolCallId}`
+  }
+  if (workerId) {
+    return `worker:${workerId}:${childToolCallId}`
+  }
+  if (parentToolCallId) {
+    return `${parentToolCallId}::${childToolCallId}`
+  }
+  return childToolCallId
+}
+
+function formatChildApprovalReason(reason: string, workerId?: string, role?: string): string {
+  if (!workerId) return reason
+  const prefix = role ? `[subagent ${role} (${workerId})]` : `[worker ${workerId}]`
+  if (reason.startsWith(prefix)) return reason
+  return `${prefix} ${reason}`
+}
 
 type ToolPreparation = {
   snapshot: ToolCall
@@ -92,6 +315,14 @@ class ToolRegistry {
     this.#classifierDenials = classifierDenials
   }
 
+  get cwd(): string {
+    return this.#cwd
+  }
+
+  get permissionMode(): PermissionMode {
+    return this.#options.permissionMode ?? 'default'
+  }
+
   get historyBudgets(): ReadonlyMap<string, number> {
     return new Map([...this.#tools].map(([name, tool]) => [name, tool.maxHistoryOutputBytes]))
   }
@@ -120,6 +351,117 @@ class ToolRegistry {
     const active = new Set(names)
     const filtered = [...this.#tools.values()].filter((tool) => active.has(tool.definition.name))
     return new ToolRegistry(this.#cwd, filtered, this.#options, this.#classifierDenials)
+  }
+
+  /**
+   * Derives a monotonically attenuated child `ToolRegistry` for a subagent worker:
+   * - Intersects tools strictly with `activeToolNames` (preserving parent order).
+   * - Attenuates `permissionMode` via `attenuatePermissionMode` (never widens `'default'`).
+   * - Isolates `SessionApprovalRules` and `rememberDenials(...)` per worker so worker approvals
+   *   and denials never pollute the parent or sibling workers.
+   * - Stamps worker-distinct attribution onto approval requests (`toolCallId` + reason prefix).
+   * - Composes child `interceptors` after parent `interceptors` so parent blocks/asks are preserved.
+   * - Supports `cwd` override (isolated worktrees) and fail-closed `dontAsk: true`.
+   */
+  createAttenuatedChild(
+    activeToolNames: readonly string[],
+    overrides: AttenuatedChildRegistryOptions = {}
+  ): ToolRegistry {
+    const active = new Set(activeToolNames)
+    const overrideMap =
+      overrides.toolOverrides && overrides.toolOverrides.length > 0
+        ? new Map(overrides.toolOverrides.map((tool) => [tool.definition.name, tool]))
+        : undefined
+    const filtered = [...this.#tools.values()]
+      .filter((tool) => active.has(tool.definition.name))
+      .map((tool) => overrideMap?.get(tool.definition.name) ?? tool)
+    return this.buildChildRegistry(filtered, overrides, true)
+  }
+
+  /**
+   * Derives a companion registry carrying worker-bound tools (such as worker-scoped
+   * `ReadToolResult`, `RunToolProgram`, or nested `DelegateTask`) while inheriting this
+   * registry's `cwd`, interceptors, authorization audit hooks, and attenuated policy options.
+   */
+  createBoundRegistry(
+    tools: readonly RegisteredAgentTool[],
+    overrides: AttenuatedChildRegistryOptions = {}
+  ): ToolRegistry {
+    return this.buildChildRegistry([...tools], overrides, false)
+  }
+
+  private buildChildRegistry(
+    tools: RegisteredAgentTool[],
+    overrides: AttenuatedChildRegistryOptions,
+    enforceChildIsolation: boolean
+  ): ToolRegistry {
+    const parentMode: PermissionMode = this.#options.permissionMode ?? 'default'
+    const childMode: PermissionMode =
+      enforceChildIsolation || overrides.permissionMode !== undefined
+        ? attenuatePermissionMode(parentMode, overrides.permissionMode)
+        : parentMode
+
+    const childCwd = overrides.cwd ?? this.#cwd
+    const composedInterceptors = composeRegistryInterceptors(
+      this.#options.interceptors,
+      overrides.interceptors
+    )
+
+    const childOptions: ToolRegistryOptions = {
+      ...this.#options,
+      permissionMode: childMode
+    }
+    if (composedInterceptors !== undefined) {
+      childOptions.interceptors = composedInterceptors
+    } else {
+      delete childOptions.interceptors
+    }
+
+    if (overrides.sessionRules !== undefined) {
+      childOptions.sessionRules = overrides.sessionRules
+    } else if (enforceChildIsolation) {
+      childOptions.sessionRules = new SessionApprovalRules()
+    }
+
+    if (overrides.dontAsk === true) {
+      delete childOptions.requestApproval
+      delete childOptions.childBaseRequestApproval
+    } else if (
+      enforceChildIsolation ||
+      overrides.workerId !== undefined ||
+      overrides.parentToolCallId !== undefined ||
+      overrides.role !== undefined
+    ) {
+      const baseApprover = this.#options.childBaseRequestApproval ?? this.#options.requestApproval
+      if (baseApprover) {
+        childOptions.childBaseRequestApproval = baseApprover
+        const attributedApprover: NonNullable<ToolPermissionOptions['requestApproval']> = (
+          request,
+          signal
+        ) => {
+          const attributedRequest: ToolApprovalRequest = {
+            ...request,
+            toolCallId: formatChildApprovalToolCallId(
+              request.toolCallId,
+              overrides.parentToolCallId,
+              overrides.workerId
+            ),
+            reason: formatChildApprovalReason(request.reason, overrides.workerId, overrides.role)
+          }
+          return baseApprover(attributedRequest, signal)
+        }
+        childOptions.requestApproval = rememberDenials(attributedApprover)
+      } else {
+        delete childOptions.requestApproval
+        delete childOptions.childBaseRequestApproval
+      }
+    }
+
+    const childClassifierDenials = enforceChildIsolation
+      ? new Map<string, string>()
+      : this.#classifierDenials
+
+    return new ToolRegistry(childCwd, tools, childOptions, childClassifierDenials)
   }
 
   async execute(
@@ -413,8 +755,10 @@ function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolE
 }
 
 export {
+  composeRegistryInterceptors,
   ToolInterceptorBlockedError,
   ToolRegistry,
+  type AttenuatedChildRegistryOptions,
   type ToolPromptDescriptor,
   type ToolRegistryOptions
 }

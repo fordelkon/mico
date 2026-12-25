@@ -1,6 +1,8 @@
 import { access, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { resolveActiveBashSandbox } from '../tools/operations/bash'
+import { isSeatbeltAvailable } from '../tools/operations/seatbelt'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { verifyVerdictReceipt } from '../verification/receipt'
 import {
@@ -26,6 +28,15 @@ function expectRejected(
 async function pathExists(target: string): Promise<boolean> {
   try {
     await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
     return true
   } catch {
     return false
@@ -246,6 +257,306 @@ describe('Five-stage atomic patch transaction', () => {
     expect(emptyVerify.rolledBack).toBe(true)
     expect(emptyVerify.stage).toBe('verify_failed')
     expect(emptyVerify.reason).toContain('empty output')
+    expect(await computeWorkspaceTreeHash(mainCwd)).toBe(originalTreeHash)
+
+    await pool.cleanupAll()
+  })
+
+  it('user merges concurrent worktrees when targeting the same main workspace, then merges serialize without state corruption', async () => {
+    const rootDir = await createTemporaryWorkspace('mico-ptx-lock-root-')
+    const mainCwd = join(rootDir, 'main')
+    const mainAlias = join(rootDir, 'main-alias')
+    const poolRootDir = await createTemporaryWorkspace('mico-ptx-lock-pool-')
+    await mkdir(join(mainCwd, 'src'), { recursive: true })
+    await writeFile(join(mainCwd, 'src', 'alpha.ts'), 'export const alpha = "orig"\n')
+    await writeFile(join(mainCwd, 'src', 'beta.ts'), 'export const beta = "orig"\n')
+    await symlink(mainCwd, mainAlias)
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const leaseA = await pool.acquire('worker-a')
+    const leaseB = await pool.acquire('worker-b')
+
+    await writeFile(join(leaseA.worktreePath, 'src', 'alpha.ts'), 'export const alpha = "bad"\n')
+    await writeFile(join(leaseB.worktreePath, 'src', 'beta.ts'), 'export const beta = "good"\n')
+
+    const events: string[] = []
+    const workerAEntered = Promise.withResolvers<void>()
+    const releaseWorkerA = Promise.withResolvers<void>()
+    let betaDuringWorkerAVerify = ''
+    let alphaDuringWorkerBVerify = ''
+
+    const txA = executePatchTransaction({
+      mainCwd,
+      worktreePath: leaseA.worktreePath,
+      baseFileHashes: leaseA.baseFileHashes,
+      ownedPaths: ['src/alpha.ts'],
+      verifyCommand: 'verify-a',
+      runVerifyCommand: async () => {
+        events.push('A:verify-start')
+        workerAEntered.resolve()
+        await releaseWorkerA.promise
+        betaDuringWorkerAVerify = await readFile(join(mainCwd, 'src', 'beta.ts'), 'utf8')
+        events.push('A:verify-fail')
+        return { exitCode: 1, stdout: '', stderr: 'worker-a failed' }
+      }
+    })
+
+    await workerAEntered.promise
+
+    // Worker B targets mainCwd via a symlink alias to verify canonical merge-lock serialization.
+    const txB = executePatchTransaction({
+      mainCwd: mainAlias,
+      worktreePath: leaseB.worktreePath,
+      baseFileHashes: leaseB.baseFileHashes,
+      ownedPaths: ['src/beta.ts'],
+      verifyCommand: 'verify-b',
+      runVerifyCommand: async () => {
+        events.push('B:verify-start')
+        alphaDuringWorkerBVerify = await readFile(join(mainCwd, 'src', 'alpha.ts'), 'utf8')
+        events.push('B:verify-pass')
+        return { exitCode: 0, stdout: 'worker-b ok', stderr: '' }
+      }
+    })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(events).toEqual(['A:verify-start'])
+
+    releaseWorkerA.resolve()
+    const [resultA, resultB] = await Promise.all([txA, txB])
+
+    expect(resultA.committed).toBe(false)
+    expect(resultA.rolledBack).toBe(true)
+    expect(resultA.stage).toBe('verify_failed')
+    expect(resultB.committed).toBe(true)
+    expect(resultB.appliedFiles).toEqual(['src/beta.ts'])
+    expect(events).toEqual(['A:verify-start', 'A:verify-fail', 'B:verify-start', 'B:verify-pass'])
+    // Worker B never applied while Worker A held the merge lock, and Worker A rolled back cleanly before B entered.
+    expect(betaDuringWorkerAVerify).toBe('export const beta = "orig"\n')
+    expect(alphaDuringWorkerBVerify).toBe('export const alpha = "orig"\n')
+    expect(await readFile(join(mainCwd, 'src', 'alpha.ts'), 'utf8')).toBe(
+      'export const alpha = "orig"\n'
+    )
+    expect(await readFile(join(mainCwd, 'src', 'beta.ts'), 'utf8')).toBe(
+      'export const beta = "good"\n'
+    )
+
+    await pool.cleanupAll()
+  })
+
+  it('user merges overlapping worktrees concurrently when first commits, then second waits and rejects with PlanFence base drift', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-ptx-overlap-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-ptx-overlap-pool-')
+    await writeFile(join(mainCwd, 'shared.ts'), 'export const value = 0\n')
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const lease1 = await pool.acquire('worker-1')
+    const lease2 = await pool.acquire('worker-2')
+
+    await writeFile(join(lease1.worktreePath, 'shared.ts'), 'export const value = 1\n')
+    await writeFile(join(lease2.worktreePath, 'shared.ts'), 'export const value = 2\n')
+
+    const firstEntered = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+
+    const tx1 = executePatchTransaction({
+      mainCwd,
+      worktreePath: lease1.worktreePath,
+      baseFileHashes: lease1.baseFileHashes,
+      ownedPaths: ['shared.ts'],
+      verifyCommand: 'verify-1',
+      runVerifyCommand: async () => {
+        firstEntered.resolve()
+        await releaseFirst.promise
+        return { exitCode: 0, stdout: 'ok-1', stderr: '' }
+      }
+    })
+
+    await firstEntered.promise
+
+    const tx2 = executePatchTransaction({
+      mainCwd,
+      worktreePath: lease2.worktreePath,
+      baseFileHashes: lease2.baseFileHashes,
+      ownedPaths: ['shared.ts'],
+      verifyCommand: 'verify-2',
+      runVerifyCommand: async () => ({ exitCode: 0, stdout: 'ok-2', stderr: '' })
+    })
+
+    releaseFirst.resolve()
+    const [result1, result2] = await Promise.all([tx1, tx2])
+
+    expect(result1.committed).toBe(true)
+    const rejected2 = expectRejected(result2)
+    expect(rejected2.stage).toBe('base_currency_check')
+    expect(rejected2.rolledBack).toBe(false)
+    expect(rejected2.conflicts).toEqual(['shared.ts'])
+    expect(await readFile(join(mainCwd, 'shared.ts'), 'utf8')).toBe('export const value = 1\n')
+
+    await pool.cleanupAll()
+  })
+
+  it('user runs default patch verification when host secrets are set or command times out, then secrets scrub and process tree terminates', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-ptx-verify-hardened-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-ptx-verify-hardened-pool-')
+    await writeFile(join(mainCwd, 'value.ts'), 'export const v = 1\n')
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const secretLease = await pool.acquire('worker-secret-scrub')
+    await writeFile(join(secretLease.worktreePath, 'value.ts'), 'export const v = 2\n')
+
+    const prevOpenAiKey = process.env.OPENAI_API_KEY
+    const prevGithubToken = process.env.GITHUB_TOKEN
+    process.env.OPENAI_API_KEY = 'sk-test-secret-should-be-scrubbed'
+    process.env.GITHUB_TOKEN = 'ghp_test_token_should_be_scrubbed'
+
+    let scrubResult: PatchTransactionResult
+    try {
+      const envCheckScript =
+        'console.log(JSON.stringify({ openai: process.env.OPENAI_API_KEY ?? null, github: process.env.GITHUB_TOKEN ?? null }))'
+      scrubResult = await executePatchTransaction({
+        mainCwd,
+        worktreePath: secretLease.worktreePath,
+        baseFileHashes: secretLease.baseFileHashes,
+        ownedPaths: ['value.ts'],
+        verifyCommand: `node -e ${JSON.stringify(envCheckScript)}`
+      })
+    } finally {
+      if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = prevOpenAiKey
+      if (prevGithubToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = prevGithubToken
+    }
+
+    expect(scrubResult.committed).toBe(true)
+    expect(JSON.parse(scrubResult.verifyResult?.stdout.trim() ?? '{}')).toEqual({
+      openai: null,
+      github: null
+    })
+
+    // Timeout with spawned grandchild process triggers process-group tree cleanup and atomic rollback.
+    const preTimeoutTreeHash = await computeWorkspaceTreeHash(mainCwd)
+    const timeoutLease = await pool.acquire('worker-timeout-cleanup')
+    await writeFile(join(timeoutLease.worktreePath, 'value.ts'), 'export const v = 3\n')
+
+    const spawnGrandchildScript = [
+      "const { spawn } = require('node:child_process');",
+      "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000)']);",
+      "console.log('GRANDCHILD_PID=' + child.pid);",
+      'setInterval(() => {}, 10000);'
+    ].join(' ')
+
+    const timeoutResult = expectRejected(
+      await executePatchTransaction({
+        mainCwd,
+        worktreePath: timeoutLease.worktreePath,
+        baseFileHashes: timeoutLease.baseFileHashes,
+        ownedPaths: ['value.ts'],
+        verifyCommand: `node -e ${JSON.stringify(spawnGrandchildScript)}`,
+        verifyTimeoutMs: 1_000
+      })
+    )
+
+    const pidMatch = /GRANDCHILD_PID=(\d+)/.exec(timeoutResult.verifyResult?.stdout ?? '')
+    const grandchildPid = pidMatch ? Number(pidMatch[1]) : Number.NaN
+    const activeSandbox = resolveActiveBashSandbox('auto')
+    const orphanAlive =
+      activeSandbox === 'bwrap' || Number.isNaN(grandchildPid)
+        ? false
+        : isProcessAlive(grandchildPid)
+    if (!Number.isNaN(grandchildPid) && activeSandbox !== 'bwrap') {
+      try {
+        process.kill(grandchildPid, 'SIGKILL')
+      } catch {
+        // Already terminated by process-group cleanup.
+      }
+    }
+
+    expect(timeoutResult.stage).toBe('verify_failed')
+    expect(timeoutResult.rolledBack).toBe(true)
+    expect(timeoutResult.verifyResult?.timedOut).toBe(true)
+    expect(pidMatch).not.toBeNull()
+    expect(orphanAlive).toBe(false)
+    expect(await computeWorkspaceTreeHash(mainCwd)).toBe(preTimeoutTreeHash)
+
+    await pool.cleanupAll()
+  })
+
+  it.runIf(isSeatbeltAvailable())(
+    'user runs default patch verification when network isolation is default on Seatbelt, then socket binding fails and rolls back',
+    async () => {
+      const mainCwd = await createTemporaryWorkspace('mico-ptx-net-main-')
+      const poolRootDir = await createTemporaryWorkspace('mico-ptx-net-pool-')
+      await writeFile(join(mainCwd, 'net.ts'), 'export const net = 1\n')
+      const originalTreeHash = await computeWorkspaceTreeHash(mainCwd)
+
+      const pool = new WorktreePool({ mainCwd, poolRootDir })
+      const lease = await pool.acquire('worker-net')
+      await writeFile(join(lease.worktreePath, 'net.ts'), 'export const net = 2\n')
+
+      const bindSocketScript = [
+        "const net = require('node:net');",
+        'const srv = net.createServer();',
+        "srv.on('error', (err) => { console.error(err.code || err.message); process.exit(2); });",
+        "srv.listen(0, '127.0.0.1', () => { console.log('bound'); srv.close(() => process.exit(0)); });"
+      ].join(' ')
+      const command = `node -e ${JSON.stringify(bindSocketScript)}`
+
+      // Default verifyDenyNetwork (true) blocks network and rolls back cleanly.
+      const blocked = expectRejected(
+        await executePatchTransaction({
+          mainCwd,
+          worktreePath: lease.worktreePath,
+          baseFileHashes: lease.baseFileHashes,
+          ownedPaths: ['net.ts'],
+          verifyCommand: command
+        })
+      )
+      expect(blocked.stage).toBe('verify_failed')
+      expect(blocked.rolledBack).toBe(true)
+      expect(await computeWorkspaceTreeHash(mainCwd)).toBe(originalTreeHash)
+
+      // Opting out of verifyDenyNetwork permits the socket check and commits.
+      const allowed = await executePatchTransaction({
+        mainCwd,
+        worktreePath: lease.worktreePath,
+        baseFileHashes: lease.baseFileHashes,
+        ownedPaths: ['net.ts'],
+        verifyCommand: command,
+        verifyDenyNetwork: false
+      })
+      expect(allowed.committed).toBe(true)
+
+      await pool.cleanupAll()
+    }
+  )
+
+  it('user enables fail-closed patch verification when requested OS sandbox is unavailable, then transaction rolls back safely', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-ptx-failclosed-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-ptx-failclosed-pool-')
+    await writeFile(join(mainCwd, 'app.ts'), 'export const safe = true\n')
+    const originalTreeHash = await computeWorkspaceTreeHash(mainCwd)
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const lease = await pool.acquire('worker-fc')
+    await writeFile(join(lease.worktreePath, 'app.ts'), 'export const safe = false\n')
+
+    const unavailableSandbox = process.platform === 'darwin' ? 'bwrap' : 'seatbelt'
+    const result = expectRejected(
+      await executePatchTransaction({
+        mainCwd,
+        worktreePath: lease.worktreePath,
+        baseFileHashes: lease.baseFileHashes,
+        ownedPaths: ['app.ts'],
+        verifyCommand: 'echo ok',
+        verifySandboxMode: unavailableSandbox,
+        verifySandboxFailClosed: true
+      })
+    )
+
+    expect(result.stage).toBe('verify_failed')
+    expect(result.rolledBack).toBe(true)
+    expect(result.reason).toContain('failClosed')
     expect(await computeWorkspaceTreeHash(mainCwd)).toBe(originalTreeHash)
 
     await pool.cleanupAll()

@@ -1,15 +1,32 @@
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { ChildProcess, type SpawnOptions } from 'node:child_process'
+import { access, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
+import { LINUX_BWRAP_EXEC } from '../tools/operations/bwrap'
+import { isSeatbeltAvailable, MACOS_SANDBOX_EXEC } from '../tools/operations/seatbelt'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { buildHardenedGitEnv, runGit } from './snapshot'
 import {
   WorktreePool,
+  assertWritableWorkerSandboxSupported,
   createBulkheadGuardInterceptor,
-  detectBulkheadBashHazard
+  createWorktreeWorkerBashOperations,
+  detectBulkheadBashHazard,
+  resolveWorktreeProtectedPaths
 } from './worktree-pool'
 
 afterEach(removeTemporaryPaths)
+
+function createFakeChildProcess() {
+  const child = new ChildProcess()
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  Object.defineProperty(child, 'stdout', { value: stdout, configurable: true })
+  Object.defineProperty(child, 'stderr', { value: stderr, configurable: true })
+  Object.defineProperty(child, 'pid', { value: 5151, configurable: true })
+  return { child, stdout, stderr }
+}
 
 async function initGitRepo(cwd: string): Promise<void> {
   const env = buildHardenedGitEnv()
@@ -170,4 +187,315 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
       expect(decision).toEqual({ action: 'allow' })
     }
   })
+
+  it('user runs git config or hook override commands when bulkhead guard is active, then tampering blocks while read-only queries pass', async () => {
+    const guard = createBulkheadGuardInterceptor()
+    const signal = new AbortController().signal
+
+    const blockedCommands = [
+      'git config core.hooksPath /tmp/evil',
+      'git config --local core.hooksPath /tmp/evil',
+      'git config --global core.hooksPath /tmp/evil',
+      'git config --worktree user.name evil',
+      'git config --add core.hooksPath /tmp/evil',
+      'git config --replace-all core.hooksPath /tmp/evil',
+      'git config --unset core.hooksPath',
+      'git config -e',
+      'git config --edit',
+      'git config set core.hooksPath /tmp/evil',
+      'git config unset core.hooksPath',
+      'git config -f .git/config core.hooksPath /tmp/evil',
+      'git -c core.hooksPath=/tmp/evil status',
+      'git -ccore.hooksPath=/tmp/evil commit -m x',
+      'git -c CORE.HOOKSPATH=./hooks status',
+      'git --config-env=core.hooksPath=EVIL status',
+      'git --config-env core.hooksPath=EVIL status',
+      'git -c core.fsmonitor=/tmp/evil status',
+      'git -c diff.external=/tmp/evil diff',
+      'git -c filter.evil.clean=/tmp/evil status',
+      'git -c alias.pwn=!id pwn',
+      'git --git-dir=/tmp/main/.git status',
+      'git --work-tree=/tmp/main status',
+      "GIT_CONFIG_PARAMETERS='core.hooksPath=/tmp/evil' git status",
+      'env GIT_DIR=/tmp/main/.git git status',
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/evil git status',
+      'sh -c "git -c core.hooksPath=/tmp/evil status"',
+      'git worktree add /tmp/sneaky HEAD'
+    ]
+    for (const command of blockedCommands) {
+      const decision = await guard.beforeToolCall?.({
+        toolCallId: 'bash-git-block',
+        toolName: 'Bash',
+        input: { command },
+        cwd: '/workspace',
+        signal
+      })
+      expect(decision).toMatchObject({ action: 'block' })
+      expect(detectBulkheadBashHazard(command)).toContain('Safe alternative:')
+    }
+
+    const allowedCommands = [
+      'git config --list',
+      'git config -l',
+      'git config --get user.name',
+      'git config user.name',
+      'git config get user.name',
+      'git -c color.ui=false status',
+      'git -c core.pager=cat log -n 5',
+      'git worktree list',
+      'echo "never run git config core.hooksPath or git -c core.hooksPath=/tmp"'
+    ]
+    for (const command of allowedCommands) {
+      const decision = await guard.beforeToolCall?.({
+        toolCallId: 'bash-git-ok',
+        toolName: 'Bash',
+        input: { command },
+        cwd: '/workspace',
+        signal
+      })
+      expect(decision).toEqual({ action: 'allow' })
+    }
+  })
+
+  it('user resolves worktree protected paths when inspecting git worktrees, subpaths, and copy workspaces, then git admin targets resolve', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-prot-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-prot-pool-')
+    await initGitRepo(mainCwd)
+    await mkdir(join(mainCwd, 'src', 'nested'), { recursive: true })
+    await writeFile(join(mainCwd, 'src', 'nested', 'mod.ts'), 'export const ok = true\n')
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const lease = await pool.acquire('worker-prot-paths')
+
+    const canonicalMainGit = await realpath(join(mainCwd, '.git'))
+    const canonicalWorktreeGitFile = await realpath(join(lease.worktreeRoot, '.git'))
+    const resolved = await resolveWorktreeProtectedPaths(lease.worktreePath)
+
+    expect(resolved.worktreeGitFile).toBe(canonicalWorktreeGitFile)
+    expect(resolved.commonGitDir).toBe(canonicalMainGit)
+    expect(resolved.gitDir).toContain(join(canonicalMainGit, 'worktrees'))
+    expect(resolved.protectedPaths).toContain(canonicalWorktreeGitFile)
+    expect(resolved.protectedPaths).toContain(resolved.gitDir)
+    expect(resolved.protectedPaths).toContain(canonicalMainGit)
+    expect(resolved.protectedPaths).toContain(join(canonicalMainGit, 'hooks'))
+    expect(resolved.protectedPaths).toContain(join(canonicalMainGit, 'config'))
+
+    // Inspecting a nested directory inside the worktree resolves the same admin paths.
+    const nestedResolved = await resolveWorktreeProtectedPaths(
+      join(lease.worktreePath, 'src', 'nested')
+    )
+    expect(nestedResolved).toEqual(resolved)
+
+    // Inspecting the main repo directly (.git directory) protects .git, hooks, and config.
+    const mainResolved = await resolveWorktreeProtectedPaths(mainCwd)
+    expect(mainResolved.worktreeGitFile).toBeNull()
+    expect(mainResolved.gitDir).toBe(canonicalMainGit)
+    expect(mainResolved.commonGitDir).toBe(canonicalMainGit)
+    expect(mainResolved.protectedPaths).toEqual([
+      canonicalMainGit,
+      join(canonicalMainGit, 'hooks'),
+      join(canonicalMainGit, 'config')
+    ])
+
+    // Synthetic relative gitdir pointer without commondir falls back to parent `.git`.
+    const syntheticRoot = await createTemporaryWorkspace('mico-wt-synth-')
+    const syntheticGitDir = join(syntheticRoot, 'repo', '.git', 'worktrees', 'w1')
+    const syntheticWt = join(syntheticRoot, 'wt')
+    await mkdir(syntheticGitDir, { recursive: true })
+    await mkdir(syntheticWt, { recursive: true })
+    await writeFile(join(syntheticWt, '.git'), 'gitdir: ../repo/.git/worktrees/w1\n')
+    const syntheticResolved = await resolveWorktreeProtectedPaths(syntheticWt)
+    const canonicalSyntheticCommon = await realpath(join(syntheticRoot, 'repo', '.git'))
+    expect(syntheticResolved.commonGitDir).toBe(canonicalSyntheticCommon)
+    expect(syntheticResolved.protectedPaths).toContain(join(canonicalSyntheticCommon, 'hooks'))
+    expect(syntheticResolved.protectedPaths).toContain(join(canonicalSyntheticCommon, 'config'))
+
+    // Non-Git copy worktree reports empty protected paths.
+    const nonGitDir = await createTemporaryWorkspace('mico-wt-nongit-prot-')
+    const nonGitResolved = await resolveWorktreeProtectedPaths(nonGitDir)
+    expect(nonGitResolved).toEqual({
+      worktreeGitFile: null,
+      gitDir: null,
+      commonGitDir: null,
+      protectedPaths: []
+    })
+
+    await pool.cleanupAll()
+  })
+
+  it('user checks writable worker sandbox support when platform lacks Seatbelt or bwrap, then silent unsandboxed fallback is refused', () => {
+    expect(() => assertWritableWorkerSandboxSupported({ platform: 'win32' })).toThrow(
+      /native Windows.*WSL2.*allowUnsandboxed/i
+    )
+    expect(
+      assertWritableWorkerSandboxSupported({ platform: 'win32', allowUnsandboxed: true })
+    ).toBe('none')
+    expect(() =>
+      assertWritableWorkerSandboxSupported({ platform: 'linux', activeSandbox: 'none' })
+    ).toThrow(/require an active OS sandbox/i)
+    expect(
+      assertWritableWorkerSandboxSupported({ platform: 'linux', activeSandbox: 'bwrap' })
+    ).toBe('bwrap')
+    expect(
+      assertWritableWorkerSandboxSupported({ platform: 'darwin', activeSandbox: 'seatbelt' })
+    ).toBe('seatbelt')
+    expect(() => assertWritableWorkerSandboxSupported({ sandbox: 'none' })).toThrow(
+      /allowUnsandboxed/i
+    )
+    expect(assertWritableWorkerSandboxSupported({ sandbox: 'none', allowUnsandboxed: true })).toBe(
+      'none'
+    )
+  })
+
+  it('user builds worktree worker Bash operations when executing commands, then network denies, secrets scrub, hooks mask, and cwd confines', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-bash-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-bash-pool-')
+    await initGitRepo(mainCwd)
+    await mkdir(join(mainCwd, '.git', 'hooks'), { recursive: true })
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const lease = await pool.acquire('worker-bash-hardened')
+    const canonicalMainHooks = await realpath(join(mainCwd, '.git', 'hooks'))
+
+    const captured: Array<{ command: string; args: readonly string[]; options: SpawnOptions }> = []
+    const spawnImmediateOk = (
+      command: string,
+      args: readonly string[],
+      options: SpawnOptions
+    ): ChildProcess => {
+      captured.push({ command, args, options })
+      const { child, stdout, stderr } = createFakeChildProcess()
+      queueMicrotask(() => {
+        stdout.end()
+        stderr.end()
+        Object.defineProperty(child, 'exitCode', { value: 0, configurable: true })
+        child.emit('exit', 0, null)
+        child.emit('close', 0, null)
+      })
+      return child
+    }
+
+    const prevOpenAiKey = process.env.OPENAI_API_KEY
+    const prevGithubToken = process.env.GITHUB_TOKEN
+    process.env.OPENAI_API_KEY = 'sk-worker-secret'
+    process.env.GITHUB_TOKEN = 'ghp_worker_secret'
+
+    try {
+      const seatbeltOps = createWorktreeWorkerBashOperations(lease.worktreePath, {
+        sandbox: 'seatbelt',
+        spawnProcess: spawnImmediateOk
+      })
+      await seatbeltOps.exec('git status', lease.worktreePath, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+
+      const bwrapOps = createWorktreeWorkerBashOperations(lease.worktreePath, {
+        sandbox: 'bwrap',
+        spawnProcess: spawnImmediateOk
+      })
+      await bwrapOps.exec('git status', lease.worktreePath, {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+
+      // Attempting to invoke Bash with mainCwd (outside assigned worktree) is rejected fail-closed.
+      await expect(
+        seatbeltOps.exec('pwd', mainCwd, {
+          timeoutMs: 5_000,
+          signal: new AbortController().signal,
+          onStdout: () => {},
+          onStderr: () => {}
+        })
+      ).rejects.toThrow(/outside assigned worktree/)
+    } finally {
+      if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = prevOpenAiKey
+      if (prevGithubToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = prevGithubToken
+    }
+
+    // Seatbelt runner receives denyNetwork, scrubbed env, and main-repo hooks protection.
+    expect(captured[0]?.command).toBe(MACOS_SANDBOX_EXEC)
+    expect(captured[0]?.args[1]).toContain('(deny network*)')
+    expect(captured[0]?.args[1]).toContain(canonicalMainHooks)
+    expect(captured[0]?.options.env?.OPENAI_API_KEY).toBeUndefined()
+    expect(captured[0]?.options.env?.GITHUB_TOKEN).toBeUndefined()
+
+    // bwrap runner receives --unshare-net, scrubbed env, and --tmpfs masking over main-repo hooks.
+    expect(captured[1]?.command).toBe(LINUX_BWRAP_EXEC)
+    expect(captured[1]?.args).toContain('--unshare-net')
+    const hooksTmpfsIdx = captured[1]?.args.indexOf(canonicalMainHooks) ?? -1
+    expect(hooksTmpfsIdx).toBeGreaterThan(0)
+    expect(captured[1]?.args[hooksTmpfsIdx - 1]).toBe('--tmpfs')
+    expect(captured[1]?.options.env?.OPENAI_API_KEY).toBeUndefined()
+    expect(captured[1]?.options.env?.GITHUB_TOKEN).toBeUndefined()
+
+    await pool.cleanupAll()
+  })
+
+  it.runIf(isSeatbeltAvailable())(
+    'user runs live Seatbelt worktree worker Bash when worktree is active, then git status works while hooks read and network fail',
+    async () => {
+      const mainCwd = await createTemporaryWorkspace('mico-wt-live-sb-main-')
+      const poolRootDir = await createTemporaryWorkspace('mico-wt-live-sb-pool-')
+      await initGitRepo(mainCwd)
+      const hooksDir = join(mainCwd, '.git', 'hooks')
+      await mkdir(hooksDir, { recursive: true })
+      const hookFile = join(hooksDir, 'pre-commit')
+      await writeFile(hookFile, '#!/bin/sh\necho hook\n')
+
+      const pool = new WorktreePool({ mainCwd, poolRootDir })
+      const lease = await pool.acquire('worker-live-sb')
+      const originalGitPointer = await readFile(join(lease.worktreePath, '.git'), 'utf8')
+      const ops = createWorktreeWorkerBashOperations(lease.worktreePath)
+      const execOpts = {
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      }
+
+      // Normal read-only git inspection succeeds inside the isolated worktree.
+      const gitStatus = await ops.exec('git status --short', lease.worktreePath, execOpts)
+      expect(gitStatus.exitCode).toBe(0)
+
+      // Reading main repo's .git/hooks is denied by Seatbelt.
+      const readHooks = await ops.exec(
+        `cat ${JSON.stringify(hookFile)}`,
+        lease.worktreePath,
+        execOpts
+      )
+      expect(readHooks.exitCode).not.toBe(0)
+
+      // Overwriting the worktree `.git` pointer file is denied by Seatbelt.
+      const tamperPointer = await ops.exec(
+        'echo "gitdir: /tmp/evil" > .git',
+        lease.worktreePath,
+        execOpts
+      )
+      expect(tamperPointer.exitCode).not.toBe(0)
+      expect(await readFile(join(lease.worktreePath, '.git'), 'utf8')).toBe(originalGitPointer)
+
+      // Offline default denies socket binding.
+      const bindSocketScript = [
+        "const net = require('node:net');",
+        'const srv = net.createServer();',
+        "srv.on('error', () => process.exit(2));",
+        "srv.listen(0, '127.0.0.1', () => srv.close(() => process.exit(0)));"
+      ].join(' ')
+      const networkAttempt = await ops.exec(
+        `node -e ${JSON.stringify(bindSocketScript)}`,
+        lease.worktreePath,
+        execOpts
+      )
+      expect(networkAttempt.exitCode).not.toBe(0)
+
+      await pool.cleanupAll()
+    }
+  )
 })

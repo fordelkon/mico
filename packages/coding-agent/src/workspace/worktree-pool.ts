@@ -14,9 +14,19 @@ import {
   writeFile
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import * as z from 'zod'
 import type { ToolInterceptors } from '../tools/execution/interceptors'
+import {
+  createLocalBashOperations,
+  resolveActiveBashSandbox,
+  type HardenedLocalBashOperationsOptions
+} from '../tools/operations/bash'
+import type {
+  ActiveBashSandbox,
+  BashOperations,
+  LocalBashSandboxMode
+} from '../tools/operations/types'
 import { buildHardenedGitEnv, CHECKPOINT_IGNORED_DIRS, runGit } from './snapshot'
 
 const DEFAULT_MAX_ACTIVE_WORKTREES = 8
@@ -64,6 +74,300 @@ interface WorktreePruneReport {
   readonly prunedCount: number
   readonly prunedPaths: readonly string[]
   readonly errors: readonly string[]
+}
+
+interface WorktreeProtectedPaths {
+  readonly worktreeGitFile: string | null
+  readonly gitDir: string | null
+  readonly commonGitDir: string | null
+  readonly protectedPaths: readonly string[]
+}
+
+interface WritableWorkerSandboxSupportOptions {
+  readonly sandbox?: LocalBashSandboxMode
+  readonly allowUnsandboxed?: boolean
+  readonly platform?: NodeJS.Platform
+  readonly activeSandbox?: ActiveBashSandbox
+}
+
+type WorktreeWorkerBashOperationsOptions = Omit<HardenedLocalBashOperationsOptions, 'inheritEnv'>
+
+async function canonicalizePathIfExists(targetPath: string): Promise<string> {
+  const resolved = resolve(targetPath)
+  try {
+    return await realpath(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+function deduplicatePaths(paths: readonly string[]): readonly string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const entry of paths) {
+    if (!entry || seen.has(entry)) continue
+    seen.add(entry)
+    out.push(entry)
+  }
+  return out
+}
+
+function isContainedInDirectory(baseDir: string, candidate: string): boolean {
+  const rel = relative(baseDir, candidate)
+  return (
+    rel === '' ||
+    (!rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
+      rel !== '..' &&
+      !isAbsolute(rel))
+  )
+}
+
+async function findNearestDotGit(startDir: string): Promise<string | null> {
+  let cursor = resolve(startDir)
+  for (;;) {
+    const candidate = join(cursor, '.git')
+    try {
+      await lstat(candidate)
+      return candidate
+    } catch {
+      // Walk up until a `.git` pointer/directory is located or root is reached.
+    }
+    const parent = dirname(cursor)
+    if (parent === cursor) return null
+    cursor = parent
+  }
+}
+
+/**
+ * Resolves the worktree `.git` pointer file along with its canonical `gitdir`, shared
+ * `commondir` (main repository `.git`), and main-repository `.git/hooks` + `.git/config` paths
+ * so OS sandboxes and policy guards can close worktree `.git` hook/config escape vectors.
+ */
+async function resolveWorktreeProtectedPaths(
+  worktreePath: string
+): Promise<WorktreeProtectedPaths> {
+  const canonicalWorktree = await canonicalizePathIfExists(worktreePath)
+  const dotGitPath = await findNearestDotGit(canonicalWorktree)
+  if (dotGitPath === null) {
+    return {
+      worktreeGitFile: null,
+      gitDir: null,
+      commonGitDir: null,
+      protectedPaths: []
+    }
+  }
+
+  let dotGitStat
+  try {
+    dotGitStat = await stat(dotGitPath)
+  } catch {
+    // Dangling `.git` symlink: still protect the `.git` entry itself fail-closed.
+    return {
+      worktreeGitFile: dotGitPath,
+      gitDir: null,
+      commonGitDir: null,
+      protectedPaths: [dotGitPath]
+    }
+  }
+
+  if (dotGitStat.isDirectory()) {
+    const gitDir = await canonicalizePathIfExists(dotGitPath)
+    const hooksPath = join(gitDir, 'hooks')
+    const configPath = join(gitDir, 'config')
+    return {
+      worktreeGitFile: null,
+      gitDir,
+      commonGitDir: gitDir,
+      protectedPaths: deduplicatePaths([
+        gitDir,
+        hooksPath,
+        await canonicalizePathIfExists(hooksPath),
+        configPath,
+        await canonicalizePathIfExists(configPath)
+      ])
+    }
+  }
+
+  const worktreeGitFile = await canonicalizePathIfExists(dotGitPath)
+  let rawPointer: string
+  try {
+    rawPointer = await readFile(worktreeGitFile, 'utf8')
+  } catch {
+    return {
+      worktreeGitFile,
+      gitDir: null,
+      commonGitDir: null,
+      protectedPaths: deduplicatePaths([dotGitPath, worktreeGitFile])
+    }
+  }
+
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(rawPointer)
+  if (!match) {
+    return {
+      worktreeGitFile,
+      gitDir: null,
+      commonGitDir: null,
+      protectedPaths: deduplicatePaths([dotGitPath, worktreeGitFile])
+    }
+  }
+
+  const rawGitDirTarget = match[1].trim()
+  const gitDir = await canonicalizePathIfExists(resolve(dirname(worktreeGitFile), rawGitDirTarget))
+
+  let commonGitDir: string
+  try {
+    const rawCommonDir = (await readFile(join(gitDir, 'commondir'), 'utf8')).trim()
+    if (rawCommonDir.length > 0) {
+      commonGitDir = await canonicalizePathIfExists(resolve(gitDir, rawCommonDir))
+    } else if (basename(dirname(gitDir)) === 'worktrees') {
+      commonGitDir = await canonicalizePathIfExists(dirname(dirname(gitDir)))
+    } else {
+      commonGitDir = gitDir
+    }
+  } catch {
+    commonGitDir =
+      basename(dirname(gitDir)) === 'worktrees'
+        ? await canonicalizePathIfExists(dirname(dirname(gitDir)))
+        : gitDir
+  }
+
+  const hooksPath = join(commonGitDir, 'hooks')
+  const configPath = join(commonGitDir, 'config')
+  const protectedPaths = deduplicatePaths([
+    dotGitPath,
+    worktreeGitFile,
+    gitDir,
+    commonGitDir,
+    hooksPath,
+    await canonicalizePathIfExists(hooksPath),
+    configPath,
+    await canonicalizePathIfExists(configPath)
+  ])
+
+  return {
+    worktreeGitFile,
+    gitDir,
+    commonGitDir,
+    protectedPaths
+  }
+}
+
+/**
+ * Verifies that an OS sandbox (macOS Seatbelt or Linux/WSL2 bubblewrap) is available for
+ * writable worktree workers, refusing silent unsandboxed fallback (including on native Windows)
+ * unless the caller explicitly opts in with `allowUnsandboxed: true`.
+ */
+function assertWritableWorkerSandboxSupported(
+  options: WritableWorkerSandboxSupportOptions = {}
+): ActiveBashSandbox {
+  const sandbox: LocalBashSandboxMode = options.sandbox ?? 'auto'
+  const platform = options.platform ?? process.platform
+  const allowUnsandboxed = options.allowUnsandboxed === true
+
+  const activeSandbox: ActiveBashSandbox =
+    options.activeSandbox !== undefined
+      ? options.activeSandbox
+      : sandbox === 'none' || platform === 'win32'
+        ? 'none'
+        : platform === process.platform
+          ? resolveActiveBashSandbox(sandbox)
+          : 'none'
+
+  if (sandbox === 'none') {
+    if (allowUnsandboxed) return 'none'
+    throw new Error(
+      'Writable worktree workers require an OS sandbox (sandbox: "auto", "seatbelt", or "bwrap"). Pass allowUnsandboxed: true only if you intentionally opt out of OS isolation.'
+    )
+  }
+
+  if (activeSandbox !== 'none') {
+    return activeSandbox
+  }
+
+  if (allowUnsandboxed) {
+    return 'none'
+  }
+
+  if (platform === 'win32') {
+    throw new Error(
+      'Writable worktree workers require an OS sandbox (macOS Seatbelt or Linux/WSL2 bubblewrap), which is unavailable on native Windows (win32). Run inside WSL2 with bubblewrap (bwrap) installed or explicitly opt in with allowUnsandboxed: true.'
+    )
+  }
+
+  throw new Error(
+    `Writable worktree workers require an active OS sandbox (requested "${sandbox}"), but neither macOS Seatbelt nor Linux bubblewrap (bwrap) is available on ${platform}. Install bubblewrap / run outside nested sandboxes or explicitly opt in with allowUnsandboxed: true.`
+  )
+}
+
+interface PreparedWorktreeBashOperations {
+  readonly canonicalWorktree: string
+  readonly bashOps: BashOperations
+}
+
+/**
+ * Builds a hardened `BashOperations` bound to an isolated writable `worktreePath`:
+ * - OS sandbox (`sandbox: 'auto'` by default, failing closed on macOS/Linux)
+ * - Offline by default (`denyNetwork: true`)
+ * - Scrubbed environment (`inheritEnv: false`) so host secrets never leak into worker shells
+ * - Main-repo `.git/hooks` masked via `deniedReadPaths` alongside host credentials
+ * - Rejects execution attempts whose `cwd` escapes `worktreePath`
+ */
+function createWorktreeWorkerBashOperations(
+  worktreePath: string,
+  options: WorktreeWorkerBashOperationsOptions = {}
+): BashOperations {
+  const resolvedWorktreePath = resolve(worktreePath)
+  const sandbox: LocalBashSandboxMode = options.sandbox ?? 'auto'
+  const denyNetwork = options.denyNetwork ?? true
+  const failClosed = options.failClosed ?? process.platform !== 'win32'
+
+  let preparedOpsPromise: Promise<PreparedWorktreeBashOperations> | undefined
+
+  const getPrepared = () => {
+    preparedOpsPromise ??= (async () => {
+      const [canonicalWorktree, protectedInfo] = await Promise.all([
+        canonicalizePathIfExists(resolvedWorktreePath),
+        resolveWorktreeProtectedPaths(resolvedWorktreePath)
+      ])
+      const mergedDeniedReadPaths: string[] = []
+      if (protectedInfo.commonGitDir !== null) {
+        mergedDeniedReadPaths.push(join(protectedInfo.commonGitDir, 'hooks'))
+      }
+      if (options.deniedReadPaths?.length) {
+        mergedDeniedReadPaths.push(...options.deniedReadPaths)
+      }
+
+      const bashOptions: HardenedLocalBashOperationsOptions = {
+        ...options,
+        sandbox,
+        denyNetwork,
+        failClosed,
+        inheritEnv: false
+      }
+      if (mergedDeniedReadPaths.length > 0) {
+        bashOptions.deniedReadPaths = deduplicatePaths(mergedDeniedReadPaths)
+      }
+
+      return {
+        canonicalWorktree,
+        bashOps: createLocalBashOperations(bashOptions)
+      }
+    })()
+    return preparedOpsPromise
+  }
+
+  return {
+    async exec(command, cwd, execOptions) {
+      const { canonicalWorktree, bashOps } = await getPrepared()
+      const canonicalCwd = await canonicalizePathIfExists(cwd)
+      if (!isContainedInDirectory(canonicalWorktree, canonicalCwd)) {
+        throw new Error(
+          `Worktree worker Bash refused cwd "${cwd}" outside assigned worktree "${resolvedWorktreePath}".`
+        )
+      }
+      return bashOps.exec(command, cwd, execOptions)
+    }
+  }
 }
 
 function sanitizeSegment(raw: string): string {
@@ -563,6 +867,7 @@ class WorktreePool {
 interface ShellToken {
   readonly value: string
   readonly quoted: boolean
+  readonly isEnvAssignment: boolean
 }
 
 /**
@@ -574,6 +879,8 @@ function extractCommandSegments(command: string): ShellToken[][] {
   let currentSegment: ShellToken[] = []
   let currentToken = ''
   let currentQuoted = false
+  let seenUnquotedEquals = false
+  let quotedBeforeEquals = false
   let hasToken = false
   let inSingle = false
   let inDouble = false
@@ -582,9 +889,16 @@ function extractCommandSegments(command: string): ShellToken[][] {
 
   const flushToken = (): void => {
     if (hasToken) {
-      currentSegment.push({ value: currentToken, quoted: currentQuoted })
+      currentSegment.push({
+        value: currentToken,
+        quoted: currentQuoted,
+        isEnvAssignment:
+          seenUnquotedEquals && !quotedBeforeEquals && ENV_ASSIGNMENT_RE.test(currentToken)
+      })
       currentToken = ''
       currentQuoted = false
+      seenUnquotedEquals = false
+      quotedBeforeEquals = false
       hasToken = false
     }
   }
@@ -600,6 +914,7 @@ function extractCommandSegments(command: string): ShellToken[][] {
   for (let index = 0; index < command.length; index += 1) {
     const ch = command[index]
     if (escaped) {
+      if (!seenUnquotedEquals) quotedBeforeEquals = true
       currentToken += ch
       hasToken = true
       escaped = false
@@ -621,12 +936,14 @@ function extractCommandSegments(command: string): ShellToken[][] {
     if (!inDouble && ch === "'") {
       inSingle = true
       currentQuoted = true
+      if (!seenUnquotedEquals) quotedBeforeEquals = true
       hasToken = true
       continue
     }
     if (ch === '"') {
       inDouble = !inDouble
       currentQuoted = true
+      if (!seenUnquotedEquals) quotedBeforeEquals = true
       hasToken = true
       continue
     }
@@ -665,6 +982,9 @@ function extractCommandSegments(command: string): ShellToken[][] {
         flushToken()
         continue
       }
+      if (ch === '=' && !seenUnquotedEquals) {
+        seenUnquotedEquals = true
+      }
     }
     currentToken += ch
     hasToken = true
@@ -682,11 +1002,159 @@ const SHELL_WRAPPERS = new Set(['sudo', 'env', 'command', 'nohup', 'time', 'nice
 const BROAD_KILL_BINARIES = new Set(['pkill', 'killall', 'killall5'])
 const SHELL_INVOKERS = new Set(['sh', 'bash', 'zsh', 'dash'])
 
-function stripEnvAndWrappers(tokens: readonly ShellToken[]): ShellToken[] {
+const BLOCKED_GIT_ENV_VAR_NAMES = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_CONFIG',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND'
+])
+
+const BLOCKED_GIT_CONFIG_EXACT_KEYS = new Set([
+  'core.hookspath',
+  'core.fsmonitor',
+  'core.sshcommand',
+  'core.attributesfile',
+  'diff.external',
+  'credential.helper',
+  'include.path'
+])
+
+const GIT_CONFIG_MUTATING_FLAGS = new Set([
+  '--add',
+  '--replace-all',
+  '--unset',
+  '--unset-all',
+  '--rename-section',
+  '--remove-section',
+  '--edit',
+  '-e',
+  '--append',
+  '--comment',
+  '--fixed-value'
+])
+
+const GIT_CONFIG_READ_ONLY_FLAGS = new Set([
+  '--list',
+  '-l',
+  '--get',
+  '--get-all',
+  '--get-regexp',
+  '--get-urlmatch',
+  '--get-color',
+  '--get-colorbool'
+])
+
+const GIT_CONFIG_MUTATING_SUBCOMMANDS = new Set([
+  'set',
+  'unset',
+  'rename-section',
+  'remove-section',
+  'edit'
+])
+
+const GIT_CONFIG_READ_ONLY_SUBCOMMANDS = new Set(['list', 'get'])
+const GIT_CONFIG_FLAGS_WITH_VALUE = new Set(['-f', '--file', '--blob', '--default', '--type'])
+
+const BLOCKED_GIT_WORKTREE_ACTIONS = new Set([
+  'add',
+  'remove',
+  'prune',
+  'move',
+  'repair',
+  'lock',
+  'unlock'
+])
+
+function findBlockedGitEnvAssignment(token: ShellToken): string | null {
+  if (!token.isEnvAssignment) return null
+  const eqIndex = token.value.indexOf('=')
+  const envName = token.value.slice(0, eqIndex).toUpperCase()
+  if (
+    BLOCKED_GIT_ENV_VAR_NAMES.has(envName) ||
+    envName.startsWith('GIT_CONFIG_KEY_') ||
+    envName.startsWith('GIT_CONFIG_VALUE_')
+  ) {
+    return envName
+  }
+  return null
+}
+
+function findBlockedGitConfigKey(rawConfigSpec: string): string | null {
+  const eqIndex = rawConfigSpec.indexOf('=')
+  const rawKey = (eqIndex >= 0 ? rawConfigSpec.slice(0, eqIndex) : rawConfigSpec).trim()
+  if (!rawKey) return null
+  const normalized = rawKey.toLowerCase()
+  if (BLOCKED_GIT_CONFIG_EXACT_KEYS.has(normalized)) return rawKey
+  if (
+    normalized.startsWith('alias.') ||
+    normalized.startsWith('filter.') ||
+    normalized.startsWith('includeif.') ||
+    normalized.startsWith('credential.')
+  ) {
+    return rawKey
+  }
+  return null
+}
+
+function isMutatingGitConfigInvocation(subArgs: readonly string[]): boolean {
+  if (subArgs.length === 0) return false
+  for (const arg of subArgs) {
+    if (arg === '--') break
+    if (GIT_CONFIG_MUTATING_FLAGS.has(arg) || arg.startsWith('--comment=')) {
+      return true
+    }
+  }
+
+  let hasReadOnlyFlag = false
+  const positionals: string[] = []
+  for (let index = 0; index < subArgs.length; index += 1) {
+    const arg = subArgs[index]
+    if (arg === '--') {
+      positionals.push(...subArgs.slice(index + 1))
+      break
+    }
+    if (GIT_CONFIG_READ_ONLY_FLAGS.has(arg)) {
+      hasReadOnlyFlag = true
+      continue
+    }
+    if (GIT_CONFIG_FLAGS_WITH_VALUE.has(arg)) {
+      index += 1
+      continue
+    }
+    if (arg.startsWith('-')) {
+      continue
+    }
+    positionals.push(arg)
+  }
+
+  if (hasReadOnlyFlag) return false
+  if (positionals.length === 0) return false
+  const firstPositional = positionals[0].toLowerCase()
+  if (GIT_CONFIG_MUTATING_SUBCOMMANDS.has(firstPositional)) return true
+  if (GIT_CONFIG_READ_ONLY_SUBCOMMANDS.has(firstPositional)) return false
+  return positionals.length >= 2
+}
+
+interface StrippedCommandSegment {
+  readonly effective: ShellToken[]
+  readonly blockedGitEnv: string | null
+}
+
+function stripEnvAndWrappers(tokens: readonly ShellToken[]): StrippedCommandSegment {
   let cursor = 0
+  let blockedGitEnv: string | null = null
   while (cursor < tokens.length) {
     const token = tokens[cursor]
-    if (!token.quoted && ENV_ASSIGNMENT_RE.test(token.value)) {
+    if (token.isEnvAssignment) {
+      blockedGitEnv ??= findBlockedGitEnvAssignment(token)
       cursor += 1
       continue
     }
@@ -697,11 +1165,14 @@ function stripEnvAndWrappers(tokens: readonly ShellToken[]): ShellToken[] {
     }
     break
   }
-  return tokens.slice(cursor)
+  return { effective: tokens.slice(cursor), blockedGitEnv }
 }
 
 function inspectBulkheadHazardInSegment(tokens: readonly ShellToken[]): string | null {
-  const effective = stripEnvAndWrappers(tokens)
+  const { effective, blockedGitEnv } = stripEnvAndWrappers(tokens)
+  if (blockedGitEnv !== null) {
+    return `Bulkhead guard blocked Git environment override "${blockedGitEnv}" inside a worker sandbox because it can redirect repository admin paths or inject hooks/config. Safe alternative: run git commands directly against the assigned worktree without overriding Git admin environment variables.`
+  }
   if (effective.length === 0) return null
   const first = effective[0]
   const cmdName = (first.value.split('/').pop() ?? first.value).toLowerCase()
@@ -736,11 +1207,47 @@ function inspectBulkheadHazardInSegment(tokens: readonly ShellToken[]): string |
   }
 
   if (cmdName === 'git') {
-    // Skip global git flags like `-C <dir>`, `-c k=v`, `--git-dir=...`, `--no-pager`.
+    // Inspect global git flags (`-C <dir>`, `-c k=v`, `--config-env`, `--git-dir`, `--work-tree`).
     let cursor = 1
     while (cursor < effective.length) {
       const arg = effective[cursor].value
-      if (arg === '-C' || arg === '-c' || arg === '--git-dir' || arg === '--work-tree') {
+      if (
+        arg === '--git-dir' ||
+        arg.startsWith('--git-dir=') ||
+        arg === '--work-tree' ||
+        arg.startsWith('--work-tree=')
+      ) {
+        const flagName = arg.split('=')[0]
+        return `Bulkhead guard blocked "${flagName}" inside a worker sandbox because overriding Git admin directories can tamper with the main repository or sibling worktrees. Safe alternative: run git commands directly inside the assigned worktree without "${flagName}".`
+      }
+      if (arg === '-c' || arg === '--config-env') {
+        const spec = effective[cursor + 1]?.value ?? ''
+        const blockedKey = findBlockedGitConfigKey(spec)
+        if (blockedKey !== null) {
+          return `Bulkhead guard blocked "git ${arg} ${blockedKey}=..." inside a worker sandbox because overriding Git hooks or execution config can compromise the host repository. Safe alternative: run git commands without overriding "${blockedKey}".`
+        }
+        cursor += 2
+        continue
+      }
+      if (arg.startsWith('-c') && arg.length > 2) {
+        const spec = arg.slice(2)
+        const blockedKey = findBlockedGitConfigKey(spec)
+        if (blockedKey !== null) {
+          return `Bulkhead guard blocked "git -c ${blockedKey}=..." inside a worker sandbox because overriding Git hooks or execution config can compromise the host repository. Safe alternative: run git commands without overriding "${blockedKey}".`
+        }
+        cursor += 1
+        continue
+      }
+      if (arg.startsWith('--config-env=')) {
+        const spec = arg.slice('--config-env='.length)
+        const blockedKey = findBlockedGitConfigKey(spec)
+        if (blockedKey !== null) {
+          return `Bulkhead guard blocked "git --config-env=${blockedKey}=..." inside a worker sandbox because overriding Git hooks or execution config can compromise the host repository. Safe alternative: run git commands without overriding "${blockedKey}".`
+        }
+        cursor += 1
+        continue
+      }
+      if (arg === '-C') {
         cursor += 2
         continue
       }
@@ -752,6 +1259,10 @@ function inspectBulkheadHazardInSegment(tokens: readonly ShellToken[]): string |
     }
     const subcommand = effective[cursor]?.value.toLowerCase()
     const subArgs = effective.slice(cursor + 1).map((token) => token.value)
+
+    if (subcommand === 'config' && isMutatingGitConfigInvocation(subArgs)) {
+      return 'Bulkhead guard blocked mutating "git config" inside a worker sandbox because repository config is shared with the main repository and can alter hooks or behavior across worktrees. Safe alternative: inspect configuration read-only with "git config --get <key>" or "git config --list".'
+    }
 
     if (subcommand === 'add') {
       const hasAllFlag = subArgs.some(
@@ -774,7 +1285,7 @@ function inspectBulkheadHazardInSegment(tokens: readonly ShellToken[]): string |
 
     if (subcommand === 'worktree') {
       const worktreeAction = subArgs[0]?.toLowerCase()
-      if (worktreeAction === 'remove' || worktreeAction === 'prune') {
+      if (worktreeAction !== undefined && BLOCKED_GIT_WORKTREE_ACTIONS.has(worktreeAction)) {
         return `Bulkhead guard blocked "git worktree ${worktreeAction}" from inside a worker sandbox. Safe alternative: leave worktree lifecycle management to the coordinator WorktreePool.`
       }
     }
@@ -822,11 +1333,17 @@ function createBulkheadGuardInterceptor(): ToolInterceptors {
 
 export {
   WorktreePool,
+  assertWritableWorkerSandboxSupported,
   computeWorkspaceFileHashes,
   computeWorkspaceTreeHash,
   createBulkheadGuardInterceptor,
+  createWorktreeWorkerBashOperations,
   detectBulkheadBashHazard,
+  resolveWorktreeProtectedPaths,
   type WorktreeLease,
   type WorktreePoolOptions,
-  type WorktreePruneReport
+  type WorktreeProtectedPaths,
+  type WorktreePruneReport,
+  type WorktreeWorkerBashOperationsOptions,
+  type WritableWorkerSandboxSupportOptions
 }

@@ -6,7 +6,11 @@ import * as z from 'zod'
 
 import { defineAgentTool, registerTool } from './contract'
 import { createLocalBashOperations, defaultReadOperations } from './operations'
-import type { ToolApprovalOutcome, ToolApprovalRequest } from './permissions'
+import {
+  SessionApprovalRules,
+  type ToolApprovalOutcome,
+  type ToolApprovalRequest
+} from './permissions'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
@@ -824,5 +828,189 @@ describe('ToolRegistry', () => {
     expect(askAfterModify.result.isError).toBe(false)
     expect(executedCommands).toEqual(['echo trigger-ask'])
     expect(beforeSeenCallIds.filter((id) => id === 'mod-block-write')).toHaveLength(2)
+  })
+
+  it('user creates attenuated child registries when granting rules or denying calls, then permissions never widen and workers stay isolated', async () => {
+    const cwd = await createTemporaryWorkspace('mico-child-isolation-')
+    const signal = new AbortController().signal
+    const parentRules = new SessionApprovalRules()
+    const approvalCalls: ToolApprovalRequest[] = []
+
+    const parent = createWorkspaceTools(cwd, {
+      permissionMode: 'default',
+      sessionRules: parentRules,
+      requestApproval: async (request): Promise<ToolApprovalOutcome> => {
+        approvalCalls.push(request)
+        if (request.toolCallId.includes('worker:worker-a')) {
+          return {
+            approved: true,
+            sessionRule: { scope: 'file_dir', value: '.' }
+          }
+        }
+        if (request.toolCallId.includes('worker:worker-b')) {
+          return false
+        }
+        return true
+      }
+    })
+
+    const childA = parent.createAttenuatedChild(['Read', 'Write', 'NonExistentTool'], {
+      permissionMode: 'acceptEdits',
+      workerId: 'worker-a',
+      role: 'coder',
+      parentToolCallId: 'parent-call-1'
+    })
+    const childB = parent.createAttenuatedChild(['Read', 'Write'], {
+      permissionMode: 'acceptEdits',
+      workerId: 'worker-b',
+      role: 'coder',
+      parentToolCallId: 'parent-call-1'
+    })
+
+    // Monotonic narrowing: parent 'default' can never be widened to 'acceptEdits'.
+    expect(childA.permissionMode).toBe('default')
+    expect(childB.permissionMode).toBe('default')
+    expect(childA.definitions.map((tool) => tool.name)).toEqual(['Read', 'Write'])
+
+    // Worker A grants a session rule on its first Write, auto-approving its second Write.
+    const aFirst = await childA.execute(
+      { toolCallId: 'w-a-1', toolName: 'Write', input: { file_path: 'a1.txt', content: 'one' } },
+      signal
+    )
+    const aSecond = await childA.execute(
+      { toolCallId: 'w-a-2', toolName: 'Write', input: { file_path: 'a2.txt', content: 'two' } },
+      signal
+    )
+    expect(aFirst.result.isError).toBe(false)
+    expect(aSecond.result.isError).toBe(false)
+    expect(parentRules.list()).toEqual([])
+
+    // Worker B does NOT inherit Worker A's session rule and its denial caches only for Worker B.
+    const bFirst = await childB.execute(
+      { toolCallId: 'w-b-1', toolName: 'Write', input: { file_path: 'shared.txt', content: 'x' } },
+      signal
+    )
+    const bSecond = await childB.execute(
+      { toolCallId: 'w-b-2', toolName: 'Write', input: { file_path: 'shared.txt', content: 'x' } },
+      signal
+    )
+    expect(bFirst.result.isError).toBe(true)
+    expect(bSecond.result.isError).toBe(true)
+
+    // Parent is NOT blocked by Worker B's denial cache and still prompts independently.
+    const parentWrite = await parent.execute(
+      {
+        toolCallId: 'p-write',
+        toolName: 'Write',
+        input: { file_path: 'shared.txt', content: 'x' }
+      },
+      signal
+    )
+    expect(parentWrite.result.isError).toBe(false)
+
+    expect(approvalCalls.map((req) => req.toolCallId)).toEqual([
+      'parent-call-1::worker:worker-a:w-a-1',
+      'parent-call-1::worker:worker-b:w-b-1',
+      'p-write'
+    ])
+    expect(approvalCalls[0]?.reason).toContain('[subagent coder (worker-a)]')
+    expect(approvalCalls[1]?.reason).toContain('[subagent coder (worker-b)]')
+  })
+
+  it('user configures cwd, interceptors, and dontAsk on attenuated child when running tools, then parent blocks and fail-closed hold', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-child-main-')
+    const worktreeCwd = await createTemporaryWorkspace('mico-child-wt-')
+    await writeFile(join(mainCwd, 'note.txt'), 'main-content')
+    await writeFile(join(worktreeCwd, 'note.txt'), 'worktree-content')
+    const signal = new AbortController().signal
+    const approvalPrompted = vi.fn<() => Promise<boolean>>(async () => true)
+
+    const parent = createWorkspaceTools(mainCwd, {
+      permissionMode: 'acceptEdits',
+      requestApproval: approvalPrompted,
+      interceptors: {
+        beforeToolCall({ input }) {
+          if (input.file_path === 'parent-blocked.txt') {
+            return { action: 'block', reason: 'Parent policy blocked file.' }
+          }
+          if (input.file_path === 'parent-ask.txt') {
+            return { action: 'ask', reason: 'Parent policy asks before writing.' }
+          }
+          return { action: 'allow' }
+        }
+      }
+    })
+
+    const child = parent.createAttenuatedChild(['Read', 'Write'], {
+      cwd: worktreeCwd,
+      permissionMode: 'acceptEdits',
+      workerId: 'wt-worker',
+      parentToolCallId: 'p-wt',
+      interceptors: {
+        beforeToolCall({ input }) {
+          if (input.file_path === 'child-blocked.txt') {
+            return { action: 'block', reason: 'Child guard blocked file.' }
+          }
+          return { action: 'allow' }
+        }
+      }
+    })
+
+    // Writes execute inside worktreeCwd without touching mainCwd.
+    const wtWrite = await child.execute(
+      {
+        toolCallId: 'wt-w1',
+        toolName: 'Write',
+        input: { file_path: 'note.txt', content: 'updated-wt' }
+      },
+      signal
+    )
+    expect(wtWrite.result.isError).toBe(false)
+    await expect(readFile(join(worktreeCwd, 'note.txt'), 'utf8')).resolves.toBe('updated-wt')
+    await expect(readFile(join(mainCwd, 'note.txt'), 'utf8')).resolves.toBe('main-content')
+
+    // Parent hard-blocks survive child's { action: 'allow' }.
+    const parentBlocked = await child.execute(
+      {
+        toolCallId: 'wt-pb',
+        toolName: 'Write',
+        input: { file_path: 'parent-blocked.txt', content: 'no' }
+      },
+      signal
+    )
+    expect(parentBlocked.trace.errorKind).toBe('blocked')
+    expect(parentBlocked.result.output).toContain('Parent policy blocked file.')
+
+    // Child blocks also apply.
+    const childBlocked = await child.execute(
+      {
+        toolCallId: 'wt-cb',
+        toolName: 'Write',
+        input: { file_path: 'child-blocked.txt', content: 'no' }
+      },
+      signal
+    )
+    expect(childBlocked.trace.errorKind).toBe('blocked')
+    expect(childBlocked.result.output).toContain('Child guard blocked file.')
+
+    // Headless dontAsk child fails closed without invoking requestApproval.
+    const headlessChild = parent.createAttenuatedChild(['Read', 'Write'], {
+      cwd: worktreeCwd,
+      permissionMode: 'default',
+      workerId: 'headless-1',
+      parentToolCallId: 'p-headless',
+      dontAsk: true
+    })
+    const deniedWrite = await headlessChild.execute(
+      {
+        toolCallId: 'hl-w1',
+        toolName: 'Write',
+        input: { file_path: 'parent-ask.txt', content: 'no' }
+      },
+      signal
+    )
+    expect(deniedWrite.result.isError).toBe(true)
+    expect(deniedWrite.trace.errorKind).toBe('denied')
+    expect(approvalPrompted).not.toHaveBeenCalled()
   })
 })

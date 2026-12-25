@@ -10,12 +10,37 @@ const MAX_RESUMABLE_WORKERS = 8
 const SUBAGENT_SPILL_BYTES = 8 * 1024
 /** Inline preview ceiling when a worker report spills to CAS. */
 const SUBAGENT_PREVIEW_CHARS = 2_048
+/** Maximum number of workspace-relative owned path/glob leases per writable subagent call. */
+const MAX_OWNED_PATHS = 32
+/** Maximum character length for a writable subagent's patch verification command. */
+const MAX_VERIFY_COMMAND_CHARS = 1_024
+/** Mutating tools requiring isolated worktrees and exclusive ownedPaths leases. */
+const MUTATING_SUBAGENT_TOOLS: readonly string[] = ['Write', 'Edit', 'Bash']
 
 const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
 type SubagentRoleId = z.infer<typeof SubagentRoleIdSchema>
 
-const BuiltInSubagentRoleSchema = z.enum(['explorer', 'planner', 'verifier', 'adversary'])
+const BuiltInSubagentRoleSchema = z.enum(['explorer', 'planner', 'verifier', 'adversary', 'coder'])
 type BuiltInSubagentRole = z.infer<typeof BuiltInSubagentRoleSchema>
+
+const SubagentOwnedPathSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(512)
+  .refine((value) => !value.includes('\0'), 'Owned path must not contain NUL bytes.')
+  .refine(
+    (value) => !value.startsWith('/') && !value.startsWith('\\') && !/^[A-Za-z]:/.test(value),
+    'Owned path must be workspace-relative.'
+  )
+  .refine(
+    (value) =>
+      !value
+        .replaceAll('\\', '/')
+        .split('/')
+        .some((segment) => segment === '..'),
+    'Owned path must not escape the workspace via "..".'
+  )
 
 const SubagentContextModeSchema = z.enum(['isolated', 'fork'])
 type SubagentContextMode = z.infer<typeof SubagentContextModeSchema>
@@ -135,19 +160,50 @@ const DEFAULT_SUBAGENT_PROFILES = {
     maxInputTokens: 48_000,
     timeoutMs: 120_000,
     canDelegate: false
+  },
+  coder: {
+    id: 'coder',
+    name: 'Coder',
+    description:
+      'Isolated writable implementation specialist operating inside a dedicated worktree with leased file ownership.',
+    instructions:
+      'Implement the assigned changes cleanly inside your isolated worktree, restricting Write and Edit mutations strictly to your leased ownedPaths. Avoid broad process kills or broad git staging. Run focused verification and report exact modified files and verification evidence.',
+    allowedTools: [
+      'Read',
+      'Glob',
+      'Grep',
+      'Edit',
+      'Write',
+      'Bash',
+      'ReadToolResult',
+      'RunToolProgram'
+    ],
+    mcpGate: { readOnlyOnly: true, excludeDestructive: true },
+    contextMode: 'isolated',
+    permissionMode: 'default',
+    maxSteps: 10,
+    maxToolCalls: 32,
+    maxInputTokens: 64_000,
+    timeoutMs: 180_000,
+    canDelegate: false
   }
 } satisfies Readonly<Record<BuiltInSubagentRole, SubagentProfile>>
 
-const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
+const READONLY_BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
   DEFAULT_SUBAGENT_PROFILES.explorer,
   DEFAULT_SUBAGENT_PROFILES.planner,
   DEFAULT_SUBAGENT_PROFILES.verifier,
   DEFAULT_SUBAGENT_PROFILES.adversary
 ]
 
+const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
+  ...READONLY_BUILTIN_SUBAGENT_PROFILES,
+  DEFAULT_SUBAGENT_PROFILES.coder
+]
+
 const DelegateTaskInputSchema = z.strictObject({
   role: SubagentRoleIdSchema.optional().describe(
-    "Subagent profile ID (built-in: 'explorer', 'planner', 'verifier', 'adversary', or a custom registered profile). Defaults to 'explorer' for fresh tasks; optional when resuming via resumeWorkerId."
+    "Subagent profile ID (built-in: 'explorer', 'planner', 'verifier', 'adversary', 'coder', or a custom registered profile). Defaults to 'explorer' for fresh tasks; optional when resuming via resumeWorkerId."
   ),
   task: z
     .string()
@@ -179,7 +235,24 @@ const DelegateTaskInputSchema = z.strictObject({
   ),
   outputFormat: SubagentOutputFormatSchema.optional().describe(
     "Optional report format: 'markdown' (default) or 'json' for validated structured output with one repair retry."
-  )
+  ),
+  ownedPaths: z
+    .array(SubagentOwnedPathSchema)
+    .min(1)
+    .max(MAX_OWNED_PATHS)
+    .optional()
+    .describe(
+      'Workspace-relative file, directory, or glob paths exclusively leased to a writable subagent (required when the profile includes Write, Edit, or Bash).'
+    ),
+  verifyCommand: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_VERIFY_COMMAND_CHARS)
+    .optional()
+    .describe(
+      'Optional deterministic verification command executed against the staged patch transaction before committing writable worker changes into the main workspace.'
+    )
 })
 type DelegateTaskInput = z.infer<typeof DelegateTaskInputSchema>
 
@@ -210,9 +283,16 @@ const DelegateTaskResultSchema = z.strictObject({
   effectiveContextMode: SubagentContextModeSchema.optional(),
   forkFallbackReason: SubagentForkFallbackReasonSchema.optional(),
   resumed: z.boolean().optional(),
+  appliedFiles: z.array(z.string()).optional(),
+  patchCommitted: z.boolean().optional(),
+  patchRolledBack: z.boolean().optional(),
   error: z.string().optional()
 })
 type DelegateTaskResult = z.infer<typeof DelegateTaskResultSchema>
+
+function hasMutatingSubagentTool(allowedTools: readonly string[]): boolean {
+  return allowedTools.some((tool) => MUTATING_SUBAGENT_TOOLS.includes(tool))
+}
 
 /**
  * Monotonic permission attenuation: a child subagent can only narrow its parent's
@@ -308,7 +388,11 @@ export {
   DelegateTaskInputSchema,
   DelegateTaskResultSchema,
   MAX_DELEGATION_DEPTH,
+  MAX_OWNED_PATHS,
   MAX_RESUMABLE_WORKERS,
+  MAX_VERIFY_COMMAND_CHARS,
+  MUTATING_SUBAGENT_TOOLS,
+  READONLY_BUILTIN_SUBAGENT_PROFILES,
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_SPILL_BYTES,
   SubagentContextModeSchema,
@@ -316,6 +400,7 @@ export {
   SubagentForkFallbackReasonSchema,
   SubagentMcpGateSchema,
   SubagentOutputFormatSchema,
+  SubagentOwnedPathSchema,
   SubagentProfileSchema,
   SubagentRoleIdSchema,
   SubagentStatusSchema,
@@ -323,6 +408,7 @@ export {
   attenuatePermissionMode,
   canDelegateAtDepth,
   formatSubagentProgress,
+  hasMutatingSubagentTool,
   intersectAllowedTools,
   parseDelegateTaskResult,
   resolveEffectiveMaxDelegationDepth,

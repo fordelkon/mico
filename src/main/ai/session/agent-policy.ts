@@ -5,6 +5,7 @@ import {
   type CodingAgentOptions,
   type ToolInterceptors
 } from '@mico/coding-agent'
+import { READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/coding-agent/contracts'
 import {
   type AgentSettings,
   HookInputFieldsSchema,
@@ -150,6 +151,15 @@ function createAgentPolicy(
       name: item.name,
       instructions: item.instructions
     })),
+    codeMode: {
+      enabled: true
+    },
+    delegateTask: {
+      enabled: research.enabled,
+      profiles: READONLY_BUILTIN_SUBAGENT_PROFILES,
+      replaceBuiltInProfiles: true,
+      allowFork: research.allowFork
+    },
     autoAllowSafeCommands: permissions.autoAllowSafeCommands,
     protectSensitiveReads: permissions.protectSensitiveReads,
     blockDangerousCommands: permissions.blockDangerousCommands,

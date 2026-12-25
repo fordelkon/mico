@@ -28,7 +28,8 @@ import { createGlobTool, createGrepTool } from './filesystem/search-tool'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools, type ResearchForkContext } from './workspace-tools'
-import type { ToolApprovalRequest } from './permissions'
+import type { AuthorizationAuditRecord, ToolApprovalRequest } from './permissions'
+import type { ProgramTaintSummary } from './tool-program'
 
 afterEach(removeTemporaryPaths)
 
@@ -1610,5 +1611,81 @@ describe('Delegated research', () => {
     } finally {
       await harness.dispose()
     }
+  })
+
+  it('user runs parallel research with hooks and taint tracking when workers call tools, then extraRegistry enforces hooks and isolates approvals', async () => {
+    const cwd = await createTemporaryWorkspace('mico-delegate-extra-hooks-')
+    await writeFile(join(cwd, 'a.txt'), 'alpha-file', 'utf8')
+    await writeFile(join(cwd, 'b.txt'), 'beta-file', 'utf8')
+
+    const interceptedTools: string[] = []
+    const auditedTools: AuthorizationAuditRecord[] = []
+    const observedTaints: ProgramTaintSummary[] = []
+    const approvalRequests: ToolApprovalRequest[] = []
+
+    const registry = createWorkspaceTools(cwd, {
+      onProgramTaintObserved: (summary) => observedTaints.push(summary),
+      onAuthorizationDecision: (record) => auditedTools.push(record),
+      interceptors: {
+        beforeToolCall({ toolName, input }) {
+          interceptedTools.push(toolName)
+          if (toolName === 'Read' && input.file_path === 'b.txt') {
+            return { action: 'ask', reason: 'Approve read of b.txt' }
+          }
+          return { action: 'allow' }
+        }
+      },
+      requestApproval: async (request) => {
+        approvalRequests.push(request)
+        // Deny worker 0, allow worker 1 so denial isolation is proved across parallel workers.
+        return request.toolCallId.includes('research-1')
+      },
+      researchProvider: provider(async (input) => {
+        const lastMessage = input.messages.at(-1)
+        if (lastMessage?.role === 'tool') {
+          return answer(lastMessage.parts.map((part) => `${part.isError}:${part.output}`).join('|'))
+        }
+        const taskText = lastMessage?.parts[0]?.type === 'text' ? lastMessage.parts[0].text : ''
+        if (taskText === 'Task-0') {
+          return response({
+            type: 'tool-input-available',
+            toolCallId: 'prog-0',
+            toolName: 'RunToolProgram',
+            input: { steps: [{ tool: 'Read', input: { file_path: 'b.txt' } }] }
+          })
+        }
+        return response({
+          type: 'tool-input-available',
+          toolCallId: 'prog-1',
+          toolName: 'RunToolProgram',
+          input: {
+            steps: [
+              { tool: 'Read', input: { file_path: 'a.txt' } },
+              { tool: 'Read', input: { file_path: 'b.txt' } }
+            ]
+          }
+        })
+      })
+    })
+
+    const execution = await registry.execute(
+      delegate(['Task-0', 'Task-1']),
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    // extraRegistry enforced parent's interceptors and onAuthorizationDecision for RunToolProgram.
+    expect(interceptedTools).toContain('RunToolProgram')
+    expect(auditedTools.some((record) => record.toolName === 'RunToolProgram')).toBe(true)
+    // Taint observed in worker reads propagated back to parent.
+    expect(observedTaints.some((summary) => summary.privateDataRead)).toBe(true)
+    // Parallel research workers received distinct attributed toolCallIds and isolated denial caches.
+    const approvalIds = approvalRequests.map((req) => req.toolCallId)
+    expect(approvalIds).toHaveLength(2)
+    expect(approvalIds.some((id) => id.startsWith('parent::worker:research-0:'))).toBe(true)
+    expect(approvalIds.some((id) => id.startsWith('parent::worker:research-1:'))).toBe(true)
+    const parsedResults = JSON.parse(execution.result.output)
+    expect(parsedResults[0].report).toContain('Permission denied')
+    expect(parsedResults[1].report).toContain('beta-file')
   })
 })

@@ -1,7 +1,7 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import type { CacheRetention, ChatProvider } from '@mico/ai-providers'
 import type { TurnObservations } from '../context/observations'
-import type { SubagentProfile } from '../contracts/subagent'
+import { canDelegateAtDepth, type SubagentProfile } from '../contracts/subagent'
 import type { MemoryContext } from '../memory/schema'
 import type {
   CodeModeExecutionLimits,
@@ -32,7 +32,7 @@ import { createFoldContextTool, type FoldContextOptions } from './fold-context-t
 import { createMcpTools, type McpSpillObservationHook, type McpTool } from './mcp-tools'
 import { createMemoryTools } from './memory-tools'
 import type { WorkspaceOperations } from './operations'
-import { rememberDenials } from './permissions'
+import { rememberDenials, SessionApprovalRules } from './permissions'
 import { createReadTool } from './filesystem/read-tool'
 import { createReadToolResult } from './read-tool-result'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
@@ -66,14 +66,24 @@ type WorkspaceDelegateTaskOptions = {
   readonly enabled?: boolean
   readonly provider?: ChatProvider
   readonly profiles?: readonly SubagentProfile[]
+  readonly replaceBuiltInProfiles?: boolean
   readonly resolveProvider?: DelegateTaskToolOptions['resolveProvider']
   readonly workerStore?: SubagentWorkerStore
   readonly currentDepth?: number
   readonly maxDelegationDepth?: number
   readonly callerCanDelegate?: DelegateTaskToolOptions['callerCanDelegate']
   readonly allowFork?: boolean
+  readonly dontAsk?: boolean
   readonly createChildRegistry?: DelegateTaskToolOptions['createChildRegistry']
   readonly onSpillArtifact?: DelegateTaskToolOptions['onSpillArtifact']
+  readonly worktreePool?: DelegateTaskToolOptions['worktreePool']
+  readonly fileLeases?: DelegateTaskToolOptions['fileLeases']
+  readonly patchTransaction?: DelegateTaskToolOptions['patchTransaction']
+  readonly runWritableWorker?: DelegateTaskToolOptions['runWritableWorker']
+  readonly onBeforeDelegate?: DelegateTaskToolOptions['onBeforeDelegate']
+  readonly onAfterDelegate?: DelegateTaskToolOptions['onAfterDelegate']
+  readonly rootEvidence?: DelegateTaskToolOptions['rootEvidence']
+  readonly getRootEvidence?: DelegateTaskToolOptions['getRootEvidence']
 }
 
 type WorkspaceToolOptions = ToolRegistryOptions & {
@@ -141,6 +151,9 @@ function createWorkspaceTools(
   const registryOptions: ToolRegistryOptions = {}
   if (options.permissionMode !== undefined) registryOptions.permissionMode = options.permissionMode
   if (requestApproval !== undefined) registryOptions.requestApproval = requestApproval
+  if (options.requestApproval !== undefined) {
+    registryOptions.childBaseRequestApproval = options.requestApproval
+  }
   if (options.classifyPermission !== undefined)
     registryOptions.classifyPermission = options.classifyPermission
   if (options.classifyPermissionTimeoutMs !== undefined)
@@ -260,21 +273,48 @@ function createWorkspaceTools(
       if (mcpToolList) programReads.push(...mcpToolList)
 
       // The desktop shows approvals beside the pending model call. Keep the child's
-      // actual tool name and resolved arguments visible to the user.
-      const readRegistry = (parentToolCallId: string) => {
-        const childOptions: ToolRegistryOptions = { ...registryOptions }
-        if (requestApproval) {
+      // actual tool name and resolved arguments visible to the user, and isolate per-worker
+      // approval attribution and denial caches when parallel workers supply a `workerId`.
+      const readRegistry = (parentToolCallId: string, workerId?: string) => {
+        const childOptions: ToolRegistryOptions = {
+          ...registryOptions,
+          sessionRules: new SessionApprovalRules()
+        }
+        const rawApprover = options.requestApproval
+        if (workerId !== undefined && rawApprover) {
+          childOptions.requestApproval = rememberDenials((call, signal) =>
+            rawApprover(
+              {
+                ...call,
+                toolCallId: `${parentToolCallId}::worker:${workerId}:${call.toolCallId}`
+              },
+              signal
+            )
+          )
+        } else if (requestApproval) {
           childOptions.requestApproval = (call, signal) =>
             requestApproval({ ...call, toolCallId: parentToolCallId }, signal)
         }
         return new ToolRegistry(cwd, reads, childOptions)
       }
-      const programReadRegistry = (parentToolCallId: string) => {
+      const programReadRegistry = (parentToolCallId: string, workerId?: string) => {
         const childOptions: ToolRegistryOptions = { ...registryOptions }
         if (options.createProgramChildInterceptors) {
           childOptions.interceptors = options.createProgramChildInterceptors(parentToolCallId)
         }
-        if (requestApproval) {
+        const rawApprover = options.requestApproval
+        if (workerId !== undefined && rawApprover) {
+          childOptions.sessionRules = new SessionApprovalRules()
+          childOptions.requestApproval = rememberDenials((call, signal) =>
+            rawApprover(
+              {
+                ...call,
+                toolCallId: `${parentToolCallId}::worker:${workerId}:${call.toolCallId}`
+              },
+              signal
+            )
+          )
+        } else if (requestApproval) {
           childOptions.requestApproval = (call, signal) =>
             requestApproval({ ...call, toolCallId: parentToolCallId }, signal)
         }
@@ -360,6 +400,12 @@ function createWorkspaceTools(
         if (options.telemetry !== undefined) {
           researchOptions.telemetry = options.telemetry
         }
+        if (options.getProgramInitialTaint !== undefined) {
+          researchOptions.getInitialTaint = options.getProgramInitialTaint
+        }
+        if (options.onProgramTaintObserved !== undefined) {
+          researchOptions.onTaintObserved = options.onProgramTaintObserved
+        }
         tools.push(
           registerTool(
             createDelegateResearchTool(
@@ -417,12 +463,18 @@ function createWorkspaceTools(
   const delegateAllowedByFilter =
     (options.includeTools === undefined || options.includeTools.includes('DelegateTask')) &&
     !options.excludeTools?.includes('DelegateTask')
+  const delegateDepthAllowed = canDelegateAtDepth(
+    options.delegateTask?.currentDepth ?? 0,
+    options.delegateTask?.maxDelegationDepth,
+    options.delegateTask?.callerCanDelegate
+  )
   if (
     profile === 'full' &&
     cwd &&
     options.delegateTask?.enabled &&
     delegateProvider &&
-    delegateAllowedByFilter
+    delegateAllowedByFilter &&
+    delegateDepthAllowed
   ) {
     const parentRegistry = new ToolRegistry(cwd, [...tools], registryOptions)
     const delegateTool = registerTool(
@@ -434,17 +486,29 @@ function createWorkspaceTools(
         maxDelegationDepth: options.delegateTask.maxDelegationDepth,
         callerCanDelegate: options.delegateTask.callerCanDelegate,
         profiles: options.delegateTask.profiles,
+        replaceBuiltInProfiles: options.delegateTask.replaceBuiltInProfiles,
         resolveProvider: options.delegateTask.resolveProvider,
         parentModelKey: options.parentModelKey,
         projectInstructions: options.projectInstructions,
         cacheRetention: options.cacheRetention,
         allowFork: options.delegateTask.allowFork,
+        dontAsk: options.delegateTask.dontAsk,
         getForkContext: options.getResearchForkContext,
         telemetry: options.telemetry,
         workerStore: options.delegateTask.workerStore,
         onSpillArtifact: options.delegateTask.onSpillArtifact,
         parentObservations: options.observations,
         mcpToolCatalog: options.mcpTools,
+        getInitialTaint: options.getProgramInitialTaint,
+        onTaintObserved: options.onProgramTaintObserved,
+        worktreePool: options.delegateTask.worktreePool,
+        fileLeases: options.delegateTask.fileLeases,
+        patchTransaction: options.delegateTask.patchTransaction,
+        runWritableWorker: options.delegateTask.runWritableWorker,
+        onBeforeDelegate: options.delegateTask.onBeforeDelegate,
+        onAfterDelegate: options.delegateTask.onAfterDelegate,
+        rootEvidence: options.delegateTask.rootEvidence,
+        getRootEvidence: options.delegateTask.getRootEvidence,
         createChildRegistry: options.delegateTask.createChildRegistry
       })
     )

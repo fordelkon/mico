@@ -40,9 +40,14 @@ import {
   ToolValidationError,
   type RegisteredAgentTool
 } from './contract'
+import { SessionApprovalRules } from './permissions'
 import { createReadToolResult } from './read-tool-result'
 import { ToolRegistry } from './registry'
-import { createToolProgram } from './tool-program'
+import {
+  createToolProgram,
+  type ProgramTaintSummary,
+  type ToolProgramOptions
+} from './tool-program'
 
 const MAX_TASKS_PER_TURN = 6
 const MAX_MODEL_STEPS = 5
@@ -398,6 +403,10 @@ type DelegateResearchToolOptions = {
   maxTotalWorkerTokens?: number
   /** Consecutive identical worker failures before circuit-breaking subsequent tasks/calls (default 3). */
   maxConsecutiveFailures?: number
+  /** Optional initial taint snapshot inherited from parent turn into the worker's RunToolProgram. */
+  getInitialTaint?: ToolProgramOptions['getInitialTaint']
+  /** Optional taint propagation callback notifying parent when a research worker reads workspace files. */
+  onTaintObserved?: ToolProgramOptions['onTaintObserved']
 }
 
 /**
@@ -485,24 +494,54 @@ interface WorkerReadRegistry {
   executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]>
 }
 
+interface WorkerReadTaintHooks {
+  readonly getInitialTaint?: ToolProgramOptions['getInitialTaint']
+  readonly onTaintObserved?: ToolProgramOptions['onTaintObserved']
+}
+
 /**
  * Builds a strictly read-only worker tool registry wrapping the parent's authorized
  * read registry (`Read`, `Glob`, `Grep`) plus worker-scoped `ReadToolResult` (bound to
- * this worker's own `TurnObservations`) and `RunToolProgram` (backed by `baseReads`).
+ * this worker's own `TurnObservations`) and `RunToolProgram` (backed by `baseReads`),
+ * inheriting parent's interceptors and authorization audit hooks via `createBoundRegistry`.
  */
 function createWorkerReadRegistry(
   baseReads: ToolRegistry,
-  workerObservations: TurnObservations
+  workerObservations: TurnObservations,
+  taintHooks?: WorkerReadTaintHooks
 ): WorkerReadRegistry {
+  const initialTaint = taintHooks?.getInitialTaint?.()
+  let observedPrivate = Boolean(initialTaint?.privateDataRead)
+  let observedUntrusted = Boolean(initialTaint?.untrustedExternalIngested)
+  const reportTaint = (summary: ProgramTaintSummary): void => {
+    observedPrivate = observedPrivate || summary.privateDataRead
+    observedUntrusted = observedUntrusted || summary.untrustedExternalIngested
+    if (summary.privateDataRead || summary.untrustedExternalIngested) {
+      taintHooks?.onTaintObserved?.({
+        privateDataRead: observedPrivate,
+        untrustedExternalIngested: observedUntrusted
+      })
+    }
+  }
+
   const baseNames = new Set(baseReads.definitions.map((definition) => definition.name))
   const extraTools: RegisteredAgentTool[] = []
   if (!baseNames.has('ReadToolResult')) {
     extraTools.push(registerTool(createReadToolResult(workerObservations)))
   }
   if (!baseNames.has('RunToolProgram')) {
-    extraTools.push(registerTool(createToolProgram(() => baseReads)))
+    const programOptions: ToolProgramOptions = {
+      getInitialTaint: () => ({
+        privateDataRead: observedPrivate,
+        untrustedExternalIngested: observedUntrusted
+      }),
+      onTaintObserved: reportTaint
+    }
+    extraTools.push(registerTool(createToolProgram(() => baseReads, programOptions)))
   }
-  const extraRegistry = new ToolRegistry('(research-worker)', extraTools)
+  const extraRegistry = baseReads.createBoundRegistry(extraTools, {
+    sessionRules: new SessionApprovalRules()
+  })
   const extraNames = new Set(extraRegistry.definitions.map((definition) => definition.name))
   const definitions = [...baseReads.definitions, ...extraRegistry.definitions]
   const historyBudgets = new Map<string, number>()
@@ -511,6 +550,19 @@ function createWorkerReadRegistry(
   }
   for (const definition of extraRegistry.definitions) {
     historyBudgets.set(definition.name, WORKER_EXTRA_TOOL_HISTORY_BYTES)
+  }
+
+  const recordDirectTaint = (executions: readonly ToolExecution[]): void => {
+    for (const execution of executions) {
+      if (execution.result.isError) continue
+      if (
+        execution.result.toolName === 'Read' ||
+        execution.result.toolName === 'Grep' ||
+        execution.result.toolName === 'ReadToolResult'
+      ) {
+        reportTaint({ privateDataRead: true, untrustedExternalIngested: false })
+      }
+    }
   }
 
   return {
@@ -524,8 +576,16 @@ function createWorkerReadRegistry(
         if (extraNames.has(call.toolName)) hasExtra = true
         else hasBase = true
       }
-      if (!hasExtra) return baseReads.executeBatch(request)
-      if (!hasBase) return extraRegistry.executeBatch(request)
+      if (!hasExtra) {
+        const settled = await baseReads.executeBatch(request)
+        recordDirectTaint(settled)
+        return settled
+      }
+      if (!hasBase) {
+        const settled = await extraRegistry.executeBatch(request)
+        recordDirectTaint(settled)
+        return settled
+      }
 
       const segments: Array<{ isExtra: boolean; calls: ToolCall[] }> = []
       for (const call of calls) {
@@ -544,6 +604,7 @@ function createWorkerReadRegistry(
         const settled = segment.isExtra
           ? await extraRegistry.executeBatch(segmentRequest)
           : await baseReads.executeBatch(segmentRequest)
+        recordDirectTaint(settled)
         executions.push(...settled)
       }
       return executions
@@ -590,6 +651,8 @@ interface InvestigateConfig {
   readonly requirePremiseVerdicts: boolean
   readonly requiredMemoryPremises: readonly RequiredMemoryPremise[]
   readonly telemetry?: TelemetryContext
+  readonly getInitialTaint?: ToolProgramOptions['getInitialTaint']
+  readonly onTaintObserved?: ToolProgramOptions['onTaintObserved']
   readonly onUsage: (usage: ProviderUsage | undefined) => void
   readonly getMidRunStopReason: (step: number) => string | null
 }
@@ -615,6 +678,8 @@ async function investigate(config: InvestigateConfig): Promise<InvestigateOutcom
     requirePremiseVerdicts,
     requiredMemoryPremises,
     telemetry,
+    getInitialTaint,
+    onTaintObserved,
     onUsage,
     getMidRunStopReason
   } = config
@@ -663,7 +728,10 @@ async function investigate(config: InvestigateConfig): Promise<InvestigateOutcom
   }
 
   const workerObservations = new TurnObservations()
-  const workerReads = createWorkerReadRegistry(baseReads, workerObservations)
+  const workerReads = createWorkerReadRegistry(baseReads, workerObservations, {
+    getInitialTaint,
+    onTaintObserved
+  })
 
   // CRITICAL KV-CACHE INVARIANT: in fork mode, keep the parent's verbatim Token-0 tool
   // definitions so the prefix matches byte-for-byte, while runtime execution stays pinned
@@ -865,7 +933,7 @@ async function investigate(config: InvestigateConfig): Promise<InvestigateOutcom
 /** A fresh registry owns the delegation budget for one admitted parent turn. */
 function createDelegateResearchTool(
   provider: ChatProvider,
-  readRegistry: (parentToolCallId: string) => ToolRegistry,
+  readRegistry: (parentToolCallId: string, workerId?: string) => ToolRegistry,
   projectInstructions?: string,
   options?: DelegateResearchToolOptions
 ) {
@@ -967,7 +1035,7 @@ function createDelegateResearchTool(
           `Only ${tasksLeft} research worker(s) remain for this turn. Inspect the workspace directly or submit fewer tasks.`
         )
       tasksLeft -= tasks.length
-      const baseReads = readRegistry(context.toolCallId)
+      const sharedBaseReads = tasks.length === 1 ? readRegistry(context.toolCallId) : undefined
       const sharedPrefixKey = `research-${context.toolCallId}`
       const formattedPremises =
         premises && premises.length > 0 ? formatStructuredPremises(premises) : ''
@@ -1047,9 +1115,12 @@ function createDelegateResearchTool(
                 )
               : undefined
 
+            const taskBaseReads =
+              sharedBaseReads ?? readRegistry(context.toolCallId, `research-${index}`)
+
             const outcome = await investigate({
               provider: workerProvider,
-              baseReads,
+              baseReads: taskBaseReads,
               task: assignedTask,
               signal,
               sharedPrefixKey,
@@ -1062,6 +1133,8 @@ function createDelegateResearchTool(
               requirePremiseVerdicts,
               requiredMemoryPremises,
               telemetry: workerTelemetry,
+              getInitialTaint: options?.getInitialTaint,
+              onTaintObserved: options?.onTaintObserved,
               onUsage: (stepUsage) => {
                 const prevTokens = effectiveUsageTokens(taskUsage)
                 taskUsage = addProviderUsage(taskUsage, stepUsage)

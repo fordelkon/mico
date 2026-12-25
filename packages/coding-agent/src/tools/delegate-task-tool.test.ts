@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createTelemetryCollector } from '@mico/agent-core'
 import {
@@ -11,6 +11,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import { TurnObservations } from '../context/observations'
 import {
+  BUILTIN_SUBAGENT_PROFILES,
   DEFAULT_SUBAGENT_PROFILES,
   MAX_DELEGATION_DEPTH,
   MAX_RESUMABLE_WORKERS,
@@ -18,23 +19,28 @@ import {
   SUBAGENT_SPILL_BYTES,
   type SubagentProfile
 } from '../contracts/subagent'
+import { FileLeaseRegistry } from '../workspace/file-leases'
+import { WorktreePool } from '../workspace/worktree-pool'
 import { createBashTool } from './bash-tool'
 import { registerTool } from './contract'
 import {
   createDelegateTaskTool,
   SubagentWorkerStore,
-  type ChildRegistryRequest
+  type ChildRegistryRequest,
+  type SubagentAfterDelegateContext,
+  type SubagentBeforeDelegateContext
 } from './delegate-task-tool'
 import { createEditTool } from './filesystem/edit-tool'
 import { createReadTool } from './filesystem/read-tool'
 import { createGlobTool, createGrepTool } from './filesystem/search-tool'
 import { createWriteTool } from './filesystem/write-tool'
 import { createMcpTools, type McpTool } from './mcp-tools'
+import { type AuthorizationAuditRecord } from './permissions'
 import { createReadToolResult } from './read-tool-result'
-import { ToolRegistry } from './registry'
+import { ToolRegistry, type ToolRegistryOptions } from './registry'
 import { createTaskProgressTools } from './task-progress-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
-import { createToolProgram } from './tool-program'
+import { createToolProgram, type ProgramTaintSummary } from './tool-program'
 
 afterEach(removeTemporaryPaths)
 
@@ -48,7 +54,11 @@ async function* streamParts(...parts: ProviderStreamPart[]): AsyncIterable<Provi
 
 function buildParentRegistry(
   cwd: string,
-  options: { includeWrites?: boolean; mcpTools?: readonly McpTool[] } = {}
+  options: {
+    includeWrites?: boolean
+    mcpTools?: readonly McpTool[]
+    registryOptions?: ToolRegistryOptions
+  } = {}
 ) {
   const observations = new TurnObservations()
   const readTool = registerTool(createReadTool())
@@ -77,7 +87,7 @@ function buildParentRegistry(
   if (options.mcpTools?.length) {
     tools.push(...createMcpTools(options.mcpTools))
   }
-  return { registry: new ToolRegistry(cwd, tools), observations }
+  return { registry: new ToolRegistry(cwd, tools, options.registryOptions), observations }
 }
 
 describe('DelegateTask programmable role-based subagents', () => {
@@ -700,5 +710,550 @@ describe('DelegateTask programmable role-based subagents', () => {
     const finished = await inFlightPromise
     expect(finished.result.isError).toBe(false)
     expect(workerStore.isInFlight('wrk-mutex-1')).toBe(false)
+  })
+
+  it('user delegates without custom child registry when running RunToolProgram, then attenuation, hooks, audit, and taint hold', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-fallback-')
+    await writeFile(join(cwd, 'secret.txt'), 'classified-line\n', 'utf8')
+    const interceptedTools: string[] = []
+    const auditRecords: AuthorizationAuditRecord[] = []
+    const observedTaints: ProgramTaintSummary[] = []
+
+    const { registry: parentRegistry } = buildParentRegistry(cwd, {
+      registryOptions: {
+        permissionMode: 'default',
+        interceptors: {
+          beforeToolCall({ toolName }) {
+            interceptedTools.push(toolName)
+            return { action: 'allow' }
+          }
+        },
+        onAuthorizationDecision(record) {
+          auditRecords.push(record)
+        }
+      }
+    })
+
+    let step = 0
+    const delegateTool = registerTool(
+      createDelegateTaskTool({
+        provider: makeProvider(async () => {
+          step += 1
+          if (step === 1) {
+            return streamParts(
+              {
+                type: 'tool-input-available',
+                toolCallId: 'prog-call-1',
+                toolName: 'RunToolProgram',
+                input: {
+                  steps: [{ tool: 'Read', input: { file_path: 'secret.txt' } }]
+                }
+              },
+              providerFinish({ reason: 'tool-calls' })
+            )
+          }
+          return streamParts(
+            { type: 'text-delta', id: 'done', delta: 'Read completed via RunToolProgram.' },
+            providerFinish({ reason: 'stop' })
+          )
+        }),
+        parentRegistry,
+        parentPermissionMode: 'default',
+        getInitialTaint: () => ({ privateDataRead: false, untrustedExternalIngested: true }),
+        onTaintObserved: (summary) => observedTaints.push(summary),
+        createWorkerId: () => 'wrk-fallback-1'
+      })
+    )
+
+    const hostRegistry = new ToolRegistry(cwd, [delegateTool])
+    const exec = await hostRegistry.execute(
+      {
+        toolCallId: 'call-fallback',
+        toolName: 'DelegateTask',
+        input: { role: 'explorer', task: 'Read secret.txt via RunToolProgram.' }
+      },
+      new AbortController().signal
+    )
+
+    expect(exec.result.isError).toBe(false)
+    // extraRegistry inherited parent's interceptors and onAuthorizationDecision for RunToolProgram.
+    expect(interceptedTools).toContain('RunToolProgram')
+    expect(interceptedTools).toContain('Read')
+    expect(auditRecords.some((rec) => rec.toolName === 'RunToolProgram')).toBe(true)
+    // Worker RunToolProgram inherited parent untrusted taint and propagated private read back.
+    expect(observedTaints.at(-1)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true
+    })
+  })
+
+  it('user delegates to coder role when ownedPaths or worktree isolation fails, then execution refuses without touching main workspace', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-coder-guard-')
+    await writeFile(join(cwd, 'app.ts'), 'export const value = 1\n', 'utf8')
+    const { registry: parentRegistry } = buildParentRegistry(cwd, {
+      includeWrites: true,
+      registryOptions: { permissionMode: 'acceptEdits' }
+    })
+
+    expect(BUILTIN_SUBAGENT_PROFILES.map((p) => p.id)).toContain('coder')
+    expect(DEFAULT_SUBAGENT_PROFILES.coder.allowedTools).toEqual([
+      'Read',
+      'Glob',
+      'Grep',
+      'Edit',
+      'Write',
+      'Bash',
+      'ReadToolResult',
+      'RunToolProgram'
+    ])
+
+    let providerCalls = 0
+    const provider = makeProvider(async () => {
+      providerCalls += 1
+      return streamParts(
+        { type: 'text-delta', id: 'x', delta: 'should not run' },
+        providerFinish({ reason: 'stop' })
+      )
+    })
+
+    // 1. Missing ownedPaths and missing worktree isolation both fail closed.
+    const unisolatedTool = registerTool(
+      createDelegateTaskTool({
+        provider,
+        parentRegistry,
+        parentPermissionMode: 'acceptEdits'
+      })
+    )
+    const unisolatedHost = new ToolRegistry(cwd, [unisolatedTool])
+
+    const missingPaths = await unisolatedHost.execute(
+      {
+        toolCallId: 'coder-no-paths',
+        toolName: 'DelegateTask',
+        input: { role: 'coder', task: 'Edit app.ts.' }
+      },
+      new AbortController().signal
+    )
+    expect(missingPaths.result.isError).toBe(true)
+    expect(missingPaths.result.output).toContain('ownedPaths')
+
+    const noIsolation = await unisolatedHost.execute(
+      {
+        toolCallId: 'coder-no-wt',
+        toolName: 'DelegateTask',
+        input: { role: 'coder', task: 'Edit app.ts.', ownedPaths: ['app.ts'] }
+      },
+      new AbortController().signal
+    )
+    expect(noIsolation.result.isError).toBe(true)
+    expect(noIsolation.result.output).toContain('isolated worktree')
+    expect(providerCalls).toBe(0)
+
+    // 2. When WorktreePool acquisition fails (pool exhausted), refuses to fall back to mainCwd and releases leases.
+    const poolDir = await createTemporaryWorkspace('mico-wt-pool-full-')
+    const worktreePool = new WorktreePool({
+      mainCwd: cwd,
+      poolRootDir: poolDir,
+      maxActiveWorktrees: 1
+    })
+    const fileLeases = new FileLeaseRegistry()
+    await worktreePool.acquire('preexisting-occupant')
+    try {
+      const exhaustedTool = registerTool(
+        createDelegateTaskTool({
+          provider,
+          parentRegistry,
+          parentPermissionMode: 'acceptEdits',
+          worktreePool,
+          fileLeases,
+          createWorkerId: () => 'wrk-coder-exhausted'
+        })
+      )
+      const exhaustedHost = new ToolRegistry(cwd, [exhaustedTool])
+      const exhaustedExec = await exhaustedHost.execute(
+        {
+          toolCallId: 'coder-wt-fail',
+          toolName: 'DelegateTask',
+          input: { role: 'coder', task: 'Edit app.ts.', ownedPaths: ['app.ts'] }
+        },
+        new AbortController().signal
+      )
+      const parsed = parseDelegateTaskResult(exhaustedExec.result.output)
+      expect(parsed?.status).toBe('failed')
+      expect(parsed?.error).toContain('Worktree isolation failed')
+      expect(providerCalls).toBe(0)
+      expect(fileLeases.listActiveWorkers()).toEqual([])
+      await expect(readFile(join(cwd, 'app.ts'), 'utf8')).resolves.toBe('export const value = 1\n')
+    } finally {
+      await worktreePool.cleanupAll()
+    }
+  })
+
+  it('user runs coder in isolated worktree when editing leased and unleased paths, then leases, bulkhead, and patch commit enforce isolation', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-coder-e2e-')
+    const poolDir = await createTemporaryWorkspace('mico-subagent-coder-pool-')
+    await writeFile(join(cwd, 'allowed.ts'), 'export const answer = 1\n', 'utf8')
+    await writeFile(join(cwd, 'other.ts'), 'export const untouched = true\n', 'utf8')
+
+    const worktreePool = new WorktreePool({ mainCwd: cwd, poolRootDir: poolDir })
+    const fileLeases = new FileLeaseRegistry()
+    const { registry: parentRegistry } = buildParentRegistry(cwd, {
+      includeWrites: true,
+      registryOptions: {
+        permissionMode: 'acceptEdits',
+        requestApproval: async () => true
+      }
+    })
+
+    const observedToolOutputs: string[] = []
+    let step = 0
+    const delegateTool = registerTool(
+      createDelegateTaskTool({
+        provider: makeProvider(async (input) => {
+          step += 1
+          const lastMsg = input.messages.at(-1)
+          if (lastMsg?.role === 'tool') {
+            for (const part of lastMsg.parts) {
+              observedToolOutputs.push(`${part.toolName}:${part.isError}:${part.output}`)
+            }
+          }
+          if (step === 1) {
+            return streamParts(
+              {
+                type: 'tool-input-available',
+                toolCallId: 'bad-lease-write',
+                toolName: 'Write',
+                input: { file_path: 'other.ts', content: 'export const untouched = false\n' }
+              },
+              {
+                type: 'tool-input-available',
+                toolCallId: 'bad-bulkhead-bash',
+                toolName: 'Bash',
+                input: { command: 'pkill node' }
+              },
+              {
+                type: 'tool-input-available',
+                toolCallId: 'good-leased-write',
+                toolName: 'Write',
+                input: { file_path: 'allowed.ts', content: 'export const answer = 42\n' }
+              },
+              providerFinish({ reason: 'tool-calls' })
+            )
+          }
+          return streamParts(
+            { type: 'text-delta', id: 'ok', delta: 'Updated allowed.ts cleanly.' },
+            providerFinish({ reason: 'stop' })
+          )
+        }),
+        parentRegistry,
+        parentPermissionMode: 'acceptEdits',
+        worktreePool,
+        fileLeases,
+        patchTransaction: {
+          runVerifyCommand: async () => ({ exitCode: 0, stdout: '1 passed\n', stderr: '' })
+        },
+        createWorkerId: () => 'wrk-coder-1'
+      })
+    )
+
+    try {
+      const hostRegistry = new ToolRegistry(cwd, [delegateTool])
+      const exec = await hostRegistry.execute(
+        {
+          toolCallId: 'call-coder-e2e',
+          toolName: 'DelegateTask',
+          input: {
+            role: 'coder',
+            task: 'Update answer in allowed.ts to 42.',
+            ownedPaths: ['allowed.ts'],
+            verifyCommand: 'pnpm test'
+          }
+        },
+        new AbortController().signal
+      )
+
+      expect(exec.result.isError).toBe(false)
+      const parsed = parseDelegateTaskResult(exec.result.output)
+      expect(parsed).toMatchObject({
+        workerId: 'wrk-coder-1',
+        role: 'coder',
+        status: 'completed',
+        appliedFiles: ['allowed.ts'],
+        patchCommitted: true,
+        patchRolledBack: false
+      })
+      expect(observedToolOutputs.some((line) => line.includes('File lease violation'))).toBe(true)
+      expect(observedToolOutputs.some((line) => line.includes('Bulkhead guard blocked'))).toBe(true)
+      await expect(readFile(join(cwd, 'allowed.ts'), 'utf8')).resolves.toBe(
+        'export const answer = 42\n'
+      )
+      await expect(readFile(join(cwd, 'other.ts'), 'utf8')).resolves.toBe(
+        'export const untouched = true\n'
+      )
+      expect(worktreePool.listActive()).toHaveLength(0)
+      expect(fileLeases.listActiveWorkers()).toEqual([])
+    } finally {
+      await worktreePool.cleanupAll()
+    }
+  })
+
+  it('user fails verification or aborts when writable coder runs, then main workspace stays unchanged and worktrees and leases clean up', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-coder-abort-')
+    const poolDir = await createTemporaryWorkspace('mico-subagent-coder-abort-pool-')
+    await writeFile(join(cwd, 'target.ts'), 'export const v = 1\n', 'utf8')
+
+    const worktreePool = new WorktreePool({ mainCwd: cwd, poolRootDir: poolDir })
+    const fileLeases = new FileLeaseRegistry()
+    const { registry: parentRegistry } = buildParentRegistry(cwd, {
+      includeWrites: true,
+      registryOptions: {
+        permissionMode: 'acceptEdits',
+        requestApproval: async () => true
+      }
+    })
+
+    // 1. Failing verifyCommand rolls back mainCwd byte-for-byte and releases worktree + leases.
+    let failVerifyStep = 0
+    const verifyFailTool = registerTool(
+      createDelegateTaskTool({
+        provider: makeProvider(async () => {
+          failVerifyStep += 1
+          if (failVerifyStep === 1) {
+            return streamParts(
+              {
+                type: 'tool-input-available',
+                toolCallId: 'w-fail-verify',
+                toolName: 'Write',
+                input: { file_path: 'target.ts', content: 'export const v = 999\n' }
+              },
+              providerFinish({ reason: 'tool-calls' })
+            )
+          }
+          return streamParts(
+            { type: 'text-delta', id: 'done', delta: 'Edited target.ts.' },
+            providerFinish({ reason: 'stop' })
+          )
+        }),
+        parentRegistry,
+        parentPermissionMode: 'acceptEdits',
+        worktreePool,
+        fileLeases,
+        patchTransaction: {
+          runVerifyCommand: async () => ({ exitCode: 1, stdout: '', stderr: 'test failed' })
+        },
+        createWorkerId: () => 'wrk-coder-verify-fail'
+      })
+    )
+
+    try {
+      const verifyFailHost = new ToolRegistry(cwd, [verifyFailTool])
+      const verifyFailExec = await verifyFailHost.execute(
+        {
+          toolCallId: 'call-verify-fail',
+          toolName: 'DelegateTask',
+          input: {
+            role: 'coder',
+            task: 'Change v to 999.',
+            ownedPaths: ['target.ts'],
+            verifyCommand: 'pnpm test'
+          }
+        },
+        new AbortController().signal
+      )
+      const verifyParsed = parseDelegateTaskResult(verifyFailExec.result.output)
+      expect(verifyParsed).toMatchObject({
+        status: 'failed',
+        patchCommitted: false,
+        patchRolledBack: true
+      })
+      await expect(readFile(join(cwd, 'target.ts'), 'utf8')).resolves.toBe('export const v = 1\n')
+      expect(worktreePool.listActive()).toHaveLength(0)
+      expect(fileLeases.listActiveWorkers()).toEqual([])
+
+      // 2. Parent AbortSignal drains active writable worker and cleans up worktree + leases.
+      const started = Promise.withResolvers<void>()
+      const workerStore = new SubagentWorkerStore()
+      const abortTool = registerTool(
+        createDelegateTaskTool({
+          provider: makeProvider(async ({ signal }) => {
+            started.resolve()
+            await new Promise<void>((resolveWait) => {
+              signal.addEventListener('abort', () => resolveWait(), { once: true })
+            })
+            signal.throwIfAborted()
+            return streamParts(providerFinish({ reason: 'stop' }))
+          }),
+          parentRegistry,
+          parentPermissionMode: 'acceptEdits',
+          worktreePool,
+          fileLeases,
+          workerStore,
+          createWorkerId: () => 'wrk-coder-abort'
+        })
+      )
+      const abortHost = new ToolRegistry(cwd, [abortTool])
+      const parentController = new AbortController()
+      const pending = abortHost.execute(
+        {
+          toolCallId: 'call-abort',
+          toolName: 'DelegateTask',
+          input: { role: 'coder', task: 'Work until aborted.', ownedPaths: ['target.ts'] }
+        },
+        parentController.signal
+      )
+      await started.promise
+      expect(worktreePool.listActive()).toHaveLength(1)
+      expect(fileLeases.listActiveWorkers()).toEqual(['wrk-coder-abort'])
+      parentController.abort()
+      await expect(pending).rejects.toThrow(/abort/i)
+      expect(worktreePool.listActive()).toHaveLength(0)
+      expect(fileLeases.listActiveWorkers()).toEqual([])
+      expect(workerStore.isInFlight('wrk-coder-abort')).toBe(false)
+    } finally {
+      await worktreePool.cleanupAll()
+    }
+  })
+
+  it('user sets delegation handoff hooks with rootEvidence when delegating, then hooks audit and redact without leaking rootEvidence', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-handoff-')
+    const { registry: parentRegistry } = buildParentRegistry(cwd)
+    const rootSecret = 'HOST_ONLY_ROOT_EVIDENCE_DO_NOT_LEAK'
+    const seenBefore: SubagentBeforeDelegateContext[] = []
+    const seenAfter: SubagentAfterDelegateContext[] = []
+    const seenWorkerPrompts: string[] = []
+    let providerCalls = 0
+
+    const delegateTool = registerTool(
+      createDelegateTaskTool({
+        provider: makeProvider(async (input) => {
+          providerCalls += 1
+          seenWorkerPrompts.push(JSON.stringify(input.messages))
+          return streamParts(
+            { type: 'text-delta', id: 'r', delta: 'SENSITIVE_WORKER_SUMMARY' },
+            providerFinish({ reason: 'stop' })
+          )
+        }),
+        parentRegistry,
+        rootEvidence: { origin: rootSecret },
+        onBeforeDelegate: (ctx) => {
+          seenBefore.push(ctx)
+          if (ctx.task.includes('FORBIDDEN')) {
+            return { action: 'block', reason: 'Outbound classifier blocked forbidden task.' }
+          }
+          return { action: 'allow' }
+        },
+        onAfterDelegate: (ctx) => {
+          seenAfter.push(ctx)
+          if (ctx.rawReport?.includes('SENSITIVE')) {
+            return { action: 'redact', summary: '[REDACTED_BY_AFTER_HOOK]' }
+          }
+          return { action: 'allow' }
+        }
+      })
+    )
+
+    const hostRegistry = new ToolRegistry(cwd, [delegateTool])
+    const blocked = await hostRegistry.execute(
+      {
+        toolCallId: 'call-handoff-block',
+        toolName: 'DelegateTask',
+        input: { role: 'explorer', task: 'Do FORBIDDEN exfiltration.' }
+      },
+      new AbortController().signal
+    )
+    expect(blocked.result.isError).toBe(true)
+    expect(blocked.trace.errorKind).toBe('blocked')
+    expect(blocked.result.output).toContain('Outbound classifier blocked forbidden task.')
+    expect(providerCalls).toBe(0)
+    expect(seenBefore[0]?.rootEvidence).toEqual({ origin: rootSecret })
+
+    const allowed = await hostRegistry.execute(
+      {
+        toolCallId: 'call-handoff-redact',
+        toolName: 'DelegateTask',
+        input: { role: 'explorer', task: 'Inspect safe module.' }
+      },
+      new AbortController().signal
+    )
+    expect(allowed.result.isError).toBe(false)
+    expect(providerCalls).toBe(1)
+    // rootEvidence is strictly host-side and never injected into the worker prompt.
+    expect(seenWorkerPrompts[0]).not.toContain(rootSecret)
+    expect(seenAfter[0]?.rootEvidence).toEqual({ origin: rootSecret })
+    expect(parseDelegateTaskResult(allowed.result.output)?.summary).toBe('[REDACTED_BY_AFTER_HOOK]')
+  })
+
+  it('user enables nested delegation on a profile when below maxDepth, then grandchild runs at incremented depth and stops at limit', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-nested-')
+    await writeFile(join(cwd, 'data.txt'), 'nested-fact\n', 'utf8')
+    const { registry: parentRegistry } = buildParentRegistry(cwd)
+
+    const leadProfile: SubagentProfile = {
+      ...DEFAULT_SUBAGENT_PROFILES.explorer,
+      id: 'lead',
+      name: 'Lead',
+      allowedTools: ['Read', 'DelegateTask'],
+      canDelegate: { maxDepth: 2 }
+    }
+
+    const seenToolSets: string[][] = []
+    let callIndex = 0
+    const delegateTool = registerTool(
+      createDelegateTaskTool({
+        provider: makeProvider(async (input) => {
+          callIndex += 1
+          seenToolSets.push((input.tools ?? []).map((tool) => tool.name))
+          // Step 1 (depth 1 lead): delegates to nested lead (depth 2).
+          if (callIndex === 1) {
+            return streamParts(
+              {
+                type: 'tool-input-available',
+                toolCallId: 'nested-del-1',
+                toolName: 'DelegateTask',
+                input: { role: 'lead', task: 'Inspect leaf at depth 2.' }
+              },
+              providerFinish({ reason: 'tool-calls' })
+            )
+          }
+          // Step 2 (depth 2 grandchild): has NO DelegateTask because depth 2 === maxDepth 2.
+          if (callIndex === 2) {
+            return streamParts(
+              { type: 'text-delta', id: 'leaf', delta: 'Depth 2 leaf findings.' },
+              providerFinish({ reason: 'stop' })
+            )
+          }
+          // Step 3 (depth 1 lead synthesis): relays grandchild depth from tool result.
+          const lastTool = input.messages.at(-1)
+          const childOutput =
+            lastTool?.role === 'tool' ? (lastTool.parts[0]?.output ?? '') : 'missing'
+          return streamParts(
+            { type: 'text-delta', id: 'lead-done', delta: `Nested: ${childOutput}` },
+            providerFinish({ reason: 'stop' })
+          )
+        }),
+        parentRegistry,
+        profiles: [leadProfile],
+        maxDelegationDepth: 2
+      })
+    )
+
+    const hostRegistry = new ToolRegistry(cwd, [delegateTool])
+    const exec = await hostRegistry.execute(
+      {
+        toolCallId: 'call-nested-root',
+        toolName: 'DelegateTask',
+        input: { role: 'lead', task: 'Coordinate nested inspection.' }
+      },
+      new AbortController().signal
+    )
+
+    expect(exec.result.isError).toBe(false)
+    // Depth 1 lead received DelegateTask; depth 2 grandchild did NOT.
+    expect(seenToolSets[0]).toEqual(['Read', 'DelegateTask'])
+    expect(seenToolSets[1]).toEqual(['Read'])
+    const outerResult = parseDelegateTaskResult(exec.result.output)
+    expect(outerResult?.delegationDepth).toBe(1)
+    expect(outerResult?.summary).toContain('"delegationDepth":2')
+    expect(outerResult?.summary).toContain('Depth 2 leaf findings.')
   })
 })

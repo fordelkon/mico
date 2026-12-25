@@ -6,6 +6,7 @@ import {
   FileLeaseConflictError,
   FileLeaseRegistry,
   createFileLeaseInterceptor,
+  isGitMetadataPath,
   normalizeWorkspaceRelativePath
 } from './file-leases'
 
@@ -129,5 +130,99 @@ describe('FileLeaseRegistry and fail-closed file lease interceptor', () => {
       signal
     })
     expect(invalidInput).toMatchObject({ action: 'block' })
+  })
+
+  it('user targets git metadata paths when acquiring leases or invoking file tools, then leases and mutations fail closed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-file-lease-git-')
+    await mkdir(join(cwd, 'owned'), { recursive: true })
+    await writeFile(join(cwd, '.git'), 'gitdir: /tmp/main/.git/worktrees/w1\n')
+    await writeFile(join(cwd, '.gitconfig'), '[core]\n')
+    await symlink(join(cwd, '.git'), join(cwd, 'owned', 'dotgit-link'))
+
+    const registry = new FileLeaseRegistry()
+
+    // Explicit leases targeting `.git` or `.gitconfig` (including case/ADS variants) fail closed.
+    for (const deniedLease of [
+      '.git',
+      '.git/**',
+      '.git/hooks/**',
+      '.git/config',
+      '.GIT',
+      '.gitconfig'
+    ]) {
+      const attempt = registry.tryAcquire('worker-git', [deniedLease])
+      expect(attempt.acquired).toBe(false)
+    }
+
+    // Even with a broad whole-workspace lease, `.git` and `.gitconfig` mutations stay blocked.
+    registry.acquire('worker-1', ['.'])
+    expect(isGitMetadataPath('.git')).toBe(true)
+    expect(isGitMetadataPath('.GIT/hooks/pre-commit')).toBe(true)
+    expect(isGitMetadataPath('.git:$DATA')).toBe(true)
+    expect(isGitMetadataPath('.gitconfig')).toBe(true)
+    expect(isGitMetadataPath('src/git-helper.ts')).toBe(false)
+
+    expect(registry.canMutate('worker-1', '.git')).toBe(false)
+    expect(registry.canMutate('worker-1', '.git/hooks/pre-commit')).toBe(false)
+    expect(registry.canMutate('worker-1', '.git/config')).toBe(false)
+    expect(registry.canMutate('worker-1', '.gitconfig')).toBe(false)
+    expect(registry.canMutate('worker-1', 'owned/app.ts')).toBe(true)
+
+    const interceptor = createFileLeaseInterceptor(registry, 'worker-1', cwd)
+    const signal = new AbortController().signal
+
+    const writeDotGit = await interceptor.beforeToolCall?.({
+      toolCallId: 'g1',
+      toolName: 'Write',
+      input: { file_path: '.git', content: 'gitdir: /tmp/evil\n' },
+      cwd,
+      signal
+    })
+    expect(writeDotGit).toMatchObject({ action: 'block' })
+
+    const editDotGit = await interceptor.beforeToolCall?.({
+      toolCallId: 'g2',
+      toolName: 'Edit',
+      input: { file_path: '.git', old_string: 'w1', new_string: 'evil' },
+      cwd,
+      signal
+    })
+    expect(editDotGit).toMatchObject({ action: 'block' })
+
+    const writeGitConfig = await interceptor.beforeToolCall?.({
+      toolCallId: 'g3',
+      toolName: 'Write',
+      input: { file_path: '.gitconfig', content: '[core]\n  hooksPath = /tmp/evil\n' },
+      cwd,
+      signal
+    })
+    expect(writeGitConfig).toMatchObject({ action: 'block' })
+
+    const writeSymlinkToDotGit = await interceptor.beforeToolCall?.({
+      toolCallId: 'g4',
+      toolName: 'Write',
+      input: { file_path: 'owned/dotgit-link', content: 'gitdir: /tmp/evil\n' },
+      cwd,
+      signal
+    })
+    expect(writeSymlinkToDotGit).toMatchObject({ action: 'block' })
+
+    const writeAllowed = await interceptor.beforeToolCall?.({
+      toolCallId: 'g5',
+      toolName: 'Write',
+      input: { file_path: 'owned/safe.ts', content: 'export const ok = true\n' },
+      cwd,
+      signal
+    })
+    expect(writeAllowed).toEqual({ action: 'allow' })
+
+    const readDotGit = await interceptor.beforeToolCall?.({
+      toolCallId: 'g6',
+      toolName: 'Read',
+      input: { file_path: '.git' },
+      cwd,
+      signal
+    })
+    expect(readDotGit).toEqual({ action: 'allow' })
   })
 })

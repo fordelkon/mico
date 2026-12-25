@@ -1479,4 +1479,102 @@ describe('SessionHost', () => {
       host.agent.dispose()
     }
   })
+
+  it('user starts a default Desktop turn when running tools, then read-only codeMode and read-only DelegateTask run without coder', async () => {
+    const cwd = await createTemporaryWorkspace('mico-host-policy-defaults-')
+    await writeFile(join(cwd, 'info.txt'), 'desktop-policy-ok\n', 'utf8')
+    const { database } = await createSessionStore()
+
+    let observedParentTools: string[] = []
+    const observedToolResults: string[] = []
+    let parentStep = 0
+
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        const prompt = JSON.stringify(input.messages)
+        if (prompt.includes('[Subagent Role: Explorer (explorer)]')) {
+          return textReply('Explorer checked info.txt.')
+        }
+        parentStep += 1
+        if (parentStep === 1) {
+          observedParentTools = (input.tools ?? []).map((tool) => tool.name)
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'RunCodeProgram',
+              toolCallId: 'cm-1',
+              input: {
+                code: "const text = await ws.read({ file_path: 'info.txt' }); return text.trim();"
+              }
+            }
+            yield {
+              type: 'tool-input-available',
+              toolName: 'DelegateTask',
+              toolCallId: 'dt-explorer',
+              input: { role: 'explorer', task: 'Inspect info.txt.' }
+            }
+            yield {
+              type: 'tool-input-available',
+              toolName: 'DelegateTask',
+              toolCallId: 'dt-coder-blocked',
+              input: { role: 'coder', task: 'Edit info.txt.', ownedPaths: ['info.txt'] }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        const lastMsg = input.messages.at(-1)
+        if (lastMsg?.role === 'tool') {
+          for (const part of lastMsg.parts) {
+            observedToolResults.push(`${part.toolCallId}:${part.isError}:${part.output}`)
+          }
+        }
+        return textReply('Verified Desktop policy defaults.')
+      }
+    }))
+
+    const settings = AgentSettingsSchema.parse({})
+    const host = createHost({
+      database,
+      models,
+      agentSettings: () => settings
+    })
+    const session = host.sessions.createSession({
+      title: 'Policy Defaults',
+      defaultProfile: null,
+      projectId: 'proj-defaults',
+      cwd
+    })
+
+    try {
+      const events = await runTurn(host.agent, {
+        sessionId: session.id,
+        requestId: 'defaults-1',
+        userMessage: userMessage('Verify codeMode and DelegateTask defaults')
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      expect(observedParentTools).toContain('RunCodeProgram')
+      expect(observedParentTools).toContain('DelegateTask')
+      expect(
+        observedToolResults.some(
+          (line) => line.startsWith('cm-1:false:') && line.includes('desktop-policy-ok')
+        )
+      ).toBe(true)
+      expect(
+        observedToolResults.some(
+          (line) =>
+            line.startsWith('dt-explorer:false:') && line.includes('Explorer checked info.txt.')
+        )
+      ).toBe(true)
+      expect(
+        observedToolResults.some(
+          (line) =>
+            line.startsWith('dt-coder-blocked:true:') && line.includes('Unknown subagent role')
+        )
+      ).toBe(true)
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
 })

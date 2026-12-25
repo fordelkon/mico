@@ -2,12 +2,22 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import * as z from 'zod'
 import type { ToolInterceptors } from '../tools/execution/interceptors'
-import { resolveWorkspacePath } from '../tools/path-policy'
+import { normalizePolicySegment, resolveWorkspacePath } from '../tools/path-policy'
 
 const DEFAULT_MUTATING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit'])
+const PROTECTED_GIT_METADATA_SEGMENTS = new Set(['.git', '.gitconfig'])
 const FilePathInputSchema = z.object({
   file_path: z.string().trim().min(1).max(4_096)
 })
+
+/**
+ * Returns true when any normalized path segment targets Git repository/worktree admin metadata
+ * (`.git` pointer/directory or `.gitconfig`), including case/trailing-dot/NTFS-ADS variants.
+ */
+function isGitMetadataPath(relPath: string): boolean {
+  const segments = relPath.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
+  return segments.some((segment) => PROTECTED_GIT_METADATA_SEGMENTS.has(segment))
+}
 
 interface FileLeaseConflict {
   readonly requestedPath: string
@@ -400,6 +410,17 @@ class FileLeaseRegistry {
           reason: error instanceof Error ? error.message : 'Invalid file lease path.'
         }
       }
+      if (
+        pattern.segments.some((segment) =>
+          PROTECTED_GIT_METADATA_SEGMENTS.has(normalizePolicySegment(segment))
+        )
+      ) {
+        return {
+          acquired: false,
+          conflicts: [],
+          reason: `File lease cannot target protected Git metadata path "${rawPath}".`
+        }
+      }
       if (!seen.has(pattern.normalized)) {
         seen.add(pattern.normalized)
         compiled.push(pattern)
@@ -459,6 +480,7 @@ class FileLeaseRegistry {
     } catch {
       return false
     }
+    if (isGitMetadataPath(normalizedPath)) return false
     return patterns.some((pattern) => matchesCompiledLease(pattern, normalizedPath))
   }
 
@@ -546,6 +568,13 @@ function createFileLeaseInterceptor(
           }
         }
 
+        if (isGitMetadataPath(relLexical) || isGitMetadataPath(relCanonical)) {
+          return {
+            action: 'block',
+            reason: `File lease guard blocked ${context.toolName} for worker "${workerId}": "${relLexical}" targets protected Git metadata (.git/.gitconfig) and cannot be mutated by a worktree worker.`
+          }
+        }
+
         const lexicalAllowed = registry.canMutate(workerId, relLexical)
         const canonicalAllowed = registry.canMutate(workerId, relCanonical)
         if (!lexicalAllowed || !canonicalAllowed) {
@@ -574,6 +603,7 @@ export {
   FileLeaseConflictError,
   FileLeaseRegistry,
   createFileLeaseInterceptor,
+  isGitMetadataPath,
   matchesAnyLeasePattern,
   normalizeWorkspaceRelativePath,
   type FileLeaseAcquireResult,

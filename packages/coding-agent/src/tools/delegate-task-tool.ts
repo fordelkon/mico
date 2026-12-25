@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
 import {
   addProviderUsage,
   createChildTelemetryContext,
@@ -33,12 +34,15 @@ import {
   canDelegateAtDepth,
   DelegateTaskInputSchema,
   formatSubagentProgress,
+  hasMutatingSubagentTool,
   intersectAllowedTools,
   MAX_DELEGATION_DEPTH,
+  MAX_OWNED_PATHS,
   MAX_RESUMABLE_WORKERS,
   resolveEffectiveMaxDelegationDepth,
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_SPILL_BYTES,
+  SubagentOwnedPathSchema,
   type DelegateTaskResult,
   type SubagentContextMode,
   type SubagentDelegationCapability,
@@ -50,6 +54,25 @@ import {
   type SubagentUsage
 } from '../contracts/subagent'
 import {
+  createFileLeaseInterceptor,
+  FileLeaseRegistry,
+  normalizeWorkspaceRelativePath
+} from '../workspace/file-leases'
+import {
+  executePatchTransaction,
+  type ExecutePatchTransactionInput,
+  type PatchTransactionResult
+} from '../workspace/patch-transaction'
+import {
+  createBulkheadGuardInterceptor,
+  createWorktreeWorkerBashOperations,
+  type WorktreeLease,
+  type WorktreePool,
+  type WorktreeWorkerBashOperationsOptions
+} from '../workspace/worktree-pool'
+import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from './bash-intent'
+import { createBashTool } from './bash-tool'
+import {
   defineAgentTool,
   emitToolOutputDelta,
   registerTool,
@@ -57,10 +80,17 @@ import {
   type RegisteredAgentTool
 } from './contract'
 import type { ResearchForkContext } from './delegate-research-tool'
+import type { ToolInterceptors } from './execution/interceptors'
 import type { McpTool } from './mcp-tools'
+import { SessionApprovalRules } from './permissions'
 import { createReadToolResult } from './read-tool-result'
-import { ToolRegistry } from './registry'
-import { createToolProgram } from './tool-program'
+import { composeRegistryInterceptors, ToolInterceptorBlockedError, ToolRegistry } from './registry'
+import {
+  createToolProgram,
+  type McpToolClassification,
+  type ProgramTaintSummary,
+  type ToolProgramOptions
+} from './tool-program'
 
 const MAX_WORKER_STREAM_BYTES = 512 * 1024
 const WORKER_READ_HISTORY_BYTES = 4_096
@@ -68,6 +98,7 @@ const WORKER_EXTRA_TOOL_HISTORY_BYTES = 8_192
 const HANDLE_RE = /^[a-f0-9]{24}$/
 
 const JsonValueSchema = z.json()
+const BashCommandInputSchema = z.object({ command: z.string() })
 const McpCallArgsSchema = z.object({
   serverId: z.string().min(1),
   tool: z.string().min(1)
@@ -93,6 +124,104 @@ interface ChildRegistryRequest {
   readonly permissionMode: PermissionMode
   readonly profile: SubagentProfile
   readonly delegationDepth: number
+  readonly cwd?: string
+  readonly interceptors?: ToolInterceptors
+}
+
+type SubagentRootEvidence = string | JsonObject
+
+interface SubagentBeforeDelegateContext {
+  readonly workerId: string
+  readonly role: string
+  readonly profile: SubagentProfile
+  readonly parentToolCallId: string
+  readonly task: string
+  readonly isResume: boolean
+  readonly delegationDepth: number
+  readonly allowedTools: readonly string[]
+  readonly permissionMode: PermissionMode
+  readonly isWritable: boolean
+  readonly ownedPaths?: readonly string[]
+  readonly verifyCommand?: string
+  readonly rootEvidence?: SubagentRootEvidence
+  readonly signal: AbortSignal
+}
+
+type SubagentBeforeDelegateDecision =
+  | { readonly action: 'allow' }
+  | { readonly action: 'block'; readonly reason: string }
+  | {
+      readonly action: 'modify'
+      readonly task?: string
+      readonly ownedPaths?: readonly string[]
+    }
+
+interface SubagentAfterDelegateContext {
+  readonly workerId: string
+  readonly role: string
+  readonly profile: SubagentProfile
+  readonly parentToolCallId: string
+  readonly task: string
+  readonly isResume: boolean
+  readonly delegationDepth: number
+  readonly allowedTools: readonly string[]
+  readonly isWritable: boolean
+  readonly ownedPaths?: readonly string[]
+  readonly result: DelegateTaskResult
+  readonly rawReport?: string
+  readonly rootEvidence?: SubagentRootEvidence
+  readonly signal: AbortSignal
+}
+
+type SubagentAfterDelegateDecision =
+  | { readonly action: 'allow' }
+  | { readonly action: 'block'; readonly reason: string }
+  | { readonly action: 'redact'; readonly summary: string; readonly reason?: string }
+
+interface WritableWorkerLoopOutcome {
+  readonly status: 'completed' | 'failed' | 'timeout'
+  readonly finalReport?: string
+  readonly structuredOutput?: JsonValue
+  readonly error?: string
+  readonly latestWorkerHistory: readonly ChatProviderMessage[]
+  readonly invocationSteps: number
+  readonly invocationUsage: AggregatedUsage
+}
+
+interface WritableWorkerRunInput {
+  readonly worktreePath: string
+  readonly interceptors?: ToolInterceptors
+  readonly childRegistry?: ToolRegistry
+}
+
+interface WritableWorkerExecutionRequest {
+  readonly workerId: string
+  readonly role: string
+  readonly parentToolCallId: string
+  readonly mainCwd: string
+  readonly profile: SubagentProfile
+  readonly allowedTools: readonly string[]
+  readonly permissionMode: PermissionMode
+  readonly ownedPaths: readonly string[]
+  readonly verifyCommand?: string
+  readonly delegationDepth: number
+  readonly signal: AbortSignal
+  readonly runInWorktree: (input: WritableWorkerRunInput) => Promise<WritableWorkerLoopOutcome>
+}
+
+interface WritableWorkerExecutionResult {
+  readonly outcome: WritableWorkerLoopOutcome
+  readonly patchResult?: PatchTransactionResult
+}
+
+interface SubagentPatchTransactionOptions {
+  readonly verifyTimeoutMs?: number
+  readonly gitExecutable?: string
+  readonly runVerifyCommand?: ExecutePatchTransactionInput['runVerifyCommand']
+  readonly verifySandboxMode?: ExecutePatchTransactionInput['verifySandboxMode']
+  readonly verifySandboxFailClosed?: ExecutePatchTransactionInput['verifySandboxFailClosed']
+  readonly verifyDenyNetwork?: ExecutePatchTransactionInput['verifyDenyNetwork']
+  readonly preserveWorktreeOnPatchFailure?: boolean
 }
 
 interface DelegateTaskToolOptions {
@@ -110,8 +239,10 @@ interface DelegateTaskToolOptions {
   readonly maxDelegationDepth?: number
   /** Calling agent's own delegation capability (`false` enforces depth cap 1). */
   readonly callerCanDelegate?: SubagentDelegationCapability
-  /** Custom user-registered profiles merged on top of the 4 built-in profiles (`explorer`, `planner`, `verifier`, `adversary`). */
+  /** Custom user-registered profiles merged on top of built-in profiles (or exclusive when `replaceBuiltInProfiles` is true). */
   readonly profiles?: readonly SubagentProfile[]
+  /** When true, only `profiles` are registered without implicitly merging extra built-in roles such as `coder`. */
+  readonly replaceBuiltInProfiles?: boolean
   /** Optional role-aware provider router for heterogeneous model/effort dispatch. */
   readonly resolveProvider?: (profile: SubagentProfile) => ResolvedSubagentProvider | undefined
   /** Parent model key used to detect heterogeneous worker models and safely downgrade `fork` to `isolated`. */
@@ -122,6 +253,8 @@ interface DelegateTaskToolOptions {
   readonly cacheRetention?: CacheRetention
   /** Allow fork mode when requested by a profile or call (defaults to `true`). */
   readonly allowFork?: boolean
+  /** Fail closed on any child tool call requiring interactive approval (for headless/background workers). */
+  readonly dontAsk?: boolean
   /** Supplies a snapshot of the active parent turn's warm KV-cache prefix for `contextMode: 'fork'`. */
   readonly getForkContext?: () => ResearchForkContext | undefined
   /** Optional parent telemetry context propagated to subagent runs via child spans. */
@@ -142,6 +275,34 @@ interface DelegateTaskToolOptions {
     serverId: string,
     toolName: string
   ) => McpToolAnnotations | undefined
+  /** Optional initial taint snapshot inherited from the parent turn into the worker and its RunToolProgram. */
+  readonly getInitialTaint?: ToolProgramOptions['getInitialTaint']
+  /** Optional taint propagation callback notifying parent when the worker reads private data or ingests external output. */
+  readonly onTaintObserved?: ToolProgramOptions['onTaintObserved']
+  /** Optional isolated WorktreePool enabling built-in worktree + lease + bulkhead + patch-transaction execution for writable roles. */
+  readonly worktreePool?: WorktreePool
+  /** Optional FileLeaseRegistry paired with `worktreePool` (defaults to an internal registry when `worktreePool` is set). */
+  readonly fileLeases?: FileLeaseRegistry
+  /** Optional configuration forwarded to `executePatchTransaction` for built-in writable worker commits. */
+  readonly patchTransaction?: SubagentPatchTransactionOptions
+  /** Optional worktree OS sandbox Bash options for built-in writable `worktreePool` workers. */
+  readonly worktreeBash?: WorktreeWorkerBashOperationsOptions
+  /** Optional custom isolated worktree orchestrator for writable roles (alternative to built-in `worktreePool`). */
+  readonly runWritableWorker?: (
+    request: WritableWorkerExecutionRequest
+  ) => Promise<WritableWorkerExecutionResult>
+  /** Optional outbound handoff hook invoked before spawning/resuming a worker (fails closed on block or throw). */
+  readonly onBeforeDelegate?: (
+    context: SubagentBeforeDelegateContext
+  ) => Promise<SubagentBeforeDelegateDecision | void> | SubagentBeforeDelegateDecision | void
+  /** Optional return handoff hook invoked before returning a worker summary to the parent (fails closed on block or throw). */
+  readonly onAfterDelegate?: (
+    context: SubagentAfterDelegateContext
+  ) => Promise<SubagentAfterDelegateDecision | void> | SubagentAfterDelegateDecision | void
+  /** Host-side root evidence passed ONLY to handoff hooks (`onBeforeDelegate`/`onAfterDelegate`); never injected into worker prompts. */
+  readonly rootEvidence?: SubagentRootEvidence
+  /** Dynamic host-side root evidence getter passed ONLY to handoff hooks; never injected into worker prompts. */
+  readonly getRootEvidence?: () => SubagentRootEvidence | undefined
   /** Optional worker ID generator for deterministic testing. */
   readonly createWorkerId?: (role: string) => string
 }
@@ -154,6 +315,8 @@ interface ResumableWorkerSnapshot {
   readonly forkTools?: readonly ChatProviderTool[]
   readonly forkSessionId?: string
   readonly forkInputBudgetTokens?: number
+  readonly ownedPaths?: readonly string[]
+  readonly verifyCommand?: string
   readonly messages: readonly ChatProviderMessage[]
   readonly observations: TurnObservations
   readonly usage: AggregatedUsage
@@ -171,6 +334,8 @@ interface MutableResumableWorkerSnapshot {
   forkTools?: readonly ChatProviderTool[]
   forkSessionId?: string
   forkInputBudgetTokens?: number
+  ownedPaths?: readonly string[]
+  verifyCommand?: string
   messages: readonly ChatProviderMessage[]
   observations: TurnObservations
   usage: AggregatedUsage
@@ -294,10 +459,15 @@ function buildSettledForkPrefix(messages: readonly ChatProviderMessage[]): ChatP
   return cloned
 }
 
-function mergeProfiles(customProfiles?: readonly SubagentProfile[]): Map<string, SubagentProfile> {
+function mergeProfiles(
+  customProfiles?: readonly SubagentProfile[],
+  replaceBuiltInProfiles = false
+): Map<string, SubagentProfile> {
   const map = new Map<string, SubagentProfile>()
-  for (const profile of BUILTIN_SUBAGENT_PROFILES) {
-    map.set(profile.id, profile)
+  if (!replaceBuiltInProfiles) {
+    for (const profile of BUILTIN_SUBAGENT_PROFILES) {
+      map.set(profile.id, profile)
+    }
   }
   if (customProfiles) {
     for (const custom of customProfiles) {
@@ -305,6 +475,98 @@ function mergeProfiles(customProfiles?: readonly SubagentProfile[]): Map<string,
     }
   }
   return map
+}
+
+function validateOwnedPathsList(
+  ownedPaths: readonly string[] | undefined,
+  roleId: string
+):
+  | { readonly ok: true; readonly paths: readonly string[] }
+  | { readonly ok: false; readonly message: string } {
+  if (!ownedPaths || ownedPaths.length === 0) {
+    return {
+      ok: false,
+      message: `Writable subagent role "${roleId}" requires non-empty ownedPaths (workspace-relative files, directories, or globs) to scope mutations.`
+    }
+  }
+  if (ownedPaths.length > MAX_OWNED_PATHS) {
+    return {
+      ok: false,
+      message: `Writable subagent role "${roleId}" cannot exceed ${MAX_OWNED_PATHS} ownedPaths entries.`
+    }
+  }
+  const normalized: string[] = []
+  for (const rawPath of ownedPaths) {
+    const schemaCheck = SubagentOwnedPathSchema.safeParse(rawPath)
+    if (!schemaCheck.success) {
+      return {
+        ok: false,
+        message: `Invalid ownedPaths entry "${rawPath}" for role "${roleId}": ${schemaCheck.error.issues[0]?.message ?? 'must be workspace-relative'}`
+      }
+    }
+    try {
+      normalized.push(normalizeWorkspaceRelativePath(schemaCheck.data))
+    } catch (error) {
+      return {
+        ok: false,
+        message:
+          error instanceof Error
+            ? `Invalid ownedPaths entry "${rawPath}" for role "${roleId}": ${error.message}`
+            : `Invalid ownedPaths entry "${rawPath}" for role "${roleId}".`
+      }
+    }
+  }
+  return { ok: true, paths: normalized }
+}
+
+interface ResolvedChildAllowedTools {
+  readonly allowedTools: string[]
+  readonly childCanDelegate: boolean
+}
+
+function resolveChildAllowedTools(
+  parentRegistry: ToolRegistry,
+  profile: SubagentProfile,
+  childNextDepth: number,
+  effectiveMaxDepth: number
+): ResolvedChildAllowedTools {
+  const childCanDelegate =
+    profile.canDelegate !== undefined &&
+    profile.canDelegate !== false &&
+    canDelegateAtDepth(childNextDepth, effectiveMaxDepth, profile.canDelegate)
+  const parentToolNames = parentRegistry.definitions.map((def) => def.name)
+  const effectiveParentTools = childCanDelegate
+    ? [...parentToolNames, 'DelegateTask']
+    : parentToolNames.filter((name) => name !== 'DelegateTask')
+  return {
+    allowedTools: intersectAllowedTools(effectiveParentTools, profile.allowedTools),
+    childCanDelegate
+  }
+}
+
+function checkWritableRolePreconditions(
+  roleId: string,
+  ownedPaths: readonly string[] | undefined,
+  options: DelegateTaskToolOptions
+):
+  | { readonly ok: true; readonly paths: readonly string[]; readonly mainCwd: string }
+  | { readonly ok: false; readonly message: string } {
+  const pathCheck = validateOwnedPathsList(ownedPaths, roleId)
+  if (!pathCheck.ok) return pathCheck
+  if (!options.runWritableWorker && !options.worktreePool) {
+    return {
+      ok: false,
+      message: `Writable subagent role "${roleId}" requires isolated worktree execution (configure worktreePool or runWritableWorker). Refusing to run writable subagent against shared main workspace.`
+    }
+  }
+  const mainCwd = options.parentRegistry.cwd
+  if (!mainCwd || mainCwd.startsWith('(')) {
+    return {
+      ok: false,
+      message: `Writable subagent role "${roleId}" requires a concrete workspace directory; refusing to execute without worktree isolation.`
+    }
+  }
+  return { ok: true, paths: pathCheck.paths, mainCwd }
 }
 
 function findSubagentProfile(
@@ -476,19 +738,92 @@ interface EnforcedChildDispatcher {
   executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]>
 }
 
+interface ChildDispatcherContext {
+  readonly profile: SubagentProfile
+  readonly effectivePermissionMode: PermissionMode
+  readonly delegationDepth: number
+  readonly effectiveMaxDepth: number
+  readonly childCanDelegate: boolean
+  readonly workerProvider: ChatProvider
+  readonly workerModelKey?: string
+  readonly workerTelemetry?: TelemetryContext
+  readonly workerStore: SubagentWorkerStore
+  readonly fileLeases: FileLeaseRegistry
+  readonly getWorkerTaint: () => ProgramTaintSummary
+  readonly observeWorkerTaint: (summary: ProgramTaintSummary) => void
+  readonly rootEvidence?: SubagentRootEvidence
+}
+
+function observeExecutionTaint(
+  call: ToolCall,
+  execution: ToolExecution,
+  options: DelegateTaskToolOptions,
+  observeTaint: (summary: ProgramTaintSummary) => void
+): void {
+  if (execution.result.isError) return
+  if (
+    call.toolName === 'Read' ||
+    call.toolName === 'Grep' ||
+    call.toolName === 'SearchMemory' ||
+    call.toolName === 'ReadToolResult'
+  ) {
+    observeTaint({ privateDataRead: true, untrustedExternalIngested: false })
+    return
+  }
+  if (call.toolName === 'CallMcpTool') {
+    const parsed = McpCallArgsSchema.safeParse(call.input)
+    const annotations = parsed.success
+      ? lookupMcpAnnotations(parsed.data.serverId, parsed.data.tool, options)
+      : undefined
+    if (annotations?.openWorldHint === false) {
+      observeTaint({ privateDataRead: true, untrustedExternalIngested: false })
+    } else {
+      observeTaint({ privateDataRead: false, untrustedExternalIngested: true })
+    }
+    return
+  }
+  if (call.toolName === 'Bash') {
+    const parsed = BashCommandInputSchema.safeParse(call.input)
+    if (parsed.success) {
+      const direction = extractBashNetworkDirection(parsed.data.command)
+      const ingestedExternal = direction === 'inbound' || direction === 'both'
+      const readLocal = !isZeroLocalReadBashCommand(parsed.data.command)
+      if (readLocal || ingestedExternal) {
+        observeTaint({ privateDataRead: readLocal, untrustedExternalIngested: ingestedExternal })
+      }
+    } else {
+      observeTaint({ privateDataRead: true, untrustedExternalIngested: false })
+    }
+  }
+}
+
 function createEnforcedChildDispatcher(
   baseChildRegistry: ToolRegistry,
   allowedToolNames: readonly string[],
   workerObservations: TurnObservations,
   mcpGate: SubagentMcpGate | undefined,
-  options: DelegateTaskToolOptions
+  options: DelegateTaskToolOptions,
+  dispatcherContext: ChildDispatcherContext
 ): EnforcedChildDispatcher {
   const allowedSet = new Set(allowedToolNames)
   const extraTools: RegisteredAgentTool[] = []
   const extraNames = new Set<string>()
 
-  // Bind worker-scoped ReadToolResult and RunToolProgram ONLY when present in the
-  // parent-intersected allowed toolset (preserving strict monotonic attenuation).
+  const classifyMcpTool: ToolProgramOptions['classifyMcpTool'] = (
+    serverId,
+    toolName
+  ): McpToolClassification | undefined => {
+    const annotations = lookupMcpAnnotations(serverId, toolName, options)
+    if (!annotations) return undefined
+    return {
+      readOnly: annotations.readOnlyHint === true,
+      idempotent: annotations.idempotentHint === true,
+      openWorld: annotations.openWorldHint !== false
+    }
+  }
+
+  // Bind worker-scoped ReadToolResult, RunToolProgram, and nested DelegateTask ONLY when
+  // present in the parent-intersected allowed toolset (preserving monotonic attenuation).
   if (allowedSet.has('ReadToolResult')) {
     extraTools.push(registerTool(createReadToolResult(workerObservations)))
     extraNames.add('ReadToolResult')
@@ -497,11 +832,68 @@ function createEnforcedChildDispatcher(
     const programReads = baseChildRegistry.withActiveTools(
       ['Read', 'Glob', 'Grep'].filter((name) => allowedSet.has(name))
     )
-    extraTools.push(registerTool(createToolProgram(() => programReads)))
+    const programOptions: ToolProgramOptions = {
+      classifyMcpTool,
+      getInitialTaint: dispatcherContext.getWorkerTaint,
+      onTaintObserved: dispatcherContext.observeWorkerTaint
+    }
+    extraTools.push(registerTool(createToolProgram(() => programReads, programOptions)))
     extraNames.add('RunToolProgram')
   }
+  if (
+    allowedSet.has('DelegateTask') &&
+    dispatcherContext.childCanDelegate &&
+    dispatcherContext.profile.canDelegate !== undefined &&
+    dispatcherContext.profile.canDelegate !== false
+  ) {
+    const nestedMaxDepth = Math.min(
+      dispatcherContext.effectiveMaxDepth,
+      dispatcherContext.profile.canDelegate.maxDepth
+    )
+    const nestedDelegateOptions: DelegateTaskToolOptions = {
+      provider: dispatcherContext.workerProvider,
+      parentRegistry: baseChildRegistry,
+      parentPermissionMode: dispatcherContext.effectivePermissionMode,
+      currentDepth: dispatcherContext.delegationDepth,
+      maxDelegationDepth: nestedMaxDepth,
+      callerCanDelegate: dispatcherContext.profile.canDelegate,
+      profiles: options.profiles,
+      replaceBuiltInProfiles: options.replaceBuiltInProfiles,
+      resolveProvider: options.resolveProvider,
+      parentModelKey: dispatcherContext.workerModelKey ?? options.parentModelKey,
+      projectInstructions: options.projectInstructions,
+      cacheRetention: options.cacheRetention,
+      allowFork: options.allowFork,
+      dontAsk: options.dontAsk,
+      telemetry: dispatcherContext.workerTelemetry,
+      workerStore: dispatcherContext.workerStore,
+      onSpillArtifact: options.onSpillArtifact,
+      parentObservations: workerObservations,
+      mcpToolCatalog: options.mcpToolCatalog,
+      resolveMcpToolAnnotations: options.resolveMcpToolAnnotations,
+      getInitialTaint: dispatcherContext.getWorkerTaint,
+      onTaintObserved: dispatcherContext.observeWorkerTaint,
+      worktreePool: options.worktreePool,
+      fileLeases: dispatcherContext.fileLeases,
+      patchTransaction: options.patchTransaction,
+      runWritableWorker: options.runWritableWorker,
+      onBeforeDelegate: options.onBeforeDelegate,
+      onAfterDelegate: options.onAfterDelegate,
+      rootEvidence: dispatcherContext.rootEvidence,
+      getRootEvidence: options.getRootEvidence,
+      createWorkerId: options.createWorkerId
+    }
+    extraTools.push(registerTool(createDelegateTaskTool(nestedDelegateOptions)))
+    extraNames.add('DelegateTask')
+  }
 
-  const extraRegistry = new ToolRegistry('(subagent-worker)', extraTools)
+  // Inherit attenuated options (cwd, interceptors, onAuthorizationDecision, permissionMode,
+  // isolated SessionApprovalRules) instead of constructing an unguarded empty ToolRegistry.
+  const extraRegistry = baseChildRegistry.createBoundRegistry(extraTools, {
+    permissionMode: dispatcherContext.effectivePermissionMode,
+    sessionRules: new SessionApprovalRules(),
+    dontAsk: options.dontAsk
+  })
   const baseOnlyNames = allowedToolNames.filter((name) => !extraNames.has(name))
   const narrowedBase = baseChildRegistry.withActiveTools(baseOnlyNames)
 
@@ -573,6 +965,9 @@ function createEnforcedChildDispatcher(
         const settled = extraNames.has(call.toolName)
           ? await extraRegistry.executeBatch(singleRequest)
           : await narrowedBase.executeBatch(singleRequest)
+        for (const execution of settled) {
+          observeExecutionTaint(call, execution, options, dispatcherContext.observeWorkerTaint)
+        }
         results.push(...settled)
       }
       return results
@@ -607,6 +1002,9 @@ function buildResultDetails(result: DelegateTaskResult): JsonObject {
     details.forkFallbackReason = result.forkFallbackReason
   }
   if (result.resumed !== undefined) details.resumed = result.resumed
+  if (result.appliedFiles !== undefined) details.appliedFiles = [...result.appliedFiles]
+  if (result.patchCommitted !== undefined) details.patchCommitted = result.patchCommitted
+  if (result.patchRolledBack !== undefined) details.patchRolledBack = result.patchRolledBack
   if (result.error !== undefined) details.error = result.error
   return details
 }
@@ -614,13 +1012,15 @@ function buildResultDetails(result: DelegateTaskResult): JsonObject {
 /**
  * Programmable Role-Based Child Agent tool (`DelegateTask`) supporting built-in and custom
  * profiles, hard delegation depth bounds (`MAX_DELEGATION_DEPTH = 4`), monotonic permission
- * and toolset attenuation, isolated vs warm-fork KV-cache routing, bounded resumable worker
- * LRU (`MAX_RESUMABLE_WORKERS = 8`), Waggle CAS `artifactHandle` spillover (> 8 KiB), and
- * validated JSON output with 1 automatic repair retry.
+ * and toolset attenuation, isolated writable worktrees with exclusive file leases and atomic
+ * patch transactions, isolated vs warm-fork KV-cache routing, bounded resumable worker LRU
+ * (`MAX_RESUMABLE_WORKERS = 8`), Waggle CAS `artifactHandle` spillover (> 8 KiB), outbound and
+ * return handoff hooks, and validated JSON output with 1 automatic repair retry.
  */
 function createDelegateTaskTool(options: DelegateTaskToolOptions) {
-  const profiles = mergeProfiles(options.profiles)
+  const profiles = mergeProfiles(options.profiles, options.replaceBuiltInProfiles)
   const workerStore = options.workerStore ?? new SubagentWorkerStore(MAX_RESUMABLE_WORKERS)
+  const fileLeases = options.fileLeases ?? new FileLeaseRegistry()
   const currentDepth = options.currentDepth ?? 0
   const effectiveMaxDepth = resolveEffectiveMaxDelegationDepth(
     options.maxDelegationDepth,
@@ -630,11 +1030,11 @@ function createDelegateTaskTool(options: DelegateTaskToolOptions) {
   const cacheRetention: CacheRetention = options.cacheRetention ?? 'short'
   const createWorkerId =
     options.createWorkerId ?? ((role: string) => `wrk_${role}_${randomUUID().slice(0, 8)}`)
+  const availableRoleList = [...profiles.keys()].map((id) => `'${id}'`).join(', ')
 
   return defineAgentTool({
     name: 'DelegateTask',
-    description:
-      "Delegate a focused subtask to a role-specialized child subagent (built-in roles: 'explorer', 'planner', 'verifier', 'adversary', or registered custom roles), or resume a previous worker via resumeWorkerId + followUp. Enforces strict delegation depth limits (<= 4), monotonic permission/toolset attenuation, isolated or warm-fork KV-cache routing, Waggle CAS spillover for outputs > 8 KiB, and optional validated JSON output.",
+    description: `Delegate a focused subtask to a role-specialized child subagent (available roles: ${availableRoleList}), or resume a previous worker via resumeWorkerId + followUp. Enforces strict delegation depth limits (<= 4), monotonic permission/toolset attenuation, isolated worktrees + exclusive ownedPaths leases for writable roles, isolated or warm-fork KV-cache routing, Waggle CAS spillover for outputs > 8 KiB, and optional validated JSON output.`,
     inputSchema: DelegateTaskInputSchema,
     isConcurrencySafe: () => false,
     operation: () => ({ kind: 'read-only' }),
@@ -672,6 +1072,33 @@ function createDelegateTaskTool(options: DelegateTaskToolOptions) {
             }
           }
         }
+        const resumeProfile = findSubagentProfile(profiles, existing.role)
+        if (!resumeProfile) {
+          return {
+            message: `Unknown subagent role "${existing.role}" for worker "${input.resumeWorkerId}".`
+          }
+        }
+        const { allowedTools } = resolveChildAllowedTools(
+          options.parentRegistry,
+          resumeProfile,
+          existing.delegationDepth,
+          effectiveMaxDepth
+        )
+        if (allowedTools.length === 0) {
+          return {
+            message: `Subagent role "${resumeProfile.id}" has no tools authorized by the parent toolset.`
+          }
+        }
+        if (hasMutatingSubagentTool(allowedTools)) {
+          const writableCheck = checkWritableRolePreconditions(
+            resumeProfile.id,
+            input.ownedPaths ?? existing.ownedPaths,
+            options
+          )
+          if (!writableCheck.ok) {
+            return { message: writableCheck.message }
+          }
+        }
         return null
       }
 
@@ -691,17 +1118,29 @@ function createDelegateTaskTool(options: DelegateTaskToolOptions) {
         }
       }
 
-      const parentToolNames = options.parentRegistry.definitions.map((def) => def.name)
-      const attenuatedTools = intersectAllowedTools(parentToolNames, profile.allowedTools)
-      if (attenuatedTools.length === 0) {
+      const { allowedTools } = resolveChildAllowedTools(
+        options.parentRegistry,
+        profile,
+        currentDepth + 1,
+        effectiveMaxDepth
+      )
+      if (allowedTools.length === 0) {
         return {
           message: `Subagent role "${profile.id}" has no tools authorized by the parent toolset.`
+        }
+      }
+
+      if (hasMutatingSubagentTool(allowedTools)) {
+        const writableCheck = checkWritableRolePreconditions(profile.id, input.ownedPaths, options)
+        if (!writableCheck.ok) {
+          return { message: writableCheck.message }
         }
       }
 
       return null
     },
     async execute(input, context) {
+      context.signal.throwIfAborted()
       if (!canDelegateAtDepth(currentDepth, effectiveMaxDepth, options.callerCanDelegate)) {
         throw new ToolValidationError(
           `Delegation depth limit reached (currentDepth=${currentDepth}, maxAllowedDepth=${effectiveMaxDepth}, hardCap=${MAX_DELEGATION_DEPTH}).`
@@ -740,295 +1179,334 @@ function createDelegateTaskTool(options: DelegateTaskToolOptions) {
         }
       }
 
-      const delegationDepth = existingSnapshot?.delegationDepth ?? currentDepth + 1
-      const outputFormat: SubagentOutputFormat = input.outputFormat ?? 'markdown'
-      const resolvedProvider = options.resolveProvider?.(profile)
-      const workerProvider = resolvedProvider?.provider ?? options.provider
-      const workerModelKey = resolvedProvider?.modelKey ?? profile.modelKey
-      const workerThinkingEffort: ThinkingSelection =
-        resolvedProvider?.thinkingEffort ?? profile.thinkingEffort ?? 'none'
-
-      // Monotonic permission & toolset attenuation.
-      const effectivePermissionMode = attenuatePermissionMode(
-        parentPermissionMode,
-        profile.permissionMode
-      )
-      const parentToolNames = options.parentRegistry.definitions.map((def) => def.name)
-      const allowedTools = intersectAllowedTools(parentToolNames, profile.allowedTools)
-      if (allowedTools.length === 0) {
-        workerStore.releaseInFlight(workerId)
-        throw new ToolValidationError(
-          `Subagent role "${profile.id}" has no tools authorized by the parent toolset.`
-        )
-      }
-
-      // Context mode resolution: isolated vs warm fork.
-      let effectiveContextMode: SubagentContextMode
-      let forkFallbackReason: SubagentForkFallbackReason | undefined
-      let forkPrefix: ChatProviderMessage[]
-      let forkTools: readonly ChatProviderTool[] | undefined
-      let forkSessionId: string | undefined
-      let forkInputBudgetTokens: number | undefined
-
-      if (existingSnapshot) {
-        effectiveContextMode = existingSnapshot.effectiveContextMode
-        forkPrefix = structuredClone([...existingSnapshot.forkPrefix])
-        forkTools = existingSnapshot.forkTools
-        forkSessionId = existingSnapshot.forkSessionId
-        forkInputBudgetTokens = existingSnapshot.forkInputBudgetTokens
-      } else {
-        const requestedContextMode: SubagentContextMode = input.contextMode ?? profile.contextMode
-        const forkResolution = resolveForkContext(requestedContextMode, workerModelKey, options)
-        forkFallbackReason = forkResolution.fallbackReason
-        if (forkResolution.forkContext) {
-          effectiveContextMode = 'fork'
-          forkPrefix = buildSettledForkPrefix(forkResolution.forkContext.messages)
-          forkTools = forkResolution.forkContext.tools
-          forkSessionId = forkResolution.forkContext.sessionId
-          forkInputBudgetTokens = forkResolution.forkContext.inputBudgetTokens
-        } else {
-          effectiveContextMode = 'isolated'
-          forkPrefix = []
-        }
-      }
-
-      const workerObservations = existingSnapshot?.observations ?? new TurnObservations()
-      const baseChildRegistry = options.createChildRegistry
-        ? options.createChildRegistry({
-            workerId,
-            role: profile.id,
-            parentToolCallId: context.toolCallId,
-            allowedTools,
-            permissionMode: effectivePermissionMode,
-            profile,
-            delegationDepth
-          })
-        : options.parentRegistry.withActiveTools(allowedTools)
-
-      const dispatcher = createEnforcedChildDispatcher(
-        baseChildRegistry,
-        allowedTools,
-        workerObservations,
-        profile.mcpGate,
-        options
-      )
-
-      const promptText = isResume ? (input.followUp ?? input.task ?? '') : (input.task ?? '')
-      let messages: ChatProviderMessage[]
-      if (existingSnapshot) {
-        messages = [
-          ...structuredClone([...existingSnapshot.messages]),
-          { role: 'user', parts: [{ type: 'text', text: promptText }] }
-        ]
-      } else if (effectiveContextMode === 'fork') {
-        messages = [
-          {
-            role: 'user',
-            parts: [
-              {
-                type: 'text',
-                text: `${buildForkTaskPrefix(profile, allowedTools, outputFormat)}${promptText}`
-              }
-            ]
-          }
-        ]
-      } else {
-        messages = [
-          {
-            role: 'system',
-            parts: [{ type: 'text', text: buildSubagentSystemPrompt(profile, outputFormat) }]
-          }
-        ]
-        if (options.projectInstructions) {
-          messages.push({
-            role: 'user',
-            parts: [{ type: 'text', text: options.projectInstructions }]
-          })
-        }
-        messages.push({ role: 'user', parts: [{ type: 'text', text: promptText }] })
-      }
-
-      const emitProgress = (status: 'started' | 'resumed' | SubagentStatus): void => {
-        if (!context.signal.aborted) {
-          emitToolOutputDelta(context, {
-            stream: 'preview',
-            delta: formatSubagentProgress(workerId, profile.id, status)
-          })
-        }
-      }
-
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), profile.timeoutMs)
-      const signal = AbortSignal.any([context.signal, controller.signal])
-
-      const forkPrefixTokens =
-        forkPrefix.length > 0
-          ? estimatePreparedContextTokens(forkPrefix, []).estimatedInputTokens
-          : 0
-      const effectiveBudget =
-        effectiveContextMode === 'fork'
-          ? Math.max(profile.maxInputTokens, forkInputBudgetTokens ?? 128_000)
-          : profile.maxInputTokens
-
-      // Schema-filtered tools in isolated mode; verbatim parent Token-0 tools in fork mode
-      // while runtime dispatch strictly enforces `allowedTools` and `mcpGate`.
-      const toolContext = {
-        observations: workerObservations,
-        definitions:
-          effectiveContextMode === 'fork' && forkTools !== undefined
-            ? forkTools
-            : dispatcher.definitions,
-        historyBudgets: dispatcher.historyBudgets
-      }
-
-      const boundedProvider = boundedSubagentProvider(workerProvider)
-      const workerTelemetry = options.telemetry
-        ? createChildTelemetryContext(options.telemetry, `delegate-task:${profile.id}:${workerId}`)
-        : undefined
-      const sharedPrefixKey = `subagent-${profile.id}-${workerId}`
-
-      let callsLeft = profile.maxToolCalls
-      let canCallTools = true
-      let rawReport = ''
-      let invocationSteps = 0
-      let invocationUsage = emptyAggregatedUsage()
-      let latestWorkerHistory: ChatProviderMessage[] = messages
-
-      const buildPreparedRequest = (
-        history: readonly ChatProviderMessage[],
-        allowToolsInStep: boolean
-      ) => {
-        const workerBudget = effectiveBudget - forkPrefixTokens
-        if (workerBudget <= 0) {
-          throw new SubagentWorkerError(
-            'The subagent input token budget was reached. Narrow the assignment.'
-          )
-        }
-        const { request, measurement } = prepareTurnInput({
-          history,
-          toolContext,
-          applicationInputBudgetTokens: workerBudget,
-          toolsAllowed: true,
-          thinkingEffort: workerThinkingEffort,
-          signal,
-          prepareMessages: (projected) => [...projected]
-        })
-        if (forkPrefixTokens + measurement.estimatedInputTokens > effectiveBudget) {
-          throw new SubagentWorkerError(
-            'The subagent input token budget was reached. Narrow the assignment.'
-          )
-        }
-        if (forkPrefix.length > 0) {
-          request.messages = [...forkPrefix, ...request.messages]
-        }
-        request.cacheRetention = cacheRetention
-        request.sessionId = effectiveContextMode === 'fork' ? forkSessionId : sharedPrefixKey
-        request.collectPerformanceMetrics = true
-        if (!allowToolsInStep && request.tools?.length) {
-          request.toolChoice = 'none'
-        }
-        return request
-      }
-
-      emitProgress(isResume ? 'resumed' : 'started')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let acquiredFileLeases = false
+      let worktreeLease: WorktreeLease | undefined
+      let shouldCleanupWorktree = true
 
       try {
-        const loopOptions: Parameters<typeof runModelLoop>[0] = {
-          provider: boundedProvider,
-          messages,
-          signal,
-          thinkingEffort: workerThinkingEffort,
-          maxSteps: profile.maxSteps,
-          maxAttempts: 1,
-          prepareNextStep({ step, history, toolsAllowed }) {
-            const nextCanCall = toolsAllowed && step < profile.maxSteps && callsLeft > 0
-            if (nextCanCall && callsLeft > 2 && step < profile.maxSteps - 1) return
-            const rounds = profile.maxSteps - step
-            const text = nextCanCall
-              ? `You have ${callsLeft} tool call${callsLeft === 1 ? '' : 's'} left across at most ${rounds} round${rounds === 1 ? '' : 's'}. Conclude now if evidence is sufficient.`
-              : 'Produce your final report using the evidence collected so far.'
-            return [...history, { role: 'user', parts: [{ type: 'text', text }] }]
-          },
-          prepareStep(history, toolsAllowed, { step }) {
-            latestWorkerHistory = [...history]
-            canCallTools = toolsAllowed && step < profile.maxSteps && callsLeft > 0
-            return buildPreparedRequest(history, canCallTools)
-          },
-          registry: {
-            executeBatch(request: ToolBatchRequest) {
-              if (request.calls.length > (canCallTools ? callsLeft : 0)) {
-                throw new SubagentWorkerError(
-                  `The subagent tool call limit (${profile.maxToolCalls}) was reached.`
-                )
+        const delegationDepth = existingSnapshot?.delegationDepth ?? currentDepth + 1
+        const outputFormat: SubagentOutputFormat = input.outputFormat ?? 'markdown'
+        const resolvedProvider = options.resolveProvider?.(profile)
+        const workerProvider = resolvedProvider?.provider ?? options.provider
+        const workerModelKey = resolvedProvider?.modelKey ?? profile.modelKey
+        const workerThinkingEffort: ThinkingSelection =
+          resolvedProvider?.thinkingEffort ?? profile.thinkingEffort ?? 'none'
+
+        // Monotonic permission & toolset attenuation.
+        const effectivePermissionMode = attenuatePermissionMode(
+          parentPermissionMode,
+          profile.permissionMode
+        )
+        const { allowedTools, childCanDelegate } = resolveChildAllowedTools(
+          options.parentRegistry,
+          profile,
+          delegationDepth,
+          effectiveMaxDepth
+        )
+        if (allowedTools.length === 0) {
+          throw new ToolValidationError(
+            `Subagent role "${profile.id}" has no tools authorized by the parent toolset.`
+          )
+        }
+
+        const isWritable = hasMutatingSubagentTool(allowedTools)
+        let effectiveOwnedPaths: readonly string[] | undefined =
+          input.ownedPaths ?? existingSnapshot?.ownedPaths
+        const effectiveVerifyCommand = input.verifyCommand ?? existingSnapshot?.verifyCommand
+        let mainCwd = options.parentRegistry.cwd
+
+        if (isWritable) {
+          const writableCheck = checkWritableRolePreconditions(
+            profile.id,
+            effectiveOwnedPaths,
+            options
+          )
+          if (!writableCheck.ok) {
+            throw new ToolValidationError(writableCheck.message)
+          }
+          effectiveOwnedPaths = writableCheck.paths
+          mainCwd = writableCheck.mainCwd
+        }
+
+        // Host-side root evidence passed ONLY to handoff hooks, NEVER into worker prompt messages.
+        const rootEvidence = options.getRootEvidence?.() ?? options.rootEvidence
+        let promptText = isResume ? (input.followUp ?? input.task ?? '') : (input.task ?? '')
+
+        if (options.onBeforeDelegate) {
+          const beforeContext: SubagentBeforeDelegateContext = {
+            workerId,
+            role: profile.id,
+            profile,
+            parentToolCallId: context.toolCallId,
+            task: promptText,
+            isResume,
+            delegationDepth,
+            allowedTools,
+            permissionMode: effectivePermissionMode,
+            isWritable,
+            ownedPaths: effectiveOwnedPaths,
+            verifyCommand: effectiveVerifyCommand,
+            rootEvidence,
+            signal: context.signal
+          }
+          let beforeDecision: SubagentBeforeDelegateDecision | void
+          try {
+            beforeDecision = await options.onBeforeDelegate(beforeContext)
+          } catch (error) {
+            if (context.signal.aborted) throw error
+            throw new ToolInterceptorBlockedError(
+              error instanceof Error
+                ? `Delegation blocked by onBeforeDelegate hook: ${error.message}`
+                : 'Delegation blocked by onBeforeDelegate hook.'
+            )
+          }
+          context.signal.throwIfAborted()
+          if (beforeDecision?.action === 'block') {
+            throw new ToolInterceptorBlockedError(
+              beforeDecision.reason || 'Delegation blocked by onBeforeDelegate hook.'
+            )
+          }
+          if (beforeDecision?.action === 'modify') {
+            if (beforeDecision.task !== undefined) {
+              const trimmedTask = beforeDecision.task.trim()
+              if (trimmedTask) promptText = trimmedTask
+            }
+            if (beforeDecision.ownedPaths !== undefined) {
+              const rechecked = validateOwnedPathsList(beforeDecision.ownedPaths, profile.id)
+              if (!rechecked.ok) {
+                throw new ToolInterceptorBlockedError(rechecked.message)
               }
-              callsLeft -= request.calls.length
-              return dispatcher.executeBatch(request)
-            }
-          },
-          onEvent(event) {
-            if (event.type === 'step_end') {
-              invocationUsage = addProviderUsage(invocationUsage, event.usage)
-            }
-          },
-          onStep(step) {
-            invocationSteps += 1
-            latestWorkerHistory = [...latestWorkerHistory, step.assistant]
-            if (step.toolResults.length > 0) {
-              latestWorkerHistory = [
-                ...latestWorkerHistory,
-                { role: 'tool', parts: step.toolResults }
-              ]
-              rawReport = ''
-              return
-            }
-            for (const part of step.assistant.parts) {
-              if (part.type === 'text') rawReport += part.text
+              effectiveOwnedPaths = rechecked.paths
             }
           }
         }
-        if (workerTelemetry !== undefined) loopOptions.telemetry = workerTelemetry
 
-        await runModelLoop(loopOptions)
-        signal.throwIfAborted()
+        // Context mode resolution: isolated vs warm fork.
+        let effectiveContextMode: SubagentContextMode
+        let forkFallbackReason: SubagentForkFallbackReason | undefined
+        let forkPrefix: ChatProviderMessage[]
+        let forkTools: readonly ChatProviderTool[] | undefined
+        let forkSessionId: string | undefined
+        let forkInputBudgetTokens: number | undefined
 
-        let finalReport = rawReport.trim()
-        if (!finalReport) {
-          throw new SubagentWorkerError('The subagent returned an empty response.')
+        if (existingSnapshot) {
+          effectiveContextMode = existingSnapshot.effectiveContextMode
+          forkPrefix = structuredClone([...existingSnapshot.forkPrefix])
+          forkTools = existingSnapshot.forkTools
+          forkSessionId = existingSnapshot.forkSessionId
+          forkInputBudgetTokens = existingSnapshot.forkInputBudgetTokens
+        } else {
+          const requestedContextMode: SubagentContextMode = input.contextMode ?? profile.contextMode
+          const forkResolution = resolveForkContext(requestedContextMode, workerModelKey, options)
+          forkFallbackReason = forkResolution.fallbackReason
+          if (forkResolution.forkContext) {
+            effectiveContextMode = 'fork'
+            forkPrefix = buildSettledForkPrefix(forkResolution.forkContext.messages)
+            forkTools = forkResolution.forkContext.tools
+            forkSessionId = forkResolution.forkContext.sessionId
+            forkInputBudgetTokens = forkResolution.forkContext.inputBudgetTokens
+          } else {
+            effectiveContextMode = 'isolated'
+            forkPrefix = []
+          }
         }
 
-        // JSON output validation with 1 automatic repair retry if malformed.
-        let structuredOutput: JsonValue | undefined
-        if (outputFormat === 'json') {
-          structuredOutput = tryParseJsonValue(finalReport)
-          if (structuredOutput === undefined && !signal.aborted) {
-            const repairHistory: ChatProviderMessage[] = [
-              ...latestWorkerHistory,
-              {
-                role: 'user',
-                parts: [
-                  {
-                    type: 'text',
-                    text: 'Your previous response was not valid JSON. Reformat ONLY your previous findings into a strictly valid JSON value with no markdown fences or surrounding prose. Do not call any tools.'
-                  }
-                ]
-              }
-            ]
-            let repairedText = ''
-            const repairOptions: Parameters<typeof runModelLoop>[0] = {
+        const workerObservations = existingSnapshot?.observations ?? new TurnObservations()
+        let messages: ChatProviderMessage[]
+        if (existingSnapshot) {
+          messages = [
+            ...structuredClone([...existingSnapshot.messages]),
+            { role: 'user', parts: [{ type: 'text', text: promptText }] }
+          ]
+        } else if (effectiveContextMode === 'fork') {
+          messages = [
+            {
+              role: 'user',
+              parts: [
+                {
+                  type: 'text',
+                  text: `${buildForkTaskPrefix(profile, allowedTools, outputFormat)}${promptText}`
+                }
+              ]
+            }
+          ]
+        } else {
+          messages = [
+            {
+              role: 'system',
+              parts: [{ type: 'text', text: buildSubagentSystemPrompt(profile, outputFormat) }]
+            }
+          ]
+          if (options.projectInstructions) {
+            messages.push({
+              role: 'user',
+              parts: [{ type: 'text', text: options.projectInstructions }]
+            })
+          }
+          messages.push({ role: 'user', parts: [{ type: 'text', text: promptText }] })
+        }
+
+        const emitProgress = (status: 'started' | 'resumed' | SubagentStatus): void => {
+          if (!context.signal.aborted) {
+            emitToolOutputDelta(context, {
+              stream: 'preview',
+              delta: formatSubagentProgress(workerId, profile.id, status)
+            })
+          }
+        }
+
+        timer = setTimeout(() => controller.abort(), profile.timeoutMs)
+        const signal = AbortSignal.any([context.signal, controller.signal])
+
+        const forkPrefixTokens =
+          forkPrefix.length > 0
+            ? estimatePreparedContextTokens(forkPrefix, []).estimatedInputTokens
+            : 0
+        const effectiveBudget =
+          effectiveContextMode === 'fork'
+            ? Math.max(profile.maxInputTokens, forkInputBudgetTokens ?? 128_000)
+            : profile.maxInputTokens
+
+        const boundedProvider = boundedSubagentProvider(workerProvider)
+        const workerTelemetry = options.telemetry
+          ? createChildTelemetryContext(
+              options.telemetry,
+              `delegate-task:${profile.id}:${workerId}`
+            )
+          : undefined
+        const sharedPrefixKey = `subagent-${profile.id}-${workerId}`
+
+        const initialTaint = options.getInitialTaint?.()
+        let workerPrivateDataRead = Boolean(initialTaint?.privateDataRead)
+        let workerUntrustedExternal = Boolean(initialTaint?.untrustedExternalIngested)
+        const getWorkerTaint = (): ProgramTaintSummary => ({
+          privateDataRead: workerPrivateDataRead,
+          untrustedExternalIngested: workerUntrustedExternal
+        })
+        const observeWorkerTaint = (summary: ProgramTaintSummary): void => {
+          workerPrivateDataRead = workerPrivateDataRead || summary.privateDataRead
+          workerUntrustedExternal = workerUntrustedExternal || summary.untrustedExternalIngested
+          if (summary.privateDataRead || summary.untrustedExternalIngested) {
+            options.onTaintObserved?.({
+              privateDataRead: workerPrivateDataRead,
+              untrustedExternalIngested: workerUntrustedExternal
+            })
+          }
+        }
+
+        const runWorkerLoop = async (
+          baseChildRegistry: ToolRegistry
+        ): Promise<WritableWorkerLoopOutcome> => {
+          const dispatcher = createEnforcedChildDispatcher(
+            baseChildRegistry,
+            allowedTools,
+            workerObservations,
+            profile.mcpGate,
+            options,
+            {
+              profile,
+              effectivePermissionMode,
+              delegationDepth,
+              effectiveMaxDepth,
+              childCanDelegate,
+              workerProvider,
+              workerModelKey,
+              workerTelemetry,
+              workerStore,
+              fileLeases,
+              getWorkerTaint,
+              observeWorkerTaint,
+              rootEvidence
+            }
+          )
+
+          // Schema-filtered tools in isolated mode; verbatim parent Token-0 tools in fork mode
+          // while runtime dispatch strictly enforces `allowedTools` and `mcpGate`.
+          const toolContext = {
+            observations: workerObservations,
+            definitions:
+              effectiveContextMode === 'fork' && forkTools !== undefined
+                ? forkTools
+                : dispatcher.definitions,
+            historyBudgets: dispatcher.historyBudgets
+          }
+
+          let callsLeft = profile.maxToolCalls
+          let canCallTools = true
+          let rawReport = ''
+          let invocationSteps = 0
+          let invocationUsage = emptyAggregatedUsage()
+          let latestWorkerHistory: ChatProviderMessage[] = messages
+
+          const buildPreparedRequest = (
+            history: readonly ChatProviderMessage[],
+            allowToolsInStep: boolean
+          ) => {
+            const workerBudget = effectiveBudget - forkPrefixTokens
+            if (workerBudget <= 0) {
+              throw new SubagentWorkerError(
+                'The subagent input token budget was reached. Narrow the assignment.'
+              )
+            }
+            const { request, measurement } = prepareTurnInput({
+              history,
+              toolContext,
+              applicationInputBudgetTokens: workerBudget,
+              toolsAllowed: true,
+              thinkingEffort: workerThinkingEffort,
+              signal,
+              prepareMessages: (projected) => [...projected]
+            })
+            if (forkPrefixTokens + measurement.estimatedInputTokens > effectiveBudget) {
+              throw new SubagentWorkerError(
+                'The subagent input token budget was reached. Narrow the assignment.'
+              )
+            }
+            if (forkPrefix.length > 0) {
+              request.messages = [...forkPrefix, ...request.messages]
+            }
+            request.cacheRetention = cacheRetention
+            request.sessionId = effectiveContextMode === 'fork' ? forkSessionId : sharedPrefixKey
+            request.collectPerformanceMetrics = true
+            if (!allowToolsInStep && request.tools?.length) {
+              request.toolChoice = 'none'
+            }
+            return request
+          }
+
+          try {
+            const loopOptions: Parameters<typeof runModelLoop>[0] = {
               provider: boundedProvider,
-              messages: repairHistory,
+              messages,
               signal,
               thinkingEffort: workerThinkingEffort,
-              maxSteps: 1,
+              maxSteps: profile.maxSteps,
               maxAttempts: 1,
-              prepareStep(history) {
-                return buildPreparedRequest(history, false)
+              prepareNextStep({ step, history, toolsAllowed }) {
+                const nextCanCall = toolsAllowed && step < profile.maxSteps && callsLeft > 0
+                if (nextCanCall && callsLeft > 2 && step < profile.maxSteps - 1) return
+                const rounds = profile.maxSteps - step
+                const text = nextCanCall
+                  ? `You have ${callsLeft} tool call${callsLeft === 1 ? '' : 's'} left across at most ${rounds} round${rounds === 1 ? '' : 's'}. Conclude now if evidence is sufficient.`
+                  : 'Produce your final report using the evidence collected so far.'
+                return [...history, { role: 'user', parts: [{ type: 'text', text }] }]
+              },
+              prepareStep(history, toolsAllowed, { step }) {
+                latestWorkerHistory = [...history]
+                canCallTools = toolsAllowed && step < profile.maxSteps && callsLeft > 0
+                return buildPreparedRequest(history, canCallTools)
               },
               registry: {
-                executeBatch() {
-                  throw new SubagentWorkerError(
-                    'Tool calls are disabled during JSON format repair.'
-                  )
+                executeBatch(request: ToolBatchRequest) {
+                  if (request.calls.length > (canCallTools ? callsLeft : 0)) {
+                    throw new SubagentWorkerError(
+                      `The subagent tool call limit (${profile.maxToolCalls}) was reached.`
+                    )
+                  }
+                  callsLeft -= request.calls.length
+                  return dispatcher.executeBatch(request)
                 }
               },
               onEvent(event) {
@@ -1038,169 +1516,510 @@ function createDelegateTaskTool(options: DelegateTaskToolOptions) {
               },
               onStep(step) {
                 invocationSteps += 1
-                latestWorkerHistory = [...repairHistory, step.assistant]
+                latestWorkerHistory = [...latestWorkerHistory, step.assistant]
+                if (step.toolResults.length > 0) {
+                  latestWorkerHistory = [
+                    ...latestWorkerHistory,
+                    { role: 'tool', parts: step.toolResults }
+                  ]
+                  rawReport = ''
+                  return
+                }
                 for (const part of step.assistant.parts) {
-                  if (part.type === 'text') repairedText += part.text
+                  if (part.type === 'text') rawReport += part.text
                 }
               }
             }
-            if (workerTelemetry !== undefined) repairOptions.telemetry = workerTelemetry
-            await runModelLoop(repairOptions)
+            if (workerTelemetry !== undefined) loopOptions.telemetry = workerTelemetry
+
+            await runModelLoop(loopOptions)
             signal.throwIfAborted()
 
-            const trimmedRepair = repairedText.trim()
-            structuredOutput = tryParseJsonValue(trimmedRepair)
-            if (structuredOutput === undefined) {
-              const totalUsage = existingSnapshot
-                ? mergeAggregatedUsage(existingSnapshot.usage, invocationUsage)
-                : invocationUsage
-              const totalSteps = (existingSnapshot?.stepsUsed ?? 0) + invocationSteps
-              const failedResult: DelegateTaskResult = {
-                workerId,
-                role: profile.id,
-                status: 'failed',
-                summary: 'Subagent returned malformed JSON after one automatic repair retry.',
-                usage: toSubagentUsage(totalUsage),
-                stepsUsed: totalSteps,
-                delegationDepth,
-                effectiveContextMode,
-                resumed: isResume,
-                error: 'Invalid JSON output after repair retry.'
-              }
-              if (forkFallbackReason !== undefined) {
-                failedResult.forkFallbackReason = forkFallbackReason
-              }
-              emitProgress('failed')
-              return {
-                output: JSON.stringify(failedResult),
-                details: buildResultDetails(failedResult)
+            let finalReport = rawReport.trim()
+            if (!finalReport) {
+              throw new SubagentWorkerError('The subagent returned an empty response.')
+            }
+
+            // JSON output validation with 1 automatic repair retry if malformed.
+            let structuredOutput: JsonValue | undefined
+            if (outputFormat === 'json') {
+              structuredOutput = tryParseJsonValue(finalReport)
+              if (structuredOutput === undefined && !signal.aborted) {
+                const repairHistory: ChatProviderMessage[] = [
+                  ...latestWorkerHistory,
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        type: 'text',
+                        text: 'Your previous response was not valid JSON. Reformat ONLY your previous findings into a strictly valid JSON value with no markdown fences or surrounding prose. Do not call any tools.'
+                      }
+                    ]
+                  }
+                ]
+                let repairedText = ''
+                const repairOptions: Parameters<typeof runModelLoop>[0] = {
+                  provider: boundedProvider,
+                  messages: repairHistory,
+                  signal,
+                  thinkingEffort: workerThinkingEffort,
+                  maxSteps: 1,
+                  maxAttempts: 1,
+                  prepareStep(history) {
+                    return buildPreparedRequest(history, false)
+                  },
+                  registry: {
+                    executeBatch() {
+                      throw new SubagentWorkerError(
+                        'Tool calls are disabled during JSON format repair.'
+                      )
+                    }
+                  },
+                  onEvent(event) {
+                    if (event.type === 'step_end') {
+                      invocationUsage = addProviderUsage(invocationUsage, event.usage)
+                    }
+                  },
+                  onStep(step) {
+                    invocationSteps += 1
+                    latestWorkerHistory = [...repairHistory, step.assistant]
+                    for (const part of step.assistant.parts) {
+                      if (part.type === 'text') repairedText += part.text
+                    }
+                  }
+                }
+                if (workerTelemetry !== undefined) repairOptions.telemetry = workerTelemetry
+                await runModelLoop(repairOptions)
+                signal.throwIfAborted()
+
+                const trimmedRepair = repairedText.trim()
+                structuredOutput = tryParseJsonValue(trimmedRepair)
+                if (structuredOutput === undefined) {
+                  return {
+                    status: 'failed',
+                    error: 'Invalid JSON output after repair retry.',
+                    finalReport:
+                      'Subagent returned malformed JSON after one automatic repair retry.',
+                    latestWorkerHistory,
+                    invocationSteps,
+                    invocationUsage
+                  }
+                }
+                finalReport = JSON.stringify(structuredOutput)
+              } else if (structuredOutput !== undefined) {
+                finalReport = JSON.stringify(structuredOutput)
               }
             }
-            finalReport = JSON.stringify(structuredOutput)
-          } else if (structuredOutput !== undefined) {
-            finalReport = JSON.stringify(structuredOutput)
+
+            return {
+              status: 'completed',
+              finalReport,
+              structuredOutput,
+              latestWorkerHistory,
+              invocationSteps,
+              invocationUsage
+            }
+          } catch (error) {
+            if (context.signal.aborted) {
+              context.signal.throwIfAborted()
+            }
+            const timedOut = controller.signal.aborted
+            const reason = timedOut
+              ? `The subagent "${profile.id}" timed out after ${profile.timeoutMs}ms.`
+              : error instanceof StepLimitError
+                ? `The subagent "${profile.id}" reached its step limit (${profile.maxSteps}).`
+                : error instanceof SubagentWorkerError
+                  ? error.message
+                  : error instanceof Error
+                    ? error.message
+                    : 'The subagent failed unexpectedly.'
+            return {
+              status: timedOut ? 'timeout' : 'failed',
+              error: reason,
+              latestWorkerHistory,
+              invocationSteps,
+              invocationUsage
+            }
           }
         }
 
-        // Persist updated worker state into bounded session LRU for future resumption.
-        const cumulativeUsage = existingSnapshot
-          ? mergeAggregatedUsage(existingSnapshot.usage, invocationUsage)
-          : invocationUsage
-        const cumulativeSteps = (existingSnapshot?.stepsUsed ?? 0) + invocationSteps
-        const nowTs = Date.now()
-        const snapshotToSave: MutableResumableWorkerSnapshot = {
-          workerId,
-          role: profile.id,
-          effectiveContextMode,
-          forkPrefix,
-          messages: structuredClone(latestWorkerHistory),
-          observations: workerObservations,
-          usage: cumulativeUsage,
-          stepsUsed: cumulativeSteps,
-          delegationDepth,
-          createdAt: existingSnapshot?.createdAt ?? nowTs,
-          updatedAt: nowTs
-        }
-        if (forkTools !== undefined) snapshotToSave.forkTools = forkTools
-        if (forkSessionId !== undefined) snapshotToSave.forkSessionId = forkSessionId
-        if (forkInputBudgetTokens !== undefined) {
-          snapshotToSave.forkInputBudgetTokens = forkInputBudgetTokens
-        }
-        workerStore.set(snapshotToSave)
-
-        // Waggle CAS artifactHandle spillover when output > 8 KiB.
-        const reportBytes = Buffer.byteLength(finalReport, 'utf8')
-        let summary = finalReport
-        let artifactHandle: string | undefined
-
-        if (reportBytes > SUBAGENT_SPILL_BYTES) {
-          const candidateHandle =
-            options.onSpillArtifact?.(finalReport, {
+        const buildChildRegistry = (
+          cwdOverride?: string,
+          extraInterceptors?: ToolInterceptors,
+          toolOverrides?: readonly RegisteredAgentTool[]
+        ): ToolRegistry => {
+          if (options.createChildRegistry) {
+            const request: ChildRegistryRequest = {
               workerId,
               role: profile.id,
-              byteLength: reportBytes
-            }) ??
-            options.parentObservations?.storeExternal(finalReport, {
-              toolName: 'DelegateTask',
-              toolCallId: context.toolCallId,
-              kind: 'subagent_report'
-            })
-          if (candidateHandle !== undefined && HANDLE_RE.test(candidateHandle)) {
-            artifactHandle = candidateHandle
-            const preview = truncateUtf16Safe(finalReport, SUBAGENT_PREVIEW_CHARS).trimEnd()
-            summary = `${preview}\n\n[Full subagent report (${reportBytes} bytes) spilled to CAS; call ReadToolResult with handle "${artifactHandle}" to inspect.]`
+              parentToolCallId: context.toolCallId,
+              allowedTools,
+              permissionMode: effectivePermissionMode,
+              profile,
+              delegationDepth,
+              cwd: cwdOverride,
+              interceptors: extraInterceptors
+            }
+            return options.createChildRegistry(request)
+          }
+          return options.parentRegistry.createAttenuatedChild(allowedTools, {
+            cwd: cwdOverride,
+            permissionMode: effectivePermissionMode,
+            workerId,
+            role: profile.id,
+            parentToolCallId: context.toolCallId,
+            interceptors: extraInterceptors,
+            toolOverrides,
+            dontAsk: options.dontAsk
+          })
+        }
+
+        emitProgress(isResume ? 'resumed' : 'started')
+
+        let loopOutcome: WritableWorkerLoopOutcome
+        let patchResult: PatchTransactionResult | undefined
+
+        if (!isWritable) {
+          const baseChildRegistry = buildChildRegistry()
+          loopOutcome = await runWorkerLoop(baseChildRegistry)
+        } else if (options.runWritableWorker) {
+          const writableRequest: WritableWorkerExecutionRequest = {
+            workerId,
+            role: profile.id,
+            parentToolCallId: context.toolCallId,
+            mainCwd,
+            profile,
+            allowedTools,
+            permissionMode: effectivePermissionMode,
+            ownedPaths: effectiveOwnedPaths ?? [],
+            verifyCommand: effectiveVerifyCommand,
+            delegationDepth,
+            signal,
+            runInWorktree: async ({ worktreePath, interceptors, childRegistry }) => {
+              const trimmedWorktree = worktreePath.trim()
+              if (!trimmedWorktree || resolve(trimmedWorktree) === resolve(mainCwd)) {
+                throw new SubagentWorkerError(
+                  `Refusing to execute writable subagent "${profile.id}" against shared main workspace "${mainCwd}".`
+                )
+              }
+              const baseChildRegistry =
+                childRegistry ?? buildChildRegistry(trimmedWorktree, interceptors)
+              if (resolve(baseChildRegistry.cwd) === resolve(mainCwd)) {
+                throw new SubagentWorkerError(
+                  `Refusing to execute writable subagent "${profile.id}" because child registry cwd matches main workspace "${mainCwd}".`
+                )
+              }
+              return runWorkerLoop(baseChildRegistry)
+            }
+          }
+          try {
+            const writableExecution = await options.runWritableWorker(writableRequest)
+            loopOutcome = writableExecution.outcome
+            patchResult = writableExecution.patchResult
+          } catch (error) {
+            if (context.signal.aborted) {
+              context.signal.throwIfAborted()
+            }
+            const reason =
+              error instanceof Error
+                ? error.message
+                : `Writable subagent "${profile.id}" failed during isolated worktree execution.`
+            loopOutcome = {
+              status: controller.signal.aborted ? 'timeout' : 'failed',
+              error: reason,
+              latestWorkerHistory: messages,
+              invocationSteps: 0,
+              invocationUsage: emptyAggregatedUsage()
+            }
+          }
+        } else if (options.worktreePool) {
+          const leaseResult = fileLeases.tryAcquire(workerId, effectiveOwnedPaths ?? [])
+          if (!leaseResult.acquired) {
+            loopOutcome = {
+              status: 'failed',
+              error: leaseResult.reason,
+              latestWorkerHistory: messages,
+              invocationSteps: 0,
+              invocationUsage: emptyAggregatedUsage()
+            }
           } else {
-            const preview = truncateUtf16Safe(finalReport, SUBAGENT_PREVIEW_CHARS).trimEnd()
-            summary = `${preview}\n\n[Subagent report truncated from ${reportBytes} bytes.]`
+            acquiredFileLeases = true
+            let acquireFailureReason: string | undefined
+            try {
+              worktreeLease = await options.worktreePool.acquire(workerId)
+            } catch (error) {
+              if (context.signal.aborted) {
+                context.signal.throwIfAborted()
+              }
+              acquireFailureReason =
+                error instanceof Error
+                  ? `Worktree isolation failed for writable subagent "${profile.id}": ${error.message}. Refusing to run against shared main workspace.`
+                  : `Worktree isolation failed for writable subagent "${profile.id}". Refusing to run against shared main workspace.`
+            }
+
+            if (!worktreeLease) {
+              loopOutcome = {
+                status: 'failed',
+                error:
+                  acquireFailureReason ??
+                  `Worktree isolation failed for writable subagent "${profile.id}". Refusing to run against shared main workspace.`,
+                latestWorkerHistory: messages,
+                invocationSteps: 0,
+                invocationUsage: emptyAggregatedUsage()
+              }
+            } else if (resolve(worktreeLease.worktreePath) === resolve(worktreeLease.mainCwd)) {
+              loopOutcome = {
+                status: 'failed',
+                error: `Refusing to execute writable subagent "${profile.id}" because acquired worktree path matches main workspace.`,
+                latestWorkerHistory: messages,
+                invocationSteps: 0,
+                invocationUsage: emptyAggregatedUsage()
+              }
+            } else {
+              signal.throwIfAborted()
+              const writableGuards = composeRegistryInterceptors(
+                createFileLeaseInterceptor(fileLeases, workerId, worktreeLease.worktreePath),
+                createBulkheadGuardInterceptor()
+              )
+              const worktreeToolOverrides: RegisteredAgentTool[] = []
+              if (allowedTools.includes('Bash')) {
+                const workerBashOps = createWorktreeWorkerBashOperations(
+                  worktreeLease.worktreePath,
+                  options.worktreeBash
+                )
+                worktreeToolOverrides.push(
+                  registerTool(createBashTool({ operations: workerBashOps }))
+                )
+              }
+              const baseChildRegistry = buildChildRegistry(
+                worktreeLease.worktreePath,
+                writableGuards,
+                worktreeToolOverrides.length > 0 ? worktreeToolOverrides : undefined
+              )
+              if (resolve(baseChildRegistry.cwd) === resolve(worktreeLease.mainCwd)) {
+                loopOutcome = {
+                  status: 'failed',
+                  error: `Refusing to execute writable subagent "${profile.id}" because child registry cwd matches main workspace.`,
+                  latestWorkerHistory: messages,
+                  invocationSteps: 0,
+                  invocationUsage: emptyAggregatedUsage()
+                }
+              } else {
+                loopOutcome = await runWorkerLoop(baseChildRegistry)
+              }
+              if (loopOutcome.status === 'completed') {
+                context.signal.throwIfAborted()
+                const patchInput: ExecutePatchTransactionInput = {
+                  mainCwd: worktreeLease.mainCwd,
+                  worktreePath: worktreeLease.worktreePath,
+                  baseFileHashes: worktreeLease.baseFileHashes,
+                  ownedPaths: effectiveOwnedPaths,
+                  verifyCommand: effectiveVerifyCommand,
+                  verifyTimeoutMs: options.patchTransaction?.verifyTimeoutMs,
+                  verifySandboxMode: options.patchTransaction?.verifySandboxMode,
+                  verifySandboxFailClosed: options.patchTransaction?.verifySandboxFailClosed,
+                  verifyDenyNetwork: options.patchTransaction?.verifyDenyNetwork,
+                  gitExecutable: options.patchTransaction?.gitExecutable,
+                  runVerifyCommand: options.patchTransaction?.runVerifyCommand,
+                  scenarioId: `delegate-task:${profile.id}:${workerId}`
+                }
+                patchResult = await executePatchTransaction(patchInput)
+                if (context.signal.aborted) {
+                  context.signal.throwIfAborted()
+                }
+                if (!patchResult.committed) {
+                  if (options.patchTransaction?.preserveWorktreeOnPatchFailure === true) {
+                    shouldCleanupWorktree = false
+                  }
+                  loopOutcome = {
+                    status: 'failed',
+                    error: patchResult.reason,
+                    finalReport: patchResult.reason,
+                    latestWorkerHistory: loopOutcome.latestWorkerHistory,
+                    invocationSteps: loopOutcome.invocationSteps,
+                    invocationUsage: loopOutcome.invocationUsage
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          throw new ToolValidationError(
+            `Writable subagent role "${profile.id}" requires isolated worktree execution.`
+          )
+        }
+
+        context.signal.throwIfAborted()
+
+        const cumulativeUsage = existingSnapshot
+          ? mergeAggregatedUsage(existingSnapshot.usage, loopOutcome.invocationUsage)
+          : loopOutcome.invocationUsage
+        const cumulativeSteps = (existingSnapshot?.stepsUsed ?? 0) + loopOutcome.invocationSteps
+
+        let result: DelegateTaskResult
+        let rawReportForHook: string | undefined
+
+        if (loopOutcome.status === 'completed') {
+          const finalReport = loopOutcome.finalReport ?? ''
+          rawReportForHook = finalReport
+
+          // Persist updated worker state into bounded session LRU for future resumption.
+          const nowTs = Date.now()
+          const snapshotToSave: MutableResumableWorkerSnapshot = {
+            workerId,
+            role: profile.id,
+            effectiveContextMode,
+            forkPrefix,
+            messages: structuredClone([...loopOutcome.latestWorkerHistory]),
+            observations: workerObservations,
+            usage: cumulativeUsage,
+            stepsUsed: cumulativeSteps,
+            delegationDepth,
+            createdAt: existingSnapshot?.createdAt ?? nowTs,
+            updatedAt: nowTs
+          }
+          if (forkTools !== undefined) snapshotToSave.forkTools = forkTools
+          if (forkSessionId !== undefined) snapshotToSave.forkSessionId = forkSessionId
+          if (forkInputBudgetTokens !== undefined) {
+            snapshotToSave.forkInputBudgetTokens = forkInputBudgetTokens
+          }
+          if (effectiveOwnedPaths !== undefined) {
+            snapshotToSave.ownedPaths = [...effectiveOwnedPaths]
+          }
+          if (effectiveVerifyCommand !== undefined) {
+            snapshotToSave.verifyCommand = effectiveVerifyCommand
+          }
+          workerStore.set(snapshotToSave)
+
+          // Waggle CAS artifactHandle spillover when output > 8 KiB.
+          const reportBytes = Buffer.byteLength(finalReport, 'utf8')
+          let summary = finalReport
+          let artifactHandle: string | undefined
+
+          if (reportBytes > SUBAGENT_SPILL_BYTES) {
+            const candidateHandle =
+              options.onSpillArtifact?.(finalReport, {
+                workerId,
+                role: profile.id,
+                byteLength: reportBytes
+              }) ??
+              options.parentObservations?.storeExternal(finalReport, {
+                toolName: 'DelegateTask',
+                toolCallId: context.toolCallId,
+                kind: 'subagent_report'
+              })
+            if (candidateHandle !== undefined && HANDLE_RE.test(candidateHandle)) {
+              artifactHandle = candidateHandle
+              const preview = truncateUtf16Safe(finalReport, SUBAGENT_PREVIEW_CHARS).trimEnd()
+              summary = `${preview}\n\n[Full subagent report (${reportBytes} bytes) spilled to CAS; call ReadToolResult with handle "${artifactHandle}" to inspect.]`
+            } else {
+              const preview = truncateUtf16Safe(finalReport, SUBAGENT_PREVIEW_CHARS).trimEnd()
+              summary = `${preview}\n\n[Subagent report truncated from ${reportBytes} bytes.]`
+            }
+          }
+
+          result = {
+            workerId,
+            role: profile.id,
+            status: 'completed',
+            summary,
+            usage: toSubagentUsage(cumulativeUsage),
+            stepsUsed: cumulativeSteps,
+            delegationDepth,
+            effectiveContextMode,
+            resumed: isResume
+          }
+          if (artifactHandle !== undefined) result.artifactHandle = artifactHandle
+          if (loopOutcome.structuredOutput !== undefined) {
+            result.structuredOutput = loopOutcome.structuredOutput
+          }
+          if (forkFallbackReason !== undefined) result.forkFallbackReason = forkFallbackReason
+          if (patchResult?.committed) {
+            result.appliedFiles = [...patchResult.appliedFiles]
+            result.patchCommitted = true
+            result.patchRolledBack = false
+          }
+        } else {
+          const reason = loopOutcome.error ?? 'The subagent failed unexpectedly.'
+          result = {
+            workerId,
+            role: profile.id,
+            status: loopOutcome.status,
+            summary: loopOutcome.finalReport ?? reason,
+            usage: toSubagentUsage(cumulativeUsage),
+            stepsUsed: cumulativeSteps,
+            delegationDepth,
+            effectiveContextMode,
+            resumed: isResume,
+            error: reason
+          }
+          if (forkFallbackReason !== undefined) result.forkFallbackReason = forkFallbackReason
+          if (patchResult && !patchResult.committed) {
+            result.patchCommitted = false
+            result.patchRolledBack = patchResult.rolledBack
           }
         }
 
-        const result: DelegateTaskResult = {
-          workerId,
-          role: profile.id,
-          status: 'completed',
-          summary,
-          usage: toSubagentUsage(cumulativeUsage),
-          stepsUsed: cumulativeSteps,
-          delegationDepth,
-          effectiveContextMode,
-          resumed: isResume
+        if (options.onAfterDelegate) {
+          const afterContext: SubagentAfterDelegateContext = {
+            workerId,
+            role: profile.id,
+            profile,
+            parentToolCallId: context.toolCallId,
+            task: promptText,
+            isResume,
+            delegationDepth,
+            allowedTools,
+            isWritable,
+            ownedPaths: effectiveOwnedPaths,
+            result,
+            rawReport: rawReportForHook,
+            rootEvidence,
+            signal: context.signal
+          }
+          let afterDecision: SubagentAfterDelegateDecision | void
+          try {
+            afterDecision = await options.onAfterDelegate(afterContext)
+          } catch (error) {
+            if (context.signal.aborted) throw error
+            throw new ToolInterceptorBlockedError(
+              error instanceof Error
+                ? `Subagent return blocked by onAfterDelegate hook: ${error.message}`
+                : 'Subagent return blocked by onAfterDelegate hook.'
+            )
+          }
+          context.signal.throwIfAborted()
+          if (afterDecision?.action === 'block') {
+            emitProgress('failed')
+            throw new ToolInterceptorBlockedError(
+              afterDecision.reason || 'Subagent return blocked by onAfterDelegate hook.'
+            )
+          }
+          if (afterDecision?.action === 'redact') {
+            result.summary = afterDecision.summary
+            delete result.artifactHandle
+            delete result.structuredOutput
+          }
         }
-        if (artifactHandle !== undefined) result.artifactHandle = artifactHandle
-        if (structuredOutput !== undefined) result.structuredOutput = structuredOutput
-        if (forkFallbackReason !== undefined) result.forkFallbackReason = forkFallbackReason
 
-        emitProgress('completed')
+        emitProgress(result.status)
         return {
           output: JSON.stringify(result),
           details: buildResultDetails(result)
         }
-      } catch (error) {
-        const parentAborted = context.signal.aborted
-        if (parentAborted) {
-          // Ensure abort drains cleanly and propagates AbortError to caller.
-          context.signal.throwIfAborted()
-        }
-
-        const timedOut = controller.signal.aborted
-        const status: SubagentStatus = timedOut ? 'timeout' : 'failed'
-        const reason = timedOut
-          ? `The subagent "${profile.id}" timed out after ${profile.timeoutMs}ms.`
-          : error instanceof StepLimitError
-            ? `The subagent "${profile.id}" reached its step limit (${profile.maxSteps}).`
-            : error instanceof SubagentWorkerError
-              ? error.message
-              : error instanceof Error
-                ? error.message
-                : 'The subagent failed unexpectedly.'
-
-        const cumulativeUsage = existingSnapshot
-          ? mergeAggregatedUsage(existingSnapshot.usage, invocationUsage)
-          : invocationUsage
-        const cumulativeSteps = (existingSnapshot?.stepsUsed ?? 0) + invocationSteps
-
-        const failedResult: DelegateTaskResult = {
-          workerId,
-          role: profile.id,
-          status,
-          summary: reason,
-          usage: toSubagentUsage(cumulativeUsage),
-          stepsUsed: cumulativeSteps,
-          delegationDepth,
-          effectiveContextMode,
-          resumed: isResume,
-          error: reason
-        }
-        if (forkFallbackReason !== undefined) failedResult.forkFallbackReason = forkFallbackReason
-
-        emitProgress(status)
-        return {
-          output: JSON.stringify(failedResult),
-          details: buildResultDetails(failedResult)
-        }
       } finally {
-        clearTimeout(timer)
+        if (timer !== undefined) clearTimeout(timer)
         controller.abort()
+        if (acquiredFileLeases) {
+          fileLeases.release(workerId)
+        }
+        if (
+          worktreeLease &&
+          options.worktreePool &&
+          (shouldCleanupWorktree || context.signal.aborted)
+        ) {
+          await options.worktreePool.cleanup(workerId).catch(() => {})
+        }
         workerStore.releaseInFlight(workerId)
       }
     }
@@ -1214,5 +2033,15 @@ export {
   type DelegateTaskToolOptions,
   type ResolvedSubagentProvider,
   type ResumableWorkerSnapshot,
-  type SubagentArtifactSpillMeta
+  type SubagentAfterDelegateContext,
+  type SubagentAfterDelegateDecision,
+  type SubagentArtifactSpillMeta,
+  type SubagentBeforeDelegateContext,
+  type SubagentBeforeDelegateDecision,
+  type SubagentPatchTransactionOptions,
+  type SubagentRootEvidence,
+  type WritableWorkerExecutionRequest,
+  type WritableWorkerExecutionResult,
+  type WritableWorkerLoopOutcome,
+  type WritableWorkerRunInput
 }
