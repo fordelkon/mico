@@ -61,6 +61,36 @@ function makeExecution(toolCallId: string, toolName: string, output: string) {
 }
 
 describe('runModelLoop', () => {
+  it('user withdraws tools when a reply is truncated, then output recovery cannot dispatch a call', async () => {
+    const dispatch = vi
+      .fn<ToolExecutionPort['executeBatch']>()
+      .mockRejectedValue(new Error('Unexpected dispatch'))
+    const input = scriptedInput([
+      [
+        { type: 'text-delta', id: 'draft', delta: 'Incomplete' },
+        { type: 'finish', finishReason: 'length' }
+      ],
+      [
+        {
+          type: 'tool-input-available',
+          toolName: 'Write',
+          toolCallId: 'late',
+          input: { path: 'x' }
+        }
+      ]
+    ])
+    await expect(
+      runModelLoop({
+        ...input,
+        maxAttempts: 1,
+        maxSteps: 2,
+        registry: { executeBatch: dispatch },
+        onAfterStep: () => ({ action: 'continue', disableTools: true })
+      })
+    ).rejects.toThrow(/text-only continuation/i)
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
   it('user gets a completed answer when the output limit is hit, then the run resumes', async () => {
     const requests: ChatProviderStreamInput[] = []
     const input = scriptedInput(

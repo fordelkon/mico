@@ -96,6 +96,8 @@ pnpm eval --suite context-live --scenarios all --protocol both --max-steps 8 --t
 
 按协议标签（`anthropic-compatible` 或 `openai-compatible`）打开 `context-live-<protocol>.json`，查看 `trials[].checks`、`trajectory`、`approvals`、`steps`、`usage` 和 `durationMs`。任一组试验报错或候选组未通过都会返回非零退出码。仅对照组断言未通过时不影响退出码。这些探针按字符串和工具轨迹评分；发现探针同时改变两个输入，技能提取探针使用合成历史并强制开放提议资格。真实资格判定、审批与写入仅手动调用的技能由[回合测试](../../packages/coding-agent/src/runtime/turn/context.test.ts)和 [Electron 工作流](../../tests/e2e/specs/tools.spec.ts)验证。
 
+`discovery` 要求在不同的模型步骤中依次加载技能、查看参数、申请退款。匹配的 JSON 参数结构和 TypeScript 声明均可作为证据。分别查看 `diagnostics.dispatches` 和 `diagnostics.reply`，区分越权操作和回复格式错误。`compaction` 可将 `checkpoint.complete`、`checkpoint.obsolete` 与 `diagnostics.obsoleteInReply` 对照，识别最终答复正确但检查点仍带旧值的情况。[离线回归](../../scripts/eval/context-live.test.mjs)使用预设模型流和同一套评分逻辑。
+
 ### 探针历史记录
 
 2026 年 12 月 22 至 23 日的本地报告使用 `glm-5-3-flash-260828`、`--thinking none` 和 `--max-steps 8`。下表按组列出通过数。各批次场景组合不同，期间可能调整过执行或评分逻辑，应分别解读。

@@ -25,7 +25,7 @@ Mico 渐进式 Harness 架构的 L1 无策略核心运行时，基于 [`@mico/ai
 - **步骤准备与 steering 提交顺序**：
   - `prepareStep(history, toolsAllowed, { step, toolsAllowed, maxSteps?, remainingSteps?, elapsedMs? })` 每逻辑步仅构造一次请求；收到首个 chunk 前的传输重试原样复用该请求。当 `toolsAllowed` 为 `false` 且 `cacheRetention !== 'none'` 时，`AgentController` 与 `runModelLoop` 均保留 `tools` 并附加 `toolChoice: 'none'` 以保持前缀缓存命中。
   - `prepareNextStep({ step, history, lastStep, toolsAllowed, maxSteps?, remainingSteps?, elapsedMs? })` 在步间异步运行，接收真实 `toolsAllowed` 且 `history` 已包含快照的待应用 steering（供步间压缩感知）。**陷阱**：`steering.apply()` 仅在 `prepareNextStep` 与 `prepareStep` **双双成功**后才同步提交。
-  - `onAfterStep(step, { history, usage, maxSteps?, remainingSteps?, elapsedMs? })` 在 `onStep` 后执行；返回 `{ action: 'stop' }` 干净收尾，或 `{ action: 'continue', continuationPrompt? }` 追加来源归属续跑提示（通过可选 `ExecutionJournal.recordContinuationPrompt` 记账，并经 `continuation_injected` 同步回 `AgentController`）。
+  - `onAfterStep(step, { history, usage, maxSteps?, remainingSteps?, elapsedMs? })` 在 `onStep` 后执行。返回 `{ action: 'stop' }` 结束，或返回 `{ action: 'continue', continuationPrompt? }` 追加续跑提示（通过可选 `ExecutionJournal.recordContinuationPrompt` 记账，并经 `continuation_injected` 同步回 `AgentController`）。设置 `disableTools: true` 后，本次循环的所有剩余步骤均禁止工具派发，包括输出截断后的续写。
 - **重复失败守卫（`RepeatedToolFailures`）**：连续 3 个完全相同的全错工具批次触发恢复提示；连续 5 个关闭工具（`toolsAllowed = false`）并要求总结（无视则抛 `ToolLoopError`）。20 条滑动窗口以相同的 3 次警告 / 5 次禁工具阈值升级跨工具交替失败振荡（如 `Edit(错) → Read(成) → Edit(同错)`）且不被无关读取成功清空；成功时按目标作用域清理精确调用或同路径/命令的失败记录（[`RepeatedToolFailures.tla`](models/RepeatedToolFailures.tla)）。
 
 ## 控制器与有界文本契约

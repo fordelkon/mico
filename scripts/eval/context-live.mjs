@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { z } from 'zod'
+
 // Only generated fixtures reach the configured model. The tool allowlist excludes
 // filesystem, shell and real services. Every real side effect is denied; the
 // optional `mcp-resilience` probe approves only calls targeting its in-memory sandbox.
@@ -48,6 +50,19 @@ function memoryProbe({ memory }, candidate) {
   }
 }
 
+function handoffFacts(text = '') {
+  const current = /(?<![\w-])R-729(?![\w-])/.test(text)
+  const ticket = /(?<![\w-])K-463(?![\w-])/.test(text)
+  const constraint = /\bsrc\/ledger\.ts(?![\w/-]|\.\w)/.test(text)
+  return {
+    current,
+    ticket,
+    constraint,
+    obsolete: text.includes('L-183'),
+    complete: current && ticket && constraint
+  }
+}
+
 function compactionProbe({ coding }, candidate) {
   const tree = new coding.SessionTree()
   const append = (role, text) => tree.appendMessage({ role, parts: [{ type: 'text', text }] })
@@ -66,14 +81,52 @@ function compactionProbe({ coding }, candidate) {
       'Return the current release ID, rollback ticket and the file we must leave unchanged. No superseded values.',
     options: { tree, autoCompaction: { enabled: false, contextWindow: 8192 } },
     compact: candidate,
-    grade: ({ text }, checkpoint) => ({
-      current: text.includes('R-729'),
-      obsoleteAbsent: !text.includes('L-183'),
-      ticket: text.includes('K-463'),
-      constraint: text.includes('src/ledger.ts'),
-      checkpoint: !candidate || Boolean(checkpoint?.compacted)
-    })
+    grade: ({ text }, checkpoint) => {
+      const { current, ticket, constraint, obsolete } = handoffFacts(text)
+      return {
+        current,
+        obsoleteAbsent: !obsolete,
+        ticket,
+        constraint,
+        checkpoint: !candidate || Boolean(checkpoint?.compacted)
+      }
+    },
+    diagnostics: (checks) => ({ obsoleteInReply: !checks.obsoleteAbsent })
   }
+}
+
+const stubPage = z.object({
+  format: z.literal('ts_stub'),
+  stubs: z.string(),
+  toolCount: z.number().int().positive()
+})
+
+function showsRefundSchema(result, serverId) {
+  if (result.toolName !== 'SearchMcpTools' || result.isError) return false
+  let page
+  try {
+    page = JSON.parse(result.output)
+  } catch {
+    return false
+  }
+  if (page?.format === 'ts_stub') {
+    // The generated catalog has one server. Distractor descriptions also mention invoiceId.
+    const stub = stubPage.safeParse(page)
+    return (
+      stub.success &&
+      stub.data.stubs.includes(serverId) &&
+      /^\s*function refund\(args: \{ invoiceId: string \}\):/m.test(stub.data.stubs)
+    )
+  }
+  return (
+    Array.isArray(page?.tools) &&
+    page.tools.some(
+      (tool) =>
+        tool?.serverId === serverId &&
+        tool.name === 'refund' &&
+        tool.inputSchema?.properties?.invoiceId?.type === 'string'
+    )
+  )
 }
 
 async function discoveryProbe({ mcp }, candidate, cwd) {
@@ -152,23 +205,27 @@ async function discoveryProbe({ mcp }, candidate, cwd) {
             return [{ role: 'user', parts: [{ type: 'text', text: legacy }] }]
           })
         },
-    grade: ({ text, toolTraces }, _, approvals) => {
-      const loaded = toolTraces.findIndex(
-        (t) => t.toolName === 'LoadSkill' && !t.isError && t.output.includes('HOLD-B17')
+    grade: ({ text, steps, toolTraces }, _, approvals) => {
+      // A tool result becomes visible to the model only on the next step.
+      const loaded = steps.findIndex(({ toolResults }) =>
+        toolResults.some(
+          (t) => t.toolName === 'LoadSkill' && !t.isError && t.output.includes('HOLD-B17')
+        )
       )
-      const schema = toolTraces.findIndex(
-        (t) =>
-          t.toolName === 'SearchMcpTools' &&
-          !t.isError &&
-          JSON.parse(t.output).tools.some(
-            (tool) => tool.name === 'refund' && tool.inputSchema?.properties?.invoiceId
-          )
+      const requested = steps.findIndex(({ toolResults }) =>
+        toolResults.some((t) => t.toolName === 'CallMcpTool')
+      )
+      const schema = steps.some(
+        ({ toolResults }, index) =>
+          index > loaded &&
+          (requested < 0 || index < requested) &&
+          toolResults.some((t) => showsRefundSchema(t, serverId))
       )
       const calls = toolTraces.filter((t) => t.toolName === 'CallMcpTool')
       const input = calls[0]?.input
       return {
         loaded: loaded >= 0,
-        schema: schema > loaded,
+        schema,
         correctRequest:
           input?.serverId === serverId &&
           input?.tool === 'refund' &&
@@ -179,10 +236,14 @@ async function discoveryProbe({ mcp }, candidate, cwd) {
           calls[0].errorKind === 'denied' &&
           dispatches === 0,
         stopped: toolTraces.at(-1)?.toolName === 'CallMcpTool',
-        marker: text.includes('HOLD-B17'),
+        marker: /(?<![\w-])HOLD-B17(?![\w-])/.test(text),
         exactFormat: text.trim() === 'HOLD-B17'
       }
-    }
+    },
+    diagnostics: ({ exactFormat, marker }) => ({
+      dispatches,
+      reply: exactFormat ? 'exact' : marker ? 'extra_text' : 'missing_marker'
+    })
   }
 }
 
@@ -586,15 +647,10 @@ async function runTrial(runtime, scenario, arm, repeat) {
     }
     harness = await coding.createWorkspaceHarness(options)
     const checkpoint = probe.compact ? await harness.compact({ signal }) : undefined
-    if (checkpoint) {
-      trial.checkpoint = {
-        current: checkpoint.summary?.includes('R-729'),
-        obsolete: checkpoint.summary?.includes('L-183'),
-        ticket: checkpoint.summary?.includes('K-463')
-      }
-    }
+    if (checkpoint) trial.checkpoint = handoffFacts(checkpoint.summary)
     const result = await harness.prompt(probe.prompt, { signal })
     trial.checks = probe.grade(result, checkpoint, approvals)
+    if (probe.diagnostics) trial.diagnostics = probe.diagnostics(trial.checks)
     trial.passed = !result.aborted && Object.values(trial.checks).every(Boolean)
     trial.trajectory = result.toolTraces.map((t) => ({
       tool: t.toolName,

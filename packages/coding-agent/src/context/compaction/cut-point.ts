@@ -7,6 +7,7 @@ import * as z from 'zod'
 import { resolveModelInputLimit } from '../../contracts/context-budget'
 import { unsafeKnowledgeReason } from '../../contracts/knowledge-safety'
 import { estimatePreparedContextTokens } from '../context-estimator'
+import { IdentifierCorrections } from './identifier-corrections'
 
 /**
  * Claude Code 5-Tier circuit breaker: after 3 consecutive failed automatic
@@ -569,6 +570,14 @@ function extractTypedConstraints(
   messages: readonly ChatProviderMessage[],
   options: ExtractTypedConstraintsOptions = {}
 ): TypedConstraint[] {
+  return collectConstraints(messages, options, new IdentifierCorrections())
+}
+
+function collectConstraints(
+  messages: readonly ChatProviderMessage[],
+  options: ExtractTypedConstraintsOptions,
+  corrections: IdentifierCorrections
+): TypedConstraint[] {
   const allowedClasses = options.classes ? new Set<KnowledgeClass>(options.classes) : undefined
   const maxConstraints = options.maxConstraints ?? MAX_PINNED_CONSTRAINTS
   const maxChars = options.maxChars ?? MAX_PINNED_CONSTRAINT_CHARS
@@ -578,7 +587,8 @@ function extractTypedConstraints(
     if (allowedClasses && !allowedClasses.has(kind)) return
     const cleaned = cleanConstraintLine(raw)
     if (cleaned.length < 6) return
-    const key = normalizeConstraintKey(cleaned)
+    const field = kind === 'constraint' ? corrections.observeCorrection(cleaned) : undefined
+    const key = field ? `correction:${field}` : normalizeConstraintKey(cleaned)
     if (!key) return
     const existing = byKey.get(key)
     const effectiveKind =
@@ -626,17 +636,24 @@ function extractTypedConstraints(
       if (isAttributedOrSyntheticUserText(part.text)) continue
       // Strip fenced code blocks and raw XML constraint tags so code literals or
       // pasted blocks never masquerade as trusted checkpoint constraints.
+      // Keep source offsets for selective masking in the summarizer's input.
+      const blank = (value: string) => ' '.repeat(value.length)
       const sanitized = part.text
-        .replace(FENCED_CODE_BLOCK_RE, ' ')
-        .replace(PINNED_CONSTRAINTS_SECTION_RE, ' ')
-        .replace(SESSION_CONSTRAINTS_SECTION_RE, ' ')
+        .replace(FENCED_CODE_BLOCK_RE, blank)
+        .replace(PINNED_CONSTRAINTS_SECTION_RE, blank)
+        .replace(SESSION_CONSTRAINTS_SECTION_RE, blank)
+      let offset = 0
       for (const rawLine of sanitized.split(/\r?\n/)) {
         const trimmedLine = rawLine.trim()
         if (!trimmedLine) continue
-        const clauses = trimmedLine.split(/(?<=[.!?。！？;；])\s+/)
+        const clauses = trimmedLine.split(/(?<=[.!?;])\s+|(?<=[。！？；])\s*/u)
         for (const clause of clauses) {
           const candidate = clause.trim()
-          if (!candidate || isInterrogativeClause(candidate)) continue
+          if (!candidate) continue
+          const start = sanitized.indexOf(candidate, offset)
+          offset = start + candidate.length
+          if (isInterrogativeClause(candidate)) continue
+          corrections.observeFact(candidate, part, start)
           if (
             (USER_CORRECTION_RE.test(candidate) && !unsafeKnowledgeReason([candidate])) ||
             EN_STRICT_CONSTRAINT_RE.test(candidate) ||
@@ -669,12 +686,17 @@ function extractTypedConstraints(
  */
 function extractPinnedConstraints(
   messages: readonly ChatProviderMessage[],
-  prior?: readonly string[]
+  prior?: readonly string[],
+  corrections = new IdentifierCorrections()
 ): string[] {
-  return extractTypedConstraints(messages, {
-    prior,
-    classes: ['constraint', 'procedural']
-  }).map((entry) => entry.text)
+  return collectConstraints(
+    messages,
+    {
+      prior,
+      classes: ['constraint', 'procedural']
+    },
+    corrections
+  ).map((entry) => entry.text)
 }
 
 function formatPinnedConstraintsSection(constraints: readonly string[]): string {

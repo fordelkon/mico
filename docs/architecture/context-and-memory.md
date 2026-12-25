@@ -191,6 +191,8 @@ Auto-compaction (`compactPendingContext` → `shouldTriggerCompaction`) weighs K
 
 ### Summary Generation, Priority Assembly, Validation, and Durable Merge
 
+[Identifier corrections](../../packages/coding-agent/src/context/compaction/identifier-corrections.ts) apply to explicit user corrections of a recognized field and short identifier. The summarizer masks superseded declarations in its input copy before either path starts and checks the generated prose between batches. A correction for one field cannot authorize a global replacement in paths, tool results or pending operations. Original messages and stored records remain available. Free-form or ambiguous corrections still require model interpretation.
+
 `generateCompactionSummary` ([`summarizer.ts`](../../packages/coding-agent/src/context/compaction/summarizer.ts)) uses two execution paths under `DEFAULT_MAX_SUMMARY_CHARS = 20,000`:
 
 1. **Hot-cache fast path**: when `hotCacheContext` is present (same model, no custom instructions, `cacheRetention !== 'none'`), appends a text-only compaction instruction (`toolChoice: 'none'`) onto the live prefix if serialized size `<= 1 MiB` (`MAX_HOT_CACHE_INPUT_BYTES`) and tokens `<= min(128,000, modelInputBudget)` (`DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS`). Strips `<analysis>` scratchpads and unwraps `<summary>`.

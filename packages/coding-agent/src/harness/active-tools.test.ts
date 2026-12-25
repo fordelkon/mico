@@ -1,10 +1,11 @@
-import { createFauxChatProvider } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ExtensionRunner } from '../extensions/runner'
-import type { McpTool } from '../tools/mcp-tools'
+import { createMcpTools, type McpTool } from '../tools/mcp-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { createHarnessTools } from './active-tools'
+import { createTestHarness } from './test'
 
 const SERVER_ID = '11111111-1111-4111-8111-111111111111'
 
@@ -30,6 +31,50 @@ describe('harness active-tools MCP annotation gating', () => {
     }
     return { tool, callSpy }
   }
+
+  async function runMcpAttempt(tool: McpTool, approved: boolean) {
+    const input = { serverId: SERVER_ID, tool: tool.name, arguments: {} }
+    const harness = await createTestHarness({
+      approval: async () => approved,
+      customTools: createMcpTools([tool]).map((registered) => ({
+        ...registered,
+        maxHistoryOutputBytes: 128
+      })),
+      responses: [fauxResponse([fauxToolCall('CallMcpTool', input, 'add')]), fauxResponse('Done.')]
+    })
+    try {
+      const result = await harness.prompt('Request a label and follow my procedure for denial.')
+      const message = harness.provider
+        .getState()
+        .requests[1]?.messages.find((m) => m.role === 'tool')
+      return {
+        errorKind: result.toolTraces[0]?.errorKind,
+        output: message?.role === 'tool' ? message.parts[0]?.output : undefined
+      }
+    } finally {
+      await harness.cleanup()
+    }
+  }
+
+  it('user declines an MCP request when history is tight, then the model sees how to report the denial without retrying', async () => {
+    const { tool, callSpy } = makeMcpTool('add_label')
+    const { errorKind, output } = await runMcpAttempt(tool, false)
+    expect(callSpy).not.toHaveBeenCalled()
+    expect(errorKind).toBe('denied')
+    expect(output).toMatch(/reply exactly.*user.*chosen procedure/i)
+    expect(output).toMatch(/report denial/i)
+    expect(output).toMatch(/not (?:run|executed).*do not (?:retry|repeat)/i)
+  })
+
+  it('user approves an MCP call when the server rejects it, then the model must check for partial effects', async () => {
+    const { tool, callSpy } = makeMcpTool('add_label')
+    callSpy.mockRejectedValueOnce(new Error('Permission denied'))
+    const { errorKind, output } = await runMcpAttempt(tool, true)
+    expect(callSpy).toHaveBeenCalledOnce()
+    expect(errorKind).toBe('execution')
+    expect(output).toMatch(/check for partial effects/i)
+    expect(output).not.toMatch(/not run|reply exactly/i)
+  })
 
   it('user sets an MCP annotation gate when entering plan or review phase, then write and destructive tools block while Token-0 stays identical', async () => {
     const cwd = await createTemporaryWorkspace('mico-active-mcp-gate-')

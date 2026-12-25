@@ -88,6 +88,8 @@ interface AfterStepContext {
 
 interface AfterStepDecision {
   action: 'continue' | 'stop'
+  /** Withdraw tool access for the rest of this loop, including unsolicited provider calls. */
+  disableTools?: boolean
   /** Optional user-role guidance appended to history when `action === 'continue'`. */
   continuationPrompt?: string
 }
@@ -195,6 +197,7 @@ async function runModelLoop({
     }
   })
   const failures = new RepeatedToolFailures()
+  let toolsWithdrawn = false
   let outputTokenRecoveries = 0
   let responseCount = 0
   let finished = false
@@ -258,7 +261,7 @@ async function runModelLoop({
           )
         : []
       const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
-      const { toolsAllowed } = failures
+      const toolsAllowed = !toolsWithdrawn && failures.toolsAllowed
       if (lastStep !== undefined && prepareNextStep !== undefined) {
         const nextStepContext: NextStepContext = {
           step: responseCount + 1,
@@ -355,7 +358,9 @@ async function runModelLoop({
       onEvent?.(buildStepEndEvent(step, usage))
       if (batch && !toolsAllowed)
         throw new ToolLoopError(
-          'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
+          toolsWithdrawn
+            ? 'The model requested tools during a text-only continuation. No calls were executed.'
+            : 'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
         )
       const afterDecision = await onAfterStep?.(
         step,
@@ -367,6 +372,7 @@ async function runModelLoop({
         emitAgentEnd()
         return
       }
+      if (afterDecision?.disableTools) toolsWithdrawn = true
       if (truncatedText) {
         if (outputTokenRecoveries >= MAX_OUTPUT_TOKEN_RECOVERIES)
           throw new OutputTokenLimitError(

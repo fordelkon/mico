@@ -191,6 +191,8 @@ Mico 将原始工具输出持久化在提示词之外，同时在内存中渐进
 
 ### 摘要生成、优先级组装、确定性校验与持久化合并
 
+[编号更正](../../packages/coding-agent/src/context/compaction/identifier-corrections.ts)处理用户明确更正的已识别字段及短编号。摘要器在两条路径开始前仅遮蔽输入副本中已失效的声明，并在分批之间检查生成的摘要。更正一个字段不会全局改写路径、工具结果或待确认的操作。原消息和存储记录保持不变。自由表述或含义不明确的更正仍依赖模型判断。
+
 `generateCompactionSummary`（[`summarizer.ts`](../../packages/coding-agent/src/context/compaction/summarizer.ts)）在 `DEFAULT_MAX_SUMMARY_CHARS = 20,000` 上限下具备双执行路径：
 
 1. **热缓存快速路径**：当存在 `hotCacheContext`（同一模型、无自定义指令、`cacheRetention !== 'none'`）且序列化大小 `<= 1 MiB`（`MAX_HOT_CACHE_INPUT_BYTES`）、token 数 `<= min(128,000, modelInputBudget)`（`DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS`）时，在热前缀尾部追加仅输出文本的压缩指令（`toolChoice: 'none'`）。剥离 `<analysis>` 草稿并解包 `<summary>`。

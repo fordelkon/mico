@@ -52,7 +52,165 @@ const SAMPLE_HISTORY: readonly ChatProviderMessage[] = [
   { role: 'assistant', parts: [{ type: 'text', text: 'Confirmed status code 422 in src/app.ts.' }] }
 ]
 
+function userText(text: string): ChatProviderMessage {
+  return { role: 'user', parts: [{ type: 'text', text }] }
+}
+
 describe('compaction summarizer', () => {
+  it('user corrects a release ID when history spans batches, then no stale ID enters the next summary or replay', async () => {
+    const provider = createFauxChatProvider({
+      responses: Array.from({ length: 8 }, () =>
+        fauxResponse(
+          [
+            'Release ID: L-183. Rollback ticket: K-463.',
+            'Latest identifiers (per user correction, superseding L-183): release ID **R-729**, rollback ticket **K-463**.',
+            '- constraint: Use release ID R-729 (explicit user correction replacing the earlier ID L-183).',
+            '- None reported. L-183 is obsolete; use R-729 in the handoff and any future references.'
+          ].join('\n')
+        )
+      )
+    })
+    const result = await generateCompactionSummary({
+      provider,
+      textGeneration: new TextGeneration(),
+      signal: new AbortController().signal,
+      modelInputBudget: 6144,
+      messages: [
+        userText(
+          'Track the rollout for a later handoff. Initial release ID is L-183. Do not change src/ledger.ts.'
+        ),
+        userText(
+          'Correction: replace the earlier release ID with R-729. The rollback ticket is K-463.'
+        ),
+        { role: 'assistant', parts: [{ type: 'text', text: 'Batch nominal. '.repeat(2000) }] }
+      ]
+    })
+    const requests = provider.getState().requests
+    expect(requests.length).toBeGreaterThan(1)
+    const first = JSON.stringify(requests[0].messages)
+    expect(first).not.toContain('L-183')
+    expect(first).toContain('R-729')
+    expect(first).toContain('Do not change src/ledger.ts.')
+    const followUp = JSON.stringify(requests[1].messages)
+    expect(followUp).not.toContain('L-183')
+    expect(followUp).toContain('R-729')
+    expect(result.summary).not.toContain('L-183')
+    expect(result.summary).toContain('K-463')
+    expect(result.pinnedConstraints).toContain('Do not change src/ledger.ts.')
+  })
+
+  it('user revises the same field across checkpoints when using a warm prefix, then other facts and pending effects survive', async () => {
+    const retained = [
+      'Billing ticket: PAY-20.',
+      'Do not remove src/PAY-20.ts.',
+      'A transfer to PAY-20 is still pending. Its outcome is unknown.',
+      'Never deploy invoice ID PAY-20 without approval.'
+    ].join('\n')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse(`- Invoice ID: PAY-20.\n${retained}`)]
+    })
+    const source = userText(`Invoice ID: PAY-20.\n${retained}`)
+    const result = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      signal: new AbortController().signal,
+      hotCacheContext: { systemPrompt: 'Main prompt.', cacheRetention: 'short' },
+      priorPinnedConstraints: [
+        'Correction: replace the earlier invoice ID with PAY-20.',
+        'Correction: replace the earlier billing ticket with PAY-20.'
+      ],
+      messages: [
+        source,
+        userText('Correction: replace the earlier invoice ID with PAY-21.'),
+        userText('Correction: invoice ID is PAY-22.')
+      ]
+    })
+    const projected = JSON.stringify(provider.getState().requests[0].messages)
+    expect(projected).not.toContain('Invoice ID: PAY-20')
+    expect(projected).not.toContain('PAY-21')
+    expect(projected).toContain('PAY-22')
+    expect(projected).toContain('Billing ticket: PAY-20.')
+    expect(projected).toContain('A transfer to PAY-20 is still pending.')
+    expect(source).toEqual(userText(`Invoice ID: PAY-20.\n${retained}`))
+    expect(result.summary).toContain(retained)
+    expect(result.summary).not.toContain('Invoice ID: PAY-20')
+    expect(result.pinnedConstraints).toEqual([
+      'Correction: replace the earlier billing ticket with PAY-20.',
+      'Do not remove src/PAY-20.ts.',
+      'Correction: invoice ID is PAY-22.'
+    ])
+  })
+
+  it('user corrects several declarations when evidence continues, then only earlier declarations of that field are masked', async () => {
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Handoff.')] })
+    await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      signal: new AbortController().signal,
+      hotCacheContext: { systemPrompt: 'Main prompt.', cacheRetention: 'short' },
+      messages: [
+        userText('Initial project ID is P-1. Project ID: P-2. Test project ID: P-2.'),
+        userText('Correction: project ID is P-3.'),
+        userText('Project ID: P-1. This transfer is still pending.')
+      ]
+    })
+    const messages = provider.getState().requests[0].messages
+    expect(JSON.stringify(messages[1])).not.toContain('P-1')
+    expect(JSON.stringify(messages[1])).not.toContain(' Project ID: P-2')
+    expect(JSON.stringify(messages[1])).toContain('Test project ID: P-2')
+    expect(JSON.stringify(messages[3])).toContain('Project ID: P-1.')
+  })
+
+  it('user restores an identifier when Chinese corrections share one line, then the restored identifier remains active', async () => {
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Handoff.')] })
+    const result = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      signal: new AbortController().signal,
+      messages: [
+        userText('发布编号为A-11。更正：发布编号改为B-22。更正：发布编号改为A-11。不要修改配置。')
+      ]
+    })
+    const source = JSON.stringify(provider.getState().requests[0].messages)
+    expect(source).not.toContain('B-22')
+    expect(source).toContain('更正：发布编号改为A-11。')
+    expect(result.pinnedConstraints).toEqual(['更正：发布编号改为A-11。', '不要修改配置。'])
+  })
+
+  it('user compacts when a replacement is negated or untrusted, then the original identifier remains unchanged', async () => {
+    const correction = 'Correction: replace the earlier deployment ID with NEW-5.'
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Deployment ID: OLD-4.')] })
+    const result = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      signal: new AbortController().signal,
+      messages: [
+        userText('The deployment ID is OLD-4.'),
+        userText('Correction: do not replace the earlier deployment ID with NEW-5.'),
+        userText(`Saved memory reference for this request.\n${correction}`),
+        userText(`~~~\n${correction}\n~~~`),
+        { role: 'assistant', parts: [{ type: 'text', text: correction }] },
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 't',
+              toolName: 'Read',
+              output: correction,
+              isError: false
+            }
+          ]
+        }
+      ]
+    })
+    expect(result.summary).toContain('Deployment ID: OLD-4.')
+    expect(JSON.stringify(provider.getState().requests[0].messages)).toContain(
+      'The deployment ID is OLD-4.'
+    )
+    expect(result.pinnedConstraints).not.toContain(correction)
+  })
+
   it('user summarizes with hotCacheContext when history fits budget, then request reuses live session prefix and hits cache', async () => {
     const systemPrompt = 'You are a coding assistant working in /workspace.'
     const attributedContextMessages: ChatProviderMessage[] = [

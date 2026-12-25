@@ -96,6 +96,8 @@ The [live runner](../../scripts/eval/context-live.mjs) runs **5 default probes**
 
 Read `context-live-<protocol>.json` for each protocol label (`anthropic-compatible` or `openai-compatible`). Check `trials[].checks`, `trajectory`, `approvals`, `steps`, `usage`, and `durationMs`. A trial error in either arm or any failed candidate sets a nonzero exit code. A failed control check alone is allowed. These probes use strings and traces; discovery changes two inputs at once, and extraction injects a reminder into synthetic history with eligibility forced on. Use [turn tests](../../packages/coding-agent/src/runtime/turn/context.test.ts) and the [Electron workflow](../../tests/e2e/specs/tools.spec.ts) for eligibility, approval, and writing a manual-only skill.
 
+For `discovery`, the skill load, schema observation and refund request must occur in that order on separate model steps. A matching JSON schema or TypeScript stub counts. Inspect `diagnostics.dispatches` and `diagnostics.reply` separately to distinguish an unauthorized effect from a formatting error. For `compaction`, compare `checkpoint.complete` and `checkpoint.obsolete` with `diagnostics.obsoleteInReply`. A clean reply can conceal stale checkpoint content. The [offline regressions](../../scripts/eval/context-live.test.mjs) use scripted model streams and the same graders.
+
 ### Recorded probe runs
 
 Local reports from December 22–23, 2026 used `glm-5-3-flash-260828`, `--thinking none`, and `--max-steps 8`. Each cell shows passed probes per arm. These batches differ in composition and may span changes to the harness or grading. Keep them separate.

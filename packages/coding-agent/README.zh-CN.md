@@ -58,4 +58,6 @@ L4 按[模型设置](../../README.zh-CN.md#模型设置)窗口（48k 回退）+ 
 
 ## 契约与验证
 
+无界面运行时可通过 `validateResponse(text)` 配置受信任的同步格式校验。最终答复未通过时，执行器最多使用一个剩余步骤请求纯文本纠正。即使模型忽略工具限制，调用也不会派发。耗尽预算或纠正后仍不合格时，提示请求失败。两次尝试都计入用量，并保留在事件和历史中。调用方应确认未取消后再使用返回的文本。默认不启用校验。隐藏评分规则应独立于该回调。
+
 运行 `pnpm --filter @mico/coding-agent` 配合 `test`、`typecheck` 或 `test:coverage`。零成本确定性评测可通过 `pnpm eval --suite subsystem-offline`、`harness-lint` 与 `negative-control`（26 个场景）执行；`context-live` 与无参 `pnpm eval` 会访问计费模型服务。五层评测体系与 `scripts/eval/meta-gate.mjs` 详见[评测与验证](../../docs/architecture/evaluation-and-verification.zh-CN.md)。

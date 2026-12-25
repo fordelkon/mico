@@ -71,6 +71,8 @@ interface HarnessAutoCompactionOptions {
 
 interface MinimalHarnessOptions {
   provider: ChatProvider
+  /** Trusted host format check for terminal text. Allows at most one tool-free repair within the step budget. */
+  validateResponse?: (text: string) => boolean
   cwd: string | null
   toolProfile?: ToolProfile
   promptPreset?: PromptPreset

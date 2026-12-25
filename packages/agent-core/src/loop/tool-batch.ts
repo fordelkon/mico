@@ -70,7 +70,7 @@ function prepareToolBatch(
           toolName: call.toolName,
           output: toolsAllowed
             ? TRUNCATED_TOOL_CALL_MESSAGE
-            : 'This call did not run. Tools were disabled after repeated tool failures.',
+            : 'This call did not run. Tools are disabled for this step.',
           isError: true
         },
         input: call.input,

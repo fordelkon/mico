@@ -1120,6 +1120,12 @@ async function authorizeTool(
       })
     )
     const feedbackClause = feedback ? ` User feedback: ${feedback}` : ''
+    if (operation.kind === 'mcp') {
+      // Keep the pre-dispatch decision and reply guidance within a 128-byte observation preview.
+      throw new ToolPermissionDeniedError(
+        `Permission denied. Not run. Do not retry. Reply exactly as the user or their chosen procedure specifies, else report denial.${feedbackClause}`
+      )
+    }
     throw new ToolPermissionDeniedError(
       `Permission denied by the user for ${call.toolName}.${feedbackClause} The operation was not executed. Do not repeat this operation during this turn.`
     )

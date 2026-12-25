@@ -1368,6 +1368,62 @@ describe('Turn context skill admission', () => {
     expect(JSON.stringify(freshStep.request.messages)).not.toContain('Historical task progress')
   })
 
+  it('user resumes with multiple corrections when preparing a turn, then only the latest scoped identifier is active', async () => {
+    const handle = createMockHandle(null)
+    const constraints = [
+      {
+        id: 'c1',
+        kind: 'constraint',
+        scope: 'project',
+        content: 'Correction: invoice ID is PAY-10.'
+      },
+      {
+        id: 'c2',
+        kind: 'constraint',
+        scope: 'session',
+        content: 'Correction: invoice ID is PAY-11.',
+        createdTx: 12
+      },
+      { id: 'c3', kind: 'constraint', scope: 'session', content: 'Do not change PAY-12.' },
+      {
+        id: 'c4',
+        kind: 'constraint',
+        scope: 'session',
+        content: 'Correction: replace the earlier invoice ID with PAY-13.',
+        createdTx: 14
+      },
+      {
+        id: 'c6',
+        kind: 'constraint',
+        scope: 'session',
+        content: 'Correction: invoice ID is PAY-09.',
+        createdTx: 11
+      },
+      {
+        id: 'c5',
+        kind: 'user_constraint',
+        scope: 'session',
+        content: 'Correction: invoice ID is PAY-14.'
+      }
+    ]
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Which invoice is active?' }] },
+      handle,
+      { listConstraints: () => constraints },
+      new AbortController().signal
+    )
+    const turn = captured.accept(handle)
+    const { request } = turn.prepareStep(turn.history, 'none', true)
+    const projection = JSON.stringify(request.messages)
+    expect(projection).not.toContain('PAY-11')
+    expect(projection).not.toContain('PAY-09')
+    expect(projection).toContain('PAY-10')
+    expect(projection).toContain('Do not change PAY-12.')
+    expect(projection).toContain('PAY-13')
+    expect(projection).toContain('PAY-14')
+    expect(constraints[1].content).toContain('PAY-11')
+  })
+
   it('user reads a file with bound memory when preparing steps, then Read warns pre-edit and guidance preserves tool pairs', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-preedit-safe-slot-')
     await mkdir(join(cwd, 'src'), { recursive: true })

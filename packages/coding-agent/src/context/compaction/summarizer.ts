@@ -35,6 +35,7 @@ import {
 } from './cut-point'
 import { splitsPair } from '../observations'
 import { ProviderInputLimitExceeded } from '../provider-input'
+import { IdentifierCorrections } from './identifier-corrections'
 import { SummaryInputPlan } from './summary-input'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
@@ -566,7 +567,12 @@ async function generateCompactionSummary(
   input.signal.throwIfAborted()
   // Constraint pinning (https://arxiv.org/abs/2606.22528) only helps if the
   // complete extracted section survives replay. Refuse before spending a call.
-  const pinnedConstraints = extractPinnedConstraints(input.messages, input.priorPinnedConstraints)
+  const corrections = new IdentifierCorrections()
+  const pinnedConstraints = extractPinnedConstraints(
+    input.messages,
+    input.priorPinnedConstraints,
+    corrections
+  )
   const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
   if (pinnedSection.length > maxSummaryChars) {
     throw new ProviderInputLimitExceeded(
@@ -591,7 +597,8 @@ async function generateCompactionSummary(
   let summary: string | undefined
   let requests = 0
 
-  const hotRequest = buildHotCacheRequest(input, instructions)
+  const evidence = corrections.project(input.messages)
+  const hotRequest = buildHotCacheRequest({ ...input, messages: evidence }, instructions)
   if (hotRequest) {
     input.signal.throwIfAborted()
     input.onBeforeBatch?.(requests)
@@ -600,7 +607,7 @@ async function generateCompactionSummary(
       const raw = await input.textGeneration.generate(buildGenerationRequest(hotRequest))
       const extracted = extractHotCacheSummary(raw)
       if (extracted) {
-        summary = extracted
+        summary = corrections.repair(extracted)
       }
     } catch (error) {
       input.signal.throwIfAborted()
@@ -614,7 +621,7 @@ async function generateCompactionSummary(
   }
 
   if (!summary) {
-    const plan = new SummaryInputPlan(input.messages, instructions, input.thinkingEffort ?? 'none')
+    const plan = new SummaryInputPlan(evidence, instructions, input.thinkingEffort ?? 'none')
     let cursor = { index: 0, offset: 0 }
     let budget = Math.min(SUMMARY_INPUT_BUDGET_TOKENS, input.modelInputBudget ?? Infinity)
     let overflowRetries = 0
@@ -633,7 +640,8 @@ async function generateCompactionSummary(
       if (lastOverflow && inputTokens >= lastOverflow.inputTokens) throw lastOverflow.error
       requests += 1
       try {
-        summary = await input.textGeneration.generate(buildGenerationRequest(batch.request))
+        const generated = await input.textGeneration.generate(buildGenerationRequest(batch.request))
+        summary = corrections.repair(generated)
         // Failed attempts never consume source evidence or advance the cursor.
         cursor = batch.next
         lastOverflow = undefined

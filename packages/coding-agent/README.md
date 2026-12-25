@@ -58,4 +58,6 @@ Compaction ([`summarizer.ts`](src/context/compaction/summarizer.ts)) runs 5-clas
 
 ## Contracts and verification
 
+For a headless harness, set `validateResponse(text)` to a trusted synchronous format check. If the terminal text fails, the harness can use one remaining step to request a text-only correction. An unsolicited tool call is blocked even if the provider ignores tool choice. Exhaustion or a second invalid reply rejects the prompt. Both attempts count toward usage and remain visible in events and history. Consume the returned text after checking for cancellation. The default has no validator. Keep hidden grading rules outside this callback.
+
 Run `pnpm --filter @mico/coding-agent` with `test`, `typecheck`, or `test:coverage`. Zero-cost deterministic evals run via `pnpm eval --suite subsystem-offline`, `harness-lint`, and `negative-control` (26 scenarios); `context-live` and bare `pnpm eval` contact billable providers. See [Evaluation and verification](../../docs/architecture/evaluation-and-verification.md) for the 5-layer evaluation stack and `scripts/eval/meta-gate.mjs`.

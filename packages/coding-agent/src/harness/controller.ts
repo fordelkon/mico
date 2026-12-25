@@ -285,6 +285,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
   let currentPromptText = ''
   let skillHint: LatchedScopedGuidance | null | undefined
   let beforeTurnCompleted = false
+  let repairingResponse = false
 
   const prepareExtensionStep = async (
     stepNumber: number,
@@ -329,6 +330,7 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       }
     },
     onBeforePass: async ({ passIndex, history, signal }) => {
+      repairingResponse = false
       if (passIndex === 0) {
         await session.extensions.runBeforeTurn({
           sessionId: session.id,
@@ -471,7 +473,8 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       }
       latestForkContext = nextForkContext
 
-      if (options.runtimeMeter !== false) {
+      // Keep the format instruction last on the single text-only correction.
+      if (options.runtimeMeter !== false && !repairingResponse) {
         appendRuntimeMeter(prepared, measurement, {
           history,
           step: stepContext?.step,
@@ -524,7 +527,8 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
         }
       }
       config.onStepUsage?.(context.usage)
-      if (session.extensions.extensionNames.length === 0) return undefined
+      if (session.extensions.extensionNames.length === 0 && !options.validateResponse)
+        return undefined
       const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
         sessionId: session.id,
         step,
@@ -536,7 +540,30 @@ function createHarnessRuntime(config: HarnessRuntimeConfig): HarnessRuntimeHandl
       if (context.maxSteps !== undefined) event.maxSteps = context.maxSteps
       if (context.remainingSteps !== undefined) event.remainingSteps = context.remainingSteps
       if (context.elapsedMs !== undefined) event.elapsedMs = context.elapsedMs
-      return session.extensions.runAfterModelStep(event)
+      const decision = await session.extensions.runAfterModelStep(event)
+      if (!options.validateResponse || step.toolResults.length) return decision
+      if (step.continuationPrompt || decision?.action === 'continue') {
+        if (repairingResponse)
+          throw new Error('The response format repair did not finish in one step.')
+        return decision
+      }
+      const text = step.assistant.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('')
+      if (options.validateResponse(text) === true) return decision
+      if (repairingResponse || context.remainingSteps === 0 || decision?.action === 'stop') {
+        throw new Error(
+          'The reply failed the response format check. Review the requested format and step budget.'
+        )
+      }
+      repairingResponse = true
+      return {
+        action: 'continue',
+        disableTools: true,
+        continuationPrompt:
+          'Reformat the previous reply to match the requested response format exactly. Preserve the observed outcome. Do not call tools or add commentary.'
+      }
     },
     onAfterRun: async (afterContext) => {
       currentRunSignal = undefined

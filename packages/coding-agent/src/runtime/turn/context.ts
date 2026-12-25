@@ -74,6 +74,7 @@ import {
   type PromptPreset
 } from '../../prompt/system-prompt'
 import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
+import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
 import { estimateTextTokens, updateTokenCalibration } from '../../context/context-estimator'
 import { computeFoldableSpans } from '../../context/foldable-spans'
 import { computeYoungDalyOptimalInterval } from '../../context/young-daly'
@@ -564,6 +565,40 @@ function canSuggestExtraction(
   )
 }
 
+interface ScopedConstraint extends StoredSessionConstraint {
+  readonly scope?: string
+  readonly branchId?: string
+  readonly priority?: number
+  readonly createdTx?: number
+}
+
+/** SQLite orders equal timestamps by ID. Prefer transaction order if the store supplies it. */
+function currentSessionConstraints(
+  records: readonly ScopedConstraint[]
+): readonly StoredSessionConstraint[] {
+  const latest = new Map<string, ScopedConstraint>()
+  const superseded = new Set<ScopedConstraint>()
+  for (const record of records) {
+    if (record.kind !== 'constraint') continue
+    const correction = correctedIdentifier(record.content)
+    if (!correction) continue
+    const key = JSON.stringify([record.branchId, record.scope, record.priority, correction.field])
+    const prior = latest.get(key)
+    if (
+      prior &&
+      prior.createdTx !== undefined &&
+      record.createdTx !== undefined &&
+      prior.createdTx > record.createdTx
+    ) {
+      superseded.add(record)
+    } else {
+      if (prior) superseded.add(prior)
+      latest.set(key, record)
+    }
+  }
+  return superseded.size ? records.filter((record) => !superseded.has(record)) : records
+}
+
 /** Captures ephemeral sources before acceptance; projection can be rebuilt after compaction. */
 async function captureTurnContext(
   userMessage: ChatMessage,
@@ -723,7 +758,7 @@ async function captureTurnContext(
       })
     }
   }
-  const persistedConstraints = listConstraints?.() ?? []
+  const persistedConstraints = currentSessionConstraints(listConstraints?.() ?? [])
 
   const runtimeBeforeToolCall: NonNullable<ToolInterceptors['beforeToolCall']> = async (
     context
