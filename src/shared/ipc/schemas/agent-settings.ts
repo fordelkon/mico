@@ -17,10 +17,14 @@ const EXCLUDABLE_TOOL_NAMES = [
   'Write',
   'Bash',
   'RunToolProgram',
+  'RunCodeProgram',
   'ReadToolResult',
   'DelegateResearch',
+  'DelegateTask',
   'ReadTaskProgress',
   'RecordTaskProgress',
+  'ReadTaskGraph',
+  'UpdateTaskGraph',
   'FoldContext',
   'SearchSkills',
   'LoadSkill',
@@ -209,10 +213,13 @@ const HookRuleSchema = z
 
 const role = z.strictObject({
   id: z.uuid(),
+  model: z.string().trim().min(1).max(512).nullable().optional(),
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(2000)
 })
 const AgentResearchSchema = z.strictObject({
+  workerTokens: z.int().min(0).max(2000000).default(0),
+  consecutiveFailures: z.int().min(0).max(6).default(0),
   enabled: z.boolean().default(true),
   tasks: z.int().min(1).max(6).default(6),
   steps: z.int().min(2).max(5).default(5),
@@ -223,6 +230,8 @@ const AgentResearchSchema = z.strictObject({
 })
 
 const AgentResearchPatchSchema = z.strictObject({
+  workerTokens: z.int().min(0).max(2000000).optional(),
+  consecutiveFailures: z.int().min(0).max(6).optional(),
   enabled: z.boolean().optional(),
   tasks: z.int().min(1).max(6).optional(),
   steps: z.int().min(2).max(5).optional(),
@@ -236,6 +245,8 @@ const AgentSettingsSchema = z
   .strictObject({
     defaultPermissionMode: PermissionModeSchema.default('default'),
     toolAccess: z.enum(['default', 'read-only', 'none']).default('default'),
+    codeMode: z.boolean().default(false),
+    delegateTask: z.boolean().default(false),
     permissions: AgentPermissionsSchema.prefault({}),
     sandbox: SandboxSettingsSchema.prefault({}),
     harness: HarnessSettingsSchema.prefault({}),

@@ -15,6 +15,8 @@ describe('AgentSettingsSchema safe defaults', () => {
     expect(defaults.permissions.protectSensitiveReads).toBe(true)
     expect(defaults.permissions.blockDangerousCommands).toBe(true)
     expect(defaults.permissions.autoAllowSafeCommands).toBe(false)
+    expect(defaults.codeMode).toBe(false)
+    expect(defaults.delegateTask).toBe(false)
     expect(defaults.sandbox.mode).toBe('auto')
     expect(defaults.sandbox.failClosed).toBe(false)
     expect(defaults.sandbox.denyNetwork).toBe(false)

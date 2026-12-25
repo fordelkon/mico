@@ -92,6 +92,8 @@ const HarnessSettingsPatchSchema = z.strictObject({
 })
 
 const AgentSettingsPatchSchema = z.strictObject({
+  codeMode: z.boolean().optional(),
+  delegateTask: z.boolean().optional(),
   defaultPermissionMode: PermissionModeSchema.optional(),
   toolAccess: z.enum(['default', 'read-only', 'none']).optional(),
   permissions: AgentPermissionsPatchSchema.optional(),

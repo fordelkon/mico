@@ -136,6 +136,8 @@ async function createMainServices(): Promise<MainServices> {
     memories
   })
   sessionHost.sessions.recoverInterruptedRuns()
+  sessionHost.goalRunner.recoverActiveGoals()
+  sessionHost.durableApprovals.expireStale()
 
   // The tray is constructed after the window it monitors; the closure defers the
   // reference so the quit behavior reads the final tray instance.
@@ -277,8 +279,24 @@ if (gotTheLock) {
     startApp(services)
   })
 
+  void startup.catch((error) => {
+    const message = error instanceof Error ? error.message : 'Unknown startup error.'
+    const migration =
+      /^(Session|Catalog|Provider|Memory) database contains unknown migration ([\w-]+)\.$/.exec(
+        message
+      )
+    const detail = migration
+      ? `The ${migration[1].toLowerCase()} database uses an incompatible format (${migration[2]}). Back up the data folder and open it with a compatible Mico version. For development, set MICO_USER_DATA_DIR to an empty folder.\n\n${app.getPath('userData')}`
+      : 'Mico could not initialize its desktop services. Check the application logs and restart.'
+    dialog.showErrorBox('Mico could not start', detail)
+    app.exit(1)
+  })
+
   app.on('second-instance', () => {
-    void startup.then(() => services?.mainWindow.show())
+    void startup.then(
+      () => services?.mainWindow.show(),
+      () => undefined
+    )
   })
 
   registerAppQuitHandler({

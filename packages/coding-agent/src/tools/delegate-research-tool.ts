@@ -1,10 +1,10 @@
 import {
+  type AggregatedUsage,
   addProviderUsage,
   createChildTelemetryContext,
   emptyAggregatedUsage,
   runModelLoop,
   StepLimitError,
-  type AggregatedUsage,
   type TelemetryContext,
   type ToolBatchRequest,
   type ToolCall,
@@ -26,8 +26,8 @@ import { TurnObservations } from '../context/observations'
 import { prepareTurnInput } from '../context/provider-input'
 import {
   formatResearchProgress,
-  ResearchInputSchema,
   type ResearchForkFallbackReason,
+  ResearchInputSchema,
   type ResearchMode,
   type ResearchOutputFormat,
   type ResearchPremise,
@@ -36,9 +36,9 @@ import {
 import {
   defineAgentTool,
   emitToolOutputDelta,
+  type RegisteredAgentTool,
   registerTool,
-  ToolValidationError,
-  type RegisteredAgentTool
+  ToolValidationError
 } from './contract'
 import { SessionApprovalRules } from './permissions'
 import { createReadToolResult } from './read-tool-result'
@@ -375,6 +375,8 @@ interface ResearchRoleDefinition {
 
 interface ResolvedResearchProvider {
   readonly provider: ChatProvider
+  readonly providerId?: string
+  readonly modelId?: string
   readonly modelKey?: string
   readonly thinkingEffort?: ThinkingSelection
 }
@@ -1064,22 +1066,31 @@ function createDelegateResearchTool(
 
           const requestedRole = taskRoles?.[index] ?? role
           const matchedRole = findResearchRole(options?.roles, requestedRole)
-          const resolvedProvider = options?.resolveProvider?.(matchedRole?.id ?? requestedRole)
-          const workerProvider = resolvedProvider?.provider ?? provider
-          const workerModelKey = resolvedProvider?.modelKey ?? matchedRole?.modelKey
-          const workerThinkingEffort: ThinkingSelection =
-            resolvedProvider?.thinkingEffort ?? matchedRole?.thinkingEffort ?? 'none'
-          const roleUsed =
-            matchedRole?.id ?? (resolvedProvider !== undefined ? requestedRole : undefined)
+          let roleUsed = matchedRole?.id
           const explicitOutputFormat = taskOutputFormats?.[index] ?? outputFormat
           const taskOutputFormat: ResearchOutputFormat = explicitOutputFormat ?? 'markdown'
           const taskRequestedMode: ResearchMode = mode ?? matchedRole?.defaultMode ?? 'isolated'
-          const forkResolution = resolveTaskForkContext(taskRequestedMode, workerModelKey, options)
-          const effectiveMode: ResearchMode = forkResolution.forkContext ? 'fork' : 'isolated'
+          let forkResolution: ForkContextResolution = {}
+          let effectiveMode: ResearchMode = 'isolated'
           let taskUsage = emptyAggregatedUsage()
 
           progress('started')
           try {
+            let resolvedProvider: ResolvedResearchProvider | undefined
+            try {
+              resolvedProvider = options?.resolveProvider?.(matchedRole?.id ?? requestedRole)
+            } catch {
+              throw new ResearchWorkerError(
+                'The research profile or its model is unavailable. Check the profile in Agents settings.'
+              )
+            }
+            if (resolvedProvider) roleUsed ??= requestedRole
+            const workerProvider = resolvedProvider?.provider ?? provider
+            const workerModelKey = resolvedProvider?.modelKey ?? matchedRole?.modelKey
+            const workerThinkingEffort: ThinkingSelection =
+              resolvedProvider?.thinkingEffort ?? matchedRole?.thinkingEffort ?? 'none'
+            forkResolution = resolveTaskForkContext(taskRequestedMode, workerModelKey, options)
+            effectiveMode = forkResolution.forkContext ? 'fork' : 'isolated'
             if (circuitOpenReason !== null) {
               throw new ResearchWorkerError(circuitOpenReason)
             }
@@ -1096,7 +1107,7 @@ function createDelegateResearchTool(
               Boolean(formattedPremises) || requiredMemoryPremises.length > 0
             const taskBody = formattedPremises ? `${formattedPremises}\n\n${task}` : task
             const profileSections: string[] = []
-            if (limits?.instructions) {
+            if (limits?.instructions && !matchedRole) {
               profileSections.push(`Research profile from the user:\n${limits.instructions}`)
             }
             if (matchedRole?.instructions) {
@@ -1108,12 +1119,27 @@ function createDelegateResearchTool(
               profileSections.length > 0
                 ? `${profileSections.join('\n\n')}\n\nAssignment:\n${taskBody}`
                 : taskBody
-            const workerTelemetry = options?.telemetry
+            const child = options?.telemetry
               ? createChildTelemetryContext(
                   options.telemetry,
                   `delegate-research:${context.toolCallId}:${index}`
                 )
               : undefined
+            const workerTelemetry: TelemetryContext | undefined =
+              child && resolvedProvider
+                ? {
+                    ...child,
+                    sink: {
+                      ...child.sink,
+                      onSpanEnd: (span) =>
+                        child.sink.onSpanEnd?.({
+                          ...span,
+                          providerId: resolvedProvider.providerId ?? workerProvider.provider,
+                          modelId: resolvedProvider.modelId ?? workerProvider.modelId
+                        })
+                    }
+                  }
+                : child
 
             const taskBaseReads =
               sharedBaseReads ?? readRegistry(context.toolCallId, `research-${index}`)
@@ -1287,10 +1313,10 @@ function createDelegateResearchTool(
 
 export {
   createDelegateResearchTool,
-  findMissingPremiseVerdicts,
-  validateResearchPremises,
   type DelegateResearchToolOptions,
+  findMissingPremiseVerdicts,
   type ResearchForkContext,
   type ResearchRoleDefinition,
-  type ResolvedResearchProvider
+  type ResolvedResearchProvider,
+  validateResearchPremises
 }

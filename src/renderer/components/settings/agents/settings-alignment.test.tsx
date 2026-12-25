@@ -1,4 +1,5 @@
-import { stubWindowApi } from '@renderer/test/window-api'
+import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
+import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { DesktopApi, PreferencesAPI, TasksAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import type { ScheduledTaskView } from '@shared/ipc/schemas/tasks'
@@ -57,6 +58,73 @@ function createPreferencesFake(initial?: Partial<Preferences>) {
 }
 
 describe('Settings alignment UI', () => {
+  it('user enables model approvals when configuring Permissions, then limits persist and reset restores manual review', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({
+      preferences,
+      systemSettings: {
+        manage: async () => ({
+          kind: 'about',
+          version: '1',
+          platform: 'win32',
+          electron: '1',
+          chrome: '1',
+          node: '1',
+          bashSandbox: 'none'
+        })
+      },
+      providers: { getLibrary: async () => createProviderLibraryFixture() },
+      windowControls: { onProviderDraftFlush: () => () => undefined }
+    })
+    render(
+      <ProviderLibraryProvider>
+        <PermissionsSettings />
+      </ProviderLibraryProvider>
+    )
+    const toggle = await screen.findByRole('switch', { name: 'Let a model decide tool requests' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText(/may incur charges/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Approval model' }))
+    await user.click(screen.getByRole('menuitemradio', { name: /Qwen 3 8B/ }))
+    expect(getState().agents.permissions.autoClassify.enabled).toBe(false)
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Increase Consecutive denials' }))
+    expect(getState().agents.permissions.autoClassify).toMatchObject({
+      enabled: true,
+      model: 'ollama:qwen3',
+      maxConsecutiveDenials: 4
+    })
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(getState().agents.permissions.autoClassify.enabled).toBe(false)
+    expect(getState().agents.permissions.autoClassify.model).toBeUndefined()
+  })
+
+  it('user chooses a worker model when creating a research profile, then its model entry persists', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({
+      preferences,
+      providers: { getLibrary: async () => createProviderLibraryFixture() },
+      windowControls: { onProviderDraftFlush: () => () => undefined }
+    })
+    render(
+      <ProviderLibraryProvider>
+        <AgentsSettings />
+      </ProviderLibraryProvider>
+    )
+    await user.click(await screen.findByRole('button', { name: 'Add profile' }))
+    await user.type(screen.getByLabelText('Name'), 'Scout')
+    await user.type(screen.getByLabelText('Instructions'), 'Read docs')
+    await user.click(screen.getByRole('button', { name: 'Research model' }))
+    await user.click(screen.getByRole('menuitemradio', { name: /Qwen 3 8B/ }))
+    await user.click(screen.getByRole('button', { name: 'Create profile' }))
+    expect(getState().agents.research.roles[0]).toMatchObject({
+      name: 'Scout',
+      model: 'ollama:qwen3'
+    })
+  })
+
   it('user configures code checks and turn budgets when visiting Agents, then host preferences persist', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()
@@ -77,6 +145,15 @@ describe('Settings alignment UI', () => {
     const phaseThinking = await screen.findByRole('switch', { name: 'Adjust thinking by phase' })
     await user.click(phaseThinking)
     expect(getState().agents.harness.reasoningSandwich.enabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Increase Planning steps' }))
+    await user.click(screen.getByRole('button', { name: 'Effort after failed checks' }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'High' }))
+    await user.click(screen.getByRole('button', { name: 'Increase Test shortcut block limit' }))
+    expect(getState().agents.harness.reasoningSandwich).toMatchObject({
+      planningSteps: 2,
+      escalationEffort: 'high'
+    })
+    expect(getState().agents.harness.verificationGate.maxAntiCheatBlocks).toBe(3)
 
     await user.click(screen.getByRole('button', { name: 'Bash' }))
     expect(getState().agents.excludeTools).toEqual(['Bash'])
@@ -198,9 +275,17 @@ describe('Settings alignment UI', () => {
     await user.click(screen.getByRole('button', { name: 'Open chat' }))
     expect(onOpenSession).toHaveBeenCalledWith('session-audit-1')
 
+    tasksManage.mockResolvedValueOnce({
+      tasks: [{ ...task, lastRunStatus: 'skipped', lastSessionId: null }]
+    })
+    await user.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(await screen.findByText(/Skipped “Nightly audit”/)).toBeVisible()
+    expect(screen.queryByText(/Ran “Nightly audit”/)).not.toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: 'New task' }))
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Run read-only in background' }))
     expect(within(dialog).getByText(/built-in read-only tools only/i)).toBeVisible()
+    expect(within(dialog).getByText('Default workspace')).toBeVisible()
   })
 })

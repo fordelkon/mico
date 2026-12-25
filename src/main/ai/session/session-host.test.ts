@@ -9,8 +9,8 @@ import {
 } from '@mico/ai-providers'
 import {
   ToolPermissionDataSchema,
-  TurnStreamEventSchema,
-  type TurnStartRequest
+  type TurnStartRequest,
+  TurnStreamEventSchema
 } from '@mico/coding-agent/contracts'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -79,7 +79,7 @@ describe('SessionHost', () => {
     })
     const models = await createModels(() => provider)
     const { database } = await createSessionStore()
-    let settings = AgentSettingsSchema.parse({})
+    let settings = AgentSettingsSchema.parse({ codeMode: true, delegateTask: true })
     const host = createHost({
       database,
       models,
@@ -116,12 +116,77 @@ describe('SessionHost', () => {
         expect(events.at(-1)).toMatchObject({ type: 'finish' })
       }
       const { requests } = provider.getState()
-      expect(requests[0].tools?.map((tool) => tool.name)).toContain('CallMcpTool')
+      expect(requests[0].tools?.map((tool) => tool.name)).toEqual(
+        expect.arrayContaining(['CallMcpTool', 'DelegateTask', 'RunCodeProgram'])
+      )
       expect(requests[1].tools?.map((tool) => tool.name).sort()).toEqual(['Glob', 'Grep', 'Read'])
       expect(await readFile(file, 'utf8')).toBe('Original')
       expect(requests.at(-1)?.tools).toBeUndefined()
     } finally {
       await host.agent.drain()
+    }
+  })
+
+  it('user forks twice when the first fork only changed its plan, then the second inherits the edited plan and rejects stale writes', async () => {
+    const { database } = await createSessionStore()
+    const models = await createModels(() =>
+      createFauxChatProvider({ responses: [fauxResponse('Shared reply')] })
+    )
+    const host = createHost({ database, models })
+    const { id: sessionId } = host.sessions.createSession({
+      title: 'Branches',
+      defaultProfile: null
+    })
+    try {
+      await runTurn(host.agent, {
+        sessionId,
+        requestId: 'initial',
+        userMessage: userMessage('Start here')
+      })
+      const initial = await host.manageSession({ sessionId, action: 'read' })
+      const head = initial.branches[0]?.head
+      if (!head) throw new Error('Missing branch head.')
+      const first = await host.manageSession({
+        sessionId,
+        action: 'fork',
+        branchId: 'main',
+        head,
+        name: 'First'
+      })
+      const edit = {
+        sessionId,
+        branchId: first.branchId,
+        action: 'add',
+        content: 'Keep tests local.'
+      } as const
+      const edited = await host.manageSession(edit)
+      const child = await host.manageSession({
+        sessionId,
+        branchId: first.branchId,
+        action: 'fork',
+        name: 'Second',
+        head
+      })
+      expect(child.plan.constraints.map((item) => item.content)).toEqual([edit.content])
+      await expect(host.manageSession(edit)).rejects.toThrow(/active branch changed/)
+      await expect(
+        host.manageSession({
+          sessionId,
+          branchId: child.branchId,
+          action: 'revoke',
+          id: edited.plan.constraints[0].id
+        })
+      ).rejects.toThrow(/constraint changed/)
+      const main = await host.manageSession({
+        sessionId,
+        branchId: child.branchId,
+        action: 'switch',
+        target: 'main'
+      })
+      expect(main.plan.constraints).toHaveLength(0)
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
     }
   })
 
@@ -401,6 +466,7 @@ describe('SessionHost', () => {
     await host.agent.drain()
     expect(events.at(-1)).toMatchObject({
       type: 'error',
+      admissionRejected: true,
       message: expect.stringMatching(/1000-token application input budget/i)
     })
     expect(host.sessions.loadSession(session.id).messages).toEqual([])
@@ -825,6 +891,9 @@ describe('SessionHost', () => {
     await expect(sessionHost.agent.compact(session.id)).resolves.toMatchObject({
       status: 'accepted'
     })
+    expect(sessionHost.auxiliaryUsage.listBySession(session.id)).toContainEqual(
+      expect.objectContaining({ sourceKind: 'compaction_step', runId: null })
+    )
     expect(
       (
         await runTurn(sessionHost.agent, {
@@ -983,6 +1052,8 @@ describe('SessionHost', () => {
       expect(toolsBySession.get(interactive.id)).toContain('Write')
       expect(toolsBySession.get(interactive.id)).toContain('Bash')
       expect(toolsBySession.get(interactive.id)).toContain('DelegateResearch')
+      expect(toolsBySession.get(interactive.id)).not.toContain('DelegateTask')
+      expect(toolsBySession.get(interactive.id)).not.toContain('RunCodeProgram')
     } finally {
       releaseScheduled.resolve()
       await host.agent.drain()
@@ -1078,6 +1149,9 @@ describe('SessionHost', () => {
           const data = ToolPermissionDataSchema.parse(event.chunk.data)
           if (data.state !== 'pending') return
           pendingRequests.push(data)
+          expect(
+            host.durableApprovals.listPendingForRecovery(session.id).map((item) => item.approvalId)
+          ).toContain(data.approvalId)
           if (data.toolCallId === 'b-1' && data.suggestedSessionRule) {
             host.respondToPermission('window', {
               approvalId: data.approvalId,
@@ -1104,6 +1178,9 @@ describe('SessionHost', () => {
       expect(events.at(-1)).toMatchObject({ type: 'finish' })
       // Only b-1 and b-3 prompted; b-2 was auto-approved by the session rule from b-1!
       expect(pendingRequests.map((req) => req.toolCallId)).toEqual(['b-1', 'b-3'])
+      expect(host.durableApprovals.listPendingForRecovery(session.id)).toEqual([])
+      const overview = await host.manageSession({ action: 'read', sessionId: session.id })
+      expect(overview.decisions.map((item) => item.decision)).toContain('user_modified')
       expect(observedOutputs.some((line) => line.includes('alpha-two'))).toBe(true)
       expect(observedOutputs.some((line) => line.includes('modified-output'))).toBe(true)
       expect(observedOutputs.some((line) => line.includes('original-output'))).toBe(false)
@@ -1246,6 +1323,9 @@ describe('SessionHost', () => {
       })
       expect(events.at(-1)).toMatchObject({ type: 'finish' })
       expect(compactionCalls).toBe(1)
+      expect(host.auxiliaryUsage.listBySession(session.id)).toContainEqual(
+        expect.objectContaining({ sourceKind: 'compaction_step', runId: expect.any(String) })
+      )
       expect(turnCallCount).toBe(4)
       const finalRequestText = JSON.stringify(capturedTurnRequests.at(-1)?.messages ?? [])
       expect(finalRequestText).toContain('Read a.txt and b.txt.')
@@ -1258,6 +1338,69 @@ describe('SessionHost', () => {
       await host.agent.drain()
       host.agent.dispose()
     }
+  })
+
+  it('user assigns a research model when a sibling profile is unavailable, then the valid worker runs in isolation', async () => {
+    const { database } = await createSessionStore()
+    const parent = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('DelegateResearch', {
+            mode: 'fork',
+            tasks: ['Inspect the project.', 'Inspect the docs.'],
+            taskRoles: ['Scout', 'Missing']
+          })
+        ]),
+        fauxResponse('Done.')
+      ]
+    })
+    const worker = createFauxChatProvider({
+      responses: [
+        fauxResponse('Found docs.', {
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }
+        })
+      ]
+    })
+    const models = await createModels((config) => (config.modelId === 'worker' ? worker : parent))
+    const entry = await models.addModel({ provider: 'ollama', modelId: 'worker' })
+    const library = models.getLibrary()
+    await models.saveLibrary({
+      ...library,
+      models: library.models.map((item) => ({ ...item, enabled: true }))
+    })
+    const roles = [
+      { id: crypto.randomUUID(), name: 'Scout', instructions: 'Review docs', model: entry.id },
+      { id: crypto.randomUUID(), name: 'Missing', instructions: 'Check readme', model: 'gone' }
+    ]
+    const host = createHost({
+      database,
+      models,
+      agentSettings: () => AgentSettingsSchema.parse({ research: { roles } }),
+      resolveBackgroundModel: (id) => models.resolveBackgroundModel(id)
+    })
+    const session = host.sessions.createSession({
+      title: 'Routing',
+      defaultProfile: null,
+      projectId: 'project',
+      cwd: await createTemporaryWorkspace('mico-worker-model-')
+    })
+    const events = await runTurn(host.agent, {
+      sessionId: session.id,
+      requestId: 'route',
+      userMessage: userMessage('PRIVATE_PARENT_TEXT')
+    })
+    expect(events.at(-1)?.type).toBe('finish')
+    expect(parent.getState().requests).toHaveLength(2)
+    expect(worker.getState().requests).toHaveLength(1)
+    const workerInput = JSON.stringify(worker.getState().requests[0].messages)
+    expect(workerInput).toContain('Review docs')
+    expect(workerInput).not.toContain('PRIVATE_PARENT_TEXT')
+    const workerResults = JSON.stringify(parent.getState().requests[1].messages)
+    expect(workerResults).toContain('Found docs.')
+    expect(workerResults).toContain('research profile or its model is unavailable')
+    expect(readUsage(database, 'all')).toContainEqual(
+      expect.objectContaining({ model: 'worker', tokens: 15 })
+    )
   })
 
   it('user delegates subagent work during a SessionHost turn when running research, then auxiliary_model_steps tracks usage and diagnostics', async () => {
@@ -1480,7 +1623,7 @@ describe('SessionHost', () => {
     }
   })
 
-  it('user starts a default Desktop turn when running tools, then read-only codeMode and read-only DelegateTask run without coder', async () => {
+  it('user enables advanced tools when running a desktop turn, then scripts and read-only workers run without coder', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-policy-defaults-')
     await writeFile(join(cwd, 'info.txt'), 'desktop-policy-ok\n', 'utf8')
     const { database } = await createSessionStore()
@@ -1533,7 +1676,7 @@ describe('SessionHost', () => {
       }
     }))
 
-    const settings = AgentSettingsSchema.parse({})
+    const settings = AgentSettingsSchema.parse({ codeMode: true, delegateTask: true })
     const host = createHost({
       database,
       models,
@@ -1853,7 +1996,7 @@ describe('SessionHost', () => {
           modelEntryId: 'bg-classifier',
           configuration: {
             provider: 'ollama',
-            modelId: 'qwen3:8b',
+            modelId: 'permission-check',
             baseUrl: 'http://127.0.0.1:11434'
           },
           provider: classifierProvider
@@ -1905,6 +2048,20 @@ describe('SessionHost', () => {
       const auxSummary = host.auxiliaryUsage.summarizeBySession(session.id)
       expect(auxSummary.bySource.classifier_step.steps).toBe(1)
       expect(auxSummary.classifierTokens).toBe(122)
+      expect(
+        host.sessions.getSessionCacheDiagnostics(session.id).auxiliaryTokens?.classifierTokens
+      ).toBe(122)
+      const overview = await host.manageSession({ action: 'read', sessionId: session.id })
+      expect(overview.decisions).toContainEqual(
+        expect.objectContaining({
+          toolName: 'Write',
+          decisionSource: 'classifier',
+          reason: 'stage1: fast-allow'
+        })
+      )
+      expect(readUsage(database, 'all')).toContainEqual(
+        expect.objectContaining({ model: 'permission-check', tokens: 122, steps: 1 })
+      )
     } finally {
       await host.agent.drain()
       host.agent.dispose()

@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 import {
+  type CodingAgentOptions,
   createLocalBashOperations,
   resolveActiveBashSandbox,
-  type CodingAgentOptions,
   type ToolInterceptors,
   type ToolPermissionOptions
 } from '@mico/coding-agent'
@@ -141,6 +141,20 @@ function createAgentPolicy(
     maxSteps: maxSteps || undefined,
     maxDurationMs: maxMinutes ? maxMinutes * 60_000 : undefined,
     disableResearch: !research.enabled,
+    codeMode:
+      settings.codeMode && settings.toolAccess === 'default' ? { enabled: true } : undefined,
+    delegateTask:
+      settings.delegateTask && research.enabled && settings.toolAccess === 'default'
+        ? {
+            enabled: true,
+            allowFork: research.allowFork,
+            maxDelegationDepth: 1,
+            profiles: READONLY_BUILTIN_SUBAGENT_PROFILES,
+            replaceBuiltInProfiles: true
+          }
+        : undefined,
+    maxTotalWorkerTokens: research.workerTokens || undefined,
+    maxConsecutiveResearchFailures: research.consecutiveFailures || undefined,
     researchLimits: {
       allowFork: research.allowFork,
       maxSteps: research.steps,
@@ -153,15 +167,6 @@ function createAgentPolicy(
       name: item.name,
       instructions: item.instructions
     })),
-    codeMode: {
-      enabled: true
-    },
-    delegateTask: {
-      enabled: research.enabled,
-      profiles: READONLY_BUILTIN_SUBAGENT_PROFILES,
-      replaceBuiltInProfiles: true,
-      allowFork: research.allowFork
-    },
     autoAllowSafeCommands: permissions.autoAllowSafeCommands,
     protectSensitiveReads: permissions.protectSensitiveReads,
     blockDangerousCommands: permissions.blockDangerousCommands,
@@ -195,4 +200,4 @@ function createAgentPolicy(
   return policy
 }
 
-export { createAgentPolicy, type AgentPolicyContext }
+export { type AgentPolicyContext, createAgentPolicy }

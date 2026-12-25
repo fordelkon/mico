@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto'
-
+import { CasBlobStore } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import {
   buildVerdictReceipt,
-  verifyVerdictReceipt,
   type VerdictReceipt,
   type VerdictReceiptCheck,
-  type VerdictReceiptVerification
+  type VerdictReceiptVerification,
+  verifyVerdictReceipt
 } from '@mico/coding-agent'
 import * as z from 'zod'
+import {
+  assertDigestMatches,
+  buildModelStepDigestPayload,
+  type ModelStepUsageColumns,
+  readVerifiedBlob,
+  reconstructUsageFromRow
+} from './journal/event-integrity'
 
 const DEFAULT_BRANCH_ID = 'main'
 
@@ -197,6 +204,7 @@ interface ResumeGoalOptions {
 }
 
 interface GoalTurnRequest {
+  readonly requestId: string
   readonly goal: GoalRecord
   readonly attemptNumber: number
   readonly prompt: string
@@ -329,6 +337,10 @@ const GOAL_ATTEMPT_SELECT_COLUMNS = `
   id, goal_id, attempt_number, run_id, status, steps_used, duration_ms,
   verification_summary, receipt_sha256, started_at, finished_at
 `
+
+function goalRequestId(attemptId: string): string {
+  return 'research-goal:' + attemptId
+}
 
 function normalizeNonEmptyStrings(items: readonly string[]): string[] {
   const seen = new Set<string>()
@@ -559,6 +571,65 @@ class GoalRunner {
     return row ? toGoalRecord(row) : null
   }
 
+  getChildRun(goal: GoalRecord, requestId: string) {
+    return this.database.connection
+      .prepare<
+        [string, string, string],
+        {
+          runId: string
+          status: string
+          stepsUsed: number
+          durationMs: number
+        }
+      >(`SELECT r.id AS runId, r.status,
+           MAX(0, CASE WHEN r.status = 'interrupted'
+             THEN COALESCE((SELECT MAX(m.created_at) FROM model_steps m WHERE m.run_id = r.id), r.request_started_at, r.started_at)
+             ELSE r.finished_at END - r.started_at) AS durationMs,
+           (SELECT COUNT(*) FROM model_steps m WHERE m.run_id = r.id AND m.source_kind = 'model_step') AS stepsUsed
+       FROM runs r WHERE r.session_id = ? AND r.branch_id = ? AND r.request_id = ?
+         AND r.finished_at IS NOT NULL`)
+      .get(goal.sessionId, goal.branchId, requestId)
+  }
+
+  /** Only the last accepted model step can supply evidence for a report. */
+  readFinalReport(runId: string): string {
+    const db = this.database.connection
+    const step = db
+      .prepare<
+        [string],
+        ModelStepUsageColumns & {
+          step_index: number
+          assistant_blob_digest: string
+          payload_digest: string
+          has_tool_calls: number
+        }
+      >(`SELECT step_index, assistant_blob_digest, payload_digest, has_tool_calls,
+                input_tokens, output_tokens, reasoning_tokens, cached_input_tokens,
+                cache_write_tokens, total_tokens
+         FROM model_steps WHERE run_id = ? AND source_kind = 'model_step'
+         ORDER BY step_index DESC LIMIT 1`)
+      .get(runId)
+    if (!step || step.has_tool_calls) return ''
+    const assistantJson = readVerifiedBlob(new CasBlobStore(db), step.assistant_blob_digest)
+    assertDigestMatches(
+      buildModelStepDigestPayload({
+        stepIndex: step.step_index,
+        assistantJson,
+        usage: reconstructUsageFromRow(step)
+      }),
+      step.payload_digest
+    )
+    const report = z
+      .object({
+        role: z.literal('assistant'),
+        parts: z.array(z.object({ type: z.string(), text: z.string().optional() }))
+      })
+      .parse(JSON.parse(assistantJson))
+    return report.parts
+      .flatMap((part) => (part.type === 'text' && part.text ? [part.text] : []))
+      .join('')
+  }
+
   listGoals(options: ListGoalsOptions = {}): GoalRecord[] {
     const conditions: string[] = []
     const params: Array<string | number> = []
@@ -699,6 +770,37 @@ class GoalRunner {
     return this.database.transaction(() => {
       const db = this.database.connection
       const effectiveNow = now ?? this.now()
+
+      // A process can stop after turn admission but before the driver returns the run ID.
+      const interrupted = db
+        .prepare<[], { id: string; goalId: string }>(
+          "SELECT id, goal_id AS goalId FROM goal_attempts WHERE status = 'running' AND run_id IS NULL"
+        )
+        .all()
+      for (const attempt of interrupted) {
+        const goal = this.requireGoal(attempt.goalId)
+        const run = this.getChildRun(goal, goalRequestId(attempt.id))
+        if (!run) continue
+        const txId = beginTx(db, {
+          sessionId: goal.sessionId,
+          actor: 'system',
+          op: 'goal_state_changed',
+          now: effectiveNow
+        })
+        db.prepare(
+          `UPDATE goal_attempts SET run_id = ?, steps_used = ?, duration_ms = ? WHERE id = ?`
+        ).run(run.runId, run.stepsUsed, run.durationMs, attempt.id)
+        db.prepare(`UPDATE goals SET spent_turns = spent_turns + 1, spent_steps = spent_steps + ?,
+          spent_duration_ms = spent_duration_ms + ?, consecutive_failures = consecutive_failures + 1,
+          last_error = 'Research was interrupted. Review the conversation before trying again.',
+          updated_tx = ?, updated_at = ? WHERE id = ?`).run(
+          run.stepsUsed,
+          run.durationMs,
+          txId,
+          effectiveNow,
+          goal.id
+        )
+      }
 
       const interruptedResult = db
         .prepare(
@@ -855,24 +957,17 @@ class GoalRunner {
 
     let turnResult: GoalTurnResult
     try {
-      const turnRequest: GoalTurnRequest =
-        feedback !== undefined
-          ? {
-              goal,
-              attemptNumber,
-              prompt: goal.prompt,
-              feedback,
-              remainingSteps,
-              signal
-            }
-          : {
-              goal,
-              attemptNumber,
-              prompt: goal.prompt,
-              remainingSteps,
-              signal
-            }
-      turnResult = await driver.executeTurn(turnRequest)
+      const turnRequest = {
+        goal,
+        requestId: goalRequestId(attemptId),
+        attemptNumber,
+        prompt: goal.prompt,
+        remainingSteps,
+        signal
+      }
+      turnResult = await driver.executeTurn(
+        feedback === undefined ? turnRequest : { ...turnRequest, feedback }
+      )
     } catch (error) {
       if (signal.aborted) {
         turnResult = {
@@ -1376,14 +1471,6 @@ class GoalRunner {
   }
 }
 
-export {
-  DEFAULT_GOAL_BUDGET,
-  GoalAttemptStatusSchema,
-  GoalBudgetSchema,
-  GoalRunner,
-  GoalStatusSchema,
-  RuntimeVerdictReceiptSchema
-}
 export type {
   CreateGoalInput,
   GoalAttemptRecord,
@@ -1391,8 +1478,8 @@ export type {
   GoalBudget,
   GoalExecutionDriver,
   GoalRecord,
-  GoalRunSummary,
   GoalRunnerOptions,
+  GoalRunSummary,
   GoalStatus,
   GoalStepResult,
   GoalStopReason,
@@ -1404,4 +1491,12 @@ export type {
   RecoveredGoalsSummary,
   ResumeGoalOptions,
   RuntimeVerdictReceipt
+}
+export {
+  DEFAULT_GOAL_BUDGET,
+  GoalAttemptStatusSchema,
+  GoalBudgetSchema,
+  GoalRunner,
+  GoalStatusSchema,
+  RuntimeVerdictReceiptSchema
 }

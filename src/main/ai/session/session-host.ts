@@ -1,30 +1,36 @@
 import { randomUUID } from 'node:crypto'
-import type { TelemetrySink } from '@mico/agent-core'
-import type { SessionDatabase } from '@main/data/sessions/database'
 import type { Models } from '@main/ai/models'
+import type { SessionDatabase } from '@main/data/sessions/database'
+import type { TelemetrySink } from '@mico/agent-core'
 import {
   CodingAgent,
   type CodingAgentOptions,
   type ToolPermissionOptions
 } from '@mico/coding-agent'
 import {
-  createAutoPermissionClassifier,
-  type AutoPermissionClassifier
+  type AutoPermissionClassifier,
+  createAutoPermissionClassifier
 } from '@mico/coding-agent/auto-classifier'
 import type { PermissionResponse } from '@mico/coding-agent/contracts'
-import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
-import type { AgentSettings, AutoClassifySettings } from '@shared/ipc/schemas/agent-settings'
+import {
+  type AgentSettings,
+  AgentSettingsSchema,
+  type AutoClassifySettings
+} from '@shared/ipc/schemas/agent-settings'
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
+import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session-actions'
 import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
+import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
 import { createAgentPolicy } from './agent-policy'
 import { ToolApprovals } from './approvals'
 import type { AuthorizationLedger } from './authorization-ledger'
-import { createTelemetryUsageSink, type AuxiliaryUsageStore } from './auxiliary-usage'
+import { type AuxiliaryUsageStore, createTelemetryUsageSink } from './auxiliary-usage'
 import type { DurableApprovalStore } from './durable-approvals'
 import type { GoalRunner } from './goal-runner'
 import { HarnessExtensionCache } from './harness-extensions'
 import { projectReferences } from './project-references'
 import type { RetainedUserIntentStore } from './retained-intents'
+import { SessionActions } from './session-actions'
 import { SqliteSessionStore } from './sqlite-session-store'
 import type { SessionTaskGraphStore } from './task-graph'
 
@@ -53,6 +59,7 @@ interface SessionHostOptions
 
 type DesktopSessions = Pick<
   SqliteSessionStore,
+  | 'activeBranchId'
   | 'createSession'
   | 'listSessions'
   | 'loadSession'
@@ -63,6 +70,7 @@ type DesktopSessions = Pick<
   | 'getSessionContextProjections'
   | 'getStepContextProjectionDetail'
   | 'getSessionPlanState'
+  | 'toolRecovery'
   | 'readArtifactPreview'
   | 'renameSession'
   | 'deleteSession'
@@ -80,6 +88,7 @@ class SessionHost {
   readonly durableApprovals: DurableApprovalStore
   readonly goalRunner: GoalRunner
   private readonly permissions: ToolApprovals
+  private readonly sessionActions: SessionActions
   private readonly harnessExtensions?: HarnessExtensionCache
   private readonly autoClassifierResolver?: AutoClassifierResolver
   private readonly resolveBackgroundModelFn?: Models['resolveBackgroundModel']
@@ -128,11 +137,12 @@ class SessionHost {
     const harnessCache = agentSettings
       ? new HarnessExtensionCache({
           resolveSpecCriticProvider: (modelEntryId, sessionId) => {
-            if (modelEntryId && resolveBackgroundModel) {
+            if (modelEntryId) {
               try {
-                return resolveBackgroundModel(modelEntryId).provider
+                return resolveBackgroundModel?.(modelEntryId).provider
               } catch {
-                return agent?.getActiveTurnProvider(sessionId)
+                // Never route review material to a different provider without user consent.
+                return undefined
               }
             }
             return agent?.getActiveTurnProvider(sessionId)
@@ -168,47 +178,64 @@ class SessionHost {
       getExtensionRunner:
         options.getExtensionRunner ??
         (harnessCache && agentSettings ? () => harnessCache.getRunner(agentSettings()) : undefined),
-      resolveTurnPolicy: agentSettings
-        ? (projectId, sessionId) => {
-            const currentAgentSettings = agentSettings()
-            const isScheduledReadonly =
-              sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)
-            const ownerId = isScheduledReadonly ? 'scheduler' : 'window'
-            const classifyPermission =
-              sessionId !== undefined
-                ? this.resolveAutoClassifier(
-                    sessionId,
-                    ownerId,
-                    currentAgentSettings.permissions.autoClassify
-                  )
-                : undefined
-            const base = createAgentPolicy(currentAgentSettings, projectId, {
-              desktop: desktopSettings?.(),
-              workspace: workspaceSettings?.(),
-              network: networkSettings?.(),
-              userDataDir,
-              classifyPermission
-            })
-            if (isScheduledReadonly) {
-              // Enforce strict read-only guardrails only for the scheduled background session
-              // so concurrent interactive user turns keep their full authorized tool policy.
-              return {
-                ...base,
-                defaultPermissionMode: 'default',
-                onlyBuiltInTools: ['Read', 'Grep', 'Glob', 'ReadToolResult', 'SearchMemory'],
-                disableResearch: true,
-                autoAllowSafeCommands: false,
-                protectSensitiveReads: true,
-                blockDangerousCommands: true,
-                classifyPermission: undefined,
-                classifyPermissionTimeoutMs: undefined,
-                maxSteps: Math.min(base.maxSteps ?? 12, 12),
-                maxDurationMs: Math.min(base.maxDurationMs ?? 3 * 60_000, 3 * 60_000)
-              }
-            }
-            return base
+      resolveTurnPolicy: (projectId, sessionId) => {
+        const isScheduledReadonly =
+          sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)
+        if (!agentSettings && !isScheduledReadonly) return {}
+        const settings = agentSettings?.() ?? AgentSettingsSchema.parse({})
+        const base = createAgentPolicy(settings, projectId, {
+          desktop: desktopSettings?.(),
+          workspace: workspaceSettings?.(),
+          network: networkSettings?.(),
+          userDataDir,
+          classifyPermission:
+            sessionId && !isScheduledReadonly
+              ? this.resolveAutoClassifier(sessionId, 'window', settings.permissions.autoClassify)
+              : undefined
+        })
+        if (isScheduledReadonly) {
+          const remaining = this.sessionActions.remaining(sessionId)
+          const reads = ['Read', 'Grep', 'Glob', 'ReadToolResult', 'SearchMemory']
+          return {
+            ...base,
+            defaultPermissionMode: 'default',
+            onlyBuiltInTools: reads.filter(
+              (name) => !base.onlyBuiltInTools || base.onlyBuiltInTools.includes(name)
+            ),
+            codeMode: undefined,
+            delegateTask: undefined,
+            disableResearch: true,
+            classifyPermission: undefined,
+            classifyPermissionTimeoutMs: undefined,
+            autoAllowSafeCommands: false,
+            protectSensitiveReads: true,
+            blockDangerousCommands: true,
+            maxSteps: Math.min(base.maxSteps ?? 12, 12, remaining.steps),
+            maxDurationMs: Math.min(base.maxDurationMs ?? 180000, 180000, remaining.duration)
           }
-        : undefined,
+        }
+        const { roles, selected } = settings.research
+        if (roles.some((role) => role.model)) {
+          base.resolveResearchProvider = (roleId) => {
+            const target = roleId ?? selected
+            if (!target) return undefined
+            const profile = roles.find((role) => role.id === target)
+            if (!profile) throw new Error('Unknown research profile.')
+            if (!profile.model) return undefined
+            const selection = resolveBackgroundModel?.(profile.model)
+            if (!selection) throw new Error('Research model unavailable.')
+            // Two endpoints can expose identical protocol and model names. An explicit
+            // route must never inherit the conversation's cached message prefix.
+            return {
+              provider: selection.provider,
+              modelKey: 'profile:' + selection.modelEntryId,
+              providerId: selection.configuration.provider,
+              modelId: selection.configuration.modelId
+            }
+          }
+        }
+        return base
+      },
       getProjectReferences: workspaceSettings
         ? (projectId) => projectReferences(workspaceSettings(), projectId)
         : undefined,
@@ -228,6 +255,11 @@ class SessionHost {
     this.durableApprovals = runtime.durableApprovals
     this.goalRunner = runtime.goalRunner
     this.permissions = permissions
+    this.sessionActions = new SessionActions(runtime, agent, this.scheduledReadonlySessions)
+  }
+
+  manageSession(request: SessionAction): Promise<SessionOverview> {
+    return this.sessionActions.manage(request)
   }
 
   resolveAutoClassifier(
@@ -246,7 +278,14 @@ class SessionHost {
       return this.autoClassifierResolver(sessionId, ownerId, config)
     }
     const modelEntryId = config.model
-    const cacheKey = `${modelEntryId ?? ''}\0${config.timeoutMs}\0${config.maxConsecutiveDenials}\0${config.maxWindowDenials}`
+    const branchId = this.sessions.activeBranchId(sessionId)
+    const cacheKey = JSON.stringify([
+      branchId,
+      modelEntryId,
+      config.timeoutMs,
+      config.maxConsecutiveDenials,
+      config.maxWindowDenials
+    ])
     const existing = this.defaultAutoClassifiers.get(sessionId)
     if (existing && existing.key === cacheKey) {
       return existing.instance.classifyPermission
@@ -262,7 +301,13 @@ class SessionHost {
         if (modelEntryId) {
           if (!resolveBg) return undefined
           try {
-            return resolveBg(modelEntryId).provider
+            const { provider, configuration } = resolveBg(modelEntryId)
+            return {
+              provider: configuration.provider,
+              modelId: configuration.modelId,
+              getModelCapabilities: (signal) => provider.getModelCapabilities(signal),
+              stream: (request) => provider.stream(request)
+            }
           } catch {
             return undefined
           }
@@ -270,6 +315,9 @@ class SessionHost {
         return this.agent.getActiveTurnProvider(sessionId)
       },
       getContext: () => {
+        if (branchId !== this.sessions.activeBranchId(sessionId)) {
+          throw new Error('The conversation branch changed. Review this tool request manually.')
+        }
         const retained = this.retainedIntents.list(sessionId)
         if (!retained.integrityValid) {
           throw new Error(
@@ -277,8 +325,7 @@ class SessionHost {
           )
         }
         const strippedToolHistory = this.authorizationLedger
-          .listDecisions(sessionId)
-          .slice(-24)
+          .listVisibleDecisions(sessionId)
           .map((entry) => ({
             toolName: entry.toolName,
             decision: entry.decision,
@@ -357,4 +404,4 @@ class SessionHost {
   }
 }
 
-export { SessionHost, type AutoClassifierResolver, type SessionHostOptions, type DesktopSessions }
+export { type AutoClassifierResolver, type DesktopSessions, SessionHost, type SessionHostOptions }

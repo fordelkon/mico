@@ -46,7 +46,7 @@ import { PolicyPage, type PolicyPatch } from './policy-page'
 
 type Research = AgentSettings['research']
 type ExecutionLimitKey = 'maxSteps' | 'maxTools' | 'maxMinutes'
-type ResearchLimitKey = 'tasks' | 'steps' | 'timeout'
+type ResearchLimitKey = 'tasks' | 'steps' | 'timeout' | 'workerTokens' | 'consecutiveFailures'
 
 interface LimitSpec<K extends string> {
   key: K
@@ -99,6 +99,25 @@ const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
 ]
 
 const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
+  {
+    key: 'workerTokens',
+    label: 'Research token budget',
+    tooltip:
+      'Stop starting more research after this many reported tokens per turn. Zero uses the runtime default.',
+    min: 0,
+    max: 2000000,
+    step: 1000,
+    unit: 'tokens'
+  },
+  {
+    key: 'consecutiveFailures',
+    label: 'Consecutive research failures',
+    tooltip: 'Stop research after this many consecutive failures. Zero uses the runtime default.',
+    min: 0,
+    max: 6,
+    step: 1,
+    unit: 'failures'
+  },
   {
     key: 'tasks',
     label: 'Workers per turn',
@@ -221,13 +240,14 @@ function ResearchLimitsDisclosure({
   saving: boolean
   onSave: (next: Partial<Research>) => Promise<boolean>
 }): React.JSX.Element {
-  const customizedCount =
-    (research.tasks !== DEFAULT_AGENTS.research.tasks ? 1 : 0) +
-    (research.steps !== DEFAULT_AGENTS.research.steps ? 1 : 0) +
-    (research.timeout !== DEFAULT_AGENTS.research.timeout ? 1 : 0)
+  const customizedCount = RESEARCH_LIMITS.filter(
+    ({ key }) => research[key] !== DEFAULT_AGENTS.research[key]
+  ).length
 
   const handleResetDefaults = (): void => {
     void onSave({
+      workerTokens: DEFAULT_AGENTS.research.workerTokens,
+      consecutiveFailures: DEFAULT_AGENTS.research.consecutiveFailures,
       tasks: DEFAULT_AGENTS.research.tasks,
       steps: DEFAULT_AGENTS.research.steps,
       timeout: DEFAULT_AGENTS.research.timeout
@@ -332,11 +352,14 @@ function countAdvancedHarnessCustomizations(value: AgentSettings): number {
   let count = 0
   if (rs.enabled !== defRs.enabled) count += 1
   if (rs.planningEffort !== defRs.planningEffort) count += 1
+  if (rs.planningSteps !== defRs.planningSteps) count += 1
+  if (rs.escalationEffort !== defRs.escalationEffort) count += 1
   if (rs.implementationEffort !== defRs.implementationEffort) count += 1
   if (rs.verificationEffort !== defRs.verificationEffort) count += 1
   if (rs.escalateAfterVerifyFailures !== defRs.escalateAfterVerifyFailures) count += 1
   if (rs.allowBudgetMode !== defRs.allowBudgetMode) count += 1
   if (gate.detectAntiCheat !== defGate.detectAntiCheat) count += 1
+  if (gate.maxAntiCheatBlocks !== defGate.maxAntiCheatBlocks) count += 1
   if (gate.verifyCitations !== defGate.verifyCitations) count += 1
   if (gate.requireSpecAudit !== defGate.requireSpecAudit) count += 1
   if (gate.maxUnverifiedNudges !== defGate.maxUnverifiedNudges) count += 1
@@ -403,6 +426,8 @@ function CodingHarnessSection({
   const snapshotId = React.useId()
   const verifyId = React.useId()
   const phaseThinkingId = React.useId()
+  const planningStepsId = React.useId()
+  const shortcutLimitId = React.useId()
   const escalateId = React.useId()
   const budgetModeId = React.useId()
   const antiCheatId = React.useId()
@@ -560,6 +585,29 @@ function CodingHarnessSection({
               />
             </SettingsRow>
             <SettingsRow
+              htmlFor={planningStepsId}
+              title="Planning steps"
+              tooltip="Use planning effort for the first 1–5 model steps."
+            >
+              <SettingsNumberInput
+                aria-label="Planning steps"
+                disabled={saving}
+                id={planningStepsId}
+                min={1}
+                max={5}
+                step={1}
+                onCommit={(planningSteps) =>
+                  planningSteps === null
+                    ? undefined
+                    : updateHarness((current) => ({
+                        ...current,
+                        reasoningSandwich: { ...current.reasoningSandwich, planningSteps }
+                      }))
+                }
+                value={harness.reasoningSandwich.planningSteps}
+              />
+            </SettingsRow>
+            <SettingsRow
               title="Implementation effort"
               tooltip="Thinking effort while writing code and applying edits."
             >
@@ -629,6 +677,24 @@ function CodingHarnessSection({
                 }
               />
             </SettingsRow>
+            {harness.reasoningSandwich.escalateAfterVerifyFailures > 0 ? (
+              <SettingsRow title="Effort after failed checks">
+                <RadioSelect
+                  align="end"
+                  aria-label="Effort after failed checks"
+                  disabled={saving}
+                  ink={false}
+                  options={EFFORT_OPTIONS}
+                  onValueChange={(escalationEffort) =>
+                    updateHarness((current) => ({
+                      ...current,
+                      reasoningSandwich: { ...current.reasoningSandwich, escalationEffort }
+                    }))
+                  }
+                  value={harness.reasoningSandwich.escalationEffort}
+                />
+              </SettingsRow>
+            ) : null}
             <SettingsRow
               htmlFor={budgetModeId}
               title="Apply to token-budget models"
@@ -673,6 +739,31 @@ function CodingHarnessSection({
                 }
               />
             </SettingsRow>
+            {harness.verificationGate.detectAntiCheat ? (
+              <SettingsRow
+                htmlFor={shortcutLimitId}
+                title="Test shortcut block limit"
+                tooltip="How many times to ask for corrections when a check is weakened or skipped (1–5)."
+              >
+                <SettingsNumberInput
+                  aria-label="Test shortcut block limit"
+                  disabled={saving}
+                  id={shortcutLimitId}
+                  min={1}
+                  max={5}
+                  step={1}
+                  onCommit={(maxAntiCheatBlocks) =>
+                    maxAntiCheatBlocks === null
+                      ? undefined
+                      : updateHarness((current) => ({
+                          ...current,
+                          verificationGate: { ...current.verificationGate, maxAntiCheatBlocks }
+                        }))
+                  }
+                  value={harness.verificationGate.maxAntiCheatBlocks}
+                />
+              </SettingsRow>
+            ) : null}
             <SettingsRow
               htmlFor={citationsId}
               title="Check cited file paths"
@@ -852,6 +943,7 @@ function CodingHarnessSection({
         {harness.specCritic.enabled ? (
           <>
             <BackgroundModel
+              key={harness.specCritic.model}
               disabled={saving}
               onChange={(model) =>
                 updateHarness((current) => ({
@@ -860,7 +952,7 @@ function CodingHarnessSection({
                 }))
               }
               title="Reviewer model"
-              tooltip="Model used for the second-pass review."
+              tooltip="If the selected model is unavailable, Mico skips the review. Choose Follow conversation model to use the chat model."
               value={harness.specCritic.model}
             />
             <SettingsRow
@@ -1101,6 +1193,7 @@ function AgentEditor({
 
     const normalized: ResearchRole = {
       id: role.id,
+      model: role.model ?? null,
       name: trimmedName,
       instructions: trimmedInstructions
     }
@@ -1157,6 +1250,15 @@ function AgentEditor({
                   value={role.name}
                 />
               </Field>
+
+              <BackgroundModel
+                key={role.model}
+                title="Research model"
+                disabled={saving}
+                onChange={(model) => setRole({ ...role, model })}
+                value={role.model ?? null}
+                help="A separate model receives the assignment, project instructions and read results in isolation. If unavailable, the worker stops."
+              />
 
               <Field>
                 <div className="flex items-baseline justify-between gap-2">
@@ -1318,6 +1420,8 @@ function AgentsSettings(): React.JSX.Element {
   const [showAllProfiles, setShowAllProfiles] = React.useState(false)
   const delegationId = React.useId()
   const sharedContextId = React.useId()
+  const taskId = React.useId()
+  const programId = React.useId()
 
   return (
     <PolicyPage
@@ -1372,6 +1476,20 @@ function AgentsSettings(): React.JSX.Element {
                       onCheckedChange={(allowFork) => void changeResearch({ allowFork })}
                     />
                   </SettingsRow>
+                  <SettingsRow
+                    htmlFor={taskId}
+                    title="Delegate by role"
+                    help="Allow the chat model to delegate to built-in read-only workers. Requires default tool access."
+                  >
+                    <Toggle
+                      id={taskId}
+                      aria-label="Delegate by role"
+                      ink={false}
+                      checked={value.delegateTask}
+                      disabled={saving || value.toolAccess !== 'default'}
+                      onCheckedChange={(delegateTask) => void patch({ delegateTask })}
+                    />
+                  </SettingsRow>
                   <ResearchLimitsDisclosure
                     onSave={changeResearch}
                     research={research}
@@ -1381,6 +1499,26 @@ function AgentsSettings(): React.JSX.Element {
               ) : null}
             </SettingsSectionCard>
 
+            <SettingsSectionCard
+              title="Sandboxed programs"
+              padded={false}
+              contentClassName={settingsRowListClass}
+            >
+              <SettingsRow
+                htmlFor={programId}
+                title="Run JavaScript in QuickJS"
+                help="Enable RunCodeProgram with the restricted tool bridge and execution limits. Requires default tool access."
+              >
+                <Toggle
+                  id={programId}
+                  aria-label="Run JavaScript in QuickJS"
+                  ink={false}
+                  checked={value.codeMode}
+                  disabled={saving || value.toolAccess !== 'default'}
+                  onCheckedChange={(codeMode) => void patch({ codeMode })}
+                />
+              </SettingsRow>
+            </SettingsSectionCard>
             {research.enabled ? (
               <SettingsSectionCard
                 action={
@@ -1400,7 +1538,7 @@ function AgentsSettings(): React.JSX.Element {
                 }
                 anchorId="settings-agents-profiles"
                 contentClassName={settingsEntityListClass}
-                description="Instructions sent to read-only workers. Up to 20 custom profiles."
+                description="Choose a model and instructions for read-only workers. Up to 20 custom profiles."
                 padded={false}
                 title="Research profiles"
               >
