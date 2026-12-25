@@ -45,4 +45,33 @@ describe('streaming code highlighter pool and static fast-path', () => {
     )
     await second.dispose()
   })
+
+  it('user completes a streamed code block when the final chunk arrives, then settled static lookup hits cache synchronously', async () => {
+    const streamer = createStreamingCodeHighlighter()
+    const streamingResult = await streamer.update({
+      code: 'const handoff = 1\n',
+      isStreaming: true,
+      language: 'ts'
+    })
+    expect(streamingResult.isFallback).toBe(false)
+
+    const finalCode = 'const handoff = 1\nconst settled = 2'
+    const settledResult = await streamer.update({
+      code: finalCode,
+      isStreaming: false,
+      language: 'ts'
+    })
+    expect(settledResult.isFallback).toBe(false)
+    expect(settledResult.lines.map((line) => line.map((token) => token.content).join(''))).toEqual([
+      'const handoff = 1',
+      'const settled = 2'
+    ])
+    await streamer.dispose()
+
+    const cached = highlightCodeSync({
+      code: finalCode,
+      language: 'ts'
+    })
+    expect(cached).toBe(settledResult.lines)
+  })
 })

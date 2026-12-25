@@ -10,7 +10,10 @@ const textDecoder = new TextDecoder()
 
 const MATH_ENVIRONMENT_STICKY = /\\begin\{([A-Za-z*]+)\}/y
 const FENCE_LINE_STICKY = / {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/y
-const MATH_TOKEN_RE = new RegExp(`^${TOKEN_PREFIX}(inline|block):([0-9a-f]+)${TOKEN_SUFFIX}$`, 'i')
+const MATH_TOKEN_RE = new RegExp(
+  `^${TOKEN_PREFIX}(inline|block|draft):([0-9a-f]+)${TOKEN_SUFFIX}$`,
+  'i'
+)
 const HEX_ENCODED_RE = /^(?:[0-9a-f]{2})+$/i
 const NEWLINE_RE = /[\r\n]/
 const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z\d_]*$/
@@ -32,17 +35,23 @@ const DISPLAY_ENVIRONMENTS = new Set([
 const mathRenderCache = new Map<string, string>()
 
 type MarkdownMathParserCache = {
+  isStreaming: boolean
   source: string
   result: string
 }
 
+type PrepareMarkdownMathOptions = {
+  isStreaming?: boolean
+}
+
 type MarkdownMath = {
   display: boolean
+  draft?: boolean
   formula: string
 }
 
 function createMarkdownMathParserCache(): MarkdownMathParserCache {
-  return { source: '', result: '' }
+  return { isStreaming: false, source: '', result: '' }
 }
 
 function encodeFormula(formula: string): string {
@@ -68,6 +77,29 @@ function decodeFormula(encoded: string): string | null {
 function toMathLink(formula: string, display: boolean): string {
   const token = `${TOKEN_PREFIX}${display ? 'block' : 'inline'}:${encodeFormula(formula)}${TOKEN_SUFFIX}`
   return `[${token}](${MATH_LINK_HREF})`
+}
+
+function toMathDraftLink(rawFormula: string): string {
+  const token = `${TOKEN_PREFIX}draft:${encodeFormula(rawFormula)}${TOKEN_SUFFIX}`
+  return `[${token}](${MATH_LINK_HREF})`
+}
+
+function isAtLineStart(source: string, index: number): boolean {
+  let cursor = index - 1
+  while (cursor >= 0 && (source[cursor] === ' ' || source[cursor] === '\t')) {
+    cursor -= 1
+  }
+  return cursor < 0 || source[cursor] === '\n'
+}
+
+function hasLaterFence(source: string, from: number): boolean {
+  let lineStart = source.indexOf('\n', from)
+  while (lineStart !== -1) {
+    const nextLine = lineStart + 1
+    if (findFence(source, nextLine)) return true
+    lineStart = source.indexOf('\n', nextLine)
+  }
+  return false
 }
 
 function isEscaped(source: string, index: number): boolean {
@@ -140,7 +172,9 @@ function parseMathToken(token: string): MarkdownMath | null {
   if (!match) return null
 
   const formula = decodeFormula(match[2])
-  return formula === null ? null : { display: match[1] === 'block', formula }
+  if (formula === null) return null
+  if (match[1] === 'draft') return { display: true, draft: true, formula }
+  return { display: match[1] === 'block', formula }
 }
 
 function decodeMarkdownMath(token: string): MarkdownMath | null {
@@ -172,8 +206,13 @@ function renderMarkdownMath(formula: string, display: boolean): string {
   return rendered
 }
 
-function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): string {
-  if (source === cache.source) return cache.result
+function prepareMarkdownMath(
+  source: string,
+  cache: MarkdownMathParserCache,
+  options?: PrepareMarkdownMathOptions
+): string {
+  const isStreaming = options?.isStreaming ?? false
+  if (source === cache.source && isStreaming === cache.isStreaming) return cache.result
 
   const chunks: string[] = []
   let plainStart = 0
@@ -183,6 +222,13 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
   const emitMath = (formula: string, display: boolean, nextCursor: number): void => {
     if (cursor > plainStart) chunks.push(source.slice(plainStart, cursor))
     chunks.push(toMathLink(formula, display))
+    cursor = nextCursor
+    plainStart = nextCursor
+  }
+
+  const emitDraftMath = (rawFormula: string, nextCursor: number): void => {
+    if (cursor > plainStart) chunks.push(source.slice(plainStart, cursor))
+    chunks.push(toMathDraftLink(rawFormula))
     cursor = nextCursor
     plainStart = nextCursor
   }
@@ -231,6 +277,12 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
           emitMath(formula, true, close + 2)
           continue
         }
+      } else if (isStreaming && !hasLaterFence(source, cursor + 2)) {
+        const tail = source.slice(cursor + 2)
+        if (isAtLineStart(source, cursor) || NEWLINE_RE.test(tail) || MATH_SIGNAL_RE.test(tail)) {
+          emitDraftMath(source.slice(cursor), source.length)
+          break
+        }
       }
     }
 
@@ -242,6 +294,9 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
           emitMath(formula, true, close + 2)
           continue
         }
+      } else if (isStreaming && !hasLaterFence(source, cursor + 2)) {
+        emitDraftMath(source.slice(cursor), source.length)
+        break
       }
     }
 
@@ -255,6 +310,10 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
           const end = close + endMarker.length
           emitMath(source.slice(cursor, end), true, end)
           continue
+        }
+        if (isStreaming && !hasLaterFence(source, cursor + environment[0].length)) {
+          emitDraftMath(source.slice(cursor), source.length)
+          break
         }
       }
     }
@@ -281,6 +340,7 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
     result = chunks.join('')
   }
 
+  cache.isStreaming = isStreaming
   cache.source = source
   cache.result = result
   return result
@@ -289,8 +349,9 @@ function prepareMarkdownMath(source: string, cache: MarkdownMathParserCache): st
 export {
   createMarkdownMathParserCache,
   decodeMarkdownMath,
-  prepareMarkdownMath,
-  renderMarkdownMath,
   type MarkdownMath,
-  type MarkdownMathParserCache
+  type MarkdownMathParserCache,
+  type PrepareMarkdownMathOptions,
+  prepareMarkdownMath,
+  renderMarkdownMath
 }

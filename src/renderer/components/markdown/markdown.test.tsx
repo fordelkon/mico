@@ -182,4 +182,58 @@ describe('Markdown', () => {
     firstRef.dispatchEvent(auxClick)
     expect(auxClick.defaultPrevented).toBe(true)
   })
+
+  it('user sees streaming state transition when a reply settles, then the root attribute updates', () => {
+    const { container, rerender } = render(<Markdown isStreaming text="Drafting reply." />)
+
+    expect(container.querySelector('.mico-markdown')).toHaveAttribute('data-streaming', 'true')
+
+    rerender(<Markdown isStreaming={false} text="Final reply." />)
+    expect(container.querySelector('.mico-markdown')).toHaveAttribute('data-streaming', 'false')
+  })
+
+  it('user keeps code block focus when bracket-caret syntax streams later, then plugins stay stable', () => {
+    const code = '```ts\nconst stable = 1\n```'
+    const { rerender } = render(<Markdown isStreaming text={`${code}\n\nMatch`} />)
+    const copy = screen.getByRole('button', { name: 'Copy code' })
+    copy.focus()
+
+    rerender(<Markdown isStreaming text={`${code}\n\nMatch \`[^0-9\\s]\` in prose.`} />)
+
+    expect(copy).toHaveFocus()
+    expect(queryCodeBlock()).toHaveAttribute('data-state', 'complete')
+  })
+
+  it('user reads streaming display math with underscores when unclosed, then italics do not corrupt it before KaTeX renders', () => {
+    const { container, rerender } = render(
+      <Markdown isStreaming text={'Intro\n\n$$a_1 + b_2 * c_3'} />
+    )
+
+    expect(container.querySelector('.katex')).toBeNull()
+    expect(container.querySelector('em')).toBeNull()
+    expect(container.querySelector('.mico-math-draft')).toHaveTextContent('$$a_1 + b_2 * c_3')
+
+    rerender(<Markdown isStreaming={false} text={'Intro\n\n$$a_1 + b_2 * c_3$$'} />)
+
+    expect(container.querySelector('.mico-math-draft')).toBeNull()
+    expect(container.querySelector('.katex')).toBeInTheDocument()
+  })
+
+  it('user watches a streamed code block complete when the closing fence arrives, then tokens persist seamlessly', async () => {
+    const initial = '```ts\nconst answer = 42\n'
+    const { rerender } = render(<Markdown isStreaming text={initial} />)
+
+    const hasHighlightedTokens = (): boolean =>
+      Array.from(
+        screen.getByTestId('code-block').querySelectorAll<HTMLElement>('[data-code-token]')
+      ).some((token) => token.textContent === 'const')
+
+    await expect.poll(hasHighlightedTokens).toBe(true)
+
+    rerender(<Markdown isStreaming={false} text={`${initial}const next = 43\n\`\`\``} />)
+
+    expect(hasHighlightedTokens()).toBe(true)
+    expect(queryCodeBlock()).toHaveAttribute('data-state', 'complete')
+    expect(queryCodeBlock()).toHaveTextContent('const next = 43')
+  })
 })

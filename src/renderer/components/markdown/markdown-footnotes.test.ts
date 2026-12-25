@@ -153,4 +153,18 @@ describe('markdown-footnotes', () => {
     fireEvent(screen.getByRole('link', { name: 'Missing note' }), missingClick)
     expect(missingClick.defaultPrevented).toBe(true)
   })
+
+  it('user renders plain markdown without footnotes when scopeFootnotes is active, then AST nodes remain untouched', () => {
+    const link = createElement('a', {
+      dataFootnoteRef: '',
+      id: 'user-content-fnref-1',
+      href: '#fn-1'
+    })
+    const root = { children: [createElement('p', {}, [link])] }
+
+    scopeFootnotes('reply-plain')(root, { value: 'Plain paragraph with no footnote tokens.' })
+
+    expect(link.properties.id).toBe('user-content-fnref-1')
+    expect(link.properties.href).toBe('#fn-1')
+  })
 })

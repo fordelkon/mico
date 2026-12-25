@@ -156,7 +156,8 @@ function stripLegacyReadingHostKeys(): void {
 
 const readingInterfaceFonts = {
   default: '',
-  system: 'system-ui, sans-serif',
+  system:
+    '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
   noto: '"Noto Sans SC", system-ui, sans-serif'
 } as const
 const readingCodeFonts = {
@@ -166,24 +167,41 @@ const readingCodeFonts = {
   consolas: 'Consolas, ui-monospace, monospace'
 } as const
 const readingWidths = { narrow: '38rem', standard: '48rem', wide: '64rem', full: '100%' } as const
-const readingLineHeights = { compact: '1.5', normal: '1.75', loose: '2' } as const
+const readingProseMeasures = {
+  narrow: '60ch',
+  standard: '66ch',
+  wide: '76ch',
+  full: '82ch'
+} as const
+const readingWidthLeadingOffsets = {
+  narrow: '0',
+  standard: '0',
+  wide: '0.06',
+  full: '0.1'
+} as const
+const readingLineHeights = { compact: '1.5', normal: '1.65', loose: '1.85' } as const
 
 function useReadingLayout(): ReadingPreferences['density'] {
   const { interfaceFont, codeFont, replyFont, fontSize, lineHeight, width, density } =
     useReadingPreferences()
   React.useLayoutEffect(() => {
-    const { style } = document.documentElement
+    const root = document.documentElement
+    const { style } = root
     const values = {
       '--font-family-sans': readingInterfaceFonts[interfaceFont],
       '--font-family-mono': readingCodeFonts[codeFont],
       '--chat-column-max-width': readingWidths[width],
+      '--chat-prose-measure': readingProseMeasures[width],
+      '--chat-width-leading-offset': readingWidthLeadingOffsets[width],
       '--chat-reply-size': `${fontSize}px`,
       '--chat-reply-leading': readingLineHeights[lineHeight],
       '--chat-reply-font': `var(--font-${replyFont})`
     }
     for (const [name, value] of Object.entries(values)) style.setProperty(name, value)
+    root.dataset.replyFont = replyFont
     return () => {
       for (const name of Object.keys(values)) style.removeProperty(name)
+      delete root.dataset.replyFont
     }
   }, [codeFont, interfaceFont, replyFont, fontSize, lineHeight, width])
   return density
@@ -196,6 +214,8 @@ export {
   readingCodeFonts,
   readingInterfaceFonts,
   readingLineHeights,
+  readingProseMeasures,
+  readingWidthLeadingOffsets,
   readingWidths,
   readLegacyReadingHostMigration,
   stripLegacyReadingHostKeys,

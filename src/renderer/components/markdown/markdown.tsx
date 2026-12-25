@@ -131,6 +131,9 @@ const components: Partial<Components> = {
     }
     const math = decodeMarkdownMath(textFromChildren(children))
     if (!math) return <a {...props}>{children}</a>
+    if (math.draft) {
+      return <span className="mico-math-draft">{math.formula}</span>
+    }
 
     return (
       <span
@@ -195,16 +198,21 @@ const Markdown = React.memo(function Markdown({
   text
 }: MarkdownProps): React.JSX.Element {
   const [cache] = React.useState(createMarkdownMathParserCache)
-  const source = React.useMemo(() => prepareMarkdownMath(text, cache), [cache, text])
+  const source = React.useMemo(
+    () => prepareMarkdownMath(text, cache, { isStreaming }),
+    [cache, isStreaming, text]
+  )
   const [startedLive] = React.useState(isStreaming)
   const scope = React.useId()
-  const notePlugins = React.useMemo<NonNullable<BlockProps['rehypePlugins']>>(
+  // Keep scopeFootnotes stably mounted so adding `[^1]` mid-stream never flips
+  // rehypePlugins identity and remounts preceding blocks.
+  const rehypePlugins = React.useMemo<NonNullable<BlockProps['rehypePlugins']>>(
     () => [...FENCE_REHYPE_PLUGINS, [scopeFootnotes, scope]],
     [scope]
   )
 
   return (
-    <div className="mico-markdown">
+    <div className="mico-markdown" data-streaming={isStreaming ? 'true' : 'false'}>
       {/* Per-word animation retains a wrapper for every streamed word and can exhaust renderer memory. */}
       <Streamdown
         BlockComponent={MarkdownBlock}
@@ -215,7 +223,7 @@ const Markdown = React.memo(function Markdown({
         parseIncompleteMarkdown={isStreaming}
         parseMarkdownIntoBlocksFn={splitMarkdown}
         plugins={plugins}
-        rehypePlugins={source.includes('[^') ? notePlugins : FENCE_REHYPE_PLUGINS}
+        rehypePlugins={rehypePlugins}
         remend={REMEND_OPTIONS}
       >
         {source}

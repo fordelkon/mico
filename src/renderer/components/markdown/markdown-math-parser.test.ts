@@ -74,4 +74,24 @@ describe('prepareMarkdownMath', () => {
     // Repeating identical source returns the cached string reference.
     expect(prepareMarkdownMath(source, cache)).toBe(prepared)
   })
+
+  it('user streams trailing unclosed display math when tokens arrive, then draft math is protected until closed', () => {
+    const cache = createMarkdownMathParserCache()
+    const dollarSource = 'Intro\n\n$$a_1 + b_2 * c_3'
+    const streamingDollar = prepareMarkdownMath(dollarSource, cache, { isStreaming: true })
+    const dollarMatches = Array.from(streamingDollar.matchAll(/\[([^\]]+)\]\(#mico-math\)/g))
+    expect(dollarMatches.map((match) => decodeMarkdownMath(match[1]))).toEqual([
+      { display: true, draft: true, formula: '$$a_1 + b_2 * c_3' }
+    ])
+
+    // Transitioning out of streaming invalidates the cache even when source text is unchanged.
+    expect(prepareMarkdownMath(dollarSource, cache, { isStreaming: false })).toBe(dollarSource)
+
+    const bracketSource = 'Intro\n\n\\[\\sum_{i=1}^n x_i * y_i'
+    const streamingBracket = prepareMarkdownMath(bracketSource, cache, { isStreaming: true })
+    const bracketMatches = Array.from(streamingBracket.matchAll(/\[([^\]]+)\]\(#mico-math\)/g))
+    expect(bracketMatches.map((match) => decodeMarkdownMath(match[1]))).toEqual([
+      { display: true, draft: true, formula: '\\[\\sum_{i=1}^n x_i * y_i' }
+    ])
+  })
 })

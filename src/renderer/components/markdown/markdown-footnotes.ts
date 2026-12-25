@@ -1,7 +1,10 @@
-import type { ExtraProps } from 'streamdown'
 import type { MouseEvent } from 'react'
+import type { ExtraProps } from 'streamdown'
 
 type MarkdownElement = NonNullable<ExtraProps['node']>
+type FootnoteSourceFile = {
+  value?: string | Uint8Array
+}
 const SANITIZED_ID_PREFIX = 'user-content-'
 
 // The default sanitizer prefixes IDs but leaves fragment URLs and ARIA ID
@@ -29,7 +32,11 @@ function scopeFootnotes(scope: string) {
       visit(node, inFootnotes || props.dataFootnotes !== undefined)
     }
   }
-  return (root: Pick<MarkdownElement, 'children'>): void => visit(root, false)
+  return (root: Pick<MarkdownElement, 'children'>, file?: FootnoteSourceFile): void => {
+    const value = file?.value
+    if (value !== undefined && !(value instanceof Uint8Array) && !value.includes('[^')) return
+    visit(root, false)
+  }
 }
 
 function followFootnote(event: MouseEvent<HTMLAnchorElement>): void {

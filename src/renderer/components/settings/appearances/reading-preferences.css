@@ -1,5 +1,16 @@
 .chat-reply-type {
+  --md-inline-code-size: 0.85em;
   font-family: var(--chat-reply-font, var(--font-serif));
   font-size: var(--chat-reply-size, 15.5px);
-  line-height: var(--chat-reply-leading, 1.75);
+  line-height: calc(var(--chat-reply-leading, 1.65) + var(--chat-width-leading-offset, 0));
+}
+
+:root[data-reply-font="sans"] .chat-reply-type,
+.chat-reply-type[data-reply-font="sans"] {
+  --md-inline-code-size: 0.875em;
+}
+
+:root[data-reply-font="serif"] .chat-reply-type,
+.chat-reply-type[data-reply-font="serif"] {
+  --md-inline-code-size: 0.85em;
 }

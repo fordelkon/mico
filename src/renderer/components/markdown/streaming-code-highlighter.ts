@@ -329,6 +329,21 @@ async function ensureLanguageLoaded(highlighter: HighlighterCore, language: stri
   return task
 }
 
+function cacheStaticTokens({
+  code,
+  language,
+  lines,
+  themes = DEFAULT_THEMES
+}: {
+  code: string
+  language?: string
+  lines: ThemedToken[][]
+  themes?: CodeHighlightThemes
+}): void {
+  if (!code || !language || lines.length === 0) return
+  setCachedStaticTokens(code, language, themes, lines)
+}
+
 function tokenizeCode(
   highlighter: HighlighterCore,
   code: string,
@@ -485,7 +500,9 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
         const published = session.published
         await session.writer.write(suffix)
         session.stableCode = stable
-        await this.waitForPublication(session, published)
+        if (input.isStreaming) {
+          await this.waitForPublication(session, published)
+        }
       }
 
       if (!this.isCurrentSession(session)) return this.rawFallback(input.code)
@@ -494,13 +511,23 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
         await session.writer.close()
         session.closed = true
         await session.readerTask
+        if (session.publicationCancel) {
+          session.publicationCancel()
+          session.publicationCancel = null
+          session.publicationScheduled = false
+        }
       }
 
       if (session.failure) return this.failSession(input.code)
 
+      const lines = getTokenLines(session)
+      if (!input.isStreaming && !this.ownsHighlighter && lines.length > 0) {
+        setCachedStaticTokens(stable, input.language, this.themes, lines)
+      }
+
       return {
         isFallback: false,
-        lines: getTokenLines(session),
+        lines,
         rawTail: tail
       }
     } catch {
@@ -693,13 +720,14 @@ function createStreamingCodeHighlighter(
 }
 
 export {
+  type CodeHighlightThemes,
+  cacheStaticTokens,
   createStreamingCodeHighlighter,
   highlightCodeStatic,
   highlightCodeSync,
-  splitStableCode,
-  type CodeHighlightThemes,
   type StreamingCodeHighlight,
-  type StreamingCodeHighlightInput,
   type StreamingCodeHighlighter,
-  type StreamingCodeHighlighterOptions
+  type StreamingCodeHighlighterOptions,
+  type StreamingCodeHighlightInput,
+  splitStableCode
 }

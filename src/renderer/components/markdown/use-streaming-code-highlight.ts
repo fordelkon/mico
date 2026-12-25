@@ -103,6 +103,9 @@ function useStreamingCodeHighlight({
   const sessionRef = React.useRef<StreamingCodeHighlightSession | null>(null)
   const highlightableLanguage =
     language && !PLAIN_TEXT_LANGUAGES.has(language) ? language : undefined
+  // While streaming an opening fence before the first code byte arrives (`code === ''`),
+  // the info string can still be mid-token (`j` -> `js` -> `json`), so defer grammar loads.
+  const canHighlight = Boolean(highlightableLanguage) && code.length > 0
   const hasExactState =
     !state.isFallback &&
     state.source.code === code &&
@@ -111,7 +114,7 @@ function useStreamingCodeHighlight({
     state.tokenLines !== null
 
   const syncTokenLines = React.useMemo(() => {
-    if (isStreaming || hasExactState || !highlightableLanguage) return null
+    if (isStreaming || hasExactState || !canHighlight || !highlightableLanguage) return null
     const runtime = getLoadedHighlightRuntime()
     if (!runtime || !isSupportedLanguage(runtime.bundledLanguages, highlightableLanguage)) {
       return null
@@ -121,7 +124,11 @@ function useStreamingCodeHighlight({
       language: highlightableLanguage,
       themes
     })
-  }, [code, hasExactState, highlightableLanguage, isStreaming, themes])
+  }, [canHighlight, code, hasExactState, highlightableLanguage, isStreaming, themes])
+
+  const getExactTokenLines = React.useEffectEvent((): ThemedToken[][] | null =>
+    hasExactState ? state.tokenLines : null
+  )
 
   const publishHighlight = React.useEffectEvent((highlight: StreamingCodeHighlight) => {
     setState({
@@ -139,7 +146,7 @@ function useStreamingCodeHighlight({
       void previousSession?.highlighter.dispose()
     }
 
-    if (!highlightableLanguage) {
+    if (!canHighlight || !highlightableLanguage) {
       generationRef.current += 1
       clearSession()
       return
@@ -187,14 +194,58 @@ function useStreamingCodeHighlight({
         return
       }
 
-      // Settled blocks use the direct codeToTokens fast-path instead of spinning up TransformStreams.
+      // Settled handoff: preserve already-highlighted streaming lines in the static cache
+      // before disposing the session so completion never flashes unstyled text.
       if (!isStreaming) {
-        clearSession()
-
-        if (hasExactState || syncTokenLines !== null) {
+        const exactTokenLines = getExactTokenLines()
+        if (exactTokenLines) {
+          runtime.highlighter.cacheStaticTokens({
+            code,
+            language: highlightableLanguage,
+            lines: exactTokenLines,
+            themes
+          })
           generationRef.current += 1
+          clearSession()
           return
         }
+
+        if (syncTokenLines !== null) {
+          generationRef.current += 1
+          clearSession()
+          return
+        }
+
+        const currentSession = sessionRef.current
+        if (
+          currentSession &&
+          currentSession.language === highlightableLanguage &&
+          currentSession.themesKey === themesKey &&
+          code.startsWith(currentSession.code)
+        ) {
+          const generation = ++generationRef.current
+          currentSession.code = code
+          currentSession.isStreaming = false
+          currentSession.stableCode = code
+          void currentSession.highlighter
+            .update({ code, isStreaming: false, language: highlightableLanguage })
+            .then((highlight) => {
+              if (generation !== generationRef.current) return
+              if (!highlight.isFallback) {
+                runtime.highlighter.cacheStaticTokens({
+                  code,
+                  language: highlightableLanguage,
+                  lines: highlight.lines,
+                  themes
+                })
+              }
+              publishHighlight(highlight)
+              if (sessionRef.current === currentSession) clearSession()
+            })
+          return
+        }
+
+        clearSession()
 
         const generation = ++generationRef.current
         void runtime.highlighter
@@ -260,7 +311,16 @@ function useStreamingCodeHighlight({
         startStreamingSession(loaded, generation, stableCode)
       })
       .catch(() => undefined)
-  }, [code, hasExactState, highlightableLanguage, isStreaming, syncTokenLines, themes, themesKey])
+  }, [
+    canHighlight,
+    code,
+    hasExactState,
+    highlightableLanguage,
+    isStreaming,
+    syncTokenLines,
+    themes,
+    themesKey
+  ])
 
   React.useEffect(
     () => () => {

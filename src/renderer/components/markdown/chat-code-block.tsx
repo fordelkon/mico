@@ -86,7 +86,7 @@ const CodeRow = React.memo(function CodeRow({
   return (
     <span className={rowClassName}>
       {showLineNumbers ? (
-        <span className="select-none pr-3 text-right tabular-nums text-text-tertiary/65">
+        <span className="select-none pl-2 pr-3 text-right tabular-nums text-text-tertiary/65">
           {lineNumber}
         </span>
       ) : null}
@@ -132,9 +132,14 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   )
   const lines = React.useMemo(() => code.split('\n'), [code])
   const codeRef = React.useRef(code)
+  const codeGridClassName = showLineNumbers
+    ? wrapLines
+      ? 'grid grid-cols-[minmax(2.75rem,max-content)_minmax(0,1fr)]'
+      : 'grid grid-cols-[minmax(2.75rem,max-content)_minmax(max-content,1fr)]'
+    : 'grid grid-cols-[minmax(0,1fr)] pl-2'
   const rowClassName = showLineNumbers
-    ? 'grid min-h-5 grid-cols-[2.75rem_minmax(0,1fr)]'
-    : 'grid min-h-5 grid-cols-[minmax(0,1fr)] pl-2'
+    ? 'grid col-span-2 min-h-[1.54em] grid-cols-subgrid'
+    : 'grid min-h-[1.54em] grid-cols-[minmax(0,1fr)]'
 
   React.useLayoutEffect(() => {
     codeRef.current = code
@@ -162,11 +167,11 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   const preElement = (
     <pre
       className={cn(
-        'm-0 font-mono text-xs leading-5 text-foreground/90',
+        'm-0 font-mono text-[length:clamp(0.75rem,calc(var(--chat-reply-size,0.9375rem)*0.84),1rem)] leading-[1.54] text-foreground/90',
         wrapLines ? 'min-w-0' : 'min-w-max'
       )}
     >
-      <code>
+      <code className={codeGridClassName}>
         {lines.map((line, index) => (
           <CodeRow
             key={index}
@@ -206,7 +211,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
         ) : null}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {!outputLabel && isStreaming ? (
-            <span className="mr-1 inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-text-tertiary">
+            <span className="mr-1 inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-text-tertiary">
               <Spinner aria-hidden="true" className="size-3 motion-reduce:animate-none" />
               Writing
             </span>

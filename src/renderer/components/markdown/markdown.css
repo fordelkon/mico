@@ -1,14 +1,118 @@
 .mico-markdown {
-  --md-h1-size: 1.48em;
+  --md-h1-size: 1.45em;
   --md-h2-size: 1.24em;
   --md-h3-size: 1.08em;
   --md-h4-size: 1em;
   --md-h5-size: 0.92em;
   min-width: 0;
+  text-autospace: normal;
+  line-break: strict;
+  overflow-wrap: break-word;
 }
 
-.mico-markdown > * + * {
-  margin-top: 1rem;
+/* Own Streamdown's internal wrapper spacing so markdown.css is the single source of truth. */
+.mico-markdown > div > * {
+  margin-block: 0;
+}
+
+.mico-markdown > div > * + * {
+  margin-block-start: 0.92em;
+}
+
+/* Constrain prose blocks to Cuvii's readable measure while letting technical blocks breathe. */
+.mico-markdown > div > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, [data-footnotes]) {
+  max-width: min(100%, var(--chat-prose-measure, 66ch));
+}
+
+.mico-markdown > div > p:has(> :is(.mico-math--display, .mico-math-draft)) {
+  max-width: 100%;
+}
+
+/* Settled blocks use pretty/balanced line wrapping; the live streaming tail stays greedy. */
+.mico-markdown :is(p, li, blockquote) {
+  text-wrap: pretty;
+}
+
+.mico-markdown :is(h1, h2, h3, h4) {
+  text-wrap: balance;
+}
+
+.mico-markdown[data-streaming="true"] > div > :last-child,
+.mico-markdown[data-streaming="true"] > div > :last-child * {
+  text-wrap: wrap;
+  hyphens: none;
+}
+
+/* Zero-width inline streaming caret: occupies zero horizontal advance so lines never bounce ±1. */
+@keyframes mico-caret-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.28;
+  }
+}
+
+.mico-markdown[data-streaming="true"]
+  > div
+  > :is(p, h1, h2, h3, h4, h5, h6, span):last-child:not([data-sd-caret-hidden]):not(
+    :has(> :is(.mico-math--display, .mico-math-draft):last-child)
+  )::after,
+.mico-markdown[data-streaming="true"]
+  > div
+  > :is(ul, ol):last-child:not([data-sd-caret-hidden])
+  > li:last-child:not(
+    :has(
+      > :is(p, ul, ol, blockquote, pre, [data-slot="code-block"], [data-streamdown="table-wrapper"])
+    )
+  )::after,
+.mico-markdown[data-streaming="true"]
+  > div
+  > :is(ul, ol):last-child:not([data-sd-caret-hidden])
+  > li:last-child
+  > :is(ul, ol):last-child
+  > li:last-child:not(
+    :has(
+      > :is(p, ul, ol, blockquote, pre, [data-slot="code-block"], [data-streamdown="table-wrapper"])
+    )
+  )::after,
+.mico-markdown[data-streaming="true"]
+  > div
+  > :is(ul, ol):last-child:not([data-sd-caret-hidden])
+  > li:last-child
+  > p:last-child::after,
+.mico-markdown[data-streaming="true"]
+  > div
+  > blockquote:last-child:not([data-sd-caret-hidden])
+  > p:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.42em;
+  height: 0.42em;
+  margin-inline-start: 0.3em;
+  margin-inline-end: calc(-0.72em - 1px);
+  border-radius: 9999px;
+  background-color: var(--brand-ink);
+  vertical-align: 0.08em;
+  pointer-events: none;
+  animation: mico-caret-pulse 1.2s ease-in-out infinite;
+}
+
+.mico-markdown[data-streaming="true"]
+  > div
+  > :is(
+    [data-slot="code-block"],
+    [data-streamdown="table-wrapper"],
+    hr,
+    pre,
+    [data-footnotes]
+  ):last-child::after {
+  content: none;
+}
+
+.mico-markdown [data-slot="code-block"] {
+  margin-block: 1.125rem;
 }
 
 /* Single-boundary paper table framing: override Streamdown's double-bordered wrapper
@@ -34,8 +138,8 @@
 .mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) button {
   border-radius: var(--radius-sm);
   transition:
-    background-color 140ms ease-out,
-    color 140ms ease-out;
+    background-color 140ms var(--ease-ui-out),
+    color 140ms var(--ease-ui-out);
 }
 
 .mico-markdown [data-streamdown="table-wrapper"] > div:last-child {
@@ -76,11 +180,14 @@
   padding: 0.5625rem 0.875rem;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 0.78125rem;
+  font-size: var(--type-caption, 0.75rem);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   text-align: start;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
+  word-break: keep-all;
 }
 
 .mico-markdown [data-streamdown="table-body"],
@@ -89,7 +196,7 @@
 }
 
 .mico-markdown [data-streamdown="table-body"] [data-streamdown="table-row"] {
-  transition: background-color 120ms ease-out;
+  transition: background-color 120ms var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -101,11 +208,16 @@
 .mico-markdown [data-streamdown="table-cell"] {
   padding: 0.5625rem 0.875rem;
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
   vertical-align: top;
 }
 
+.mico-markdown[data-streaming="true"] [data-streamdown="table"] :is(th, td) {
+  min-width: 6rem;
+}
+
+/* Cuvii heading hierarchy & proximity (2.9:1 to 3.6:1 top:bottom ratio + size-tuned leading). */
 .mico-markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin-top: 1.5em;
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-weight: 600;
@@ -113,38 +225,68 @@
   line-height: 1.3;
 }
 
-.mico-markdown :is(h1, h2, h3, h4, h5, h6) + * {
-  margin-top: 0.5em;
-}
-
-.mico-markdown > :is(h1, h2, h3, h4, h5, h6):first-child {
-  margin-top: 0;
-}
-
 .mico-markdown h1 {
+  margin-top: 1.75em;
+  margin-bottom: 0.6em;
   font-size: var(--md-h1-size);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.024em;
+  line-height: 1.18;
 }
 
 .mico-markdown h2 {
+  margin-top: 1.65em;
+  margin-bottom: 0.5em;
   font-size: var(--md-h2-size);
+  letter-spacing: -0.018em;
+  line-height: 1.24;
 }
 
 .mico-markdown h3 {
+  margin-top: 1.4em;
+  margin-bottom: 0.4em;
   font-size: var(--md-h3-size);
+  letter-spacing: -0.012em;
+  line-height: 1.3;
 }
 
 .mico-markdown h4 {
+  margin-top: 1.25em;
+  margin-bottom: 0.35em;
   font-size: var(--md-h4-size);
+  letter-spacing: -0.005em;
+  line-height: 1.35;
 }
 
 .mico-markdown :is(h5, h6) {
+  margin-top: 1.15em;
+  margin-bottom: 0.3em;
+  color: var(--text-secondary);
   font-size: var(--md-h5-size);
+  letter-spacing: 0.01em;
+  line-height: 1.38;
 }
 
-.mico-markdown strong {
+.mico-markdown :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-block-start: 0;
+}
+
+.mico-markdown
+  :is(h1, h2, h3, h4, h5, h6)
+  + :is([data-slot="code-block"], [data-streamdown="table-wrapper"]) {
+  margin-block-start: 0.25rem;
+}
+
+.mico-markdown :is(h1, h2, h3) + :is(h2, h3, h4) {
+  margin-block-start: 0.55em;
+}
+
+.mico-markdown :is(strong, [data-streamdown="strong"]) {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.mico-markdown a :is(strong, [data-streamdown="strong"]) {
+  color: inherit;
 }
 
 .mico-markdown hr {
@@ -159,11 +301,33 @@
 }
 
 .mico-markdown :is(ul, ol) > li {
+  padding-block: 0;
   padding-inline-start: 0.25rem;
 }
 
 .mico-markdown :is(ul, ol) > li + li {
-  margin-top: 0.35rem;
+  margin-top: 0.35em;
+}
+
+.mico-markdown :is(ul, ol) > li > :is(ul, ol) {
+  margin-top: 0.35em;
+}
+
+.mico-markdown ul {
+  list-style-type: disc;
+}
+
+.mico-markdown ol {
+  list-style-type: decimal;
+}
+
+.mico-markdown ul > li::marker {
+  color: var(--text-tertiary);
+}
+
+.mico-markdown ol > li::marker {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .mico-markdown li.task-list-item {
@@ -175,7 +339,7 @@
 .mico-markdown .task-list-item > p:first-child > input[type="checkbox"] {
   position: absolute;
   inset-inline-start: -1.1rem;
-  inset-block-start: calc(0.25rem + (1lh - 0.875rem) / 2);
+  inset-block-start: calc((1lh - 0.875rem) / 2);
   inline-size: 0.875rem;
   block-size: 0.875rem;
   accent-color: var(--brand);
@@ -243,23 +407,17 @@
 
 @media (hover: hover) and (pointer: fine) {
   .mico-markdown a[data-footnote-backref]:hover {
-    color: var(--brand);
+    color: var(--brand-ink);
   }
-}
-
-.mico-markdown ul {
-  list-style-type: disc;
-}
-
-.mico-markdown ol {
-  list-style-type: decimal;
 }
 
 .mico-markdown blockquote {
   margin-block: 1.125rem;
-  border-left: 2px solid var(--border-strong);
-  padding: 0.125rem 0 0.125rem 1rem;
+  border-inline-start: 2px solid var(--border-strong);
+  padding-block: 0.125rem;
+  padding-inline-start: 0.95em;
   color: var(--text-secondary);
+  font-style: normal;
 }
 
 .mico-markdown blockquote > * + * {
@@ -275,32 +433,48 @@
 }
 
 .mico-markdown a {
-  color: var(--brand);
+  color: var(--brand-ink);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--brand) 42%, transparent);
+  text-decoration-color: color-mix(in oklab, var(--brand-ink) 42%, transparent);
   text-underline-offset: 0.22em;
-  transition: text-decoration-color 140ms ease-out;
+  text-decoration-skip-ink: auto;
+  transition:
+    color 140ms var(--ease-ui-out),
+    text-decoration-color 140ms var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .mico-markdown a:hover {
-    text-decoration-color: var(--brand);
+    color: var(--brand-ink-hover);
+    text-decoration-color: var(--brand-ink-hover);
   }
 }
 
 .mico-markdown :not(pre) > code {
+  border: 1px solid var(--border-hairline);
   border-radius: 5px;
   background: var(--surface-inline-code);
-  padding: 0.1em 0.36em;
+  padding: 0.08em 0.34em;
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 0.84em;
-  line-height: 1.35;
+  font-size: var(--md-inline-code-size, 0.875em);
+  line-height: inherit;
   overflow-wrap: break-word;
 }
 
 .mico-markdown a > code {
   color: inherit;
+}
+
+/* First/last block edge resets beat every heading and block margin inside Streamdown. */
+.mico-markdown > div > :first-child,
+.mico-markdown > div > :is(h1, h2, h3, h4, h5, h6):first-child,
+.mico-markdown > :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-block-start: 0;
+}
+
+.mico-markdown > div > :last-child {
+  margin-block-end: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -309,51 +483,94 @@
   .mico-markdown [data-streamdown="table-body"] [data-streamdown="table-row"] {
     transition: none;
   }
+
+  .mico-markdown[data-streaming="true"] > div > :last-child::after,
+  .mico-markdown[data-streaming="true"] > div > :last-child ::after {
+    animation: none;
+    opacity: 0.65;
+  }
 }
 
-/* User bubbles sit on --chat-user; raise code surfaces and soften heading scale for legibility. */
+[data-motion="reduced"] .mico-markdown a,
+[data-motion="reduced"]
+  .mico-markdown
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  button,
+[data-motion="reduced"]
+  .mico-markdown
+  [data-streamdown="table-body"]
+  [data-streamdown="table-row"] {
+  transition: none;
+}
+
+[data-motion="reduced"] .mico-markdown[data-streaming="true"] > div > :last-child::after,
+[data-motion="reduced"] .mico-markdown[data-streaming="true"] > div > :last-child ::after {
+  animation: none;
+  opacity: 0.65;
+}
+
+/* User bubbles sit on --chat-user; rebind local code surfaces and soften heading scale. */
 [data-slot="bubble"][data-align="end"] .mico-markdown {
   --md-h1-size: 1.18em;
   --md-h2-size: 1.1em;
   --md-h3-size: 1.03em;
   --md-h4-size: 1em;
   --md-h5-size: 0.94em;
+  --md-user-code-surface: var(--surface-primary);
+  --surface-inline-code: color-mix(in oklab, var(--md-user-code-surface) 78%, var(--chat-user));
+  --surface-code-body: var(--md-user-code-surface);
+}
+
+.dark [data-slot="bubble"][data-align="end"] .mico-markdown {
+  --md-user-code-surface: var(--surface-tertiary);
+}
+
+[data-slot="bubble"][data-align="end"]
+  .mico-markdown
+  > div
+  > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, [data-footnotes]) {
+  max-width: 100%;
 }
 
 [data-slot="bubble"][data-align="end"] .mico-markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin-top: 0.875em;
+  margin-block-start: 0.875em;
 }
 
-[data-slot="bubble"][data-align="end"] .mico-markdown :not(pre) > code {
-  background: color-mix(in srgb, var(--surface-primary) 78%, var(--chat-user));
-}
-
-.dark [data-slot="bubble"][data-align="end"] .mico-markdown :not(pre) > code {
-  background: color-mix(in srgb, var(--surface-tertiary) 72%, var(--chat-user));
-}
-
-[data-slot="bubble"][data-align="end"] .mico-markdown [data-slot="code-block"] {
-  border-color: var(--border-subtle);
-  background: var(--surface-primary);
-}
-
-.dark [data-slot="bubble"][data-align="end"] .mico-markdown [data-slot="code-block"] {
-  background: var(--surface-tertiary);
+[data-slot="bubble"][data-align="end"]
+  .mico-markdown
+  > div
+  > :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-block-start: 0;
 }
 
 .mico-math {
   display: inline-block;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  vertical-align: middle;
+  overflow-x: visible;
+  overflow-y: visible;
+  vertical-align: baseline;
 }
 
 .mico-math--display {
   display: block;
   margin-block: 1rem;
+  padding-block: 0.2em;
+  overflow-x: auto;
+  overflow-y: visible;
 }
 
-.dark [data-slot="code-block"] [data-code-token] {
-  color: var(--shiki-dark) !important;
+.mico-math-draft {
+  display: block;
+  margin-block: 1rem;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-inline-code);
+  padding: 0.75rem 1rem;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--md-inline-code-size, 0.875em);
+  line-height: 1.54;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
