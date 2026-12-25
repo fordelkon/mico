@@ -1,4 +1,32 @@
 .window-control-group {
+  /* OS-native window chrome uses fixed platform colors (Windows close red and macOS traffic lights). */
+  --window-control-hover: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --window-control-active: color-mix(in oklab, var(--foreground) 15%, transparent);
+  --window-control-close-foreground: #ffffff;
+  --window-control-close-hover: #e81123;
+  --window-control-close-active: #c50e1f;
+  --window-traffic-light-border: rgb(0 0 0 / 12%);
+  --window-traffic-light-foreground: rgb(24 24 24 / 62%);
+  --window-traffic-light-highlight: rgb(255 255 255 / 30%);
+  --window-traffic-light-shadow: rgb(0 0 0 / 8%);
+  --window-traffic-light-close: #ff5f57;
+  --window-traffic-light-minimize: #febc2e;
+  --window-traffic-light-zoom: #28c840;
+  --window-traffic-light-active-shadow: rgb(0 0 0 / 22%);
+  --window-traffic-light-active-highlight: rgb(255 255 255 / 14%);
+  --window-traffic-light-inactive-border: color-mix(
+    in oklab,
+    var(--muted-foreground) 20%,
+    transparent
+  );
+  --window-traffic-light-inactive-surface: color-mix(
+    in oklab,
+    var(--muted-foreground) 68%,
+    var(--background)
+  );
+  --window-traffic-light-inactive-highlight: rgb(255 255 255 / 20%);
+  --window-traffic-light-inactive-shadow: color-mix(in oklab, var(--foreground) 6%, transparent);
+
   right: 18px;
 }
 
@@ -116,4 +144,15 @@
   .window-control-group[data-platform="darwin"] .window-control-group__traffic-light svg {
     transition: none;
   }
+}
+
+[data-motion="reduced"] .window-control-group .titlebar-button,
+[data-motion="reduced"]
+  .window-control-group[data-platform="darwin"]
+  .window-control-group__traffic-light,
+[data-motion="reduced"]
+  .window-control-group[data-platform="darwin"]
+  .window-control-group__traffic-light
+  svg {
+  transition: none;
 }

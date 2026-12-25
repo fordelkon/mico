@@ -140,7 +140,8 @@ function WindowControls(): React.JSX.Element | null {
         : 'Enter Full Screen'
 
     return (
-      <header
+      <div
+        role="group"
         aria-label="Window controls"
         className="window-control-group titlebar-control-group"
         data-group-hovered={groupHovered ? 'true' : undefined}
@@ -183,7 +184,7 @@ function WindowControls(): React.JSX.Element | null {
           label={fullScreenLabel}
           onClick={isZoomAction ? toggleMaximize : toggleFullScreen}
         />
-      </header>
+      </div>
     )
   }
 
@@ -191,7 +192,8 @@ function WindowControls(): React.JSX.Element | null {
   const maximizeLabel = isMaximized ? 'Restore' : 'Maximize'
 
   return (
-    <header
+    <div
+      role="group"
       aria-label="Window controls"
       className="window-control-group titlebar-control-group"
       data-platform={platform}
@@ -225,7 +227,7 @@ function WindowControls(): React.JSX.Element | null {
         label="Close"
         onClick={closeWindow}
       />
-    </header>
+    </div>
   )
 }
 

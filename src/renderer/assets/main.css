@@ -10,6 +10,11 @@ body,
 body {
   overflow: hidden;
   font-family: var(--font-sans);
+  font-kerning: normal;
+}
+
+.dark body {
+  -webkit-font-smoothing: antialiased;
 }
 
 .titlebar-button {
@@ -93,13 +98,13 @@ body {
   transition: padding-left var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
 }
 
-.home-workspace[data-platform="win32"] .workspace-header-safe,
-.home-workspace[data-platform="darwin"] .workspace-header-safe {
+.home-workspace:is([data-platform="win32"], [data-platform="darwin"])
+  :is(.workspace-header-safe, .workspace-dock-header) {
   app-region: drag;
   -webkit-app-region: drag;
 }
 
-.workspace-header-safe
+:is(.workspace-header-safe, .workspace-dock-header)
   :is(
     button,
     a,
@@ -107,10 +112,11 @@ body {
     textarea,
     select,
     [role="button"],
+    [role="tab"],
     [role="combobox"],
     [tabindex]:not([tabindex="-1"])
   ),
-.workspace-header-safe
+:is(.workspace-header-safe, .workspace-dock-header)
   :is(
     button,
     a,
@@ -118,6 +124,7 @@ body {
     textarea,
     select,
     [role="button"],
+    [role="tab"],
     [role="combobox"],
     [tabindex]:not([tabindex="-1"])
   )
@@ -176,11 +183,11 @@ html[data-navigation-transition="settings"]::view-transition-new(root) {
 }
 
 html[data-navigation-transition="settings"]::view-transition-old(workspace-content) {
-  animation: workspace-content-exit 140ms ease-out both;
+  animation: workspace-content-exit 100ms var(--ll-ease-out) both;
 }
 
 html[data-navigation-transition="settings"]::view-transition-new(workspace-content) {
-  animation: workspace-content-enter 170ms ease-out both;
+  animation: workspace-content-enter 140ms var(--ll-ease-out) both;
 }
 
 @keyframes workspace-content-exit {
@@ -253,4 +260,18 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   .workspace-header-safe {
     transition: none;
   }
+}
+
+html[data-motion="reduced"][data-navigation-transition="settings"]::view-transition-old(
+  workspace-content
+),
+html[data-motion="reduced"][data-navigation-transition="settings"]::view-transition-new(
+  workspace-content
+) {
+  animation: none;
+}
+
+[data-motion="reduced"] .home-workspace__content,
+[data-motion="reduced"] .workspace-header-safe {
+  transition: none;
 }

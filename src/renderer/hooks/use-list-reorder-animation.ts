@@ -1,10 +1,13 @@
 import * as React from 'react'
 
-const REORDER_ANIMATION_DURATION_MS = 320
+const REORDER_ANIMATION_DURATION_MS = 220
 const REORDER_ANIMATION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const LONG_JUMP_THRESHOLD_PX = 360
 
-const prefersReducedMotion = (): boolean =>
-  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+const prefersReducedMotion = (element?: HTMLElement | null): boolean =>
+  (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
+  document.documentElement.dataset.motion === 'reduced' ||
+  Boolean(element?.closest('[data-motion="reduced"]'))
 
 function useListReorderAnimation(orderKey: string) {
   const elements = React.useRef(new Map<string, HTMLElement>())
@@ -44,6 +47,8 @@ function useListReorderAnimation(orderKey: string) {
 
     const moves: { element: HTMLElement; id: string; offset: number }[] = []
     for (const [id, element] of elements.current) {
+      if (prefersReducedMotion(element)) continue
+
       const previousRect = previous.get(id)
       if (!previousRect || !element.animate) continue
 
@@ -52,10 +57,17 @@ function useListReorderAnimation(orderKey: string) {
     }
 
     for (const { element, id, offset } of moves) {
-      const animation = element.animate(
-        [{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' }],
-        { duration: REORDER_ANIMATION_DURATION_MS, easing: REORDER_ANIMATION_EASING }
-      )
+      const keyframes: Keyframe[] =
+        Math.abs(offset) > LONG_JUMP_THRESHOLD_PX
+          ? [
+              { opacity: 0.72, transform: `translateY(${offset}px)` },
+              { opacity: 1, transform: 'translateY(0)' }
+            ]
+          : [{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' }]
+      const animation = element.animate(keyframes, {
+        duration: REORDER_ANIMATION_DURATION_MS,
+        easing: REORDER_ANIMATION_EASING
+      })
       animations.current.set(id, animation)
       animation.onfinish = () => {
         if (animations.current.get(id) === animation) {

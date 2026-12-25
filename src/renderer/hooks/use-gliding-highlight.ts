@@ -6,16 +6,19 @@ type HighlightKey = number | string
 type GlidingHighlightItemProps<T extends HTMLElement> = {
   onFocus: React.FocusEventHandler<T>
   onMouseEnter: React.MouseEventHandler<T>
+  onPointerEnter: React.PointerEventHandler<T>
   ref: React.RefCallback<T>
 }
 
 type GlidingHighlightContainerProps = {
   onBlur: React.FocusEventHandler<HTMLElement>
   onMouseLeave: () => void
+  onPointerLeave: React.PointerEventHandler<HTMLElement>
 }
 
 type GlidingHighlightProps = {
   'aria-hidden': true
+  'data-instant'?: 'true'
   className: string
   style: React.CSSProperties
 }
@@ -27,10 +30,17 @@ type UseGlidingHighlightResult<T extends HTMLElement> = {
   highlightProps: GlidingHighlightProps
 }
 
+const isReducedMotion = (element?: Element | null): boolean =>
+  (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
+  document.documentElement.dataset.motion === 'reduced' ||
+  Boolean(element?.closest('[data-motion="reduced"]'))
+
 function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult<T> {
   const itemRefs = React.useRef(new Map<HighlightKey, T>())
   const itemProps = React.useRef(new Map<HighlightKey, GlidingHighlightItemProps<T>>())
   const activeKeyRef = React.useRef<HighlightKey | null>(null)
+  const engagedRef = React.useRef(false)
+  const lastPointerTypeRef = React.useRef<string | null>(null)
   const observerRef = React.useRef<ResizeObserver | null>(null)
   const observedRef = React.useRef(new Set<Element>())
   const mountedRef = React.useRef(false)
@@ -38,6 +48,8 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
   const [box, setBox] = React.useState<HighlightBox | null>(null)
   const [activeKey, setActiveKey] = React.useState<HighlightKey | null>(null)
   const [engaged, setEngaged] = React.useState(false)
+  const [instant, setInstant] = React.useState(true)
+  const [reducedMotion, setReducedMotion] = React.useState(false)
 
   const measure = React.useCallback((): void => {
     const key = activeKeyRef.current
@@ -98,8 +110,10 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
       const item = itemRefs.current.get(currentKey)
       if (!item) {
         activeKeyRef.current = null
+        engagedRef.current = false
         syncObserved([])
         setEngaged(false)
+        setInstant(true)
         setActiveKey(null)
         return
       }
@@ -142,19 +156,51 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
   }, [])
 
   const clearHighlight = React.useCallback((): void => {
+    engagedRef.current = false
+    lastPointerTypeRef.current = null
     setEngaged(false)
+    setInstant(true)
   }, [])
 
   const handleContainerBlur = React.useCallback<React.FocusEventHandler<HTMLElement>>((event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) {
+      engagedRef.current = false
+      lastPointerTypeRef.current = null
       setEngaged(false)
+      setInstant(true)
     }
   }, [])
 
-  const highlight = React.useCallback((key: HighlightKey): void => {
-    if (!itemRefs.current.get(key)) return
+  const handleContainerPointerLeave = React.useCallback<React.PointerEventHandler<HTMLElement>>(
+    (event) => {
+      if (event.pointerType === 'mouse') {
+        clearHighlight()
+      } else {
+        lastPointerTypeRef.current = null
+      }
+    },
+    [clearHighlight]
+  )
+
+  const highlight = React.useCallback((key: HighlightKey, forceInstant: boolean): void => {
+    const item = itemRefs.current.get(key)
+    if (!item) return
+
+    if (activeKeyRef.current === key && engagedRef.current) return
+
+    const reduced = isReducedMotion(item)
+    // Snap immediately on first entry (false -> true) to avoid a ghost fly-in from top: 0
+    // or a stale resting position, and on keyboard focus per frequency gating.
+    const shouldBeInstant = reduced || forceInstant || !engagedRef.current
+    const nextBox = { height: item.offsetHeight, top: item.offsetTop }
 
     activeKeyRef.current = key
+    engagedRef.current = true
+    setReducedMotion(reduced)
+    setInstant(shouldBeInstant)
+    setBox((currentBox) =>
+      currentBox?.height === nextBox.height && currentBox.top === nextBox.top ? currentBox : nextBox
+    )
     setActiveKey(key)
     setEngaged(true)
   }, [])
@@ -165,8 +211,22 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
       if (existing) return existing
 
       const props: GlidingHighlightItemProps<T> = {
-        onFocus: () => highlight(key),
-        onMouseEnter: () => highlight(key),
+        onFocus: () => highlight(key, true),
+        onMouseEnter: (event) => {
+          // Synthetic mouseover events are used by keyboard-driven listboxes (aria-activedescendant).
+          if (!event.nativeEvent.isTrusted) {
+            highlight(key, true)
+            return
+          }
+          // Suppress compatibility mouseenter events synthesized after touch or pen taps.
+          if (lastPointerTypeRef.current !== null && lastPointerTypeRef.current !== 'mouse') return
+          highlight(key, false)
+        },
+        onPointerEnter: (event) => {
+          lastPointerTypeRef.current = event.pointerType
+          if (event.pointerType !== 'mouse') return
+          highlight(key, false)
+        },
         ref: (item) => {
           if (item) {
             if (itemRefs.current.get(key) !== item) {
@@ -188,9 +248,10 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
   const containerProps = React.useMemo<GlidingHighlightContainerProps>(
     () => ({
       onBlur: handleContainerBlur,
-      onMouseLeave: clearHighlight
+      onMouseLeave: clearHighlight,
+      onPointerLeave: handleContainerPointerLeave
     }),
-    [clearHighlight, handleContainerBlur]
+    [clearHighlight, handleContainerBlur, handleContainerPointerLeave]
   )
 
   return {
@@ -199,12 +260,14 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
     getItemProps,
     highlightProps: {
       'aria-hidden': true,
-      className:
-        'pointer-events-none absolute top-0 will-change-[transform,height,opacity] transition-[transform_var(--list-highlight-motion-duration)_var(--list-highlight-motion-easing),height_var(--list-highlight-motion-duration)_var(--list-highlight-motion-easing),opacity_var(--list-highlight-fade-duration)_ease] motion-reduce:transition-none motion-reduce:will-change-auto',
+      'data-instant': instant ? 'true' : undefined,
+      className: 'gliding-highlight-pill pointer-events-none absolute top-0',
       style: {
         height: box?.height ?? 0,
         opacity: box && engaged ? 1 : 0,
-        transform: `translateY(${box?.top ?? 0}px)`
+        transform: `translateY(${box?.top ?? 0}px)`,
+        transition: reducedMotion ? 'none' : undefined,
+        willChange: engaged && !reducedMotion ? 'transform, opacity' : undefined
       }
     }
   }

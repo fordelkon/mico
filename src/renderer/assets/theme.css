@@ -5,24 +5,24 @@
   --titlebar-height: 56px;
   --chat-column-max-width: 48rem;
   --workspace-panel-shadow:
-    0 1px 2px rgb(var(--ll-shade) / 0.06), 0 8px 24px -10px rgb(var(--ll-shade) / 0.12);
-  --list-highlight-motion-duration: 220ms;
+    0 1px 2px rgb(var(--shadow-rgb) / 0.06), 0 8px 24px -10px rgb(var(--shadow-rgb) / 0.12);
+  --list-highlight-motion-duration: 150ms;
   --list-highlight-motion-easing: var(--ll-ease-out);
   --list-highlight-fade-duration: 150ms;
   --scrollbar-thumb: color-mix(in oklab, var(--foreground) 30%, transparent);
   --scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 46%, transparent);
-  --surface-code-body: color-mix(in srgb, var(--surface-secondary) 68%, var(--surface-primary));
-  --surface-code-header: color-mix(in srgb, var(--surface-secondary) 92%, var(--surface-primary));
+  --surface-code-body: color-mix(in oklab, var(--surface-secondary) 82%, var(--surface-tertiary));
+  --surface-code-header: color-mix(in oklab, var(--surface-secondary) 98%, var(--text-primary));
   --surface-inline-code: color-mix(in oklab, var(--text-primary) 6%, transparent);
   --chat-canvas: var(--background);
-  --chat-paper-dot: color-mix(in srgb, var(--text-primary) 5.5%, transparent);
+  --chat-paper-dot: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
   --chat-composer: var(--surface-primary);
   --chat-diff-added: var(--success);
-  --chat-diff-added-surface: color-mix(in srgb, var(--chat-diff-added) 10%, transparent);
+  --chat-diff-added-surface: color-mix(in oklab, var(--chat-diff-added) 10%, transparent);
   --chat-diff-removed: var(--destructive);
-  --chat-diff-removed-surface: color-mix(in srgb, var(--chat-diff-removed) 10%, transparent);
-  --chat-stderr-surface: color-mix(in srgb, var(--destructive) 6%, transparent);
-  --chat-stderr-border: color-mix(in srgb, var(--destructive) 32%, transparent);
+  --chat-diff-removed-surface: color-mix(in oklab, var(--chat-diff-removed) 10%, transparent);
+  --chat-stderr-surface: color-mix(in oklab, var(--destructive) 6%, transparent);
+  --chat-stderr-border: color-mix(in oklab, var(--destructive) 32%, transparent);
   --chat-user: var(--surface-user-message);
   --chat-user-foreground: var(--text-primary);
   --chat-thinking-active-foreground: color-mix(in oklab, var(--foreground) 58%, transparent);
@@ -34,15 +34,15 @@
     var(--chat-canvas) 100%
   );
   --chat-composer-shadow:
-    0 1px 2px rgb(var(--ll-shade) / 0.045), 0 6px 20px -8px rgb(var(--ll-shade) / 0.09);
+    0 1px 2px rgb(var(--shadow-rgb) / 0.045), 0 6px 20px -8px rgb(var(--shadow-rgb) / 0.09);
   --chat-composer-shadow-hover:
-    0 2px 4px rgb(var(--ll-shade) / 0.065), 0 10px 24px -8px rgb(var(--ll-shade) / 0.13);
+    0 2px 4px rgb(var(--shadow-rgb) / 0.065), 0 10px 24px -8px rgb(var(--shadow-rgb) / 0.13);
   --chat-composer-shadow-focus:
-    0 2px 6px rgb(var(--ll-shade) / 0.08), 0 12px 28px -8px rgb(var(--ll-shade) / 0.15);
+    0 2px 6px rgb(var(--shadow-rgb) / 0.08), 0 12px 28px -8px rgb(var(--shadow-rgb) / 0.15);
 
   --sidebar-row-hover: color-mix(in oklab, var(--sidebar) 94%, var(--sidebar-foreground));
-  --sidebar-row-active: color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground));
-  --sidebar-row-active-shadow: 0 1px 2px rgb(var(--ll-shade) / 0.06);
+  --sidebar-row-active: var(--sidebar-accent);
+  --sidebar-row-active-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
   --sidebar-row-action: color-mix(in oklab, var(--sidebar-row-active) 78%, var(--sidebar));
   --sidebar-toolbar-foreground: color-mix(in oklab, var(--sidebar-foreground) 70%, transparent);
   --sidebar-resize-hint: color-mix(in oklab, var(--sidebar-border) 82%, var(--sidebar-foreground));
@@ -51,80 +51,65 @@
     var(--sidebar-border) 58%,
     var(--sidebar-foreground)
   );
-
-  /* OS-native window chrome uses fixed platform colors (Windows close red and macOS traffic lights). */
-  --window-control-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --window-control-active: color-mix(in srgb, var(--foreground) 15%, transparent);
-  --window-control-close-foreground: #ffffff;
-  --window-control-close-hover: #e81123;
-  --window-control-close-active: #c50e1f;
-  --window-traffic-light-border: rgb(0 0 0 / 12%);
-  --window-traffic-light-foreground: rgb(24 24 24 / 62%);
-  --window-traffic-light-highlight: rgb(255 255 255 / 30%);
-  --window-traffic-light-shadow: rgb(0 0 0 / 8%);
-  --window-traffic-light-close: #ff5f57;
-  --window-traffic-light-minimize: #febc2e;
-  --window-traffic-light-zoom: #28c840;
-  --window-traffic-light-active-shadow: rgb(0 0 0 / 22%);
-  --window-traffic-light-active-highlight: rgb(255 255 255 / 14%);
-  --window-traffic-light-inactive-border: color-mix(
-    in srgb,
-    var(--muted-foreground) 20%,
-    transparent
-  );
-  --window-traffic-light-inactive-surface: color-mix(
-    in srgb,
-    var(--muted-foreground) 68%,
-    var(--background)
-  );
-  --window-traffic-light-inactive-highlight: rgb(255 255 255 / 20%);
-  --window-traffic-light-inactive-shadow: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
-/* Keep native scrollbar tracks attached to the content surface instead of painting a separate rail. */
+/* Keep native scrollbar tracks attached to the content surface instead of painting a separate rail.
+   Rely exclusively on standard scrollbar-color (Chromium disables ::-webkit-scrollbar pseudo-elements
+   whenever scrollbar-color is non-auto, and standard rules compose cleanly with scrollbar-width: none). */
 :where(*) {
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-:where(*)::-webkit-scrollbar-track {
-  background-color: transparent;
+:where(*:hover, *:focus-within) {
+  scrollbar-color: var(--scrollbar-thumb-hover) transparent;
 }
 
-:where(*)::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
-  border-radius: var(--radius-pill);
-  background-clip: padding-box;
-  background-color: var(--scrollbar-thumb);
+.gliding-highlight-pill {
+  transition:
+    transform var(--list-highlight-motion-duration) var(--list-highlight-motion-easing),
+    opacity var(--list-highlight-fade-duration) ease;
 }
 
-:where(*):hover::-webkit-scrollbar-thumb,
-:where(*):focus-within::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb-hover);
+.gliding-highlight-pill[data-instant="true"] {
+  transition: opacity var(--list-highlight-fade-duration) ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gliding-highlight-pill,
+  .gliding-highlight-pill[data-instant="true"] {
+    transition: none;
+    will-change: auto;
+  }
+}
+
+[data-motion="reduced"] .gliding-highlight-pill,
+[data-motion="reduced"] .gliding-highlight-pill[data-instant="true"] {
+  transition: none;
+  will-change: auto;
 }
 
 .dark {
-  --surface-code-body: color-mix(in srgb, var(--surface-tertiary) 76%, var(--surface-secondary));
-  --surface-code-header: color-mix(in srgb, var(--surface-tertiary) 45%, var(--surface-primary));
+  --surface-code-body: color-mix(in oklab, var(--surface-tertiary) 76%, var(--surface-secondary));
+  --surface-code-header: color-mix(in oklab, var(--surface-tertiary) 45%, var(--surface-primary));
   --surface-inline-code: color-mix(in oklab, var(--text-primary) 9%, transparent);
-  --workspace-panel-shadow: var(--surface-chamfer), 0 1px 3px rgb(var(--ll-shade) / 0.28);
-  --chat-paper-dot: color-mix(in srgb, var(--text-primary) 3%, transparent);
-  --chat-diff-added: var(--success);
-  --chat-diff-added-surface: color-mix(in srgb, var(--chat-diff-added) 10%, transparent);
-  --chat-diff-removed: var(--destructive);
-  --chat-diff-removed-surface: color-mix(in srgb, var(--chat-diff-removed) 10%, transparent);
-  --chat-stderr-surface: color-mix(in srgb, var(--destructive) 6%, transparent);
-  --chat-stderr-border: color-mix(in srgb, var(--destructive) 32%, transparent);
+  --workspace-panel-shadow: var(--surface-chamfer), 0 1px 3px rgb(var(--shadow-rgb) / 0.28);
+  --chat-paper-dot: color-mix(in oklab, var(--text-primary) 3%, transparent);
   --chat-composer-shadow:
-    var(--surface-chamfer), 0 2px 6px rgb(var(--ll-shade) / 0.28),
-    0 12px 28px -8px rgb(var(--ll-shade) / 0.4);
+    var(--surface-chamfer), 0 2px 6px rgb(var(--shadow-rgb) / 0.28),
+    0 12px 28px -8px rgb(var(--shadow-rgb) / 0.4);
   --chat-composer-shadow-hover:
-    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 10px rgb(var(--ll-shade) / 0.32),
-    0 14px 32px -8px rgb(var(--ll-shade) / 0.46);
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 10px rgb(var(--shadow-rgb) / 0.32),
+    0 14px 32px -8px rgb(var(--shadow-rgb) / 0.46);
   --chat-composer-shadow-focus:
-    inset 0 1px 0 rgb(255 255 255 / 0.1), 0 4px 12px rgb(var(--ll-shade) / 0.34),
-    0 14px 32px -8px rgb(var(--ll-shade) / 0.5);
+    inset 0 1px 0 rgb(255 255 255 / 0.1), 0 4px 12px rgb(var(--shadow-rgb) / 0.34),
+    0 14px 32px -8px rgb(var(--shadow-rgb) / 0.5);
 
-  --sidebar-row-active-shadow: var(--surface-chamfer), 0 1px 2px rgb(var(--ll-shade) / 0.22);
+  --sidebar-row-active-shadow: var(--surface-chamfer), 0 1px 2px rgb(var(--shadow-rgb) / 0.22);
+}
+
+/* Shiki emits light token colors via inline style="color:..."; !important is required to switch tokens in dark mode. */
+.dark [data-code-token] {
+  color: var(--shiki-dark) !important;
 }
 
 @theme inline {

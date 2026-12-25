@@ -46,7 +46,8 @@ describe('WindowControls', () => {
   it('user sees the controls track focus when native focus changes, then colors update', async () => {
     render(<WindowControls />)
 
-    const controls = screen.getByRole('banner', { name: 'Window controls' })
+    const controls = screen.getByRole('group', { name: 'Window controls' })
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument()
     await act(async () => undefined)
 
     expect(windowControls.isFocused).toHaveBeenCalledOnce()
