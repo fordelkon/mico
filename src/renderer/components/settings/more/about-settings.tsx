@@ -55,7 +55,10 @@ function AboutSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell title="About">
+    <SettingsPageShell
+      description="Application version, runtime environment, and license details."
+      title="About"
+    >
       <SystemFeedback state={state} />
 
       <SettingsSectionCard aria-label="About Mico">

@@ -75,7 +75,7 @@ function ThinkingDepthSetting(): React.JSX.Element | null {
 
   if (capabilities === null) return null
 
-  const tooltip = unavailable
+  const help = unavailable
     ? 'This model uses its default depth. Your choice still applies to compatible models.'
     : depth === 'last' && desktop?.lastThinkingEffort && desktop.lastThinkingEffort !== 'default'
       ? `Last used depth (${thinkingEffortLabels[desktop.lastThinkingEffort]}) persists across restarts.`
@@ -83,7 +83,7 @@ function ThinkingDepthSetting(): React.JSX.Element | null {
 
   return (
     <>
-      <SettingsRow title="Thinking depth" tooltip={tooltip}>
+      <SettingsRow help={help} title="Thinking depth">
         {capabilities === undefined ? (
           <div role="status">
             <span className="sr-only">Loading thinking options</span>
@@ -132,14 +132,9 @@ function NewChatSettings(): React.JSX.Element {
             ? navigate
               ? 'Enable a model to start chatting.'
               : 'Enable a model in Providers to start chatting.'
-            : undefined
+            : 'Changing the model in an empty chat also updates this selection.'
         }
         title="Model"
-        tooltip={
-          !isLoaded || hasEligibleModels
-            ? 'Changing the model in an empty chat also updates this selection.'
-            : undefined
-        }
       >
         {isLoaded && !hasEligibleModels && navigate ? (
           <Button

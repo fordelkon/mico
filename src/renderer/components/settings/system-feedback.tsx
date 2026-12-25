@@ -55,7 +55,7 @@ function StatList({ items }: { items: readonly StatListItem[] }): React.JSX.Elem
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0"
           key={label}
         >
-          <dt className="text-[13.5px] text-text-secondary">{label}</dt>
+          <dt className="text-[13px] text-text-secondary">{label}</dt>
           <dd
             className={
               options?.mono

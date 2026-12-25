@@ -70,6 +70,10 @@ describe('Settings alignment UI', () => {
     expect(verifyGate).toBeChecked()
 
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
+    expect(screen.getByRole('heading', { level: 4, name: 'Phase thinking' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 4, name: 'Verification tuning' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 4, name: 'Second-pass reviewer' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 4, name: 'Prompt & turn budgets' })).toBeVisible()
     const phaseThinking = await screen.findByRole('switch', { name: 'Adjust thinking by phase' })
     await user.click(phaseThinking)
     expect(getState().agents.harness.reasoningSandwich.enabled).toBe(true)

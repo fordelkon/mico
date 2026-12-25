@@ -11,7 +11,7 @@ import * as React from 'react'
 import { useAppearance } from '../../appearance-provider'
 import { SettingsSegmentedControl } from '../settings-controls'
 import { SettingsAlert, SettingsPageShell, SettingsSectionCard } from '../settings-shell'
-import { ReadingSettings } from './reading-settings'
+import { ReadingPreview, ReadingSettings } from './reading-settings'
 import './appearance-settings.css'
 
 const modeLabels = { dark: 'Dark theme', light: 'Light theme' } as const
@@ -180,7 +180,7 @@ function ThemePreferenceSection(): React.JSX.Element {
       >
         {appearanceOptions.map(({ icon: Icon, label, value }) => (
           <RadioCardItem
-            className="appearance-settings__theme-card rounded-xl data-ink-ready:data-[state=unchecked]:hover:border-transparent data-ink-ready:data-[state=unchecked]:hover:bg-transparent"
+            className="appearance-settings__theme-card rounded-xl"
             ink={true}
             key={value}
             onFocus={() => {
@@ -245,10 +245,10 @@ function AppearanceSection({
         />
       }
       className="appearance-settings__panel"
+      description="Choose color schemes separately for light and dark mode."
       headingId={`${appearance}-theme-heading`}
       surface="plain"
       title={modeLabels[appearance]}
-      tooltip="Choose color schemes separately for light and dark mode."
     >
       <RadioGroup
         aria-label={`${appearance} themes`}
@@ -271,7 +271,7 @@ function AppearanceSection({
       >
         {presets.map((preset) => (
           <RadioCardItem
-            className="appearance-settings__preset-card rounded-xl data-ink-ready:data-[state=unchecked]:hover:border-transparent data-ink-ready:data-[state=unchecked]:hover:bg-transparent"
+            className="appearance-settings__preset-card rounded-xl"
             ink={true}
             key={preset.id}
             onFocus={() => {
@@ -309,14 +309,33 @@ function AppearanceSettings(): React.JSX.Element {
       : resolvedAppearance
 
   return (
-    <SettingsPageShell contentClassName="min-w-0" title="Appearance">
+    <SettingsPageShell
+      contentClassName="min-w-0"
+      description="Choose light and dark color schemes, typography, spacing, and code formatting."
+      maxWidthClassName="max-w-5xl"
+      title="Appearance"
+    >
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
-      <ThemePreferenceSection />
-      <AppearanceSection
-        appearance={editingAppearance}
-        onSelectAppearance={(target) => setEditingOverride({ base: resolvedAppearance, target })}
-      />
-      <ReadingSettings appearance={editingAppearance} />
+      <div className="appearance-settings__workspace">
+        <div className="appearance-settings__layout">
+          <div className="appearance-settings__controls">
+            <ThemePreferenceSection />
+            <AppearanceSection
+              appearance={editingAppearance}
+              onSelectAppearance={(target) =>
+                setEditingOverride({ base: resolvedAppearance, target })
+              }
+            />
+            <ReadingSettings appearance={editingAppearance} />
+          </div>
+          <aside aria-label="Live appearance preview" className="appearance-settings__preview-pane">
+            <ReadingPreview
+              activeAppearance={resolvedAppearance}
+              editingAppearance={editingAppearance}
+            />
+          </aside>
+        </div>
+      </div>
     </SettingsPageShell>
   )
 }

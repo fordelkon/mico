@@ -48,6 +48,85 @@ const customProviderApiFormats = [
   { label: 'Anthropic Messages', value: 'anthropic-compatible' }
 ] as const
 
+type CustomProviderApiFormatValue = (typeof customProviderApiFormats)[number]['value']
+
+const apiFormatHints = {
+  'openai-compatible':
+    'Standard /chat/completions API used by OpenAI, OpenRouter, DeepSeek, Gemini, and local servers.',
+  'openai-responses':
+    "OpenAI's /responses API with native reasoning summaries and structured tool output.",
+  'anthropic-compatible':
+    'Anthropic /messages API for Claude models and Anthropic-compatible gateways.'
+} as const satisfies Record<CustomProviderApiFormatValue, string>
+
+type ProviderQuickPreset = {
+  id: string
+  label: string
+  name: string
+  baseUrl: string
+  apiFormat: CustomProviderApiFormatValue
+  icon: string
+}
+
+const quickProviderPresets: readonly ProviderQuickPreset[] = [
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    name: 'Anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    apiFormat: 'anthropic-compatible',
+    icon: 'anthropic'
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    name: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    apiFormat: 'openai-responses',
+    icon: 'openai'
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    name: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    apiFormat: 'openai-compatible',
+    icon: 'openrouter'
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    name: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiFormat: 'openai-compatible',
+    icon: 'deepseek'
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    name: 'Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    apiFormat: 'openai-compatible',
+    icon: 'gemini'
+  },
+  {
+    id: 'lmstudio',
+    label: 'LM Studio',
+    name: 'LM Studio',
+    baseUrl: 'http://localhost:1234/v1',
+    apiFormat: 'openai-compatible',
+    icon: 'lmstudio'
+  },
+  {
+    id: 'custom',
+    label: 'Custom',
+    name: '',
+    baseUrl: '',
+    apiFormat: 'openai-compatible',
+    icon: 'default'
+  }
+]
+
 const customProviderIcons = [
   {
     id: 'default',
@@ -288,15 +367,27 @@ function CustomProviderDialog({
   const [customProviderName, setCustomProviderName] = React.useState('')
   const [customProviderBaseUrl, setCustomProviderBaseUrl] = React.useState('')
   const [customProviderApiKey, setCustomProviderApiKey] = React.useState('')
-  const [customProviderApiFormat, setCustomProviderApiFormat] = React.useState('openai-compatible')
+  const [customProviderApiFormat, setCustomProviderApiFormat] =
+    React.useState<CustomProviderApiFormatValue>('openai-compatible')
   const [customProviderHeaders, setCustomProviderHeaders] = React.useState('')
   const [customProviderError, setCustomProviderError] = React.useState<string | null>(null)
+  const [selectedPresetId, setSelectedPresetId] = React.useState<string>('custom')
 
-  const setApiFormat = (apiFormat: string): void => {
+  const setApiFormat = (apiFormat: CustomProviderApiFormatValue): void => {
     setCustomProviderApiFormat(apiFormat)
   }
 
+  const applyQuickPreset = (preset: ProviderQuickPreset): void => {
+    setSelectedPresetId(preset.id)
+    setCustomProviderName(preset.name)
+    setCustomProviderBaseUrl(preset.baseUrl)
+    setCustomProviderApiFormat(preset.apiFormat)
+    setCustomProviderIcon(preset.icon)
+    setCustomProviderError(null)
+  }
+
   const resetCustomProviderForm = (): void => {
+    setSelectedPresetId('custom')
     setCustomProviderIcon('default')
     setCustomProviderName('')
     setCustomProviderBaseUrl('')
@@ -375,6 +466,33 @@ function CustomProviderDialog({
         </DialogHeader>
         <DialogBody className="-mx-(--dialog-p) overflow-x-hidden px-(--dialog-p) py-1">
           <div className="space-y-4">
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-text-secondary">Quick templates</span>
+              <div
+                aria-label="Provider quick templates"
+                className="flex flex-wrap gap-1.5"
+                role="group"
+              >
+                {quickProviderPresets.map((preset) => {
+                  const active = selectedPresetId === preset.id
+                  return (
+                    <Button
+                      aria-label={`Use ${preset.label} template`}
+                      aria-pressed={active}
+                      className="h-7 rounded-md px-2.5 text-xs"
+                      ink={false}
+                      key={preset.id}
+                      onClick={() => applyQuickPreset(preset)}
+                      size="xs"
+                      type="button"
+                      variant={active ? 'secondary' : 'outline'}
+                    >
+                      {preset.label}
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
             <Field>
               <FieldLabel htmlFor="custom-provider-name">Provider name</FieldLabel>
               <Input
@@ -429,6 +547,9 @@ function CustomProviderDialog({
                 options={customProviderApiFormats}
                 value={customProviderApiFormat}
               />
+              <p className="text-[12px] leading-[1.45] text-text-tertiary">
+                {apiFormatHints[customProviderApiFormat]}
+              </p>
             </fieldset>
             <SettingsAdvancedDisclosure
               customizedCount={customProviderHeaders.trim() ? 1 : 0}
@@ -479,4 +600,4 @@ function CustomProviderDialog({
   )
 }
 
-export { CustomProviderDialog, customProviderApiFormats, ProviderIconPicker }
+export { apiFormatHints, CustomProviderDialog, customProviderApiFormats, ProviderIconPicker }

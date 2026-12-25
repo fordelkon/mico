@@ -39,7 +39,7 @@ function CodeThemeMenu({
         <Button
           aria-label={id || labelledBy ? undefined : `${appearance} code theme`}
           aria-labelledby={labelledBy}
-          className="group/code-theme h-9 min-w-36 justify-between rounded-lg border-border-subtle bg-surface-primary px-2.5 text-sm hover:bg-surface-hover"
+          className="group/code-theme h-9 min-w-36 justify-between rounded-lg border-border-subtle bg-surface-primary px-2.5 text-[13px] hover:bg-surface-hover"
           id={id}
           ink={false}
           type="button"

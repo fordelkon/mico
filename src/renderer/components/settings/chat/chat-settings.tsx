@@ -36,7 +36,10 @@ function ChatSettings(): React.JSX.Element {
     preferences.rate !== defaultChat.rate
 
   return (
-    <SettingsPageShell title="Chat">
+    <SettingsPageShell
+      description="Set default models, context budgets, tool access, and composer shortcuts."
+      title="Chat"
+    >
       {error ? <SettingsAlert>{error}</SettingsAlert> : null}
       <NewChatSettings />
       <ContextSettings />
@@ -60,7 +63,7 @@ function ChatSettings(): React.JSX.Element {
         padded={false}
         title="Composer"
       >
-        <SettingsRow title="Send message" tooltip="Shift + Enter always starts a new line.">
+        <SettingsRow help="Shift + Enter always starts a new line." title="Send message">
           <SettingsSegmentedControl
             aria-label="Send message shortcut"
             onValueChange={(sendKey) => save({ sendKey })}
@@ -73,12 +76,12 @@ function ChatSettings(): React.JSX.Element {
         </SettingsRow>
 
         <SettingsRow
-          title="Follow-up while replying"
-          tooltip={
+          help={
             preferences.followUp === 'queue'
               ? `${shortcut} queues your message for the next turn.`
               : `${shortcut} sends a correction to the current reply.`
           }
+          title="Follow-up while replying"
         >
           <SettingsSegmentedControl
             aria-label="Follow-up while replying"
@@ -169,9 +172,9 @@ function ChatSettings(): React.JSX.Element {
           </SettingsRow>
 
           <SettingsRow
+            help="Summarizes long, successful runs unless you opened a step."
             htmlFor="chat-fold-timeline"
             title="Fold completed activity"
-            tooltip="Summarizes long, successful runs unless you opened a step."
           >
             <Toggle
               aria-label="Fold completed activity"

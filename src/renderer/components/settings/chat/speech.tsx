@@ -5,6 +5,7 @@ import * as React from 'react'
 import { useReadingEditor, useReadingPreferences } from '../appearances/reading-preferences'
 import { SettingsRangeSlider } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
+import { SettingsCardAlert } from '../settings-shell'
 import './speech.css'
 
 function localVoices(): SpeechSynthesisVoice[] {
@@ -148,14 +149,14 @@ function SpeechSettings(): React.JSX.Element {
       <SettingsRow
         help={
           voices.length
-            ? undefined
+            ? 'Reads completed replies aloud using an on-device voice.'
             : !settled
               ? 'Checking on-device voices…'
               : 'No on-device voices are available. Install a system voice and reopen Mico.'
         }
         htmlFor="chat-read-aloud"
         title="Read replies aloud"
-        tooltip="Reads completed replies aloud using a local voice. Markdown syntax and fenced code blocks are simplified for speech."
+        tooltip="Markdown syntax and fenced code blocks are simplified for speech."
       >
         <Toggle
           aria-label="Read replies aloud"
@@ -170,11 +171,7 @@ function SpeechSettings(): React.JSX.Element {
       {preferences.readAloud && voices.length > 0 ? (
         <VoiceSettings settled={settled} voices={voices} />
       ) : null}
-      {error ? (
-        <p className="px-4 py-3 text-xs text-destructive" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <SettingsCardAlert>{error}</SettingsCardAlert> : null}
     </>
   )
 }
@@ -243,9 +240,7 @@ function VoiceSettings({
         </div>
       </SettingsRow>
       {error || speech.error ? (
-        <p className="px-4 py-3 text-xs text-destructive" role="alert">
-          {error || speech.error}
-        </p>
+        <SettingsCardAlert>{error || speech.error}</SettingsCardAlert>
       ) : null}
     </>
   )

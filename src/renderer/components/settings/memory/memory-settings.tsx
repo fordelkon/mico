@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
@@ -349,6 +350,7 @@ function MemorySettings({ initialProjectId }: { initialProjectId?: string }): Re
           />
         ) : undefined
       }
+      description="Review saved user and project memories and tune automatic recall."
       title="Memory"
     >
       {error ? (
@@ -614,7 +616,7 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
           <TabsTrigger value="preferences">Preferences</TabsTrigger>
         </TabsList>
 
-        <TabsContent className="flex flex-col gap-6" value="memories">
+        <TabsContent className="flex flex-col gap-7" value="memories">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             {totalMemories > 0 || query || scope !== 'all' || category !== 'all' || pinnedOnly ? (
               <div
@@ -716,159 +718,195 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
             </div>
           </div>
 
-          {(['user', 'project'] as const).map((group) => {
-            if ((scope !== 'all' && group !== scope) || (!project && group === 'project')) {
-              return null
-            }
+          {totalMemories === 0 && scope === 'all' ? (
+            <SettingsSectionCard aria-label="Empty memories" padded={false}>
+              <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
+                <EmptyHeader>
+                  <EmptyTitle>No memories yet</EmptyTitle>
+                  <EmptyDescription>
+                    Save preferences, conventions, or project notes so Mico can recall them in
+                    future conversations.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button
+                    disabled={busy}
+                    ink={true}
+                    onClick={() => {
+                      setError(undefined)
+                      setEditor({ kind: 'edit' })
+                    }}
+                    size="sm"
+                    type="button"
+                  >
+                    <Plus aria-hidden="true" />
+                    Add memory
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            </SettingsSectionCard>
+          ) : (
+            (['user', 'project'] as const).map((group) => {
+              if ((scope !== 'all' && group !== scope) || (!project && group === 'project')) {
+                return null
+              }
 
-            const items = records.filter((item) => item.scope === group)
-            const totalInScope = group === 'user' ? scopeCounts.user : scopeCounts.project
+              const items = records.filter((item) => item.scope === group)
+              const totalInScope = group === 'user' ? scopeCounts.user : scopeCounts.project
 
-            return (
-              <SettingsSectionCard
-                contentClassName="divide-y divide-border-hairline overflow-hidden rounded-xl"
-                key={group}
-                padded={false}
-                title={group === 'user' ? 'User memories' : 'Project memories'}
-                tooltip={
-                  group === 'user' ? 'Shared across workspaces.' : `Available in ${project?.name}.`
-                }
-              >
-                {items.length === 0 ? (
-                  <Empty className="rounded-none border-0 bg-transparent py-10" ink={false}>
-                    <EmptyHeader>
-                      <EmptyTitle>
-                        {totalInScope > 0
-                          ? 'No matching memories'
-                          : group === 'user'
-                            ? 'No user memories yet'
-                            : 'No project memories yet'}
-                      </EmptyTitle>
-                      <EmptyDescription>
-                        {totalInScope > 0
-                          ? 'Try adjusting your search or filter selections.'
-                          : group === 'user'
-                            ? 'Save preferences or feedback to reuse across workspaces.'
-                            : `Store notes and conventions specific to ${project?.name}.`}
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                ) : (
-                  items.map((item) => {
-                    const rejected = item.verificationState === 'rejected'
-                    const driftBadge =
-                      item.driftState &&
-                      item.driftState !== 'fresh' &&
-                      item.driftState !== 'unverified'
-                        ? exceptionDriftBadges[item.driftState]
-                        : undefined
+              return (
+                <SettingsSectionCard
+                  contentClassName="divide-y divide-border-hairline overflow-hidden rounded-xl"
+                  description={
+                    group === 'user'
+                      ? 'Shared across workspaces.'
+                      : `Available in ${project?.name}.`
+                  }
+                  key={group}
+                  padded={false}
+                  title={group === 'user' ? 'User memories' : 'Project memories'}
+                >
+                  {items.length === 0 ? (
+                    <Empty className="rounded-none border-0 bg-transparent py-10" ink={false}>
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          {totalInScope > 0
+                            ? 'No matching memories'
+                            : group === 'user'
+                              ? 'No user memories yet'
+                              : 'No project memories yet'}
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          {totalInScope > 0
+                            ? 'Try adjusting your search or filter selections.'
+                            : group === 'user'
+                              ? 'Save preferences or feedback to reuse across workspaces.'
+                              : `Store notes and conventions specific to ${project?.name}.`}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  ) : (
+                    items.map((item) => {
+                      const rejected = item.verificationState === 'rejected'
+                      const driftBadge =
+                        item.driftState &&
+                        item.driftState !== 'fresh' &&
+                        item.driftState !== 'unverified'
+                          ? exceptionDriftBadges[item.driftState]
+                          : undefined
 
-                    return (
-                      <div
-                        className="group/memory-row flex min-w-0 cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none"
-                        key={`${item.scope}:${item.key}`}
-                        onClick={(event) => {
-                          if (event.target instanceof Element && event.target.closest('button')) {
-                            return
-                          }
-                          if (!busy) {
-                            setError(undefined)
-                            setEditor({ kind: 'edit', item })
-                          }
-                        }}
-                      >
-                        <button
-                          aria-label={`Edit ${item.summary}`}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                          disabled={busy}
-                          onClick={() => {
-                            setError(undefined)
-                            setEditor({ kind: 'edit', item })
+                      return (
+                        <div
+                          className="group/memory-row flex min-w-0 cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none"
+                          key={`${item.scope}:${item.key}`}
+                          onClick={(event) => {
+                            if (event.target instanceof Element && event.target.closest('button')) {
+                              return
+                            }
+                            if (!busy) {
+                              setError(undefined)
+                              setEditor({ kind: 'edit', item })
+                            }
                           }}
-                          type="button"
                         >
-                          <span className="min-w-0 flex-1 space-y-1 wrap-anywhere">
-                            <span className="flex flex-wrap items-center gap-1.5">
-                              {item.pinned ? (
-                                <Pin aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
-                              ) : null}
-                              <span className="text-sm font-medium text-text-primary">
-                                {item.summary}
-                              </span>
-                              {rejected ? (
-                                <Badge ink={false} size="sm" variant="destructive">
-                                  Rejected
-                                </Badge>
-                              ) : null}
-                              {driftBadge ? (
-                                <Badge
-                                  ink={false}
-                                  size="sm"
-                                  title={item.driftDetail}
-                                  variant={driftBadge.variant}
-                                >
-                                  {driftBadge.label}
-                                </Badge>
-                              ) : null}
-                            </span>
-                            <span className="line-clamp-2 block whitespace-pre-wrap text-[13px] leading-relaxed text-text-secondary">
-                              {item.content}
-                            </span>
-                            {item.driftDetail && driftBadge ? (
-                              <span className="block text-xs text-warning">{item.driftDetail}</span>
-                            ) : null}
-                            <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-text-tertiary">
-                              <span className="font-mono text-[11px] text-text-secondary">
-                                {item.key}
-                              </span>
-                              <span>{categoryLabels[item.category]}</span>
-                              <span>{formatProvenance(item.provenance?.sourceKind)}</span>
-                            </span>
-                          </span>
-                          <ChevronRight
-                            aria-hidden="true"
-                            className="size-3.5 shrink-0 text-text-tertiary transition-colors duration-150 ease-ll-out group-hover/memory-row:text-text-secondary motion-reduce:transition-none"
-                          />
-                        </button>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <IconTooltipButton
-                            className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+                          <button
+                            aria-label={`Edit ${item.summary}`}
+                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                             disabled={busy}
-                            icon={<History aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`History for ${item.summary}`}
                             onClick={() => {
                               setError(undefined)
-                              setEditor({ kind: 'history', item })
+                              setEditor({ kind: 'edit', item })
                             }}
-                            size="icon-sm"
-                            tooltip="Version history"
                             type="button"
-                            variant="ghost"
-                          />
-                          <IconTooltipButton
-                            className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-ll-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
-                            disabled={busy}
-                            icon={<Trash2 aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`Forget ${item.summary}`}
-                            onClick={() => {
-                              setError(undefined)
-                              setEditor({ kind: 'forget', item })
-                            }}
-                            size="icon-sm"
-                            tooltip="Forget memory"
-                            type="button"
-                            variant="ghost"
-                          />
+                          >
+                            <span className="min-w-0 flex-1 space-y-1 wrap-anywhere">
+                              <span className="flex flex-wrap items-center gap-1.5">
+                                {item.pinned ? (
+                                  <Pin
+                                    aria-hidden="true"
+                                    className="size-3.5 shrink-0 text-brand"
+                                  />
+                                ) : null}
+                                <span className="text-sm font-medium text-text-primary">
+                                  {item.summary}
+                                </span>
+                                {rejected ? (
+                                  <Badge ink={false} size="sm" variant="destructive">
+                                    Rejected
+                                  </Badge>
+                                ) : null}
+                                {driftBadge ? (
+                                  <Badge
+                                    ink={false}
+                                    size="sm"
+                                    title={item.driftDetail}
+                                    variant={driftBadge.variant}
+                                  >
+                                    {driftBadge.label}
+                                  </Badge>
+                                ) : null}
+                              </span>
+                              <span className="line-clamp-2 block whitespace-pre-wrap text-[13px] leading-relaxed text-text-secondary">
+                                {item.content}
+                              </span>
+                              {item.driftDetail && driftBadge ? (
+                                <span className="block text-xs text-warning">
+                                  {item.driftDetail}
+                                </span>
+                              ) : null}
+                              <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-text-tertiary">
+                                <span className="font-mono text-[11px] text-text-secondary">
+                                  {item.key}
+                                </span>
+                                <span>{categoryLabels[item.category]}</span>
+                                <span>{formatProvenance(item.provenance?.sourceKind)}</span>
+                              </span>
+                            </span>
+                            <ChevronRight
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-text-tertiary transition-colors duration-150 ease-ll-out group-hover/memory-row:text-text-secondary motion-reduce:transition-none"
+                            />
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <IconTooltipButton
+                              className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+                              disabled={busy}
+                              icon={<History aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`History for ${item.summary}`}
+                              onClick={() => {
+                                setError(undefined)
+                                setEditor({ kind: 'history', item })
+                              }}
+                              size="icon-sm"
+                              tooltip="Version history"
+                              type="button"
+                              variant="ghost"
+                            />
+                            <IconTooltipButton
+                              className="rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-ll-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
+                              disabled={busy}
+                              icon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`Forget ${item.summary}`}
+                              onClick={() => {
+                                setError(undefined)
+                                setEditor({ kind: 'forget', item })
+                              }}
+                              size="icon-sm"
+                              tooltip="Forget memory"
+                              type="button"
+                              variant="ghost"
+                            />
+                          </div>
                         </div>
-                      </div>
-                    )
-                  })
-                )}
-              </SettingsSectionCard>
-            )
-          })}
+                      )
+                    })
+                  )}
+                </SettingsSectionCard>
+              )
+            })
+          )}
 
           {hasMore ? (
             <div className="flex justify-center">
@@ -887,17 +925,17 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
           ) : null}
         </TabsContent>
 
-        <TabsContent className="flex flex-col gap-6" value="preferences">
+        <TabsContent className="flex flex-col gap-7" value="preferences">
           <SettingsSectionCard
             contentClassName={settingsRowListClass}
+            description="Applies across all workspaces. Explicit memory tools remain available."
             padded={false}
             title="Automatic recall"
-            tooltip="Applies across all workspaces. Explicit memory tools remain available."
           >
             <SettingsRow
+              help="Automatically include relevant user preferences and rules at the start of a new turn."
               htmlFor={autoRecallId}
               title="Include memories in new turns"
-              tooltip="Automatically include relevant user preferences and rules at the start of a new turn."
             >
               <Toggle
                 aria-label="Include memories in new turns"
@@ -911,9 +949,9 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
             {settings.automatic ? (
               <>
                 <SettingsRow
+                  help="Include workspace-specific notes alongside your user memories."
                   htmlFor={projectMemoriesId}
                   title="Include project memories"
-                  tooltip="Include workspace-specific notes alongside your user memories."
                 >
                   <Toggle
                     aria-label="Include project memories"
@@ -933,9 +971,9 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                 >
                   {settings.project ? (
                     <SettingsRow
+                      help="Surface linked memory reminders when reading or editing matching files."
                       htmlFor={fileRemindersId}
                       title="File-targeted reminders"
-                      tooltip="Surface linked memory reminders when reading or editing matching files."
                     >
                       <Toggle
                         aria-label="File-targeted reminders"
@@ -948,8 +986,8 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
                     </SettingsRow>
                   ) : null}
                   <SettingsRow
+                    help="Pinned rules and preferences are included separately."
                     title="Maximum related topics"
-                    tooltip="Pinned rules and preferences are included separately."
                   >
                     <RadioSelect
                       align="end"
@@ -968,8 +1006,8 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
 
           <SettingsSectionCard
             contentClassName="space-y-3.5"
+            description="Check which memories match a sample message and task phase without changing recall counts."
             title="Test recall"
-            tooltip="Check which memories match a sample message and task phase without changing recall counts."
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-text-secondary">Task phase</span>

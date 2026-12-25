@@ -3,7 +3,6 @@ import {
   useProviderLibraryActions,
   useProviderLibraryState
 } from '@renderer/components/providers/provider-library'
-import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ModelProvider } from '@shared/data/schemas/provider'
 import * as React from 'react'
@@ -90,14 +89,6 @@ function ProvidersSettings(): React.JSX.Element {
   const hasSelectedDefaultProvider = React.useRef(false)
   const { selectProvider } = useProviderLibraryActions()
   const { isLoaded, library, loadError } = useProviderLibraryState()
-  const providerOrderKey = sortByEnabledOrder(
-    [...builtInProviderIds, ...library.customProviders.map(({ id }) => id)],
-    library.enabledProviderIds,
-    (providerId) => providerId
-  )
-    .map((id) => `${id}:${library.enabledProviderIds.includes(id) ? '1' : '0'}`)
-    .join('\0')
-  const providerReorderAnimation = useListReorderAnimation(providerOrderKey)
   const getFirstProviderId = React.useCallback(
     (customProviderIds: ModelProvider[]) =>
       sortByEnabledOrder(
@@ -134,7 +125,11 @@ function ProvidersSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell title="Providers" layout="split">
+    <SettingsPageShell
+      description="Connect model endpoints, manage API credentials, and test available models."
+      layout="split"
+      title="Providers"
+    >
       {loadError ? (
         <div className="shrink-0 border-b border-border-hairline px-6 py-3 sm:px-8">
           <SettingsAlert variant="destructive">{loadError}</SettingsAlert>
@@ -148,7 +143,6 @@ function ProvidersSettings(): React.JSX.Element {
             activeProviderId={resolvedProviderId}
             customProviders={library.customProviders}
             enabledProviderIds={library.enabledProviderIds}
-            itemRef={providerReorderAnimation.itemRef}
             onCustomProviderAdded={selectProviderPage}
             onSelect={selectProviderPage}
           />
@@ -160,7 +154,6 @@ function ProvidersSettings(): React.JSX.Element {
               )
               selectProviderPage(nextFallbackProviderId)
             }}
-            onProviderReorder={providerReorderAnimation.capture}
             providerId={resolvedProviderId}
           />
         </div>

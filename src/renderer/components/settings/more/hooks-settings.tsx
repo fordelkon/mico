@@ -37,7 +37,7 @@ import { PolicyPage } from '../agents/policy-page'
 import {
   type SegmentedOption,
   SettingsSegmentedControl,
-  settingsRowListClass
+  settingsEntityListClass
 } from '../settings-controls'
 import { SettingsAlert, SettingsHelpTip, SettingsSectionCard } from '../settings-shell'
 import { projectOptions } from '../workspaces/project-options'
@@ -127,7 +127,7 @@ function HookRuleRow({
       >
         <span className="min-w-0 flex-1 space-y-1">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
+            <span className="text-[13px] leading-snug font-medium text-text-primary wrap-anywhere">
               {rule.name}
             </span>
             <Badge
@@ -508,8 +508,8 @@ function HookTester({
   return (
     <SettingsSectionCard
       contentClassName="space-y-4"
+      description="Check locally which enabled rules match a sample tool call without running anything."
       title="Test a tool call"
-      tooltip="Check locally which enabled rules match a sample tool call without running anything."
     >
       <div className="grid gap-3.5 sm:grid-cols-2">
         <Field>
@@ -633,7 +633,10 @@ function HooksSettings(): React.JSX.Element {
   const [showAllHooks, setShowAllHooks] = React.useState(false)
 
   return (
-    <PolicyPage title="Hooks">
+    <PolicyPage
+      description="Define pre-tool rules to ask for approval or block specific calls."
+      title="Hooks"
+    >
       {(value, _update, saving, error, patch) => {
         const openNewRule = (): void => {
           setEditing({ rule: createEmptyRule(), isExisting: false })
@@ -692,10 +695,10 @@ function HooksSettings(): React.JSX.Element {
                   </Button>
                 ) : undefined
               }
-              contentClassName={value.hooks.length > 0 ? settingsRowListClass : undefined}
+              contentClassName={value.hooks.length > 0 ? settingsEntityListClass : undefined}
+              description="Enabled rules run before matching tool calls across new turns."
               padded={false}
               title="Pre-tool rules"
-              tooltip="Enabled rules run before matching tool calls across new turns."
             >
               {value.hooks.length === 0 ? (
                 <Empty className="border-0 px-6 py-10" ink={false}>

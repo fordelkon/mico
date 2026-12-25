@@ -7,7 +7,9 @@ function joinClasses(...parts: Array<string | false | undefined>): string {
   return parts.filter(Boolean).join(' ')
 }
 
-const settingsRowListClass = 'divide-y divide-border-hairline'
+const settingsRowListClass =
+  'flex flex-col gap-5 py-4 has-[>[data-slot=settings-advanced-footer]:first-child]:pt-0 has-[>[data-slot=settings-advanced-footer]:last-child]:pb-0 has-[>[data-slot=settings-card-alert]:first-child]:pt-0 has-[>[data-slot=settings-card-alert]:last-child]:pb-0 has-[>[data-slot=settings-card-footer]:last-child]:pb-0 [&>[data-slot=settings-advanced-footer]]:border-t [&>[data-slot=settings-advanced-footer]]:border-border-hairline'
+const settingsEntityListClass = 'divide-y divide-border-hairline'
 
 const HOLD_INITIAL_DELAY_MS = 400
 const HOLD_REPEAT_INTERVAL_MS = 65
@@ -711,5 +713,6 @@ export {
   type SettingsRangeSliderProps,
   SettingsSegmentedControl,
   type SettingsSegmentedControlProps,
+  settingsEntityListClass,
   settingsRowListClass
 }

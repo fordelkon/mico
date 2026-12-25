@@ -19,7 +19,6 @@ import * as React from 'react'
 import { Markdown } from '../../markdown/markdown'
 import { SettingsAlert, SettingsDetails } from '../settings-shell'
 import { loadError, sourceLabels } from './skill-presentation'
-import './skills-settings.css'
 
 const exceptionTrustVariants = {
   CAUTION: { label: 'Caution', variant: 'warning' },
@@ -329,7 +328,7 @@ function SkillDetailDialog({
                 tabIndex={0}
                 value="preview"
               >
-                <div className="skills-settings__preview p-5 sm:p-6">
+                <div className="p-5 text-sm leading-[1.75] text-text-primary wrap-anywhere sm:p-6">
                   <Markdown isStreaming={false} text={current.document.body} />
                 </div>
               </TabsContent>

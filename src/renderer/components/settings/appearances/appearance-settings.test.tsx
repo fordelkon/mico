@@ -135,4 +135,28 @@ describe('AppearanceSettings', () => {
     expect(screen.getByRole('button', { name: 'Code theme' })).toBeVisible()
     expect(screen.queryByRole('main')).not.toBeInTheDocument()
   })
+
+  it('user switches scheme mode to opposite appearance when viewing Appearance, then preview badge and code theme label clarify the edited mode', async () => {
+    const user = userEvent.setup()
+    renderAppearanceSettings()
+
+    await screen.findByRole('heading', { name: 'Dark theme' })
+    expect(screen.getByText('Dark preview')).toBeVisible()
+
+    const densityGroup = screen.getByRole('group', { name: 'Interface density' })
+    const densityButtons = Array.from(densityGroup.querySelectorAll('button')).map(
+      (button) => button.textContent
+    )
+    expect(densityButtons).toEqual(['Compact', 'Calm', 'Comfortable'])
+
+    const modeGroup = screen.getByRole('group', { name: 'Edit scheme for mode' })
+    const lightSchemeButton = Array.from(modeGroup.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Light'
+    )
+    if (!lightSchemeButton) throw new Error('Expected Light scheme button')
+    await user.click(lightSchemeButton)
+
+    expect(screen.getByText('Light preview')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Code theme (Light)' })).toBeVisible()
+  })
 })

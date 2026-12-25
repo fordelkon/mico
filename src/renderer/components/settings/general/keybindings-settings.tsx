@@ -24,7 +24,7 @@ import { SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 interface ShortcutEntry {
   id: string
   title: string
-  tooltip?: string
+  help?: string
   keys: readonly string[]
   keywords: string
 }
@@ -58,6 +58,7 @@ function KeybindingsSettings(): React.JSX.Element {
 
   const isMac = window.api?.windowControls?.platform === 'darwin'
   const mod = isMac ? '⌘' : 'Ctrl'
+  const altMod = isMac ? '⌥' : 'Alt'
   const switchMod = isMac ? '⌘' : 'Alt'
 
   const groups = React.useMemo<readonly ShortcutGroup[]>(() => {
@@ -79,17 +80,52 @@ function KeybindingsSettings(): React.JSX.Element {
             keywords: 'command palette find search quick jump'
           },
           {
-            id: 'open-settings',
-            title: 'Open settings',
+            id: 'toggle-sidebar',
+            title: 'Toggle sidebar',
+            help: 'Show or hide the conversation sidebar.',
+            keys: [mod, 'B'],
+            keywords: 'sidebar collapse expand rail navigation'
+          },
+          {
+            id: 'toggle-settings',
+            title: 'Toggle settings',
+            help: 'Open or close Settings from anywhere in the app.',
             keys: [mod, ','],
-            keywords: 'preferences options config'
+            keywords: 'open close preferences options config settings'
           },
           {
             id: 'switch-conversation',
             title: 'Switch conversation',
-            tooltip: 'Focus a recent conversation by position in the sidebar.',
+            help: 'Focus a recent conversation by position in the sidebar.',
             keys: [switchMod, '1–9'],
             keywords: 'tab thread jump number sidebar'
+          }
+        ]
+      },
+      {
+        id: 'workspace-dock',
+        title: 'Workspace dock',
+        items: [
+          {
+            id: 'toggle-workspace-dock',
+            title: 'Toggle workspace dock',
+            help: 'Open or collapse the right-hand workspace pane.',
+            keys: [mod, altMod, 'B'],
+            keywords: 'dock panel right sidebar files git'
+          },
+          {
+            id: 'toggle-terminal',
+            title: 'Toggle terminal',
+            help: 'Show or hide the integrated workspace terminal.',
+            keys: [mod, altMod, 'T'],
+            keywords: 'terminal shell console xterm dock'
+          },
+          {
+            id: 'switch-dock-tabs',
+            title: 'Switch dock tabs',
+            help: 'Jump directly to tabs 1–5 inside the workspace dock.',
+            keys: [mod, altMod, '1–5'],
+            keywords: 'dock tab files diff changes terminal preview'
           }
         ]
       },
@@ -112,7 +148,7 @@ function KeybindingsSettings(): React.JSX.Element {
           {
             id: 'follow-up-reply',
             title: 'Follow-up while replying',
-            tooltip:
+            help:
               followUp === 'queue'
                 ? 'Queues your message for the next turn while a reply is streaming.'
                 : 'Steers the current reply in place while it is still running.',
@@ -122,14 +158,14 @@ function KeybindingsSettings(): React.JSX.Element {
           {
             id: 'trigger-skills',
             title: 'Trigger skills',
-            tooltip: 'Search and include an enabled skill directly from the composer.',
+            help: 'Search and include an enabled skill directly from the composer.',
             keys: ['$'],
             keywords: 'skills mention dollar trigger'
           },
           {
             id: 'trigger-prompts',
             title: 'Trigger prompts & commands',
-            tooltip: 'Insert saved prompt templates or run slash commands.',
+            help: 'Insert saved prompt templates or run slash commands.',
             keys: ['/'],
             keywords: 'slash commands prompt templates'
           }
@@ -140,21 +176,23 @@ function KeybindingsSettings(): React.JSX.Element {
         title: 'Dialogs & focus',
         items: [
           {
-            id: 'dismiss-overlay',
-            title: 'Dismiss menu or dialog',
+            id: 'exit-settings-or-deny',
+            title: 'Exit settings / Deny approval',
+            help: 'Return from Settings to chat, dismiss overlays, or deny a pending tool approval.',
             keys: ['Esc'],
-            keywords: 'escape close cancel popover modal'
+            keywords: 'escape exit settings close cancel popover modal deny approval'
           },
           {
             id: 'clear-settings-filter',
             title: 'Clear settings filter',
+            help: 'Reset the active search query when focused in a filter field.',
             keys: ['Esc'],
             keywords: 'escape search reset filter settings'
           }
         ]
       }
     ]
-  }, [followUp, mod, sendKey, switchMod])
+  }, [altMod, followUp, mod, sendKey, switchMod])
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
 
@@ -166,7 +204,7 @@ function KeybindingsSettings(): React.JSX.Element {
       const items = groupMatches
         ? group.items
         : group.items.filter((item) =>
-            [item.title, item.tooltip ?? '', item.keys.join(' '), item.keywords].some((field) =>
+            [item.title, item.help ?? '', item.keys.join(' '), item.keywords].some((field) =>
               field.toLocaleLowerCase().includes(normalizedQuery)
             )
           )
@@ -176,36 +214,49 @@ function KeybindingsSettings(): React.JSX.Element {
   }, [groups, normalizedQuery])
 
   return (
-    <SettingsPageShell title="Keybindings">
-      <InputGroup
-        className="h-8 border-border-subtle bg-surface-primary dark:bg-surface-primary"
-        ink={false}
-      >
-        <InputGroupAddon align="inline-start">
-          <Search aria-hidden="true" className="text-text-tertiary" />
-        </InputGroupAddon>
-        <InputGroupInput
-          aria-label="Search keyboard shortcuts"
-          className="[&::-webkit-search-cancel-button]:appearance-none"
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && query) {
-              event.preventDefault()
-              setQuery('')
-            }
-          }}
-          placeholder="Search shortcuts, actions, or keys…"
-          type="search"
-          value={query}
-        />
-        {query ? (
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton aria-label="Clear search" onClick={() => setQuery('')} size="icon-xs">
-              <X aria-hidden="true" />
-            </InputGroupButton>
+    <SettingsPageShell
+      description="Read-only reference of built-in shortcuts across navigation, workspace dock, and composer."
+      title="Keybindings"
+    >
+      <div className="space-y-2">
+        <InputGroup
+          className="h-8 border-border-subtle bg-surface-primary dark:bg-surface-primary"
+          ink={false}
+        >
+          <InputGroupAddon align="inline-start">
+            <Search aria-hidden="true" className="text-text-tertiary" />
           </InputGroupAddon>
-        ) : null}
-      </InputGroup>
+          <InputGroupInput
+            aria-label="Search keyboard shortcuts"
+            className="[&::-webkit-search-cancel-button]:appearance-none"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query) {
+                event.preventDefault()
+                setQuery('')
+              }
+            }}
+            placeholder="Search shortcuts, actions, or keys…"
+            type="search"
+            value={query}
+          />
+          {query ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                aria-label="Clear search"
+                onClick={() => setQuery('')}
+                size="icon-xs"
+              >
+                <X aria-hidden="true" />
+              </InputGroupButton>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
+        <p className="px-0.5 text-[12px] leading-[1.45] text-text-tertiary">
+          Shortcuts are fixed reference bindings. Send-key and follow-up behavior can be changed in
+          Chat settings.
+        </p>
+      </div>
 
       {filteredGroups.length > 0 ? (
         filteredGroups.map((group) => (
@@ -229,7 +280,7 @@ function KeybindingsSettings(): React.JSX.Element {
             title={group.title}
           >
             {group.items.map((item) => (
-              <SettingsRow key={item.id} title={item.title} tooltip={item.tooltip}>
+              <SettingsRow help={item.help} key={item.id} title={item.title}>
                 <ShortcutKeys keys={item.keys} />
               </SettingsRow>
             ))}

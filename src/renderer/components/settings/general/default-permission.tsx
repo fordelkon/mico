@@ -10,8 +10,9 @@ function DefaultPermissionSetting(): React.JSX.Element {
   return (
     <>
       <SettingsRow
+        help="Ask before editing files or auto-accept ordinary workspace edits."
         title="File edits in new chats"
-        tooltip="Ask before editing files or accept ordinary workspace edits automatically. Protected files and shell commands still require approval."
+        tooltip="Protected files and shell commands still require approval."
       >
         <SettingsSegmentedControl
           aria-label="File edits in new chats"

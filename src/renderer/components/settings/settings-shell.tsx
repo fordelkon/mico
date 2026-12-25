@@ -120,7 +120,7 @@ function SettingsRowsSkeleton({
         return (
           <div
             aria-hidden="true"
-            className="flex items-center justify-between gap-5 px-4 py-3"
+            className="flex items-center justify-between gap-5 px-4 py-0.5"
             key={index}
           >
             <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-0.5">
@@ -166,7 +166,7 @@ function SettingsPageSkeleton({
       </header>
       <Separator className="opacity-50" variant="pencil" />
       <div aria-hidden="true" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
           {Array.from({ length: sections }, (_, index) => (
             <div className="flex flex-col gap-3" key={index}>
               <div className="px-0.5">
@@ -198,6 +198,7 @@ type SettingsPageShellProps = {
   description?: React.ReactNode
   actions?: React.ReactNode
   layout?: 'scroll' | 'split'
+  maxWidthClassName?: string
   contentClassName?: string
   children: React.ReactNode
 }
@@ -207,6 +208,7 @@ function SettingsPageShell({
   description,
   actions,
   layout = 'scroll',
+  maxWidthClassName = 'max-w-3xl',
   contentClassName,
   children
 }: SettingsPageShellProps): React.JSX.Element {
@@ -216,7 +218,7 @@ function SettingsPageShell({
         <div
           className={joinClasses(
             'flex flex-wrap items-start justify-between gap-x-6 gap-y-3 sm:flex-nowrap',
-            layout === 'scroll' && 'mx-auto w-full max-w-3xl'
+            layout === 'scroll' && joinClasses('mx-auto w-full', maxWidthClassName)
           )}
         >
           <div className="min-w-0 flex-1">
@@ -243,7 +245,8 @@ function SettingsPageShell({
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
           <div
             className={joinClasses(
-              'mx-auto flex w-full max-w-3xl flex-col gap-6',
+              'mx-auto flex w-full flex-col gap-7',
+              maxWidthClassName,
               contentClassName
             )}
           >
@@ -321,7 +324,7 @@ function SettingsSectionCard({
               </div>
             ) : null}
             {description ? (
-              <p className="mt-0.5 text-xs leading-relaxed text-text-tertiary">{description}</p>
+              <p className="mt-1 text-[12px] leading-[1.45] text-text-tertiary">{description}</p>
             ) : null}
           </div>
           {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
@@ -557,7 +560,12 @@ function SettingsAdvancedDisclosure({
   }
 
   const body = (
-    <Collapsible open={isOpen} onOpenChange={handleOpenChange} className="group/collapsible">
+    <Collapsible
+      open={isOpen}
+      onOpenChange={handleOpenChange}
+      className="group/collapsible"
+      data-slot={placement === 'card-footer' ? 'settings-advanced-footer' : undefined}
+    >
       <CollapsibleTrigger asChild>
         <button
           type="button"
@@ -572,7 +580,7 @@ function SettingsAdvancedDisclosure({
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent ink={false} className="border-t border-border-hairline">
-        <div className={joinClasses(settingsRowListClass, contentClassName)}>{children}</div>
+        <div className={contentClassName ?? settingsRowListClass}>{children}</div>
         {onReset && customizedCount > 0 ? (
           <div className="flex items-center justify-end border-t border-border-hairline px-4 py-2">
             <Button

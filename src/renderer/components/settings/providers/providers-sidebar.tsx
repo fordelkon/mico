@@ -51,22 +51,33 @@ function ProvidersSidebar({
   const railRef = React.useRef<HTMLElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
-  const visibleProviders = sortByEnabledOrder(
-    [
+  const allDescriptors = React.useMemo<ProviderDescriptor[]>(
+    () => [
       ...providerDescriptors,
       ...customProviders.map<ProviderDescriptor>(({ icon, id, name }) => ({
         customIcon: icon,
         id,
         label: name
       }))
-    ].filter(({ label }) => label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
-    enabledProviderIds,
+    ],
+    [customProviders]
+  )
+
+  // Snapshot enabled order on mount so toggling providers never jumps rows under the cursor.
+  const [initialEnabledProviderIds] = React.useState(() => enabledProviderIds)
+
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const visibleProviders = sortByEnabledOrder(
+    allDescriptors.filter(
+      ({ label }) => !normalizedQuery || label.toLocaleLowerCase().includes(normalizedQuery)
+    ),
+    initialEnabledProviderIds,
     ({ id }) => id
   )
 
-  const collapse = (): void => {
+  const collapseIfEmpty = (): void => {
+    if (query.trim().length > 0) return
     setIsExpanded(false)
-    setQuery('')
   }
   const collapseWhenFocusLeavesRail = (event: React.FocusEvent<HTMLElement>): void => {
     if (isAddProviderDialogOpenRef.current) {
@@ -74,12 +85,12 @@ function ProvidersSidebar({
     }
 
     if (!railRef.current?.contains(event.relatedTarget)) {
-      collapse()
+      collapseIfEmpty()
     }
   }
   const collapseWhenPointerLeavesRail = (): void => {
     if (!isAddProviderDialogOpenRef.current && !railRef.current?.contains(document.activeElement)) {
-      collapse()
+      collapseIfEmpty()
     }
   }
   const setAddProviderDialogOpen = (open: boolean): void => {
@@ -114,6 +125,16 @@ function ProvidersSidebar({
                   aria-label="Search providers"
                   className="text-xs [&::-webkit-search-cancel-button]:appearance-none"
                   onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      if (query) {
+                        setQuery('')
+                      } else {
+                        setIsExpanded(false)
+                      }
+                    }
+                  }}
                   placeholder="Search providers"
                   ref={searchInputRef}
                   type="search"

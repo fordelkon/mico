@@ -60,7 +60,11 @@ import {
   SettingsHelpTip,
   SettingsSectionCard
 } from '../settings-shell'
-import { customProviderApiFormats, ProviderIconPicker } from './custom-provider-dialog'
+import {
+  apiFormatHints,
+  customProviderApiFormats,
+  ProviderIconPicker
+} from './custom-provider-dialog'
 import { ProviderModelsSection } from './provider-models-section'
 import { ProviderTestMenu, type ProviderTestState } from './provider-test-menu'
 
@@ -254,11 +258,9 @@ function SecretHeadersEditor({
 
 function ProvidersSection({
   onCustomProviderRemoved,
-  onProviderReorder,
   providerId
 }: {
   onCustomProviderRemoved: (providerId: ModelProvider) => void
-  onProviderReorder: () => void
   providerId: ModelProvider
 }): React.JSX.Element {
   const navigate = useSettingsNavigation()
@@ -517,7 +519,9 @@ function ProvidersSection({
                 </AlertDialog>
               </>
             ) : null}
-            {configuration.enabled ? (
+            {Boolean(
+              (fieldText.baseUrl ?? customProvider?.baseUrl ?? configuration.baseUrl).trim()
+            ) && !fieldErrors.baseUrl ? (
               <ProviderTestMenu
                 hasModels={hasModels}
                 isTesting={isTestingModel}
@@ -532,7 +536,6 @@ function ProvidersSection({
               checked={configuration.enabled}
               ink={false}
               onCheckedChange={(enabled) => {
-                onProviderReorder()
                 updateConfiguration(providerId, { ...configuration, enabled })
               }}
             />
@@ -583,7 +586,7 @@ function ProvidersSection({
             {saveError}
           </SettingsAlert>
         ) : null}
-        <div className="mt-5 space-y-6">
+        <div className="mt-5 space-y-7">
           <SettingsSectionCard
             contentClassName="overflow-hidden rounded-xl"
             padded={false}
@@ -734,75 +737,80 @@ function ProvidersSection({
                       options={customProviderApiFormats}
                       value={customProvider.apiFormat}
                     />
+                    <p className="text-[12px] leading-[1.45] text-text-tertiary">
+                      {apiFormatHints[customProvider.apiFormat]}
+                    </p>
                   </fieldset>
                 </>
               ) : null}
             </div>
 
-            <SettingsAdvancedDisclosure
-              contentClassName="space-y-3 divide-y-0 p-4"
-              customizedCount={headerCustomizedCount}
-              onReset={() => {
-                setHeadersDraft(null)
-                setFieldErrors((current) => ({ ...current, headers: undefined }))
-                applyHeaders({}, false)
-                applySecretHeaders([])
-              }}
-              resetLabel="Clear headers"
-              title="Custom headers & secrets"
-            >
-              <Field invalid={Boolean(fieldErrors.headers)}>
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers</FieldLabel>
-                  <SettingsHelpTip
-                    content="Provide a JSON object mapping header names to string values."
-                    label="About custom headers"
+            <div className="border-t border-border-hairline">
+              <SettingsAdvancedDisclosure
+                contentClassName="space-y-3 p-4"
+                customizedCount={headerCustomizedCount}
+                onReset={() => {
+                  setHeadersDraft(null)
+                  setFieldErrors((current) => ({ ...current, headers: undefined }))
+                  applyHeaders({}, false)
+                  applySecretHeaders([])
+                }}
+                resetLabel="Clear headers"
+                title="Custom headers & secrets"
+              >
+                <Field invalid={Boolean(fieldErrors.headers)}>
+                  <div className="flex items-center gap-1.5">
+                    <FieldLabel htmlFor={`${providerId}-headers`}>Custom headers</FieldLabel>
+                    <SettingsHelpTip
+                      content="Provide a JSON object mapping header names to string values."
+                      label="About custom headers"
+                    />
+                  </div>
+                  <Textarea
+                    aria-invalid={Boolean(fieldErrors.headers) || undefined}
+                    className="min-h-24 font-mono text-xs"
+                    id={`${providerId}-headers`}
+                    ink={false}
+                    onBlur={() => {
+                      try {
+                        const nextHeaders = headersText.trim()
+                          ? ProviderHeadersSchema.parse(JSON.parse(headersText))
+                          : {}
+                        setFieldErrors((current) => ({ ...current, headers: undefined }))
+                        applyHeaders(nextHeaders, true)
+                      } catch {
+                        setFieldErrors((current) => ({
+                          ...current,
+                          headers: 'Custom headers must be valid JSON mapping strings to strings.'
+                        }))
+                      }
+                    }}
+                    onChange={(event) => {
+                      setHeadersDraft({ providerId, value: event.target.value })
+                      try {
+                        const nextHeaders = event.target.value.trim()
+                          ? ProviderHeadersSchema.parse(JSON.parse(event.target.value))
+                          : {}
+                        setFieldErrors((current) => ({ ...current, headers: undefined }))
+                        applyHeaders(nextHeaders, false)
+                      } catch {
+                        // Keep invalid JSON local until corrected or blurred.
+                      }
+                    }}
+                    placeholder={'{\n  "User-Agent": "Mico"\n}'}
+                    spellCheck={false}
+                    value={headersText}
                   />
-                </div>
-                <Textarea
-                  aria-invalid={Boolean(fieldErrors.headers) || undefined}
-                  className="min-h-24 font-mono text-xs"
-                  id={`${providerId}-headers`}
-                  ink={false}
-                  onBlur={() => {
-                    try {
-                      const nextHeaders = headersText.trim()
-                        ? ProviderHeadersSchema.parse(JSON.parse(headersText))
-                        : {}
-                      setFieldErrors((current) => ({ ...current, headers: undefined }))
-                      applyHeaders(nextHeaders, true)
-                    } catch {
-                      setFieldErrors((current) => ({
-                        ...current,
-                        headers: 'Custom headers must be valid JSON mapping strings to strings.'
-                      }))
-                    }
-                  }}
-                  onChange={(event) => {
-                    setHeadersDraft({ providerId, value: event.target.value })
-                    try {
-                      const nextHeaders = event.target.value.trim()
-                        ? ProviderHeadersSchema.parse(JSON.parse(event.target.value))
-                        : {}
-                      setFieldErrors((current) => ({ ...current, headers: undefined }))
-                      applyHeaders(nextHeaders, false)
-                    } catch {
-                      // Keep invalid JSON local until corrected or blurred.
-                    }
-                  }}
-                  placeholder={'{\n  "User-Agent": "Mico"\n}'}
-                  spellCheck={false}
-                  value={headersText}
+                  <FieldError ink={false}>{fieldErrors.headers}</FieldError>
+                </Field>
+                <SecretHeadersEditor
+                  onChange={applySecretHeaders}
+                  onManageSecrets={navigate ? () => navigate('secrets') : undefined}
+                  secretHeaders={activeSecretHeaders}
+                  secrets={secrets}
                 />
-                <FieldError ink={false}>{fieldErrors.headers}</FieldError>
-              </Field>
-              <SecretHeadersEditor
-                onChange={applySecretHeaders}
-                onManageSecrets={navigate ? () => navigate('secrets') : undefined}
-                secretHeaders={activeSecretHeaders}
-                secrets={secrets}
-              />
-            </SettingsAdvancedDisclosure>
+              </SettingsAdvancedDisclosure>
+            </div>
           </SettingsSectionCard>
           <ProviderModelsSection
             isCustomProvider={Boolean(customProvider)}

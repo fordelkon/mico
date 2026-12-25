@@ -43,7 +43,7 @@ function PolicyPage({ title, description, actions, children }: PolicyPageProps):
         </SettingsAlert>
       ) : null}
       {value ? (
-        <div aria-busy={saving} className="flex min-w-0 flex-col gap-6">
+        <div aria-busy={saving} className="flex min-w-0 flex-col gap-7">
           {children(value, update, saving, error, patch)}
         </div>
       ) : null}

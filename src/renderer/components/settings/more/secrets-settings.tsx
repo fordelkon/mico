@@ -210,6 +210,7 @@ function SecretEditorDialog({
                 ink={false}
               >
                 <InputGroupInput
+                  aria-describedby={isEditing ? 'secret-value-rotation-help' : undefined}
                   aria-invalid={Boolean(valueError) || undefined}
                   autoComplete="off"
                   className="font-mono"
@@ -217,7 +218,9 @@ function SecretEditorDialog({
                   id="secret-value"
                   maxLength={8192}
                   onChange={(event) => setValue(event.target.value)}
-                  placeholder={isEditing ? 'Enter a new secret value' : 'Paste secret value'}
+                  placeholder={
+                    isEditing ? 'Enter new value to rotate secret' : 'Paste secret value'
+                  }
                   spellCheck={false}
                   type={visible ? 'text' : 'password'}
                   value={value}
@@ -235,6 +238,16 @@ function SecretEditorDialog({
                   </InputGroupButton>
                 </InputGroupAddon>
               </InputGroup>
+              {isEditing ? (
+                <p
+                  className="text-[12px] leading-[1.45] text-text-tertiary"
+                  id="secret-value-rotation-help"
+                >
+                  {editingEntry?.hint
+                    ? `Stored value (${editingEntry.hint}) cannot be read back. Re-enter or paste a new value to save changes.`
+                    : 'Stored values cannot be read back. Re-enter or paste a new value to save changes.'}
+                </p>
+              ) : null}
               <FieldError ink={false}>{valueError}</FieldError>
             </Field>
           </DialogBody>
@@ -411,6 +424,7 @@ function SecretsSettings(): React.JSX.Element {
           ) : null}
         </>
       }
+      description="Store encrypted API keys and tokens in your operating system keychain."
       title="Secrets"
     >
       {error ? (

@@ -123,9 +123,9 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
       title="Global MCP defaults"
     >
       <SettingsRow
+        help="Default timeout for discovery and tool calls unless overridden per server (5–120 sec)."
         htmlFor={timeoutId}
         title="Default request timeout"
-        tooltip="Default timeout for discovery and tool calls unless overridden per server (5–120 seconds)."
       >
         <SettingsNumberInput
           aria-label="Default MCP request timeout (seconds)"
@@ -145,9 +145,9 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
         />
       </SettingsRow>
       <SettingsRow
+        help="How long a verified tool list is trusted before re-checking. Leave empty to check every call."
         htmlFor={ttlId}
         title="Re-verify tool list after"
-        tooltip="How long a verified server tool list is trusted before re-checking (0–300 seconds; leave empty to check every call)."
       >
         <SettingsNumberInput
           aria-label="Re-verify tool list after (seconds)"
@@ -273,6 +273,7 @@ function McpSettings(): React.JSX.Element {
             </>
           ) : undefined
         }
+        description="Connect external MCP servers and approve the tools they expose."
         title="MCP servers"
       >
         {editing ? (
@@ -553,10 +554,6 @@ function ServerRow({
                 {destination}
               </span>
             </span>
-            <ChevronRightIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-text-tertiary transition-colors duration-150 ease-ll-out group-hover/server-row:text-text-secondary motion-reduce:transition-none"
-            />
           </button>
           <div className="flex shrink-0 items-center gap-1.5">
             {tools.length ? (
@@ -646,22 +643,41 @@ function ServerRow({
   )
 }
 
+function isUnchangedMcpTool(
+  previous: McpDiscovery['tools'][number],
+  next: McpDiscovery['tools'][number]
+): boolean {
+  return (
+    previous.description === next.description &&
+    previous.title === next.title &&
+    previous.annotations?.title === next.annotations?.title &&
+    previous.annotations?.readOnlyHint === next.annotations?.readOnlyHint &&
+    previous.annotations?.destructiveHint === next.annotations?.destructiveHint &&
+    previous.annotations?.idempotentHint === next.annotations?.idempotentHint &&
+    previous.annotations?.openWorldHint === next.annotations?.openWorldHint
+  )
+}
+
 function CatalogChanges({
   previous,
   current,
-  selected
+  selected,
+  preserved
 }: {
   previous: McpDiscovery
   current: McpDiscovery
   selected: string[]
+  preserved: string[]
 }): React.JSX.Element {
-  const oldTools = new Map(previous.tools.map((tool) => [tool.name, tool.description]))
-  const nextTools = new Map(current.tools.map((tool) => [tool.name, tool.description]))
+  const oldTools = new Map(previous.tools.map((tool) => [tool.name, tool]))
+  const nextTools = new Map(current.tools.map((tool) => [tool.name, tool]))
   const added = [...nextTools.keys()].filter((name) => !oldTools.has(name))
   const removed = [...oldTools.keys()].filter((name) => !nextTools.has(name))
-  const changed = [...nextTools.keys()].filter(
-    (name) => oldTools.has(name) && oldTools.get(name) !== nextTools.get(name)
-  )
+  const changed = [...nextTools.keys()].filter((name) => {
+    const oldTool = oldTools.get(name)
+    const nextTool = nextTools.get(name)
+    return Boolean(oldTool && nextTool && !isUnchangedMcpTool(oldTool, nextTool))
+  })
 
   return (
     <SettingsAlert role="status" title="Review refreshed tools" variant="info">
@@ -669,10 +685,11 @@ function CatalogChanges({
         {selected.length ? <p>Previously selected: {selected.join(', ')}</p> : null}
         {added.length ? <p>Added tools: {added.join(', ')}</p> : null}
         {removed.length ? <p>Removed tools: {removed.join(', ')}</p> : null}
-        {changed.length ? <p>Updated descriptions: {changed.join(', ')}</p> : null}
+        {changed.length ? <p>Updated tools: {changed.join(', ')}</p> : null}
         <p>
-          Select tools again before enabling this server. Saved permissions stay in effect until you
-          save.
+          {preserved.length > 0
+            ? 'Unchanged selected tools were kept. Review any changes before saving.'
+            : 'Select tools again before enabling this server. Saved permissions stay in effect until you save.'}
         </p>
       </div>
     </SettingsAlert>
@@ -689,6 +706,7 @@ function ServerEditor({
   otherServersToolCount: number
 }): React.JSX.Element {
   const navigate = useSettingsNavigation()
+  const editorRootRef = React.useRef<HTMLDivElement>(null)
   const [draft, setDraft] = React.useState<McpServer>(initial)
   const [catalog, setCatalog] = React.useState<McpDiscovery | undefined>(initial.discovery)
   const [busy, setBusy] = React.useState<'discover' | 'save'>()
@@ -702,6 +720,14 @@ function ServerEditor({
   const [secretBindingError, setSecretBindingError] = React.useState('')
   const enableToggleId = React.useId()
   const timeoutInputId = React.useId()
+  const saveHintId = React.useId()
+
+  React.useLayoutEffect(() => {
+    const scrollContainer = editorRootRef.current?.closest('.overflow-y-auto')
+    if (scrollContainer instanceof HTMLElement) {
+      scrollContainer.scrollTop = 0
+    }
+  }, [])
 
   React.useEffect(() => {
     let active = true
@@ -753,10 +779,22 @@ function ServerEditor({
       }
       const found = await window.api.mcp.discover(parsed.data)
       if (!found) return
+      const previousToolsByName = new Map((catalog?.tools ?? []).map((tool) => [tool.name, tool]))
+      const foundToolsByName = new Map(found.tools.map((tool) => [tool.name, tool]))
+      const preservedTools = parsed.data.allowedTools.filter((name) => {
+        const previousTool = previousToolsByName.get(name)
+        const nextTool = foundToolsByName.get(name)
+        return Boolean(previousTool && nextTool && isUnchangedMcpTool(previousTool, nextTool))
+      })
       setQuery('')
       setReadOnlyFilter(false)
       setCatalog(found)
-      setDraft({ ...parsed.data, catalogId: found.catalogId, allowedTools: [], enabled: false })
+      setDraft({
+        ...parsed.data,
+        catalogId: found.catalogId,
+        allowedTools: preservedTools,
+        enabled: parsed.data.enabled && preservedTools.length > 0
+      })
     } catch {
       if (action === 'discover') {
         setCatalog(undefined)
@@ -862,7 +900,7 @@ function ServerEditor({
   )
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" ref={editorRootRef}>
       <div className="flex items-center gap-2">
         <IconTooltipButton
           className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
@@ -1004,9 +1042,9 @@ function ServerEditor({
               title="Advanced"
             >
               <SettingsRow
+                help="Leave empty to use the global MCP default timeout (5–120 sec)."
                 htmlFor={timeoutInputId}
                 title="Request timeout"
-                tooltip="Leave empty to use the global MCP default timeout (5–120 seconds)."
               >
                 <SettingsNumberInput
                   aria-label="Request timeout override in seconds"
@@ -1027,10 +1065,10 @@ function ServerEditor({
                 />
               </SettingsRow>
 
-              <div className="space-y-3 px-4 py-3.5">
+              <div className="space-y-3 px-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <p className="text-[13.5px] font-medium text-text-primary">
+                    <p className="text-[13px] font-medium text-text-primary">
                       {draft.transport === 'http'
                         ? 'Secret HTTP headers'
                         : 'Secret environment variables'}
@@ -1218,6 +1256,7 @@ function ServerEditor({
         {catalog && initial.discovery && catalog.catalogId !== initial.discovery.catalogId ? (
           <CatalogChanges
             current={catalog}
+            preserved={draft.allowedTools}
             previous={initial.discovery}
             selected={initial.allowedTools}
           />
@@ -1266,9 +1305,9 @@ function ServerEditor({
             }
             aria-label="Tool permissions"
             contentClassName="overflow-hidden"
+            description="Only selected tools are exposed to the model. Each call still requires approval."
             padded={false}
             title="Allowed tools"
-            tooltip="Only selected tools are available to the model. Refreshing discovery clears this selection for review. Each call requires approval."
           >
             {catalog.tools.length > 6 || hasReadOnlyAnnotations ? (
               <div className="flex flex-wrap items-center gap-2 border-b border-border-hairline bg-surface-well px-4 py-2.5">
@@ -1375,7 +1414,12 @@ function ServerEditor({
         ) : null}
       </fieldset>
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {!catalog ? (
+          <span className="mr-auto text-xs text-text-tertiary" id={saveHintId}>
+            Discover tools first to save
+          </span>
+        ) : null}
         <Button
           className="rounded-lg"
           disabled={busy !== undefined}
@@ -1388,6 +1432,7 @@ function ServerEditor({
           Cancel
         </Button>
         <Button
+          aria-describedby={!catalog ? saveHintId : undefined}
           className="shrink-0 whitespace-nowrap"
           disabled={!catalog || busy !== undefined}
           ink={true}

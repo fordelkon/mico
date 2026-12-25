@@ -17,7 +17,10 @@ import {
   IconTooltipButton,
   Input,
   Toggle,
-  TooltipProvider
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
 } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import { Archive, Check, FolderOutput, Pencil, Pin, PlusIcon, StarIcon, X } from 'lucide-react'
@@ -114,6 +117,7 @@ function WorkspaceSettings(): React.JSX.Element {
             </Button>
           ) : undefined
         }
+        description="Manage local folders, pinned context references, and repository guidance."
         title="Workspaces"
       >
         {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
@@ -206,6 +210,11 @@ function WorkspaceSettings(): React.JSX.Element {
                               <h3 className="truncate text-sm font-medium text-text-primary">
                                 {project.name}
                               </h3>
+                              {project.isDefault ? (
+                                <Badge ink={false} size="sm" variant="secondary">
+                                  Default
+                                </Badge>
+                              ) : null}
                               {project.available === false ? (
                                 <Badge ink={false} size="sm" variant="warning">
                                   Unavailable
@@ -221,25 +230,22 @@ function WorkspaceSettings(): React.JSX.Element {
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1 self-end sm:self-center">
-                          <IconTooltipButton
+                          <Button
+                            aria-label={`Pinned references for ${project.name}${refCount > 0 ? ` (${refCount})` : ''}`}
                             className={
                               refCount > 0
-                                ? 'rounded-lg text-brand hover:bg-brand-surface hover:text-brand'
-                                : 'rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                                ? 'h-7 gap-1 rounded-lg px-2 text-xs text-brand tabular-nums hover:bg-brand-surface hover:text-brand'
+                                : 'h-7 gap-1 rounded-lg px-2 text-xs text-text-secondary tabular-nums hover:bg-surface-hover hover:text-text-primary'
                             }
-                            icon={<Pin aria-hidden="true" className="size-3.5" />}
                             ink={false}
-                            label={`Pinned references for ${project.name}`}
                             onClick={() => setPinProject(project)}
-                            size="icon-sm"
-                            tooltip={
-                              refCount > 0
-                                ? `Pinned references for ${project.name} (${refCount})`
-                                : `Pinned references for ${project.name}`
-                            }
+                            size="xs"
                             type="button"
                             variant="ghost"
-                          />
+                          >
+                            <Pin aria-hidden="true" className="size-3.5" />
+                            <span>{refCount > 0 ? `Pinned (${refCount})` : 'Pinned'}</span>
+                          </Button>
                           <IconTooltipButton
                             className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                             disabled={project.available === false}
@@ -268,17 +274,39 @@ function WorkspaceSettings(): React.JSX.Element {
                             type="button"
                             variant="ghost"
                           />
-                          <IconTooltipButton
-                            className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                            disabled={project.isDefault}
-                            icon={<Archive aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`Archive ${project.name}`}
-                            onClick={() => requestArchive(project)}
-                            size="icon-sm"
-                            type="button"
-                            variant="ghost"
-                          />
+                          {project.isDefault ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="inline-flex">
+                                  <Button
+                                    aria-label={`Archive ${project.name}`}
+                                    className="rounded-lg text-text-secondary"
+                                    disabled
+                                    ink={false}
+                                    size="icon-sm"
+                                    type="button"
+                                    variant="ghost"
+                                  >
+                                    <Archive aria-hidden="true" className="size-3.5" />
+                                  </Button>
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent side="top" sideOffset={6}>
+                                Set another workspace as default before archiving.
+                              </TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <IconTooltipButton
+                              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                              icon={<Archive aria-hidden="true" className="size-3.5" />}
+                              ink={false}
+                              label={`Archive ${project.name}`}
+                              onClick={() => requestArchive(project)}
+                              size="icon-sm"
+                              type="button"
+                              variant="ghost"
+                            />
+                          )}
                         </div>
                       </div>
                     )}
@@ -332,9 +360,9 @@ function WorkspaceSettings(): React.JSX.Element {
             title="Workspace guidance"
           >
             <SettingsRow
+              help="Discover and include repository guidance files such as AGENTS.md, CLAUDE.md, and DESIGN.md on new turns."
               htmlFor={guidanceToggleId}
               title="Auto-load repository guidance"
-              tooltip="Discover and include repository guidance files such as AGENTS.md, CLAUDE.md, and DESIGN.md on new turns."
             >
               <Toggle
                 aria-label="Auto-load repository guidance"
@@ -372,7 +400,11 @@ function WorkspaceSettings(): React.JSX.Element {
                   const choice: ProjectGuidanceChoice =
                     savedOverride === undefined ? 'inherit' : savedOverride ? 'on' : 'off'
                   return (
-                    <SettingsRow key={project.id} title={project.name} tooltip={project.rootPath}>
+                    <SettingsRow
+                      help={<span className="font-mono">{project.rootPath}</span>}
+                      key={project.id}
+                      title={project.name}
+                    >
                       <SettingsSegmentedControl
                         aria-label={`Guidance discovery for ${project.name}`}
                         disabled={savingWorkspacePrefs}

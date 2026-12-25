@@ -29,8 +29,8 @@ function SkillSelection(): React.JSX.Element {
   if (!value) return <SettingsRowsSkeleton label="Loading skill selection" rows={1} />
   return (
     <SettingsRow
+      help="Auto shares the skill catalog and suggests matches; Manual uses $ in the composer."
       title="Skill selection"
-      tooltip="Auto shares the skill catalog and suggests matches. In Manual, use $ to include a skill."
     >
       <SettingsSegmentedControl
         aria-label="Skill selection"
@@ -51,12 +51,12 @@ function ToolSettings(): React.JSX.Element {
   return (
     <SettingsSectionCard
       contentClassName={settingsRowListClass}
+      description="Changes apply to the next turn in every chat."
       padded={false}
       title="Tools"
-      tooltip="Changes apply to the next turn in every chat."
     >
       {value ? (
-        <SettingsRow title="Available tools" tooltip={toolHelp[value.toolAccess]}>
+        <SettingsRow help={toolHelp[value.toolAccess]} title="Available tools">
           <SettingsSegmentedControl
             aria-label="Available tools"
             disabled={saving}

@@ -14,14 +14,14 @@ function CompactionSetting({
 }): React.JSX.Element {
   return (
     <SettingsRow
-      title="Auto-compaction"
-      tooltip={
+      help={
         value.autoCompaction === 'off'
           ? 'Use /compact to summarize completed turns. Requests over budget will stop.'
           : value.autoCompaction === 'default'
             ? 'Summarizes older turns when estimated or reported input exceeds the budget.'
             : 'Summarizes older turns before a new reply when estimated input reaches this share of the budget.'
       }
+      title="Auto-compaction"
     >
       <RadioSelect
         align="end"

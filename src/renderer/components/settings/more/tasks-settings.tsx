@@ -58,7 +58,7 @@ import type * as z from 'zod'
 import {
   type SegmentedOption,
   SettingsSegmentedControl,
-  settingsRowListClass
+  settingsEntityListClass
 } from '../settings-controls'
 import {
   SettingsAdvancedDisclosure,
@@ -260,7 +260,7 @@ function TaskRow({
         }
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
+          <span className="text-[13px] leading-snug font-medium text-text-primary wrap-anywhere">
             {task.title}
           </span>
           {exceptionStatus ? (
@@ -873,6 +873,7 @@ function TasksSettings({
           ) : null}
         </>
       }
+      description="Schedule recurring reminders and read-only background checks while Mico is open."
       title="Scheduled tasks"
     >
       {projectsError ? (
@@ -905,10 +906,10 @@ function TasksSettings({
         </SettingsSectionCard>
       ) : tasks ? (
         <SettingsSectionCard
-          contentClassName={list.length > 0 ? settingsRowListClass : undefined}
+          contentClassName={list.length > 0 ? settingsEntityListClass : undefined}
+          description="Tasks run locally while Mico is open. Background runs use read-only tools only."
           padded={false}
           title="Tasks"
-          tooltip="Tasks run locally while Mico is open (including when minimized to the tray). Background runs use read-only tools only."
         >
           {list.length === 0 ? (
             <Empty className="border-0 px-6 py-10" ink={false}>

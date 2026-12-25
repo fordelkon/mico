@@ -116,7 +116,10 @@ function PermissionsSettings(): React.JSX.Element {
   const timeoutInputId = React.useId()
 
   return (
-    <PolicyPage title="Permissions">
+    <PolicyPage
+      description="Control tool approval defaults, safety guards, and command sandboxing."
+      title="Permissions"
+    >
       {(value, _update, saving, _error, patch) => {
         const { permissions, sandbox, bashTimeoutSeconds } = value
         const atDefaults = isAtDefaults(value)
@@ -169,12 +172,12 @@ function PermissionsSettings(): React.JSX.Element {
           <>
             <SettingsSectionCard
               contentClassName={settingsRowListClass}
+              description="Blocked tools stay blocked even if the chat allows edits."
               padded={false}
               title="Tool access"
-              tooltip="Blocked tools stay blocked even if the chat allows edits."
             >
               {TOOL_GROUPS.map(({ key, label, tooltip, required }) => (
-                <SettingsRow key={key} title={label} tooltip={tooltip}>
+                <SettingsRow help={tooltip} key={key} title={label}>
                   {required ? (
                     <SettingsSegmentedControl
                       aria-label={label}
@@ -210,15 +213,16 @@ function PermissionsSettings(): React.JSX.Element {
                 ) : undefined
               }
               contentClassName={settingsRowListClass}
+              description="Applied before tools run regardless of chat approval mode."
               padded={false}
               title="Safety guards"
-              tooltip="Applied before tools run regardless of chat approval mode."
             >
               {permissions.shell !== 'block' ? (
                 <SettingsRow
+                  help="Skip approval for read-only inspections and workspace test, lint, or typecheck runs."
                   htmlFor={autoAllowId}
                   title="Auto-allow safe read and test commands"
-                  tooltip="Skip approval for read-only inspections (such as git status, diff, log, ls, rg) and workspace test, lint, or typecheck runs without redirections or chained writes. Hooks and Block rules still take precedence."
+                  tooltip="Applies to commands like git status, diff, log, ls, and rg without redirections or chained writes. Hooks and Block rules still take precedence."
                 >
                   <Toggle
                     aria-label="Auto-allow safe read and test commands"
@@ -232,9 +236,9 @@ function PermissionsSettings(): React.JSX.Element {
                 </SettingsRow>
               ) : null}
               <SettingsRow
+                help="Require approval when reading recognized credential files such as .env or .npmrc."
                 htmlFor={credentialsId}
                 title="Ask before reading credentials"
-                tooltip="Require approval when reading recognized credential files such as .env or .npmrc."
               >
                 <Toggle
                   aria-label="Ask before reading credentials"
@@ -247,9 +251,9 @@ function PermissionsSettings(): React.JSX.Element {
                 />
               </SettingsRow>
               <SettingsRow
+                help="Reject shell commands classified as dangerous before asking for approval."
                 htmlFor={dangerousId}
                 title="Block dangerous commands"
-                tooltip="Reject shell commands classified as dangerous before asking for approval."
               >
                 <Toggle
                   aria-label="Block dangerous commands"
@@ -278,8 +282,8 @@ function PermissionsSettings(): React.JSX.Element {
               }
             >
               <SettingsRow
+                help="Uses the built-in operating system sandbox to isolate shell commands."
                 title="OS command sandbox"
-                tooltip="Uses the built-in operating system sandbox to isolate shell commands."
               >
                 <SettingsSegmentedControl
                   aria-label="OS command sandbox"
@@ -292,9 +296,9 @@ function PermissionsSettings(): React.JSX.Element {
               {sandboxEnabled ? (
                 <>
                   <SettingsRow
+                    help="Refuse to run shell commands if the operating system sandbox cannot start."
                     htmlFor={failClosedId}
                     title="Block shell commands when sandbox is unavailable"
-                    tooltip="Refuse to run shell commands if the operating system sandbox cannot start."
                   >
                     <Toggle
                       aria-label="Block shell commands when sandbox is unavailable"
@@ -305,9 +309,9 @@ function PermissionsSettings(): React.JSX.Element {
                     />
                   </SettingsRow>
                   <SettingsRow
+                    help="Deny outbound network access for sandboxed shell commands."
                     htmlFor={denyNetworkId}
                     title="Block network in sandbox"
-                    tooltip="Deny outbound network access for sandboxed shell commands."
                   >
                     <Toggle
                       aria-label="Block network in sandbox"
@@ -334,10 +338,10 @@ function PermissionsSettings(): React.JSX.Element {
                 title="Advanced"
               >
                 {sandboxEnabled ? (
-                  <div className="space-y-2.5 px-4 py-3.5">
+                  <div className="space-y-2.5 px-4">
                     <div className="flex items-center gap-1.5">
                       <label
-                        className="text-[13.5px] font-medium text-text-primary"
+                        className="text-[13px] font-medium text-text-primary"
                         htmlFor={pathInputId}
                       >
                         Blocked read paths
@@ -411,9 +415,9 @@ function PermissionsSettings(): React.JSX.Element {
                 ) : null}
 
                 <SettingsRow
+                  help="Default timeout when a command does not set its own (5–600 seconds)."
                   htmlFor={timeoutInputId}
                   title="Default shell timeout"
-                  tooltip="Default timeout when a command does not set its own (5–600 seconds)."
                 >
                   <SettingsNumberInput
                     aria-label="Default shell timeout (seconds)"

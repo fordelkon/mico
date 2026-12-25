@@ -356,7 +356,7 @@ function SessionCacheCoverage({
 
   return (
     <SettingsAdvancedDisclosure
-      contentClassName={cache || error ? 'divide-y-0 p-4' : 'divide-y-0'}
+      contentClassName={cache || error ? 'p-4' : undefined}
       defaultOpen={false}
       placement="standalone"
       summary={hitRate ? `${hitRate} hit rate` : undefined}
@@ -419,6 +419,7 @@ function UsageSettings({
           />
         </>
       }
+      description="Inspect token totals, cache hit rates, and active conversation context."
       title="Usage"
     >
       <SystemFeedback state={state} />

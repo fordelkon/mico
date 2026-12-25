@@ -65,6 +65,16 @@ function parseClauses(raw: string): string[] {
     .slice(0, MAX_CLAUSES)
 }
 
+function slugifyMemoryKey(rawSummary: string): string {
+  return rawSummary
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+}
+
 interface MemoryEditorProps {
   item?: MemoryItem
   workspaceName?: string
@@ -85,6 +95,7 @@ function MemoryEditor({
   const [scope, setScope] = React.useState<MemoryItem['scope']>(item?.scope ?? 'user')
   const [category, setCategory] = React.useState<MemoryItem['category']>(item?.category ?? 'user')
   const [key, setKey] = React.useState(item?.key ?? '')
+  const [keyEditedManually, setKeyEditedManually] = React.useState(Boolean(item))
   const [summary, setSummary] = React.useState(item?.summary ?? '')
   const [content, setContent] = React.useState(item?.content ?? '')
   const [pinned, setPinned] = React.useState(Boolean(item?.pinned))
@@ -177,7 +188,6 @@ function MemoryEditor({
                   ink={false}
                   onValueChange={(next) => {
                     setScope(next)
-                    setCategory(next)
                   }}
                   options={[
                     { value: 'user', label: 'User' },
@@ -208,6 +218,26 @@ function MemoryEditor({
             </div>
 
             <Field>
+              <FieldLabel htmlFor="memory-summary">Summary</FieldLabel>
+              <Input
+                disabled={busy}
+                id="memory-summary"
+                ink={false}
+                maxLength={160}
+                onChange={(event) => {
+                  const nextSummary = event.target.value
+                  setSummary(nextSummary)
+                  if (!item && !keyEditedManually) {
+                    setKey(slugifyMemoryKey(nextSummary))
+                  }
+                }}
+                placeholder="Use pnpm for dependencies."
+                required
+                value={summary}
+              />
+            </Field>
+
+            <Field>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="memory-key">Key</FieldLabel>
                 {!item ? (
@@ -227,7 +257,10 @@ function MemoryEditor({
                 id="memory-key"
                 ink={false}
                 maxLength={64}
-                onChange={(event) => setKey(event.target.value)}
+                onChange={(event) => {
+                  setKeyEditedManually(true)
+                  setKey(event.target.value)
+                }}
                 pattern="[a-z0-9][a-z0-9._-]*"
                 placeholder="package-manager"
                 readOnly={Boolean(item)}
@@ -235,20 +268,11 @@ function MemoryEditor({
                 title="Start with a lowercase letter or number. Use lowercase letters, numbers, periods, underscores, or hyphens."
                 value={key}
               />
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="memory-summary">Summary</FieldLabel>
-              <Input
-                disabled={busy}
-                id="memory-summary"
-                ink={false}
-                maxLength={160}
-                onChange={(event) => setSummary(event.target.value)}
-                placeholder="Use pnpm for dependencies."
-                required
-                value={summary}
-              />
+              {!item ? (
+                <p className="text-[12px] leading-[1.45] text-text-tertiary">
+                  Auto-derived from summary. Edit to customize.
+                </p>
+              ) : null}
             </Field>
 
             <Field invalid={overLimit}>

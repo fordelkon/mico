@@ -548,6 +548,7 @@ function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): R
             </Button>
           ) : undefined
         }
+        description="Create reusable slash templates with placeholders for the chat composer."
         title="Prompts"
       >
         {workspacesError ? (

@@ -109,7 +109,7 @@ function ContextSettings(): React.JSX.Element {
           <BackgroundModel
             key={value.compactionModel}
             title="Compaction model"
-            tooltip="Manual and automatic summaries send completed chat history, including tool results, to this model."
+            help="Summarizes completed chat history, including tool results."
             value={value.compactionModel}
             disabled={saving}
             onChange={(compactionModel) => void patch({ compactionModel })}
@@ -127,8 +127,9 @@ function ContextSettings(): React.JSX.Element {
             }}
           >
             <SettingsRow
+              help="Reuses stable prompt prefixes across turns to reduce latency and input cost."
               title="Prompt cache retention"
-              tooltip="Reuses stable prompt prefixes across turns. Short keeps cache for 5 minutes; Long keeps cache for 1 hour on Anthropic and 24 hours on OpenAI Responses."
+              tooltip="Short keeps cache for 5 minutes; Long keeps cache for 1 hour on Anthropic and 24 hours on OpenAI Responses."
             >
               <SettingsSegmentedControl
                 aria-label="Prompt cache retention"
@@ -144,9 +145,10 @@ function ContextSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
+              help="Optional ceiling below the model window. Leave blank for automatic limits."
               htmlFor="context-input-budget-cap"
               title="Input token limit"
-              tooltip="Optional ceiling (4,096–2,000,000 tokens) to narrow the application input budget below the model window. Leave blank for automatic model limits."
+              tooltip="Accepts 4,096 to 2,000,000 tokens."
             >
               <SettingsNumberInput
                 aria-label="Input token limit in tokens"
@@ -167,9 +169,9 @@ function ContextSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
+              help="Reminds the assistant near step or context limits so it can wrap up cleanly."
               htmlFor="context-runtime-meter"
               title="Limit reminders"
-              tooltip="Reminds the assistant when it approaches step or context limits so it can wrap up or compact cleanly."
             >
               <Toggle
                 aria-label="Limit reminders"

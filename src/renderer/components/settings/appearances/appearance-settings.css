@@ -1,15 +1,46 @@
+.appearance-settings__workspace {
+  container-name: appearance-workspace;
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.appearance-settings__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.75rem;
+  min-width: 0;
+}
+
+.appearance-settings__controls {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+
+.appearance-settings__preview-pane {
+  min-width: 0;
+}
+
+@container appearance-workspace (width >= 56rem) {
+  .appearance-settings__layout {
+    grid-template-columns: minmax(0, 1fr) 21rem;
+    align-items: start;
+  }
+
+  .appearance-settings__preview-pane {
+    position: sticky;
+    top: 1.25rem;
+  }
+}
+
 .appearance-settings__panel {
   container-name: appearance-panel;
   container-type: inline-size;
   min-width: 0;
 }
 
-.appearance-settings__theme-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-
+.appearance-settings__theme-cards,
 .appearance-settings__cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -29,13 +60,6 @@
   .appearance-settings__theme-card:hover,
   .appearance-settings__preset-card:hover {
     transform: translateY(-1.5px);
-  }
-
-  .appearance-settings__theme-card[data-state="unchecked"]:not([data-ink-ready]):hover,
-  .appearance-settings__preset-card[data-state="unchecked"]:not([data-ink-ready]):hover {
-    border-color: var(--border-default);
-    background-color: var(--surface-hover);
-    box-shadow: var(--shadow-sm);
   }
 }
 
@@ -57,53 +81,30 @@
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  font-size: 0.8125rem;
+  font-size: var(--type-ui, 0.8125rem);
   font-weight: 500;
   color: var(--text-primary);
 }
 
-/* Miniature architectural surface previews derived purely from semantic tokens. */
+/* Fixed neutral schematic palettes for Light/Dark thumbnails (preview exemption in docs/styling.md)
+   so colorful presets like Palenight or Rose Pine Dawn never tint the mode schematics. */
 .appearance-settings__theme-preview,
 .appearance-settings__split-half {
-  --preview-desk: var(--surface-sidebar);
-  --preview-paper: var(--surface-tertiary);
-  --preview-card: var(--surface-primary);
-  --preview-ink: var(--text-primary);
-  --preview-muted: var(--text-tertiary);
-  --preview-rule: var(--border-subtle);
+  --preview-desk: #f3f2ec;
+  --preview-card: #ffffff;
+  --preview-ink: #1e1e1c;
+  --preview-muted: #76756f;
+  --preview-rule: rgb(20 20 19 / 0.12);
   --preview-accent: var(--brand);
 }
 
 .appearance-settings__theme-preview[data-preview-mode="dark"],
 .appearance-settings__split-half[data-preview-mode="dark"] {
-  --preview-desk: var(--text-primary);
-  --preview-paper: color-mix(in srgb, var(--text-primary) 92%, var(--surface-secondary));
-  --preview-card: color-mix(in srgb, var(--text-primary) 84%, var(--surface-primary));
-  --preview-ink: var(--text-inverse);
-  --preview-muted: color-mix(in srgb, var(--text-inverse) 62%, var(--text-primary));
-  --preview-rule: color-mix(in srgb, var(--text-inverse) 18%, transparent);
-  --preview-accent: var(--brand);
-}
-
-.dark .appearance-settings__theme-preview[data-preview-mode="dark"],
-.dark .appearance-settings__split-half[data-preview-mode="dark"] {
-  --preview-desk: var(--surface-sidebar);
-  --preview-paper: var(--surface-tertiary);
-  --preview-card: var(--surface-primary);
-  --preview-ink: var(--text-primary);
-  --preview-muted: var(--text-tertiary);
-  --preview-rule: var(--border-subtle);
-  --preview-accent: var(--brand);
-}
-
-.dark .appearance-settings__theme-preview[data-preview-mode="light"],
-.dark .appearance-settings__split-half[data-preview-mode="light"] {
-  --preview-desk: color-mix(in srgb, var(--text-primary) 88%, var(--surface-secondary));
-  --preview-paper: color-mix(in srgb, var(--text-primary) 95%, var(--surface-tertiary));
-  --preview-card: var(--text-primary);
-  --preview-ink: var(--text-inverse);
-  --preview-muted: color-mix(in srgb, var(--text-inverse) 56%, var(--text-primary));
-  --preview-rule: color-mix(in srgb, var(--text-inverse) 16%, transparent);
+  --preview-desk: #1c1c1a;
+  --preview-card: #2c2c29;
+  --preview-ink: #f4f3ee;
+  --preview-muted: #9b9991;
+  --preview-rule: rgb(255 255 255 / 0.14);
   --preview-accent: var(--brand);
 }
 
@@ -296,6 +297,15 @@
   height: 0.625rem;
   border: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent);
   border-radius: var(--radius-pill);
+}
+
+/* Re-establish comfortable defaults on the live preview so monotonic compact < calm < comfortable
+   holds even when an enclosing host sets a denser data-density attribute. */
+.appearance-settings__preview[data-density="comfortable"] {
+  --chat-turn-gap: 2.25rem;
+  --chat-item-gap: 1.125rem;
+  --chat-bubble-px: 1.125rem;
+  --chat-bubble-py: 0.6875rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

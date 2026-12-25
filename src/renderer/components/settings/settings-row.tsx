@@ -12,6 +12,7 @@ interface SettingsRowProps {
   title: React.ReactNode
   tooltip?: React.ReactNode
   tooltipLabel?: string
+  description?: React.ReactNode
   help?: React.ReactNode
   badge?: React.ReactNode
   htmlFor?: string
@@ -24,6 +25,7 @@ function SettingsRow({
   title,
   tooltip,
   tooltipLabel,
+  description,
   help,
   badge,
   htmlFor,
@@ -33,14 +35,17 @@ function SettingsRow({
 }: SettingsRowProps): React.JSX.Element {
   const titleNode = htmlFor ? (
     <label
-      className="cursor-pointer text-[13.5px] leading-snug font-medium text-text-primary"
+      className="cursor-pointer text-[13px] leading-snug font-medium text-text-primary"
       htmlFor={htmlFor}
     >
       {title}
     </label>
   ) : (
-    <div className="text-[13.5px] leading-snug font-medium text-text-primary">{title}</div>
+    <div className="text-[13px] leading-snug font-medium text-text-primary">{title}</div>
   )
+
+  const descriptionNode = description ?? help
+  const secondaryHelpNode = description && help && help !== description ? help : null
 
   const handleRowClick: React.MouseEventHandler<HTMLDivElement> | undefined = htmlFor
     ? (event) => {
@@ -82,10 +87,10 @@ function SettingsRow({
   return (
     <div
       className={joinClasses(
-        'flex flex-wrap justify-between gap-x-5 gap-y-2 px-4 py-3',
+        'flex flex-wrap justify-between gap-x-5 gap-y-2 px-4',
         align === 'start' ? 'items-start' : 'items-center',
         htmlFor &&
-          'cursor-pointer transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none',
+          '-my-1.5 cursor-pointer py-1.5 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none',
         className
       )}
       onClick={handleRowClick}
@@ -96,8 +101,15 @@ function SettingsRow({
           {tooltip ? <SettingsHelpTip content={tooltip} label={tooltipLabel} /> : null}
           {badge}
         </div>
-        {help ? (
-          <div className="mt-0.5 text-xs leading-relaxed text-text-tertiary">{help}</div>
+        {descriptionNode ? (
+          <div className="mt-1 max-w-[46ch] text-[12px] leading-[1.45] text-text-tertiary">
+            {descriptionNode}
+          </div>
+        ) : null}
+        {secondaryHelpNode ? (
+          <div className="mt-1 max-w-[46ch] text-[12px] leading-[1.45] text-text-tertiary">
+            {secondaryHelpNode}
+          </div>
         ) : null}
       </div>
       <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2">{children}</div>

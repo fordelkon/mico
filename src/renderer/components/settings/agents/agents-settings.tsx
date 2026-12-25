@@ -32,6 +32,7 @@ import {
   type SegmentedOption,
   SettingsNumberInput,
   SettingsSegmentedControl,
+  settingsEntityListClass,
   settingsRowListClass
 } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
@@ -155,6 +156,28 @@ const MAX_APPEND_PROMPT_LENGTH = 4000
 const MAX_PROFILES = 20
 const PROFILES_VISIBLE_CAP = 8
 
+function AdvancedSubgroupHeading({
+  title,
+  first = false
+}: {
+  title: string
+  first?: boolean
+}): React.JSX.Element {
+  return (
+    <div
+      aria-level={4}
+      className={
+        first
+          ? 'px-4 pt-0.5 text-[11px] font-semibold tracking-eyebrow uppercase text-text-tertiary'
+          : 'border-t border-border-hairline px-4 pt-4 text-[11px] font-semibold tracking-eyebrow uppercase text-text-tertiary'
+      }
+      role="heading"
+    >
+      {title}
+    </div>
+  )
+}
+
 function ResearchLimitRow({
   spec,
   value,
@@ -167,7 +190,7 @@ function ResearchLimitRow({
   const inputId = React.useId()
 
   return (
-    <SettingsRow htmlFor={inputId} title={spec.label} tooltip={spec.tooltip}>
+    <SettingsRow help={spec.tooltip} htmlFor={inputId} title={spec.label}>
       <SettingsNumberInput
         aria-label={`${spec.label} (${spec.unit})`}
         coarseStep={spec.coarseStep}
@@ -242,7 +265,7 @@ function ExecutionLimitRow({
   const inputId = React.useId()
 
   return (
-    <SettingsRow htmlFor={inputId} title={spec.label} tooltip={spec.tooltip}>
+    <SettingsRow help={spec.tooltip} htmlFor={inputId} title={spec.label}>
       <SettingsNumberInput
         aria-label={`${spec.label} (${spec.unit})`}
         clearLabel={`Set ${spec.label.toLowerCase()} to unlimited`}
@@ -275,9 +298,9 @@ function TurnBudgetsSection({
   return (
     <SettingsSectionCard
       contentClassName={settingsRowListClass}
+      description="Leave a field empty for no limit. Each new turn starts a fresh budget."
       padded={false}
       title="Turn budgets"
-      tooltip="Leave a field empty for no limit. Each new turn starts a fresh budget."
     >
       {EXECUTION_LIMITS.map((spec) => (
         <ExecutionLimitRow
@@ -398,9 +421,9 @@ function CodingHarnessSection({
   return (
     <SettingsSectionCard contentClassName={settingsRowListClass} padded={false} title="Code checks">
       <SettingsRow
+        help="Validate edit targets before retrying failed changes and break repetitive loops."
         htmlFor={editFeedbackId}
         title="Retry failed edits"
-        tooltip="Validate edit targets before retrying failed changes and break repetitive loops."
       >
         <Toggle
           aria-label="Retry failed edits"
@@ -413,9 +436,9 @@ function CodingHarnessSection({
         />
       </SettingsRow>
       <SettingsRow
+        help="Include git status, project layout, and tooling at the start of each turn."
         htmlFor={snapshotId}
         title="Include workspace summary"
-        tooltip="Include git status, project layout, and tooling at the start of each turn."
       >
         <Toggle
           aria-label="Include workspace summary"
@@ -428,9 +451,9 @@ function CodingHarnessSection({
         />
       </SettingsRow>
       <SettingsRow
+        help="Require fresh test or check results after code edits before completing a turn."
         htmlFor={verifyId}
         title="Verify before finishing"
-        tooltip="Require fresh test or check results after code edits before completing a turn."
       >
         <Toggle
           aria-label="Verify before finishing"
@@ -453,10 +476,12 @@ function CodingHarnessSection({
         resetLabel="Reset advanced"
         title="Advanced"
       >
+        <AdvancedSubgroupHeading first title="Phase thinking" />
+
         <SettingsRow
+          help="Use deeper thinking for planning and verification, and lighter thinking while writing code."
           htmlFor={phaseThinkingId}
           title="Adjust thinking by phase"
-          tooltip="Use deeper thinking for planning and verification, and lighter thinking while writing code."
         >
           <Toggle
             aria-label="Adjust thinking by phase"
@@ -579,10 +604,11 @@ function CodingHarnessSection({
 
         {harness.verificationGate.enabled ? (
           <>
+            <AdvancedSubgroupHeading title="Verification tuning" />
             <SettingsRow
+              help="Block edits that skip tests, silence assertions, or weaken lint checks."
               htmlFor={antiCheatId}
               title="Block test shortcuts"
-              tooltip="Block edits that skip tests, silence assertions, or weaken lint checks."
             >
               <Toggle
                 aria-label="Block test shortcuts"
@@ -747,10 +773,11 @@ function CodingHarnessSection({
           </>
         ) : null}
 
+        <AdvancedSubgroupHeading title="Second-pass reviewer" />
         <SettingsRow
+          help="Run an independent review of code changes against your request before finishing."
           htmlFor={reviewerId}
           title="Second-pass reviewer"
-          tooltip="Run an independent review of code changes against your request before finishing."
         >
           <Toggle
             aria-label="Second-pass reviewer"
@@ -846,10 +873,8 @@ function CodingHarnessSection({
           </>
         ) : null}
 
-        <SettingsRow
-          title="System prompt style"
-          tooltip="Base instruction style used on new turns."
-        >
+        <AdvancedSubgroupHeading title="Prompt & turn budgets" />
+        <SettingsRow help="Base instruction style used on new turns." title="System prompt style">
           <SettingsSegmentedControl
             aria-label="System prompt style"
             onValueChange={(promptPreset) => void patch({ promptPreset })}
@@ -858,10 +883,10 @@ function CodingHarnessSection({
           />
         </SettingsRow>
 
-        <div className="space-y-2 px-4 py-3.5">
+        <div className="space-y-2 px-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <label className="text-[13.5px] font-medium text-text-primary" htmlFor={appendId}>
+              <label className="text-[13px] font-medium text-text-primary" htmlFor={appendId}>
                 Extra system instructions
               </label>
               <SettingsHelpTip
@@ -937,9 +962,9 @@ function CodingHarnessSection({
           ) : null}
         </div>
 
-        <div className="space-y-2.5 px-4 py-3.5">
+        <div className="space-y-2.5 px-4">
           <div className="flex items-center gap-1.5">
-            <p className="text-[13.5px] font-medium text-text-primary">Exclude built-in tools</p>
+            <p className="text-[13px] font-medium text-text-primary">Exclude built-in tools</p>
             <SettingsHelpTip
               content="Remove specific tools from new turns. Excluded tools cannot be called even when permitted."
               label="About excluding built-in tools"
@@ -1194,7 +1219,7 @@ function ProfileRow({
           {active ? <span className="size-2 rounded-full bg-brand" /> : null}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] leading-snug font-medium text-text-primary wrap-anywhere">
+          <span className="block text-[13px] leading-snug font-medium text-text-primary wrap-anywhere">
             {name}
           </span>
           <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-text-tertiary">
@@ -1227,7 +1252,10 @@ function AgentsSettings(): React.JSX.Element {
   const sharedContextId = React.useId()
 
   return (
-    <PolicyPage title="Agents">
+    <PolicyPage
+      description="Configure research workers, automated code verification, and turn budgets."
+      title="Agents"
+    >
       {(value, _update, saving, error, patch) => {
         const { research } = value
         const changeResearch = (delta: Partial<Research>): Promise<boolean> =>
@@ -1241,14 +1269,14 @@ function AgentsSettings(): React.JSX.Element {
           <>
             <SettingsSectionCard
               contentClassName={settingsRowListClass}
+              description="Read-only workers use the chat model to investigate workspace questions."
               padded={false}
               title="Research workers"
-              tooltip="Read-only workers use the chat model to investigate workspace questions."
             >
               <SettingsRow
+                help="Allow Mico to send read-only research assignments to parallel workers."
                 htmlFor={delegationId}
                 title="Enable delegation"
-                tooltip="Allow Mico to send read-only research assignments to parallel workers."
               >
                 <Toggle
                   aria-label="Enable delegation"
@@ -1261,9 +1289,9 @@ function AgentsSettings(): React.JSX.Element {
               {research.enabled ? (
                 <>
                   <SettingsRow
+                    help="Workers inherit conversation history. Turn off to send only the assignment and workspace guidance."
                     htmlFor={sharedContextId}
                     title="Allow shared context"
-                    tooltip="Workers inherit conversation history. Turn off to send only the assignment, profile, and workspace guidance."
                   >
                     <Toggle
                       aria-label="Allow shared context"
@@ -1299,10 +1327,10 @@ function AgentsSettings(): React.JSX.Element {
                     Add profile
                   </Button>
                 }
-                contentClassName={settingsRowListClass}
+                contentClassName={settingsEntityListClass}
+                description="Instructions sent to read-only workers. Up to 20 custom profiles."
                 padded={false}
                 title="Research profiles"
-                tooltip="Instructions sent to read-only workers. Up to 20 custom profiles."
               >
                 <ProfileRow
                   active={research.selected === null}

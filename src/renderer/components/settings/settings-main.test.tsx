@@ -759,4 +759,86 @@ describe('SettingsMain', () => {
       expect(claudeImg).not.toHaveClass('dark:invert')
     })
   })
+
+  it('user toggles models in sequence when provider is disabled, then rows stay stationary and Test stays accessible', async () => {
+    const user = userEvent.setup()
+    persistedLibrary = {
+      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434', enabled: false }],
+      customProviders: [],
+      enabledProviderIds: [],
+      models: [
+        {
+          displayName: 'Alpha model',
+          enabled: false,
+          id: 'ollama:alpha',
+          modelId: 'alpha',
+          provider: 'ollama'
+        },
+        {
+          displayName: 'Beta model',
+          enabled: false,
+          id: 'ollama:beta',
+          modelId: 'beta',
+          provider: 'ollama'
+        }
+      ],
+      selectedModelId: 'ollama:alpha',
+      selectedProviderId: 'ollama'
+    }
+
+    renderSettings()
+    await waitForOllama()
+
+    expect(screen.getByRole('button', { name: 'Test Ollama model' })).toBeEnabled()
+    expect(screen.getByText('0 enabled / 2 models')).toBeVisible()
+    expect(screen.getByText('Default')).toBeVisible()
+
+    await user.click(screen.getByRole('switch', { name: 'Enable Beta model' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('1 enabled / 2 models')).toBeVisible()
+    })
+    const modelSwitches = within(screen.getByLabelText('Ollama fetched models')).getAllByRole(
+      'switch'
+    )
+    expect(modelSwitches.map((node) => node.getAttribute('aria-label'))).toEqual([
+      'Enable Alpha model',
+      'Enable Beta model'
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'Enabled' }))
+    expect(screen.getByText('Beta model')).toBeVisible()
+    expect(screen.queryByText('Alpha model')).not.toBeInTheDocument()
+  })
+
+  it('user picks a quick template when adding a custom provider, then connection fields and format prefill', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    await user.click(await screen.findByRole('button', { name: 'Add provider' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add custom provider' })
+    await user.click(within(dialog).getByRole('button', { name: 'Use Anthropic template' }))
+
+    expect(within(dialog).getByLabelText('Provider name')).toHaveValue('Anthropic')
+    expect(within(dialog).getByLabelText('Base URL')).toHaveValue('https://api.anthropic.com/v1')
+    expect(within(dialog).getByRole('button', { name: 'API format' })).toHaveTextContent(
+      'Anthropic Messages'
+    )
+  })
+
+  it('user moves focus to detail pane when provider search has text, then query stays active', async () => {
+    const user = userEvent.setup()
+    persistedLibrary = {
+      ...persistedLibrary,
+      customProviders: [exampleAiCustomProvider]
+    }
+    renderSettings()
+
+    await user.click(await screen.findByRole('button', { name: 'Search providers' }))
+    const searchBox = screen.getByRole('searchbox', { name: 'Search providers' })
+    await user.type(searchBox, 'Example')
+    await user.click(screen.getByLabelText('Base URL'))
+
+    expect(screen.getByRole('searchbox', { name: 'Search providers' })).toHaveValue('Example')
+  })
 })

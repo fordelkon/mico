@@ -182,4 +182,32 @@ describe('McpSettings', () => {
     expect(await screen.findByText('No servers configured')).toBeVisible()
     expect(mcpApi.remove).toHaveBeenCalledWith(savedServer.id)
   })
+
+  it('user rediscovers tools when an earlier selection is unchanged, then kept tools stay selected and enabled', async () => {
+    mcpApi.list.mockResolvedValue([savedServer])
+    mcpApi.discover.mockResolvedValue({
+      ...discovery,
+      catalogId: crypto.randomUUID(),
+      tools: [...discovery.tools, { name: 'status', description: 'Check live server health.' }]
+    })
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    await user.click(await screen.findByRole('button', { name: 'Edit Build service' }))
+    await user.click(screen.getByRole('button', { name: 'Discover tools' }))
+
+    expect(await screen.findByText('Added tools: status')).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: 'lookup' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Enable server' })).toBeChecked()
+  })
+
+  it('user opens Add server when tools are not discovered yet, then Save server shows a discovery hint', async () => {
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    await user.click(await screen.findByRole('button', { name: 'Add server' }))
+
+    expect(screen.getByText('Discover tools first to save')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Save server' })).toBeDisabled()
+  })
 })

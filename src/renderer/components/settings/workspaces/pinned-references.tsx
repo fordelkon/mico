@@ -28,6 +28,17 @@ import * as React from 'react'
 import { SettingsAlert, SettingsRowsSkeleton } from '../settings-shell'
 import { withProjectSettings } from './project-options'
 
+type KeyedReference = PinnedReference & {
+  id: string
+}
+
+function withReferenceIds(references: readonly PinnedReference[]): KeyedReference[] {
+  return references.map((reference) => ({
+    ...reference,
+    id: crypto.randomUUID()
+  }))
+}
+
 function PinnedReferences({
   project,
   onClose
@@ -36,11 +47,19 @@ function PinnedReferences({
   onClose: () => void
 }): React.JSX.Element {
   const { value, update, saving, error, reload } = usePreferences('workspace')
-  const [draft, setDraft] = React.useState<PinnedReference[]>()
+  const [draft, setDraft] = React.useState<KeyedReference[]>()
   const [issue, setIssue] = React.useState<string>()
   const [picking, setPicking] = React.useState(false)
 
-  const items = draft ?? value?.projects.find(({ id }) => id === project.id)?.references ?? []
+  const persistedReferences = React.useMemo(
+    () => value?.projects.find(({ id }) => id === project.id)?.references ?? [],
+    [project.id, value]
+  )
+  const initialKeyedItems = React.useMemo(
+    () => withReferenceIds(persistedReferences),
+    [persistedReferences]
+  )
+  const items = draft ?? initialKeyedItems
   const count = items.reduce((sum, item) => sum + item.content.length, 0)
   const overLimit = count > MAX_REFERENCE_CHARS
   const usagePercent = Math.min(100, (count / MAX_REFERENCE_CHARS) * 100)
@@ -65,7 +84,11 @@ function PinnedReferences({
       }
       setDraft([
         ...items,
-        ...picked.map(({ name, text }) => ({ name: name.slice(0, 255), content: text }))
+        ...picked.map(({ name, text }) => ({
+          id: crypto.randomUUID(),
+          name: name.slice(0, 255),
+          content: text
+        }))
       ])
     } catch {
       setIssue('Could not read the selected files. Choose smaller text files and try again.')
@@ -76,12 +99,13 @@ function PinnedReferences({
 
   const addNote = (): void => {
     setIssue(undefined)
-    setDraft([...items, { name: '', content: '' }])
+    setDraft([...items, { id: crypto.randomUUID(), name: '', content: '' }])
   }
 
   const save = async (): Promise<void> => {
     if (!value || !draft || invalid) return
-    if (await update(withProjectSettings(value, project.id, { references: draft }))) {
+    const references: PinnedReference[] = draft.map(({ name, content }) => ({ name, content }))
+    if (await update(withProjectSettings(value, project.id, { references }))) {
       onClose()
     }
   }
@@ -188,14 +212,14 @@ function PinnedReferences({
                   {items.map((item, index) => {
                     const change = (patch: Partial<PinnedReference>): void => {
                       setDraft(
-                        items.map((entry, itemIndex) =>
-                          itemIndex === index ? { ...entry, ...patch } : entry
+                        items.map((entry) =>
+                          entry.id === item.id ? { ...entry, ...patch } : entry
                         )
                       )
                     }
 
                     return (
-                      <div className="space-y-2.5 py-3.5 first:pt-0 last:pb-0" key={index}>
+                      <div className="space-y-2.5 py-3.5 first:pt-0 last:pb-0" key={item.id}>
                         <div className="flex items-center gap-2">
                           <span
                             aria-hidden="true"
@@ -216,9 +240,7 @@ function PinnedReferences({
                             aria-label={`Remove reference ${index + 1}`}
                             className="shrink-0 rounded-lg text-text-secondary transition-[background-color,color] duration-150 ease-ll-out hover:bg-danger-surface hover:text-danger motion-reduce:transition-none"
                             ink={false}
-                            onClick={() =>
-                              setDraft(items.filter((_, itemIndex) => itemIndex !== index))
-                            }
+                            onClick={() => setDraft(items.filter((entry) => entry.id !== item.id))}
                             size="icon-sm"
                             type="button"
                             variant="ghost"

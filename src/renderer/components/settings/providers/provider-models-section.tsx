@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   Empty,
   EmptyContent,
@@ -18,16 +19,27 @@ import {
   useProviderLibraryActions,
   useProviderLibraryState
 } from '@renderer/components/providers/provider-library'
-import { useListReorderAnimation } from '@renderer/hooks/use-list-reorder-animation'
 import { sortByEnabledOrder } from '@renderer/utils/enabled-order'
 import type { ModelProvider, ProviderConfiguration } from '@shared/data/schemas/provider'
 import { DownloadIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 
+import {
+  type SegmentedOption,
+  SettingsSegmentedControl,
+  settingsEntityListClass
+} from '../settings-controls'
 import { SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 import { ModelDialog, type ModelEditor } from './model-dialog'
 
 const INITIAL_VISIBLE_MODELS = 8
+
+type ModelFilter = 'all' | 'enabled'
+
+const MODEL_FILTER_OPTIONS: readonly SegmentedOption<ModelFilter>[] = [
+  { value: 'all', label: 'All' },
+  { value: 'enabled', label: 'Enabled' }
+]
 
 type ProviderStatus = { kind: 'error' | 'success'; message: string } | null
 
@@ -50,29 +62,43 @@ function ProviderModelsSection({
   const { library } = useProviderLibraryState()
   const [isFetchingModels, setIsFetchingModels] = React.useState(false)
   const [modelsSearch, setModelsSearch] = React.useState('')
+  const [modelFilter, setModelFilter] = React.useState<ModelFilter>('all')
   const [showAllModels, setShowAllModels] = React.useState(false)
   const [editor, setEditor] = React.useState<ModelEditor | null>(null)
-  const models = library.models.filter((model) => model.providerId === providerId)
-  const hasModels = models.length > 0
-  const query = modelsSearch.trim().toLowerCase()
-  const filteredModels = models.filter(
-    (model) =>
-      model.name.toLowerCase().includes(query) || model.modelId.toLowerCase().includes(query)
+
+  const models = React.useMemo(
+    () => library.models.filter((model) => model.providerId === providerId),
+    [library.models, providerId]
   )
-  const sortedModels = sortByEnabledOrder(
+
+  // Snapshot enabled order on mount so toggling models never moves rows out from under the cursor.
+  const [initialEnabledModelIds] = React.useState(() => library.enabledModelIds)
+
+  const hasModels = models.length > 0
+  const enabledCount = models.filter((model) => model.enabled).length
+  const query = modelsSearch.trim().toLowerCase()
+  const filteredModels = models.filter((model) => {
+    if (modelFilter === 'enabled' && !model.enabled) return false
+    if (
+      query &&
+      !model.name.toLowerCase().includes(query) &&
+      !model.modelId.toLowerCase().includes(query)
+    ) {
+      return false
+    }
+    return true
+  })
+  const orderedModels = sortByEnabledOrder(
     filteredModels,
-    library.enabledModelIds,
+    initialEnabledModelIds,
     (model) => model.id
   )
-  const canCollapseModels = !query && sortedModels.length > INITIAL_VISIBLE_MODELS
+  const canCollapseModels =
+    !query && modelFilter === 'all' && orderedModels.length > INITIAL_VISIBLE_MODELS
   const visibleModels =
     canCollapseModels && !showAllModels
-      ? sortedModels.slice(0, INITIAL_VISIBLE_MODELS)
-      : sortedModels
-  const modelOrderKey = visibleModels
-    .map((model) => `${model.id}:${model.enabled ? '1' : '0'}`)
-    .join('\0')
-  const modelReorderAnimation = useListReorderAnimation(modelOrderKey)
+      ? orderedModels.slice(0, INITIAL_VISIBLE_MODELS)
+      : orderedModels
 
   const fetchModels = async (): Promise<void> => {
     setIsFetchingModels(true)
@@ -140,11 +166,23 @@ function ProviderModelsSection({
       headingId="models-heading"
       headingLevel="h3"
       padded={false}
-      title="Models"
+      title={
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span>Models</span>
+          {hasModels ? (
+            <Badge className="font-normal tabular-nums" ink={false} size="sm" variant="secondary">
+              {enabledCount} enabled / {models.length} {models.length === 1 ? 'model' : 'models'}
+            </Badge>
+          ) : null}
+        </span>
+      }
     >
       {hasModels ? (
-        <div className="border-b border-border-hairline bg-surface-well px-4 py-3">
-          <InputGroup className="border-border-subtle bg-surface-primary shadow-none" ink={false}>
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-border-hairline bg-surface-well px-4 py-3">
+          <InputGroup
+            className="min-w-0 flex-1 basis-44 border-border-subtle bg-surface-primary shadow-none"
+            ink={false}
+          >
             <InputGroupAddon>
               <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
             </InputGroupAddon>
@@ -168,13 +206,19 @@ function ProviderModelsSection({
               </InputGroupAddon>
             ) : null}
           </InputGroup>
+          <SettingsSegmentedControl
+            aria-label={`Filter ${providerLabel} models`}
+            onValueChange={setModelFilter}
+            options={MODEL_FILTER_OPTIONS}
+            value={modelFilter}
+          />
         </div>
       ) : null}
       <div
         aria-label={`${providerLabel} fetched models`}
         className={
           !isFetchingModels && hasModels && visibleModels.length > 0
-            ? 'divide-y divide-border-hairline'
+            ? settingsEntityListClass
             : undefined
         }
       >
@@ -184,14 +228,34 @@ function ProviderModelsSection({
           visibleModels.length === 0 ? (
             <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
               <EmptyHeader>
-                <EmptyTitle>No matching models</EmptyTitle>
-                <EmptyDescription>No models match your search.</EmptyDescription>
+                <EmptyTitle>
+                  {modelFilter === 'enabled' && !query ? 'No enabled models' : 'No matching models'}
+                </EmptyTitle>
+                <EmptyDescription>
+                  {modelFilter === 'enabled' && !query
+                    ? 'Enable a model or switch back to All to browse available models.'
+                    : 'No models match your search.'}
+                </EmptyDescription>
               </EmptyHeader>
+              {modelFilter === 'enabled' && !query ? (
+                <EmptyContent>
+                  <Button
+                    ink={false}
+                    onClick={() => setModelFilter('all')}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    Show all models
+                  </Button>
+                </EmptyContent>
+              ) : null}
             </Empty>
           ) : (
             <>
               {visibleModels.map((model) => {
                 const summaryParts = modelSummaryParts(model)
+                const isDefaultModel = model.id === library.selectedModelId
                 return (
                   <div
                     className="group/model flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none"
@@ -209,16 +273,22 @@ function ProviderModelsSection({
                       )
                       setEditor({ model, trigger: editButton ?? undefined })
                     }}
-                    ref={modelReorderAnimation.itemRef(model.id)}
                   >
                     <div className="min-w-0 flex-1">
-                      <div
-                        className={`truncate text-[13px] font-medium ${
-                          model.enabled ? 'text-text-primary' : 'text-text-secondary'
-                        }`}
-                        title={model.name}
-                      >
-                        {model.name}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`truncate text-[13px] font-medium ${
+                            model.enabled ? 'text-text-primary' : 'text-text-secondary'
+                          }`}
+                          title={model.name}
+                        >
+                          {model.name}
+                        </span>
+                        {isDefaultModel ? (
+                          <Badge ink={false} size="sm" variant="secondary">
+                            Default
+                          </Badge>
+                        ) : null}
                       </div>
                       {summaryParts.length > 0 ? (
                         <div
@@ -252,7 +322,6 @@ function ProviderModelsSection({
                         checked={model.enabled}
                         ink={false}
                         onCheckedChange={(enabled) => {
-                          modelReorderAnimation.capture()
                           void toggleModel(model, enabled)
                         }}
                       />
@@ -269,7 +338,7 @@ function ProviderModelsSection({
                     type="button"
                     variant="ghost"
                   >
-                    {showAllModels ? 'Show fewer' : `Show all ${sortedModels.length} models`}
+                    {showAllModels ? 'Show fewer' : `Show all ${orderedModels.length} models`}
                   </Button>
                 </div>
               ) : null}

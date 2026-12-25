@@ -39,7 +39,6 @@ import { projectOptions } from '../workspaces/project-options'
 import { SkillDetailDialog } from './skill-detail-dialog'
 import { sourceLabels } from './skill-presentation'
 import { useSkillsCatalog } from './use-skills-catalog'
-import './skills-settings.css'
 
 type Skill = SkillCatalog['skills'][number]
 
@@ -424,6 +423,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
           </>
         }
         title="Skills"
+        description="Browse discovered skills, control active sources, and set trust policies."
       >
         {error ? (
           <SettingsAlert
@@ -494,8 +494,8 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
               title="Trust & extraction policy"
             >
               <SettingsRow
+                help="Control which skill trust grades can load on new turns. Rejected skills are always disabled."
                 title="Skill trust policy"
-                tooltip="Control which skill trust grades may load on new turns. Rejected skills are always disabled."
               >
                 <SettingsSegmentedControl
                   aria-label="Skill trust policy"
@@ -506,6 +506,7 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 />
               </SettingsRow>
               <SettingsRow
+                description="Propose a reusable workflow after checks pass. Approved skills run only when selected."
                 help={
                   value.disabledSources.includes('project-agents') ? (
                     <span id="extraction-help">
@@ -515,7 +516,6 @@ function SkillsSettings({ initialProjectId }: { initialProjectId?: string }): Re
                 }
                 htmlFor="skills-suggest-extraction"
                 title="Suggest reusable skills"
-                tooltip="After checks pass, Mico can propose a workflow for review. Approved skills stay in that workspace and run only when you select them."
               >
                 <Toggle
                   aria-describedby={

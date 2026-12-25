@@ -22,7 +22,7 @@ function GeneralSettings(): React.JSX.Element {
 
   const isMac = window.api?.windowControls?.platform === 'darwin'
   const closeToTrayTitle = isMac ? 'Keep running in menu bar' : 'Close to system tray'
-  const closeToTrayTooltip = isMac
+  const closeToTrayHelp = isMac
     ? 'Keep Mico running in the menu bar when you close the window.'
     : 'Keep Mico running in the system tray when you close the window.'
 
@@ -53,7 +53,10 @@ function GeneralSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell title="General">
+    <SettingsPageShell
+      description="Configure chat title generation and desktop window behavior."
+      title="General"
+    >
       {error ? (
         <SettingsAlert
           action={
@@ -93,14 +96,14 @@ function GeneralSettings(): React.JSX.Element {
                 <BackgroundModel
                   key={value.titleModel}
                   title="Title generation model"
-                  tooltip="Sends the first message to this model to name the chat. Unavailable models fall back to your conversation model."
+                  help="Names new chats from the first message. Falls back to the chat model if unavailable."
                   disabled={saving}
                   value={value.titleModel}
                   onChange={(titleModel) => void patch({ titleModel })}
                 />
                 <SettingsRow
+                  help="Applies only to title generation. Unsupported levels use the model default."
                   title="Title thinking depth"
-                  tooltip="Applies only to title generation. Unsupported levels use the model default."
                 >
                   <RadioSelect
                     align="end"
@@ -129,7 +132,7 @@ function GeneralSettings(): React.JSX.Element {
                     void patch({ titleInstructions: '' })
                   }}
                   resetDisabled={saving}
-                  contentClassName="divide-y-0 p-4"
+                  contentClassName="p-4"
                 >
                   <div className="flex w-full min-w-0 flex-col gap-2">
                     <Textarea
@@ -195,9 +198,9 @@ function GeneralSettings(): React.JSX.Element {
             title="Behavior"
           >
             <SettingsRow
+              help={closeToTrayHelp}
               htmlFor="general-close-to-tray"
               title={closeToTrayTitle}
-              tooltip={closeToTrayTooltip}
             >
               <Toggle
                 aria-label={closeToTrayTitle}
@@ -212,9 +215,9 @@ function GeneralSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
+              help="Prevents system sleep while a reply is running."
               htmlFor="general-keep-awake"
               title="Keep computer awake while working"
-              tooltip="Prevents system sleep while a reply is running."
             >
               <Toggle
                 aria-label="Keep computer awake while working"
@@ -229,9 +232,9 @@ function GeneralSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
+              help="Always ask before quitting. Active replies still prompt when off."
               htmlFor="general-confirm-quit"
               title="Confirm before quitting"
-              tooltip="Always ask before quitting Mico. When off, Mico still asks if a reply or summary is actively running."
             >
               <Toggle
                 aria-label="Confirm before quitting"

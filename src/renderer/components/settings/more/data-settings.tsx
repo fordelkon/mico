@@ -52,6 +52,7 @@ function DataSettings(): React.JSX.Element {
           Open folder
         </Button>
       }
+      description="Review local storage usage, export conversation backups, and clear caches."
       title="Data"
     >
       <SystemFeedback state={state} />
@@ -95,8 +96,8 @@ function DataSettings(): React.JSX.Element {
             title="Backups & cache"
           >
             <SettingsRow
+              help="Save an unencrypted backup of your conversations and history to a local folder."
               title="Conversation backup"
-              tooltip="Save an unencrypted backup of your conversations and history to a local folder."
             >
               <Button
                 disabled={state.busy || !data.sessions}
@@ -113,8 +114,8 @@ function DataSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
+              help="Clear cached web resources. Your conversations and settings stay on this device."
               title="Web cache"
-              tooltip="Clear cached web resources. Your conversations and settings stay on this device."
             >
               <AlertDialog>
                 <AlertDialogTrigger asChild>

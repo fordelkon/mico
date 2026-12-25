@@ -36,7 +36,10 @@ function NotificationsSettings(): React.JSX.Element {
   }
 
   return (
-    <SettingsPageShell title="Notifications">
+    <SettingsPageShell
+      description="Choose when Mico alerts you about completed replies, approvals, and errors."
+      title="Notifications"
+    >
       {error ? (
         <SettingsAlert
           action={
@@ -70,9 +73,9 @@ function NotificationsSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
+              help="Notifies when a tool call or command is waiting for your approval."
               htmlFor="notifications-approval"
               title="Approval required"
-              tooltip="Notifies when a tool call or command is waiting for your approval."
             >
               <Toggle
                 aria-label="Approval required"
@@ -103,9 +106,9 @@ function NotificationsSettings(): React.JSX.Element {
               title="Delivery"
             >
               <SettingsRow
+                help="Skips desktop alerts while the Mico window is focused."
                 htmlFor="notifications-background"
                 title="Only notify when inactive"
-                tooltip="Skips desktop alerts while the Mico window is focused."
               >
                 <Toggle
                   aria-label="Only notify when inactive"

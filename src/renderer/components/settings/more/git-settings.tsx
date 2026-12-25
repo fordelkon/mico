@@ -60,8 +60,8 @@ function WorktreeCommand(): React.JSX.Element {
   return (
     <SettingsSectionCard
       contentClassName="space-y-3.5"
+      description="Generate a command for a new branch in a sibling folder to run from your repository root."
       title="Worktree"
-      tooltip="Generate a command for a new branch in a sibling folder to run from your repository root."
     >
       <Field>
         <FieldLabel htmlFor="worktree-name">Branch and folder name</FieldLabel>
@@ -145,7 +145,10 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
   }
 
   return (
-    <SettingsPageShell title="Git">
+    <SettingsPageShell
+      description="Customize commit message conventions and generate worktree commands."
+      title="Git"
+    >
       {projectsError ? <SettingsAlert>{projectsError}</SettingsAlert> : null}
       {error ? (
         <SettingsAlert
@@ -181,15 +184,15 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
             />
           }
           contentClassName={settingsRowListClass}
+          description="Guide drafted commit messages without modifying your Git configuration."
           padded={false}
           title="Commit messages"
-          tooltip="Guide drafted commit messages without modifying your Git configuration."
         >
           {projectId ? (
             <SettingsRow
+              help="Inherit commit format, language, and instructions from global settings."
               htmlFor="inherit-git"
               title="Use global preferences"
-              tooltip="Inherit commit format, language, and instructions from global settings."
             >
               <Toggle
                 aria-label="Use global preferences"
@@ -202,7 +205,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
             </SettingsRow>
           ) : null}
           <fieldset
-            className={`min-w-0 ${settingsRowListClass} disabled:opacity-60`}
+            className="flex min-w-0 flex-col gap-5 disabled:opacity-60"
             disabled={inherited || saving}
           >
             <SettingsRow title="Commit format">
@@ -215,9 +218,9 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
               />
             </SettingsRow>
             <SettingsRow
+              help="Leave blank to match the repository's existing history."
               htmlFor="commit-language"
               title="Language"
-              tooltip="Leave blank to match the repository's existing history."
             >
               <Input
                 className="w-56 max-w-full"
@@ -229,7 +232,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                 value={settings.language}
               />
             </SettingsRow>
-            <div className="px-4 py-4">
+            <div className="px-4">
               <Field>
                 <FieldLabel htmlFor="commit-instructions">
                   Commit template or instructions
@@ -248,7 +251,10 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
             </div>
           </fieldset>
           {draft !== undefined || saved ? (
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline bg-surface-well px-4 py-3">
+            <div
+              className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline bg-surface-well px-4 py-3"
+              data-slot="settings-card-footer"
+            >
               {saved ? (
                 <span
                   className="mr-auto inline-flex items-center gap-1.5 text-xs text-success"

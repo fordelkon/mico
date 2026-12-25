@@ -72,16 +72,16 @@ function NetworkForm({
     <div className="space-y-4">
       <SettingsSectionCard
         contentClassName={settingsRowListClass}
+        description="Leave a timeout empty to use provider and system defaults. Changes apply to new requests."
         padded={false}
         title="Provider timeouts & retries"
-        tooltip="Leave a timeout empty to use provider and system defaults. Changes apply to new requests."
       >
         {fields.map(({ key, title, tooltip, emptyStartValue }) => {
           const inputId = `network-timeout-${key}`
           const currentValue = saved[key]
 
           return (
-            <SettingsRow htmlFor={inputId} key={key} title={title} tooltip={tooltip}>
+            <SettingsRow help={tooltip} htmlFor={inputId} key={key} title={title}>
               <SettingsNumberInput
                 aria-label={`${title} in seconds`}
                 clearLabel={`Reset ${title.toLowerCase()} timeout to default`}
@@ -110,9 +110,9 @@ function NetworkForm({
           title="Retries"
         >
           <SettingsRow
+            help="Total attempts per model step (1–10) for transient network, timeout, and rate-limit errors. Set to 1 to disable."
             htmlFor="network-retry-attempts"
             title="Max attempts"
-            tooltip="Total attempts per model step (1–10) for transient network, timeout, and rate-limit errors. Set to 1 to disable retries."
           >
             <SettingsNumberInput
               aria-label="Max attempts"
@@ -133,9 +133,9 @@ function NetworkForm({
 
           {saved.retry.maxAttempts > 1 ? (
             <SettingsRow
+              help="Initial wait (0–30,000 ms) before retrying; subsequent retries back off exponentially."
               htmlFor="network-retry-delay"
               title="Initial retry delay"
-              tooltip="Initial wait (0–30,000 ms) before retrying transient network or rate-limit errors; subsequent retries back off exponentially."
             >
               <SettingsNumberInput
                 aria-label="Initial retry delay in milliseconds"
@@ -177,7 +177,10 @@ function NetworkForm({
 function NetworkSettings(): React.JSX.Element {
   const state = useSystemSettings('network')
   return (
-    <SettingsPageShell title="Network">
+    <SettingsPageShell
+      description="Adjust provider request timeouts and retry backoff for transient errors."
+      title="Network"
+    >
       <SystemFeedback state={state} />
       {state.data?.kind === 'network' ? (
         <NetworkForm
