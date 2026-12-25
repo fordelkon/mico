@@ -25,7 +25,7 @@ type IconTooltipButtonProps = Omit<
   tooltipSideOffset?: React.ComponentProps<typeof TooltipContent>['sideOffset']
   /**
    * Hover delay in milliseconds before opening the tooltip. Inherits from an enclosing
-   * `TooltipProvider` when omitted, or falls back to 500ms when rendered standalone.
+   * `TooltipProvider` when omitted, or falls back to 400ms when rendered standalone.
    */
   tooltipDelayDuration?: number
   /**
@@ -39,7 +39,7 @@ type IconTooltipButtonProps = Omit<
   variant?: 'default' | 'outline' | 'secondary' | 'ghost' | 'destructive' | 'link'
 }
 
-/** An accessible icon button with a tooltip (top by default) and a 500ms standalone hover delay. */
+/** An accessible icon button with a tooltip (top by default) and a 400ms standalone hover delay. */
 function IconTooltipButton({
   icon,
   label,
@@ -54,7 +54,7 @@ function IconTooltipButton({
   ...props
 }: IconTooltipButtonProps) {
   return (
-    <EnsureTooltipProvider delayDuration={tooltipDelayDuration ?? 500}>
+    <EnsureTooltipProvider delayDuration={tooltipDelayDuration ?? 400} skipDelayDuration={300}>
       <Tooltip
         delayDuration={tooltipDelayDuration}
         disableHoverableContent
@@ -66,12 +66,7 @@ function IconTooltipButton({
           </Button>
         </TooltipTrigger>
         {tooltipDisabled ? null : (
-          <TooltipContent
-            align={tooltipAlign}
-            className="pointer-events-none zoom-in-[.98] zoom-out-[.98] data-[state=delayed-open]:animation-duration-150 data-[state=delayed-open]:[animation-timing-function:ease-out] data-[state=instant-open]:animation-duration-150 data-[state=instant-open]:[animation-timing-function:ease-out] data-[state=closed]:animation-duration-50 data-[state=closed]:[animation-timing-function:ease-out] motion-reduce:animate-none"
-            side={tooltipSide}
-            sideOffset={tooltipSideOffset}
-          >
+          <TooltipContent align={tooltipAlign} side={tooltipSide} sideOffset={tooltipSideOffset}>
             {tooltip}
           </TooltipContent>
         )}

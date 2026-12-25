@@ -4,6 +4,7 @@ export {
   alertRecipe
 } from './alert-ink'
 export {
+  type BadgeBorderTone,
   type BadgeParams,
   type BadgeSize,
   type BadgeTone,

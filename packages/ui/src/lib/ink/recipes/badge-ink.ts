@@ -27,10 +27,13 @@ export type BadgeVariant = (typeof badgeVariantList)[number]
 export type BadgeSize = (typeof badgeSizeList)[number]
 export type BadgeTone = (typeof badgeToneList)[number]
 
+export type BadgeBorderTone = 'success' | 'warning'
+
 export type BadgeParams = {
   variant: BadgeVariant
   size: BadgeSize
   tone?: BadgeTone
+  borderTone?: BadgeBorderTone
   tally?: number
   hoverable?: boolean
 }
@@ -55,7 +58,7 @@ export const badgeRecipe = defineRecipe<BadgeParams>({
   layers: ['rest', 'hover', 'focus'],
   lazy: ['focus'],
   pad: 12,
-  draw(ink, { w, h }, { variant, size, tone = 'marker', tally, hoverable }, ctx) {
+  draw(ink, { w, h }, { variant, size, tone = 'marker', borderTone, tally, hoverable }, ctx) {
     const r = h / 2
     const calm = ctx.calm
     ctx.lazy('focus', (fink) => focusRing(fink, 0, 0, w, h, { r }))
@@ -63,6 +66,19 @@ export const badgeRecipe = defineRecipe<BadgeParams>({
     const body = pillPoly(0.5, 0.5, w - 1, h - 1)
     const fillTone: PaintKey = tone
     const labelBase = h / 2 + LABEL_PX[size] * 0.56
+    const semanticOutlinePen =
+      borderTone === 'success'
+        ? calm
+          ? 'green.fine'
+          : 'greenfelt'
+        : borderTone === 'warning'
+          ? calm
+            ? 'orange.fine'
+            : 'orange'
+          : calm
+            ? 'pencil.fine'
+            : 'ink.fine'
+    const semanticOutlineOpts = borderTone === 'warning' ? { color: 'hi-deep' as const } : undefined
 
     ink.layer('rest', () => {
       const outlinePen = calm ? 'pencil.fine' : 'ink.fine'
@@ -88,7 +104,7 @@ export const badgeRecipe = defineRecipe<BadgeParams>({
           opts: { width: 0.8 }
         })
       } else if (variant === 'outline') {
-        box(ink, 0, 0, w, h, { pen: outlinePen, corner: r })
+        box(ink, 0, 0, w, h, { pen: semanticOutlinePen, corner: r, opts: semanticOutlineOpts })
       }
       if (tally) {
         const gh = tallyHeight(h)
@@ -116,10 +132,10 @@ export const badgeRecipe = defineRecipe<BadgeParams>({
       if (variant === 'outline') wash(ink, body, 'hi', { alpha: 0.5 })
       if (calm) {
         box(ink, 1, 1, w - 2, h - 2, {
-          pen: 'pencil.fine',
+          pen: variant === 'outline' ? semanticOutlinePen : 'pencil.fine',
           corner: r,
           loose: 0.6,
-          opts: { alpha: 0.7, simple: true }
+          opts: { ...semanticOutlineOpts, alpha: 0.7, simple: true }
         })
         return
       }

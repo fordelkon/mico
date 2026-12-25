@@ -7,15 +7,18 @@
 @import "@fontsource/noto-serif-sc/500.css";
 @import "@fontsource/noto-serif-sc/600.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 @import "./looseleaf-ink.css";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
   --brand: #d97757;
-  --brand-foreground: var(--text-inverse);
-  --brand-surface: color-mix(in srgb, var(--brand) 11%, transparent);
-  --brand-border: color-mix(in srgb, var(--brand) 32%, transparent);
+  --brand-ink: color-mix(in oklab, var(--brand) 68%, var(--text-primary));
+  --brand-ink-hover: color-mix(in oklab, var(--brand) 58%, var(--text-primary));
+  --brand-surface: color-mix(in oklab, var(--brand) 11%, transparent);
+  --brand-border: color-mix(in oklab, var(--brand) 32%, transparent);
+
   --surface-primary: #ffffff;
   --surface-secondary: #f5f4ed;
   --surface-tertiary: #faf9f5;
@@ -23,77 +26,85 @@
   --surface-user-message: #efede5;
   --surface-hover: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
   --surface-active: color-mix(in oklab, var(--text-primary) 9.5%, transparent);
-  --surface-well: color-mix(in srgb, var(--surface-secondary) 60%, var(--surface-primary));
-  --surface-well-strong: color-mix(in srgb, var(--surface-secondary) 85%, var(--surface-primary));
+  --surface-well: color-mix(in oklab, var(--surface-secondary) 60%, var(--surface-primary));
+  --surface-well-strong: color-mix(in oklab, var(--surface-secondary) 85%, var(--surface-primary));
+
   --text-primary: #141413;
   --text-secondary: #3d3d3a;
-  --text-tertiary: #73726c;
+  --text-tertiary: #6d6c66;
   --text-inverse: #ffffff;
-  --border-hairline: color-mix(in srgb, var(--text-primary) 6.5%, transparent);
-  --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
-  --border-default: color-mix(in srgb, var(--text-primary) 15%, transparent);
-  --border-strong: color-mix(in srgb, var(--text-primary) 28%, transparent);
+
+  --border-hairline: color-mix(in oklab, var(--text-primary) 6.5%, transparent);
+  --border-subtle: color-mix(in oklab, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in oklab, var(--text-primary) 15%, transparent);
+  --border-strong: color-mix(in oklab, var(--text-primary) 28%, transparent);
+
+  --shadow-rgb: 58 44 30;
   --surface-chamfer: inset 0 1px 0 rgb(255 255 255 / 0.7);
+  --elevation-hairline: 0 1px 2px 0 rgb(var(--shadow-rgb) / 0.06);
+  --elevation-sm:
+    0 1px 3px 0 rgb(var(--shadow-rgb) / 0.08), 0 1px 2px -1px rgb(var(--shadow-rgb) / 0.08);
+  --elevation-md:
+    0 4px 6px -1px rgb(var(--shadow-rgb) / 0.09), 0 2px 4px -2px rgb(var(--shadow-rgb) / 0.08);
+  --elevation-lg:
+    0 10px 15px -3px rgb(var(--shadow-rgb) / 0.1), 0 4px 6px -4px rgb(var(--shadow-rgb) / 0.08);
   --elevation-popover:
-    0 1px 2px rgb(var(--ll-shade) / 0.08), 0 8px 24px -6px rgb(var(--ll-shade) / 0.14);
+    0 1px 2px rgb(var(--shadow-rgb) / 0.08), 0 8px 24px -6px rgb(var(--shadow-rgb) / 0.14);
   --elevation-dialog:
-    0 2px 4px rgb(var(--ll-shade) / 0.08), 0 18px 40px -10px rgb(var(--ll-shade) / 0.2);
-  --sidebar-motion-duration: 250ms;
+    0 2px 4px rgb(var(--shadow-rgb) / 0.08), 0 18px 40px -10px rgb(var(--shadow-rgb) / 0.2);
+
   --danger: #7f2c28;
   --danger-surface: #f7ecec;
   --danger-border: #a73d39;
   --success: #2f6b45;
-  --success-surface: color-mix(in srgb, var(--success) 11%, var(--surface-primary));
+  --success-surface: color-mix(in oklab, var(--success) 11%, var(--surface-primary));
   --warning: #9a5b13;
-  --warning-surface: color-mix(in srgb, var(--warning) 11%, var(--surface-primary));
+  --warning-surface: color-mix(in oklab, var(--warning) 11%, var(--surface-primary));
+
   --font-family-sans:
-    "Segoe UI Variable", "Segoe UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
+    "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   --font-family-serif:
-    "Noto Serif SC", "Songti SC", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-family-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+    ui-serif, "Iowan Old Style", Georgia, "Noto Serif SC", "Songti SC", Cambria, "Times New Roman",
+    Times, serif;
+  --font-family-mono:
+    "JetBrains Mono Variable", ui-monospace, "PingFang SC", "Noto Sans SC", monospace;
   --font-family-stamp: "Kevin Sans", var(--font-family-sans);
+
+  --type-micro: 0.6875rem;
+  --type-caption: 0.75rem;
+  --type-ui: 0.8125rem;
+  --type-panel: 0.875rem;
+  --type-prose: 0.9375rem;
+  --type-title: 1.25rem;
+  --tracking-display: -0.028em;
+  --tracking-heading: -0.018em;
+  --tracking-eyebrow: 0.07em;
+  --tracking-normal: 0em;
+
+  --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --sidebar-motion-duration: 250ms;
+
   --radius: 0.75rem;
-  --radius-control: 0.5rem;
   --radius-panel: 0.75rem;
   --radius-composer: 1.25rem;
   --radius-message: 1.125rem;
   --radius-pill: 9999px;
+  --spacing: 0.25rem;
 
   --background: var(--surface-tertiary);
-  --foreground: var(--text-primary);
-  --card: var(--surface-secondary);
-  --card-foreground: var(--text-primary);
-  --popover: var(--surface-primary);
-  --popover-foreground: var(--text-primary);
-  --primary: var(--text-primary);
-  --primary-foreground: var(--text-inverse);
+  --card: color-mix(in oklab, var(--surface-primary) 86%, var(--surface-tertiary));
   --secondary: var(--surface-secondary);
-  --secondary-foreground: var(--text-primary);
   --muted: var(--surface-secondary);
-  --muted-foreground: var(--text-tertiary);
-  --accent: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
-  --accent-foreground: var(--text-primary);
-  --destructive: var(--danger);
-  --destructive-foreground: var(--text-inverse);
-  --border: var(--border-default);
-  --input: var(--border-default);
-  --ring: var(--text-primary);
-  --sidebar: var(--surface-sidebar);
-  --sidebar-foreground: var(--text-secondary);
-  --sidebar-primary: var(--text-primary);
-  --sidebar-primary-foreground: var(--text-inverse);
-  --sidebar-accent: color-mix(in oklab, var(--sidebar) 89%, var(--sidebar-foreground));
-  --sidebar-accent-foreground: var(--text-primary);
-  --sidebar-border: var(--border-subtle);
-  --sidebar-ring: var(--text-secondary);
-  --tracking-normal: 0em;
-  --spacing: 0.25rem;
 }
 
 .dark {
-  --brand-foreground: var(--text-inverse);
-  --brand-surface: color-mix(in srgb, var(--brand) 16%, transparent);
-  --brand-border: color-mix(in srgb, var(--brand) 38%, transparent);
+  --brand-ink: color-mix(in oklab, var(--brand) 82%, var(--text-primary));
+  --brand-ink-hover: color-mix(in oklab, var(--brand) 74%, var(--text-primary));
+  --brand-surface: color-mix(in oklab, var(--brand) 16%, transparent);
+  --brand-border: color-mix(in oklab, var(--brand) 38%, transparent);
+
   --surface-primary: #30302e;
   --surface-secondary: #262624;
   --surface-tertiary: #141413;
@@ -101,40 +112,58 @@
   --surface-user-message: #393936;
   --surface-hover: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
   --surface-active: color-mix(in oklab, var(--text-primary) 13%, transparent);
-  --surface-well: color-mix(in srgb, var(--surface-tertiary) 42%, var(--surface-primary));
-  --surface-well-strong: color-mix(in srgb, var(--surface-tertiary) 68%, var(--surface-primary));
+  --surface-well: color-mix(in oklab, var(--surface-tertiary) 42%, var(--surface-primary));
+  --surface-well-strong: color-mix(in oklab, var(--surface-tertiary) 68%, var(--surface-primary));
+
   --text-primary: #faf9f5;
   --text-secondary: #c2c0b6;
   --text-tertiary: #9c9a92;
   --text-inverse: #141413;
-  --border-hairline: color-mix(in srgb, var(--text-primary) 7.5%, transparent);
-  --border-subtle: color-mix(in srgb, var(--text-primary) 9%, transparent);
-  --border-default: color-mix(in srgb, var(--text-primary) 14%, transparent);
-  --border-strong: color-mix(in srgb, var(--text-primary) 26%, transparent);
+
+  --border-hairline: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
+  --border-subtle: color-mix(in oklab, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in oklab, var(--text-primary) 14%, transparent);
+  --border-strong: color-mix(in oklab, var(--text-primary) 26%, transparent);
+
+  --shadow-rgb: 0 0 0;
   --surface-chamfer: inset 0 1px 0 rgb(255 255 255 / 0.06);
-  --elevation-popover: var(--surface-chamfer), 0 12px 32px rgb(0 0 0 / 0.55);
-  --elevation-dialog: var(--surface-chamfer), 0 20px 48px rgb(0 0 0 / 0.65);
+  --elevation-hairline: 0 1px 2px 0 rgb(var(--shadow-rgb) / 0.28);
+  --elevation-sm:
+    0 1px 3px 0 rgb(var(--shadow-rgb) / 0.36), 0 1px 2px -1px rgb(var(--shadow-rgb) / 0.32);
+  --elevation-md:
+    0 4px 8px -1px rgb(var(--shadow-rgb) / 0.42), 0 2px 4px -2px rgb(var(--shadow-rgb) / 0.34);
+  --elevation-lg:
+    0 10px 20px -3px rgb(var(--shadow-rgb) / 0.48), 0 4px 8px -4px rgb(var(--shadow-rgb) / 0.36);
+  --elevation-popover: var(--surface-chamfer), 0 12px 32px rgb(var(--shadow-rgb) / 0.55);
+  --elevation-dialog: var(--surface-chamfer), 0 20px 48px rgb(var(--shadow-rgb) / 0.65);
+
   --danger: #ee8884;
   --danger-surface: #602a28;
   --danger-border: #cd5c58;
   --success: #7ec699;
-  --success-surface: color-mix(in srgb, var(--success) 16%, var(--surface-primary));
+  --success-surface: color-mix(in oklab, var(--success) 16%, var(--surface-primary));
   --warning: #e5b567;
-  --warning-surface: color-mix(in srgb, var(--warning) 16%, var(--surface-primary));
+  --warning-surface: color-mix(in oklab, var(--warning) 16%, var(--surface-primary));
 
   --background: var(--surface-secondary);
-  --foreground: var(--text-primary);
   --card: var(--surface-primary);
+  --secondary: color-mix(in oklab, var(--text-primary) 7%, var(--surface-primary));
+  --muted: var(--surface-tertiary);
+}
+
+/* Re-evaluate semantic aliases on both :root and .dark so nested .dark scopes recompute cleanly. */
+:root,
+.dark {
+  --brand-foreground: var(--text-inverse);
+  --foreground: var(--text-primary);
   --card-foreground: var(--text-primary);
   --popover: var(--surface-primary);
   --popover-foreground: var(--text-primary);
   --primary: var(--text-primary);
   --primary-foreground: var(--text-inverse);
-  --secondary: color-mix(in oklab, var(--text-primary) 7%, var(--surface-primary));
   --secondary-foreground: var(--text-primary);
-  --muted: var(--surface-tertiary);
   --muted-foreground: var(--text-tertiary);
-  --accent: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
+  --accent: var(--surface-hover);
   --accent-foreground: var(--text-primary);
   --destructive: var(--danger);
   --destructive-foreground: var(--text-inverse);
@@ -149,13 +178,21 @@
   --sidebar-accent-foreground: var(--text-primary);
   --sidebar-border: var(--border-subtle);
   --sidebar-ring: var(--text-secondary);
+
+  --shadow-hairline: var(--elevation-hairline);
+  --shadow-sm: var(--elevation-sm);
+  --shadow-md: var(--elevation-md);
+  --shadow-lg: var(--elevation-lg);
 }
 
 @theme inline {
   --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-ink-hover: var(--brand-ink-hover);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-surface: var(--brand-surface);
   --color-brand-border: var(--brand-border);
+
   --color-surface-primary: var(--surface-primary);
   --color-surface-secondary: var(--surface-secondary);
   --color-surface-tertiary: var(--surface-tertiary);
@@ -165,14 +202,17 @@
   --color-surface-active: var(--surface-active);
   --color-surface-well: var(--surface-well);
   --color-surface-well-strong: var(--surface-well-strong);
+
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-text-tertiary: var(--text-tertiary);
   --color-text-inverse: var(--text-inverse);
+
   --color-border-hairline: var(--border-hairline);
   --color-border-subtle: var(--border-subtle);
   --color-border-default: var(--border-default);
   --color-border-strong: var(--border-strong);
+
   --color-danger: var(--danger);
   --color-danger-surface: var(--danger-surface);
   --color-danger-border: var(--danger-border);
@@ -180,6 +220,7 @@
   --color-success-surface: var(--success-surface);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -199,6 +240,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -208,40 +250,13 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --color-ll-desk: var(--ll-desk);
-  --color-ll-desk-deep: var(--ll-desk-deep);
-  --color-ll-paper: var(--ll-paper);
-  --color-ll-paper-shade: var(--ll-paper-shade);
-  --color-ll-slip: var(--ll-slip);
-  --color-ll-card: var(--ll-card);
-  --color-ll-graph: var(--ll-graph);
-  --color-ll-kraft: var(--ll-kraft);
-  --color-ll-check: var(--ll-check);
-  --color-ll-pad: var(--ll-pad);
-  --color-ll-photo: var(--ll-photo);
   --color-ll-ink: var(--ll-ink);
   --color-ll-ink-soft: var(--ll-ink-soft);
-  --color-ll-ink-muted: var(--ll-ink-muted);
   --color-ll-ink-you: var(--ll-ink-you);
-  --color-ll-pencil: var(--ll-pencil);
   --color-ll-pencil-text: var(--ll-pencil-text);
-  --color-ll-pencil-mark: var(--ll-pencil-mark);
-  --color-ll-line: var(--ll-line);
-  --color-ll-line-soft: var(--ll-line-soft);
-  --color-ll-red: var(--ll-red);
-  --color-ll-green: var(--ll-green);
-  --color-ll-marker: var(--ll-marker);
-  --color-ll-orange-text: var(--ll-orange-text);
-  --color-ll-hi: var(--ll-hi);
-  --color-ll-hi-deep: var(--ll-hi-deep);
-  --color-ll-hi-select: var(--ll-hi-select);
   --color-ll-focus: var(--ll-focus);
   --color-ll-link: var(--ll-link);
   --color-ll-link-hover: var(--ll-link-hover);
-  --color-ll-check-ink: var(--ll-check-ink);
-  --color-ll-check-no: var(--ll-check-no);
-  --color-ll-tape: var(--ll-tape);
-  --color-ll-tape-edge: var(--ll-tape-edge);
 
   --font-sans: var(--font-family-sans);
   --font-serif: var(--font-family-serif);
@@ -256,35 +271,22 @@
   --radius-2xl: 16px;
   --radius-full: var(--radius-pill);
 
-  --shadow-hairline: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.08);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.08);
+  --shadow-hairline: var(--elevation-hairline);
+  --shadow-sm: var(--elevation-sm);
+  --shadow-md: var(--elevation-md);
+  --shadow-lg: var(--elevation-lg);
   --shadow-popover: var(--elevation-popover);
   --shadow-dialog: var(--elevation-dialog);
-  --shadow-ll-hair: var(--ll-shadow-hair);
-  --shadow-ll-loose: var(--ll-shadow-loose);
   --shadow-ll-lift: var(--ll-shadow-lift);
-  --shadow-ll-slip: var(--ll-shadow-slip);
-  --shadow-ll-card: var(--ll-shadow-card);
-  --shadow-ll-pad: var(--ll-shadow-pad);
   --shadow-ll-paper: var(--ll-shadow-paper);
-  --shadow-ll-sticky: var(--ll-shadow-sticky);
 
-  --spacing-ll-hit: var(--ll-hit);
-  --spacing-ll-hit-min: var(--ll-hit-min);
-
+  --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-ll-out: var(--ll-ease-out);
-  --ease-ll-settle: var(--ll-ease-settle);
-  --ease-ll-pop: var(--ll-ease-pop);
 
-  --tracking-heading: -0.015em;
-  --tracking-eyebrow: 0.06em;
-
-  --animate-ll-wipe: ll-wipe var(--ll-dur-draw) var(--ll-ease-out) both;
-  --animate-ll-draw: ll-draw var(--ll-dur-draw) var(--ll-ease-out) both;
-  --animate-ll-pop: ll-pop var(--ll-dur-pop) var(--ll-ease-pop) both;
-  --animate-ll-sheet-drop: ll-sheet-drop var(--ll-dur-sheet) var(--ll-ease-dialog) both;
+  --tracking-display: -0.028em;
+  --tracking-heading: -0.018em;
+  --tracking-eyebrow: 0.07em;
 }
 
 @layer base {

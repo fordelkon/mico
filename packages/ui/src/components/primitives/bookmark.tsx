@@ -126,7 +126,7 @@ function Bookmark({
       {...hostProps}
       {...props}
       className={cn(
-        'group/bookmark relative isolate inline-block shrink-0 cursor-pointer align-top outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
+        'group/bookmark relative isolate inline-block shrink-0 cursor-pointer align-top outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50 data-ink-ready:focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50',
         isPresetSize && BOOKMARK_SIZE_CLASS[size],
         RIBBON_SHADOW,
         FORCED_ON,

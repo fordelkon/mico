@@ -190,13 +190,27 @@ describe('ink component recipes', () => {
       )
       const disabled = renderFrame(buttonRecipe, { variant, size: 'sm', disabled: true })
 
-      expect(calm.parts.rest).toContain('<path')
+      expect(calm.parts.rest ?? '').toMatch(variant === 'ghost' ? /^$/ : /<path/)
       expect(calm.parts.hover).toContain('<path')
       expect(calm.parts.focus).toContain('<path')
       expect(calm.parts.pressed).toContain('<path')
-      expect(comfy.parts.rest).toContain('<path')
+      expect(comfy.parts.rest ?? '').toMatch(variant === 'ghost' ? /^$/ : /<path/)
       expect(disabled.parts.disabled).toContain('<path')
     }
+
+    const calmDefault = renderFrame(
+      buttonRecipe,
+      { variant: 'default', size: 'default' },
+      { density: 'calm' }
+    )
+    const calmSecondary = renderFrame(
+      buttonRecipe,
+      { variant: 'secondary', size: 'default' },
+      { density: 'calm' }
+    )
+    expect(calmDefault.parts.rest).toContain('var(--ll-ink-you)')
+    expect(calmSecondary.parts.rest).toContain('var(--ll-paper-shade)')
+    expect(calmSecondary.parts.rest).not.toContain('var(--ll-hi)')
 
     const wide = renderFrame(
       buttonRecipe,
@@ -360,6 +374,19 @@ describe('ink component recipes', () => {
       expect(fCalm.parts.hover).toContain('<path')
     }
 
+    const badgeSuccess = renderFrame(
+      badgeRecipe,
+      { variant: 'outline', size: 'default', borderTone: 'success' },
+      { w: 80, h: 24, density: 'calm' }
+    )
+    const badgeWarning = renderFrame(
+      badgeRecipe,
+      { variant: 'outline', size: 'default', borderTone: 'warning' },
+      { w: 80, h: 24, density: 'calm' }
+    )
+    expect(badgeSuccess.parts.rest).toContain('var(--ll-green)')
+    expect(badgeWarning.parts.rest).toContain('var(--ll-hi-deep)')
+
     const alertTones: readonly AlertTone[] = [
       'default',
       'destructive',
@@ -504,6 +531,7 @@ describe('ink component recipes', () => {
     for (const s of stamps) {
       expect(s.svg).toContain('var(--ll-')
       expect(s.svg).toContain('<text')
+      expect(s.svg).toContain('var(--font-stamp')
       expect(s.svg).toContain('ll-stamp-')
     }
     expect(stamps[0].svg).toContain('APPROVAL REQUIRED')

@@ -29,7 +29,8 @@ const badgeVariants = cva(
       },
       size: {
         sm: "h-5 px-2 text-xs leading-none has-[>svg:not([data-ink])]:ps-1.5 [&_svg:not([data-ink]):not([class*='size-'])]:size-3",
-        default: 'h-6 px-2.5 text-xs leading-none has-[>svg:not([data-ink])]:ps-2 calm:h-5.5',
+        default:
+          'h-6 px-2.5 text-xs leading-none has-[>svg:not([data-ink])]:ps-2 calm:h-5.5 compact:h-5',
         lg: "h-7 px-3 text-sm leading-none has-[>svg:not([data-ink])]:ps-2.5 [&_svg:not([data-ink]):not([class*='size-'])]:size-4"
       }
     },
@@ -98,6 +99,7 @@ function Badge({
       variant: RECIPE_VARIANT[v],
       size: s,
       tone,
+      borderTone: v === 'success' || v === 'warning' ? v : undefined,
       tally: tallied ? count : undefined,
       hoverable
     },

@@ -4,11 +4,8 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { Slot } from 'radix-ui'
 import * as React from 'react'
 
-const INK_SWIPE =
-  'hover:[&>svg[data-ink]_[data-part=swipe]]:animate-[ll-wipe_var(--ll-dur-sheet)_var(--ll-ease-out)_both]'
-
 const buttonVariants = cva(
-  "group/button relative isolate inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform,scale,translate] duration-150 ease-out outline-none select-none not-data-ink-ready:active:scale-[0.98] motion-reduce:not-data-ink-ready:active:scale-100 data-ink-ready:active:translate-y-(--ll-press-sink) motion-reduce:data-ink-ready:active:translate-y-0 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-none data-ink-ready:focus-visible:border-transparent data-ink-ready:focus-visible:ring-0 disabled:pointer-events-none disabled:opacity-50 data-ink-ready:disabled:text-(--ll-pencil-text) aria-disabled:pointer-events-none aria-disabled:opacity-50 data-ink-ready:aria-disabled:text-(--ll-pencil-text) aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+  "group/button relative isolate inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[transform,scale,opacity,color,background-color] duration-150 ease-ui-out outline-none select-none active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-none data-ink-ready:focus-visible:border-transparent data-ink-ready:focus-visible:ring-0 disabled:pointer-events-none disabled:opacity-50 data-ink-ready:disabled:text-(--ll-pencil-text) aria-disabled:pointer-events-none aria-disabled:opacity-50 data-ink-ready:aria-disabled:text-(--ll-pencil-text) aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg:not([data-ink])]:pointer-events-none [&_svg:not([data-ink])]:shrink-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -17,11 +14,12 @@ const buttonVariants = cva(
         outline:
           'border-border bg-transparent hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground data-ink-ready:hover:bg-transparent data-ink-ready:aria-expanded:bg-transparent',
         secondary:
-          'bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground data-ink-ready:hover:bg-transparent data-ink-ready:aria-expanded:bg-transparent',
-        ghost: `bg-transparent hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground data-ink-ready:hover:bg-transparent data-ink-ready:aria-expanded:bg-transparent ${INK_SWIPE}`,
+          'bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklab,var(--secondary),var(--foreground)_6%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground data-ink-ready:hover:bg-transparent data-ink-ready:aria-expanded:bg-transparent',
+        ghost:
+          'bg-transparent hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground data-ink-ready:hover:bg-transparent data-ink-ready:aria-expanded:bg-transparent',
         destructive:
           'border-danger-border bg-danger-surface text-danger hover:bg-danger-surface/90 focus-visible:border-danger-border focus-visible:ring-danger-border/40 data-ink-ready:text-destructive-foreground data-ink-ready:hover:bg-transparent',
-        link: `text-primary underline-offset-4 hover:underline data-ink-ready:hover:no-underline ${INK_SWIPE}`
+        link: 'text-primary underline-offset-4 hover:underline data-ink-ready:hover:no-underline'
       },
       size: {
         default:

@@ -19,9 +19,6 @@ const TabsContext = React.createContext<TabsContextValue>({
   ink: true
 })
 
-const WIPE_WHEN_ACTIVE =
-  'data-[state=active]:[&>svg_[data-part=swipe]]:animate-[ll-wipe_var(--ll-dur-sheet)_var(--ll-ease-out)_both]'
-
 export type TabsProps = React.ComponentProps<typeof TabsPrimitive.Root> & {
   ink?: boolean
 }
@@ -52,8 +49,8 @@ const tabsListVariants = cva(
     variants: {
       variant: {
         default:
-          'items-end gap-1 aria-[orientation=horizontal]:h-9 compact:aria-[orientation=horizontal]:h-8 calm:aria-[orientation=horizontal]:h-7',
-        line: 'items-end gap-1 aria-[orientation=horizontal]:h-9 compact:aria-[orientation=horizontal]:h-8 calm:aria-[orientation=horizontal]:h-7',
+          'items-end gap-1 aria-[orientation=horizontal]:h-9 calm:aria-[orientation=horizontal]:h-8 compact:aria-[orientation=horizontal]:h-7',
+        line: 'items-end gap-1 aria-[orientation=horizontal]:h-9 calm:aria-[orientation=horizontal]:h-8 compact:aria-[orientation=horizontal]:h-7',
         segmented:
           'items-center gap-0.5 rounded-lg border border-border-hairline bg-surface-well-strong p-0.5 aria-[orientation=horizontal]:h-8'
       }
@@ -132,14 +129,13 @@ function TabsTrigger({
       className={cn(
         'relative isolate inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 font-sans font-medium whitespace-nowrap outline-none disabled:pointer-events-none disabled:text-ll-pencil-text disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
         isSegmented
-          ? "h-6.5 rounded-[6px] px-2.5 pt-0 text-xs text-text-secondary transition-[background-color,color,box-shadow,transform] duration-150 ease-out hover:text-text-primary active:scale-[0.98] data-[state=active]:bg-surface-primary data-[state=active]:text-text-primary data-[state=active]:shadow-xs motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg:not([data-ink]):not([class*='size-'])]:size-3.5"
+          ? "h-6.5 rounded-[6px] px-2.5 pt-0 text-xs text-text-secondary transition-[background-color,color,box-shadow,transform,scale] duration-120 ease-ui-out hover:text-text-primary active:scale-[0.97] data-[state=active]:bg-surface-primary data-[state=active]:text-text-primary data-[state=active]:shadow-xs motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg:not([data-ink]):not([class*='size-'])]:size-3.5"
           : [
-              "h-9 px-3.5 text-sm text-muted-foreground transition-[translate,transform,color,background-color,border-color] duration-(--ll-dur-hover) ease-ll-settle hover:text-foreground active:scale-[0.99] motion-reduce:active:scale-100 data-[state=active]:font-semibold data-[state=active]:text-foreground compact:h-8 calm:h-7 data-[orientation=horizontal]:pt-1 data-[orientation=vertical]:w-full data-[orientation=vertical]:justify-start data-[orientation=vertical]:pt-0.5 data-ink-ready:focus-visible:ring-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+              "h-9 px-3.5 text-sm text-muted-foreground transition-[color,background-color,transform,scale,translate] duration-120 ease-ui-out hover:text-foreground active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 data-[state=active]:font-semibold data-[state=active]:text-foreground calm:h-8 compact:h-7 data-[orientation=horizontal]:pt-1 data-[orientation=vertical]:w-full data-[orientation=vertical]:justify-start data-[orientation=vertical]:pt-0.5 data-ink-ready:focus-visible:ring-0 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
               variant === 'default' &&
                 'rounded-t-md border border-transparent border-b-border data-[state=active]:border-border data-[state=active]:border-b-transparent data-[state=active]:bg-surface-primary data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=active]:border-transparent data-ink-ready:data-[state=active]:bg-transparent data-[orientation=horizontal]:data-[state=active]:-translate-y-0.5 data-[orientation=vertical]:data-[state=active]:translate-x-0.5 data-[orientation=vertical]:rtl:data-[state=active]:-translate-x-0.5',
               variant === 'line' &&
-                'border-b-2 border-transparent data-[orientation=vertical]:border-r-2 data-[orientation=vertical]:border-b-0 data-[state=active]:border-brand data-ink-ready:border-transparent data-ink-ready:data-[state=active]:border-transparent',
-              WIPE_WHEN_ACTIVE
+                'border-b-2 border-transparent data-[orientation=vertical]:border-r-2 data-[orientation=vertical]:border-b-0 data-[state=active]:border-brand data-ink-ready:border-transparent data-ink-ready:data-[state=active]:border-transparent'
             ],
         className
       )}
@@ -157,10 +153,7 @@ function TabsContent({ className, ...props }: TabsContentProps) {
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn(
-        'flex-1 outline-none data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-(--ll-dur-fade) motion-reduce:data-[state=active]:animate-none',
-        className
-      )}
+      className={cn('flex-1 outline-none', className)}
       {...props}
     />
   )

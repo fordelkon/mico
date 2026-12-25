@@ -77,11 +77,11 @@ describe('Command', () => {
     expect(screen.getByText('dark')).toBeInTheDocument()
   })
 
-  it('user opens the command dialog when measured with ink enabled, then it applies no-drag and renders dialog ink', () => {
+  it('user opens the command dialog when ink is opted in, then it applies no-drag and renders dialog ink', () => {
     mockLayoutBox(420, 280)
 
     render(
-      <CommandDialog open seed="cmd-palette">
+      <CommandDialog open ink seed="cmd-palette">
         <CommandInput placeholder="Search commands" />
         <CommandList>
           <CommandItem value="dark">Dark theme</CommandItem>
@@ -95,22 +95,24 @@ describe('Command', () => {
       .closest('[data-slot="input-group"]')
     expect(dialog.className).toContain('[app-region:no-drag]')
     expect(dialog.className).toContain('[-webkit-app-region:no-drag]')
+    expect(dialog.className).toContain('animate-none')
     expect(dialog).toHaveAttribute('data-ink-ready', '')
     expect(dialog.querySelector('svg[data-ink="dialog"]')).not.toBeNull()
     expect(inputGroup).not.toHaveAttribute('data-ink-host')
     expect(inputGroup?.querySelector('svg[data-ink]')).toBeNull()
   })
 
-  it('user opens the command dialog when ink is disabled, then dialog ink is omitted', () => {
+  it('user opens the command dialog with defaults when pressing Cmd+K, then dialog ink and motion are omitted for instant response', () => {
     mockLayoutBox(420, 280)
 
     render(
-      <CommandDialog open ink={false}>
+      <CommandDialog open>
         <CommandInput placeholder="Search commands" />
       </CommandDialog>
     )
 
     const dialog = screen.getByRole('dialog', { name: 'Command Palette' })
+    expect(dialog.className).toContain('animate-none')
     expect(dialog).not.toHaveAttribute('data-ink-ready')
     expect(dialog.querySelector('svg[data-ink="dialog"]')).toBeNull()
   })

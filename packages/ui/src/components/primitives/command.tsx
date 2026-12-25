@@ -30,7 +30,7 @@ function CommandDialog({
   children,
   className,
   showCloseButton = false,
-  ink = true,
+  ink = false,
   seed,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
@@ -46,8 +46,9 @@ function CommandDialog({
       <DialogContent
         ink={ink}
         seed={seed}
+        overlayClassName="animate-none duration-0 data-open:animate-none data-closed:animate-none"
         className={cn(
-          'top-1/3 [app-region:no-drag] [-webkit-app-region:no-drag] translate-y-0 overflow-hidden rounded-xl p-0',
+          'top-1/3 [app-region:no-drag] [-webkit-app-region:no-drag] translate-y-0 overflow-hidden rounded-xl p-0 animate-none duration-0 data-open:animate-none data-closed:animate-none',
           className
         )}
         showCloseButton={showCloseButton}

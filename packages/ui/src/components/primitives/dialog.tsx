@@ -32,7 +32,7 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       {...scope}
       className={cn(
-        'fixed inset-0 isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] bg-black/10 [background:var(--ll-overlay-dim)] duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none',
+        'fixed inset-0 isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] [background:var(--ll-overlay-dim)] ease-ui-out supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:duration-130 motion-reduce:animate-none',
         className
       )}
       {...props}
@@ -43,6 +43,7 @@ function DialogOverlay({
 function DialogContent({
   onCloseAutoFocus,
   className,
+  overlayClassName,
   children,
   showCloseButton = true,
   ink = true,
@@ -50,6 +51,7 @@ function DialogContent({
   ref,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  overlayClassName?: string
   showCloseButton?: boolean
   ink?: boolean
   seed?: string | number
@@ -69,7 +71,7 @@ function DialogContent({
 
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
         data-slot="dialog-content"
@@ -77,9 +79,9 @@ function DialogContent({
         {...scope}
         {...hostProps}
         className={cn(
-          'group/dialog-content fixed data-[slot=dialog-content]:fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-sm text-popover-foreground shadow-dialog ring-1 ring-border-subtle duration-100 outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none',
+          'group/dialog-content fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-sm text-popover-foreground shadow-dialog ring-1 ring-border-subtle ease-ui-out outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-130 motion-reduce:animate-none',
           useInkSurface &&
-            'll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper dark:data-ink-ready:shadow-ll-paper',
+            'll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper',
           className
         )}
         {...props}
@@ -134,7 +136,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        '-mx-(--dialog-p) -mb-(--dialog-p) flex shrink-0 flex-col-reverse gap-2 rounded-b-2xl border-t border-border-subtle bg-muted/50 px-(--dialog-p) py-4 sm:flex-row sm:justify-end',
+        '-mx-(--dialog-p) -mb-(--dialog-p) flex shrink-0 flex-col-reverse gap-2 rounded-b-2xl border-t border-border-subtle bg-muted/50 px-(--dialog-p) py-4 group-data-ink-ready/dialog-content:mx-[calc(2px-var(--dialog-p))] group-data-ink-ready/dialog-content:mb-[calc(2px-var(--dialog-p))] group-data-ink-ready/dialog-content:rounded-b-[14px] sm:flex-row sm:justify-end',
         className
       )}
       {...props}

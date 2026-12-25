@@ -188,7 +188,7 @@ function stampTextMarkup(
   spacing: number
 ): string {
   const op = alpha < 0.995 ? ` fill-opacity="${n(alpha, 100)}"` : ''
-  return `<text x="${n(cx, 10)}" y="${n(cy, 10)}" font-size="${n(size, 10)}" font-weight="700" font-family="var(--font-mono, ui-monospace, monospace)" letter-spacing="${n(spacing, 10)}" text-anchor="middle" dominant-baseline="central" fill="${paint(key)}"${op}>${esc(text)}</text>`
+  return `<text x="${n(cx, 10)}" y="${n(cy, 10)}" font-size="${n(size, 10)}" font-weight="700" font-family="var(--font-stamp, var(--font-sans))" letter-spacing="${n(spacing, 10)}" text-anchor="middle" dominant-baseline="central" fill="${paint(key)}"${op}>${esc(text)}</text>`
 }
 
 export function rubberStamp(text: string, o: RubberStampOptions = {}): InkResult {

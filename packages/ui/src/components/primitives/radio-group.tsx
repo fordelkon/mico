@@ -157,11 +157,11 @@ function RadioCardItem({
       {...hostProps}
       disabled={disabled}
       className={cn(
-        "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
-        'hover:border-border-strong hover:bg-surface-primary',
+        "group/radio-card relative isolate flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border-subtle bg-card p-3.5 text-left text-card-foreground outline-none transition-[border-color,background-color,box-shadow,transform,scale] duration-150 ease-ui-out active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg:not([data-ink]):not([class*='size-'])]:size-4",
+        'not-data-ink-ready:hover:border-border-strong not-data-ink-ready:hover:bg-surface-primary',
         'data-[state=checked]:border-brand data-[state=checked]:bg-brand/5 data-[state=checked]:ring-2 data-[state=checked]:ring-brand/25',
-        'data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=checked]:border-brand data-ink-ready:data-[state=checked]:bg-brand/10 data-ink-ready:data-[state=checked]:ring-2 data-ink-ready:data-[state=checked]:ring-brand/35',
-        'focus-visible:ring-2 focus-visible:ring-ll-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+        'data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:data-[state=checked]:border-transparent data-ink-ready:data-[state=checked]:bg-brand/10 data-ink-ready:data-[state=checked]:ring-2 data-ink-ready:data-[state=checked]:ring-brand/35',
+        'not-data-ink-ready:focus-visible:ring-2 not-data-ink-ready:focus-visible:ring-ring/50 not-data-ink-ready:focus-visible:ring-offset-2 not-data-ink-ready:focus-visible:ring-offset-background',
         'aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/30',
         'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
         'forced-colors:data-[state=checked]:outline-2 forced-colors:data-[state=checked]:outline-[Highlight]',

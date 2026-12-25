@@ -5,7 +5,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import * as React from 'react'
 
 const alertVariants = cva(
-  'relative isolate grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-xl border px-4 py-3 text-sm compact:py-2.5 calm:px-3 calm:py-2 has-[>svg:not([data-ink])]:grid-cols-[--spacing(4)_1fr] has-[>svg:not([data-ink])]:gap-x-3 [&>svg:not([data-ink])]:size-4 [&>svg:not([data-ink])]:translate-y-0.5 [&>svg:not([data-ink])]:text-current [&:not(:has(>svg:not([data-ink])))>svg_[data-part=icon-mark]]:hidden data-ink-ready:border-transparent',
+  'relative isolate grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-xl border px-4 py-3 text-sm calm:py-2.5 compact:px-3 compact:py-2 has-[>svg:not([data-ink])]:grid-cols-[--spacing(4)_1fr] has-[>svg:not([data-ink])]:gap-x-3 [&>svg:not([data-ink])]:size-4 [&>svg:not([data-ink])]:translate-y-0.5 [&>svg:not([data-ink])]:text-current [&:not(:has(>svg:not([data-ink])))>svg_[data-part=icon-mark]]:hidden data-ink-ready:border-transparent',
   {
     variants: {
       variant: {

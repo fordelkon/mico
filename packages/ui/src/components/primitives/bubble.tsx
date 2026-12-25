@@ -44,9 +44,9 @@ const bubbleVariants = cva(
         default:
           '*:data-[slot=bubble-content]:bg-primary *:data-[slot=bubble-content]:text-primary-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-primary/80 *:data-[slot=bubble-content]:data-ink-ready:bg-transparent [&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent',
         secondary:
-          '*:data-[slot=bubble-content]:bg-secondary *:data-[slot=bubble-content]:text-secondary-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] *:data-[slot=bubble-content]:data-ink-ready:bg-transparent [&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent',
+          '*:data-[slot=bubble-content]:bg-secondary *:data-[slot=bubble-content]:text-secondary-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[color-mix(in_oklab,var(--secondary),var(--foreground)_5%)] *:data-[slot=bubble-content]:data-ink-ready:bg-transparent [&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent',
         muted:
-          '*:data-[slot=bubble-content]:bg-muted [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_5%)] *:data-[slot=bubble-content]:data-ink-ready:bg-transparent [&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent',
+          '*:data-[slot=bubble-content]:bg-muted [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_5%)] *:data-[slot=bubble-content]:data-ink-ready:bg-transparent [&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent',
         tinted:
           '*:data-[slot=bubble-content]:bg-[oklch(from_var(--primary)_0.93_calc(c*0.4)_h)] *:data-[slot=bubble-content]:text-foreground dark:*:data-[slot=bubble-content]:bg-[oklch(from_var(--primary)_0.3_calc(c*0.4)_h)] [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[oklch(from_var(--primary)_0.88_calc(c*0.5)_h)] dark:[&>[data-slot=bubble-content]:is(button,a):hover]:bg-[oklch(from_var(--primary)_0.35_calc(c*0.5)_h)] *:data-[slot=bubble-content]:data-ink-ready:bg-transparent dark:*:data-[slot=bubble-content]:data-ink-ready:bg-transparent [&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent dark:[&>[data-slot=bubble-content][data-ink-ready]:is(button,a):hover]:bg-transparent',
         outline:
@@ -124,7 +124,8 @@ function BubbleContent({
   // SAFETY: Radix Slot attaches the forwarded ref to the child HTMLElement when asChild is enabled.
   const slotRef = useMergedRef<HTMLElement>(hostRef, ref as React.Ref<HTMLElement> | undefined)
   const sharedClassName = cn(
-    'relative isolate w-fit max-w-full min-w-0 overflow-hidden rounded-xl border border-transparent px-3 py-2 text-sm leading-relaxed wrap-break-word group-data-[align=end]/bubble:self-end data-ink-ready:overflow-visible data-ink-ready:border-transparent [button]:text-left [button,a]:transition-colors [button,a]:outline-none [button,a]:focus-visible:border-ring [button,a]:focus-visible:ring-3 [button,a]:focus-visible:ring-ring/50',
+    'relative isolate w-fit max-w-full min-w-0 rounded-xl border border-transparent px-3 py-2 text-sm leading-relaxed wrap-break-word group-data-[align=end]/bubble:self-end data-ink-ready:overflow-visible data-ink-ready:border-transparent [button]:text-left [button,a]:transition-colors [button,a]:outline-none [button,a]:focus-visible:border-ring [button,a]:focus-visible:ring-3 [button,a]:focus-visible:ring-ring/50 [button,a]:data-ink-ready:focus-visible:border-transparent [button,a]:data-ink-ready:focus-visible:ring-0',
+    variant === 'ghost' ? 'overflow-visible' : 'overflow-hidden',
     className
   )
 

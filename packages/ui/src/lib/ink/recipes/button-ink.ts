@@ -136,8 +136,14 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
         solidFill(
           pink,
           body,
-          variant === 'secondary' ? 'hi' : variant === 'destructive' ? 'red' : 'marker',
-          { alpha: variant === 'destructive' ? 0.18 : 0.34 }
+          variant === 'secondary'
+            ? calm
+              ? 'paper-shade'
+              : 'hi'
+            : variant === 'destructive'
+              ? 'red'
+              : 'ink-you',
+          { alpha: variant === 'destructive' ? 0.18 : variant === 'default' ? 0.28 : 0.34 }
         )
       }
     })
@@ -148,16 +154,18 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
       if (variant === 'default') {
         ink.part('fill', () =>
           calm
-            ? solidFill(ink, body, 'marker', { alpha: 0.94 })
+            ? solidFill(ink, body, 'ink-you', { alpha: 0.98 })
             : small
-              ? blobFill(ink, body, 'marker', { alpha: 0.9 })
-              : bandFill(ink, body, 'marker', { passes: 2, alpha: 0.84, ...fillOpts })
+              ? blobFill(ink, body, 'ink-you', { alpha: 0.96 })
+              : bandFill(ink, body, 'ink-you', { passes: 2, alpha: 0.92, ...fillOpts })
         )
       } else if (variant === 'secondary') {
         ink.part('fill', () =>
-          small
-            ? blobFill(ink, body, 'hi', { alpha: 0.85 })
-            : bandFill(ink, body, 'hi', { alpha: 0.8, ...fillOpts })
+          calm
+            ? solidFill(ink, body, 'paper-shade', { alpha: 0.92 })
+            : small
+              ? blobFill(ink, body, 'hi', { alpha: 0.85 })
+              : bandFill(ink, body, 'hi', { alpha: 0.8, ...fillOpts })
         )
       } else if (variant === 'destructive') {
         ink.part('fill', () =>
@@ -171,21 +179,7 @@ export const buttonRecipe = defineRecipe<ButtonParams>({
       if (variant === 'link') {
         underline(ink, w * 0.1, underlineY, w * 0.8, { pen: 'blue.fine', kind: 'single' })
       } else if (variant === 'ghost') {
-        if (circle) {
-          loop(ink, w / 2, h / 2, w / 2 - 1.2, h / 2 - 1.2, {
-            pen: 'pencil.fine',
-            clean: true,
-            opts: { alpha: 0.42 }
-          })
-        } else {
-          box(ink, 0.5, 0.5, w - 1, h - 1, {
-            pen: 'pencil.fine',
-            corner: r,
-            loose: calm ? 0.3 : undefined,
-            wobble: calm ? 0.2 : undefined,
-            opts: { alpha: 0.42 }
-          })
-        }
+        // Ghost buttons remain borderless at rest so toolbar chrome stays visually quiet.
       } else if (circle) {
         loop(ink, w / 2, h / 2, w / 2 - 1.2, h / 2 - 1.2, {
           pen: outlinePen,

@@ -97,7 +97,7 @@ function CollapsibleContent({
       data-slot="collapsible-content"
       data-margin-rule={ruleKind ?? undefined}
       className={cn(
-        'group/collapsible-content overflow-hidden transition-[height,opacity] duration-(--ll-dur-sheet) ease-ll-settle data-[state=closed]:opacity-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-(--ll-dur-fade) data-[state=open]:opacity-100 motion-reduce:transition-none motion-reduce:data-[state=open]:animate-none',
+        'group/collapsible-content overflow-hidden transition-opacity duration-150 ease-ui-out data-[state=closed]:opacity-0 data-[state=open]:opacity-100 motion-reduce:transition-none',
         className
       )}
       {...props}
