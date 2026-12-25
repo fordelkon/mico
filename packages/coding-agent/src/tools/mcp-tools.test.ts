@@ -71,9 +71,40 @@ describe('MCP tools', () => {
     ])
     const summary = await search({ exactTool: 'refund', includeSchema: false })
     expect(summary.tools[0].inputSchema).toEqual({ deferred: true })
+    const full = await search({ query: 'invoiceId', includeSchema: true })
+    expect(full.tools.map((tool) => tool.name)).toEqual(first.tools.map((tool) => tool.name))
+    expect(full.tools[0].inputSchema).toEqual(primary.inputSchema)
+    expect(full.nextOffset).toBe(5)
+    expect(full.schemaDeferred).toBeUndefined()
     const narrowed = await search({ query: 'refund invoiceId' })
     expect(narrowed.tools[0].inputSchema).toEqual(primary.inputSchema)
     expect((await search({ query: 'Hidden schema text' })).tools).toEqual([])
+    expect(entry.call).not.toHaveBeenCalled()
+  })
+
+  it('user searches a small server when tools work together, then one lookup returns every schema', async () => {
+    const tools = Array.from({ length: 13 }, (_, i) => ({
+      ...entry,
+      name: 'action_' + i,
+      inputSchema: { type: 'object', properties: { count: { type: 'integer', minimum: i } } }
+    }))
+    const registry = createWorkspaceTools('/project', { mcpTools: tools })
+    const { result } = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'lookup',
+        input: { query: 'action', serverName: entry.serverName, includeSchema: true }
+      },
+      new AbortController().signal
+    )
+    const page = McpSearchResultsSchema.parse(JSON.parse(result.output))
+    expect(page.nextOffset).toBeUndefined()
+    expect(page.tools).toHaveLength(tools.length)
+    expect(page.tools).toEqual(
+      expect.arrayContaining(
+        tools.map(({ name, inputSchema }) => expect.objectContaining({ name, inputSchema }))
+      )
+    )
     expect(entry.call).not.toHaveBeenCalled()
   })
 

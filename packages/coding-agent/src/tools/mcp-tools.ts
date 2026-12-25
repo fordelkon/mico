@@ -18,8 +18,8 @@ const MAX_OUTPUT_BYTES = 32 * 1024
  */
 const MCP_DEFERRED_TOOL_COUNT_THRESHOLD = 16
 const MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD = 12 * 1024
-// Bound the first retrieval like Codex's ToolSearchHandler. Keep browsing and explicit
-// limits independent so the caller can still enumerate the entire reviewed catalog.
+// Preserve the page size when expanding a ranked search to full schemas.
+// Keep small related tool sets together for multi-step workflows.
 const MCP_SEARCH_PAGE_SIZE = 5
 const MCP_DEFERRED_SCHEMA_HINT =
   'Search again with serverId, exactTool and includeSchema: true before calling CallMcpTool.'
@@ -425,14 +425,11 @@ function catalogPage(tools: readonly IndexedMcpTool[], input: z.infer<typeof Sea
     return catalogStubPage(matches, tools, input, meta)
   }
 
+  const largeSearch = !exactKey && matches.length > 1 && shouldDeferMcpSchemas(tools)
   const deferSchemas =
-    matches.length > 0 &&
-    (includeSchema === false ||
-      (includeSchema === undefined &&
-        !exactKey &&
-        matches.length > 1 &&
-        shouldDeferMcpSchemas(tools)))
-  const pageSize = limit ?? (normalized && deferSchemas ? MCP_SEARCH_PAGE_SIZE : undefined)
+    matches.length > 0 && (includeSchema === false || (includeSchema === undefined && largeSearch))
+  const pageSize =
+    limit ?? (normalized && (largeSearch || deferSchemas) ? MCP_SEARCH_PAGE_SIZE : undefined)
   const page: McpSearchResultEntry[] = []
   // Reserve space for the serialized envelope, optional schemaHint/abstention metadata, and ,"nextOffset":<digits>.
   let bytes = Buffer.byteLength(serializeSearchPage([], deferSchemas, undefined, meta)) + 32

@@ -142,7 +142,7 @@ async function mcpTrial({ createWorkspaceTools }) {
   )
   const exact = await execute({ serverId, exactTool: 'refund' })
   assert.ok(JSON.parse(exact.output).tools[0].inputSchema.properties.invoiceId)
-  const full = await execute({ query: 'invoiceId', includeSchema: true })
+  const full = await execute({ query: 'invoiceId', includeSchema: true, limit: 32 })
   assert.equal(JSON.parse(full.output).tools.length, 32)
   const call = (args) => execute({ serverId, tool: 'refund', arguments: args }, 'CallMcpTool')
   assert.ok((await call({})).isError)

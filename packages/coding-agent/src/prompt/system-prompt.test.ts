@@ -372,7 +372,7 @@ describe('buildSystemPrompt', () => {
     expect(discovery.summary).toContain('ops(14):')
     expect(discovery.summary).toContain('frontend(1): react-ui-polish')
     expect(discovery.summary).toContain('database(1): db-migrate')
-    expect(discovery.summary).toContain('Use SearchSkills')
+    expect(discovery.summary).toMatch(/\bUse LoadSkill\b.*\b[Uu]se SearchSkills\b/)
 
     // 2-char tech token (`db`) + negative trigger prevents `react-ui-polish` from hijacking DB queries.
     const dbSuggestion = discovery.suggest('Need help with DB migrations')

@@ -971,7 +971,7 @@ function buildL0SkillDomainMap(
     }
   }
 
-  const footer = `Use SearchSkills to search all ${eligible.length} skills.`
+  const footer = `${eligible.length} skills. Use LoadSkill directly for a matching ID. Otherwise use SearchSkills.`
   const footerBytes = Buffer.byteLength(footer, 'utf8') + 1
   const availableBudget = Math.max(0, budget - footerBytes)
 

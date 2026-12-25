@@ -16,7 +16,7 @@ import { withFileMutationQueue } from './filesystem/file-mutation-queue'
 import { resolveWorkspacePath } from './path-policy'
 
 const SKILL_EXTRACTION_REMINDER =
-  '[Skill extraction] Before replying, check whether this fix required a repeatable sequence with a non-obvious decision and a way to verify it. If so, call SaveSkill once for review with the trigger, ordered steps, decision and check. Skip routine edits and existing skills. Omit private details. Never retry after denial.'
+  '[Skill extraction] Before the final reply, review the verified work. For a reproducible bug with a non-obvious fix and a passing check, call SaveSkill once now. Describe the trigger and give reusable steps to reproduce, decide, fix and verify. Skip routine or cosmetic edits and workflows already covered by a skill. Omit private details. Never retry after denial. Then answer in the requested format.'
 
 const Proposal = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]{0,54}$/),
@@ -45,7 +45,7 @@ function createSaveSkillTool(eligible: () => boolean, options: SaveSkillToolOpti
     defineAgentTool({
       name: 'SaveSkill',
       description:
-        'After a successful verification reminder, propose one reusable workflow for approval. Creates a manual-only .agents/skills/learned-<name>/SKILL.md in this project. Never include secrets, transcripts or machine-specific paths.',
+        'Only after a skill extraction reminder, propose one verified, non-routine workflow for approval. Creates a manual-only .agents/skills/learned-<name>/SKILL.md in this project. Never include secrets, transcripts or machine-specific paths.',
       inputSchema: Proposal,
       operation: ({ name }) => ({
         kind: 'file-write',
