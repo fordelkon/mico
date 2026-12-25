@@ -93,12 +93,14 @@ function conditionSummary(rule: HookRule): string {
 function HookRuleRow({
   rule,
   projects,
+  disabled,
   onToggle,
   onEdit,
   onDelete
 }: {
   rule: HookRule
   projects: readonly WorkspaceProject[]
+  disabled?: boolean
   onToggle: (enabled: boolean) => void
   onEdit: () => void
   onDelete: () => void
@@ -109,6 +111,7 @@ function HookRuleRow({
     <div
       className="group/hook-row flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none"
       onClick={(event) => {
+        if (disabled) return
         if (event.target instanceof Element && event.target.closest('button, [role="switch"]')) {
           return
         }
@@ -119,9 +122,10 @@ function HookRuleRow({
         aria-label={`Edit ${rule.name}`}
         className={
           rule.enabled
-            ? 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
-            : 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+            ? 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-60'
+            : 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none'
         }
+        disabled={disabled}
         onClick={onEdit}
         type="button"
       >
@@ -160,11 +164,13 @@ function HookRuleRow({
         <Toggle
           aria-label={`Enable ${rule.name}`}
           checked={rule.enabled}
+          disabled={disabled}
           ink={false}
           onCheckedChange={onToggle}
         />
         <IconTooltipButton
           className="rounded-lg text-text-secondary hover:bg-danger-surface hover:text-danger"
+          disabled={disabled}
           icon={<Trash2Icon />}
           ink={false}
           label={`Delete ${rule.name}`}
@@ -684,7 +690,7 @@ function HooksSettings(): React.JSX.Element {
               action={
                 value.hooks.length > 0 ? (
                   <Button
-                    disabled={value.hooks.length >= MAX_HOOK_RULES}
+                    disabled={saving || value.hooks.length >= MAX_HOOK_RULES}
                     ink={true}
                     onClick={openNewRule}
                     size="sm"
@@ -695,6 +701,7 @@ function HooksSettings(): React.JSX.Element {
                   </Button>
                 ) : undefined
               }
+              anchorId="settings-hooks-rules"
               contentClassName={value.hooks.length > 0 ? settingsEntityListClass : undefined}
               description="Enabled rules run before matching tool calls across new turns."
               padded={false}
@@ -709,7 +716,13 @@ function HooksSettings(): React.JSX.Element {
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button ink={true} onClick={openNewRule} size="sm" type="button">
+                    <Button
+                      disabled={saving}
+                      ink={true}
+                      onClick={openNewRule}
+                      size="sm"
+                      type="button"
+                    >
                       <PlusIcon />
                       Add rule
                     </Button>
@@ -719,6 +732,7 @@ function HooksSettings(): React.JSX.Element {
                 <>
                   {visibleHooks.map((rule) => (
                     <HookRuleRow
+                      disabled={saving}
                       key={rule.id}
                       onDelete={() => setDeleting(rule)}
                       onEdit={() => setEditing({ rule, isExisting: true })}

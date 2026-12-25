@@ -13,17 +13,11 @@ import {
 } from '../settings-shell'
 
 function NotificationsSettings(): React.JSX.Element {
-  const { value, saving, error, update, reload } = usePreferences('desktop')
+  const { value, saving, error, patch, reload } = usePreferences('desktop')
 
-  const updateNotifications = (patch: Partial<DesktopSettings['notifications']>): void => {
+  const updateNotifications = (delta: Partial<DesktopSettings['notifications']>): void => {
     if (!value) return
-    void update({
-      ...value,
-      notifications: {
-        ...value.notifications,
-        ...patch
-      }
-    })
+    void patch({ notifications: delta })
   }
 
   const anyEventEnabled = Boolean(
@@ -57,6 +51,7 @@ function NotificationsSettings(): React.JSX.Element {
       {value ? (
         <>
           <SettingsSectionCard
+            anchorId="settings-notifications-events"
             contentClassName={settingsRowListClass}
             padded={false}
             title="Events"
@@ -99,39 +94,47 @@ function NotificationsSettings(): React.JSX.Element {
             </SettingsRow>
           </SettingsSectionCard>
 
-          {anyEventEnabled ? (
-            <SettingsSectionCard
-              contentClassName={settingsRowListClass}
-              padded={false}
-              title="Delivery"
-            >
-              <SettingsRow
-                help="Skips desktop alerts while the Mico window is focused."
-                htmlFor="notifications-background"
-                title="Only notify when inactive"
-              >
-                <Toggle
-                  aria-label="Only notify when inactive"
-                  checked={value.notifications.background}
-                  disabled={saving}
-                  id="notifications-background"
-                  ink={false}
-                  onCheckedChange={(background) => updateNotifications({ background })}
-                />
-              </SettingsRow>
+          <SettingsSectionCard
+            anchorId="settings-notifications-delivery"
+            contentClassName={anyEventEnabled ? settingsRowListClass : 'px-4 py-3.5'}
+            padded={false}
+            title="Delivery"
+          >
+            {anyEventEnabled ? (
+              <>
+                <SettingsRow
+                  help="Skips desktop alerts while the Mico window is focused."
+                  htmlFor="notifications-background"
+                  title="Only notify when inactive"
+                >
+                  <Toggle
+                    aria-label="Only notify when inactive"
+                    checked={value.notifications.background}
+                    disabled={saving}
+                    id="notifications-background"
+                    ink={false}
+                    onCheckedChange={(background) => updateNotifications({ background })}
+                  />
+                </SettingsRow>
 
-              <SettingsRow htmlFor="notifications-sound" title="Play notification sound">
-                <Toggle
-                  aria-label="Play notification sound"
-                  checked={value.notifications.sound}
-                  disabled={saving}
-                  id="notifications-sound"
-                  ink={false}
-                  onCheckedChange={(sound) => updateNotifications({ sound })}
-                />
-              </SettingsRow>
-            </SettingsSectionCard>
-          ) : null}
+                <SettingsRow htmlFor="notifications-sound" title="Play notification sound">
+                  <Toggle
+                    aria-label="Play notification sound"
+                    checked={value.notifications.sound}
+                    disabled={saving}
+                    id="notifications-sound"
+                    ink={false}
+                    onCheckedChange={(sound) => updateNotifications({ sound })}
+                  />
+                </SettingsRow>
+              </>
+            ) : (
+              <p className="text-xs leading-relaxed text-text-tertiary">
+                Enable at least one notification event above to configure background delivery and
+                sound.
+              </p>
+            )}
+          </SettingsSectionCard>
         </>
       ) : null}
     </SettingsPageShell>

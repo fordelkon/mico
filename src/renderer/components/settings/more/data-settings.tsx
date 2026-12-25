@@ -71,6 +71,7 @@ function DataSettings(): React.JSX.Element {
                 variant="ghost"
               />
             }
+            anchorId="settings-data-storage"
             title="Local storage"
           >
             <StatList
@@ -91,6 +92,7 @@ function DataSettings(): React.JSX.Element {
           </SettingsSectionCard>
 
           <SettingsSectionCard
+            anchorId="settings-data-backups"
             contentClassName={settingsRowListClass}
             padded={false}
             title="Backups & cache"

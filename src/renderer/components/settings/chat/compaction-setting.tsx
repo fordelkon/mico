@@ -1,4 +1,5 @@
 import { RadioSelect } from '@mico/ui'
+import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
 import type * as React from 'react'
 import { SettingsRow } from '../settings-row'
@@ -10,8 +11,18 @@ function CompactionSetting({
 }: {
   value: DesktopSettings
   saving: boolean
-  update: (next: DesktopSettings) => Promise<boolean>
+  update?: (next: DesktopSettings) => Promise<boolean>
 }): React.JSX.Element {
+  const { patch } = usePreferences('desktop')
+
+  const handleChange = (autoCompaction: DesktopSettings['autoCompaction']): void => {
+    if (window.api?.preferences) {
+      void patch({ autoCompaction })
+      return
+    }
+    void update?.({ ...value, autoCompaction })
+  }
+
   return (
     <SettingsRow
       help={
@@ -28,7 +39,7 @@ function CompactionSetting({
         aria-label="Auto-compaction"
         disabled={saving}
         ink={false}
-        onValueChange={(autoCompaction) => void update({ ...value, autoCompaction })}
+        onValueChange={handleChange}
         options={[
           { value: 'default', label: 'Default' },
           { value: '70', label: '70%' },

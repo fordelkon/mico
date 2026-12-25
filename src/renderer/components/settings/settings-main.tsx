@@ -156,8 +156,20 @@ function renderSettingsPage(
   }
 }
 
+const ANCHOR_PULSE_DURATION_MS = 1400
+
+function findAnchorElement(root: HTMLElement, anchorId: string): HTMLElement | null {
+  const candidates = root.querySelectorAll<HTMLElement>('[data-settings-anchor]')
+  for (const element of candidates) {
+    if (element.dataset.settingsAnchor === anchorId) return element
+  }
+  return null
+}
+
 function SettingsMain({
   page = 'providers',
+  anchorId,
+  onAnchorConsumed,
   initialProjectId,
   contextMeasurement,
   activeConversationId,
@@ -165,23 +177,102 @@ function SettingsMain({
   onOpenSession
 }: {
   page?: SettingsPage
+  anchorId?: string | null
+  onAnchorConsumed?: () => void
   initialProjectId?: string
   contextMeasurement?: ContextMeasurement
   activeConversationId?: string | null
   onNavigatePage?: (page: SettingsPage) => void
   onOpenSession?: (sessionId: string) => void
 }): React.JSX.Element {
+  const containerRef = React.useRef<HTMLDivElement>(null)
+  const highlightedElRef = React.useRef<HTMLElement | null>(null)
+  const pulseTimerRef = React.useRef<number | undefined>(undefined)
+
+  React.useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== undefined) {
+        window.clearTimeout(pulseTimerRef.current)
+      }
+      highlightedElRef.current?.removeAttribute('data-anchor-highlight')
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (!anchorId) return
+    const root = containerRef.current
+    if (!root) return
+
+    let disposed = false
+    let observer: MutationObserver | undefined
+    let rafId: number | undefined
+
+    const focusTarget = (target: HTMLElement): void => {
+      if (disposed) return
+      disposed = true
+      observer?.disconnect()
+      if (rafId !== undefined) window.cancelAnimationFrame(rafId)
+
+      if (pulseTimerRef.current !== undefined) {
+        window.clearTimeout(pulseTimerRef.current)
+      }
+      highlightedElRef.current?.removeAttribute('data-anchor-highlight')
+
+      const prefersReducedMotion =
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+      target.scrollIntoView?.({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center'
+      })
+      target.setAttribute('data-anchor-highlight', 'true')
+      highlightedElRef.current = target
+      pulseTimerRef.current = window.setTimeout(() => {
+        if (highlightedElRef.current === target) {
+          target.removeAttribute('data-anchor-highlight')
+          highlightedElRef.current = null
+        }
+        pulseTimerRef.current = undefined
+      }, ANCHOR_PULSE_DURATION_MS)
+      onAnchorConsumed?.()
+    }
+
+    const tryLocate = (): boolean => {
+      const target = findAnchorElement(root, anchorId)
+      if (!target) return false
+      focusTarget(target)
+      return true
+    }
+
+    if (!tryLocate()) {
+      observer = new MutationObserver(() => {
+        tryLocate()
+      })
+      observer.observe(root, { childList: true, subtree: true })
+      rafId = window.requestAnimationFrame(() => {
+        tryLocate()
+      })
+    }
+
+    return () => {
+      disposed = true
+      observer?.disconnect()
+      if (rafId !== undefined) window.cancelAnimationFrame(rafId)
+    }
+  }, [anchorId, onAnchorConsumed, page])
+
   return (
     <SettingsNavigationContext.Provider value={onNavigatePage}>
-      <React.Suspense fallback={<SettingsPageFallback />}>
-        {renderSettingsPage(
-          page,
-          initialProjectId,
-          contextMeasurement,
-          activeConversationId,
-          onOpenSession
-        )}
-      </React.Suspense>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden" ref={containerRef}>
+        <React.Suspense fallback={<SettingsPageFallback />}>
+          {renderSettingsPage(
+            page,
+            initialProjectId,
+            contextMeasurement,
+            activeConversationId,
+            onOpenSession
+          )}
+        </React.Suspense>
+      </div>
     </SettingsNavigationContext.Provider>
   )
 }

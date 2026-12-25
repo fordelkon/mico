@@ -52,7 +52,12 @@ import {
 import { DEFAULT_SIDEBAR_WIDTH, writePersistedSidebarWidth } from './sidebar-width'
 import './app-sidebar.css'
 
-import { moreSettings, primarySettings, settingsItems } from '../settings/settings-catalog'
+import {
+  moreSettings,
+  primarySettings,
+  searchSettings,
+  settingsItems
+} from '../settings/settings-catalog'
 
 type AppSidebarProps = {
   awaitingApprovalIds?: ReadonlySet<string>
@@ -69,10 +74,27 @@ type AppSidebarProps = {
   onRenameConversation: (conversationId: string, title: string) => Promise<void>
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   onSelectProject: (project: WorkspaceProject) => void
+  onSelectSettingsAnchor?: (anchor: string | null) => void
   onSelectSettingsPage?: (page: SettingsPage) => void
   settingsPage?: SettingsPage
   settingsActive: boolean
   toolbarPortalTarget?: HTMLElement | null
+}
+
+const pageLabelById = new Map<SettingsPage, string>(
+  settingsItems.map((item) => [item.page, item.label])
+)
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"]'
+    )
+  )
 }
 
 const DEFAULT_COMMAND_CHATS_LIMIT = 6
@@ -104,6 +126,7 @@ function AppSidebar({
   onRenameConversation,
   onSelectConversation,
   onSelectProject,
+  onSelectSettingsAnchor,
   onSelectSettingsPage,
   settingsPage = 'providers',
   settingsActive,
@@ -155,31 +178,77 @@ function AppSidebar({
     [onSelectConversation]
   )
   const [filter, setFilter] = React.useState('')
+  const [activeResultIndex, setActiveResultIndex] = React.useState(0)
+  const settingsSearchInputRef = React.useRef<HTMLInputElement>(null)
+  const resultItemRefs = React.useRef<Map<number, HTMLButtonElement | null>>(new Map())
   const [prevSettingsActive, setPrevSettingsActive] = React.useState(settingsActive)
   if (prevSettingsActive !== settingsActive) {
     setPrevSettingsActive(settingsActive)
-    if (!settingsActive) setFilter('')
+    if (!settingsActive) {
+      setFilter('')
+      setActiveResultIndex(0)
+    }
   }
   const [showMore, setShowMore] = React.useState(() =>
     moreSettings.some((item) => item.page === settingsPage)
   )
-  const selectSettings = (page: SettingsPage): void => {
-    if (moreSettings.some((item) => item.page === page)) setShowMore(true)
-    onSelectSettingsPage?.(page)
-    if (!settingsActive) onOpenSettings()
+  const [prevSettingsPage, setPrevSettingsPage] = React.useState(settingsPage)
+  if (prevSettingsPage !== settingsPage) {
+    setPrevSettingsPage(settingsPage)
+    if (moreSettings.some((item) => item.page === settingsPage)) {
+      setShowMore(true)
+    }
   }
+  const selectSettings = React.useCallback(
+    (page: SettingsPage, anchor?: string): void => {
+      if (moreSettings.some((item) => item.page === page)) setShowMore(true)
+      onSelectSettingsPage?.(page)
+      onSelectSettingsAnchor?.(anchor ?? null)
+      if (!settingsActive) onOpenSettings()
+    },
+    [onOpenSettings, onSelectSettingsAnchor, onSelectSettingsPage, settingsActive]
+  )
   const handleResetSidebarWidth = React.useCallback((): void => {
     if (!resize) return
     resize.setWidth(DEFAULT_SIDEBAR_WIDTH)
   }, [resize])
-  const filteredItems = React.useMemo(() => {
-    const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    if (terms.length === 0) return showMore ? settingsItems : primarySettings
-    return settingsItems.filter((item) => {
-      const haystack = `${item.group} ${item.label} ${item.keywords}`.toLowerCase()
-      return terms.every((term) => haystack.includes(term))
-    })
-  }, [filter, showMore])
+  const trimmedFilter = filter.trim()
+  const isFilteringSettings = trimmedFilter.length > 0
+  const searchMatches = React.useMemo(
+    () => (isFilteringSettings ? searchSettings(trimmedFilter) : { pages: [], deepHits: [] }),
+    [isFilteringSettings, trimmedFilter]
+  )
+  const flatSearchResults = React.useMemo(
+    () => [
+      ...searchMatches.pages.map((item) => ({
+        kind: 'page' as const,
+        id: `page:${item.page}`,
+        page: item.page,
+        label: item.label,
+        Icon: item.Icon
+      })),
+      ...searchMatches.deepHits.map((hit) => ({
+        kind: 'hit' as const,
+        id: `hit:${hit.id}`,
+        page: hit.page,
+        anchor: hit.anchor,
+        title: hit.title,
+        pageLabel: pageLabelById.get(hit.page) ?? hit.page
+      }))
+    ],
+    [searchMatches]
+  )
+  const [prevFilter, setPrevFilter] = React.useState(filter)
+  if (prevFilter !== filter) {
+    setPrevFilter(filter)
+    setActiveResultIndex(0)
+  }
+  const boundedResultIndex =
+    flatSearchResults.length > 0 ? Math.min(activeResultIndex, flatSearchResults.length - 1) : 0
+  const browsingItems = React.useMemo(
+    () => (showMore ? settingsItems : primarySettings),
+    [showMore]
+  )
   const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
   const { groups, recent } = React.useMemo(
     () => groupSidebarConversations(conversations, projects),
@@ -317,6 +386,35 @@ function AppSidebar({
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onBackFromSettings, onNewChat, onOpenSettings, settingsActive])
+
+  // Focus the Settings search input on Cmd/Ctrl+F or '/' (when not editing text) while in Settings.
+  React.useEffect(() => {
+    if (!settingsActive) return
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.defaultPrevented) return
+      const isMacOS = window.api.windowControls.platform === 'darwin'
+      const modifierPressed = isMacOS ? event.metaKey : event.ctrlKey
+      const isFindShortcut =
+        modifierPressed && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f'
+      const isSlashShortcut =
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key === '/' &&
+        !isEditableElement(event.target) &&
+        !isEditableElement(document.activeElement) &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"]')
+
+      if (!isFindShortcut && !isSlashShortcut) return
+
+      event.preventDefault()
+      settingsSearchInputRef.current?.focus()
+      settingsSearchInputRef.current?.select()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [settingsActive])
 
   // Windows and Linux shells reserve Win/Super+digit for the taskbar/dock, so they use Alt.
   React.useEffect(() => {
@@ -464,15 +562,32 @@ function AppSidebar({
                       setFilter('')
                       return
                     }
-                    if (
-                      event.key === 'Enter' &&
-                      filteredItems[0] &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      selectSettings(filteredItems[0].page)
+                    if (!isFilteringSettings || flatSearchResults.length === 0) return
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault()
+                      const next = (boundedResultIndex + 1) % flatSearchResults.length
+                      setActiveResultIndex(next)
+                      resultItemRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest' })
+                      return
+                    }
+                    if (event.key === 'ArrowUp') {
+                      event.preventDefault()
+                      const next =
+                        (boundedResultIndex - 1 + flatSearchResults.length) %
+                        flatSearchResults.length
+                      setActiveResultIndex(next)
+                      resultItemRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest' })
+                      return
+                    }
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      const target = flatSearchResults[boundedResultIndex]
+                      if (!target) return
+                      event.preventDefault()
+                      selectSettings(target.page, target.kind === 'hit' ? target.anchor : undefined)
                     }
                   }}
                   placeholder="Search settings..."
+                  ref={settingsSearchInputRef}
                   type="text"
                   value={filter}
                 />
@@ -495,80 +610,156 @@ function AppSidebar({
         <SidebarContent className="pt-0">
           <SidebarGroup className={settingsActive ? 'pt-0' : undefined}>
             {settingsActive ? (
-              <>
-                {filteredItems.length === 0 ? (
+              isFilteringSettings ? (
+                flatSearchResults.length === 0 ? (
                   <p className="px-3 py-6 text-center text-xs text-text-tertiary" role="status">
                     No matching settings.
                   </p>
                 ) : (
-                  <SidebarMenu
-                    aria-label="Settings"
-                    className="relative pb-4"
-                    {...settingsHighlight.containerProps}
-                  >
-                    <span
-                      {...settingsHighlight.highlightProps}
-                      className={`${settingsHighlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
-                    />
-                    {filteredItems.map(({ page, label, Icon, group }, index) => {
-                      const isGroupStart = filteredItems[index - 1]?.group !== group
+                  <SidebarMenu aria-label="Settings search results" className="relative pb-4">
+                    {searchMatches.pages.length > 0 ? (
+                      <li
+                        className="px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary"
+                        role="presentation"
+                      >
+                        Pages
+                      </li>
+                    ) : null}
+                    {searchMatches.pages.map(({ page, label, Icon }, pageIndex) => {
+                      const isSelected = pageIndex === boundedResultIndex
                       return (
-                        <React.Fragment key={page}>
-                          {isGroupStart ? (
-                            <li
-                              className={
-                                index === 0
-                                  ? 'px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary'
-                                  : 'mt-2 px-4 pt-1.5 pb-1 text-xs font-medium text-text-tertiary'
-                              }
-                              role="presentation"
-                            >
-                              {group}
-                            </li>
-                          ) : null}
-                          <SidebarMenuItem
-                            {...settingsHighlight.getItemProps(page)}
-                            className="relative z-10 mx-1.5 my-px"
+                        <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={page}>
+                          <SidebarMenuButton
+                            aria-current={settingsPage === page ? 'page' : undefined}
+                            className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[selected=true]:bg-sidebar-row-active data-[selected=true]:font-medium data-[selected=true]:text-text-primary data-[selected=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[selected=true]:[&_svg]:text-text-primary"
+                            data-selected={isSelected || undefined}
+                            isActive={isSelected}
+                            onClick={() => {
+                              setActiveResultIndex(pageIndex)
+                              selectSettings(page)
+                            }}
+                            onMouseEnter={() => setActiveResultIndex(pageIndex)}
+                            ref={(node) => {
+                              resultItemRefs.current.set(pageIndex, node)
+                            }}
                           >
-                            <SidebarMenuButton
-                              aria-current={settingsPage === page ? 'page' : undefined}
-                              className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-medium data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
-                              isActive={settingsPage === page}
-                              onClick={() => selectSettings(page)}
-                            >
-                              <Icon aria-hidden="true" />
-                              <span className="truncate">{label}</span>
-                            </SidebarMenuButton>
-                          </SidebarMenuItem>
-                          {!filter.trim() && index === primarySettings.length - 1 ? (
-                            <SidebarMenuItem
-                              {...settingsHighlight.getItemProps('more')}
-                              className="relative z-10 mx-1.5 mt-2"
-                            >
-                              <SidebarMenuButton
-                                aria-expanded={showMore}
-                                aria-label="More settings"
-                                className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100"
-                                onClick={() => setShowMore(!showMore)}
-                              >
-                                <ChevronRight
-                                  aria-hidden="true"
-                                  className={
-                                    showMore
-                                      ? 'size-3.75 rotate-90 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
-                                      : 'size-3.75 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
-                                  }
-                                />
-                                More
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                          ) : null}
-                        </React.Fragment>
+                            <Icon aria-hidden="true" />
+                            <span className="truncate">{label}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      )
+                    })}
+                    {searchMatches.deepHits.length > 0 ? (
+                      <li
+                        className={
+                          searchMatches.pages.length > 0
+                            ? 'mt-2 px-4 pt-1.5 pb-1 text-xs font-medium text-text-tertiary'
+                            : 'px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary'
+                        }
+                        role="presentation"
+                      >
+                        Settings
+                      </li>
+                    ) : null}
+                    {searchMatches.deepHits.map((hit, hitOffset) => {
+                      const flatIndex = searchMatches.pages.length + hitOffset
+                      const isSelected = flatIndex === boundedResultIndex
+                      const parentLabel = pageLabelById.get(hit.page) ?? hit.page
+                      return (
+                        <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={hit.id}>
+                          <SidebarMenuButton
+                            className="h-auto min-h-10 flex-col items-start gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[selected=true]:bg-sidebar-row-active data-[selected=true]:text-text-primary data-[selected=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100"
+                            data-selected={isSelected || undefined}
+                            isActive={isSelected}
+                            onClick={() => {
+                              setActiveResultIndex(flatIndex)
+                              selectSettings(hit.page, hit.anchor)
+                            }}
+                            onMouseEnter={() => setActiveResultIndex(flatIndex)}
+                            ref={(node) => {
+                              resultItemRefs.current.set(flatIndex, node)
+                            }}
+                          >
+                            <span className="w-full truncate text-[13px] leading-snug font-medium">
+                              {hit.title}
+                            </span>
+                            <span className="w-full truncate text-[11px] leading-tight font-normal text-text-tertiary">
+                              {parentLabel}
+                            </span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
                       )
                     })}
                   </SidebarMenu>
-                )}
-              </>
+                )
+              ) : (
+                <SidebarMenu
+                  aria-label="Settings"
+                  className="relative pb-4"
+                  {...settingsHighlight.containerProps}
+                >
+                  <span
+                    {...settingsHighlight.highlightProps}
+                    className={`${settingsHighlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+                  />
+                  {browsingItems.map(({ page, label, Icon, group }, index) => {
+                    const isGroupStart = browsingItems[index - 1]?.group !== group
+                    return (
+                      <React.Fragment key={page}>
+                        {isGroupStart ? (
+                          <li
+                            className={
+                              index === 0
+                                ? 'px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary'
+                                : 'mt-2 px-4 pt-1.5 pb-1 text-xs font-medium text-text-tertiary'
+                            }
+                            role="presentation"
+                          >
+                            {group}
+                          </li>
+                        ) : null}
+                        <SidebarMenuItem
+                          {...settingsHighlight.getItemProps(page)}
+                          className="relative z-10 mx-1.5 my-px"
+                        >
+                          <SidebarMenuButton
+                            aria-current={settingsPage === page ? 'page' : undefined}
+                            className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-medium data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                            isActive={settingsPage === page}
+                            onClick={() => selectSettings(page)}
+                          >
+                            <Icon aria-hidden="true" />
+                            <span className="truncate">{label}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                        {index === primarySettings.length - 1 ? (
+                          <SidebarMenuItem
+                            {...settingsHighlight.getItemProps('more')}
+                            className="relative z-10 mx-1.5 mt-2"
+                          >
+                            <SidebarMenuButton
+                              aria-expanded={showMore}
+                              aria-label="More settings"
+                              className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100"
+                              onClick={() => setShowMore(!showMore)}
+                            >
+                              <ChevronRight
+                                aria-hidden="true"
+                                className={
+                                  showMore
+                                    ? 'size-3.75 rotate-90 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                                    : 'size-3.75 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                                }
+                              />
+                              More
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        ) : null}
+                      </React.Fragment>
+                    )
+                  })}
+                </SidebarMenu>
+              )
             ) : (
               <ConversationNavigation
                 awaitingApprovalIds={awaitingApprovalIds}

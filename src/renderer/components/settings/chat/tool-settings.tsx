@@ -1,8 +1,10 @@
 import { Button } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import { ArrowRightIcon } from 'lucide-react'
 import type * as React from 'react'
 
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
+import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
 import { SettingsCardAlert, SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 
@@ -13,7 +15,7 @@ const toolHelp = {
 }
 
 function SkillSelection(): React.JSX.Element {
-  const { value, saving, error, update, reload } = usePreferences('skills')
+  const { value, saving, error, patch, reload } = usePreferences('skills')
   if (error)
     return (
       <SettingsCardAlert
@@ -40,16 +42,32 @@ function SkillSelection(): React.JSX.Element {
           { value: 'auto', label: 'Auto' },
           { value: 'manual', label: 'Manual' }
         ]}
-        onValueChange={(mode) => void update({ ...value, manualOnly: mode === 'manual' })}
+        onValueChange={(mode) => void patch({ manualOnly: mode === 'manual' })}
       />
     </SettingsRow>
   )
 }
 
 function ToolSettings(): React.JSX.Element {
-  const { value, saving, error, update, reload } = usePreferences('agents')
+  const navigate = useSettingsNavigation()
+  const { value, saving, error, patch, reload } = usePreferences('agents')
   return (
     <SettingsSectionCard
+      action={
+        navigate && value?.toolAccess === 'default' ? (
+          <Button
+            ink={false}
+            onClick={() => navigate('skills')}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            Manage skills
+            <ArrowRightIcon aria-hidden="true" className="size-3" />
+          </Button>
+        ) : undefined
+      }
+      anchorId="settings-chat-tools"
       contentClassName={settingsRowListClass}
       description="Changes apply to the next turn in every chat."
       padded={false}
@@ -60,7 +78,7 @@ function ToolSettings(): React.JSX.Element {
           <SettingsSegmentedControl
             aria-label="Available tools"
             disabled={saving}
-            onValueChange={(toolAccess) => void update({ ...value, toolAccess })}
+            onValueChange={(toolAccess) => void patch({ toolAccess })}
             options={[
               { value: 'default', label: 'Default' },
               { value: 'read-only', label: 'Read-only' },

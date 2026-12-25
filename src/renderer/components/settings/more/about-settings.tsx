@@ -21,7 +21,11 @@ function AboutSettings(): React.JSX.Element {
 
   const data = state.data?.kind === 'about' ? state.data : undefined
   const sandboxLabel =
-    data?.bashSandbox === 'seatbelt' || data?.bashSandbox === 'bwrap' ? 'Active' : 'Unavailable'
+    data?.bashSandbox === 'seatbelt'
+      ? 'macOS Seatbelt'
+      : data?.bashSandbox === 'bwrap'
+        ? 'Linux bubblewrap'
+        : 'Unavailable'
   const items: readonly (readonly [string, string, StatListItemOptions?])[] = data
     ? [
         ['Mico', data.version, { mono: true }],
@@ -86,6 +90,7 @@ function AboutSettings(): React.JSX.Element {
               {copied ? 'Copied' : 'Copy details'}
             </Button>
           }
+          anchorId="settings-about-version"
           title="Version information"
         >
           <div className="select-text">

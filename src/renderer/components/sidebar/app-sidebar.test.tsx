@@ -836,4 +836,55 @@ describe('AppSidebar', () => {
     })
     expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.defaultWidth)
   })
+
+  it('user navigates externally to a More page when More is collapsed, then More expands and marks the active page', () => {
+    const { rerender } = renderSidebar({
+      settingsActive: true,
+      settingsPage: 'permissions'
+    })
+
+    expect(screen.getByRole('button', { name: 'More settings' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+    expect(screen.queryByRole('button', { name: 'Hooks' })).not.toBeInTheDocument()
+
+    rerender(
+      <SidebarProvider>
+        <AppSidebar {...sidebarProps} settingsActive settingsPage="hooks" />
+      </SidebarProvider>
+    )
+
+    expect(screen.getByRole('button', { name: 'More settings' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: 'Hooks' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('user focuses settings search with Cmd+F and navigates deep hits when pressing arrows and Enter, then page and anchor open', async () => {
+    const user = userEvent.setup()
+    const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
+    const onSelectSettingsAnchor = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsAnchor']>>()
+    renderSidebar({
+      settingsActive: true,
+      settingsPage: 'general',
+      onSelectSettingsPage,
+      onSelectSettingsAnchor
+    })
+
+    fireEvent.keyDown(window, { key: 'f', metaKey: true })
+    const search = screen.getByRole('textbox', { name: 'Search settings' })
+    expect(search).toHaveFocus()
+
+    await user.type(search, 'auto-compaction')
+    expect(screen.getByText('Auto-compaction threshold')).toBeVisible()
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onSelectSettingsPage).toHaveBeenCalledWith('chat')
+    expect(onSelectSettingsAnchor).toHaveBeenCalledWith('settings-chat-context')
+
+    await user.keyboard('{Escape}')
+    expect(search).toHaveValue('')
+  })
 })

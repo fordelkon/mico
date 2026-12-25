@@ -5,6 +5,7 @@ import {
   type BashSandboxModeSetting,
   type toolGroups
 } from '@shared/ipc/schemas/agent-settings'
+import type { BashSandboxStatus } from '@shared/ipc/schemas/system-settings'
 import { ArrowRightIcon, PlusIcon, RotateCcwIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 import {
@@ -100,6 +101,17 @@ function isAtDefaults(value: AgentSettings): boolean {
   )
 }
 
+function formatSandboxEngine(status: BashSandboxStatus): string {
+  switch (status) {
+    case 'seatbelt':
+      return 'macOS Seatbelt'
+    case 'bwrap':
+      return 'Linux bubblewrap'
+    case 'none':
+      return 'Unavailable'
+  }
+}
+
 function PermissionsSettings(): React.JSX.Element {
   const navigate = useSettingsNavigation()
   const about = useSystemSettings('about')
@@ -124,7 +136,6 @@ function PermissionsSettings(): React.JSX.Element {
         const { permissions, sandbox, bashTimeoutSeconds } = value
         const atDefaults = isAtDefaults(value)
         const sandboxEnabled = sandbox.mode !== 'none'
-        const sandboxUnavailable = sandboxEnabled && detectedSandbox === 'none'
 
         const changePermissions = (delta: Partial<typeof permissions>): void => {
           void patch((current) => ({
@@ -139,6 +150,7 @@ function PermissionsSettings(): React.JSX.Element {
         }
 
         const addDeniedPath = (): void => {
+          if (saving) return
           const trimmed = newPath.trim()
           if (!trimmed) return
           if (/[\0\r\n]/.test(trimmed) || trimmed.length > 512) {
@@ -155,13 +167,30 @@ function PermissionsSettings(): React.JSX.Element {
           }
           setPathError(undefined)
           setNewPath('')
-          changeSandbox({ deniedReadPaths: [...sandbox.deniedReadPaths, trimmed] })
+          void patch((current) => {
+            if (
+              current.sandbox.deniedReadPaths.includes(trimmed) ||
+              current.sandbox.deniedReadPaths.length >= 64
+            ) {
+              return { sandbox: current.sandbox }
+            }
+            return {
+              sandbox: {
+                ...current.sandbox,
+                deniedReadPaths: [...current.sandbox.deniedReadPaths, trimmed]
+              }
+            }
+          })
         }
 
         const removeDeniedPath = (target: string): void => {
-          changeSandbox({
-            deniedReadPaths: sandbox.deniedReadPaths.filter((item) => item !== target)
-          })
+          if (saving) return
+          void patch((current) => ({
+            sandbox: {
+              ...current.sandbox,
+              deniedReadPaths: current.sandbox.deniedReadPaths.filter((item) => item !== target)
+            }
+          }))
         }
 
         const sandboxAdvancedCount =
@@ -171,6 +200,7 @@ function PermissionsSettings(): React.JSX.Element {
         return (
           <>
             <SettingsSectionCard
+              anchorId="settings-permissions-tools"
               contentClassName={settingsRowListClass}
               description="Blocked tools stay blocked even if the chat allows edits."
               padded={false}
@@ -181,6 +211,7 @@ function PermissionsSettings(): React.JSX.Element {
                   {required ? (
                     <SettingsSegmentedControl
                       aria-label={label}
+                      disabled={saving}
                       onValueChange={(choice) => changePermissions({ [key]: choice })}
                       options={REQUIRED_OPTIONS}
                       value={permissions[key] === 'block' ? 'block' : 'default'}
@@ -188,6 +219,7 @@ function PermissionsSettings(): React.JSX.Element {
                   ) : (
                     <SettingsSegmentedControl
                       aria-label={label}
+                      disabled={saving}
                       onValueChange={(choice) => changePermissions({ [key]: choice })}
                       options={STANDARD_OPTIONS}
                       value={permissions[key]}
@@ -212,6 +244,7 @@ function PermissionsSettings(): React.JSX.Element {
                   </Button>
                 ) : undefined
               }
+              anchorId="settings-permissions-guards"
               contentClassName={settingsRowListClass}
               description="Applied before tools run regardless of chat approval mode."
               padded={false}
@@ -227,6 +260,7 @@ function PermissionsSettings(): React.JSX.Element {
                   <Toggle
                     aria-label="Auto-allow safe read and test commands"
                     checked={permissions.autoAllowSafeCommands}
+                    disabled={saving}
                     id={autoAllowId}
                     ink={false}
                     onCheckedChange={(autoAllowSafeCommands) =>
@@ -243,6 +277,7 @@ function PermissionsSettings(): React.JSX.Element {
                 <Toggle
                   aria-label="Ask before reading credentials"
                   checked={permissions.protectSensitiveReads}
+                  disabled={saving}
                   id={credentialsId}
                   ink={false}
                   onCheckedChange={(protectSensitiveReads) =>
@@ -258,6 +293,7 @@ function PermissionsSettings(): React.JSX.Element {
                 <Toggle
                   aria-label="Block dangerous commands"
                   checked={permissions.blockDangerousCommands}
+                  disabled={saving}
                   id={dangerousId}
                   ink={false}
                   onCheckedChange={(blockDangerousCommands) =>
@@ -268,14 +304,19 @@ function PermissionsSettings(): React.JSX.Element {
             </SettingsSectionCard>
 
             <SettingsSectionCard
+              anchorId="settings-permissions-sandbox"
               contentClassName={settingsRowListClass}
               padded={false}
               title={
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <span>Execution sandbox</span>
-                  {sandboxUnavailable ? (
-                    <Badge ink={false} size="sm" variant="warning">
-                      Sandbox unavailable
+                  {detectedSandbox ? (
+                    <Badge
+                      ink={false}
+                      size="sm"
+                      variant={detectedSandbox === 'none' ? 'warning' : 'secondary'}
+                    >
+                      {formatSandboxEngine(detectedSandbox)}
                     </Badge>
                   ) : null}
                 </span>
@@ -287,6 +328,7 @@ function PermissionsSettings(): React.JSX.Element {
               >
                 <SettingsSegmentedControl
                   aria-label="OS command sandbox"
+                  disabled={saving}
                   onValueChange={(mode: BashSandboxModeSetting) => changeSandbox({ mode })}
                   options={SANDBOX_MODE_OPTIONS}
                   value={sandboxEnabled ? 'auto' : 'none'}
@@ -303,6 +345,7 @@ function PermissionsSettings(): React.JSX.Element {
                     <Toggle
                       aria-label="Block shell commands when sandbox is unavailable"
                       checked={sandbox.failClosed}
+                      disabled={saving}
                       id={failClosedId}
                       ink={false}
                       onCheckedChange={(failClosed) => changeSandbox({ failClosed })}
@@ -316,6 +359,7 @@ function PermissionsSettings(): React.JSX.Element {
                     <Toggle
                       aria-label="Block network in sandbox"
                       checked={sandbox.denyNetwork}
+                      disabled={saving}
                       id={denyNetworkId}
                       ink={false}
                       onCheckedChange={(denyNetwork) => changeSandbox({ denyNetwork })}
@@ -364,7 +408,8 @@ function PermissionsSettings(): React.JSX.Element {
                             <span className="max-w-64 truncate">{customPath}</span>
                             <button
                               aria-label={`Remove blocked path ${customPath}`}
-                              className="ml-0.5 inline-flex cursor-pointer items-center rounded text-text-tertiary hover:text-danger focus-visible:outline-2 focus-visible:outline-ring"
+                              className="ml-0.5 inline-flex cursor-pointer items-center rounded text-text-tertiary hover:text-danger focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+                              disabled={saving}
                               onClick={() => removeDeniedPath(customPath)}
                               type="button"
                             >
@@ -378,6 +423,7 @@ function PermissionsSettings(): React.JSX.Element {
                       <Input
                         aria-invalid={Boolean(pathError) || undefined}
                         className="h-8 flex-1 font-mono text-xs"
+                        disabled={saving}
                         id={pathInputId}
                         ink={false}
                         maxLength={512}
@@ -395,7 +441,7 @@ function PermissionsSettings(): React.JSX.Element {
                         value={newPath}
                       />
                       <Button
-                        disabled={!newPath.trim()}
+                        disabled={saving || !newPath.trim()}
                         ink={false}
                         onClick={addDeniedPath}
                         size="sm"
@@ -422,6 +468,7 @@ function PermissionsSettings(): React.JSX.Element {
                   <SettingsNumberInput
                     aria-label="Default shell timeout (seconds)"
                     coarseStep={30}
+                    disabled={saving}
                     id={timeoutInputId}
                     max={600}
                     min={5}
@@ -454,7 +501,7 @@ function PermissionsSettings(): React.JSX.Element {
                 variant="outline"
               >
                 <RotateCcwIcon />
-                Reset permissions
+                Restore defaults
               </Button>
             </div>
           </>

@@ -43,7 +43,17 @@ interface TaskSchedulerDependencies {
   createId?: () => string
   onTriggered?: (event: TaskTriggeredEvent) => void
   focusWindow?: () => void
-  runReadonlyTask?: (task: StoredScheduledTask) => Promise<{ sessionId: string }>
+  runReadonlyTask?: (
+    task: StoredScheduledTask,
+    effectivePrompt: string
+  ) => Promise<{ sessionId: string }>
+}
+
+const MAX_EVENT_PROMPT_LENGTH = 4_000
+
+function composeTaskPrompt(task: Pick<StoredScheduledTask, 'prompt' | 'notes'>): string {
+  const notes = task.notes?.trim()
+  return notes ? `${task.prompt}\n\n${notes}` : task.prompt
 }
 
 interface ParsedTime {
@@ -275,6 +285,9 @@ class TaskScheduler {
       if (!claimed) return
     }
 
+    const effectivePrompt = composeTaskPrompt(task)
+    const eventPrompt = effectivePrompt.slice(0, MAX_EVENT_PROMPT_LENGTH)
+
     if (task.mode === 'remind' || !this.dependencies.runReadonlyTask) {
       await this.recordOutcome(task.id, {
         lastRunAt: nowMs,
@@ -286,7 +299,7 @@ class TaskScheduler {
       this.dependencies.onTriggered?.({
         taskId: task.id,
         title: task.title,
-        prompt: task.prompt,
+        prompt: eventPrompt,
         projectId: task.projectId,
         mode: 'remind',
         sessionId: null,
@@ -308,7 +321,7 @@ class TaskScheduler {
 
     this.runningTask = true
     try {
-      const { sessionId } = await this.dependencies.runReadonlyTask(task)
+      const { sessionId } = await this.dependencies.runReadonlyTask(task, effectivePrompt)
       await this.recordOutcome(task.id, {
         lastRunAt: this.now(),
         lastRunStatus: 'completed',
@@ -319,7 +332,7 @@ class TaskScheduler {
       this.dependencies.onTriggered?.({
         taskId: task.id,
         title: task.title,
-        prompt: task.prompt,
+        prompt: eventPrompt,
         projectId: task.projectId,
         mode: 'run-readonly',
         sessionId,
@@ -341,7 +354,7 @@ class TaskScheduler {
       this.dependencies.onTriggered?.({
         taskId: task.id,
         title: task.title,
-        prompt: task.prompt,
+        prompt: eventPrompt,
         projectId: task.projectId,
         mode: 'run-readonly',
         sessionId: null,
@@ -403,4 +416,10 @@ class TaskScheduler {
   }
 }
 
-export { TaskScheduler, computeNextRunAt, type StoredScheduledTask, type TaskSchedulerDependencies }
+export {
+  TaskScheduler,
+  composeTaskPrompt,
+  computeNextRunAt,
+  type StoredScheduledTask,
+  type TaskSchedulerDependencies
+}

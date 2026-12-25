@@ -233,6 +233,7 @@ function KeybindingsSettings(): React.JSX.Element {
             onKeyDown={(event) => {
               if (event.key === 'Escape' && query) {
                 event.preventDefault()
+                event.stopPropagation()
                 setQuery('')
               }
             }}
@@ -259,7 +260,7 @@ function KeybindingsSettings(): React.JSX.Element {
       </div>
 
       {filteredGroups.length > 0 ? (
-        filteredGroups.map((group) => (
+        filteredGroups.map((group, index) => (
           <SettingsSectionCard
             action={
               group.id === 'composer' && navigatePage ? (
@@ -274,6 +275,7 @@ function KeybindingsSettings(): React.JSX.Element {
                 </Button>
               ) : undefined
             }
+            anchorId={index === 0 ? 'settings-keybindings-list' : undefined}
             contentClassName={settingsRowListClass}
             key={group.id}
             padded={false}

@@ -13,6 +13,14 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
   const [error, setError] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [revision, refresh] = React.useReducer((value: number) => value + 1, 0)
+  const requestKey = page === 'usage' ? `${page}:${period}` : page
+  const [prevKey, setPrevKey] = React.useState(requestKey)
+  if (prevKey !== requestKey) {
+    setPrevKey(requestKey)
+    setBusy(true)
+    setError('')
+  }
+
   React.useEffect(() => {
     let active = true
     const request: SystemSettingsRequest =
@@ -21,7 +29,10 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
       .manage(request)
       .then(
         (result) => {
-          if (active) setData(result)
+          if (active) {
+            setData(result)
+            setError('')
+          }
         },
         () => {
           if (active) setError('Could not load this page. Refresh to try again.')
@@ -46,6 +57,7 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
     setBusy(true)
     setError('')
     setNotice('')
+    let refreshing = false
     try {
       const result = await window.api.systemSettings.manage(request)
       if (result.kind === 'action') {
@@ -56,7 +68,10 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
         }
       } else setData(result)
       setNotice(success)
-      if (request.action === 'clear-cache') refresh()
+      if (request.action === 'clear-cache') {
+        refreshing = true
+        refresh()
+      }
     } catch {
       setError(
         request.action.startsWith('export-')
@@ -64,7 +79,7 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
           : 'Could not complete this action. Check your settings and try again.'
       )
     } finally {
-      setBusy(false)
+      if (!refreshing) setBusy(false)
     }
   }
   return { data, busy, error, notice, reload, run }

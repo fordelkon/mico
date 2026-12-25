@@ -326,7 +326,7 @@ function PromptEditorDialog({
                 <div className="flex items-center gap-1.5">
                   <FieldLabel htmlFor="prompt-content">Content</FieldLabel>
                   <SettingsHelpTip
-                    content="Add {{variable}} placeholders to fill in values when you run this prompt."
+                    content="Add {{variable}} placeholders — Mico opens a dialog to fill them in when you insert this template."
                     label="About prompt content"
                   />
                 </div>
@@ -379,6 +379,10 @@ function PromptEditorDialog({
                     </button>
                   ))}
                 </div>
+                <p className="text-[12px] leading-[1.45] text-text-tertiary">
+                  Placeholders like <code className="font-mono text-[11px]">{'{{variable}}'}</code>{' '}
+                  prompt for values in a dialog when inserted from the composer.
+                </p>
 
                 {contentError ? (
                   <FieldError id="prompt-content-error" ink={false}>
@@ -413,11 +417,11 @@ function PromptEditorDialog({
 }
 
 function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): React.JSX.Element {
-  const { value, saving, error, update, reload } = usePreferences('workspace')
+  const { value, saving, error, patch, reload } = usePreferences('workspace')
   const { projects, error: workspacesError } = useWorkspaceSettings()
 
   const [query, setQuery] = React.useState('')
-  const [scopeFilter, setScopeFilter] = React.useState<string>(ALL_SCOPES)
+  const [scopeFilter, setScopeFilter] = React.useState<string>(initialProjectId ?? ALL_SCOPES)
   const [showAllPrompts, setShowAllPrompts] = React.useState(false)
   const [editorDraft, setEditorDraft] = React.useState<EditorDraft | null>(null)
   const [deleteTarget, setDeleteTarget] = React.useState<PromptTemplate | null>(null)
@@ -514,19 +518,27 @@ function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): R
 
   const handleSavePrompt = async (nextPrompt: PromptTemplate): Promise<void> => {
     if (!value) return
-    const exists = value.prompts.some((item) => item.id === nextPrompt.id)
-    const nextPrompts = exists
-      ? value.prompts.map((item) => (item.id === nextPrompt.id ? nextPrompt : item))
-      : [...value.prompts, nextPrompt]
-    if (await update({ ...value, prompts: nextPrompts })) {
+    if (
+      await patch((current) => {
+        const exists = current.prompts.some((item) => item.id === nextPrompt.id)
+        const nextPrompts = exists
+          ? current.prompts.map((item) => (item.id === nextPrompt.id ? nextPrompt : item))
+          : [...current.prompts, nextPrompt]
+        return { prompts: nextPrompts }
+      })
+    ) {
       setEditorDraft(null)
     }
   }
 
   const handleConfirmDelete = async (): Promise<void> => {
     if (!value || !deleteTarget) return
-    const nextPrompts = value.prompts.filter((item) => item.id !== deleteTarget.id)
-    if (await update({ ...value, prompts: nextPrompts })) {
+    const targetId = deleteTarget.id
+    if (
+      await patch((current) => ({
+        prompts: current.prompts.filter((item) => item.id !== targetId)
+      }))
+    ) {
       setDeleteTarget(null)
     }
   }
@@ -548,7 +560,7 @@ function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): R
             </Button>
           ) : undefined
         }
-        description="Create reusable slash templates with placeholders for the chat composer."
+        description="Create reusable slash templates with {{variable}} placeholders that prompt in a dialog when inserted."
         title="Prompts"
       >
         {workspacesError ? (
@@ -569,6 +581,7 @@ function PromptsSettings({ initialProjectId }: { initialProjectId?: string }): R
         ) : null}
 
         <SettingsSectionCard
+          anchorId="settings-prompts-catalog"
           aria-label="Prompt catalog"
           contentClassName="overflow-hidden rounded-xl"
           padded={false}

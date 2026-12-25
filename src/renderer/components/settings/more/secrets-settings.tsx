@@ -52,6 +52,7 @@ import {
   XIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { cleanIpcMessage } from '../ipc-error'
 import {
   SettingsAlert,
   SettingsHelpTip,
@@ -63,11 +64,6 @@ import {
 type EditorState = { mode: 'add' } | { mode: 'edit'; entry: SecretEntry }
 
 const SECRETS_VISIBLE_CAP = 10
-
-function cleanIpcMessage(rawMessage: string, fallback: string): string {
-  const cleaned = rawMessage.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
-  return cleaned.trim() || fallback
-}
 
 function SecretEditorDialog({
   editor,
@@ -298,8 +294,7 @@ function SecretsSettings(): React.JSX.Element {
         },
         (reason) => {
           if (active) {
-            const fallback = 'Could not load secrets. Refresh to try again.'
-            setError(reason instanceof Error ? cleanIpcMessage(reason.message, fallback) : fallback)
+            setError(cleanIpcMessage(reason, 'Could not load secrets. Refresh to try again.'))
           }
         }
       )
@@ -336,8 +331,10 @@ function SecretsSettings(): React.JSX.Element {
       setNotice(successNotice)
       return true
     } catch (reason) {
-      const fallback = 'Could not update secrets. Check keychain access and try again.'
-      const message = reason instanceof Error ? cleanIpcMessage(reason.message, fallback) : fallback
+      const message = cleanIpcMessage(
+        reason,
+        'Could not update secrets. Check keychain access and try again.'
+      )
       if (target === 'dialog') {
         setDialogError(message)
       } else {
@@ -463,6 +460,7 @@ function SecretsSettings(): React.JSX.Element {
 
       {view ? (
         <SettingsSectionCard
+          anchorId="settings-secrets-list"
           aria-label="Stored secrets"
           contentClassName="overflow-hidden rounded-xl"
           padded={false}

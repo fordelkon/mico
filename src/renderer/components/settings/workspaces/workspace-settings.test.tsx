@@ -1,3 +1,4 @@
+import { __resetPreferencesStoreForTests } from '@renderer/hooks/use-preferences'
 import type { PreferencesAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { render, screen, waitFor } from '@testing-library/react'
@@ -39,11 +40,28 @@ const projectsWithProjectOneAsDefault = [
   }
 ]
 
+function createDefaultPreferencesApi(): PreferencesAPI {
+  const prefs = PreferencesSchema.parse({
+    desktop: {},
+    skills: {},
+    agents: {},
+    workspace: {}
+  })
+  return {
+    get: vi.fn<PreferencesAPI['get']>(async () => prefs),
+    update: vi.fn<PreferencesAPI['update']>(async () => prefs),
+    migrateLegacy: vi.fn<PreferencesAPI['migrateLegacy']>(async () => prefs),
+    onChange: vi.fn<PreferencesAPI['onChange']>(() => () => undefined)
+  }
+}
+
 describe('WorkspaceSettings', () => {
   beforeEach(() => {
+    __resetPreferencesStoreForTests()
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
+        preferences: createDefaultPreferencesApi(),
         workspaces: {
           addFromDialog: vi.fn<WorkspacesAPI['addFromDialog']>(),
           archive: vi.fn<WorkspacesAPI['archive']>().mockResolvedValue(undefined),
@@ -77,14 +95,19 @@ describe('WorkspaceSettings', () => {
     expect(screen.getByRole('button', { name: 'Archive Default' })).toBeEnabled()
   })
 
-  it('user archives a workspace when persistence fails, then the dialog closes and the alert is visible', async () => {
+  it('user archives a workspace when persistence fails, then the dialog closes and the cleaned IPC alert is visible', async () => {
     const user = userEvent.setup()
     const archive = vi
       .fn<WorkspacesAPI['archive']>()
-      .mockRejectedValueOnce(new Error('Cannot archive'))
+      .mockRejectedValueOnce(
+        new Error(
+          "Error invoking remote method 'workspaces:archive': Error: Choose another default workspace first."
+        )
+      )
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
+        preferences: createDefaultPreferencesApi(),
         workspaces: {
           addFromDialog: vi.fn<WorkspacesAPI['addFromDialog']>(),
           archive,
@@ -104,10 +127,64 @@ describe('WorkspaceSettings', () => {
     await user.click(screen.getByRole('button', { name: 'Archive Project one' }))
     await user.click(screen.getByRole('button', { name: 'Archive workspace' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The workspace could not be archived. Choose another default workspace first.'
-    )
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Choose another default workspace first.')
+    expect(alert).not.toHaveTextContent('Error invoking remote method')
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('user sees retry controls when workspace loading or guidance preferences fail, then retrying recovers', async () => {
+    const user = userEvent.setup()
+    const prefs = PreferencesSchema.parse({
+      desktop: {},
+      skills: {},
+      agents: {},
+      workspace: {}
+    })
+    const getPrefs = vi
+      .fn<PreferencesAPI['get']>()
+      .mockRejectedValueOnce(new Error('Preferences read failed'))
+      .mockResolvedValueOnce(prefs)
+    const listWorkspaces = vi
+      .fn<WorkspacesAPI['list']>()
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'workspaces:list': Error: Disk unavailable.")
+      )
+      .mockResolvedValueOnce(projects)
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        preferences: {
+          get: getPrefs,
+          update: vi.fn<PreferencesAPI['update']>(async () => prefs),
+          migrateLegacy: vi.fn<PreferencesAPI['migrateLegacy']>(async () => prefs),
+          onChange: vi.fn<PreferencesAPI['onChange']>(() => () => undefined)
+        },
+        workspaces: {
+          addFromDialog: vi.fn<WorkspacesAPI['addFromDialog']>(),
+          archive: vi.fn<WorkspacesAPI['archive']>(),
+          list: listWorkspaces,
+          rename: vi.fn<WorkspacesAPI['rename']>(),
+          reveal: vi.fn<WorkspacesAPI['reveal']>(),
+          setDefault: vi.fn<WorkspacesAPI['setDefault']>()
+        }
+      }
+    })
+
+    render(<WorkspaceSettings />)
+
+    expect(await screen.findByText('Disk unavailable.')).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Workspace guidance' })).toBeVisible()
+    const retryButtons = screen.getAllByRole('button', { name: 'Retry' })
+    expect(retryButtons).toHaveLength(2)
+
+    await user.click(retryButtons[0])
+    expect(await screen.findByRole('heading', { level: 3, name: 'Project one' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(
+      await screen.findByRole('switch', { name: 'Auto-load repository guidance' })
+    ).toBeVisible()
   })
 
   it('user views workspaces when one is default with pinned references, then Default badge and pinned count appear', async () => {

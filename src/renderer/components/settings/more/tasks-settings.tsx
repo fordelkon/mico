@@ -55,6 +55,7 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 import type * as z from 'zod'
+import { cleanIpcMessage } from '../ipc-error'
 import {
   type SegmentedOption,
   SettingsSegmentedControl,
@@ -694,11 +695,7 @@ function TasksSettings({
         },
         (reason) => {
           if (active) {
-            setError(
-              reason instanceof Error
-                ? reason.message
-                : 'Could not load scheduled tasks. Try again.'
-            )
+            setError(cleanIpcMessage(reason, 'Could not load scheduled tasks. Try again.'))
           }
         }
       )
@@ -755,7 +752,7 @@ function TasksSettings({
       setTasks(view.tasks)
       setNotice(`Added “${template.title}”.`)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not add starter task.')
+      setError(cleanIpcMessage(reason, 'Could not add starter task.'))
     } finally {
       setBusy(false)
     }
@@ -771,9 +768,7 @@ function TasksSettings({
       setNotice(`Saved “${nextTask.title}”.`)
       return true
     } catch (reason) {
-      setDialogError(
-        reason instanceof Error ? reason.message : 'Could not save scheduled task. Try again.'
-      )
+      setDialogError(cleanIpcMessage(reason, 'Could not save scheduled task. Try again.'))
       return false
     } finally {
       setBusy(false)
@@ -787,7 +782,7 @@ function TasksSettings({
       const view = await window.api.tasks.manage({ action: 'toggle', id: taskId, enabled })
       setTasks(view.tasks)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update scheduled task.')
+      setError(cleanIpcMessage(reason, 'Could not update scheduled task.'))
     } finally {
       setBusy(false)
     }
@@ -809,7 +804,7 @@ function TasksSettings({
         setNotice(`Sent reminder notification for “${task.title}”.`)
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not trigger task.')
+      setError(cleanIpcMessage(reason, 'Could not trigger task.'))
     } finally {
       setRunningId(null)
     }
@@ -824,7 +819,7 @@ function TasksSettings({
       setTasks(view.tasks)
       setDeleting(null)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not delete scheduled task.')
+      setError(cleanIpcMessage(reason, 'Could not delete scheduled task.'))
     } finally {
       setBusy(false)
     }
@@ -906,6 +901,7 @@ function TasksSettings({
         </SettingsSectionCard>
       ) : tasks ? (
         <SettingsSectionCard
+          anchorId="settings-tasks-list"
           contentClassName={list.length > 0 ? settingsEntityListClass : undefined}
           description="Tasks run locally while Mico is open. Background runs use read-only tools only."
           padded={false}

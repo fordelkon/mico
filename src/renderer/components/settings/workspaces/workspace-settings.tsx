@@ -35,6 +35,7 @@ import { SettingsRow } from '../settings-row'
 import {
   SettingsAdvancedDisclosure,
   SettingsAlert,
+  SettingsCardAlert,
   SettingsPageShell,
   SettingsRowsSkeleton,
   SettingsSectionCard
@@ -57,6 +58,7 @@ function WorkspaceSettings(): React.JSX.Element {
   const {
     projects,
     isLoading,
+    busy,
     error,
     renamingId,
     renameDraft,
@@ -66,6 +68,7 @@ function WorkspaceSettings(): React.JSX.Element {
     cancelRename,
     requestArchive,
     cancelArchive,
+    reload,
     addProject,
     setDefault,
     revealWorkspace,
@@ -76,7 +79,9 @@ function WorkspaceSettings(): React.JSX.Element {
   const {
     value: workspacePreferences,
     saving: savingWorkspacePrefs,
-    patch: patchWorkspacePrefs
+    error: workspacePrefsError,
+    patch: patchWorkspacePrefs,
+    reload: reloadWorkspacePrefs
   } = usePreferences('workspace')
 
   const showHeaderAction = isLoading || projects.length > 0
@@ -106,6 +111,7 @@ function WorkspaceSettings(): React.JSX.Element {
           showHeaderAction ? (
             <Button
               className="shrink-0 whitespace-nowrap"
+              disabled={busy}
               ink={true}
               onClick={() => void addProject()}
               size="sm"
@@ -120,7 +126,27 @@ function WorkspaceSettings(): React.JSX.Element {
         description="Manage local folders, pinned context references, and repository guidance."
         title="Workspaces"
       >
-        {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
+        {error ? (
+          <SettingsAlert
+            action={
+              !projects.length ? (
+                <Button
+                  disabled={busy || isLoading}
+                  ink={false}
+                  onClick={() => void reload()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Retry
+                </Button>
+              ) : undefined
+            }
+            variant="destructive"
+          >
+            {error}
+          </SettingsAlert>
+        ) : null}
         {isLoading ? (
           <SettingsSectionCard aria-label="Loading workspaces" padded={false}>
             <SettingsRowsSkeleton label="Loading workspaces" />
@@ -128,6 +154,7 @@ function WorkspaceSettings(): React.JSX.Element {
         ) : projects.length ? (
           <TooltipProvider delayDuration={350}>
             <SettingsSectionCard
+              anchorId="settings-workspaces-list"
               aria-label="Workspaces list"
               contentClassName="divide-y divide-border-hairline overflow-hidden rounded-xl"
               padded={false}
@@ -148,6 +175,7 @@ function WorkspaceSettings(): React.JSX.Element {
                           aria-label="Workspace name"
                           autoFocus
                           className="h-8 min-w-0 flex-1"
+                          disabled={busy}
                           ink={false}
                           onChange={(event) => setRenameDraft(event.target.value)}
                           onKeyDown={(event) => {
@@ -158,6 +186,7 @@ function WorkspaceSettings(): React.JSX.Element {
                         />
                         <IconTooltipButton
                           className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                          disabled={busy}
                           icon={<Check aria-hidden="true" className="size-3.5" />}
                           ink={false}
                           label={`Save ${project.name} name`}
@@ -168,6 +197,7 @@ function WorkspaceSettings(): React.JSX.Element {
                         />
                         <IconTooltipButton
                           className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                          disabled={busy}
                           icon={<X aria-hidden="true" className="size-3.5" />}
                           ink={false}
                           label={`Cancel renaming ${project.name}`}
@@ -187,6 +217,7 @@ function WorkspaceSettings(): React.JSX.Element {
                                 ? 'shrink-0 rounded-lg text-brand hover:bg-brand-surface hover:text-brand'
                                 : 'shrink-0 rounded-lg text-text-tertiary/60 hover:bg-surface-hover hover:text-brand'
                             }
+                            disabled={busy}
                             icon={
                               <StarIcon
                                 aria-hidden="true"
@@ -264,6 +295,7 @@ function WorkspaceSettings(): React.JSX.Element {
                           />
                           <IconTooltipButton
                             className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                            disabled={busy}
                             icon={<Pencil aria-hidden="true" className="size-3.5" />}
                             ink={false}
                             label={`Rename ${project.name}`}
@@ -298,6 +330,7 @@ function WorkspaceSettings(): React.JSX.Element {
                           ) : (
                             <IconTooltipButton
                               className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                              disabled={busy}
                               icon={<Archive aria-hidden="true" className="size-3.5" />}
                               ink={false}
                               label={`Archive ${project.name}`}
@@ -329,7 +362,11 @@ function WorkspaceSettings(): React.JSX.Element {
             </SettingsSectionCard>
           </TooltipProvider>
         ) : (
-          <SettingsSectionCard aria-label="Empty workspaces" padded={false}>
+          <SettingsSectionCard
+            anchorId="settings-workspaces-list"
+            aria-label="Empty workspaces"
+            padded={false}
+          >
             <Empty className="rounded-xl border-0 bg-transparent py-12" ink={false}>
               <EmptyHeader>
                 <EmptyTitle>No workspaces yet</EmptyTitle>
@@ -340,6 +377,7 @@ function WorkspaceSettings(): React.JSX.Element {
               <EmptyContent>
                 <Button
                   className="rounded-lg"
+                  disabled={busy}
                   ink={true}
                   onClick={() => void addProject()}
                   size="sm"
@@ -353,90 +391,114 @@ function WorkspaceSettings(): React.JSX.Element {
           </SettingsSectionCard>
         )}
 
-        {workspacePreferences ? (
+        {workspacePreferences || workspacePrefsError ? (
           <SettingsSectionCard
-            contentClassName={settingsRowListClass}
+            anchorId="settings-workspaces-guidance"
+            contentClassName={workspacePreferences ? settingsRowListClass : undefined}
             padded={false}
             title="Workspace guidance"
           >
-            <SettingsRow
-              help="Discover and include repository guidance files such as AGENTS.md, CLAUDE.md, and DESIGN.md on new turns."
-              htmlFor={guidanceToggleId}
-              title="Auto-load repository guidance"
-            >
-              <Toggle
-                aria-label="Auto-load repository guidance"
-                checked={workspacePreferences.discoverGuidance}
-                disabled={savingWorkspacePrefs}
-                id={guidanceToggleId}
-                ink={false}
-                onCheckedChange={(discoverGuidance) =>
-                  void patchWorkspacePrefs({ discoverGuidance })
-                }
-              />
-            </SettingsRow>
-            {projects.length > 0 ? (
-              <SettingsAdvancedDisclosure
-                customizedCount={perProjectOverrides}
-                onReset={() => {
-                  void patchWorkspacePrefs((current) => ({
-                    projects: current.projects
-                      .map((entry) => ({
-                        id: entry.id,
-                        references: entry.references,
-                        git: entry.git
-                      }))
-                      .filter((entry) => Boolean(entry.git) || entry.references.length > 0)
-                  }))
-                }}
-                resetDisabled={savingWorkspacePrefs}
-                resetLabel="Reset overrides"
-                title="Per-workspace overrides"
-              >
-                {visibleOverrides.map((project) => {
-                  const savedOverride = workspacePreferences.projects.find(
-                    (entry) => entry.id === project.id
-                  )?.discoverGuidance
-                  const choice: ProjectGuidanceChoice =
-                    savedOverride === undefined ? 'inherit' : savedOverride ? 'on' : 'off'
-                  return (
-                    <SettingsRow
-                      help={<span className="font-mono">{project.rootPath}</span>}
-                      key={project.id}
-                      title={project.name}
-                    >
-                      <SettingsSegmentedControl
-                        aria-label={`Guidance discovery for ${project.name}`}
-                        disabled={savingWorkspacePrefs}
-                        onValueChange={(nextChoice) => {
-                          const discoverGuidance =
-                            nextChoice === 'inherit' ? undefined : nextChoice === 'on'
-                          void patchWorkspacePrefs((current) => ({
-                            projects: withProjectSettings(current, project.id, {
-                              discoverGuidance
-                            }).projects
-                          }))
-                        }}
-                        options={PROJECT_GUIDANCE_OPTIONS}
-                        value={choice}
-                      />
-                    </SettingsRow>
-                  )
-                })}
-                {projects.length > WORKSPACES_VISIBLE_CAP ? (
-                  <div className="flex justify-center px-4 py-2">
+            {workspacePrefsError ? (
+              <SettingsCardAlert
+                action={
+                  !workspacePreferences ? (
                     <Button
                       ink={false}
-                      onClick={() => setShowAllOverrides((prev) => !prev)}
+                      onClick={reloadWorkspacePrefs}
                       size="xs"
                       type="button"
-                      variant="ghost"
+                      variant="outline"
                     >
-                      {showAllOverrides ? 'Show less' : `Show more (${hiddenOverridesCount})`}
+                      Retry
                     </Button>
-                  </div>
+                  ) : undefined
+                }
+              >
+                {workspacePrefsError}
+              </SettingsCardAlert>
+            ) : null}
+            {workspacePreferences ? (
+              <>
+                <SettingsRow
+                  help="Discover and include repository guidance files such as AGENTS.md, CLAUDE.md, and DESIGN.md on new turns."
+                  htmlFor={guidanceToggleId}
+                  title="Auto-load repository guidance"
+                >
+                  <Toggle
+                    aria-label="Auto-load repository guidance"
+                    checked={workspacePreferences.discoverGuidance}
+                    disabled={savingWorkspacePrefs}
+                    id={guidanceToggleId}
+                    ink={false}
+                    onCheckedChange={(discoverGuidance) =>
+                      void patchWorkspacePrefs({ discoverGuidance })
+                    }
+                  />
+                </SettingsRow>
+                {projects.length > 0 ? (
+                  <SettingsAdvancedDisclosure
+                    customizedCount={perProjectOverrides}
+                    onReset={() => {
+                      void patchWorkspacePrefs((current) => ({
+                        projects: current.projects
+                          .map((entry) => ({
+                            id: entry.id,
+                            references: entry.references,
+                            git: entry.git
+                          }))
+                          .filter((entry) => Boolean(entry.git) || entry.references.length > 0)
+                      }))
+                    }}
+                    resetDisabled={savingWorkspacePrefs}
+                    resetLabel="Reset overrides"
+                    title="Per-workspace overrides"
+                  >
+                    {visibleOverrides.map((project) => {
+                      const savedOverride = workspacePreferences.projects.find(
+                        (entry) => entry.id === project.id
+                      )?.discoverGuidance
+                      const choice: ProjectGuidanceChoice =
+                        savedOverride === undefined ? 'inherit' : savedOverride ? 'on' : 'off'
+                      return (
+                        <SettingsRow
+                          help={<span className="font-mono">{project.rootPath}</span>}
+                          key={project.id}
+                          title={project.name}
+                        >
+                          <SettingsSegmentedControl
+                            aria-label={`Guidance discovery for ${project.name}`}
+                            disabled={savingWorkspacePrefs}
+                            onValueChange={(nextChoice) => {
+                              const discoverGuidance =
+                                nextChoice === 'inherit' ? undefined : nextChoice === 'on'
+                              void patchWorkspacePrefs((current) => ({
+                                projects: withProjectSettings(current, project.id, {
+                                  discoverGuidance
+                                }).projects
+                              }))
+                            }}
+                            options={PROJECT_GUIDANCE_OPTIONS}
+                            value={choice}
+                          />
+                        </SettingsRow>
+                      )
+                    })}
+                    {projects.length > WORKSPACES_VISIBLE_CAP ? (
+                      <div className="flex justify-center px-4 py-2">
+                        <Button
+                          ink={false}
+                          onClick={() => setShowAllOverrides((prev) => !prev)}
+                          size="xs"
+                          type="button"
+                          variant="ghost"
+                        >
+                          {showAllOverrides ? 'Show less' : `Show more (${hiddenOverridesCount})`}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </SettingsAdvancedDisclosure>
                 ) : null}
-              </SettingsAdvancedDisclosure>
+              </>
             ) : null}
           </SettingsSectionCard>
         ) : null}
@@ -446,7 +508,7 @@ function WorkspaceSettings(): React.JSX.Element {
       ) : null}
       <AlertDialog
         onOpenChange={(open) => {
-          if (!open) cancelArchive()
+          if (!open && !busy) cancelArchive()
         }}
         open={archiveProject !== null}
       >
@@ -458,8 +520,11 @@ function WorkspaceSettings(): React.JSX.Element {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel ink={false}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy} ink={false}>
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
+              disabled={busy}
               ink={false}
               onClick={() => void confirmArchive()}
               variant="destructive"

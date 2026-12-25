@@ -110,6 +110,7 @@ describe('Settings alignment UI', () => {
     const autoAllow = await screen.findByRole('switch', {
       name: 'Auto-allow safe read and test commands'
     })
+    expect(await screen.findByText('macOS Seatbelt')).toBeVisible()
     expect(screen.queryByText('Seatbelt active')).not.toBeInTheDocument()
     expect(screen.queryByText('Sandbox unavailable')).not.toBeInTheDocument()
     await user.click(autoAllow)
@@ -133,6 +134,25 @@ describe('Settings alignment UI', () => {
     )
     expect(getState().agents.bashTimeoutSeconds).toBe(initialTimeout + 5)
     expect(timeoutInput).toHaveValue(String(initialTimeout + 5))
+    expect(screen.getByRole('button', { name: 'Restore defaults' })).toBeEnabled()
+  })
+
+  it('user blurs extra system instructions when editing Agents, then the dirty draft auto-saves', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({ preferences })
+
+    render(<AgentsSettings />)
+
+    await screen.findByRole('switch', { name: 'Verify before finishing' })
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
+
+    const extraInstructions = screen.getByLabelText('Extra system instructions')
+    await user.type(extraInstructions, 'Always explain trade-offs.')
+    await user.tab()
+
+    expect(getState().agents.appendSystemPrompt).toBe('Always explain trade-offs.')
+    expect(await screen.findByText('Instructions saved.')).toBeVisible()
   })
 
   it('user triggers a host scheduled task when viewing Tasks settings, then run-now and Open chat work', async () => {

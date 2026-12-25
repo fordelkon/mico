@@ -181,10 +181,12 @@ function AdvancedSubgroupHeading({
 function ResearchLimitRow({
   spec,
   value,
+  disabled,
   onCommit
 }: {
   spec: LimitSpec<ResearchLimitKey>
   value: number
+  disabled?: boolean
   onCommit: (nextValue: number) => Promise<boolean>
 }): React.JSX.Element {
   const inputId = React.useId()
@@ -194,6 +196,7 @@ function ResearchLimitRow({
       <SettingsNumberInput
         aria-label={`${spec.label} (${spec.unit})`}
         coarseStep={spec.coarseStep}
+        disabled={disabled}
         id={inputId}
         max={spec.max}
         min={spec.min}
@@ -241,6 +244,7 @@ function ResearchLimitsDisclosure({
     >
       {RESEARCH_LIMITS.map((spec) => (
         <ResearchLimitRow
+          disabled={saving}
           key={spec.key}
           onCommit={(nextValue) => onSave({ [spec.key]: nextValue })}
           spec={spec}
@@ -297,6 +301,7 @@ function TurnBudgetsSection({
 }): React.JSX.Element {
   return (
     <SettingsSectionCard
+      anchorId="settings-agents-budgets"
       contentClassName={settingsRowListClass}
       description="Leave a field empty for no limit. Each new turn starts a fresh budget."
       padded={false}
@@ -361,9 +366,38 @@ function CodingHarnessSection({
   const { harness } = value
   const [appendDraft, setAppendDraft] = React.useState<string | null>(null)
   const [appendNotice, setAppendNotice] = React.useState<string | null>(null)
+  const pendingAppendRef = React.useRef<string | null>(null)
   const appendText = appendDraft ?? value.appendSystemPrompt
   const appendDirty = appendText.trim() !== value.appendSystemPrompt
   const showAppendCount = appendText.length >= Math.floor(MAX_APPEND_PROMPT_LENGTH * 0.8)
+
+  React.useEffect(() => {
+    const trimmed = appendText.trim()
+    pendingAppendRef.current =
+      appendDirty && trimmed.length <= MAX_APPEND_PROMPT_LENGTH ? trimmed : null
+  }, [appendDirty, appendText])
+
+  React.useEffect(() => {
+    return () => {
+      if (pendingAppendRef.current !== null) {
+        void patch({ appendSystemPrompt: pendingAppendRef.current })
+      }
+    }
+  }, [patch])
+
+  const commitAppendInstructions = async (): Promise<void> => {
+    if (!appendDirty || saving) return
+    const trimmed = appendText.trim()
+    if (trimmed.length > MAX_APPEND_PROMPT_LENGTH) return
+    pendingAppendRef.current = null
+    const ok = await patch({ appendSystemPrompt: trimmed })
+    if (ok) {
+      setAppendDraft(null)
+      setAppendNotice(trimmed ? 'Instructions saved.' : 'Instructions cleared.')
+    } else {
+      pendingAppendRef.current = trimmed
+    }
+  }
 
   const editFeedbackId = React.useId()
   const snapshotId = React.useId()
@@ -400,6 +434,7 @@ function CodingHarnessSection({
   const advancedCount = countAdvancedHarnessCustomizations(value)
 
   const handleResetAdvanced = (): void => {
+    pendingAppendRef.current = null
     setAppendDraft(null)
     setAppendNotice(null)
     void patch((current) => ({
@@ -419,7 +454,12 @@ function CodingHarnessSection({
   }
 
   return (
-    <SettingsSectionCard contentClassName={settingsRowListClass} padded={false} title="Code checks">
+    <SettingsSectionCard
+      anchorId="settings-agents-code-checks"
+      contentClassName={settingsRowListClass}
+      padded={false}
+      title="Code checks"
+    >
       <SettingsRow
         help="Validate edit targets before retrying failed changes and break repetitive loops."
         htmlFor={editFeedbackId}
@@ -428,6 +468,7 @@ function CodingHarnessSection({
         <Toggle
           aria-label="Retry failed edits"
           checked={harness.editFeedback}
+          disabled={saving}
           id={editFeedbackId}
           ink={false}
           onCheckedChange={(editFeedback) =>
@@ -443,6 +484,7 @@ function CodingHarnessSection({
         <Toggle
           aria-label="Include workspace summary"
           checked={harness.localContextSnapshot}
+          disabled={saving}
           id={snapshotId}
           ink={false}
           onCheckedChange={(localContextSnapshot) =>
@@ -458,6 +500,7 @@ function CodingHarnessSection({
         <Toggle
           aria-label="Verify before finishing"
           checked={harness.verificationGate.enabled}
+          disabled={saving}
           id={verifyId}
           ink={false}
           onCheckedChange={(enabled) =>
@@ -486,6 +529,7 @@ function CodingHarnessSection({
           <Toggle
             aria-label="Adjust thinking by phase"
             checked={harness.reasoningSandwich.enabled}
+            disabled={saving}
             id={phaseThinkingId}
             ink={false}
             onCheckedChange={(enabled) =>
@@ -503,6 +547,7 @@ function CodingHarnessSection({
               <RadioSelect
                 align="end"
                 aria-label="Planning effort"
+                disabled={saving}
                 ink={false}
                 onValueChange={(planningEffort) =>
                   updateHarness((current) => ({
@@ -521,6 +566,7 @@ function CodingHarnessSection({
               <RadioSelect
                 align="end"
                 aria-label="Implementation effort"
+                disabled={saving}
                 ink={false}
                 onValueChange={(implementationEffort) =>
                   updateHarness((current) => ({
@@ -539,6 +585,7 @@ function CodingHarnessSection({
               <RadioSelect
                 align="end"
                 aria-label="Verification effort"
+                disabled={saving}
                 ink={false}
                 onValueChange={(verificationEffort) =>
                   updateHarness((current) => ({
@@ -558,6 +605,7 @@ function CodingHarnessSection({
               <SettingsNumberInput
                 aria-label="Step up after failed checks"
                 clearLabel="Turn off step up after failed checks"
+                disabled={saving}
                 emptyStartValue={1}
                 id={escalateId}
                 max={5}
@@ -589,6 +637,7 @@ function CodingHarnessSection({
               <Toggle
                 aria-label="Apply to token-budget models"
                 checked={harness.reasoningSandwich.allowBudgetMode}
+                disabled={saving}
                 id={budgetModeId}
                 ink={false}
                 onCheckedChange={(allowBudgetMode) =>
@@ -613,6 +662,7 @@ function CodingHarnessSection({
               <Toggle
                 aria-label="Block test shortcuts"
                 checked={harness.verificationGate.detectAntiCheat}
+                disabled={saving}
                 id={antiCheatId}
                 ink={false}
                 onCheckedChange={(detectAntiCheat) =>
@@ -631,6 +681,7 @@ function CodingHarnessSection({
               <Toggle
                 aria-label="Check cited file paths"
                 checked={harness.verificationGate.verifyCitations}
+                disabled={saving}
                 id={citationsId}
                 ink={false}
                 onCheckedChange={(verifyCitations) =>
@@ -649,6 +700,7 @@ function CodingHarnessSection({
               <Toggle
                 aria-label="Review against request"
                 checked={harness.verificationGate.requireSpecAudit}
+                disabled={saving}
                 id={specAuditId}
                 ink={false}
                 onCheckedChange={(requireSpecAudit) =>
@@ -667,6 +719,7 @@ function CodingHarnessSection({
               <SettingsNumberInput
                 aria-label="Unverified check reminders"
                 clearLabel="Turn off unverified check reminders"
+                disabled={saving}
                 emptyStartValue={1}
                 id={unverifiedRemindersId}
                 max={5}
@@ -698,6 +751,7 @@ function CodingHarnessSection({
               <SettingsNumberInput
                 aria-label="Repeated failure limit"
                 clearLabel="Turn off repeated failure limit"
+                disabled={saving}
                 emptyStartValue={3}
                 id={repeatLimitId}
                 max={10}
@@ -729,6 +783,7 @@ function CodingHarnessSection({
               <Toggle
                 aria-label="Catch back-and-forth edits"
                 checked={harness.verificationGate.detectOscillation}
+                disabled={saving}
                 id={oscillationId}
                 ink={false}
                 onCheckedChange={(detectOscillation) =>
@@ -747,6 +802,7 @@ function CodingHarnessSection({
               <SettingsNumberInput
                 aria-label="Consecutive read limit"
                 clearLabel="Turn off consecutive read limit"
+                disabled={saving}
                 emptyStartValue={10}
                 id={readLimitId}
                 max={30}
@@ -782,6 +838,7 @@ function CodingHarnessSection({
           <Toggle
             aria-label="Second-pass reviewer"
             checked={harness.specCritic.enabled}
+            disabled={saving}
             id={reviewerId}
             ink={false}
             onCheckedChange={(enabled) =>
@@ -812,6 +869,7 @@ function CodingHarnessSection({
             >
               <SettingsSegmentedControl
                 aria-label="Reviewer thinking"
+                disabled={saving}
                 onValueChange={(thinkingEffort) =>
                   updateHarness((current) => ({
                     ...current,
@@ -835,6 +893,7 @@ function CodingHarnessSection({
               <Toggle
                 aria-label="Review git diff"
                 checked={harness.specCritic.preferDiff}
+                disabled={saving}
                 id={reviewDiffId}
                 ink={false}
                 onCheckedChange={(preferDiff) =>
@@ -853,6 +912,7 @@ function CodingHarnessSection({
               <SettingsNumberInput
                 aria-label="Reviewer timeout (sec)"
                 coarseStep={15}
+                disabled={saving}
                 id={reviewerTimeoutId}
                 max={120}
                 min={5}
@@ -877,6 +937,7 @@ function CodingHarnessSection({
         <SettingsRow help="Base instruction style used on new turns." title="System prompt style">
           <SettingsSegmentedControl
             aria-label="System prompt style"
+            disabled={saving}
             onValueChange={(promptPreset) => void patch({ promptPreset })}
             options={PROMPT_PRESET_OPTIONS}
             value={value.promptPreset}
@@ -908,9 +969,13 @@ function CodingHarnessSection({
           </div>
           <Textarea
             className="min-h-24 text-[13px]"
+            disabled={saving}
             id={appendId}
             ink={false}
             maxLength={MAX_APPEND_PROMPT_LENGTH}
+            onBlur={() => {
+              void commitAppendInstructions()
+            }}
             onChange={(event) => {
               setAppendNotice(null)
               setAppendDraft(event.target.value)
@@ -929,9 +994,11 @@ function CodingHarnessSection({
                     disabled={saving}
                     ink={false}
                     onClick={() => {
+                      pendingAppendRef.current = null
                       setAppendDraft(null)
                       setAppendNotice(null)
                     }}
+                    onMouseDown={(event) => event.preventDefault()}
                     size="xs"
                     type="button"
                     variant="ghost"
@@ -942,14 +1009,9 @@ function CodingHarnessSection({
                     disabled={saving}
                     ink={false}
                     onClick={() => {
-                      const trimmed = appendText.trim()
-                      void patch({ appendSystemPrompt: trimmed }).then((ok) => {
-                        if (ok) {
-                          setAppendDraft(null)
-                          setAppendNotice(trimmed ? 'Instructions saved.' : 'Instructions cleared.')
-                        }
-                      })
+                      void commitAppendInstructions()
                     }}
+                    onMouseDown={(event) => event.preventDefault()}
                     size="xs"
                     type="button"
                     variant="outline"
@@ -981,6 +1043,7 @@ function CodingHarnessSection({
                       ? 'border-warning/40 bg-warning-surface font-mono text-[11px] text-warning hover:bg-warning-surface/80'
                       : 'font-mono text-[11px] text-text-secondary'
                   }
+                  disabled={saving}
                   ink={false}
                   key={tool}
                   onClick={() => toggleExcludedTool(tool)}
@@ -1179,12 +1242,14 @@ function ProfileRow({
   name,
   description,
   active,
+  disabled,
   onSelect,
   onEdit
 }: {
   name: string
   description: string
   active: boolean
+  disabled?: boolean
   onSelect: () => void
   onEdit?: () => void
 }): React.JSX.Element {
@@ -1196,13 +1261,15 @@ function ProfileRow({
           : 'flex cursor-pointer items-start justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none'
       }
       onClick={(event) => {
+        if (disabled) return
         if (event.target instanceof Element && event.target.closest('button')) return
         if (!active) onSelect()
       }}
     >
       <button
         aria-pressed={active}
-        className="group/profile-row flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="group/profile-row flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-60"
+        disabled={disabled}
         onClick={() => {
           if (!active) onSelect()
         }}
@@ -1232,6 +1299,7 @@ function ProfileRow({
         <div className="flex shrink-0 items-center pt-0.5">
           <IconTooltipButton
             className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            disabled={disabled}
             icon={<PencilIcon />}
             ink={false}
             label={`Edit ${name}`}
@@ -1268,6 +1336,7 @@ function AgentsSettings(): React.JSX.Element {
         return (
           <>
             <SettingsSectionCard
+              anchorId="settings-agents-research"
               contentClassName={settingsRowListClass}
               description="Read-only workers use the chat model to investigate workspace questions."
               padded={false}
@@ -1281,6 +1350,7 @@ function AgentsSettings(): React.JSX.Element {
                 <Toggle
                   aria-label="Enable delegation"
                   checked={research.enabled}
+                  disabled={saving}
                   id={delegationId}
                   ink={false}
                   onCheckedChange={(enabled) => void changeResearch({ enabled })}
@@ -1296,6 +1366,7 @@ function AgentsSettings(): React.JSX.Element {
                     <Toggle
                       aria-label="Allow shared context"
                       checked={research.allowFork}
+                      disabled={saving}
                       id={sharedContextId}
                       ink={false}
                       onCheckedChange={(allowFork) => void changeResearch({ allowFork })}
@@ -1314,7 +1385,7 @@ function AgentsSettings(): React.JSX.Element {
               <SettingsSectionCard
                 action={
                   <Button
-                    disabled={research.roles.length >= MAX_PROFILES}
+                    disabled={saving || research.roles.length >= MAX_PROFILES}
                     ink={false}
                     onClick={() =>
                       setEditing({ id: crypto.randomUUID(), name: '', instructions: '' })
@@ -1327,6 +1398,7 @@ function AgentsSettings(): React.JSX.Element {
                     Add profile
                   </Button>
                 }
+                anchorId="settings-agents-profiles"
                 contentClassName={settingsEntityListClass}
                 description="Instructions sent to read-only workers. Up to 20 custom profiles."
                 padded={false}
@@ -1335,6 +1407,7 @@ function AgentsSettings(): React.JSX.Element {
                 <ProfileRow
                   active={research.selected === null}
                   description="Default read-only workspace investigator using the conversation model."
+                  disabled={saving}
                   name="Researcher"
                   onSelect={() => void changeResearch({ selected: null })}
                 />
@@ -1342,6 +1415,7 @@ function AgentsSettings(): React.JSX.Element {
                   <ProfileRow
                     active={research.selected === role.id}
                     description={role.instructions}
+                    disabled={saving}
                     key={role.id}
                     name={role.name}
                     onEdit={() => setEditing(role)}

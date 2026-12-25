@@ -46,7 +46,7 @@ function PinnedReferences({
   project: WorkspaceProject
   onClose: () => void
 }): React.JSX.Element {
-  const { value, update, saving, error, reload } = usePreferences('workspace')
+  const { value, patch, saving, error, reload } = usePreferences('workspace')
   const [draft, setDraft] = React.useState<KeyedReference[]>()
   const [issue, setIssue] = React.useState<string>()
   const [picking, setPicking] = React.useState(false)
@@ -105,7 +105,11 @@ function PinnedReferences({
   const save = async (): Promise<void> => {
     if (!value || !draft || invalid) return
     const references: PinnedReference[] = draft.map(({ name, content }) => ({ name, content }))
-    if (await update(withProjectSettings(value, project.id, { references }))) {
+    if (
+      await patch((current) => ({
+        projects: withProjectSettings(current, project.id, { references }).projects
+      }))
+    ) {
       onClose()
     }
   }

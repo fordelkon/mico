@@ -299,6 +299,291 @@
   border-radius: var(--radius-pill);
 }
 
+/* Scoped WYSIWYG preview tokens (preview exemption in docs/styling.md) so editing Light while
+   the app is in Dark mode (or vice versa) renders the target appearance, preset, and Shiki palette. */
+.appearance-settings__preview[data-appearance="light"] {
+  color-scheme: light;
+  --brand: #d97757;
+  --surface-primary: #ffffff;
+  --surface-secondary: #f5f4ed;
+  --surface-tertiary: #faf9f5;
+  --surface-user-message: #efede5;
+  --text-primary: #141413;
+  --text-secondary: #3d3d3a;
+  --text-tertiary: #6d6c66;
+  --text-inverse: #ffffff;
+  --shadow-rgb: 58 44 30;
+  --surface-hover: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
+  --surface-active: color-mix(in oklab, var(--text-primary) 9.5%, transparent);
+  --surface-well: color-mix(in oklab, var(--surface-secondary) 60%, var(--surface-primary));
+  --surface-well-strong: color-mix(in oklab, var(--surface-secondary) 85%, var(--surface-primary));
+  --border-hairline: color-mix(in oklab, var(--text-primary) 6.5%, transparent);
+  --border-subtle: color-mix(in oklab, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in oklab, var(--text-primary) 15%, transparent);
+  --background: var(--surface-tertiary);
+  --foreground: var(--text-primary);
+  --chat-canvas: var(--background);
+  --chat-user: var(--surface-user-message);
+  --chat-user-foreground: var(--text-primary);
+  --surface-code-body: color-mix(in oklab, var(--surface-secondary) 82%, var(--surface-tertiary));
+  --surface-code-header: color-mix(in oklab, var(--surface-secondary) 98%, var(--text-primary));
+  --surface-inline-code: color-mix(in oklab, var(--text-primary) 6%, transparent);
+}
+
+.appearance-settings__preview[data-appearance="dark"] {
+  color-scheme: dark;
+  --brand: #d97757;
+  --surface-primary: #30302e;
+  --surface-secondary: #262624;
+  --surface-tertiary: #141413;
+  --surface-user-message: #393936;
+  --text-primary: #faf9f5;
+  --text-secondary: #c2c0b6;
+  --text-tertiary: #9c9a92;
+  --text-inverse: #141413;
+  --shadow-rgb: 0 0 0;
+  --surface-hover: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
+  --surface-active: color-mix(in oklab, var(--text-primary) 13%, transparent);
+  --surface-well: color-mix(in oklab, var(--surface-tertiary) 42%, var(--surface-primary));
+  --surface-well-strong: color-mix(in oklab, var(--surface-tertiary) 68%, var(--surface-primary));
+  --border-hairline: color-mix(in oklab, var(--text-primary) 7.5%, transparent);
+  --border-subtle: color-mix(in oklab, var(--text-primary) 9%, transparent);
+  --border-default: color-mix(in oklab, var(--text-primary) 14%, transparent);
+  --background: var(--surface-secondary);
+  --foreground: var(--text-primary);
+  --chat-canvas: var(--background);
+  --chat-user: var(--surface-user-message);
+  --chat-user-foreground: var(--text-primary);
+  --surface-code-body: color-mix(in oklab, var(--surface-tertiary) 76%, var(--surface-secondary));
+  --surface-code-header: color-mix(in oklab, var(--surface-tertiary) 45%, var(--surface-primary));
+  --surface-inline-code: color-mix(in oklab, var(--text-primary) 9%, transparent);
+}
+
+.appearance-settings__preview[data-theme-preset="one-nord-light"][data-appearance="light"] {
+  --brand: #5e81ac;
+  --surface-primary: #f7f9fc;
+  --surface-secondary: #e5e9f0;
+  --surface-tertiary: #eff2f7;
+  --surface-user-message: #dce2ec;
+  --text-primary: #2e3440;
+  --text-secondary: #3b4252;
+  --text-tertiary: #4c566a;
+  --text-inverse: #f7f9fc;
+}
+
+.appearance-settings__preview[data-theme-preset="nord"][data-appearance="dark"] {
+  --brand: #88c0d0;
+  --surface-primary: #3b4252;
+  --surface-secondary: #2e3440;
+  --surface-tertiary: #242933;
+  --surface-user-message: #434c5e;
+  --text-primary: #eceff4;
+  --text-secondary: #d8dee9;
+  --text-tertiary: #aeb7c6;
+  --text-inverse: #242933;
+}
+
+.appearance-settings__preview[data-theme-preset="tokyo-night"][data-appearance="dark"] {
+  --brand: #7aa2f7;
+  --surface-primary: #24283b;
+  --surface-secondary: #1f2335;
+  --surface-tertiary: #1a1b26;
+  --surface-user-message: #292e42;
+  --text-primary: #c0caf5;
+  --text-secondary: #a9b1d6;
+  --text-tertiary: #8c95c2;
+  --text-inverse: #1a1b26;
+}
+
+.appearance-settings__preview[data-theme-preset="catppuccin-mocha"][data-appearance="dark"] {
+  --brand: #cba6f7;
+  --surface-primary: #1e1e2e;
+  --surface-secondary: #181825;
+  --surface-tertiary: #11111b;
+  --surface-user-message: #313244;
+  --text-primary: #cdd6f4;
+  --text-secondary: #bac2de;
+  --text-tertiary: #a6adc8;
+  --text-inverse: #11111b;
+}
+
+.appearance-settings__preview[data-theme-preset="catppuccin-latte"][data-appearance="light"] {
+  --brand: #8839ef;
+  --surface-primary: #f8f9fc;
+  --surface-secondary: #e6e9ef;
+  --surface-tertiary: #eff1f5;
+  --surface-user-message: #dce0e8;
+  --text-primary: #4c4f69;
+  --text-secondary: #5c5f77;
+  --text-tertiary: #63667d;
+  --text-inverse: #eff1f5;
+}
+
+.appearance-settings__preview[data-theme-preset="gruvbox-dark"][data-appearance="dark"] {
+  --brand: #d79921;
+  --surface-primary: #3c3836;
+  --surface-secondary: #282828;
+  --surface-tertiary: #1d2021;
+  --surface-user-message: #504945;
+  --text-primary: #ebdbb2;
+  --text-secondary: #d5c4a1;
+  --text-tertiary: #bdae93;
+  --text-inverse: #1d2021;
+}
+
+.appearance-settings__preview[data-theme-preset="gruvbox-light"][data-appearance="light"] {
+  --brand: #b57614;
+  --surface-primary: #fffbe6;
+  --surface-secondary: #f2e5bc;
+  --surface-tertiary: #fbf1c7;
+  --surface-user-message: #ebdbb2;
+  --text-primary: #3c3836;
+  --text-secondary: #504945;
+  --text-tertiary: #665c54;
+  --text-inverse: #fbf1c7;
+}
+
+.appearance-settings__preview[data-theme-preset="material-palenight"][data-appearance="dark"] {
+  --brand: #c792ea;
+  --surface-primary: #292d3e;
+  --surface-secondary: #1b1e2b;
+  --surface-tertiary: #171a25;
+  --surface-user-message: #3b4055;
+  --text-primary: #a6accd;
+  --text-secondary: #959dcb;
+  --text-tertiary: #8f96c4;
+  --text-inverse: #171a25;
+}
+
+.appearance-settings__preview[data-theme-preset="material-lighter"][data-appearance="light"] {
+  --brand: #7c4dff;
+  --surface-primary: #ffffff;
+  --surface-secondary: #f1f3f5;
+  --surface-tertiary: #fafafa;
+  --surface-user-message: #e7ebee;
+  --text-primary: #263238;
+  --text-secondary: #455a64;
+  --text-tertiary: #546e7a;
+  --text-inverse: #ffffff;
+}
+
+.appearance-settings__preview[data-theme-preset="rose-pine-moon"][data-appearance="dark"] {
+  --brand: #c4a7e7;
+  --surface-primary: #2a273f;
+  --surface-secondary: #232136;
+  --surface-tertiary: #1b192b;
+  --surface-user-message: #393552;
+  --text-primary: #e0def4;
+  --text-secondary: #b1adc9;
+  --text-tertiary: #9692b0;
+  --text-inverse: #1b192b;
+}
+
+.appearance-settings__preview[data-theme-preset="rose-pine-dawn"][data-appearance="light"] {
+  --brand: #907aa9;
+  --surface-primary: #fffaf3;
+  --surface-secondary: #f2e9e1;
+  --surface-tertiary: #faf4ed;
+  --surface-user-message: #ebe1d8;
+  --text-primary: #575279;
+  --text-secondary: #605b78;
+  --text-tertiary: #6a6681;
+  --text-inverse: #fffaf3;
+}
+
+.appearance-settings__preview[data-theme-preset="solarized-dark"][data-appearance="dark"] {
+  --brand: #268bd2;
+  --surface-primary: #073642;
+  --surface-secondary: #002b36;
+  --surface-tertiary: #00212a;
+  --surface-user-message: #094554;
+  --text-primary: #fdf6e3;
+  --text-secondary: #acbaba;
+  --text-tertiary: #8f9fa1;
+  --text-inverse: #00212a;
+}
+
+.appearance-settings__preview[data-theme-preset="solarized-light"][data-appearance="light"] {
+  --brand: #268bd2;
+  --surface-primary: #fffdf5;
+  --surface-secondary: #eee8d5;
+  --surface-tertiary: #fdf6e3;
+  --surface-user-message: #e6dfc9;
+  --text-primary: #073642;
+  --text-secondary: #475e66;
+  --text-tertiary: #556a71;
+  --text-inverse: #fdf6e3;
+}
+
+.appearance-settings__preview[data-theme-preset="vitesse-dark"][data-appearance="dark"] {
+  --brand: #4d9375;
+  --surface-primary: #1e1e1e;
+  --surface-secondary: #121212;
+  --surface-tertiary: #0d0d0d;
+  --surface-user-message: #2a2a2a;
+  --text-primary: #dbd7ca;
+  --text-secondary: #a8a49a;
+  --text-tertiary: #8d8982;
+  --text-inverse: #0d0d0d;
+}
+
+.appearance-settings__preview[data-theme-preset="vitesse-light"][data-appearance="light"] {
+  --brand: #1c6b48;
+  --surface-primary: #ffffff;
+  --surface-secondary: #f4f4f1;
+  --surface-tertiary: #fcfcfb;
+  --surface-user-message: #ecece7;
+  --text-primary: #393a34;
+  --text-secondary: #5f605a;
+  --text-tertiary: #6d6e68;
+  --text-inverse: #ffffff;
+}
+
+.appearance-settings__preview[data-theme-preset="dracula"][data-appearance="dark"] {
+  --brand: #bd93f9;
+  --surface-primary: #282a36;
+  --surface-secondary: #21222c;
+  --surface-tertiary: #191a21;
+  --surface-user-message: #44475a;
+  --text-primary: #f8f8f2;
+  --text-secondary: #d0d0c8;
+  --text-tertiary: #aaaaaa;
+  --text-inverse: #191a21;
+}
+
+.appearance-settings__preview[data-theme-preset="monokai"][data-appearance="dark"] {
+  --brand: #f92672;
+  --surface-primary: #272822;
+  --surface-secondary: #1e1f1c;
+  --surface-tertiary: #171814;
+  --surface-user-message: #3e3d32;
+  --text-primary: #f8f8f2;
+  --text-secondary: #cfcfc2;
+  --text-tertiary: #a6a695;
+  --text-inverse: #171814;
+}
+
+.appearance-settings__preview[data-theme-preset="one-dark-pro"][data-appearance="dark"] {
+  --brand: #c678dd;
+  --surface-primary: #282c34;
+  --surface-secondary: #21252b;
+  --surface-tertiary: #1b1e24;
+  --surface-user-message: #3a404a;
+  --text-primary: #abb2bf;
+  --text-secondary: #9da5b4;
+  --text-tertiary: #8b93a2;
+  --text-inverse: #1b1e24;
+}
+
+/* Override ancestor .dark [data-code-token] (!important in theme.css) so opposite-mode WYSIWYG previews render the target Shiki palette. */
+.appearance-settings__preview[data-appearance="light"] [data-code-token] {
+  color: var(--shiki-light) !important;
+}
+
+.appearance-settings__preview[data-appearance="dark"] [data-code-token] {
+  color: var(--shiki-dark) !important;
+}
+
 /* Re-establish comfortable defaults on the live preview so monotonic compact < calm < comfortable
    holds even when an enclosing host sets a denser data-density attribute. */
 .appearance-settings__preview[data-density="comfortable"] {

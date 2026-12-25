@@ -125,7 +125,7 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
 
   if (rows.length === 0) {
     return (
-      <SettingsSectionCard title="Activity">
+      <SettingsSectionCard anchorId="settings-usage-overview" title="Activity">
         <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
           <EmptyHeader>
             <EmptyTitle>No runs in this period</EmptyTitle>
@@ -183,7 +183,11 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
 
   return (
     <>
-      <SettingsSectionCard title="Activity" tooltip={activityTooltip}>
+      <SettingsSectionCard
+        anchorId="settings-usage-overview"
+        title="Activity"
+        tooltip={activityTooltip}
+      >
         <StatList items={activityItems} />
       </SettingsSectionCard>
 
@@ -313,9 +317,11 @@ function ContextInspector({
 }
 
 function SessionCacheCoverage({
-  activeConversationId
+  activeConversationId,
+  refreshKey = 0
 }: {
   activeConversationId?: string | null
+  refreshKey?: number
 }): React.JSX.Element | null {
   const [cacheState, setCacheState] = React.useState<{
     conversationId: string
@@ -342,7 +348,7 @@ function SessionCacheCoverage({
     return () => {
       active = false
     }
-  }, [activeConversationId])
+  }, [activeConversationId, refreshKey])
 
   if (!activeConversationId) return null
 
@@ -392,9 +398,15 @@ function UsageSettings({
   activeConversationId?: string | null
 }): React.JSX.Element {
   const [period, setPeriod] = React.useState<UsagePeriod>('30')
+  const [cacheRefreshKey, bumpCacheRefresh] = React.useReducer((value: number) => value + 1, 0)
   const state = useSystemSettings('usage', period)
   const current =
     state.data?.kind === 'usage' && state.data.period === period ? state.data : undefined
+
+  const handleRefresh = (): void => {
+    state.reload()
+    bumpCacheRefresh()
+  }
 
   return (
     <SettingsPageShell
@@ -413,7 +425,7 @@ function UsageSettings({
             icon={<RefreshCwIcon />}
             ink={false}
             label="Refresh usage"
-            onClick={state.reload}
+            onClick={handleRefresh}
             size="icon-sm"
             variant="outline"
           />
@@ -423,7 +435,13 @@ function UsageSettings({
       title="Usage"
     >
       <SystemFeedback state={state} />
-      {current ? <UsageReport rows={current.rows} /> : null}
+      {current ? (
+        <UsageReport rows={current.rows} />
+      ) : state.busy && state.data && !state.error ? (
+        <SettingsSectionCard aria-label="Loading usage" padded={false}>
+          <SettingsRowsSkeleton label="Loading usage" />
+        </SettingsSectionCard>
+      ) : null}
       {current && current.rows.length > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-40 flex-1 text-xs text-text-secondary">
@@ -443,8 +461,22 @@ function UsageSettings({
           </Button>
         </div>
       ) : null}
-      <ContextInspector measurement={contextMeasurement} />
-      <SessionCacheCoverage activeConversationId={activeConversationId} />
+      {activeConversationId || contextMeasurement ? (
+        <>
+          <ContextInspector measurement={contextMeasurement} />
+          <SessionCacheCoverage
+            activeConversationId={activeConversationId}
+            refreshKey={cacheRefreshKey}
+          />
+        </>
+      ) : (
+        <SettingsSectionCard title="Active conversation diagnostics">
+          <p className="text-xs leading-relaxed text-text-tertiary">
+            Open or start a conversation to inspect live context token breakdown and session cache
+            coverage.
+          </p>
+        </SettingsSectionCard>
+      )}
     </SettingsPageShell>
   )
 }

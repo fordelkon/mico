@@ -1,8 +1,13 @@
+import { __resetPreferencesStoreForTests } from '@renderer/hooks/use-preferences'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { ToolSettings } from './tool-settings'
+
+beforeEach(() => {
+  __resetPreferencesStoreForTests()
+})
 
 it('user selects read-only when shell access is blocked, then the saved policy keeps that block', async () => {
   const user = userEvent.setup()
@@ -34,11 +39,9 @@ it('user selects read-only when shell access is blocked, then the saved policy k
   const readOnly = await screen.findByRole('button', { name: 'Read-only' })
   await user.click(readOnly)
   expect(preferences.update).toHaveBeenCalledWith({
-    agents: expect.objectContaining({
-      toolAccess: 'read-only',
-      permissions: expect.objectContaining({ shell: 'block' })
-    })
+    agents: { toolAccess: 'read-only' }
   })
+  expect(current.agents.permissions.shell).toBe('block')
   expect(readOnly).toHaveAttribute('aria-pressed', 'true')
   expect(screen.queryByRole('button', { name: 'Auto' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Manual' })).not.toBeInTheDocument()
@@ -47,4 +50,8 @@ it('user selects read-only when shell access is blocked, then the saved policy k
     'aria-pressed',
     'true'
   )
+  await user.click(screen.getByRole('button', { name: 'Manual' }))
+  expect(preferences.update).toHaveBeenLastCalledWith({
+    skills: { manualOnly: true }
+  })
 })

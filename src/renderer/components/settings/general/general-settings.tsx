@@ -19,6 +19,7 @@ function GeneralSettings(): React.JSX.Element {
   const { value, saving, error, patch, reload } = usePreferences('desktop')
   const [instructionsDraft, setInstructionsDraft] = React.useState<string | null>(null)
   const [instructionsSaved, setInstructionsSaved] = React.useState(false)
+  const pendingDraftRef = React.useRef<string | null>(null)
 
   const isMac = window.api?.windowControls?.platform === 'darwin'
   const closeToTrayTitle = isMac ? 'Keep running in menu bar' : 'Close to system tray'
@@ -32,16 +33,38 @@ function GeneralSettings(): React.JSX.Element {
     instructionsDraft !== null &&
     instructionsDraft !== value.titleInstructions
 
+  React.useEffect(() => {
+    pendingDraftRef.current =
+      isInstructionsDirty &&
+      value?.generateTitles &&
+      currentInstructions.length <= MAX_TITLE_INSTRUCTIONS_LENGTH
+        ? currentInstructions
+        : null
+  }, [currentInstructions, isInstructionsDirty, value?.generateTitles])
+
+  React.useEffect(() => {
+    return () => {
+      if (pendingDraftRef.current !== null) {
+        void patch({ titleInstructions: pendingDraftRef.current })
+      }
+    }
+  }, [patch])
+
   const handleSaveInstructions = async (): Promise<void> => {
     if (!value || !isInstructionsDirty || saving || !value.generateTitles) return
-    const ok = await patch({ titleInstructions: currentInstructions })
+    const nextInstructions = currentInstructions
+    pendingDraftRef.current = null
+    const ok = await patch({ titleInstructions: nextInstructions })
     if (ok) {
       setInstructionsDraft(null)
       setInstructionsSaved(true)
+    } else {
+      pendingDraftRef.current = nextInstructions
     }
   }
 
   const handleDiscardInstructions = (): void => {
+    pendingDraftRef.current = null
     setInstructionsDraft(null)
     setInstructionsSaved(false)
   }
@@ -74,6 +97,7 @@ function GeneralSettings(): React.JSX.Element {
       {value ? (
         <>
           <SettingsSectionCard
+            anchorId="settings-general-titles"
             contentClassName={settingsRowListClass}
             padded={false}
             title="Chat titles"
@@ -142,6 +166,9 @@ function GeneralSettings(): React.JSX.Element {
                       id="general-title-instructions"
                       ink={false}
                       maxLength={MAX_TITLE_INSTRUCTIONS_LENGTH}
+                      onBlur={() => {
+                        void handleSaveInstructions()
+                      }}
                       onChange={(event) => {
                         setInstructionsDraft(event.target.value)
                         setInstructionsSaved(false)
@@ -168,6 +195,7 @@ function GeneralSettings(): React.JSX.Element {
                           disabled={saving || !isInstructionsDirty}
                           ink={false}
                           onClick={handleDiscardInstructions}
+                          onMouseDown={(event) => event.preventDefault()}
                           size="xs"
                           type="button"
                           variant="ghost"
@@ -178,6 +206,7 @@ function GeneralSettings(): React.JSX.Element {
                           disabled={saving || !isInstructionsDirty}
                           ink={isInstructionsDirty}
                           onClick={() => void handleSaveInstructions()}
+                          onMouseDown={(event) => event.preventDefault()}
                           size="xs"
                           type="button"
                         >
@@ -193,6 +222,7 @@ function GeneralSettings(): React.JSX.Element {
           </SettingsSectionCard>
 
           <SettingsSectionCard
+            anchorId="settings-general-behavior"
             contentClassName={settingsRowListClass}
             padded={false}
             title="Behavior"

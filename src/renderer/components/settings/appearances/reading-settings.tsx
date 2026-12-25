@@ -74,7 +74,10 @@ function ReadingPreview({
   editingAppearance: Appearance
 }): React.JSX.Element {
   const preferences = useReadingPreferences()
+  const { theme } = useAppearance()
   const isEditingOpposite = editingAppearance !== activeAppearance
+  const editingPreset =
+    editingAppearance === 'light' ? theme.themePresetLight : theme.themePresetDark
 
   const previewStyle: ReadingPreviewStyle = {
     '--chat-column-max-width': readingWidths[preferences.width],
@@ -101,18 +104,24 @@ function ReadingPreview({
       title="Preview"
     >
       <div
-        className="appearance-settings__preview bg-chat-canvas px-4 py-4"
+        className={
+          editingAppearance === 'dark'
+            ? 'appearance-settings__preview dark bg-chat-canvas px-4 py-4'
+            : 'appearance-settings__preview bg-chat-canvas px-4 py-4'
+        }
+        data-appearance={editingAppearance}
         data-density={preferences.density}
+        data-theme-preset={editingPreset}
         style={previewStyle}
       >
         <div className="mx-auto flex w-full max-w-(--chat-column-max-width,48rem) flex-col gap-(--chat-turn-gap,1.75rem)">
           <div className="flex justify-end">
             <div className="max-w-[90%] rounded-2xl bg-chat-user px-(--chat-bubble-px,1rem) py-(--chat-bubble-py,0.5625rem) text-[13px] leading-relaxed text-chat-user-foreground">
-              检查{' '}
+              Check edge cases in{' '}
               <code className="rounded bg-inline-code px-1 py-0.5 font-mono text-[0.875em]">
                 normalizeProjectName
               </code>{' '}
-              的边界条件并整理 workspace 名称
+              and tidy up workspace names.
             </div>
           </div>
 
@@ -129,12 +138,17 @@ function ReadingPreview({
               data-reply-font={preferences.replyFont}
             >
               <p>
-                已整理{' '}
+                Updated{' '}
                 <code className="rounded bg-inline-code px-1 py-0.5 font-mono text-[length:var(--md-inline-code-size,0.85em)]">
                   normalizeProjectName
-                </code>
-                ，折叠多余空白并在输入为空时回退到默认名称：
+                </code>{' '}
+                to collapse repeated whitespace and fall back to a default label when empty:
               </p>
+              {preferences.interfaceFont === 'noto' ? (
+                <p className="mt-1.5 text-text-secondary">
+                  CJK sample: 整理工作区名称并折叠多余空白。
+                </p>
+              ) : null}
               <ChatCodeBlock
                 code={PREVIEW_CODE}
                 isStreaming={false}
@@ -148,7 +162,7 @@ function ReadingPreview({
 
       {isEditingOpposite ? (
         <div className="border-t border-border-hairline bg-surface-well/60 px-4 py-2 text-[11px] leading-[1.45] text-text-tertiary">
-          Editing {editingAppearance} scheme &amp; code theme. Live canvas colors follow active{' '}
+          Previewing {editingAppearance} scheme &amp; code theme while app stays in{' '}
           {activeAppearance} mode.
         </div>
       ) : null}
@@ -182,16 +196,48 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
     })
   }
 
-  const isReadingCustomized =
+  const isTypographyCustomized =
     preferences.interfaceFont !== defaultReading.interfaceFont ||
-    preferences.codeFont !== defaultReading.codeFont ||
     preferences.replyFont !== defaultReading.replyFont ||
     preferences.fontSize !== defaultReading.fontSize ||
     preferences.lineHeight !== defaultReading.lineHeight ||
     preferences.density !== defaultReading.density ||
-    preferences.width !== defaultReading.width ||
+    preferences.width !== defaultReading.width
+
+  const isCodeCustomized =
+    preferences.codeFont !== defaultReading.codeFont ||
     preferences.lineNumbers !== defaultReading.lineNumbers ||
-    preferences.wrap !== defaultReading.wrap
+    preferences.wrap !== defaultReading.wrap ||
+    theme.codeThemeLight !== 'auto' ||
+    theme.codeThemeDark !== 'auto'
+
+  const resetTypographyDefaults = (): void => {
+    save({
+      interfaceFont: defaultReading.interfaceFont,
+      replyFont: defaultReading.replyFont,
+      fontSize: defaultReading.fontSize,
+      lineHeight: defaultReading.lineHeight,
+      density: defaultReading.density,
+      width: defaultReading.width
+    })
+  }
+
+  const resetCodeDefaults = (): void => {
+    save({
+      codeFont: defaultReading.codeFont,
+      lineNumbers: defaultReading.lineNumbers,
+      wrap: defaultReading.wrap
+    })
+    if (theme.codeThemeLight !== 'auto' || theme.codeThemeDark !== 'auto') {
+      void setThemePreferences({
+        appearancePreference: theme.appearancePreference,
+        codeThemeDark: 'auto',
+        codeThemeLight: 'auto',
+        themePresetDark: theme.themePresetDark,
+        themePresetLight: theme.themePresetLight
+      })
+    }
+  }
 
   const codeThemeTitle = isEditingOpposite
     ? codeThemeAppearance === 'light'
@@ -203,17 +249,31 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
     <>
       <SettingsSectionCard
         action={
-          isReadingCustomized ? (
-            <Button ink={false} onClick={() => save(defaultReading)} size="sm" variant="ghost">
-              Reset
+          isTypographyCustomized ? (
+            <Button
+              ink={false}
+              onClick={resetTypographyDefaults}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Restore defaults
             </Button>
           ) : undefined
         }
+        anchorId="settings-appearance-typography"
         contentClassName={settingsRowListClass}
         padded={false}
         title="Typography & layout"
       >
-        <SettingsRow title="Interface font">
+        <SettingsRow
+          onReset={
+            preferences.interfaceFont !== defaultReading.interfaceFont
+              ? () => save({ interfaceFont: defaultReading.interfaceFont })
+              : undefined
+          }
+          title="Interface font"
+        >
           <RadioSelect
             align="end"
             aria-label="Interface font"
@@ -230,6 +290,11 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
 
         <SettingsRow
           help="Adjusts control height and message spacing across the app."
+          onReset={
+            preferences.density !== defaultReading.density
+              ? () => save({ density: defaultReading.density })
+              : undefined
+          }
           title="Interface density"
         >
           <SettingsSegmentedControl
@@ -244,7 +309,15 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
           />
         </SettingsRow>
 
-        <SettingsRow help="Sets the maximum width of messages and the composer." title="Chat width">
+        <SettingsRow
+          help="Sets the maximum width of messages and the composer."
+          onReset={
+            preferences.width !== defaultReading.width
+              ? () => save({ width: defaultReading.width })
+              : undefined
+          }
+          title="Chat width"
+        >
           <ChatWidthScale width={preferences.width} />
           <SettingsSegmentedControl
             aria-label="Chat width"
@@ -259,7 +332,14 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
           />
         </SettingsRow>
 
-        <SettingsRow title="Reply font">
+        <SettingsRow
+          onReset={
+            preferences.replyFont !== defaultReading.replyFont
+              ? () => save({ replyFont: defaultReading.replyFont })
+              : undefined
+          }
+          title="Reply font"
+        >
           <SettingsSegmentedControl
             aria-label="Reply font"
             onValueChange={(replyFont) => save({ replyFont })}
@@ -271,7 +351,14 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
           />
         </SettingsRow>
 
-        <SettingsRow title="Reply size">
+        <SettingsRow
+          onReset={
+            preferences.fontSize !== defaultReading.fontSize
+              ? () => save({ fontSize: defaultReading.fontSize })
+              : undefined
+          }
+          title="Reply size"
+        >
           <SettingsRangeSlider
             aria-label="Reply size"
             aria-valuetext={`${preferences.fontSize} pixels`}
@@ -284,7 +371,14 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
           />
         </SettingsRow>
 
-        <SettingsRow title="Line spacing">
+        <SettingsRow
+          onReset={
+            preferences.lineHeight !== defaultReading.lineHeight
+              ? () => save({ lineHeight: defaultReading.lineHeight })
+              : undefined
+          }
+          title="Line spacing"
+        >
           <SettingsSegmentedControl
             aria-label="Line spacing"
             onValueChange={(lineHeight) => save({ lineHeight })}
@@ -299,6 +393,14 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
       </SettingsSectionCard>
 
       <SettingsSectionCard
+        action={
+          isCodeCustomized ? (
+            <Button ink={false} onClick={resetCodeDefaults} size="sm" type="button" variant="ghost">
+              Restore defaults
+            </Button>
+          ) : undefined
+        }
+        anchorId="settings-appearance-code"
         contentClassName={settingsRowListClass}
         padded={false}
         title="Code blocks"
@@ -310,6 +412,7 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
               : `Syntax palette for ${codeThemeAppearance} mode.`
           }
           htmlFor="reading-code-theme"
+          onReset={selectedCodeTheme !== 'auto' ? () => selectCodeTheme('auto') : undefined}
           title={codeThemeTitle}
         >
           <CodeThemeMenu
@@ -321,7 +424,15 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
           />
         </SettingsRow>
 
-        <SettingsRow help="Unavailable fonts fall back to system monospace." title="Code font">
+        <SettingsRow
+          help="Unavailable fonts fall back to system monospace."
+          onReset={
+            preferences.codeFont !== defaultReading.codeFont
+              ? () => save({ codeFont: defaultReading.codeFont })
+              : undefined
+          }
+          title="Code font"
+        >
           <RadioSelect
             align="end"
             aria-label="Code font"
@@ -337,7 +448,15 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
           />
         </SettingsRow>
 
-        <SettingsRow htmlFor="reading-line-numbers" title="Line numbers">
+        <SettingsRow
+          htmlFor="reading-line-numbers"
+          onReset={
+            preferences.lineNumbers !== defaultReading.lineNumbers
+              ? () => save({ lineNumbers: defaultReading.lineNumbers })
+              : undefined
+          }
+          title="Line numbers"
+        >
           <Toggle
             aria-label="Line numbers"
             checked={preferences.lineNumbers}
@@ -350,6 +469,11 @@ function ReadingSettings({ appearance }: { appearance?: Appearance }): React.JSX
         <SettingsRow
           help="You can still toggle wrapping on individual code blocks."
           htmlFor="reading-wrap-lines"
+          onReset={
+            preferences.wrap !== defaultReading.wrap
+              ? () => save({ wrap: defaultReading.wrap })
+              : undefined
+          }
           title="Wrap long lines"
         >
           <Toggle

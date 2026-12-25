@@ -1,3 +1,5 @@
+import { IconTooltipButton } from '@mico/ui'
+import { RotateCcwIcon } from 'lucide-react'
 import type * as React from 'react'
 import { SettingsHelpTip } from './settings-shell'
 
@@ -17,6 +19,9 @@ interface SettingsRowProps {
   badge?: React.ReactNode
   htmlFor?: string
   align?: 'center' | 'start'
+  onReset?: () => void
+  resetLabel?: string
+  resetDisabled?: boolean
   className?: string
   children: React.ReactNode
 }
@@ -30,6 +35,9 @@ function SettingsRow({
   badge,
   htmlFor,
   align = 'center',
+  onReset,
+  resetLabel = 'Reset to default',
+  resetDisabled = false,
   className,
   children
 }: SettingsRowProps): React.JSX.Element {
@@ -112,7 +120,23 @@ function SettingsRow({
           </div>
         ) : null}
       </div>
-      <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2">{children}</div>
+      <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2">
+        {onReset ? (
+          <IconTooltipButton
+            className="size-6 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3"
+            disabled={resetDisabled}
+            icon={<RotateCcwIcon aria-hidden="true" />}
+            ink={false}
+            label={resetLabel}
+            onClick={onReset}
+            size="icon-xs"
+            tooltip={resetLabel}
+            type="button"
+            variant="ghost"
+          />
+        ) : null}
+        {children}
+      </div>
     </div>
   )
 }

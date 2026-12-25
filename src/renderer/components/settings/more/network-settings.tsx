@@ -71,6 +71,7 @@ function NetworkForm({
   return (
     <div className="space-y-4">
       <SettingsSectionCard
+        anchorId="settings-network-timeouts"
         contentClassName={settingsRowListClass}
         description="Leave a timeout empty to use provider and system defaults. Changes apply to new requests."
         padded={false}
@@ -81,7 +82,18 @@ function NetworkForm({
           const currentValue = saved[key]
 
           return (
-            <SettingsRow help={tooltip} htmlFor={inputId} key={key} title={title}>
+            <SettingsRow
+              help={tooltip}
+              htmlFor={inputId}
+              key={key}
+              onReset={
+                currentValue !== DEFAULT_TIMEOUTS[key]
+                  ? () => void commit({ ...saved, [key]: DEFAULT_TIMEOUTS[key] })
+                  : undefined
+              }
+              resetDisabled={busy}
+              title={title}
+            >
               <SettingsNumberInput
                 aria-label={`${title} in seconds`}
                 clearLabel={`Reset ${title.toLowerCase()} timeout to default`}
@@ -112,6 +124,16 @@ function NetworkForm({
           <SettingsRow
             help="Total attempts per model step (1–10) for transient network, timeout, and rate-limit errors. Set to 1 to disable."
             htmlFor="network-retry-attempts"
+            onReset={
+              saved.retry.maxAttempts !== DEFAULT_TIMEOUTS.retry.maxAttempts
+                ? () =>
+                    void commit({
+                      ...saved,
+                      retry: { ...saved.retry, maxAttempts: DEFAULT_TIMEOUTS.retry.maxAttempts }
+                    })
+                : undefined
+            }
+            resetDisabled={busy}
             title="Max attempts"
           >
             <SettingsNumberInput
@@ -135,6 +157,16 @@ function NetworkForm({
             <SettingsRow
               help="Initial wait (0–30,000 ms) before retrying; subsequent retries back off exponentially."
               htmlFor="network-retry-delay"
+              onReset={
+                saved.retry.retryDelayMs !== DEFAULT_TIMEOUTS.retry.retryDelayMs
+                  ? () =>
+                      void commit({
+                        ...saved,
+                        retry: { ...saved.retry, retryDelayMs: DEFAULT_TIMEOUTS.retry.retryDelayMs }
+                      })
+                  : undefined
+              }
+              resetDisabled={busy}
               title="Initial retry delay"
             >
               <SettingsNumberInput

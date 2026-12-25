@@ -260,6 +260,7 @@ function SettingsPageShell({
 
 type SettingsSectionCardProps = {
   'aria-label'?: string
+  anchorId?: string
   headingId?: string
   headingLevel?: 'h2' | 'h3'
   title?: React.ReactNode
@@ -278,6 +279,7 @@ type SettingsSectionCardProps = {
 
 function SettingsSectionCard({
   'aria-label': ariaLabel,
+  anchorId,
   headingId,
   headingLevel = 'h2',
   title,
@@ -302,7 +304,14 @@ function SettingsSectionCard({
     <section
       aria-label={ariaLabel}
       aria-labelledby={ariaLabel ? undefined : resolvedHeadingId}
-      className={joinClasses('flex flex-col gap-3', className)}
+      className={joinClasses(
+        'group/anchor flex flex-col gap-3 rounded-xl transition-shadow duration-300 ease-ll-out motion-reduce:transition-none',
+        surface === 'plain' &&
+          'data-[anchor-highlight=true]:ring-2 data-[anchor-highlight=true]:ring-brand/60 data-[anchor-highlight=true]:ring-offset-4 data-[anchor-highlight=true]:ring-offset-background',
+        className
+      )}
+      data-settings-anchor={anchorId}
+      id={anchorId}
     >
       {hasHeader ? (
         <div
@@ -334,7 +343,7 @@ function SettingsSectionCard({
         <div className={contentClassName}>{children}</div>
       ) : (
         <Card
-          className="gap-0 rounded-xl py-0"
+          className="gap-0 rounded-xl py-0 transition-shadow duration-300 ease-ll-out group-data-[anchor-highlight=true]/anchor:ring-2 group-data-[anchor-highlight=true]/anchor:ring-brand/60 group-data-[anchor-highlight=true]/anchor:ring-offset-2 group-data-[anchor-highlight=true]/anchor:ring-offset-background motion-reduce:transition-none"
           ink={ink ?? true}
           radius={12}
           shadow="hair"

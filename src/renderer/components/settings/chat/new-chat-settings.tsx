@@ -125,7 +125,12 @@ function NewChatSettings(): React.JSX.Element {
   const hasEligibleModels = getEligibleModels(library).length > 0
 
   return (
-    <SettingsSectionCard contentClassName={settingsRowListClass} padded={false} title="New chats">
+    <SettingsSectionCard
+      anchorId="settings-chat-new"
+      contentClassName={settingsRowListClass}
+      padded={false}
+      title="New chats"
+    >
       <SettingsRow
         help={
           isLoaded && !hasEligibleModels

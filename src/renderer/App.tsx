@@ -1,11 +1,4 @@
-import {
-  InkProvider,
-  Separator,
-  SidebarInset,
-  SidebarProvider,
-  Skeleton,
-  TooltipProvider
-} from '@mico/ui'
+import { Button, InkProvider, SidebarInset, SidebarProvider, TooltipProvider } from '@mico/ui'
 import { runPaperTransition } from '@renderer/utils/paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
@@ -16,6 +9,7 @@ import {
 } from './components/providers/provider-library'
 import { useReadingLayout } from './components/settings/appearances/reading-preferences'
 import { type SettingsPage, settingsItems } from './components/settings/settings-catalog'
+import { SettingsPageSkeleton } from './components/settings/settings-shell'
 import { AppSidebar } from './components/sidebar/app-sidebar'
 import {
   readPersistedSidebarWidth,
@@ -86,41 +80,16 @@ function writeSessionStorage(key: string, value: string): void {
   }
 }
 
-function SettingsMainSkeleton(): React.JSX.Element {
-  return (
-    <div aria-busy="true" className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4">
-        <div className="mx-auto flex w-full max-w-3xl items-start gap-3">
-          <Skeleton className="mt-0.5 size-8 shrink-0 rounded-lg" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-3.5 w-72 max-w-full" />
-          </div>
-        </div>
-      </header>
-      <Separator className="opacity-50" variant="pencil" />
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-          <div className="space-y-3 rounded-xl border border-border-hairline bg-surface-primary/60 p-5">
-            <Skeleton className="h-4 w-32" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-          </div>
-          <div className="space-y-3 rounded-xl border border-border-hairline bg-surface-primary/60 p-5">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 function AppContent(): React.JSX.Element {
   const workspace = useChatWorkspaceState()
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [activePage, setActivePage] = React.useState<'chat' | 'settings'>(readPersistedActivePage)
   const [settingsPage, setSettingsPage] = React.useState<SettingsPage>(readPersistedSettingsPage)
+  const [settingsAnchor, setSettingsAnchor] = React.useState<string | null>(null)
+  const [taskNotification, setTaskNotification] = React.useState<{
+    title: string
+    sessionId: string
+  } | null>(null)
   const [sidebarResize] = React.useState(() => ({
     ...SIDEBAR_RESIZE_BOUNDS,
     defaultWidth: readPersistedSidebarWidth()
@@ -143,19 +112,6 @@ function AppContent(): React.JSX.Element {
     void runLegacyStorageMigrations()
   }, [])
 
-  React.useEffect(() => {
-    const unsubscribe = window.api?.tasks?.onTriggered?.((event) => {
-      if (event.sessionId) {
-        activePageRef.current = 'chat'
-        setActivePage('chat')
-        workspace.session.selectConversation(event.sessionId)
-      }
-    })
-    return () => {
-      unsubscribe?.()
-    }
-  }, [workspace.session])
-
   const {
     startNewChat,
     selectConversation,
@@ -164,6 +120,20 @@ function AppContent(): React.JSX.Element {
     refreshCapabilities,
     activeSession
   } = workspace.session
+
+  React.useEffect(() => {
+    const unsubscribe = window.api?.tasks?.onTriggered?.((event) => {
+      if (!event.sessionId) return
+      if (activePageRef.current === 'settings') {
+        setTaskNotification({ title: event.title, sessionId: event.sessionId })
+        return
+      }
+      selectConversation(event.sessionId)
+    })
+    return () => {
+      unsubscribe?.()
+    }
+  }, [selectConversation])
   const leaveSettings = React.useCallback(
     async (changePage: () => void): Promise<void> => {
       pendingExitActionRef.current = changePage
@@ -291,6 +261,28 @@ function AppContent(): React.JSX.Element {
     [activeConversationId, leaveSettings, selectConversation]
   )
 
+  const handleSelectSettingsAnchor = React.useCallback((anchor: string | null): void => {
+    setSettingsAnchor(anchor)
+  }, [])
+
+  const handleAnchorConsumed = React.useCallback((): void => {
+    setSettingsAnchor(null)
+  }, [])
+
+  const handleOpenTaskSession = React.useCallback((): void => {
+    if (!taskNotification) return
+    const { sessionId } = taskNotification
+    setTaskNotification(null)
+    if (activePageRef.current === 'settings') {
+      void leaveSettings(() => {
+        setActivePage('chat')
+        selectConversation(sessionId)
+      })
+      return
+    }
+    selectConversation(sessionId)
+  }, [leaveSettings, selectConversation, taskNotification])
+
   return (
     <SidebarProvider
       className="home-workspace"
@@ -313,6 +305,7 @@ function AppContent(): React.JSX.Element {
         onRenameConversation={workspace.renameConversation}
         onSelectConversation={handleSelectConversation}
         onSelectProject={handleSelectProject}
+        onSelectSettingsAnchor={handleSelectSettingsAnchor}
         onSelectSettingsPage={handleSelectSettingsPage}
         settingsPage={settingsPage}
         settingsActive={activePage === 'settings'}
@@ -324,8 +317,10 @@ function AppContent(): React.JSX.Element {
         data-page={activePage}
       >
         {activePage === 'settings' ? (
-          <React.Suspense fallback={<SettingsMainSkeleton />}>
+          <React.Suspense fallback={<SettingsPageSkeleton />}>
             <SettingsMain
+              anchorId={settingsAnchor}
+              onAnchorConsumed={handleAnchorConsumed}
               page={settingsPage}
               contextMeasurement={workspace.responses.contextMeasurement}
               activeConversationId={activeConversationId}
@@ -342,6 +337,37 @@ function AppContent(): React.JSX.Element {
           />
         )}
       </SidebarInset>
+      {taskNotification ? (
+        <div
+          aria-live="polite"
+          className="fixed right-5 bottom-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-border-default bg-surface-primary px-4 py-3 shadow-popover"
+          role="status"
+        >
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-text-primary wrap-anywhere">
+            Scheduled task finished: <span className="font-medium">{taskNotification.title}</span>
+          </p>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              ink={false}
+              onClick={handleOpenTaskSession}
+              size="xs"
+              type="button"
+              variant="default"
+            >
+              Open chat
+            </Button>
+            <Button
+              ink={false}
+              onClick={() => setTaskNotification(null)}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <div ref={setSidebarToolbarHost} className="contents" />
       <WindowControls />
     </SidebarProvider>

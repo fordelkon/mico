@@ -154,6 +154,7 @@ function ThemePreferenceSection(): React.JSX.Element {
 
   return (
     <SettingsSectionCard
+      anchorId="settings-appearance-theme"
       className="appearance-settings__panel"
       headingId="theme-heading"
       surface="plain"
@@ -244,6 +245,7 @@ function AppearanceSection({
           value={appearance}
         />
       }
+      anchorId="settings-appearance-presets"
       className="appearance-settings__panel"
       description="Choose color schemes separately for light and dark mode."
       headingId={`${appearance}-theme-heading`}

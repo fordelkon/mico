@@ -158,5 +158,38 @@ describe('AppearanceSettings', () => {
 
     expect(screen.getByText('Light preview')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Code theme (Light)' })).toBeVisible()
+    const previewContainer = document.querySelector('.appearance-settings__preview')
+    expect(previewContainer).toHaveAttribute('data-appearance', 'light')
+    expect(previewContainer).toHaveAttribute('data-theme-preset', 'mico-default')
+    expect(previewContainer).not.toHaveClass('dark')
+  })
+
+  it('user resets Code blocks when both typography and code settings are customized, then typography stays and code resets', async () => {
+    const user = userEvent.setup()
+    renderAppearanceSettings()
+
+    await screen.findByRole('heading', { name: 'Dark theme' })
+    expect(screen.queryByText(/检查/)).not.toBeInTheDocument()
+
+    const replyFontGroup = screen.getByRole('group', { name: 'Reply font' })
+    const sansButton = Array.from(replyFontGroup.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Sans'
+    )
+    if (!sansButton) throw new Error('Expected Sans reply font button')
+    await user.click(sansButton)
+
+    const lineNumbers = screen.getByRole('switch', { name: 'Line numbers' })
+    await user.click(lineNumbers)
+    expect(lineNumbers).toHaveAttribute('aria-checked', 'false')
+
+    const restoreButtons = screen.getAllByRole('button', { name: 'Restore defaults' })
+    expect(restoreButtons).toHaveLength(2)
+
+    await user.click(restoreButtons[1])
+    expect(lineNumbers).toHaveAttribute('aria-checked', 'true')
+    expect(sansButton).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(sansButton).toHaveAttribute('aria-pressed', 'false')
   })
 })

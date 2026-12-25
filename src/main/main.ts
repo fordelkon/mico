@@ -162,7 +162,7 @@ async function createMainServices(): Promise<MainServices> {
       const win = mainWindow.getWindow()
       if (win) sendIpcEvent(win.webContents, IpcChannel.Tasks_Triggered, event)
     },
-    runReadonlyTask: async (task) => {
+    runReadonlyTask: async (task, effectivePrompt) => {
       const context = task.projectId
         ? workspace.getActiveProjectContext(task.projectId)
         : workspace.getDefaultWorkspaceContext()
@@ -170,7 +170,7 @@ async function createMainServices(): Promise<MainServices> {
         projectId: context.projectId,
         cwd: context.rootPath,
         title: task.title,
-        prompt: task.prompt
+        prompt: effectivePrompt
       })
     }
   })

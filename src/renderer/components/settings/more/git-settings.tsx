@@ -59,6 +59,7 @@ function WorktreeCommand(): React.JSX.Element {
 
   return (
     <SettingsSectionCard
+      anchorId="settings-git-worktree"
       contentClassName="space-y-3.5"
       description="Generate a command for a new branch in a sibling folder to run from your repository root."
       title="Worktree"
@@ -118,15 +119,46 @@ function WorktreeCommand(): React.JSX.Element {
 
 function GitSettings({ initialProjectId }: { initialProjectId?: string }): React.JSX.Element {
   const { projects, isLoading, error: projectsError } = useWorkspaceSettings()
-  const { value, saving, error, update, reload } = usePreferences('workspace')
+  const { value, saving, error, patch, reload } = usePreferences('workspace')
   const [scope, setScope] = React.useState(initialProjectId ?? '')
   const projectId = projects.some((project) => project.id === scope) ? scope : ''
   const current = value?.projects.find((item) => item.id === projectId)?.git
   const [draft, setDraft] = React.useState<GitPreferences | null>()
+  const pendingDraftRef = React.useRef<{ projectId: string; draft: GitPreferences | null } | null>(
+    null
+  )
   const selected = draft === undefined ? current : draft
   const settings = selected ?? value?.git
   const inherited = Boolean(projectId && !selected)
   const [saved, setSaved] = React.useState(false)
+
+  React.useEffect(() => {
+    pendingDraftRef.current = draft !== undefined ? { projectId, draft } : null
+  }, [draft, projectId])
+
+  const commitDraft = React.useCallback(
+    async (targetProjectId: string, nextDraft: GitPreferences | null): Promise<boolean> => {
+      if (targetProjectId) {
+        return patch((currentPrefs) => ({
+          projects: withProjectSettings(currentPrefs, targetProjectId, {
+            git: nextDraft ?? undefined
+          }).projects
+        }))
+      }
+      if (!nextDraft) return true
+      return patch({ git: nextDraft })
+    },
+    [patch]
+  )
+
+  React.useEffect(() => {
+    return () => {
+      const pending = pendingDraftRef.current
+      if (pending !== null) {
+        void commitDraft(pending.projectId, pending.draft)
+      }
+    }
+  }, [commitDraft])
 
   const edit = (next: GitPreferences | null): void => {
     setDraft(next)
@@ -134,14 +166,21 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
   }
 
   const save = async (): Promise<void> => {
-    if (!value || draft === undefined) return
-    const next = projectId
-      ? withProjectSettings(value, projectId, { git: draft ?? undefined })
-      : { ...value, git: draft ?? value.git }
-    if (await update(next)) {
+    if (!value || draft === undefined || saving) return
+    const pendingProjectId = projectId
+    const pendingDraft = draft
+    pendingDraftRef.current = null
+    if (await commitDraft(pendingProjectId, pendingDraft)) {
       setDraft(undefined)
       setSaved(true)
+    } else {
+      pendingDraftRef.current = { projectId: pendingProjectId, draft: pendingDraft }
     }
+  }
+
+  const discard = (): void => {
+    pendingDraftRef.current = null
+    setDraft(undefined)
   }
 
   return (
@@ -183,6 +222,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
               value={projectId}
             />
           }
+          anchorId="settings-git-commits"
           contentClassName={settingsRowListClass}
           description="Guide drafted commit messages without modifying your Git configuration."
           padded={false}
@@ -227,6 +267,9 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                 id="commit-language"
                 ink={false}
                 maxLength={64}
+                onBlur={() => {
+                  void save()
+                }}
                 onChange={(event) => edit({ ...settings, language: event.target.value })}
                 placeholder="Follow repository"
                 value={settings.language}
@@ -242,6 +285,9 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                   id="commit-instructions"
                   ink={false}
                   maxLength={1024}
+                  onBlur={() => {
+                    void save()
+                  }}
                   onChange={(event) => edit({ ...settings, instructions: event.target.value })}
                   placeholder="Use a lowercase scope and keep the summary under 72 characters."
                   rows={3}
@@ -271,7 +317,8 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                   <Button
                     disabled={saving}
                     ink={false}
-                    onClick={() => setDraft(undefined)}
+                    onClick={discard}
+                    onMouseDown={(event) => event.preventDefault()}
                     size="sm"
                     type="button"
                     variant="ghost"
@@ -282,6 +329,7 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
                     disabled={saving}
                     ink={true}
                     onClick={() => void save()}
+                    onMouseDown={(event) => event.preventDefault()}
                     size="sm"
                     type="button"
                   >

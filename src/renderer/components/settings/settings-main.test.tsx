@@ -841,4 +841,32 @@ describe('SettingsMain', () => {
 
     expect(screen.getByRole('searchbox', { name: 'Search providers' })).toHaveValue('Example')
   })
+
+  it('user jumps to a deep settings anchor when SettingsMain opens that page, then the target card scrolls and highlights', async () => {
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    const onAnchorConsumed = vi.fn<() => void>()
+
+    try {
+      render(
+        <SettingsMain
+          anchorId="settings-appearance-code"
+          onAnchorConsumed={onAnchorConsumed}
+          page="appearance"
+        />
+      )
+
+      await screen.findByRole('heading', { level: 1, name: 'Appearance' })
+      await waitFor(() => {
+        const target = document.querySelector('[data-settings-anchor="settings-appearance-code"]')
+        expect(target).not.toBeNull()
+        expect(target).toHaveAttribute('data-anchor-highlight', 'true')
+        expect(scrollIntoView).toHaveBeenCalled()
+        expect(onAnchorConsumed).toHaveBeenCalledOnce()
+      })
+    } finally {
+      scrollIntoView.mockRestore()
+    }
+  })
 })

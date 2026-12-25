@@ -149,4 +149,64 @@ describe('TaskScheduler', () => {
     const second = await scheduler.manage({ action: 'migrate-legacy', tasks: legacy })
     expect(second.tasks).toHaveLength(1)
   })
+
+  it('user runs scheduled tasks with notes when triggered in remind or read-only mode, then notes append below the prompt', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-notes-'))
+    dirs.push(dir)
+    const triggered: TaskTriggeredEvent[] = []
+    const runReadonlyTask = vi.fn<
+      (task: StoredScheduledTask, effectivePrompt: string) => Promise<{ sessionId: string }>
+    >(async () => ({ sessionId: 'session-notes-1' }))
+    const scheduler = new TaskScheduler({
+      userDataDir: dir,
+      now: () => new Date(2026, 4, 4, 8, 0, 0, 0).getTime(),
+      onTriggered: (event) => triggered.push(event),
+      runReadonlyTask
+    })
+    schedulers.push(scheduler)
+    await scheduler.initialize()
+
+    const remindId = '00000000-0000-4000-8000-000000000101'
+    const readonlyId = '00000000-0000-4000-8000-000000000102'
+    await scheduler.manage({
+      action: 'save',
+      task: {
+        id: remindId,
+        title: 'Standup reminder',
+        prompt: 'Summarize open PRs.',
+        cadence: 'daily',
+        time: '09:00',
+        dayOfWeek: 1,
+        projectId: null,
+        notes: 'Focus on regressions.',
+        mode: 'remind',
+        enabled: true
+      }
+    })
+    await scheduler.manage({
+      action: 'save',
+      task: {
+        id: readonlyId,
+        title: 'Config check',
+        prompt: 'Check build config.',
+        cadence: 'weekly',
+        time: '10:00',
+        dayOfWeek: 1,
+        projectId: null,
+        notes: 'Be concise.',
+        mode: 'run-readonly',
+        enabled: true
+      }
+    })
+
+    await scheduler.manage({ action: 'run-now', id: remindId })
+    await scheduler.manage({ action: 'run-now', id: readonlyId })
+
+    expect(triggered[0]?.prompt).toBe('Summarize open PRs.\n\nFocus on regressions.')
+    expect(triggered[1]?.prompt).toBe('Check build config.\n\nBe concise.')
+    expect(runReadonlyTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: readonlyId }),
+      'Check build config.\n\nBe concise.'
+    )
+  })
 })

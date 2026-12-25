@@ -106,3 +106,67 @@ it('user creates a memory when catalog is empty, then unified empty state shows 
   await user.type(dialog.getByLabelText('Summary'), ' only')
   expect(dialog.getByLabelText('Key')).toHaveValue('pkg-mgr')
 })
+
+it('user types in memory search when browsing memories, then list IPC requests debounce cleanly', async () => {
+  vi.useFakeTimers()
+  try {
+    const manage = vi.fn<(request: ParsedMemoryRequest) => Promise<MemoryResult>>(async () => ({
+      kind: 'page',
+      records: [
+        {
+          scope: 'user',
+          key: 'editor',
+          category: 'user',
+          summary: 'Prefer Vim keybindings.',
+          content: 'Use Vim motions.',
+          revision: 1,
+          updatedAt: 0
+        }
+      ],
+      settings: { automatic: true, project: true, fileReminders: true, topics: 3 },
+      totalCount: 1,
+      scopeCounts: { user: 1, project: 0 },
+      offset: 0,
+      limit: 15,
+      hasMore: false
+    }))
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        workspaces: {
+          list: async () => [
+            { id: 'repo', name: 'App', rootPath: '/repo', isDefault: true, available: true }
+          ]
+        },
+        memory: { manage }
+      }
+    })
+
+    const { act, fireEvent } = await import('@testing-library/react')
+    render(<MemorySettings />)
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+    expect(manage).toHaveBeenCalledTimes(1)
+
+    const searchInput = screen.getByRole('textbox', { name: 'Search memories' })
+    fireEvent.change(searchInput, { target: { value: 'v' } })
+    fireEvent.change(searchInput, { target: { value: 'vi' } })
+    fireEvent.change(searchInput, { target: { value: 'vim' } })
+
+    expect(manage).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(manage).toHaveBeenCalledTimes(2)
+    expect(manage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: 'list', search: 'vim' })
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
