@@ -36,7 +36,7 @@
     "release": "node scripts/release.mjs",
     "icons": "pnpm dlx electron-icon-builder -i build/icon.png -o build --flatten && uv run scripts/gen-tray-icons.py && node scripts/sync-electron-dev-icon.mjs",
     "build": "pnpm run typecheck && electron-vite build",
-    "postinstall": "electron-builder install-app-deps",
+    "postinstall": "node scripts/check-native-deps.cjs",
     "build:unpack": "pnpm run build && electron-builder --dir",
     "build:win": "pnpm run build && electron-builder --win",
     "build:mac": "pnpm run build && electron-builder --mac",
@@ -55,6 +55,7 @@
     "better-sqlite3": "^13.2.0",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
+    "node-pty": "1.1.0",
     "zod": "catalog:"
   },
   "devDependencies": {

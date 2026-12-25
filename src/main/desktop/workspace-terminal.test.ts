@@ -325,6 +325,31 @@ describe('WorkspaceTerminalManager', () => {
     expect(processes).toHaveLength(0)
   })
 
+  it.runIf(process.platform === 'win32')(
+    'user resizes a Windows shell when connected, then PowerShell sees the new console dimensions',
+    async () => {
+      const manager = new WorkspaceTerminalManager()
+      try {
+        const { session } = manager.create({ projectId: 'win', cwd: tmpdir(), cols: 80, rows: 24 })
+        const exited = Promise.withResolvers<number | null>()
+        manager.subscribe((event) => {
+          if (event.sessionId === session.id && event.type === 'exit')
+            exited.resolve(event.exitCode)
+        })
+        manager.resize(session.id, 112, 37)
+        manager.write(
+          session.id,
+          "[Console]::WriteLine(('size-{0}x{1}' -f [Console]::WindowWidth,[Console]::WindowHeight));exit 0\r"
+        )
+        expect(await exited.promise).toBe(0)
+        expect(manager.attach(session.id).scrollback).toContain('size-112x37')
+      } finally {
+        manager.dispose()
+      }
+    },
+    15000
+  )
+
   it.skipIf(process.platform === 'win32')(
     'user runs a shell in a real POSIX PTY when echoing and resizing, then live output reflects TIOCSWINSZ and clean exit',
     async () => {

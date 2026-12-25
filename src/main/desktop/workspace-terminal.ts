@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { posix as posixPath, win32 as win32Path } from 'node:path'
@@ -372,27 +373,54 @@ function createDefaultTerminalProcess(input: TerminalProcessSpawnInput): Termina
   const canonicalCwd = resolveCanonicalDirectory(input.cwd)
   const isWindows = input.platform === 'win32'
   const shellPath = input.shell?.trim()
-  const command = isWindows
-    ? shellPath && shellPath.length > 0
-      ? shellPath
-      : 'powershell.exe'
-    : 'python3'
+  if (isWindows) {
+    // Load the native addon only on the platform where we ship its prebuilt binaries.
+    const pty: typeof import('node-pty') = createRequire(import.meta.url)('node-pty')
+    const shell =
+      shellPath ||
+      win32Path.join(
+        process.env.SystemRoot ?? 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe'
+      )
+    const child = pty.spawn(shell, ['-NoLogo', '-NoProfile', '-NoExit'], {
+      cwd: canonicalCwd,
+      env: input.env,
+      cols: input.cols,
+      rows: input.rows,
+      useConpty: true
+    })
+    return {
+      write: (data) => child.write(data),
+      resize: (cols, rows) => child.resize(cols, rows),
+      kill: () => child.kill(),
+      onData: (listener) => {
+        const subscription = child.onData(listener)
+        return () => subscription.dispose()
+      },
+      onExit: (listener) => {
+        const subscription = child.onExit(({ exitCode }) => listener(exitCode))
+        return () => subscription.dispose()
+      }
+    }
+  }
+  const command = 'python3'
   const posixShell =
     shellPath && shellPath.length > 0
       ? shellPath
       : resolveDefaultPosixShell(input.platform, input.env)
-  const args = isWindows
-    ? ['-NoLogo', '-NoExit']
-    : [
-        '-u',
-        '-c',
-        POSIX_PTY_BRIDGE_SCRIPT,
-        posixShell,
-        canonicalCwd,
-        String(input.cols),
-        String(input.rows),
-        ...resolvePosixShellArgs(posixShell)
-      ]
+  const args = [
+    '-u',
+    '-c',
+    POSIX_PTY_BRIDGE_SCRIPT,
+    posixShell,
+    canonicalCwd,
+    String(input.cols),
+    String(input.rows),
+    ...resolvePosixShellArgs(posixShell)
+  ]
 
   const child = spawn(command, args, {
     cwd: canonicalCwd,
@@ -465,15 +493,10 @@ function createDefaultTerminalProcess(input: TerminalProcessSpawnInput): Termina
   return {
     write: (data: string): void => {
       if (data.length === 0) return
-      if (isWindows) {
-        writeControl(data)
-        return
-      }
       const encoded = Buffer.from(data, 'utf8').toString('base64')
       writeControl(`${JSON.stringify({ t: 'i', b: encoded })}\n`)
     },
     resize: (cols: number, rows: number): void => {
-      if (isWindows) return
       writeControl(`${JSON.stringify({ t: 'r', c: cols, r: rows })}\n`)
     },
     kill: (): void => {

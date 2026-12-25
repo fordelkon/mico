@@ -14,6 +14,14 @@ test('user searches a workspace when using the packaged app, then chat and resul
 }) => {
   expect(await app.electronApp.evaluate(({ app }) => app.isPackaged)).toBe(true)
   await expect(app.window).toHaveURL(/app\.asar/)
+  if (process.platform === 'win32') {
+    // The packaged app must resolve the native ConPTY addon from outside the archive.
+    await app.window.getByRole('button', { name: 'Terminal', exact: true }).click()
+    await expect(app.window.getByText('Connected', { exact: true })).toBeVisible()
+    await app.window.getByRole('button', { name: 'Close Terminal 1', exact: true }).click()
+    await expect(app.window.getByText('No active terminal')).toBeVisible()
+    await app.window.keyboard.press('Control+Alt+t')
+  }
   await writeFile(join(app.workspaceDir, 'packaged-smoke.txt'), 'MICO_PACKAGED_GREP\n')
   await selectWorkspace(app)
 
