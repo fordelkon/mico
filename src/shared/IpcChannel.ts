@@ -22,10 +22,26 @@ export enum IpcChannel {
   Mcp_Discover = 'mcp:discover',
   Mcp_Save = 'mcp:save',
   Mcp_Remove = 'mcp:remove',
+  /** Fetches curated built-in and online MCP marketplace presets plus detected local runtimes. */
+  Mcp_Marketplace = 'mcp:marketplace',
+  /** Disconnects and evicts a pooled MCP server session. */
+  Mcp_Disconnect = 'mcp:disconnect',
   /** Returns all effective skills in a registered workspace for browsing. */
   Skills_List = 'skills:list',
   /** Reads the current SKILL.md for an exact skill ID in a registered workspace. */
   Skills_ReadDocument = 'skills:read-document',
+  /** Returns metadata and disk availability for all skill source roots. */
+  Skills_ListSources = 'skills:list-sources',
+  /** Validates draft SKILL.md content against trust, lint, safety, and collision gates. */
+  Skills_Validate = 'skills:validate',
+  /** Creates or updates a skill under a writable workspace or user root. */
+  Skills_Save = 'skills:save',
+  /** Deletes a skill directory under a contained root. */
+  Skills_Delete = 'skills:delete',
+  /** Opens a skill source directory or reveals a SKILL.md file in the OS file manager. */
+  Skills_OpenFolder = 'skills:open-folder',
+  /** Opens a native file/folder picker to preview an imported SKILL.md before saving. */
+  Skills_ImportFromDialog = 'skills:import-from-dialog',
   /** Persists a new appearance preference. */
   Appearance_SetPreference = 'appearance:set-preference',
   /** Returns the complete persisted and resolved theme state. */
@@ -197,7 +213,9 @@ export const ipcManifest = {
       list: IpcChannel.Mcp_List,
       discover: IpcChannel.Mcp_Discover,
       save: IpcChannel.Mcp_Save,
-      remove: IpcChannel.Mcp_Remove
+      remove: IpcChannel.Mcp_Remove,
+      marketplace: IpcChannel.Mcp_Marketplace,
+      disconnect: IpcChannel.Mcp_Disconnect
     },
     providers: {
       addModel: IpcChannel.Providers_AddModel,
@@ -227,7 +245,13 @@ export const ipcManifest = {
     },
     skills: {
       list: IpcChannel.Skills_List,
-      readDocument: IpcChannel.Skills_ReadDocument
+      readDocument: IpcChannel.Skills_ReadDocument,
+      listSources: IpcChannel.Skills_ListSources,
+      validate: IpcChannel.Skills_Validate,
+      save: IpcChannel.Skills_Save,
+      delete: IpcChannel.Skills_Delete,
+      openFolder: IpcChannel.Skills_OpenFolder,
+      importFromDialog: IpcChannel.Skills_ImportFromDialog
     },
     windowControls: {
       close: IpcChannel.WindowControls_Close,

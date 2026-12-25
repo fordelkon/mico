@@ -45,6 +45,8 @@ import {
 import { FollowUpRequestSchema, FollowUpsSchema } from './schemas/follow-ups'
 import {
   McpDiscoverySchema,
+  McpMarketplaceRequestSchema,
+  McpMarketplaceResponseSchema,
   McpServerIdSchema,
   McpServerSchema,
   McpServersSchema
@@ -70,6 +72,18 @@ import {
   CompactionRequestSchema,
   CreateSessionRequestSchema
 } from './schemas/sessions'
+import {
+  SkillDeleteRequestSchema,
+  SkillImportDialogRequestSchema,
+  SkillImportPreviewSchema,
+  SkillOpenFolderRequestSchema,
+  SkillSaveRequestSchema,
+  SkillSaveResultSchema,
+  SkillSourcesRequestSchema,
+  SkillSourcesResponseSchema,
+  SkillValidateRequestSchema,
+  SkillValidationResultSchema
+} from './schemas/skill-settings'
 import { SystemSettingsRequestSchema, SystemSettingsResultSchema } from './schemas/system-settings'
 import { TasksRequestSchema, TasksViewSchema, TaskTriggeredEventSchema } from './schemas/tasks'
 import {
@@ -158,6 +172,11 @@ const invokeContracts = {
   [IpcChannel.Mcp_Discover]: { input: McpServerSchema, output: McpDiscoverySchema.nullable() },
   [IpcChannel.Mcp_Save]: { input: McpServerSchema, output: McpServersSchema },
   [IpcChannel.Mcp_Remove]: { input: McpServerIdSchema, output: McpServersSchema },
+  [IpcChannel.Mcp_Marketplace]: {
+    input: McpMarketplaceRequestSchema,
+    output: McpMarketplaceResponseSchema
+  },
+  [IpcChannel.Mcp_Disconnect]: { input: McpServerIdSchema, output: McpServersSchema },
   [IpcChannel.Skills_List]: {
     input: SkillCatalogRequestSchema,
     output: SkillCatalogSchema,
@@ -167,6 +186,36 @@ const invokeContracts = {
     input: SkillDocumentRequestSchema,
     output: SkillDocumentSchema,
     invalidMessage: 'Invalid skill document request'
+  },
+  [IpcChannel.Skills_ListSources]: {
+    input: SkillSourcesRequestSchema,
+    output: SkillSourcesResponseSchema,
+    invalidMessage: 'Invalid skill sources request'
+  },
+  [IpcChannel.Skills_Validate]: {
+    input: SkillValidateRequestSchema,
+    output: SkillValidationResultSchema,
+    invalidMessage: 'Invalid skill validation request'
+  },
+  [IpcChannel.Skills_Save]: {
+    input: SkillSaveRequestSchema,
+    output: SkillSaveResultSchema,
+    invalidMessage: 'Invalid skill save request'
+  },
+  [IpcChannel.Skills_Delete]: {
+    input: SkillDeleteRequestSchema,
+    output: completion,
+    invalidMessage: 'Invalid skill delete request'
+  },
+  [IpcChannel.Skills_OpenFolder]: {
+    input: SkillOpenFolderRequestSchema,
+    output: completion,
+    invalidMessage: 'Invalid skill folder request'
+  },
+  [IpcChannel.Skills_ImportFromDialog]: {
+    input: SkillImportDialogRequestSchema,
+    output: SkillImportPreviewSchema,
+    invalidMessage: 'Invalid skill import request'
   },
   [IpcChannel.WindowControls_Close]: { input: empty, output: completion },
   [IpcChannel.WindowControls_IsFocused]: { input: empty, output: z.boolean() },

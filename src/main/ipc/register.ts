@@ -22,7 +22,22 @@ import type { WorkspaceTerminalManager } from '@main/desktop/workspace-terminal'
 import type { SecretVault } from '@main/security/secret-vault'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
+import type {
+  McpMarketplaceRequest,
+  McpMarketplaceResponse,
+  McpSavedServer
+} from '@shared/ipc/schemas/mcp'
 import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
+import type {
+  SkillDeleteRequest,
+  SkillImportPreview,
+  SkillOpenFolderRequest,
+  SkillSaveRequest,
+  SkillSaveResult,
+  SkillSourceInfo,
+  SkillValidateRequest,
+  SkillValidationResult
+} from '@shared/ipc/schemas/skill-settings'
 import {
   BrowserWindow,
   dialog,
@@ -53,6 +68,7 @@ type IpcDependencies = CodeDocumentPickerDependencies & {
   openPath: (fullPath: string) => Promise<string>
   showItemInFolder?: (fullPath: string) => void
   pickDirectory: (window: BrowserWindow) => Promise<string | undefined>
+  pickSkillImportSource?: (window: BrowserWindow) => Promise<string | undefined>
   externalApps?: ExternalAppsGateway
 }
 
@@ -66,7 +82,10 @@ interface IpcServices {
   systemSettings: Pick<SystemSettings, 'manage'>
   memories: Pick<Memories, 'manage'>
   mcp: Pick<McpServers, 'list' | 'save' | 'discover' | 'remove'> &
-    Partial<Pick<McpServers, 'getSecretConsumers' | 'invalidateSecret'>>
+    Partial<Pick<McpServers, 'getSecretConsumers' | 'invalidateSecret'>> & {
+      marketplace?: (request?: McpMarketplaceRequest) => Promise<McpMarketplaceResponse>
+      disconnect?: (serverId: string) => Promise<McpSavedServer[]>
+    }
   sessionHost: {
     agent: Pick<
       SessionHost['agent'],
@@ -131,7 +150,16 @@ interface IpcServices {
         Workspaces,
         'listFiles' | 'readFilePreview' | 'gitChanges' | 'gitFileDiff' | 'resolveOpenTarget'
       >
-    >
+    > & {
+      listSkillSources?: (projectId?: string) => Promise<SkillSourceInfo[]>
+      validateSkill?: (request: SkillValidateRequest) => Promise<SkillValidationResult>
+      saveSkill?: (request: SkillSaveRequest) => Promise<SkillSaveResult>
+      deleteSkill?: (request: SkillDeleteRequest) => Promise<void>
+      resolveSkillOpenPath?: (
+        request: SkillOpenFolderRequest
+      ) => Promise<{ path: string; isFile: boolean }>
+      previewSkillImport?: (projectId: string, sourcePath: string) => Promise<SkillImportPreview>
+    }
 }
 
 function registerIpc(
@@ -176,6 +204,14 @@ function registerIpc(
     },
     pickDirectory: async (window) => {
       const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
+      return result.canceled ? undefined : result.filePaths[0]
+    },
+    pickSkillImportSource: async (window) => {
+      const result = await dialog.showOpenDialog(window, {
+        title: 'Import skill folder or SKILL.md',
+        properties: ['openFile', 'openDirectory'],
+        filters: [{ name: 'Skill Markdown', extensions: ['md'] }]
+      })
       return result.canceled ? undefined : result.filePaths[0]
     },
     pickCodeDocuments: (window) =>
@@ -309,6 +345,18 @@ function registerIpc(
     },
     [IpcChannel.Mcp_Save]: (server) => mcp.save(server),
     [IpcChannel.Mcp_Remove]: (id) => mcp.remove(id),
+    [IpcChannel.Mcp_Marketplace]: async (request) => {
+      if (!mcp.marketplace) {
+        throw new Error('MCP marketplace is unavailable.')
+      }
+      return mcp.marketplace(request)
+    },
+    [IpcChannel.Mcp_Disconnect]: async (id) => {
+      if (!mcp.disconnect) {
+        throw new Error('MCP disconnect is unavailable.')
+      }
+      return mcp.disconnect(id)
+    },
 
     [IpcChannel.Skills_List]: async ({ projectId }) => {
       if (!projectId) return { skills: [], diagnostics: [] }
@@ -316,6 +364,58 @@ function registerIpc(
     },
     [IpcChannel.Skills_ReadDocument]: async ({ projectId, skillId }) =>
       workspace.readSkillDocument(projectId, skillId),
+    [IpcChannel.Skills_ListSources]: async ({ projectId }) => {
+      if (!workspace.listSkillSources) return []
+      return workspace.listSkillSources(projectId)
+    },
+    [IpcChannel.Skills_Validate]: async (request) => {
+      if (!workspace.validateSkill) {
+        throw new Error('Skill validation is unavailable.')
+      }
+      return workspace.validateSkill(request)
+    },
+    [IpcChannel.Skills_Save]: async (request) => {
+      if (!workspace.saveSkill) {
+        throw new Error('Saving skills is unavailable.')
+      }
+      return workspace.saveSkill(request)
+    },
+    [IpcChannel.Skills_Delete]: async (request) => {
+      if (!workspace.deleteSkill) {
+        throw new Error('Deleting skills is unavailable.')
+      }
+      await workspace.deleteSkill(request)
+    },
+    [IpcChannel.Skills_OpenFolder]: async (request) => {
+      if (!workspace.resolveSkillOpenPath) {
+        throw new Error('Opening skill folders is unavailable.')
+      }
+      const target = await workspace.resolveSkillOpenPath(request)
+      if (target.isFile && dependencies.showItemInFolder) {
+        dependencies.showItemInFolder(target.path)
+        return
+      }
+      const openError = await dependencies.openPath(target.path)
+      if (openError) throw new Error(openError)
+    },
+    [IpcChannel.Skills_ImportFromDialog]: async ({ projectId }, { window }) => {
+      if (!workspace.previewSkillImport) {
+        throw new Error('Skill import is unavailable.')
+      }
+      const picker =
+        dependencies.pickSkillImportSource ??
+        (async (win: BrowserWindow) => {
+          const result = await dialog.showOpenDialog(win, {
+            title: 'Import skill folder or SKILL.md',
+            properties: ['openFile', 'openDirectory'],
+            filters: [{ name: 'Skill Markdown', extensions: ['md'] }]
+          })
+          return result.canceled ? undefined : result.filePaths[0]
+        })
+      const selectedPath = await picker(window)
+      if (!selectedPath) return null
+      return workspace.previewSkillImport(projectId, selectedPath)
+    },
 
     [IpcChannel.WindowControls_Close]: (_input, { window }) => window.close(),
     [IpcChannel.WindowControls_IsFocused]: (_input, { window }) => window.isFocused(),

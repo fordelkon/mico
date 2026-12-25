@@ -75,6 +75,49 @@ const McpSecretEnvSchema = z.strictObject({
   secretId: z.uuid()
 })
 
+const CREDENTIAL_NAME_PATTERN =
+  /(?:api[_-]?key|token|secret|password|authorization|auth|cookie|private[_-]?key)/i
+const CREDENTIAL_VALUE_PATTERN =
+  /(?:bearer\s+\S|basic\s+\S|sk-ant-|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|AKIA[0-9A-Z]{16}|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/i
+
+const McpPlainHeaderValueSchema = z
+  .string()
+  .max(1024)
+  .refine((value) => !/[\r\n\0]/.test(value), 'Header values cannot contain line breaks.')
+  .refine(
+    (value) => !CREDENTIAL_VALUE_PATTERN.test(value),
+    'Store API keys, tokens, and credentials in Secrets instead of plain headers.'
+  )
+
+const McpPlainHeadersSchema = z
+  .record(McpSafeHeaderNameSchema, McpPlainHeaderValueSchema)
+  .refine((headers) => Object.keys(headers).length <= 16, 'Use at most 16 custom headers.')
+  .refine((headers) => {
+    const lowerNames = Object.keys(headers).map((name) => name.toLowerCase())
+    return new Set(lowerNames).size === lowerNames.length
+  }, 'Duplicate header name.')
+  .refine(
+    (headers) => Object.keys(headers).every((name) => !CREDENTIAL_NAME_PATTERN.test(name)),
+    'Use Secret headers for Authorization, API key, or token headers.'
+  )
+
+const McpPlainEnvValueSchema = z
+  .string()
+  .max(1024)
+  .refine((value) => !/[\r\n\0]/.test(value), 'Environment values cannot contain line breaks.')
+  .refine(
+    (value) => !CREDENTIAL_VALUE_PATTERN.test(value),
+    'Store API keys, tokens, and credentials in Secrets instead of plain environment variables.'
+  )
+
+const McpPlainEnvSchema = z
+  .record(McpSafeEnvVarSchema, McpPlainEnvValueSchema)
+  .refine((env) => Object.keys(env).length <= 32, 'Use at most 32 plain environment variables.')
+  .refine(
+    (env) => Object.keys(env).every((name) => !CREDENTIAL_NAME_PATTERN.test(name)),
+    'Use Secret environment variables for API keys, tokens, passwords, or secrets.'
+  )
+
 const McpServerIdSchema = z.uuid()
 const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)
 const McpToolAnnotationsSchema = z.object({
@@ -84,11 +127,22 @@ const McpToolAnnotationsSchema = z.object({
   idempotentHint: z.boolean(),
   openWorldHint: z.boolean()
 })
+const McpToolInputPropertySchema = z.object({
+  name: z.string().min(1).max(64),
+  type: z.string().min(1).max(64),
+  description: z.string().max(512).optional(),
+  required: z.boolean()
+})
+const McpToolInputSummarySchema = z.object({
+  required: z.array(z.string().min(1).max(64)).max(64),
+  properties: z.array(McpToolInputPropertySchema).max(64)
+})
 const McpToolSummarySchema = z.object({
   name: toolName,
   title: z.string().max(256).optional(),
   description: z.string().max(2048),
-  annotations: McpToolAnnotationsSchema.optional()
+  annotations: McpToolAnnotationsSchema.optional(),
+  inputSummary: McpToolInputSummarySchema.optional()
 })
 const McpDiscoverySchema = z.object({
   catalogId: z.uuid(),
@@ -124,6 +178,7 @@ const fields = {
     .min(1)
     .max(64)
     .regex(/^[^\r\n]+$/),
+  description: z.string().trim().max(256).optional(),
   enabled: z.boolean(),
   allowedTools: z
     .array(toolName)
@@ -142,6 +197,7 @@ const http = z.object({
       isEndpoint,
       'Use an HTTPS endpoint or local HTTP URL without credentials, query parameters or fragments.'
     ),
+  headers: McpPlainHeadersSchema.optional(),
   secretHeaders: z
     .array(McpSecretHeaderSchema)
     .max(8)
@@ -178,6 +234,7 @@ const stdio = z.object({
     )
     .max(32)
     .refine((args) => JSON.stringify(args).length <= 3000, 'Use shorter MCP arguments.'),
+  env: McpPlainEnvSchema.optional(),
   secretEnv: z
     .array(McpSecretEnvSchema)
     .max(16)
@@ -190,18 +247,94 @@ const stdio = z.object({
 const McpServerSchema = z.discriminatedUnion('transport', [http, stdio])
 const summary = {
   discovery: McpDiscoverySchema.optional(),
-  connectionStatus: z.enum(['idle', 'opening', 'active', 'changed']).optional()
+  connectionStatus: z.enum(['idle', 'opening', 'active', 'changed']).optional(),
+  protocolMode: z.enum(['modern', 'legacy']).optional()
 }
 const McpServersSchema = z
   .array(z.discriminatedUnion('transport', [http.extend(summary), stdio.extend(summary)]))
   .max(MAX_MCP_SERVERS)
 
+const McpRuntimeNameSchema = z.enum(['npx', 'uvx', 'docker', 'node', 'python3'])
+
+const McpMarketplaceParamSchema = z.object({
+  key: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(128),
+  description: z.string().trim().max(512).optional(),
+  placeholder: z.string().max(256).optional(),
+  defaultValue: z.string().max(512).optional(),
+  required: z.boolean().default(false),
+  secret: z.boolean().default(false),
+  kind: z.enum(['text', 'path', 'url', 'secret']).default('text'),
+  envVar: z.string().trim().max(64).optional(),
+  headerName: z.string().trim().max(128).optional(),
+  headerPrefix: z.enum(['', 'Bearer ', 'Basic ']).optional()
+})
+
+const McpMarketplaceMethodSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(128),
+  description: z.string().trim().max(512).optional(),
+  transport: z.enum(['stdio', 'http']),
+  command: z.string().max(256).optional(),
+  args: z.array(z.string().max(512)).max(32).optional(),
+  env: z.record(z.string().max(64), z.string().max(512)).optional(),
+  url: z.string().max(2048).optional(),
+  headers: z.record(z.string().max(128), z.string().max(512)).optional(),
+  prerequisites: z.array(z.string().trim().min(1).max(64)).max(16).default([]),
+  parameters: z.array(McpMarketplaceParamSchema).max(32).default([])
+})
+
+const McpMarketplaceServerSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+  name: z.string().trim().min(1).max(128),
+  description: z.string().trim().max(1024),
+  author: z.string().trim().min(1).max(128),
+  category: z.string().trim().min(1).max(64),
+  tags: z.array(z.string().trim().min(1).max(64)).max(16).default([]),
+  url: z.string().max(2048).optional(),
+  verified: z.boolean().default(false),
+  featured: z.boolean().default(false),
+  installations: z.array(McpMarketplaceMethodSchema).min(1).max(8)
+})
+
+const McpMarketplaceRequestSchema = z
+  .strictObject({
+    refresh: z.boolean().optional(),
+    includeOnline: z.boolean().optional()
+  })
+  .optional()
+
+const McpAvailableRuntimesSchema = z.object({
+  npx: z.boolean(),
+  uvx: z.boolean(),
+  docker: z.boolean(),
+  node: z.boolean(),
+  python3: z.boolean()
+})
+
+const McpMarketplaceResponseSchema = z.object({
+  servers: z.array(McpMarketplaceServerSchema).max(500),
+  source: z.enum(['online', 'builtin']),
+  fetchedAt: z.string(),
+  warning: z.string().max(512).optional(),
+  availableRuntimes: McpAvailableRuntimesSchema
+})
+
 type McpServer = z.output<typeof McpServerSchema>
 type McpDiscovery = z.output<typeof McpDiscoverySchema>
 type McpSavedServer = z.output<typeof McpServersSchema>[number]
 type McpToolAnnotations = z.output<typeof McpToolAnnotationsSchema>
+type McpToolInputProperty = z.output<typeof McpToolInputPropertySchema>
+type McpToolInputSummary = z.output<typeof McpToolInputSummarySchema>
 type McpSecretHeader = z.output<typeof McpSecretHeaderSchema>
 type McpSecretEnv = z.output<typeof McpSecretEnvSchema>
+type McpRuntimeName = z.output<typeof McpRuntimeNameSchema>
+type McpAvailableRuntimes = z.output<typeof McpAvailableRuntimesSchema>
+type McpMarketplaceParam = z.output<typeof McpMarketplaceParamSchema>
+type McpMarketplaceMethod = z.output<typeof McpMarketplaceMethodSchema>
+type McpMarketplaceServer = z.output<typeof McpMarketplaceServerSchema>
+type McpMarketplaceRequest = z.output<typeof McpMarketplaceRequestSchema>
+type McpMarketplaceResponse = z.output<typeof McpMarketplaceResponseSchema>
 
 export {
   DEFAULT_MCP_TIMEOUT_MS,
@@ -210,20 +343,42 @@ export {
   MAX_MCP_SERVERS,
   MAX_MCP_TIMEOUT_MS,
   MIN_MCP_TIMEOUT_MS,
+  McpAvailableRuntimesSchema,
+  McpDiscoverySchema,
+  McpMarketplaceMethodSchema,
+  McpMarketplaceParamSchema,
+  McpMarketplaceRequestSchema,
+  McpMarketplaceResponseSchema,
+  McpMarketplaceServerSchema,
+  McpPlainEnvSchema,
+  McpPlainHeadersSchema,
+  McpRuntimeNameSchema,
   McpSafeEnvVarSchema,
   McpSafeHeaderNameSchema,
   McpSecretEnvSchema,
   McpSecretHeaderSchema,
   McpServerIdSchema,
-  McpToolAnnotationsSchema,
-  McpToolSummarySchema,
   McpServerSchema,
   McpServersSchema,
-  McpDiscoverySchema,
-  type McpServer,
-  type McpSavedServer,
+  McpToolAnnotationsSchema,
+  McpToolInputPropertySchema,
+  McpToolInputSummarySchema,
+  McpToolSummarySchema,
+  isEndpoint,
+  isExecutable,
+  type McpAvailableRuntimes,
   type McpDiscovery,
-  type McpToolAnnotations,
+  type McpMarketplaceMethod,
+  type McpMarketplaceParam,
+  type McpMarketplaceRequest,
+  type McpMarketplaceResponse,
+  type McpMarketplaceServer,
+  type McpRuntimeName,
+  type McpSavedServer,
+  type McpSecretEnv,
   type McpSecretHeader,
-  type McpSecretEnv
+  type McpServer,
+  type McpToolAnnotations,
+  type McpToolInputProperty,
+  type McpToolInputSummary
 }

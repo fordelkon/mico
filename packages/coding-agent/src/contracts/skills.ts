@@ -41,6 +41,11 @@ const SkillDocumentRequestSchema = z.strictObject({
 })
 const SkillDocumentSchema = z.strictObject({ content: z.string(), body: z.string() })
 const SkillTrustGradeSchema = z.enum(['SAFE', 'CAUTION', 'UNSAFE', 'REJECT'])
+const SkillTrustFindingSchema = z.object({
+  rule: z.string().min(1).max(64),
+  severity: SkillTrustGradeSchema,
+  message: z.string().min(1).max(512)
+})
 const SkillLintSeveritySchema = z.enum(['warning', 'error'])
 const SkillLintWarningSchema = z.object({
   rule: z.string().min(1).max(64),
@@ -68,6 +73,7 @@ const SkillCatalogSchema = z.object({
       domain: z.string().min(1).max(64).optional(),
       tags: z.array(z.string().min(1).max(64)).max(32).optional(),
       trustGrade: SkillTrustGradeSchema.optional(),
+      trustFindings: z.array(SkillTrustFindingSchema).max(32).optional(),
       lintWarnings: z.array(SkillLintWarningSchema).optional(),
       collisions: z.array(SkillCollisionSchema).optional(),
       bodyLines: z.number().int().nonnegative().optional()
@@ -87,6 +93,7 @@ type SkillCatalog = z.infer<typeof SkillCatalogSchema>
 type SkillSource = z.infer<typeof SkillSourceSchema>
 type SkillDocument = z.infer<typeof SkillDocumentSchema>
 type SkillTrustGrade = z.infer<typeof SkillTrustGradeSchema>
+type SkillTrustFinding = z.infer<typeof SkillTrustFindingSchema>
 type SkillLintSeverity = z.infer<typeof SkillLintSeveritySchema>
 type SkillLintWarning = z.infer<typeof SkillLintWarningSchema>
 type SkillCollision = z.infer<typeof SkillCollisionSchema>
@@ -99,6 +106,7 @@ export type {
   SkillLintSeverity,
   SkillLintWarning,
   SkillSource,
+  SkillTrustFinding,
   SkillTrustGrade
 }
 export {
@@ -112,6 +120,8 @@ export {
   SkillIdSchema,
   SkillLintSeveritySchema,
   SkillLintWarningSchema,
+  SkillNameSchema,
   SkillSourceSchema,
+  SkillTrustFindingSchema,
   SkillTrustGradeSchema
 }
