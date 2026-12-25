@@ -74,6 +74,66 @@ function setupProvidersSettings(initial: ProviderLibrary, initialSecrets: Secret
 }
 
 describe('Providers detail and model list UX', () => {
+  it('user clears Ollama headers when a secret is bound, then no header survives', async () => {
+    const user = userEvent.setup()
+    const ctx = setupProvidersSettings({
+      configurations: [
+        {
+          provider: 'ollama',
+          enabled: true,
+          baseUrl: 'http://localhost:11434',
+          headers: { 'X-Test': 'test' },
+          secretHeaders: [{ name: 'X-Key', secretId: OPENAI_SECRET_ID, prefix: '' }]
+        }
+      ],
+      customProviders: [],
+      enabledProviderIds: ['ollama'],
+      models: [],
+      selectedModelId: null,
+      selectedProviderId: 'ollama'
+    })
+    await user.click(await screen.findByRole('button', { name: 'Clear headers' }))
+    await waitFor(() => {
+      expect(ctx.getLibrary().configurations[0].headers).toBeUndefined()
+      expect(ctx.getLibrary().configurations[0].secretHeaders).toBeUndefined()
+    })
+  })
+
+  it('user changes protocol when temperature exceeds one, then the previous format stays usable', async () => {
+    const user = userEvent.setup()
+    setupProvidersSettings({
+      configurations: [],
+      customProviders: [
+        {
+          id: 'remote',
+          apiFormat: 'openai-compatible',
+          icon: 'cloud',
+          name: 'Remote',
+          baseUrl: 'https://example.com/v1',
+          enabled: false,
+          headers: {}
+        }
+      ],
+      enabledProviderIds: [],
+      models: [
+        {
+          id: 'entry',
+          provider: 'remote',
+          modelId: 'fast',
+          displayName: 'Fast',
+          enabled: true,
+          parameters: { temperature: 1.5 }
+        }
+      ],
+      selectedModelId: null,
+      selectedProviderId: 'remote'
+    })
+    await user.click(await screen.findByRole('button', { name: 'API format' }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'Anthropic Messages' }))
+    expect(await screen.findByText(/lower.*temperature/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Set Fast as default' })).toBeNull()
+  })
+
   it('user views a known custom provider when editing credentials, then endpoint preview Get API key link and inline new secret work', async () => {
     const user = userEvent.setup()
     const ctx = setupProvidersSettings({

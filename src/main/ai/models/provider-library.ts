@@ -1,3 +1,6 @@
+import type { ProviderDatabase } from '@main/data/providers/database'
+import { providerLibraryState, providerModels, providers } from '@main/data/providers/schema'
+import type { SecretCodec } from '@main/security/secret-vault'
 import type {
   CustomProvider,
   ModelCapabilities,
@@ -19,10 +22,7 @@ import {
 } from '@shared/data/schemas/provider'
 import type { AddModelRequest, SyncModelsRequest } from '@shared/ipc/schemas/providers'
 import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
-import type { SecretCodec } from '@main/security/secret-vault'
 import { and, eq } from 'drizzle-orm'
-import type { ProviderDatabase } from '@main/data/providers/database'
-import { providerLibraryState, providerModels, providers } from '@main/data/providers/schema'
 
 function readState(database: ProviderDatabase['db']) {
   return database.select().from(providerLibraryState).where(eq(providerLibraryState.id, 1)).get()
@@ -34,7 +34,8 @@ function decryptApiKey(stored: string | null, codec?: SecretCodec): string | nul
   try {
     return codec.decrypt(stored)
   } catch {
-    return null
+    // A partial snapshot would replace the encrypted key on the next whole-library save.
+    throw new Error('Could not decrypt a provider API key. Unlock your keychain and retry.')
   }
 }
 

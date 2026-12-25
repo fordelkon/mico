@@ -76,7 +76,15 @@ function ProviderModelsSection({
 }): React.JSX.Element {
   const { selectModel, setModelsEnabled, syncModels, toggleModel } = useProviderLibraryActions()
   const { library } = useProviderLibraryState()
-  const [isFetchingModels, setIsFetchingModels] = React.useState(false)
+  const [fetchingConfiguration, setFetchingConfiguration] =
+    React.useState<ProviderConfiguration | null>(null)
+  const isFetchingModels = fetchingConfiguration === providerConfiguration
+  const discoveryRevision = React.useRef(0)
+  React.useLayoutEffect(() => {
+    return () => {
+      discoveryRevision.current += 1
+    }
+  }, [providerId, providerConfiguration])
   const [modelsSearch, setModelsSearch] = React.useState('')
   const [modelFilter, setModelFilter] = React.useState<ModelFilter>('all')
   const [showAllModels, setShowAllModels] = React.useState(false)
@@ -144,26 +152,30 @@ function ProviderModelsSection({
   }
 
   const fetchModels = async (): Promise<void> => {
-    setIsFetchingModels(true)
+    const revision = ++discoveryRevision.current
+    const isCurrent = (): boolean => revision === discoveryRevision.current
+    setFetchingConfiguration(providerConfiguration)
     onFetchStart()
 
     try {
       const discoveredModels = await window.api.providers.discoverModels(providerConfiguration)
+      if (!isCurrent()) return
       const manualCount = models.filter((model) => model.manual).length
-      await syncModels(providerId, discoveredModels)
-      if (manualCount > 0) {
+      await syncModels(providerId, discoveredModels, isCurrent)
+      if (isCurrent() && manualCount > 0) {
         onStatusChange({
           kind: 'success',
           message: `Synced ${discoveredModels.length} ${discoveredModels.length === 1 ? 'model' : 'models'} (${manualCount} manual ${manualCount === 1 ? 'entry' : 'entries'} kept).`
         })
       }
     } catch (error) {
+      if (!isCurrent()) return
       onStatusChange({
         kind: 'error',
         message: cleanIpcMessage(error, 'The provider returned an unknown error.')
       })
     } finally {
-      setIsFetchingModels(false)
+      if (isCurrent()) setFetchingConfiguration(null)
     }
   }
 
@@ -347,6 +359,7 @@ function ProviderModelsSection({
             <>
               {visibleModels.map((model) => {
                 const isDefaultModel = model.id === library.selectedModelId
+                const available = model.enabled && library.enabledProviderIds.includes(providerId)
                 const isTuned = hasCustomSamplingOrAdvancedParams(model)
                 const pricingHint = formatModelPricingHint(model.pricing)
                 const contextWindow = model.parameters?.contextWindow
@@ -395,8 +408,12 @@ function ProviderModelsSection({
                           {model.name}
                         </span>
                         {isDefaultModel ? (
-                          <Badge ink={false} size="sm" variant="secondary">
-                            Default
+                          <Badge
+                            ink={false}
+                            size="sm"
+                            variant={available ? 'secondary' : 'warning'}
+                          >
+                            {available ? 'Default' : 'Default unavailable'}
                           </Badge>
                         ) : null}
                         {model.manual ? (
@@ -468,7 +485,7 @@ function ProviderModelsSection({
                       ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {model.enabled && !isDefaultModel ? (
+                      {available && !isDefaultModel ? (
                         <Button
                           aria-label={`Set ${model.name} as default`}
                           className="h-6.5 rounded-md px-2 text-xs text-text-secondary opacity-0 transition-opacity duration-150 group-focus-within/model:opacity-100 group-hover/model:opacity-100 hover:bg-surface-active hover:text-text-primary focus-visible:opacity-100 motion-reduce:transition-none"

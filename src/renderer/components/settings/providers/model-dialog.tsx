@@ -1247,7 +1247,8 @@ function ModelDialog({
                     <div>
                       <p className="text-xs font-medium text-text-primary">Model capabilities</p>
                       <p className="text-[11px] text-text-tertiary">
-                        Override auto-detected capabilities for this model.
+                        Vision and tool calling are catalog labels for filtering. Reasoning settings
+                        affect requests.
                       </p>
                     </div>
                     {customizedCapabilitiesCount > 0 ? (

@@ -523,6 +523,25 @@ describe('SettingsMain', () => {
     expect(screen.getByText('55 ms')).toBeVisible()
     expect(screen.getByText('20 ms first token')).toBeVisible()
     expect(screen.getByText('40.0 tokens/sec')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Base URL'), {
+      target: { value: 'https://new.example.com' }
+    })
+    expect(screen.queryByText('granite4.2:3b ready')).toBeNull()
+    expect(screen.queryByLabelText('Ollama model test succeeded')).toBeNull()
+  })
+
+  it('user switches credential tabs when browsing secrets, then the working key stays until replaced', async () => {
+    const user = userEvent.setup()
+    persistedLibrary = {
+      ...persistedLibrary,
+      customProviders: [{ ...exampleAiCustomProvider, apiKey: 'active-key' }],
+      selectedProviderId: exampleAiCustomProvider.id
+    }
+    renderSettings()
+    await user.click(await screen.findByRole('button', { name: 'Saved secret' }))
+    await user.click(screen.getByRole('button', { name: 'Manual key' }))
+    expect(screen.getByLabelText('API key (optional)')).toHaveValue('active-key')
+    expect(persistedLibrary.customProviders[0].apiKey).toBe('active-key')
   })
 
   it('user filters the provider rail when entering a name, then matches stay visible', async () => {
@@ -670,14 +689,33 @@ describe('SettingsMain', () => {
     expect(screen.getByText('Add provider')).toBeVisible()
   })
 
-  it('user sees a load error when the provider catalog fails to load, then an alert explains it', async () => {
+  it('user retries when provider loading fails, then editing resumes only after recovery', async () => {
     providerApi.getLibrary.mockRejectedValueOnce(new Error('Storage read failed'))
 
     renderSettings()
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not load models. Open Settings and try again.'
-    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load providers')
+    expect(screen.queryByLabelText('Base URL')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+    await waitForOllama()
+    expect(screen.getByLabelText('Base URL')).toHaveValue('http://localhost:11434')
+  })
+
+  it('user changes endpoints when discovery is pending, then late results cannot replace the new catalog', async () => {
+    const user = userEvent.setup()
+    const old = Promise.withResolvers<Awaited<ReturnType<ProvidersAPI['discoverModels']>>>()
+    providerApi.discoverModels.mockReturnValueOnce(old.promise)
+    renderSettings()
+    await waitForOllama()
+    await user.click(screen.getByRole('button', { name: 'Fetch Ollama models' }))
+    fireEvent.change(screen.getByLabelText('Base URL'), {
+      target: { value: 'https://new.example.com' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Fetch Ollama models' }))
+    await screen.findByText('granite4.2:3b')
+    await act(async () => old.resolve([]))
+    expect(screen.getByText('granite4.2:3b')).toBeVisible()
+    expect(persistedLibrary.models).toHaveLength(1)
   })
 
   it('user enters invalid custom provider details when editing, then inline validation errors appear', async () => {
@@ -791,13 +829,14 @@ describe('SettingsMain', () => {
 
     expect(screen.getByRole('button', { name: 'Test Ollama model' })).toBeEnabled()
     expect(screen.getByText('0 enabled / 2 models')).toBeVisible()
-    expect(screen.getByText('Default')).toBeVisible()
+    expect(screen.getByText('Default unavailable')).toBeVisible()
 
     await user.click(screen.getByRole('switch', { name: 'Enable Beta model' }))
 
     await waitFor(() => {
       expect(screen.getByText('1 enabled / 2 models')).toBeVisible()
     })
+    expect(screen.queryByRole('button', { name: 'Set Beta model as default' })).toBeNull()
     const modelSwitches = within(screen.getByLabelText('Ollama fetched models')).getAllByRole(
       'switch'
     )

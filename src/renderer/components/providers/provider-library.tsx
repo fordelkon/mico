@@ -50,12 +50,17 @@ type ProviderLibraryActions = {
   removeModel: (modelId: string) => Promise<void>
   updateModel: (id: string, updates: ModelEntryUpdates) => Promise<void>
   commitProviderDrafts: () => Promise<void>
+  retryLoad: () => void
   flushLibrary: () => Promise<void>
   removeCustomProvider: (providerId: ModelProvider) => Promise<void>
   selectModel: (modelId: string) => Promise<void>
   selectProvider: (providerId: ModelProvider | null) => Promise<void>
   setModelsEnabled: (updates: ReadonlyArray<{ id: string; enabled: boolean }>) => Promise<void>
-  syncModels: (providerId: ModelProvider, models: DiscoveredModel[]) => Promise<void>
+  syncModels: (
+    providerId: ModelProvider,
+    models: DiscoveredModel[],
+    isCurrent?: () => boolean
+  ) => Promise<void>
   toggleModel: (model: CatalogModel, enabled: boolean) => Promise<void>
   updateConfiguration: (providerId: ModelProvider, configuration: ProviderEndpointDraft) => void
   updateCustomProvider: (
@@ -92,7 +97,7 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
       apiKey: '',
       baseUrl: builtinOllama?.baseUrl ?? 'http://localhost:11434',
       enabled: builtinOllama?.enabled ?? false,
-      headers: builtinOllama?.headers ?? {},
+      headers: builtinOllama?.headers,
       secretHeaders: builtinOllama?.secretHeaders
     }
   }
@@ -153,6 +158,7 @@ const ProviderLibraryActionsContext = React.createContext<ProviderLibraryActions
   removeModel: unavailable,
   updateModel: unavailable,
   commitProviderDrafts: async () => undefined,
+  retryLoad: () => undefined,
   flushLibrary: async () => undefined,
   removeCustomProvider: unavailable,
   selectModel: async () => undefined,
@@ -181,6 +187,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
   const isLibraryLoaded = React.useRef(false)
 
   const refreshRevision = React.useRef(0)
+  const [loadAttempt, retryLoad] = React.useReducer((value: number) => value + 1, 0)
   const structuralQueue = React.useRef<Promise<unknown>>(Promise.resolve())
   const modelMutation = React.useRef<Promise<void> | null>(null)
   const hasUnreconciledModels = React.useRef(false)
@@ -305,6 +312,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [commitProviderDrafts]
   )
   React.useEffect(() => {
+    if (isLibraryLoaded.current) return
     let isActive = true
     void (async (): Promise<void> => {
       const revision = ++refreshRevision.current
@@ -319,13 +327,15 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
         setLoadError(null)
       } catch {
         if (isActive && revision === refreshRevision.current)
-          setLoadError('Could not load models. Open Settings and try again.')
+          setLoadError(
+            'Could not load providers. Check that your keychain is unlocked and retry in Providers.'
+          )
       }
     })()
     return () => {
       isActive = false
     }
-  }, [])
+  }, [loadAttempt])
 
   const updateConfiguration = React.useCallback(
     (providerId: ModelProvider, configuration: ProviderEndpointDraft): void => {
@@ -431,10 +441,12 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
     [autosave, mutateStructure, editLibrary]
   )
   const syncModels = React.useCallback(
-    (providerId: ModelProvider, models: DiscoveredModel[]) =>
-      mutateStructure(() =>
-        mutateModels(() => window.api.providers.syncModels({ provider: providerId, models }))
-      ),
+    (providerId: ModelProvider, models: DiscoveredModel[], isCurrent?: () => boolean) =>
+      mutateStructure(async () => {
+        // Recheck after older edits have drained, immediately before the destructive sync.
+        if (isCurrent && !isCurrent()) return
+        await mutateModels(() => window.api.providers.syncModels({ provider: providerId, models }))
+      }),
     [mutateStructure, mutateModels]
   )
   const updateCustomProvider = React.useCallback(
@@ -527,6 +539,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       removeModel,
       updateModel,
       commitProviderDrafts,
+      retryLoad,
       flushLibrary,
       removeCustomProvider,
       selectModel,

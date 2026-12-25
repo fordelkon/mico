@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, safeStorage } from 'electron'
-import * as z from 'zod'
 import { JsonDocument } from '@main/data/atomic-json'
 import {
   MAX_SECRETS,
-  SecretDescriptionSchema,
-  SecretNameSchema,
   type SecretConsumer,
+  SecretDescriptionSchema,
   type SecretEntry,
+  SecretNameSchema,
   type SecretRequest,
   type SecretView
 } from '@shared/ipc/schemas/secrets'
+import { app, safeStorage } from 'electron'
+import * as z from 'zod'
 
 const ENCRYPTED_PREFIX = 'enc:v1:'
 
@@ -83,8 +83,9 @@ class SecretVault implements SecretResolver, SecretCodec {
   }
 
   encrypt(plaintext: string): string {
-    if (!plaintext || plaintext.startsWith(ENCRYPTED_PREFIX)) return plaintext
-    if (!this.isEncryptionAvailable()) return plaintext
+    if (!this.isEncryptionAvailable()) {
+      throw new Error('Could not encrypt a provider API key. Unlock your keychain and retry.')
+    }
     return `${ENCRYPTED_PREFIX}${this.dependencies.encryptString(plaintext).toString('base64')}`
   }
 
@@ -231,9 +232,9 @@ class SecretVault implements SecretResolver, SecretCodec {
 
 export {
   ENCRYPTED_PREFIX,
-  SecretVault,
   type ManageSecretOptions,
   type SecretCodec,
   type SecretResolver,
+  SecretVault,
   type SecretVaultDependencies
 }

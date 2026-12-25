@@ -93,6 +93,44 @@ async function selectOllamaModel(models: Models, modelId: string) {
 }
 
 describe('Models', () => {
+  it('user unlocks a keychain when a library read failed, then the manual key survives', async () => {
+    let locked = false
+    const models = new Models({
+      database: new ProviderDatabase({
+        getUserDataPath: () => join(tmpdir(), 'mico-models'),
+        openDatabase: () => new Database(':memory:')
+      }),
+      secretCodec: {
+        isEncryptionAvailable: () => !locked,
+        encrypt: (key) => 'enc:v1:' + key,
+        decrypt: (key) => {
+          if (locked) throw new Error('locked')
+          return key.slice(7)
+        }
+      }
+    })
+    openModels.push(models)
+    await models.initialize()
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      customProviders: [
+        {
+          id: 'remote',
+          name: 'Remote',
+          icon: 'cloud',
+          apiFormat: 'openai-compatible',
+          baseUrl: 'https://example.com',
+          headers: {},
+          apiKey: 'private'
+        }
+      ]
+    })
+    locked = true
+    expect(() => models.getLibrary()).toThrow(/unlock/i)
+    locked = false
+    expect(models.getLibrary().customProviders[0].apiKey).toBe('private')
+  })
+
   it('user tunes a model when adding it, then refresh keeps the settings and a later edit invalidates retries', async () => {
     const models = await createModels()
     await enableOllama(models)

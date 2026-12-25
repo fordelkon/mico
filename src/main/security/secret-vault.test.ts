@@ -79,5 +79,14 @@ describe('SecretVault', () => {
     expect(encrypted.startsWith('enc:v1:')).toBe(true)
     expect(vault.decrypt(encrypted)).toBe('sk-inline-key')
     expect(vault.decrypt('legacy-plain-key')).toBe('legacy-plain-key')
+    const prefixedKey = 'enc:v1:manual-key'
+    const protectedKey = vault.encrypt(prefixedKey)
+    expect(protectedKey).not.toBe(prefixedKey)
+    expect(vault.decrypt(protectedKey)).toBe(prefixedKey)
+  })
+
+  it('user saves a manual key when the keychain is locked, then plaintext storage is refused', async () => {
+    const vault = await createVault(false)
+    expect(() => vault.encrypt('sk-inline-key')).toThrow(/unlock/i)
   })
 })

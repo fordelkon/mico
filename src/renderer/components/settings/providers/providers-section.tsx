@@ -319,8 +319,7 @@ function ProvidersSection({
   const configuration = library.configurations[providerId] ?? {
     apiKey: '',
     baseUrl: 'http://localhost:11434',
-    enabled: false,
-    headers: {}
+    enabled: false
   }
   const models = library.models.filter((model) => model.providerId === providerId)
   const hasModels = models.length > 0
@@ -339,9 +338,27 @@ function ProvidersSection({
 
   const headerCustomizedCount = Object.keys(activeHeaders).length + activeSecretHeaders.length
 
-  const providerConfiguration: ProviderConfiguration = customProvider
-    ? toCustomProviderConfiguration(customProvider)
-    : toBuiltinOllamaConfiguration(configuration)
+  const { baseUrl, headers, secretHeaders } = configuration
+  const providerConfiguration = React.useMemo<ProviderConfiguration>(
+    () =>
+      customProvider
+        ? toCustomProviderConfiguration(customProvider)
+        : toBuiltinOllamaConfiguration({ baseUrl, headers, secretHeaders }),
+    [customProvider, baseUrl, headers, secretHeaders]
+  )
+  const testRevision = React.useRef(0)
+  const [previousConfiguration, setPreviousConfiguration] = React.useState(providerConfiguration)
+  if (previousConfiguration !== providerConfiguration) {
+    setPreviousConfiguration(providerConfiguration)
+    setStatus(null)
+    setIsTestingModel(false)
+    setTestState('idle')
+  }
+  React.useLayoutEffect(() => {
+    return () => {
+      testRevision.current += 1
+    }
+  }, [providerConfiguration])
 
   const apiKeySecretId = customProvider?.apiKeySecretId
   const keyMode: ApiKeySource = preferredKeyMode ?? (apiKeySecretId ? 'secret' : 'manual')
@@ -414,6 +431,7 @@ function ProvidersSection({
   }
 
   const testModel = async (modelId: string): Promise<void> => {
+    const revision = ++testRevision.current
     setIsTestingModel(true)
     setStatus(null)
     setTestState('testing')
@@ -426,16 +444,18 @@ function ProvidersSection({
         parameters: targetModel?.parameters,
         capabilities: targetModel?.capabilities
       })
+      if (revision !== testRevision.current) return
       setStatus({ kind: 'success', message: `${modelId} ready`, metrics })
       setTestState('success')
     } catch (error) {
+      if (revision !== testRevision.current) return
       setStatus({
         kind: 'error',
         message: cleanIpcMessage(error, 'The provider returned an unknown error.')
       })
       setTestState('error')
     } finally {
-      setIsTestingModel(false)
+      if (revision === testRevision.current) setIsTestingModel(false)
     }
   }
 
@@ -497,6 +517,17 @@ function ProvidersSection({
   }
 
   const saveCustomProvider = (updates: Partial<Omit<CustomProvider, 'id'>> = {}): void => {
+    if (updates.apiFormat === 'anthropic-compatible') {
+      const incompatible = models.find((model) => (model.parameters?.temperature ?? 0) > 1)
+      if (incompatible) {
+        setStatus({
+          kind: 'error',
+          message: `Lower the temperature for ${incompatible.name} to 1 or less before switching to Anthropic Messages.`
+        })
+        return
+      }
+    }
+    if (updates.apiFormat) setStatus(null)
     if (Object.keys(updates).length) editCustomProvider(updates)
     void flushLibrary().catch(() => undefined)
   }
@@ -519,7 +550,7 @@ function ProvidersSection({
     } else {
       updateConfiguration(providerId, {
         ...configuration,
-        secretHeaders: nextSecretHeaders.length ? nextSecretHeaders : undefined
+        secretHeaders: nextSecretHeaders
       })
       void flushLibrary().catch(() => undefined)
     }
@@ -527,13 +558,8 @@ function ProvidersSection({
 
   const switchKeyMode = (nextMode: ApiKeySource): void => {
     setPreferredKeyMode(nextMode)
-    if (!customProvider) return
-    if (nextMode === 'secret') {
-      setFieldText((current) => ({ ...current, apiKey: '' }))
-      saveCustomProvider({ apiKey: undefined })
-    } else {
-      saveCustomProvider({ apiKeySecretId: undefined })
-    }
+    setIsApiKeyVisible(false)
+    setFieldText((current) => ({ ...current, apiKey: undefined }))
   }
 
   return (
@@ -728,6 +754,15 @@ function ProvidersSection({
                         value={keyMode}
                       />
                     </div>
+                    {keyMode === 'manual' && apiKeySecretId ? (
+                      <p className="text-xs text-text-secondary">
+                        Your saved secret remains active until you enter a manual key.
+                      </p>
+                    ) : keyMode === 'secret' && customProvider.apiKey ? (
+                      <p className="text-xs text-text-secondary">
+                        Your manual key remains active until you select a saved secret.
+                      </p>
+                    ) : null}
                     {keyMode === 'manual' ? (
                       <InputGroup
                         className="border-border-subtle bg-surface-primary shadow-none"
@@ -915,8 +950,15 @@ function ProvidersSection({
                 onReset={() => {
                   setHeadersDraft(null)
                   setFieldErrors((current) => ({ ...current, headers: undefined }))
-                  applyHeaders({}, false)
-                  applySecretHeaders([])
+                  if (customProvider) saveCustomProvider({ headers: {}, secretHeaders: undefined })
+                  else {
+                    updateConfiguration(providerId, {
+                      ...configuration,
+                      headers: {},
+                      secretHeaders: []
+                    })
+                    void flushLibrary().catch(() => undefined)
+                  }
                 }}
                 resetLabel="Clear headers"
                 title="Custom headers & secrets"
@@ -978,6 +1020,8 @@ function ProvidersSection({
           <ProviderModelsSection
             isCustomProvider={Boolean(customProvider)}
             onFetchStart={() => {
+              testRevision.current += 1
+              setIsTestingModel(false)
               setStatus(null)
               setTestState('idle')
             }}

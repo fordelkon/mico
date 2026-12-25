@@ -1,4 +1,4 @@
-import { Card, Skeleton } from '@mico/ui'
+import { Button, Card, Skeleton } from '@mico/ui'
 import {
   useProviderLibraryActions,
   useProviderLibraryState
@@ -87,7 +87,7 @@ function ProvidersSettings(): React.JSX.Element {
   const initialProviderId = builtInProviderIds[0] ?? 'ollama'
   const [activeProviderId, setActiveProviderId] = React.useState<ModelProvider | null>(null)
   const hasSelectedDefaultProvider = React.useRef(false)
-  const { selectProvider } = useProviderLibraryActions()
+  const { selectProvider, retryLoad } = useProviderLibraryActions()
   const { isLoaded, library, loadError } = useProviderLibraryState()
   const getFirstProviderId = React.useCallback(
     (customProviderIds: ModelProvider[]) =>
@@ -132,10 +132,18 @@ function ProvidersSettings(): React.JSX.Element {
     >
       {loadError ? (
         <div className="shrink-0 border-b border-border-hairline px-6 py-3 sm:px-8">
-          <SettingsAlert variant="destructive">{loadError}</SettingsAlert>
+          <SettingsAlert
+            action={
+              <Button size="sm" variant="outline" onClick={retryLoad}>
+                Retry
+              </Button>
+            }
+            variant="destructive"
+          >
+            {loadError}
+          </SettingsAlert>
         </div>
-      ) : null}
-      {!isLoaded && !loadError ? (
+      ) : !isLoaded ? (
         <ProvidersSplitSkeleton />
       ) : (
         <div className="@container/providers flex min-h-0 flex-1 overflow-hidden">

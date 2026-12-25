@@ -77,7 +77,8 @@ function BackgroundModel({
           ? toCustomProviderConfiguration(custom)
           : toBuiltinOllamaConfiguration(library.configurations.ollama),
         modelId: selected.modelId,
-        parameters: selected.parameters
+        parameters: selected.parameters,
+        capabilities: selected.capabilities
       })
       setTest({ status: 'ok', metrics })
     } catch {
