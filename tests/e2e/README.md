@@ -125,7 +125,15 @@ MICO_E2E_REAL_PROVIDER=1 pnpm test:e2e --project=real-provider
 # PowerShell: $env:MICO_E2E_REAL_PROVIDER='1'; pnpm test:e2e --project=real-provider; Remove-Item Env:MICO_E2E_REAL_PROVIDER
 ```
 
-Unconfigured protocols skip; configured runs assert a nonempty completed reply.
+The chat smoke checks assert a nonempty completed reply. The memory lifecycle has a separate paid opt-in. It runs only with both flags below and a configured endpoint. Limit the invocation to one protocol and disable automatic test retries.
+
+```sh
+MICO_E2E_REAL_PROVIDER=1 MICO_E2E_REAL_MEMORY=1 pnpm test:e2e --project=real-provider --grep "online memory via openai" --timeout=240000 --retries=0 --output=test-results/memory-live-openai
+```
+
+Use `anthropic` in the filter and output directory to test the other protocol. The test creates a synthetic project preference with a random identifier, checks the scope, key and quote before approval, restarts Electron, and tests recall from a new chat. A reviewer checks the original message and edits the record. Fresh chats then test the corrected value, a different workspace and absence after deletion. Read turns cannot call tools. This tests automatic recall, not explicit memory search. The report `online-memory-results.json` contains stage timings and aggregate usage without prompts, answers or credentials. This test uses a directed write prompt and exact answer matching. It does not measure spontaneous learning.
+
+Unconfigured protocols skip.
 CI reads `MICO_E2E_API_KEY` from the `e2e` secret and workflow vars.
 
 ## Remaining coverage
