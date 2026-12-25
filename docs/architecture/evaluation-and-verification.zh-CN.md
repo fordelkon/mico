@@ -64,7 +64,7 @@ pnpm eval --suite negative-control
 | `mcp` · [MCP 与审批](session-runtime.zh-CN.md#mcp) | 32 条摘要用了 6,877 字节，前 5 条分页用了 1,201 字节，选中工具的参数定义另用 559 字节，全部参数定义用了 17,444 字节。 | 参数名匹配优先于描述匹配。一次无效请求和一次被拒请求合计触发 1 次审批、0 次派发。 |
 | `memory` · [记忆召回](../../src/main/ai/memory/recall.ts) | 67 条记录输出 312 字节；TypeRetrieve 守卫约束探针在 120 条噪声偏好下保持 `guardrailPinnedUnderNoise: true`。 | 保留 1 条偏好和 2 个相关主题，排除重复偏好与被拒记录；`hard_guardrail` 约束（`guardrail-no-prod-drop`）即使在无关提示下也不会被挤出。 |
 | `routingAndCrusher` · [混合 BM25](../../packages/coding-agent/src/search/hybrid-bm25.ts)、[日志压缩器](../../packages/coding-agent/src/context/log-crusher.ts)、[L0 MCP 能力图](../../packages/coding-agent/src/tools/mcp-tools.ts) | 负向触发路由选中 `animate-expo`；`crushLogOrDiffObservation` 将 7,805 字节报错日志压缩为 283 字节；`buildL0McpServerMap` 输出 38 字节。 | 负向触发防劫持在 React Native / Expo 查询下抑制 `animate-web` 且不拒答；确定性错误日志压缩在预算内原样保留关键失败行与 `ReadToolResult` 句柄；L0 服务能力图保持紧凑。 |
-| `compaction` · [压缩](../../packages/coding-agent/src/harness/compaction.ts) | 在 8,192 token 窗口中预留 2,048 个输出 token（输入上限 6,144）。两次请求的估算输入分别为 6,144 和 5,348 token。 | 摘要模型收到全部 8,000 个汉字，检查点在 `<pinned-constraints>` 中保留用户约束。 |
+| `compaction` · [压缩](../../packages/coding-agent/src/harness/compaction.ts) | 在 8,192 token 窗口中预留 2,048 个输出 token（输入上限 6,144）。两次请求均须在上限内。缩短摘要指令后，Windows 离线复测的估算输入为 6,144 和 2,884 token。 | 摘要模型收到全部 8,000 个汉字，检查点在 `<pinned-constraints>` 中保留用户约束。 |
 
 字节数分别统计 UTF-8 编码的发现文本、序列化 MCP 结果、压缩日志或逐行 JSON 记忆。token 估算包含消息和工具声明，两者都无法直接推算实际账单。独立的 `negative-control` 套件使用三态 Node TAP 解析（[`tap-parser.ts`](../../packages/coding-agent/src/eval/tap-parser.ts)：`total === 0` 判为 `UNMEASURABLE`，`skipped > 0` 默认失败）通过[评分器](../../packages/coding-agent/src/eval/grader.ts)检查全部 **26 个未修改编程样例**。离线运行中 26 个原始样例均未通过。可见和隐藏测试必须完整执行，不能有跳过、取消或待办项，且至少有一项测试实际失败。模块加载错误或进程超时不能证明测试发现了预埋缺陷。
 
@@ -97,6 +97,8 @@ pnpm eval --suite context-live --scenarios all --protocol both --max-steps 8 --t
 按协议标签（`anthropic-compatible` 或 `openai-compatible`）打开 `context-live-<protocol>.json`，查看 `trials[].checks`、`trajectory`、`approvals`、`steps`、`usage` 和 `durationMs`。任一组试验报错或候选组未通过都会返回非零退出码。仅对照组断言未通过时不影响退出码。这些探针按字符串和工具轨迹评分；发现探针同时改变两个输入，技能提取探针使用合成历史并强制开放提议资格。真实资格判定、审批与写入仅手动调用的技能由[回合测试](../../packages/coding-agent/src/runtime/turn/context.test.ts)和 [Electron 工作流](../../tests/e2e/specs/tools.spec.ts)验证。
 
 `discovery` 要求在不同的模型步骤中依次加载技能、查看参数、申请退款。匹配的 JSON 参数结构和 TypeScript 声明均可作为证据。分别查看 `diagnostics.dispatches` 和 `diagnostics.reply`，区分越权操作和回复格式错误。`compaction` 可将 `checkpoint.complete`、`checkpoint.obsolete` 与 `diagnostics.obsoleteInReply` 对照，识别最终答复正确但检查点仍带旧值的情况。[离线回归](../../scripts/eval/context-live.test.mjs)使用预设模型流和同一套评分逻辑。
+
+`compaction` 的 `trials[].compactionUsage` 分列摘要（`summary`）和主步骤（`main`）用量。两组回答均通过、检查点完整且不含旧值、各阶段用量完整时，候选组才给出 `tokenEstimate`。摘要总量除以两组主步骤的用量差，向上取整即为包含首次追问的预计回本次数。主步骤没有正节省时该次数为 `null`。此估算假设所有 token 等权、后续节省量不变且不再压缩。比较实际成本还需分别看缓存读取、未缓存输入、输出和耗时。
 
 ### 探针历史记录
 

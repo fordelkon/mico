@@ -31,6 +31,7 @@ import type {
   ContextProjectionTransformKind,
   ContextProjectionYoungDaly
 } from '../contracts'
+import { COMPACTION_REQUEST_PREFIX } from '../prompt/summary-instructions'
 import {
   parseEvictionLandmarksSection,
   parseFileOperationsSection,
@@ -909,7 +910,7 @@ function classifyHistoryEntry(
     }
   }
 
-  if (candidate.startsWith('Compaction checkpoint request — respond with text ONLY.')) {
+  if (candidate.startsWith(COMPACTION_REQUEST_PREFIX)) {
     return {
       message,
       ring: postBoundaryRing,

@@ -26,7 +26,7 @@ interface PendingContextOptions {
   runtime: SessionCompactionReadStore
   compactor:
     | (Pick<SessionCompactor, 'compact'> &
-        Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen'>>)
+        Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen' | 'selectSource'>>)
     | undefined
   thinkingEffort: ThinkingSelection
   signal: AbortSignal
@@ -160,13 +160,9 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
       : (triggerAtTokens ?? threshold ?? null)
 
   const source = autoCompactionPercent === false ? null : runtime.getCompactionSource(sessionId)
+  const coverage = source ? runtime.getLatestCheckpointCoverage(sessionId) : 0
   const circuitOpen = Boolean(compactor?.isAutoCompactionCircuitOpen?.(sessionId))
-  if (
-    !source ||
-    !compactor ||
-    source.throughSequence <= runtime.getLatestCheckpointCoverage(sessionId) ||
-    circuitOpen
-  ) {
+  if (!source || !compactor || source.throughSequence <= coverage || circuitOpen) {
     if (onDecision) {
       if (circuitOpen) {
         onDecision(
@@ -198,10 +194,16 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
     return
   }
 
-  const economics =
-    options.remainingSteps !== undefined
-      ? buildPendingEconomics(options, estimated, source.messages)
-      : undefined
+  const canRetainTail = (tail: ChatProviderMessage[], maxSummaryChars: number) => {
+    const projected = [
+      toProviderCheckpointContext(''),
+      ...tail,
+      ...replay().slice(source.messages.length)
+    ]
+    const summaryReserve = Math.ceil(maxSummaryChars / 3)
+    return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
+  }
+  let economics: CompactionEconomicsInput | undefined
 
   // Early summaries respect cache economics without lowering the hard input budget.
   if (estimated <= budget) {
@@ -227,8 +229,13 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
     if (options.reserveTokens !== undefined) {
       triggerInput.reserveTokens = options.reserveTokens
     }
-    if (economics !== undefined) {
-      triggerInput.economics = economics
+    if (options.remainingSteps !== undefined && shouldTriggerCompaction(triggerInput)) {
+      const selected = compactor.selectSource?.(sessionId, source, canRetainTail) ?? source
+      // Both stores replay a covered checkpoint first. It must be carried
+      // forward, so only previously uncovered evidence can pay for a rewrite.
+      const fresh = coverage > 0 ? selected.messages.slice(1) : selected.messages
+      economics = buildPendingEconomics(options, estimated, fresh)
+      if (economics) triggerInput.economics = economics
     }
     if (!shouldTriggerCompaction(triggerInput)) {
       if (onDecision) {
@@ -269,17 +276,7 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
   const outcome = await compactor.compact(sessionId, {
     trigger: 'auto',
     signal,
-    canRetainTail: (tail, maxSummaryChars) => {
-      const projected = [
-        toProviderCheckpointContext(''),
-        ...tail,
-        ...replay().slice(source.messages.length)
-      ]
-      // Reserve a realistic upper bound for the serialized summary (~3 chars/token)
-      // instead of worst-case 6-byte `\uXXXX` expansion, so retained tail turns fit.
-      const summaryReserve = Math.ceil(maxSummaryChars / 3)
-      return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
-    }
+    canRetainTail
   })
   signal.throwIfAborted()
   if (outcome.status !== 'accepted') {

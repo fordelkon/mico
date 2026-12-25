@@ -7,10 +7,12 @@ import { estimatePreparedContextTokens } from '../context-estimator'
 import {
   prepareTextInput,
   ProviderInputLimitExceeded,
+  type SummaryRun,
   type SummarySourceMessage
 } from '../provider-input'
 
 const MAX_SUMMARY_SOURCE_BYTES = 8 * 1024 * 1024
+const MIN_PACKED_CHARS = 512
 
 type EvidencePart = Exclude<ChatProviderMessage['parts'][number], { type: 'reasoning' }>
 
@@ -20,6 +22,7 @@ interface Evidence {
   messageIndex: number
   partIndex: number
   exchange?: { start: number; end: number }
+  packed?: { record: SummarySourceMessage; chars: number }
 }
 
 interface SummaryCursor {
@@ -40,6 +43,48 @@ interface CompleteRecords {
 function content(part: EvidencePart): string {
   if (part.type === 'text') return part.text
   return part.type === 'tool-call' ? part.argumentsJson : part.output
+}
+
+// Keep raw evidence for source limits and fragment offsets. Only a complete cold
+// record may substitute runs. This never changes the live provider cache prefix.
+function packRepetitions({ role, part }: Evidence): Evidence['packed'] {
+  if (
+    !(role === 'assistant' && part.type === 'text') &&
+    !(role === 'tool' && part.type === 'tool-result')
+  )
+    return
+  const text = content(part)
+  if (text.length < MIN_PACKED_CHARS) return
+  const separators = part.type === 'text' ? /[.!?][ \t]+|[。！？][ \t]*|\n/g : /\n/g
+  const runs: SummaryRun[] = []
+  let start = 0
+  let literal = 0
+  let previous = ''
+  let count = 0
+  const flush = () => {
+    // Only encode a run when its duplicates outweigh the JSON metadata.
+    if (count < 3 || previous.length * (count - 1) < 256) return
+    const first = start - previous.length * count
+    if (literal < first) runs.push(text.slice(literal, first))
+    runs.push({ text: previous, count })
+    literal = start
+  }
+  for (const match of text.matchAll(separators)) {
+    const end = match.index + match[0].length
+    const unit = text.slice(start, end)
+    if (unit !== previous) {
+      flush()
+      previous = unit
+      count = 0
+    }
+    count++
+    start = end
+  }
+  flush()
+  if (literal === 0) return
+  if (literal < text.length) runs.push(text.slice(literal))
+  const packed = part.type === 'text' ? { ...part, text: runs } : { ...part, output: runs }
+  return { record: { role, parts: [packed] }, chars: JSON.stringify(runs).length }
 }
 
 function fragment(evidence: Evidence, offset: number, end: number): SummarySourceMessage {
@@ -115,6 +160,7 @@ class SummaryInputPlan {
           throw new ProviderInputLimitExceeded(
             'The conversation summary source exceeds the 8 MiB application safety limit. The history is unchanged. Start a new conversation with the relevant details.'
           )
+        record.packed = packRepetitions(record)
         // One assistant response can request multiple calls. Keep the whole
         // exchange together where possible, independent of result order.
         if (part.type === 'tool-call' && !exchange)
@@ -179,14 +225,43 @@ class SummaryInputPlan {
     const maxChars = inputBudgetTokens * 4
     const prepareRange = (start: number, stop: number): CompleteRecords | undefined => {
       const records: SummarySourceMessage[] = []
+      // Each probe starts at its own first record. A cut or overflow retry can never
+      // refer across requests or point at a fragment of an earlier result.
+      const outputs = new Map<string, { toolName: string; toolCallId: string; number: number }>()
       let chars = 0
       for (let index = start; index < stop; index++) {
         const evidence = this.evidence[index]
         const offset = index === cursor.index ? cursor.offset : 0
         const end = content(evidence.part).length
-        chars += end - offset
+        const packed = offset === 0 ? evidence.packed : undefined
+        const { part, role } = evidence
+        if (
+          role === 'tool' &&
+          part.type === 'tool-result' &&
+          !part.isError &&
+          !offset &&
+          (packed?.chars ?? end) >= MIN_PACKED_CHARS
+        ) {
+          const source = outputs.get(part.output)
+          if (source?.toolName === part.toolName) {
+            const output = {
+              sameOutputAsRecord: source.number,
+              sourceToolCallId: source.toolCallId
+            }
+            records.push({ role, parts: [{ ...part, output }] })
+            continue
+          }
+          if (Buffer.byteLength(JSON.stringify(part.toolCallId)) <= 128) {
+            outputs.set(part.output, {
+              toolName: part.toolName,
+              toolCallId: part.toolCallId,
+              number: records.length + 1
+            })
+          }
+        }
+        chars += packed?.chars ?? end - offset
         if (chars > maxChars) return undefined
-        records.push(fragment(evidence, offset, end))
+        records.push(packed?.record ?? fragment(evidence, offset, end))
       }
       const request = prepare(records)
       return request && { request, records }

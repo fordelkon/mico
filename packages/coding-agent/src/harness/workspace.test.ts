@@ -501,6 +501,109 @@ describe('createWorkspaceHarness', () => {
     await harness.dispose()
   })
 
+  it('user exceeds a soft budget with fixed instructions when the tail still fits, then no summary displaces that tail', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Retain this answer.'),
+        fauxResponse('Next answer.'),
+        fauxResponse('Extra call.')
+      ]
+    })
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd: await createTemporaryWorkspace('mico-fixed-prefix-'),
+      discoverSkills: false,
+      discoverGuidance: false,
+      includeTools: [],
+      appendSystemPrompt: 'Fixed instructions. '.repeat(200),
+      autoCompaction: { enabled: true, budgetTokens: 500, keepRecentTokens: 200, midTurn: false }
+    })
+    try {
+      await harness.prompt('First question.')
+      await harness.prompt('Continue.')
+      expect(provider.getState().requests).toHaveLength(2)
+      expect(JSON.stringify(provider.getState().requests[1].messages)).toContain(
+        'Retain this answer.'
+      )
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user returns to an earlier checkpoint when the prefix exceeds budget, then only an explicit rewrite runs', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Original.'),
+        fauxResponse('Checkpoint. '.repeat(300)),
+        fauxResponse('One branch.'),
+        fauxResponse('Other branch.'),
+        fauxResponse('Continued.'),
+        fauxResponse('Custom rewrite.')
+      ]
+    })
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd: await createTemporaryWorkspace('mico-checkpoint-branch-'),
+      discoverSkills: false,
+      discoverGuidance: false,
+      includeTools: [],
+      autoCompaction: { enabled: true, budgetTokens: 500, keepRecentTokens: 0, midTurn: false }
+    })
+    try {
+      await harness.prompt('First.')
+      await harness.compact()
+      const checkpoint = harness.getTree().leafId
+      await harness.prompt('Explore.')
+      harness.branch(checkpoint)
+      await harness.prompt('Try another way.')
+      await harness.prompt('Continue.')
+      expect(provider.getState().requests).toHaveLength(5)
+      expect(JSON.stringify(provider.getState().requests.at(-1)?.messages)).not.toContain(
+        'One branch.'
+      )
+      const rewritten = await harness.compact({
+        customInstructions: 'Focus on the chosen approach.'
+      })
+      expect(rewritten.summary).toContain('Custom rewrite.')
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('user exceeds the hard input limit when the whole history is retained, then a summary frees the window', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('x'.repeat(13_000)),
+        fauxResponse('Source condensed.'),
+        fauxResponse('Done.')
+      ]
+    })
+    const harness = await createWorkspaceHarness({
+      provider,
+      cwd: await createTemporaryWorkspace('mico-hard-window-'),
+      discoverSkills: false,
+      discoverGuidance: false,
+      includeTools: [],
+      autoCompaction: {
+        enabled: true,
+        budgetTokens: 500,
+        contextWindow: 8192,
+        keepRecentTokens: 8192,
+        midTurn: false
+      }
+    })
+    try {
+      await harness.prompt('Generate details.')
+      const next = await harness.prompt('y'.repeat(13_000))
+      expect(next.text).toBe('Done.')
+      expect(JSON.stringify(provider.getState().requests.at(-1)?.messages)).toContain(
+        'Source condensed.'
+      )
+    } finally {
+      await harness.dispose()
+    }
+  })
+
   it('user enables pre-prompt auto-compaction when prior history exceeds budget, then history compacts before the new turn', async () => {
     const cwd = await createTemporaryWorkspace('mico-ws-precompact-')
     const longAnswer = 'Detail '.repeat(120)

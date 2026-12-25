@@ -184,7 +184,7 @@ Mico 将原始工具输出持久化在提示词之外，同时在内存中渐进
 | `ollama` / `'none'` / 未知 | `1.0` | 无缓存写入溢价 |
 
 - **尾部步数守卫**：当 `remainingSteps <= 2`（`MIN_COMPACTION_ROI_REMAINING_STEPS = 2`）时，`evaluateCompactionEconomics` 返回 `worthCompacting: false`（`tail_of_run`），避免负收益软压缩。
-- **盈亏平衡公式**：仅当 `remainingSteps * estimatedEvictedTokens >= cacheWriteReadRatio * estimatedPostCompactPrefixTokens` 时才触发软预算压缩（摘要大小按 `max(256, floor(sourceTokens * 0.25))` 估算）。
+- **回本条件。** 已知剩余步数时，软预算压缩要求 `remainingSteps * estimatedEvictedTokens >= cacheWriteReadRatio * estimatedPostCompactPrefixTokens`。只计算实际可压缩的前缀，并扣除替代摘要。固定提示、已有检查点和保留尾部仍占用窗口，但不计为节省量。持久运行时预览完整回合边界，并在压缩租约内重新检查。无界面执行器按当前分支的回放记录判断是否有新内容，软阈值下尊重显式尾部保留设置。手动压缩仍可指定重写要求。此公式只估算缓存重建，生成摘要本身的开销需单独计量。
 - **扣减已回收观察**：`effectiveTokens = max(estimatedTokens, max(0, lastReportedInputTokens - reclaimedObservationTokens))`，防止阶段 1–3 剪枝已腾出空间后仍被滞后的服务商水位线误触压缩。
 - **硬窗口覆写**：一旦 `effectiveTokens > windowLimit`，无论缓存 ROI 是否为负，均强制触发压缩。
 - **3 次失败熔断器**：`SessionCompactor` 按会话记录连续自动压缩失败次数（`MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES = 3`，最多追踪 `1,024` 个会话）。熔断打开后暂停自动重试 LLM 摘要并退回观察裁剪，直至用户手动 `/compact` 成功或会话重置。
@@ -192,6 +192,8 @@ Mico 将原始工具输出持久化在提示词之外，同时在内存中渐进
 ### 摘要生成、优先级组装、确定性校验与持久化合并
 
 [编号更正](../../packages/coding-agent/src/context/compaction/identifier-corrections.ts)处理用户明确更正的已识别字段及短编号。摘要器在两条路径开始前仅遮蔽输入副本中已失效的声明，并在分批之间检查生成的摘要。更正一个字段不会全局改写路径、工具结果或待确认的操作。原消息和存储记录保持不变。自由表述或含义不明确的更正仍依赖模型判断。
+
+[冷批次规划器](../../packages/coding-agent/src/context/compaction/summary-input.ts)按缩减前的内容检查 8 MiB 来源限制。完整记录中的相邻重复助手语句和工具输出行，可按顺序表示为原文和 `{ text, count }`。相同工具返回完全相同的大段成功结果时，后续记录可按从 1 开始的 JSONL 记录序号和调用 ID 引用本批首份完整结果，保留各次调用的身份。重试时重新建立批内引用，分片仍使用原文和 UTF-16 偏移。该编码不会改写用户消息、工具参数、持久历史或热缓存前缀。
 
 `generateCompactionSummary`（[`summarizer.ts`](../../packages/coding-agent/src/context/compaction/summarizer.ts)）在 `DEFAULT_MAX_SUMMARY_CHARS = 20,000` 上限下具备双执行路径：
 

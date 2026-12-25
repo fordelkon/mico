@@ -94,6 +94,83 @@ describe('live context evidence', () => {
     expect(JSON.stringify([verbose, missing])).not.toContain('private-note')
   })
 
+  it('user compares a compacted turn when cache reporting varies, then summary work is charged before token savings', async () => {
+    const reply = 'R-729 K-463 src/ledger.ts'
+    const summary = fauxResponse(reply, {
+      usage: { inputTokens: 95, outputTokens: 5, totalTokens: 100 }
+    })
+    const answer = fauxResponse(reply, {
+      usage: { inputTokens: 35, cachedInputTokens: 10, outputTokens: 5, totalTokens: 50 }
+    })
+    const [control, candidate] = await runPair(
+      'compaction',
+      [
+        fauxResponse(reply, {
+          usage: { inputTokens: 125, cachedInputTokens: 0, outputTokens: 5, totalTokens: 130 }
+        })
+      ],
+      [summary, answer]
+    )
+    expect(control.compactionUsage).toMatchObject({
+      summary: { stepsTotal: 0, totalTokens: null },
+      main: { totalTokens: 130, cachedInputTokens: 0, cacheWriteTokens: null }
+    })
+    expect(candidate.compactionUsage).toMatchObject({
+      summary: { stepsTotal: 1, totalTokens: 100, cachedInputTokens: null },
+      main: { totalTokens: 50, cachedInputTokens: 10, cacheWriteTokens: null },
+      tokenEstimate: { savedPerFollowUp: 80, breakEvenFollowUps: 2 }
+    })
+  })
+
+  it('user loses a total counter when compacting, then partial totals cannot suggest a break-even point', async () => {
+    const reply = 'R-729 K-463 src/ledger.ts'
+    const step = fauxResponse(reply, {
+      usage: { inputTokens: 45, outputTokens: 5, totalTokens: 50 }
+    })
+    const partial = fauxResponse(reply, { usage: { inputTokens: 45, outputTokens: 5 } })
+    const [, candidate] = await runPair('compaction', [step], [partial, step])
+    expect(candidate).toMatchObject({
+      passed: true,
+      compactionUsage: {
+        summary: { totalTokens: null, inputTokens: 45 },
+        main: { totalTokens: 50 },
+        tokenEstimate: null
+      }
+    })
+  })
+
+  it('user compares equal main calls when summaries cost extra, then there is no finite token break-even', async () => {
+    const step = fauxResponse('R-729 K-463 src/ledger.ts', {
+      usage: { inputTokens: 45, outputTokens: 5, totalTokens: 50 }
+    })
+    const [, candidate] = await runPair('compaction', [step], [step, step])
+    expect(candidate.compactionUsage.tokenEstimate).toMatchObject({
+      savedPerFollowUp: 0,
+      breakEvenFollowUps: null
+    })
+  })
+
+  it('user receives a shorter but incorrect answer after compaction, then the report withholds break-even', async () => {
+    const good = 'R-729 K-463 src/ledger.ts'
+    const response = (text, inputTokens) =>
+      fauxResponse(text, {
+        usage: { inputTokens, outputTokens: 10, totalTokens: inputTokens + 10 }
+      })
+    const [, candidate] = await runPair(
+      'compaction',
+      [response(good, 1200)],
+      [response(good, 400), response('R-729', 100)]
+    )
+    expect(candidate).toMatchObject({
+      passed: false,
+      compactionUsage: {
+        summary: { totalTokens: 410 },
+        main: { totalTokens: 110 },
+        tokenEstimate: null
+      }
+    })
+  })
+
   it.each([
     ['L-183 K-463', 'R-729 K-463 src/ledger.ts', true, true, false, true],
     ['R-729 K-463', 'R-729 K-463 src/ledger.ts L-183', false, true, true, false],

@@ -782,7 +782,8 @@ class SessionCompactor {
     return false
   }
 
-  private selectSource(
+  /** Preview the same complete-turn boundary that compaction rechecks under its lease. */
+  selectSource(
     sessionId: string,
     latest: CompactionSource,
     canRetainTail: CompactionOptions['canRetainTail']

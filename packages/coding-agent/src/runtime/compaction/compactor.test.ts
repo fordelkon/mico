@@ -899,6 +899,61 @@ describe('CodingAgent compaction extensions', () => {
     expect(summary.getState().callCount).toBe(1)
   })
 
+  it('user resumes when a large checkpoint dominates the soft budget, then a small follow-up avoids another summary', async () => {
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ title: 'Existing checkpoint' })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('x'.repeat(60_000)),
+        fauxResponse('Checkpoint. '.repeat(1000)),
+        fauxResponse('Continued.'),
+        fauxResponse('Finished.'),
+        fauxResponse('Unexpected call.')
+      ]
+    })
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      applicationInputBudgetTokens: 24_000,
+      getAutoCompactionPercent: () => 10
+    })
+    agents.push(agent)
+    await runTurn(agent, session.id, 'first', 'Generate a long report.')
+    await agent.compact(session.id)
+    const coverage = store.getLatestCheckpointCoverage(session.id)
+    await runTurn(agent, session.id, 'next', 'Continue.')
+    await runTurn(agent, session.id, 'last', 'Finish.')
+    expect(provider.getState().requests).toHaveLength(4)
+    expect(store.getLatestCheckpointCoverage(session.id)).toBe(coverage)
+  })
+
+  it('user keeps a large latest turn when early compaction is due, then its tokens do not count as savings', async () => {
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ title: 'Preserved tail' })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Tiny.'),
+        fauxResponse('x'.repeat(24_000)),
+        fauxResponse('Finished.'),
+        fauxResponse('Extra.')
+      ]
+    })
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      applicationInputBudgetTokens: 24_000,
+      getAutoCompactionPercent: () => 20
+    })
+    agents.push(agent)
+    await runTurn(agent, session.id, 'first', 'Begin.')
+    await runTurn(agent, session.id, 'next', 'Generate the report.')
+    await runTurn(agent, session.id, 'last', 'Finish.')
+    expect(provider.getState().requests).toHaveLength(3)
+    expect(store.getLatestCheckpointCoverage(session.id)).toBe(0)
+  })
+
   it('user lowers the threshold when history still fits, then the next turn summarizes early', async () => {
     const store = new InMemorySessionStore()
     const session = store.createSession({ title: 'Early compaction' })

@@ -6,6 +6,7 @@ import {
 import * as z from 'zod'
 import { resolveModelInputLimit } from '../../contracts/context-budget'
 import { unsafeKnowledgeReason } from '../../contracts/knowledge-safety'
+import { COMPACTION_REQUEST_PREFIX } from '../../prompt/summary-instructions'
 import { estimatePreparedContextTokens } from '../context-estimator'
 import { IdentifierCorrections } from './identifier-corrections'
 
@@ -326,7 +327,7 @@ const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
   'Repeated file changes without an intervening check.',
   'Output token limit hit.',
   'The same tool requests failed repeatedly.',
-  'Compaction checkpoint request — respond with text ONLY.',
+  COMPACTION_REQUEST_PREFIX,
   'MCP tools are unavailable',
   '[Branch summary]',
   'Before concluding, carefully audit your changes in ',

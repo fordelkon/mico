@@ -36,19 +36,16 @@ function createHost(options: SessionHostOptions): SessionHost {
 }
 
 function isSummaryStream(input: ChatProviderStreamInput): boolean {
-  const first = input.messages[0]?.parts[0]
-  if (
-    input.messages[0]?.role === 'system' &&
-    first?.type === 'text' &&
-    first.text.includes('conversation summary generator')
-  )
-    return true
   const last = input.messages.at(-1)
   const lastPart = last?.parts[0]
+  if (last?.role !== 'user' || lastPart?.type !== 'text') return false
+  // Cold batches use a JSONL envelope, while warm requests share the live prefix.
   return (
-    last?.role === 'user' &&
-    lastPart?.type === 'text' &&
-    lastPart.text.startsWith('Compaction checkpoint request — respond with text ONLY.')
+    lastPart.text.startsWith('Compaction checkpoint request — respond with text ONLY.') ||
+    (input.messages.length === 2 &&
+      input.messages[0].role === 'system' &&
+      lastPart.text.includes('<conversation>\n') &&
+      lastPart.text.endsWith('\n</conversation>'))
   )
 }
 

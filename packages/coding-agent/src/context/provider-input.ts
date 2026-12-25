@@ -107,9 +107,21 @@ interface TextInput {
   signal: AbortSignal
 }
 
+/** Cold JSONL only. Literal strings and adjacent repetitions concatenate in source order. */
+type SummaryRun = string | { readonly text: string; readonly count: number }
+type SummaryRuns = readonly SummaryRun[]
+
+type SummaryPart = ChatProviderMessage['parts'][number]
+
 interface SummarySourceMessage {
   role: ChatProviderMessage['role']
-  parts: readonly ChatProviderMessage['parts'][number][]
+  parts: readonly (
+    | SummaryPart
+    | { type: 'text'; text: SummaryRuns }
+    | (Omit<Extract<SummaryPart, { type: 'tool-result' }>, 'output'> & {
+        output: SummaryRuns | { sameOutputAsRecord: number; sourceToolCallId: string }
+      })
+  )[]
   fragment?: { messageIndex: number; partIndex: number; offset: number; totalChars: number }
 }
 
@@ -1597,6 +1609,7 @@ export type {
   PreparedProviderInput,
   SnipSupersededOptions,
   SnipSupersededResult,
+  SummaryRun,
   SummarySourceMessage,
   TurnInput
 }

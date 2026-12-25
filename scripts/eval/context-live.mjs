@@ -605,6 +605,41 @@ const probes = {
   'memory-transfer': memoryTransferProbe
 }
 
+function phaseUsage(core, steps) {
+  const usage = core.summarizeStepUsages(steps.map((step) => step.usage))
+  // A provider can report input and output for every step but omit some totals.
+  const complete =
+    usage.usageStatus === 'complete' &&
+    steps.every(({ usage }) => Number.isFinite(usage?.totalTokens) && usage.totalTokens >= 0)
+  return { ...usage, totalTokens: complete ? usage.totalTokens : null }
+}
+
+function estimateCompactionTokens(control, candidate) {
+  const { summary, main } = candidate.compactionUsage
+  const baseline = control.compactionUsage.main
+  if (
+    control.error ||
+    candidate.error ||
+    !control.passed ||
+    !candidate.passed ||
+    !candidate.checkpoint?.complete ||
+    candidate.checkpoint.obsolete ||
+    summary.totalTokens === null ||
+    main.totalTokens === null ||
+    baseline.totalTokens === null
+  )
+    return null
+
+  const savedPerFollowUp = baseline.totalTokens - main.totalTokens
+  return {
+    savedPerFollowUp,
+    breakEvenFollowUps:
+      savedPerFollowUp > 0 ? Math.ceil(summary.totalTokens / savedPerFollowUp) : null,
+    assumption:
+      'Includes the first follow-up. Each saves the same number of equally weighted tokens with no further summaries.'
+  }
+}
+
 async function runTrial(runtime, scenario, arm, repeat) {
   const { coding, core, args } = runtime
   const root = await mkdtemp(join(tmpdir(), 'mico-context-live-'))
@@ -676,6 +711,18 @@ async function runTrial(runtime, scenario, arm, repeat) {
       ms: s.durationMs,
       usage: s.usage ?? null
     }))
+  if (scenario === 'compaction') {
+    trial.compactionUsage = {
+      summary: phaseUsage(
+        core,
+        trial.steps.filter((step) => step.kind === 'compaction')
+      ),
+      main: phaseUsage(
+        core,
+        trial.steps.filter((step) => step.kind !== 'compaction')
+      )
+    }
+  }
   return trial
 }
 
@@ -698,11 +745,19 @@ export async function runContextLive(runtime) {
   for (let i = 0; i < args.repeats; i++) {
     for (const [index, scenario] of scenarios.entries()) {
       const order = (i + index) % 2 ? ['candidate', 'control'] : ['control', 'candidate']
+      const pair = {}
       for (const arm of order) {
         const trial = await runTrial(runtime, scenario, arm, i + 1)
+        pair[arm] = trial
         trials.push(trial)
         console.log(
           `[live] ${protocol} ${scenario}/${arm} ${trial.passed ? 'PASS' : 'FAIL'} tokens=${trial.usage.totalTokens} ms=${trial.durationMs} ${JSON.stringify(trial.checks ?? trial.error)}`
+        )
+      }
+      if (scenario === 'compaction') {
+        pair.candidate.compactionUsage.tokenEstimate = estimateCompactionTokens(
+          pair.control,
+          pair.candidate
         )
       }
     }

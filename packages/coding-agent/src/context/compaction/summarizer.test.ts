@@ -57,6 +57,29 @@ function userText(text: string): ChatProviderMessage {
 }
 
 describe('compaction summarizer', () => {
+  it('user compacts distinct notes when the input window is small, then the checkpoint fits without an extra summary call', async () => {
+    const provider = createFauxChatProvider({
+      responses: Array.from({ length: 4 }, () => fauxResponse('Current work: review stage 199.'))
+    })
+    const notes = Array.from({ length: 200 }, (_, i) => `Stage ${i} pending.`).join('\n')
+    await generateCompactionSummary({
+      provider,
+      textGeneration: new TextGeneration(),
+      signal: new AbortController().signal,
+      modelInputBudget: 1800,
+      messages: [
+        userText('Do not change src/view.ts.'),
+        { role: 'assistant', parts: [{ type: 'text', text: notes }] }
+      ]
+    })
+    const requests = provider.getState().requests
+    expect(requests).toHaveLength(1)
+    expect(
+      estimatePreparedContextTokens(requests[0].messages).estimatedInputTokens
+    ).toBeLessThanOrEqual(1800)
+    expect(JSON.stringify(requests[0].messages)).toContain('Stage 199 pending.')
+  })
+
   it('user corrects a release ID when history spans batches, then no stale ID enters the next summary or replay', async () => {
     const provider = createFauxChatProvider({
       responses: Array.from({ length: 8 }, () =>
@@ -82,7 +105,15 @@ describe('compaction summarizer', () => {
         userText(
           'Correction: replace the earlier release ID with R-729. The rollback ticket is K-463.'
         ),
-        { role: 'assistant', parts: [{ type: 'text', text: 'Batch nominal. '.repeat(2000) }] }
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'text',
+              text: Array.from({ length: 2000 }, (_, i) => `Batch ${i} nominal. `).join('')
+            }
+          ]
+        }
       ]
     })
     const requests = provider.getState().requests
