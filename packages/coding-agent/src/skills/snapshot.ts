@@ -8,6 +8,7 @@ import type {
   SkillDocument,
   SkillLintWarning,
   SkillSource,
+  SkillTrustFinding,
   SkillTrustGrade
 } from '../contracts'
 import { parseSkillDocument } from './document'
@@ -28,6 +29,79 @@ import { gradeSkillTrust } from './trust'
 
 const MAX_STAT_CACHE_ENTRIES = 2_048
 const MAX_STAT_CACHE_DOCUMENT_BYTES = 16 * 1024 * 1024
+const MAX_SKILL_TRUST_FINDINGS = 32
+
+const TRUST_SEVERITY_TO_GRADE = {
+  caution: 'CAUTION',
+  unsafe: 'UNSAFE',
+  reject: 'REJECT'
+} as const satisfies Record<'caution' | 'unsafe' | 'reject', SkillTrustGrade>
+
+interface SkillRootDescriptor {
+  readonly source: SkillSource
+  readonly scope: 'project' | 'user'
+  readonly directory: string
+  readonly displayPath: string
+  readonly writable: boolean
+}
+
+const PROJECT_SCOPE = 'project' as const
+const USER_SCOPE = 'user' as const
+
+/** All 12 recognized skill roots in exact shadow-precedence order. */
+const SKILL_ROOTS: readonly SkillRootDescriptor[] = Object.freeze([
+  ...PROJECT_SKILL_ROOTS.map(({ source, directory }) =>
+    Object.freeze({
+      source,
+      scope: PROJECT_SCOPE,
+      directory,
+      displayPath: directory.replaceAll('\\', '/'),
+      writable: source === 'project-agents'
+    })
+  ),
+  Object.freeze({
+    source: 'user-agents',
+    scope: USER_SCOPE,
+    directory: join('.agents', 'skills'),
+    displayPath: '~/.agents/skills',
+    writable: true
+  }),
+  Object.freeze({
+    source: 'user-claude',
+    scope: USER_SCOPE,
+    directory: join('.claude', 'skills'),
+    displayPath: '~/.claude/skills',
+    writable: false
+  }),
+  Object.freeze({
+    source: 'user-config-agents',
+    scope: USER_SCOPE,
+    directory: join('.config', 'agents', 'skills'),
+    displayPath: '~/.config/agents/skills',
+    writable: false
+  }),
+  Object.freeze({
+    source: 'user-codex',
+    scope: USER_SCOPE,
+    directory: join('.codex', 'skills'),
+    displayPath: '~/.codex/skills',
+    writable: false
+  }),
+  Object.freeze({
+    source: 'user-cursor',
+    scope: USER_SCOPE,
+    directory: join('.cursor', 'skills'),
+    displayPath: '~/.cursor/skills',
+    writable: false
+  }),
+  Object.freeze({
+    source: 'user-gemini',
+    scope: USER_SCOPE,
+    directory: join('.gemini', 'skills'),
+    displayPath: '~/.gemini/skills',
+    writable: false
+  })
+])
 
 interface SkillMetadata {
   readonly id: string
@@ -43,6 +117,7 @@ interface SkillMetadata {
   readonly domain?: string
   readonly tags?: readonly string[]
   readonly trustGrade?: SkillTrustGrade
+  readonly trustFindings?: readonly SkillTrustFinding[]
   readonly lintWarnings?: readonly SkillLintWarning[]
   readonly collisions?: readonly SkillCollision[]
   readonly bodyLines?: number
@@ -64,6 +139,7 @@ interface SkillSnapshot {
   loadForUser(id: string, selection?: { displayName: string }): Promise<string>
   readResource(idOrName: string, relativePath: string): Promise<string>
   readDocument(id: string): SkillDocument
+  loadDocument?(id: string): Promise<SkillDocument>
   readSkillBody(idOrName: string): Promise<string>
 }
 
@@ -134,6 +210,7 @@ interface CachedSkillParse {
   readonly domain?: string
   readonly tags?: readonly string[]
   readonly trustGrade: SkillTrustGrade
+  readonly trustFindings: readonly SkillTrustFinding[]
   readonly trustRejectMessages: readonly string[]
   readonly lintWarnings: readonly SkillLintWarning[]
   readonly parserWarnings: readonly string[]
@@ -262,6 +339,7 @@ type MutableSkillMetadata = {
   domain?: string
   tags?: readonly string[]
   trustGrade: SkillTrustGrade
+  trustFindings?: readonly SkillTrustFinding[]
   lintWarnings?: readonly SkillLintWarning[]
   collisions?: readonly SkillCollision[]
   bodyLines: number
@@ -301,6 +379,8 @@ function buildSkillMetadata(
   if (parsed.excludes !== undefined) metadata.excludes = parsed.excludes
   if (parsed.domain !== undefined) metadata.domain = parsed.domain
   if (parsed.tags !== undefined) metadata.tags = parsed.tags
+  if (parsed.trustFindings.length > 0)
+    metadata.trustFindings = Object.freeze([...parsed.trustFindings])
   if (parsed.lintWarnings.length > 0)
     metadata.lintWarnings = Object.freeze([...parsed.lintWarnings])
   if (collisions && collisions.length > 0) metadata.collisions = Object.freeze([...collisions])
@@ -394,6 +474,15 @@ async function discoverEntry(
           `Skill text exceeds the ${Math.ceil(MAX_SKILL_DOCUMENT_BYTES / 1024)} KiB output limit.`
         )
       }
+      const trustFindings: readonly SkillTrustFinding[] = Object.freeze(
+        trust.findings.slice(0, MAX_SKILL_TRUST_FINDINGS).map((finding) =>
+          Object.freeze({
+            rule: finding.rule.slice(0, 64),
+            severity: TRUST_SEVERITY_TO_GRADE[finding.severity],
+            message: finding.message.slice(0, 512)
+          })
+        )
+      )
       const trustRejectMessages =
         trust.grade === 'REJECT'
           ? trust.findings
@@ -413,6 +502,7 @@ async function discoverEntry(
         disableModelInvocation: parsed.disableModelInvocation || trust.grade === 'REJECT',
         userInvocable: parsed.userInvocable,
         trustGrade: trust.grade,
+        trustFindings,
         trustRejectMessages,
         lintWarnings,
         parserWarnings: parsed.warnings,
@@ -636,46 +726,16 @@ async function createSkillSnapshot(
   userHome: string = homedir(),
   preferences?: SkillPreferences,
   options: SkillSnapshotOptions = {}
-): Promise<SkillSnapshot> {
+): Promise<SkillSnapshot & { readonly loadDocument: (id: string) => Promise<SkillDocument> }> {
   // Root order defines shadow precedence: project roots outrank user roots, and
   // within a tier the Agent Skills default leads, then compatibility catalogs.
-  const roots: readonly SkillRoot[] = [
-    ...PROJECT_SKILL_ROOTS.map(({ source, directory }) => ({
-      source,
-      path: resolve(cwd, directory),
-      owner: resolve(cwd)
-    })),
-    {
-      source: 'user-agents',
-      path: join(resolve(userHome), '.agents', 'skills'),
-      owner: resolve(userHome)
-    },
-    {
-      source: 'user-claude',
-      path: join(resolve(userHome), '.claude', 'skills'),
-      owner: resolve(userHome)
-    },
-    {
-      source: 'user-config-agents',
-      path: join(resolve(userHome), '.config', 'agents', 'skills'),
-      owner: resolve(userHome)
-    },
-    {
-      source: 'user-codex',
-      path: join(resolve(userHome), '.codex', 'skills'),
-      owner: resolve(userHome)
-    },
-    {
-      source: 'user-cursor',
-      path: join(resolve(userHome), '.cursor', 'skills'),
-      owner: resolve(userHome)
-    },
-    {
-      source: 'user-gemini',
-      path: join(resolve(userHome), '.gemini', 'skills'),
-      owner: resolve(userHome)
-    }
-  ]
+  const resolvedCwd = resolve(cwd)
+  const resolvedHome = resolve(userHome)
+  const roots: readonly SkillRoot[] = SKILL_ROOTS.map(({ source, scope, directory }) => ({
+    source,
+    path: scope === 'project' ? resolve(resolvedCwd, directory) : join(resolvedHome, directory),
+    owner: scope === 'project' ? resolvedCwd : resolvedHome
+  }))
   const discoveries = await Promise.all(roots.map((root) => discoverRoot(root, options)))
   const discoveredSkills = discoveries.flatMap(({ skills }) => skills)
   const validatedDocuments = new Set<string>()
@@ -797,10 +857,19 @@ async function createSkillSnapshot(
       if (!skill) throw new Error('Unknown skill. Refresh the catalog and select it again.')
       if (skill.document === undefined) {
         throw new Error(
-          'Skill document was opened in lazy mode. Use readSkillBody(id) or create a non-lazy snapshot.'
+          'Skill document was opened in lazy mode. Use loadDocument(id) or create a non-lazy snapshot.'
         )
       }
       return { content: skill.document, body: skill.document.slice(skill.bodyOffset) }
+    },
+    async loadDocument(id: string): Promise<SkillDocument> {
+      const skill = registered.find(({ metadata }) => metadata.id === id)
+      if (!skill) throw new Error('Unknown skill. Refresh the catalog and select it again.')
+      if (skill.document !== undefined) {
+        return { content: skill.document, body: skill.document.slice(skill.bodyOffset) }
+      }
+      const text = await readSkillDocumentLazily(skill)
+      return { content: text, body: text.slice(skill.bodyOffset) }
     },
     async readSkillBody(idOrName: string): Promise<string> {
       const skill = resolveSkill(registered, idOrName)
@@ -1045,6 +1114,7 @@ export type {
   SkillL0DomainMap,
   SkillMetadata,
   SkillPreferences,
+  SkillRootDescriptor,
   SkillSnapshot,
   SkillSnapshotCacheStats,
   SkillSnapshotOptions,
@@ -1067,6 +1137,8 @@ function toCatalogEntry(skill: SkillMetadata): SkillCatalog['skills'][number] {
   if (skill.domain !== undefined) entry.domain = skill.domain
   if (skill.tags !== undefined) entry.tags = [...skill.tags]
   if (skill.trustGrade !== undefined) entry.trustGrade = skill.trustGrade
+  if (skill.trustFindings && skill.trustFindings.length > 0)
+    entry.trustFindings = [...skill.trustFindings]
   if (skill.lintWarnings && skill.lintWarnings.length > 0)
     entry.lintWarnings = [...skill.lintWarnings]
   if (skill.collisions && skill.collisions.length > 0) entry.collisions = [...skill.collisions]
@@ -1097,6 +1169,7 @@ export {
   clearSkillSnapshotCache,
   createSkillSnapshot,
   getSkillSnapshotCacheStats,
+  SKILL_ROOTS,
   skillCatalog,
   skillSettingsCatalog
 }

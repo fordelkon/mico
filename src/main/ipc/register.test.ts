@@ -152,6 +152,11 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
     .fn<(owner: BrowserWindow, command: string, args: string[]) => Promise<boolean>>()
     .mockResolvedValue(false)
   const discover = vi.fn<McpServers['discover']>()
+  const mcpMarketplace = vi.fn<McpServers['marketplace']>()
+  const mcpDisconnect = vi.fn<McpServers['disconnect']>()
+  const pickSkillImportSource = vi
+    .fn<(window: BrowserWindow) => Promise<string | undefined>>()
+    .mockResolvedValue(undefined)
   registerIpc(
     {
       activity,
@@ -166,7 +171,9 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
         list: vi.fn<McpServers['list']>(),
         discover,
         save: vi.fn<McpServers['save']>(),
-        remove: vi.fn<McpServers['remove']>()
+        remove: vi.fn<McpServers['remove']>(),
+        marketplace: mcpMarketplace,
+        disconnect: mcpDisconnect
       },
       mainWindow,
       appearancePreferences,
@@ -200,6 +207,7 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
       showItemInFolder,
       externalApps,
       pickDirectory: async () => undefined,
+      pickSkillImportSource,
       pickCodeDocuments,
       openFile,
       stat
@@ -210,6 +218,9 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
     activity,
     confirmMcpProgram,
     discover,
+    mcpMarketplace,
+    mcpDisconnect,
+    pickSkillImportSource,
     externalApps,
     turnExecutor,
     modelProfile,
@@ -319,6 +330,31 @@ describe('MCP discovery', () => {
     await expect(handlers.get(IpcChannel.Mcp_Discover)?.(event, request)).resolves.toBeNull()
     expect(confirmMcpProgram).toHaveBeenCalledWith(expect.anything(), 'node', ['server.js'])
     expect(discover).not.toHaveBeenCalled()
+  })
+
+  it('user opens the MCP marketplace when refreshing, then main delegates and returns presets', async () => {
+    const { handlers, event, mcpMarketplace } = createHarness()
+    const payload = {
+      servers: [],
+      source: 'builtin' as const,
+      fetchedAt: '2026-12-25T00:00:00.000Z',
+      availableRuntimes: { npx: true, uvx: false, docker: false, node: true, python3: true }
+    }
+    mcpMarketplace.mockResolvedValue(payload)
+
+    await expect(
+      handlers.get(IpcChannel.Mcp_Marketplace)?.(event, { refresh: true, includeOnline: false })
+    ).resolves.toEqual(payload)
+    expect(mcpMarketplace).toHaveBeenCalledWith({ refresh: true, includeOnline: false })
+  })
+
+  it('user disconnects an active MCP server when requested, then main evicts it and returns updated list', async () => {
+    const { handlers, event, mcpDisconnect } = createHarness()
+    const id = crypto.randomUUID()
+    mcpDisconnect.mockResolvedValue([])
+
+    await expect(handlers.get(IpcChannel.Mcp_Disconnect)?.(event, id)).resolves.toEqual([])
+    expect(mcpDisconnect).toHaveBeenCalledWith(id)
   })
 })
 
@@ -538,6 +574,87 @@ describe('registerIpc skill catalog', () => {
       handlers.get(IpcChannel.Chat_GetSkillCatalog)?.(event, { projectId: '/private' })
     ).rejects.toThrow('Project does not exist.')
     expect(workspace.getProjectContext).toHaveBeenCalledWith('/private')
+  })
+
+  it('user opens a skill file via IPC when resolved as a file, then main reveals it in the file manager', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mico-ipc-skill-open-'))
+    try {
+      const skillDir = join(root, '.agents', 'skills', 'demo-skill')
+      const skillFile = join(skillDir, 'SKILL.md')
+      await mkdir(skillDir, { recursive: true })
+      await writeFile(skillFile, '---\nname: demo-skill\ndescription: Demo skill\n---\nBody')
+      const { handlers, event, workspace, showItemInFolder, openPath } = createHarness()
+      workspace.getProjectContext.mockReturnValue({
+        kind: 'project',
+        projectId: 'registered',
+        rootPath: root
+      })
+
+      await handlers.get(IpcChannel.Skills_OpenFolder)?.(event, {
+        projectId: 'registered',
+        skillId: 'project-agents:demo-skill'
+      })
+      expect(showItemInFolder).toHaveBeenCalledWith(expect.stringContaining('demo-skill'))
+      expect(openPath).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('user cancels the skill import file picker when importing, then IPC returns null without reading disk', async () => {
+    const { handlers, event, pickSkillImportSource } = createHarness()
+    pickSkillImportSource.mockResolvedValue(undefined)
+
+    await expect(
+      handlers.get(IpcChannel.Skills_ImportFromDialog)?.(event, { projectId: 'registered' })
+    ).resolves.toBeNull()
+  })
+
+  it('user lists, validates, saves, and deletes a skill through IPC when editing in settings, then full lifecycle succeeds', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mico-ipc-skill-crud-'))
+    try {
+      const { handlers, event, workspace } = createHarness()
+      workspace.getProjectContext.mockReturnValue({
+        kind: 'project',
+        projectId: 'registered',
+        rootPath: root
+      })
+
+      const sources: unknown = await handlers.get(IpcChannel.Skills_ListSources)?.(event, {
+        projectId: 'registered'
+      })
+      expect(sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'project-agents', writable: true })
+        ])
+      )
+
+      const content =
+        '---\nname: ipc-demo-skill\ndescription: Use when reviewing IPC contracts. Do not use for unrelated UI styling.\n---\n# IPC Demo\nCheck schemas.'
+      const validation: unknown = await handlers.get(IpcChannel.Skills_Validate)?.(event, {
+        projectId: 'registered',
+        name: 'ipc-demo-skill',
+        content
+      })
+      expect(validation).toMatchObject({ valid: true, trustGrade: 'SAFE' })
+
+      const saved: unknown = await handlers.get(IpcChannel.Skills_Save)?.(event, {
+        projectId: 'registered',
+        source: 'project-agents',
+        name: 'ipc-demo-skill',
+        content
+      })
+      expect(saved).toMatchObject({ skillId: 'project-agents:ipc-demo-skill', trustGrade: 'SAFE' })
+
+      await expect(
+        handlers.get(IpcChannel.Skills_Delete)?.(event, {
+          projectId: 'registered',
+          skillId: 'project-agents:ipc-demo-skill'
+        })
+      ).resolves.toBeUndefined()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
 

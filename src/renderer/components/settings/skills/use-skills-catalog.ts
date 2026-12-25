@@ -1,13 +1,27 @@
-import type { SkillCatalog } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillSource } from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import type { SkillSourceInfo } from '@shared/ipc/schemas/skill-settings'
 import * as React from 'react'
-import { loadError } from './skill-presentation'
+
+import { cleanIpcMessage } from '../ipc-error'
+import {
+  isWritableSource,
+  loadError,
+  SKILL_SOURCES,
+  sourceDisplayPaths
+} from './skill-presentation'
 
 type SkillsCatalogResult = {
   projectId: string
   revision: number
   catalog?: SkillCatalog
   error?: string
+}
+
+type SkillSourcesResult = {
+  projectId: string
+  revision: number
+  sources: SkillSourceInfo[]
 }
 
 type WorkspacesResult = {
@@ -23,10 +37,30 @@ type SkillsCatalogState = {
   projectId: string | undefined
   selectProject: (projectId: string) => void
   current: SkillsCatalogResult | null
+  sources: SkillSourceInfo[]
+  isRefreshing: boolean
   refresh: () => void
 }
 
-/** Coordinates workspace and skill catalog reads behind one settings seam. */
+function buildFallbackSources(catalog?: SkillCatalog): SkillSourceInfo[] {
+  const counts = new Map<SkillSource, number>()
+  for (const skill of catalog?.skills ?? []) {
+    counts.set(skill.source, (counts.get(skill.source) ?? 0) + 1)
+  }
+  return SKILL_SOURCES.map((source) => {
+    const count = counts.get(source) ?? 0
+    return {
+      source,
+      scope: source.startsWith('project-') ? 'project' : 'user',
+      displayPath: sourceDisplayPaths[source],
+      exists: count > 0,
+      skillCount: count,
+      writable: isWritableSource(source)
+    }
+  })
+}
+
+/** Coordinates workspace, skill catalog, and skill source reads behind one settings seam. */
 function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
   const [revision, setRevision] = React.useState(0)
   const [override, setOverride] = React.useState<{
@@ -45,7 +79,7 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
         if (active)
           setWorkspaceResult({
             revision,
-            error: loadError(error instanceof Error ? error.message : '', 'Workspaces')
+            error: loadError(cleanIpcMessage(error, ''), 'Workspaces')
           })
       }
     )
@@ -70,6 +104,7 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
     [initialProjectId]
   )
   const [result, setResult] = React.useState<SkillsCatalogResult | null>(null)
+  const [sourcesResult, setSourcesResult] = React.useState<SkillSourcesResult | null>(null)
 
   React.useEffect(() => {
     if (!projectId) return
@@ -83,10 +118,23 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
           setResult({
             projectId,
             revision,
-            error: loadError(error instanceof Error ? error.message : '', 'Skills')
+            error: loadError(cleanIpcMessage(error, ''), 'Skills')
           })
       }
     )
+
+    const listSourcesPromise = window.api.skills.listSources?.({ projectId })
+    if (listSourcesPromise) {
+      void listSourcesPromise.then(
+        (sources) => {
+          if (active) setSourcesResult({ projectId, revision, sources })
+        },
+        () => {
+          // Keep fallback source metadata if source listing fails.
+        }
+      )
+    }
+
     return () => {
       active = false
     }
@@ -94,6 +142,16 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
 
   const current =
     result && result.projectId === projectId && result.revision === revision ? result : null
+  const currentSources =
+    sourcesResult && sourcesResult.projectId === projectId && sourcesResult.revision === revision
+      ? sourcesResult.sources
+      : null
+  const sources = React.useMemo(
+    () => currentSources ?? buildFallbackSources(current?.catalog),
+    [currentSources, current?.catalog]
+  )
+  const isRefreshing = !currentWorkspaces || (Boolean(projectId) && !current)
+
   const refresh = React.useCallback((): void => {
     setRevision((value) => value + 1)
   }, [])
@@ -105,6 +163,8 @@ function useSkillsCatalog(initialProjectId?: string): SkillsCatalogState {
     projectId,
     selectProject,
     current,
+    sources,
+    isRefreshing,
     refresh
   }
 }

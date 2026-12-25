@@ -471,9 +471,13 @@ export {
   clearSkillSnapshotCache,
   createSkillSnapshot,
   getSkillSnapshotCacheStats,
+  SKILL_ROOTS,
   skillCatalog,
-  skillSettingsCatalog
+  skillSettingsCatalog,
+  type SkillRootDescriptor
 } from './skills/snapshot'
+export { parseSkillDocument, type ParsedSkillDocument } from './skills/document'
+export { MAX_SKILL_DOCUMENT_BYTES } from './skills/files'
 export {
   checkSkillCollisionAgainstCatalog,
   detectSkillCollisions,

@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillDocument, SkillTrustGrade } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
 import {
   Badge,
   Button,
@@ -13,36 +13,39 @@ import {
   TabsList,
   TabsTrigger
 } from '@mico/ui'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, FolderOpen, Pencil } from 'lucide-react'
 import * as React from 'react'
 
 import { Markdown } from '../../markdown/markdown'
+import { cleanIpcMessage } from '../ipc-error'
 import { SettingsAlert, SettingsDetails } from '../settings-shell'
-import { loadError, sourceLabels } from './skill-presentation'
-
-const exceptionTrustVariants = {
-  CAUTION: { label: 'Caution', variant: 'warning' },
-  UNSAFE: { label: 'Unsafe', variant: 'destructive' },
-  REJECT: { label: 'Reject', variant: 'destructive' }
-} as const satisfies Record<
-  Exclude<SkillTrustGrade, 'SAFE'>,
-  { label: string; variant: 'warning' | 'destructive' }
->
+import {
+  EXCEPTION_TRUST_BADGE,
+  isWritableSource,
+  loadError,
+  sourceLabels
+} from './skill-presentation'
 
 interface SkillDetailDialogProps {
   projectId: string
   skill: SkillCatalog['skills'][number]
   disabled?: boolean
+  modelBlocked?: boolean
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
+  onEdit?: (skill: SkillCatalog['skills'][number], document: SkillDocument) => void
+  onReveal?: (skill: SkillCatalog['skills'][number]) => void
 }
 
 function SkillDetailDialog({
   projectId,
   skill,
   disabled = false,
+  modelBlocked = false,
   onClose,
-  onCloseAutoFocus
+  onCloseAutoFocus,
+  onEdit,
+  onReveal
 }: SkillDetailDialogProps): React.JSX.Element {
   const [mode, setMode] = React.useState<'preview' | 'code'>('preview')
   const [copied, setCopied] = React.useState(false)
@@ -88,7 +91,7 @@ function SkillDetailDialog({
         if (active)
           setResult({
             revision,
-            error: loadError(error instanceof Error ? error.message : '', 'SKILL.md')
+            error: loadError(cleanIpcMessage(error, ''), 'SKILL.md')
           })
       }
     )
@@ -100,8 +103,9 @@ function SkillDetailDialog({
   const current = result?.revision === revision ? result : null
   const trustMeta =
     skill.trustGrade && skill.trustGrade !== 'SAFE'
-      ? exceptionTrustVariants[skill.trustGrade]
+      ? EXCEPTION_TRUST_BADGE[skill.trustGrade]
       : undefined
+  const writable = isWritableSource(skill.source)
 
   const copySource = async (): Promise<void> => {
     const content = current?.document?.content
@@ -146,20 +150,68 @@ function SkillDetailDialog({
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader className="min-w-0 shrink-0">
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <DialogTitle className="wrap-break-word font-serif text-xl font-semibold tracking-heading text-text-primary">
-                {skill.name}
-              </DialogTitle>
-              {trustMeta ? (
-                <Badge ink={false} size="sm" variant={trustMeta.variant}>
-                  {trustMeta.label}
-                </Badge>
-              ) : null}
-              {disabled ? (
-                <Badge ink={false} size="sm" variant="secondary">
-                  Disabled
-                </Badge>
+          <div className="min-w-0 space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <DialogTitle className="wrap-break-word font-serif text-xl font-semibold tracking-heading text-text-primary">
+                  {skill.name}
+                </DialogTitle>
+                {skill.disableModelInvocation && skill.userInvocable ? (
+                  <Badge ink={false} size="sm" variant="outline">
+                    Manual only
+                  </Badge>
+                ) : null}
+                {!skill.userInvocable ? (
+                  <Badge ink={false} size="sm" variant="outline">
+                    Model only
+                  </Badge>
+                ) : null}
+                {trustMeta ? (
+                  <Badge ink={false} size="sm" variant={trustMeta.variant}>
+                    {trustMeta.label}
+                  </Badge>
+                ) : null}
+                {modelBlocked ? (
+                  <Badge ink={false} size="sm" variant="secondary">
+                    Model blocked
+                  </Badge>
+                ) : null}
+                {disabled ? (
+                  <Badge ink={false} size="sm" variant="secondary">
+                    Disabled
+                  </Badge>
+                ) : null}
+              </div>
+              {onEdit || onReveal ? (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {onEdit ? (
+                    <Button
+                      disabled={!current?.document}
+                      ink={false}
+                      onClick={() => {
+                        if (current?.document) onEdit(skill, current.document)
+                      }}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      <Pencil aria-hidden="true" className="size-3.5" />
+                      {writable ? 'Edit' : 'Edit copy'}
+                    </Button>
+                  ) : null}
+                  {onReveal ? (
+                    <Button
+                      ink={false}
+                      onClick={() => onReveal(skill)}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      <FolderOpen aria-hidden="true" className="size-3.5" />
+                      Reveal in Finder
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-tertiary tabular-nums">
@@ -178,6 +230,31 @@ function SkillDetailDialog({
               {skill.description}
             </DialogDescription>
             <p className="text-xs text-text-tertiary">{invocationText}</p>
+            {skill.trustFindings && skill.trustFindings.length > 0 ? (
+              <SettingsAlert
+                role="note"
+                title="Trust findings"
+                variant={skill.trustGrade === 'CAUTION' ? 'warning' : 'destructive'}
+              >
+                <ul className="mt-1 space-y-1.5 text-xs">
+                  {skill.trustFindings.map((finding, index) => (
+                    <li
+                      className="flex flex-wrap items-baseline gap-1.5"
+                      key={`${finding.rule}:${index}`}
+                    >
+                      <Badge
+                        ink={false}
+                        size="sm"
+                        variant={finding.severity === 'CAUTION' ? 'warning' : 'destructive'}
+                      >
+                        {finding.rule}
+                      </Badge>
+                      <span className="wrap-anywhere">{finding.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </SettingsAlert>
+            ) : null}
             {skill.whenToUse ||
             skill.whenNotToUse ||
             skill.excludes?.length ||

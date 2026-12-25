@@ -1,13 +1,56 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { constants } from 'node:fs'
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { CatalogStore, StoredSkillEntry } from '@main/data/catalog'
-import { createSkillSnapshot, skillCatalog, skillSettingsCatalog } from '@mico/coding-agent'
-import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
+import {
+  checkSkillCollisionAgainstCatalog,
+  clearSkillSnapshotCache,
+  createSkillSnapshot,
+  gradeSkillTrust,
+  lintSkillDocument,
+  MAX_SKILL_DOCUMENT_BYTES,
+  parseSkillDocument,
+  SKILL_ROOTS,
+  skillCatalog,
+  skillSettingsCatalog,
+  unsafeKnowledgeReason
+} from '@mico/coding-agent'
+import {
+  SkillNameSchema,
+  type SkillCatalog,
+  type SkillCollision,
+  type SkillDocument,
+  type SkillLintWarning,
+  type SkillSource,
+  type SkillTrustFinding,
+  type SkillTrustGrade
+} from '@mico/coding-agent/contracts'
 
 import { WorkspaceProjectSchema } from '@shared/data/schemas/workspace'
-import type { SkillSettings } from '@shared/ipc/schemas/skill-settings'
+import type {
+  SkillDeleteRequest,
+  SkillImportPreview,
+  SkillOpenFolderRequest,
+  SkillSaveRequest,
+  SkillSaveResult,
+  SkillSettings,
+  SkillSourceInfo,
+  SkillValidateRequest,
+  SkillValidationResult
+} from '@shared/ipc/schemas/skill-settings'
 import type {
   WorkspaceFilePreview,
   WorkspaceFileTree,
@@ -54,6 +97,7 @@ type WorkspacesDependencies = {
   skillPreferences?: () => SkillSettings
   createId?: () => string
   getUserDataPath?: () => string
+  getUserHome?: () => string
   now?: () => number
   catalogStore?: CatalogStore
 }
@@ -75,7 +119,161 @@ const defaults: RequiredWorkspacesDependencies = {
   }),
   createId: randomUUID,
   getUserDataPath: () => app.getPath('userData'),
+  getUserHome: homedir,
   now: Date.now
+}
+
+const TRUST_SEVERITY_TO_GRADE = {
+  caution: 'CAUTION',
+  unsafe: 'UNSAFE',
+  reject: 'REJECT'
+} as const satisfies Record<'caution' | 'unsafe' | 'reject', SkillTrustGrade>
+
+function isPathStrictlyInside(realRoot: string, candidate: string): boolean {
+  const rel = relative(realRoot, candidate)
+  return (
+    rel.length > 0 &&
+    rel !== '..' &&
+    !rel.startsWith(`..${sep}`) &&
+    !rel.startsWith('../') &&
+    !isAbsolute(rel)
+  )
+}
+
+function isPathWithinOrEqual(realRoot: string, candidate: string): boolean {
+  const rel = relative(realRoot, candidate)
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel))
+  )
+}
+
+function isEnoentError(error: Error): boolean {
+  return 'code' in error && error.code === 'ENOENT'
+}
+
+/**
+ * Ensures every existing segment between `realOwner` and `lexicalTarget` stays canonically
+ * inside `realOwner` and rejects dangling symlinks or escaping links before any write or mkdir.
+ */
+async function assertAncestorsContained(realOwner: string, lexicalTarget: string): Promise<void> {
+  if (!isPathStrictlyInside(realOwner, lexicalTarget)) {
+    throw new Error('Skill path escapes its allowed root directory.')
+  }
+  const rel = relative(realOwner, lexicalTarget)
+  const segments = rel.split(sep).filter(Boolean)
+  let cursor = realOwner
+  for (const segment of segments) {
+    cursor = join(cursor, segment)
+    try {
+      const info = await lstat(cursor)
+      if (info.isSymbolicLink()) {
+        let resolved: string
+        try {
+          resolved = await realpath(cursor)
+        } catch {
+          throw new Error('Skill path cannot traverse a broken symbolic link.')
+        }
+        if (!isPathWithinOrEqual(realOwner, resolved)) {
+          throw new Error('Skill path escapes its allowed root directory.')
+        }
+      } else {
+        const resolved = await realpath(cursor)
+        if (!isPathWithinOrEqual(realOwner, resolved)) {
+          throw new Error('Skill path escapes its allowed root directory.')
+        }
+      }
+    } catch (error) {
+      if (error instanceof Error && isEnoentError(error)) return
+      throw error
+    }
+  }
+}
+
+async function checkContainedDirectoryExists(owner: string, targetDir: string): Promise<boolean> {
+  try {
+    const canonicalOwner = await realpath(owner)
+    const canonicalTarget = await realpath(targetDir)
+    if (!isPathStrictlyInside(canonicalOwner, canonicalTarget)) return false
+    return (await stat(canonicalTarget)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+async function readBoundedUtf8File(filePath: string, maxBytes: number): Promise<string> {
+  const handle = await open(
+    filePath,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  )
+  try {
+    const fileStat = await handle.stat()
+    if (!fileStat.isFile()) {
+      throw new Error('Selected skill file must be a regular file.')
+    }
+    if (fileStat.size > maxBytes) {
+      throw new Error(`Skill file exceeds the ${Math.ceil(maxBytes / 1024)} KiB limit.`)
+    }
+    const cap = Math.min(fileStat.size, maxBytes) + 1
+    let buffer = Buffer.alloc(Math.max(cap, 1))
+    let bytesRead = 0
+    while (true) {
+      while (bytesRead < buffer.length) {
+        const result = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead)
+        if (result.bytesRead === 0) break
+        bytesRead += result.bytesRead
+      }
+      if (bytesRead < buffer.length || buffer.length > maxBytes) break
+      const expanded = Buffer.alloc(maxBytes + 1)
+      buffer.copy(expanded, 0, 0, bytesRead)
+      buffer = expanded
+    }
+    if (bytesRead > maxBytes) {
+      throw new Error(`Skill file exceeds the ${Math.ceil(maxBytes / 1024)} KiB limit.`)
+    }
+    let text: string
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead))
+    } catch (error) {
+      throw new Error('Skill file must contain valid UTF-8 text.', { cause: error })
+    }
+    if (text.includes('\0')) {
+      throw new Error('Skill file must not contain NUL bytes.')
+    }
+    return text
+  } finally {
+    await handle.close()
+  }
+}
+
+function deriveFallbackSkillName(raw: string): string {
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[-._]+$/, '')
+    .slice(0, 64)
+  return SkillNameSchema.safeParse(slug).success ? slug : 'imported-skill'
+}
+
+function formatValidationFailure(validation: SkillValidationResult): string {
+  if (validation.parseError) return validation.parseError
+  if (validation.safetyError) return validation.safetyError
+  if (validation.trustGrade === 'REJECT') {
+    const details = validation.trustFindings
+      .filter((finding) => finding.severity === 'REJECT')
+      .map((finding) => `${finding.rule}: ${finding.message}`)
+      .join('; ')
+    return details
+      ? `Skill blocked by trust policy (REJECT): ${details}`
+      : 'Skill blocked by trust policy (REJECT).'
+  }
+  const blockingLint = validation.lintWarnings.filter((warning) => warning.severity === 'error')
+  if (blockingLint.length > 0) {
+    return `Skill validation failed: ${blockingLint.map((w) => `[${w.rule}] ${w.message}`).join(' ')}`
+  }
+  return 'Skill failed validation.'
 }
 
 type WorkspaceSkillMetadata = Awaited<ReturnType<typeof createSkillSnapshot>>['skills'][number]
@@ -234,7 +432,7 @@ class Workspaces {
     const { rootPath } = this.getProjectContext(projectId)
     const snapshot = await createSkillSnapshot(
       rootPath,
-      undefined,
+      this.dependencies.getUserHome(),
       this.dependencies.skillPreferences(),
       { lazyBody: true }
     )
@@ -244,14 +442,462 @@ class Workspaces {
 
   async skillSettingsCatalog(projectId: string): Promise<SkillCatalog> {
     const { rootPath } = this.getProjectContext(projectId)
-    const snapshot = await createSkillSnapshot(rootPath, undefined, undefined, { lazyBody: true })
+    const snapshot = await createSkillSnapshot(
+      rootPath,
+      this.dependencies.getUserHome(),
+      undefined,
+      { lazyBody: true }
+    )
     this.syncSkillsToCatalog(projectId, snapshot)
     return skillSettingsCatalog(snapshot)
   }
 
   async readSkillDocument(projectId: string, skillId: string): Promise<SkillDocument> {
     const { rootPath } = this.getProjectContext(projectId)
-    return (await createSkillSnapshot(rootPath)).readDocument(skillId)
+    const snapshot = await createSkillSnapshot(
+      rootPath,
+      this.dependencies.getUserHome(),
+      undefined,
+      { lazyBody: true }
+    )
+    return snapshot.loadDocument(skillId)
+  }
+
+  async listSkillSources(projectId?: string): Promise<SkillSourceInfo[]> {
+    const userHome = this.dependencies.getUserHome()
+    const counts = new Map<SkillSource, number>()
+    let rootPath: string | undefined
+
+    if (projectId !== undefined) {
+      rootPath = this.getProjectContext(projectId).rootPath
+      const catalog = await this.skillSettingsCatalog(projectId)
+      for (const skill of catalog.skills) {
+        counts.set(skill.source, (counts.get(skill.source) ?? 0) + 1)
+      }
+    } else {
+      const nonexistentScope = join(this.dependencies.getUserDataPath(), '.empty-skill-scope')
+      const snapshot = await createSkillSnapshot(nonexistentScope, userHome, undefined, {
+        lazyBody: true
+      })
+      for (const skill of snapshot.skills) {
+        counts.set(skill.source, (counts.get(skill.source) ?? 0) + 1)
+      }
+    }
+
+    const descriptors =
+      rootPath !== undefined
+        ? SKILL_ROOTS
+        : SKILL_ROOTS.filter((descriptor) => descriptor.scope === 'user')
+
+    return Promise.all(
+      descriptors.map(async (descriptor) => {
+        const owner = descriptor.scope === 'project' ? (rootPath ?? userHome) : userHome
+        const targetDir = resolve(owner, descriptor.directory)
+        const exists = await checkContainedDirectoryExists(owner, targetDir)
+        return {
+          source: descriptor.source,
+          scope: descriptor.scope,
+          displayPath: descriptor.displayPath,
+          exists,
+          skillCount: counts.get(descriptor.source) ?? 0,
+          writable: descriptor.writable
+        }
+      })
+    )
+  }
+
+  async validateSkill(request: SkillValidateRequest): Promise<SkillValidationResult> {
+    const { rootPath } = this.getProjectContext(request.projectId)
+    const trimmedName = request.name.trim()
+    const content = request.content
+
+    const trust = gradeSkillTrust(content)
+    const trustFindings: SkillTrustFinding[] = trust.findings.slice(0, 32).map((finding) => ({
+      rule: finding.rule.slice(0, 64),
+      severity: TRUST_SEVERITY_TO_GRADE[finding.severity],
+      message: finding.message.slice(0, 512)
+    }))
+
+    const rawSafetyError = unsafeKnowledgeReason([trimmedName, content])
+    const safetyError = rawSafetyError ? rawSafetyError.slice(0, 512) : undefined
+
+    let parseError: string | undefined
+    let normalizedName: string | undefined
+    let lintWarnings: SkillLintWarning[] = []
+    let collisions: SkillCollision[] = []
+    let bodyLines = content.length === 0 ? 0 : content.split(/\r?\n/).length
+
+    if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_DOCUMENT_BYTES) {
+      parseError = `Skill text exceeds the ${Math.ceil(MAX_SKILL_DOCUMENT_BYTES / 1024)} KiB limit.`
+    } else if (content.includes('\0')) {
+      parseError = 'Skill text must not contain NUL bytes.'
+    } else if (content.trim().length === 0) {
+      parseError = 'SKILL.md content cannot be empty.'
+    }
+
+    const invalidRequestedName =
+      trimmedName.length > 0 && !SkillNameSchema.safeParse(trimmedName).success
+
+    if (!parseError) {
+      try {
+        const parsed = parseSkillDocument(content, trimmedName)
+        bodyLines = parsed.bodyLines
+        if (SkillNameSchema.safeParse(parsed.name).success) {
+          normalizedName = parsed.name
+        }
+        const folderName = trimmedName || parsed.name
+        lintWarnings = lintSkillDocument(parsed, { folderName })
+          .slice(0, 64)
+          .map((warning) => ({
+            rule: warning.rule.slice(0, 64),
+            severity: warning.severity,
+            message: warning.message.slice(0, 512)
+          }))
+
+        const snapshot = await createSkillSnapshot(
+          rootPath,
+          this.dependencies.getUserHome(),
+          undefined,
+          { lazyBody: true }
+        )
+        const existing = snapshot.skills
+          .filter((skill) => skill.id !== request.excludeSkillId)
+          .map((skill) => ({
+            id: skill.id,
+            name: skill.name,
+            description: skill.description,
+            whenToUse: skill.whenToUse
+          }))
+        collisions = checkSkillCollisionAgainstCatalog(
+          {
+            id: `draft:${parsed.name}`,
+            name: parsed.name,
+            description: parsed.description,
+            whenToUse: parsed.whenToUse
+          },
+          existing
+        ).slice(0, 32)
+      } catch (error) {
+        parseError = (error instanceof Error ? error.message : 'Invalid SKILL.md format.').slice(
+          0,
+          512
+        )
+      }
+    }
+
+    if (!parseError && invalidRequestedName) {
+      parseError =
+        'Skill name must be 1-64 lowercase letters, digits, dots, underscores, or hyphens.'
+    }
+
+    const hasBlockingLint = lintWarnings.some((warning) => warning.severity === 'error')
+    const valid = !parseError && !safetyError && trust.grade !== 'REJECT' && !hasBlockingLint
+
+    const result: SkillValidationResult = {
+      valid,
+      trustGrade: trust.grade,
+      trustFindings,
+      lintWarnings,
+      collisions,
+      bodyLines
+    }
+    if (normalizedName !== undefined) result.normalizedName = normalizedName
+    if (parseError !== undefined) result.parseError = parseError
+    if (safetyError !== undefined) result.safetyError = safetyError
+    return result
+  }
+
+  async saveSkill(request: SkillSaveRequest): Promise<SkillSaveResult> {
+    if (request.source !== 'project-agents' && request.source !== 'user-agents') {
+      throw new Error(
+        'Skills can only be saved to Workspace (.agents/skills) or User (~/.agents/skills).'
+      )
+    }
+    if (!SkillNameSchema.safeParse(request.name).success) {
+      throw new Error(
+        'Skill name must be 1-64 lowercase letters, digits, dots, underscores, or hyphens.'
+      )
+    }
+    if (Buffer.byteLength(request.content, 'utf8') > MAX_SKILL_DOCUMENT_BYTES) {
+      throw new Error(
+        `Skill text exceeds the ${Math.ceil(MAX_SKILL_DOCUMENT_BYTES / 1024)} KiB limit.`
+      )
+    }
+    if (request.content.includes('\0')) {
+      throw new Error('Skill text must not contain NUL bytes.')
+    }
+
+    const { rootPath } = this.getProjectContext(request.projectId)
+    const descriptor = SKILL_ROOTS.find((entry) => entry.source === request.source)
+    if (!descriptor || !descriptor.writable) {
+      throw new Error('Selected skill source is read-only.')
+    }
+
+    const userHome = this.dependencies.getUserHome()
+    const owner = descriptor.scope === 'project' ? rootPath : userHome
+    const canonicalOwner = await realpath(owner)
+    if (!(await stat(canonicalOwner)).isDirectory()) {
+      throw new Error('Skill root owner must be a directory.')
+    }
+
+    const lexicalSkillsRoot = resolve(canonicalOwner, descriptor.directory)
+    const lexicalTargetDir = join(lexicalSkillsRoot, request.name)
+    const lexicalSkillMd = join(lexicalTargetDir, 'SKILL.md')
+    await assertAncestorsContained(canonicalOwner, lexicalSkillMd)
+
+    let targetExists = false
+    try {
+      const existingStat = await lstat(lexicalSkillMd)
+      if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+        throw new Error('Target SKILL.md must be a regular file inside the skill directory.')
+      }
+      targetExists = true
+    } catch (error) {
+      if (!(error instanceof Error && isEnoentError(error))) throw error
+    }
+
+    const validation = await this.validateSkill({
+      projectId: request.projectId,
+      name: request.name,
+      content: request.content,
+      excludeSkillId: request.previousSkillId
+    })
+    if (!validation.valid) {
+      throw new Error(formatValidationFailure(validation))
+    }
+
+    const skillId = `${request.source}:${request.name}`
+    if (targetExists && !request.overwrite && request.previousSkillId !== skillId) {
+      throw new Error(`A skill named '${request.name}' already exists in this folder.`)
+    }
+
+    let previousBaseDirectory: string | undefined
+    if (request.previousSkillId) {
+      const snapshot = await createSkillSnapshot(rootPath, userHome, undefined, {
+        lazyBody: true,
+        bypassCache: true
+      })
+      const previousSkill = snapshot.skills.find(({ id }) => id === request.previousSkillId)
+      if (previousSkill && previousSkill.source === request.source) {
+        previousBaseDirectory = previousSkill.baseDirectory
+      }
+    }
+
+    await mkdir(lexicalTargetDir, { recursive: true })
+    const canonicalSkillsRoot = await realpath(lexicalSkillsRoot)
+    const canonicalTargetDir = await realpath(lexicalTargetDir)
+    if (
+      !isPathStrictlyInside(canonicalOwner, canonicalSkillsRoot) ||
+      !isPathStrictlyInside(canonicalSkillsRoot, canonicalTargetDir)
+    ) {
+      throw new Error('Skill destination escapes its allowed root directory.')
+    }
+
+    const finalSkillMd = join(canonicalTargetDir, 'SKILL.md')
+    try {
+      const finalStat = await lstat(finalSkillMd)
+      if (finalStat.isSymbolicLink() || !finalStat.isFile()) {
+        throw new Error('Target SKILL.md must be a regular file inside the skill directory.')
+      }
+    } catch (error) {
+      if (!(error instanceof Error && isEnoentError(error))) throw error
+    }
+
+    const tempPath = join(canonicalTargetDir, `.SKILL.md.tmp-${randomUUID()}`)
+    try {
+      await writeFile(tempPath, request.content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      await rename(tempPath, finalSkillMd)
+    } catch (error) {
+      await rm(tempPath, { force: true }).catch(() => undefined)
+      throw error
+    }
+
+    if (previousBaseDirectory) {
+      try {
+        const canonicalPreviousDir = await realpath(previousBaseDirectory)
+        if (
+          canonicalPreviousDir !== canonicalTargetDir &&
+          isPathStrictlyInside(canonicalSkillsRoot, canonicalPreviousDir)
+        ) {
+          await rm(canonicalPreviousDir, { recursive: true, force: false })
+        }
+      } catch (error) {
+        if (!(error instanceof Error && isEnoentError(error))) throw error
+      }
+    }
+
+    clearSkillSnapshotCache()
+    return {
+      skillId,
+      trustGrade: validation.trustGrade,
+      lintWarnings: validation.lintWarnings,
+      collisions: validation.collisions
+    }
+  }
+
+  async deleteSkill(request: SkillDeleteRequest): Promise<void> {
+    const { rootPath } = this.getProjectContext(request.projectId)
+    const userHome = this.dependencies.getUserHome()
+    const snapshot = await createSkillSnapshot(rootPath, userHome, undefined, {
+      lazyBody: true,
+      bypassCache: true
+    })
+    const skill = snapshot.skills.find(({ id }) => id === request.skillId)
+    if (!skill) {
+      throw new Error('Skill not found. Refresh the catalog and try again.')
+    }
+    const descriptor = SKILL_ROOTS.find((entry) => entry.source === skill.source)
+    if (!descriptor) {
+      throw new Error('Unknown skill source.')
+    }
+
+    const owner = descriptor.scope === 'project' ? rootPath : userHome
+    const canonicalOwner = await realpath(owner)
+    const canonicalRoot = await realpath(resolve(canonicalOwner, descriptor.directory))
+    if (!isPathStrictlyInside(canonicalOwner, canonicalRoot)) {
+      throw new Error('Skill source root escapes its owner directory.')
+    }
+
+    const canonicalDir = await realpath(skill.baseDirectory)
+    if (!isPathStrictlyInside(canonicalRoot, canonicalDir)) {
+      throw new Error('Skill directory escapes its source root.')
+    }
+
+    const skillMdStat = await lstat(join(canonicalDir, 'SKILL.md'))
+    if (!skillMdStat.isFile()) {
+      throw new Error('Skill directory does not contain a regular SKILL.md file.')
+    }
+
+    await rm(canonicalDir, { recursive: true, force: false })
+    clearSkillSnapshotCache()
+  }
+
+  async resolveSkillOpenPath(
+    request: SkillOpenFolderRequest
+  ): Promise<{ path: string; isFile: boolean }> {
+    const { rootPath } = this.getProjectContext(request.projectId)
+    const userHome = this.dependencies.getUserHome()
+
+    if (request.source) {
+      const descriptor = SKILL_ROOTS.find((entry) => entry.source === request.source)
+      if (!descriptor) {
+        throw new Error('Unknown skill source.')
+      }
+      const owner = descriptor.scope === 'project' ? rootPath : userHome
+      const canonicalOwner = await realpath(owner)
+      if (!(await stat(canonicalOwner)).isDirectory()) {
+        throw new Error('Skill root owner must be a directory.')
+      }
+      const lexicalDir = resolve(canonicalOwner, descriptor.directory)
+      await assertAncestorsContained(canonicalOwner, lexicalDir)
+      if (request.createIfMissing && descriptor.writable) {
+        await mkdir(lexicalDir, { recursive: true })
+      }
+      let canonicalDir: string
+      try {
+        canonicalDir = await realpath(lexicalDir)
+      } catch (error) {
+        if (error instanceof Error && isEnoentError(error)) {
+          throw new Error(`Skill folder "${descriptor.displayPath}" does not exist yet.`)
+        }
+        throw error
+      }
+      if (!isPathStrictlyInside(canonicalOwner, canonicalDir)) {
+        throw new Error('Skill folder escapes its allowed root directory.')
+      }
+      if (!(await stat(canonicalDir)).isDirectory()) {
+        throw new Error(`Skill path "${descriptor.displayPath}" is not a directory.`)
+      }
+      return { path: canonicalDir, isFile: false }
+    }
+
+    if (request.skillId) {
+      const snapshot = await createSkillSnapshot(rootPath, userHome, undefined, { lazyBody: true })
+      const skill = snapshot.skills.find(({ id }) => id === request.skillId)
+      if (!skill) {
+        throw new Error('Skill not found. Refresh the catalog and try again.')
+      }
+      const descriptor = SKILL_ROOTS.find((entry) => entry.source === skill.source)
+      if (!descriptor) {
+        throw new Error('Unknown skill source.')
+      }
+      const owner = descriptor.scope === 'project' ? rootPath : userHome
+      const canonicalOwner = await realpath(owner)
+      const canonicalRoot = await realpath(resolve(canonicalOwner, descriptor.directory))
+      if (!isPathStrictlyInside(canonicalOwner, canonicalRoot)) {
+        throw new Error('Skill source root escapes its owner directory.')
+      }
+      const canonicalDir = await realpath(skill.baseDirectory)
+      if (!isPathStrictlyInside(canonicalRoot, canonicalDir)) {
+        throw new Error('Skill directory escapes its source root.')
+      }
+      const canonicalSkillMd = await realpath(skill.canonicalPath ?? join(canonicalDir, 'SKILL.md'))
+      if (
+        !isPathStrictlyInside(canonicalDir, canonicalSkillMd) ||
+        !(await stat(canonicalSkillMd)).isFile()
+      ) {
+        throw new Error('Skill document escapes its skill directory.')
+      }
+      return { path: canonicalSkillMd, isFile: true }
+    }
+
+    throw new Error('Specify either a skill source or a skill ID.')
+  }
+
+  async previewSkillImport(projectId: string, sourcePath: string): Promise<SkillImportPreview> {
+    this.getProjectContext(projectId)
+    const canonicalSource = await realpath(sourcePath)
+    const sourceStat = await stat(canonicalSource)
+
+    let canonicalFile: string
+    let rawFallbackName: string
+    if (sourceStat.isDirectory()) {
+      const candidateFile = join(canonicalSource, 'SKILL.md')
+      try {
+        canonicalFile = await realpath(candidateFile)
+      } catch (error) {
+        if (error instanceof Error && isEnoentError(error)) {
+          throw new Error('Selected folder does not contain a SKILL.md file.')
+        }
+        throw error
+      }
+      if (!isPathStrictlyInside(canonicalSource, canonicalFile)) {
+        throw new Error('SKILL.md inside the selected folder escapes the folder boundary.')
+      }
+      rawFallbackName = basename(canonicalSource)
+    } else if (sourceStat.isFile()) {
+      if (!canonicalSource.toLowerCase().endsWith('.md')) {
+        throw new Error('Select a skill folder containing SKILL.md or a Markdown (.md) file.')
+      }
+      canonicalFile = canonicalSource
+      const fileBase = basename(canonicalSource)
+      rawFallbackName =
+        fileBase.toLowerCase() === 'skill.md'
+          ? basename(dirname(canonicalSource))
+          : fileBase.replace(/\.md$/i, '')
+    } else {
+      throw new Error('Selected path must be a regular Markdown file or skill directory.')
+    }
+
+    const content = await readBoundedUtf8File(canonicalFile, MAX_SKILL_DOCUMENT_BYTES)
+    const derivedName = deriveFallbackSkillName(rawFallbackName)
+    let name = derivedName
+    let body = content
+    try {
+      const parsed = parseSkillDocument(content, derivedName)
+      name = parsed.name
+      body = parsed.body
+    } catch {
+      // Preserve derived name and full content so validateSkill surfaces the exact parse error.
+    }
+
+    const validation = await this.validateSkill({ projectId, name, content })
+    return {
+      name: validation.normalizedName ?? name,
+      content,
+      body,
+      validation
+    }
   }
 
   async listFiles(
