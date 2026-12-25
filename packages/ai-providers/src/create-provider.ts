@@ -11,7 +11,13 @@ import {
   throwNormalizedTransportError
 } from './transport/provider-error'
 import { providerDescriptors, type ChatProviderDescriptor } from './provider-registry'
+import {
+  applyReasoningCapabilityOverrides,
+  normalizeReasoningLevels,
+  snapReasoningLevel
+} from './reasoning'
 import { transformMessages } from './replay/transform-messages'
+import { mergeHeaderRecords } from './transport/request-context'
 
 const defaultDependencies: ChatProviderDependencies = {
   fetch,
@@ -31,10 +37,18 @@ function createChatProvider(
     fetch: safeProviderFetch(dependencies.fetch)
   })
   const { provider } = configuration
+  const defaults = configuration.parameters
+  const configuredLevels = normalizeReasoningLevels(defaults?.reasoningLevels)
+
   return {
     ...adapter,
     provider,
     modelId: configuration.modelId,
+    async getModelCapabilities(signal) {
+      if (defaults?.reasoningEnabled === false) return null
+      const base = await adapter.getModelCapabilities(signal)
+      return applyReasoningCapabilityOverrides(base, defaults)
+    },
     async stream(input) {
       // Normalize once before the adapter selects a continuation or negotiates a request.
       const messages = transformMessages(input.messages, {
@@ -43,9 +57,35 @@ function createChatProvider(
         normalizeToolCallId: descriptor.normalizeToolCallId
       })
       const request = { ...input, messages }
-      const defaults = configuration.parameters
-      if (defaults?.maxTokens !== undefined) request.maxTokens ??= defaults.maxTokens
-      if (defaults?.temperature !== undefined) request.temperature ??= defaults.temperature
+      if (defaults) {
+        if (defaults.maxTokens !== undefined) request.maxTokens ??= defaults.maxTokens
+        if (defaults.temperature !== undefined) request.temperature ??= defaults.temperature
+        if (defaults.topP !== undefined) request.topP ??= defaults.topP
+        if (defaults.topK !== undefined) request.topK ??= defaults.topK
+        if (defaults.frequencyPenalty !== undefined)
+          request.frequencyPenalty ??= defaults.frequencyPenalty
+        if (defaults.presencePenalty !== undefined)
+          request.presencePenalty ??= defaults.presencePenalty
+        if (defaults.stopSequences?.length) request.stopSequences ??= [...defaults.stopSequences]
+        if (defaults.seed !== undefined) request.seed ??= defaults.seed
+        if (defaults.useMaxCompletionTokens !== undefined)
+          request.useMaxCompletionTokens ??= defaults.useMaxCompletionTokens
+        if (defaults.thinkingBudget !== undefined)
+          request.thinkingBudget ??= defaults.thinkingBudget
+        if (defaults.customHeaders)
+          request.customHeaders = mergeHeaderRecords(defaults.customHeaders, request.customHeaders)
+        if (defaults.extraBody) request.extraBody = { ...defaults.extraBody, ...request.extraBody }
+        if (defaults.reasoningEnabled === false) {
+          request.thinkingEffort = 'default'
+        } else if (
+          configuredLevels &&
+          request.thinkingEffort !== 'default' &&
+          request.thinkingEffort !== 'none' &&
+          request.thinkingEffort !== 'auto'
+        ) {
+          request.thinkingEffort = snapReasoningLevel(request.thinkingEffort, configuredLevels)
+        }
+      }
       return withProviderFinish(await adapter.stream(request))
     }
   }

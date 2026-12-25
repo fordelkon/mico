@@ -35,6 +35,7 @@ import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import { clampPromptCacheKey } from '../replay/identifiers'
 import { safeParseJsonObject } from '../replay/transform-messages'
+import { applyExtraBody, mergeHeaderRecords } from '../transport/request-context'
 
 type AnthropicConfiguration = Extract<
   ChatProviderConfiguration,
@@ -76,6 +77,9 @@ type AnthropicRequest = {
   stream: true
   system?: string | AnthropicSystemBlock[]
   temperature?: number
+  top_p?: number
+  top_k?: number
+  stop_sequences?: string[]
   thinking?:
     | { type: 'adaptive' }
     | { type: 'disabled' }
@@ -316,6 +320,27 @@ function mapStopReason(stopReason: string | undefined): ProviderFinishReason {
   return 'stop'
 }
 
+function resolveExplicitThinkingBudget(
+  explicitBudget: number,
+  effectiveMaxTokens: number,
+  hasExplicitMaxTokens: boolean
+): { budgetTokens: number; maxTokens: number } | undefined {
+  const requested = Math.max(MIN_THINKING_BUDGET, Math.floor(explicitBudget))
+  if (!hasExplicitMaxTokens) {
+    return {
+      budgetTokens: requested,
+      maxTokens: Math.max(effectiveMaxTokens, requested + RESERVED_ANSWER_TOKENS)
+    }
+  }
+  if (effectiveMaxTokens <= MIN_THINKING_BUDGET) return undefined
+  const reservedLimit = effectiveMaxTokens - RESERVED_ANSWER_TOKENS
+  const ceiling = reservedLimit >= MIN_THINKING_BUDGET ? reservedLimit : effectiveMaxTokens - 1
+  return {
+    budgetTokens: Math.min(ceiling, requested),
+    maxTokens: effectiveMaxTokens
+  }
+}
+
 function createAnthropicCompatibleProvider(
   configuration: AnthropicConfiguration,
   dependencies: ChatProviderDependencies,
@@ -333,16 +358,24 @@ function createAnthropicCompatibleProvider(
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
+      customHeaders,
+      extraBody,
       maxTokens: inputMaxTokens,
       messages,
       sessionId,
+      stopSequences,
       temperature,
+      thinkingBudget,
       toolChoice,
       tools,
+      topK,
+      topP,
       thinkingEffort,
       signal,
       onPerformanceMetrics
     }) => {
+      const hasExplicitMaxTokens =
+        inputMaxTokens !== undefined || configuration.maxTokens !== undefined
       const effectiveMaxTokens = inputMaxTokens ?? configuredMaxTokens
       const system = messages
         .filter((message) => message.role === 'system')
@@ -377,9 +410,12 @@ function createAnthropicCompatibleProvider(
           ? thinkingEffort
           : null
       const fallbackAdaptiveEffort =
-        negotiatedThinkingEffort !== null && toAdaptiveEffort(negotiatedThinkingEffort) === 'max'
+        thinkingBudget === undefined &&
+        negotiatedThinkingEffort !== null &&
+        toAdaptiveEffort(negotiatedThinkingEffort) === 'max'
           ? ('high' as const)
           : undefined
+      const mergedHeaders = mergeHeaderRecords(configuration.headers, customHeaders)
 
       const buildRequest = (variant: RequestVariant): AnthropicRequest => {
         const allowCacheControl =
@@ -416,7 +452,18 @@ function createAnthropicCompatibleProvider(
         if (wantsThinkingDisabled && !variant.disabledFeatures?.has('thinkingDisabled')) {
           body.thinking = { type: 'disabled' }
         } else if (variant.includeThinking && negotiatedThinkingEffort !== null) {
-          if (!variant.useFallbackThinking) {
+          if (thinkingBudget !== undefined) {
+            const resolved = resolveExplicitThinkingBudget(
+              thinkingBudget,
+              effectiveMaxTokens,
+              hasExplicitMaxTokens
+            )
+            if (resolved) {
+              body.max_tokens = resolved.maxTokens
+              body.thinking = { type: 'enabled', budget_tokens: resolved.budgetTokens }
+              thinkingEnabled = true
+            }
+          } else if (!variant.useFallbackThinking) {
             body.thinking = { type: 'adaptive' }
             const effort = toAdaptiveEffort(
               variant.thinkingEffortOverride ?? negotiatedThinkingEffort
@@ -431,8 +478,17 @@ function createAnthropicCompatibleProvider(
             }
           }
         }
-        // Anthropic rejects explicit temperature when extended or adaptive thinking is enabled.
-        if (temperature !== undefined && !thinkingEnabled) body.temperature = temperature
+        // Anthropic rejects explicit temperature/top_p/top_k when thinking is enabled,
+        // and rejects sending both temperature and top_p together on newer models.
+        if (!thinkingEnabled) {
+          if (temperature !== undefined) {
+            body.temperature = temperature
+          } else if (topP !== undefined) {
+            body.top_p = topP
+          }
+          if (topK !== undefined) body.top_k = topK
+        }
+        if (stopSequences?.length) body.stop_sequences = [...stopSequences]
         return body
       }
 
@@ -445,7 +501,7 @@ function createAnthropicCompatibleProvider(
           const body = buildRequest(variant)
           const headers = createAnthropicHeaders(
             configuration.apiKey,
-            configuration.headers,
+            mergedHeaders,
             variant.useFallbackAuth ? 'bearer' : 'api-key'
           )
           headers.set('content-type', 'application/json')
@@ -454,7 +510,7 @@ function createAnthropicCompatibleProvider(
           return dependencies.fetch(chatUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(body),
+            body: JSON.stringify(applyExtraBody(body, extraBody)),
             signal
           })
         }

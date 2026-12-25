@@ -32,6 +32,8 @@ const providerModels = sqliteTable(
     modelId: text('model_id').notNull(),
     displayName: text('display_name').notNull(),
     parameters: text(),
+    capabilities: text(),
+    pricing: text(),
     enabled: integer({ mode: 'boolean' }).notNull().default(false),
     manual: integer({ mode: 'boolean' }).notNull().default(false),
     discoveryOrder: integer('discovery_order').notNull().default(0),

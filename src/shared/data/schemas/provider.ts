@@ -29,13 +29,14 @@ const ProviderBaseUrlSchema = z
   })
 const ProviderApiKeySchema = z.string().trim().min(1)
 const ProviderHeadersSchema = z.record(z.string(), z.string())
+const HttpHeaderNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/, 'Enter a valid HTTP header name.')
 const ProviderSecretHeaderSchema = z.strictObject({
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(128)
-    .regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/, 'Enter a valid HTTP header name.'),
+  name: HttpHeaderNameSchema,
   secretId: z.uuid(),
   prefix: z.enum(['', 'Bearer ', 'Basic ']).default('')
 })
@@ -143,13 +144,82 @@ const ProviderConfigurationSchema = z.discriminatedUnion('provider', [
       path: ['apiKeySecretId']
     })
 ])
+const THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
+const ThinkingEffortSchema = z.enum(THINKING_EFFORTS)
+
+/**
+ * Snaps a requested reasoning level to the closest allowed effort in `THINKING_EFFORTS`.
+ * On equal distance (for example `medium` with `['low', 'high']`), prefers the higher level.
+ */
+function snapReasoningEffort(
+  requested: (typeof THINKING_EFFORTS)[number],
+  allowed: readonly (typeof THINKING_EFFORTS)[number][]
+): (typeof THINKING_EFFORTS)[number] {
+  const ordered = THINKING_EFFORTS.filter((level) => allowed.includes(level))
+  if (ordered.length === 0) return 'medium'
+  if (ordered.includes(requested)) return requested
+  const requestedIndex = THINKING_EFFORTS.indexOf(requested)
+  let best = ordered[0]
+  let bestIndex = THINKING_EFFORTS.indexOf(best)
+  let bestDistance = Math.abs(bestIndex - requestedIndex)
+  for (let i = 1; i < ordered.length; i += 1) {
+    const candidate = ordered[i]
+    const candidateIndex = THINKING_EFFORTS.indexOf(candidate)
+    const distance = Math.abs(candidateIndex - requestedIndex)
+    if (distance < bestDistance || (distance === bestDistance && candidateIndex > bestIndex)) {
+      best = candidate
+      bestIndex = candidateIndex
+      bestDistance = distance
+    }
+  }
+  return best
+}
+const MAX_EXTRA_BODY_BYTES = 8 * 1024
+const extraBodyEncoder = new TextEncoder()
+
+const ModelCustomHeadersSchema = z
+  .record(
+    HttpHeaderNameSchema,
+    z
+      .string()
+      .max(1024, 'Header values must be 1,024 characters or fewer.')
+      .refine((value) => !/[\r\n]/.test(value), 'Header values cannot contain line breaks.')
+  )
+  .refine(
+    (headers) => Object.keys(headers).length <= 16,
+    'Up to 16 custom headers are supported per model.'
+  )
+  .refine(
+    (headers) =>
+      new Set(Object.keys(headers).map((key) => key.toLowerCase())).size ===
+      Object.keys(headers).length,
+    'Duplicate custom header name.'
+  )
+
+const ModelExtraBodySchema = z
+  .record(z.string(), z.json())
+  .refine(
+    (value) => extraBodyEncoder.encode(JSON.stringify(value)).byteLength <= MAX_EXTRA_BODY_BYTES,
+    'Extra request body must be 8 KiB or smaller.'
+  )
+
 const ProviderModelIdSchema = z.string().trim().min(1)
 const ModelDisplayNameSchema = z.string().trim().min(1)
 const ModelParametersSchema = z
   .object({
     contextWindow: z.number().int().min(2).optional(),
     maxTokens: ProviderMaxTokensSchema.optional(),
-    temperature: z.number().min(0).max(2).optional()
+    temperature: z.number().finite().min(0).max(2).optional(),
+    topP: z.number().finite().min(0).max(1).optional(),
+    topK: z.number().int().min(1).max(500).optional(),
+    frequencyPenalty: z.number().finite().min(-2).max(2).optional(),
+    presencePenalty: z.number().finite().min(-2).max(2).optional(),
+    stopSequences: z.array(z.string().min(1).max(256)).max(8).optional(),
+    seed: z.number().int().optional(),
+    useMaxCompletionTokens: z.boolean().optional(),
+    thinkingBudget: z.number().int().min(1024).max(262_144).optional(),
+    customHeaders: ModelCustomHeadersSchema.optional(),
+    extraBody: ModelExtraBodySchema.optional()
   })
   .refine(
     ({ contextWindow, maxTokens }) =>
@@ -159,12 +229,35 @@ const ModelParametersSchema = z
       path: ['maxTokens']
     }
   )
+
+const ModelCapabilitiesSchema = z.object({
+  vision: z.boolean().optional(),
+  toolCalling: z.boolean().optional(),
+  reasoning: z.boolean().optional(),
+  reasoningLevels: z
+    .array(ThinkingEffortSchema)
+    .min(1)
+    .max(4)
+    .refine((levels) => new Set(levels).size === levels.length, 'Duplicate reasoning level.')
+    .optional()
+})
+
+const PricePerMTokSchema = z.number().finite().nonnegative().max(100_000)
+const ModelPricingSchema = z.object({
+  inputPerMTok: PricePerMTokSchema.optional(),
+  outputPerMTok: PricePerMTokSchema.optional(),
+  cacheReadPerMTok: PricePerMTokSchema.optional(),
+  cacheWritePerMTok: PricePerMTokSchema.optional()
+})
+
 const ModelEntrySchema = z.object({
   id: ModelEntryIdSchema,
   provider: ModelProviderSchema,
   modelId: ProviderModelIdSchema,
   displayName: ModelDisplayNameSchema,
   parameters: ModelParametersSchema.optional(),
+  capabilities: ModelCapabilitiesSchema.optional(),
+  pricing: ModelPricingSchema.optional(),
   enabled: z.boolean().default(false),
   manual: z.boolean().optional()
 })
@@ -205,13 +298,17 @@ const ProviderLibrarySchema = ProviderLibraryDraftSchema.refine(
   { message: 'Selected model must exist in the library.', path: ['selectedModelId'] }
 )
 
+type ModelCapabilities = z.infer<typeof ModelCapabilitiesSchema>
 type ModelEntry = z.infer<typeof ModelEntrySchema>
+type ModelParameters = z.infer<typeof ModelParametersSchema>
+type ModelPricing = z.infer<typeof ModelPricingSchema>
 type ModelProvider = z.infer<typeof ModelProviderSchema>
 type CustomProvider = z.infer<typeof CustomProviderSchema>
 type ProviderConfiguration = z.infer<typeof ProviderConfigurationSchema>
 type ProviderSecretHeader = z.infer<typeof ProviderSecretHeaderSchema>
 type ProviderId = z.infer<typeof ProviderIdSchema>
 type ProviderLibrary = z.infer<typeof ProviderLibrarySchema>
+type ThinkingEffort = z.infer<typeof ThinkingEffortSchema>
 
 function toCustomProviderConfiguration(
   provider: Pick<
@@ -275,7 +372,11 @@ function toBuiltinOllamaConfiguration(config: {
 }
 
 export {
+  ModelCapabilitiesSchema,
+  ModelCustomHeadersSchema,
   ModelDisplayNameSchema,
+  ModelExtraBodySchema,
+  ModelPricingSchema,
   CustomProviderApiFormatSchema,
   CustomProviderIconSchema,
   CustomProviderIdSchema,
@@ -296,15 +397,22 @@ export {
   ProviderLibrarySchema,
   ProviderMaxTokensSchema,
   ProviderModelIdSchema,
+  THINKING_EFFORTS,
+  ThinkingEffortSchema,
+  snapReasoningEffort,
   toBuiltinOllamaConfiguration,
   toCustomProviderConfiguration
 }
 export type {
   CustomProvider,
+  ModelCapabilities,
   ModelEntry,
+  ModelParameters,
+  ModelPricing,
   ModelProvider,
   ProviderConfiguration,
   ProviderSecretHeader,
   ProviderId,
-  ProviderLibrary
+  ProviderLibrary,
+  ThinkingEffort
 }

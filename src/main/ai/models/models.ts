@@ -3,11 +3,17 @@ import { createHash } from 'node:crypto'
 import type {
   ChatProviderConfiguration,
   ChatProviderMessage,
+  ChatProviderModelParameters,
   DiscoveredModel,
   ModelReasoningCapabilities,
   ProviderTestResult
 } from '@mico/ai-providers'
-import { createChatProvider, discoverModels, testChatProvider } from '@mico/ai-providers'
+import {
+  applyReasoningCapabilityOverrides,
+  createChatProvider,
+  discoverModels,
+  testChatProvider
+} from '@mico/ai-providers'
 import { ModelSelectionError, type ModelSelection } from '@mico/coding-agent'
 import type { ExecutionProfileSnapshot } from '@mico/coding-agent/contracts'
 import type {
@@ -250,13 +256,14 @@ class Models {
   async testModel({
     configuration,
     modelId,
-    parameters
+    parameters,
+    capabilities
   }: TestModelRequest): Promise<ProviderTestResult> {
     const { resolved, secretValues } = resolveConfigurationSecrets(
       configuration,
       this.#secretResolver
     )
-    const chatConfig = toChatProviderConfiguration(resolved, modelId, parameters)
+    const chatConfig = toChatProviderConfiguration(resolved, modelId, parameters, capabilities)
     const startedAt = performance.now()
     try {
       if (this.#customTestModel) {
@@ -322,11 +329,14 @@ class Models {
     return { ...resolved, provider: this.#providers.get(resolved.configuration) }
   }
 
-  getCapabilities(modelEntryId?: string | null): Promise<ModelReasoningCapabilities | null> {
-    if (modelEntryId === '') return Promise.resolve(null)
+  async getCapabilities(modelEntryId?: string | null): Promise<ModelReasoningCapabilities | null> {
+    if (modelEntryId === '') return null
     const resolved = this.#lookupModelEntry(modelEntryId ?? null)
-    if (!resolved) return Promise.resolve(null)
-    return this.#providers.get(resolved.configuration).getModelCapabilities()
+    if (!resolved) return null
+    const wireParams = resolved.configuration.parameters
+    if (wireParams?.reasoningEnabled === false) return null
+    const base = await this.#providers.get(resolved.configuration).getModelCapabilities()
+    return applyReasoningCapabilityOverrides(base, wireParams)
   }
 
   toProfile(
@@ -338,19 +348,13 @@ class Models {
     if ('apiKey' in safeConfiguration) delete safeConfiguration.apiKey
     // Strip auth/credential header values so rotating a secret never invalidates retry digests.
     if (safeConfiguration.headers) {
-      const sanitizedHeaders: Record<string, string> = {}
-      for (const [key, value] of Object.entries(safeConfiguration.headers)) {
-        const lower = key.toLowerCase()
-        sanitizedHeaders[key] =
-          lower === 'authorization' ||
-          lower === 'x-api-key' ||
-          lower === 'api-key' ||
-          lower.includes('token') ||
-          lower.includes('secret')
-            ? '[REDACTED]'
-            : value
+      safeConfiguration.headers = redactAuthHeaders(safeConfiguration.headers)
+    }
+    if (safeConfiguration.parameters?.customHeaders) {
+      safeConfiguration.parameters = {
+        ...safeConfiguration.parameters,
+        customHeaders: redactAuthHeaders(safeConfiguration.parameters.customHeaders)
       }
-      safeConfiguration.headers = sanitizedHeaders
     }
     return {
       modelEntryId,
@@ -373,17 +377,64 @@ class Models {
     )
     return {
       modelEntryId: entry.modelEntryId,
-      configuration: toChatProviderConfiguration(resolved, entry.modelId, entry.parameters)
+      configuration: toChatProviderConfiguration(
+        resolved,
+        entry.modelId,
+        entry.parameters,
+        entry.capabilities
+      )
     }
   }
+}
+
+function redactAuthHeaders(
+  headers: NonNullable<ChatProviderConfiguration['headers']>
+): NonNullable<ChatProviderConfiguration['headers']> {
+  const entries = Object.entries(headers).map(([key, value]) => {
+    const lower = key.toLowerCase()
+    const redacted =
+      lower === 'authorization' ||
+      lower === 'x-api-key' ||
+      lower === 'api-key' ||
+      lower.includes('token') ||
+      lower.includes('secret')
+        ? '[REDACTED]'
+        : value
+    return [key, redacted] as const
+  })
+  return Object.fromEntries(entries)
+}
+
+/**
+ * Extracts only wire-affecting model parameters and reasoning overrides into
+ * ChatProviderConfiguration so non-wire metadata (pricing, display capability
+ * badges like vision/toolCalling) never alters retry digests or evicts cache.
+ */
+function buildWireParameters(
+  parameters: ModelEntry['parameters'],
+  capabilities: ModelEntry['capabilities']
+): ChatProviderModelParameters | undefined {
+  const wire: ChatProviderModelParameters = {}
+  if (parameters) {
+    Object.assign(wire, parameters)
+  }
+  if (capabilities?.reasoning !== undefined) {
+    wire.reasoningEnabled = capabilities.reasoning
+  }
+  if (capabilities?.reasoningLevels?.length) {
+    wire.reasoningLevels = [...capabilities.reasoningLevels]
+  }
+  return Object.keys(wire).length > 0 ? wire : undefined
 }
 
 function toChatProviderConfiguration(
   configuration: ProviderConfiguration,
   modelId: string,
-  parameters: ModelEntry['parameters']
+  parameters: ModelEntry['parameters'],
+  capabilities?: ModelEntry['capabilities']
 ): ChatProviderConfiguration {
   const { enabled: _enabled, secretHeaders: _secretHeaders, ...rest } = configuration
+  const wireParameters = buildWireParameters(parameters, capabilities)
   if (rest.provider === 'ollama') {
     const config: Extract<ChatProviderConfiguration, { provider: 'ollama' }> = {
       provider: 'ollama',
@@ -391,12 +442,12 @@ function toChatProviderConfiguration(
       modelId
     }
     if (rest.headers) config.headers = rest.headers
-    if (parameters) config.parameters = parameters
+    if (wireParameters) config.parameters = wireParameters
     return config
   }
   const { apiKeySecretId: _apiKeySecretId, ...connection } = rest
   const config: ChatProviderConfiguration = { ...connection, modelId }
-  if (parameters) config.parameters = parameters
+  if (wireParameters) config.parameters = wireParameters
   return config
 }
 

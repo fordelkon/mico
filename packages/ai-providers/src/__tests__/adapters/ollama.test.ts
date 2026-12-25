@@ -275,4 +275,48 @@ describe('Ollama provider', () => {
       tools: [{ type: 'function', function: { name: 'read' } }]
     })
   })
+
+  it('user sets extended sampling options headers and extraBody on Ollama when streaming, then all fields map cleanly', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => new Response('{"done":true}\n'))
+    const provider = createChatProvider(
+      providerConfig({
+        headers: { 'X-Client': 'base' },
+        parameters: {
+          topP: 0.9,
+          topK: 50,
+          frequencyPenalty: 0.4,
+          presencePenalty: 0.2,
+          seed: 7,
+          stopSequences: ['###'],
+          reasoningEnabled: false,
+          customHeaders: { 'x-client': 'override', 'X-Model': 'ollama' },
+          extraBody: { keep_alive: '10m', model: 'hijack', stream: false }
+        }
+      }),
+      streamDependencies(fetch)
+    )
+
+    await expect(provider.getModelCapabilities()).resolves.toBeNull()
+    await collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'high' })))
+
+    const body = await fetchCallRequestBody(fetch, 0)
+    expect(body).toMatchObject({
+      model: 'qwen3',
+      stream: true,
+      keep_alive: '10m',
+      options: {
+        top_p: 0.9,
+        top_k: 50,
+        frequency_penalty: 0.4,
+        presence_penalty: 0.2,
+        seed: 7,
+        stop: ['###']
+      }
+    })
+    expect(body).not.toHaveProperty('think')
+    expect(fetchCallHeaders(fetch, 0).get('x-client')).toBe('override')
+    expect(fetchCallHeaders(fetch, 0).get('x-model')).toBe('ollama')
+  })
 })

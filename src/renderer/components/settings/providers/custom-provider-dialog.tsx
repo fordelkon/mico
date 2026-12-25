@@ -31,10 +31,21 @@ import {
   ProviderBaseUrlSchema,
   ProviderHeadersSchema
 } from '@shared/data/schemas/provider'
+import type { SecretEntry } from '@shared/ipc/schemas/secrets'
 import { BoxesIcon, ChevronDownIcon, CloudIcon, ServerIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { cleanIpcMessage } from '../ipc-error'
+import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
 import { SettingsAdvancedDisclosure, SettingsAlert } from '../settings-shell'
+import { resolveProviderEndpointPreview } from './provider-endpoint'
+
+type ApiKeySource = 'manual' | 'secret'
+
+const CUSTOM_KEY_SOURCE_OPTIONS: readonly SegmentedOption<ApiKeySource>[] = [
+  { value: 'manual', label: 'Manual key' },
+  { value: 'secret', label: 'Saved secret' }
+]
 
 type CustomProviderIcon = {
   id: string
@@ -367,11 +378,41 @@ function CustomProviderDialog({
   const [customProviderName, setCustomProviderName] = React.useState('')
   const [customProviderBaseUrl, setCustomProviderBaseUrl] = React.useState('')
   const [customProviderApiKey, setCustomProviderApiKey] = React.useState('')
+  const [keySource, setKeySource] = React.useState<ApiKeySource>('manual')
+  const [selectedSecretId, setSelectedSecretId] = React.useState('')
+  const [secrets, setSecrets] = React.useState<SecretEntry[]>([])
   const [customProviderApiFormat, setCustomProviderApiFormat] =
     React.useState<CustomProviderApiFormatValue>('openai-compatible')
   const [customProviderHeaders, setCustomProviderHeaders] = React.useState('')
   const [customProviderError, setCustomProviderError] = React.useState<string | null>(null)
   const [selectedPresetId, setSelectedPresetId] = React.useState<string>('custom')
+
+  React.useEffect(() => {
+    const secretsApi = window.api?.secrets
+    if (!open || !secretsApi) return
+    let active = true
+    void secretsApi
+      .manage({ action: 'list' })
+      .then((result) => {
+        if (active) setSecrets(result.entries)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [open])
+
+  const endpointPreview = resolveProviderEndpointPreview(
+    customProviderApiFormat,
+    customProviderBaseUrl
+  )
+  const secretOptions = React.useMemo(
+    () => [
+      { value: '', label: secrets.length ? 'Choose a saved secret…' : 'No saved secrets yet' },
+      ...secrets.map((entry) => ({ value: entry.id, label: entry.name }))
+    ],
+    [secrets]
+  )
 
   const setApiFormat = (apiFormat: CustomProviderApiFormatValue): void => {
     setCustomProviderApiFormat(apiFormat)
@@ -392,6 +433,8 @@ function CustomProviderDialog({
     setCustomProviderName('')
     setCustomProviderBaseUrl('')
     setCustomProviderApiKey('')
+    setKeySource('manual')
+    setSelectedSecretId('')
     setCustomProviderApiFormat('openai-compatible')
     setCustomProviderHeaders('')
     setCustomProviderError(null)
@@ -431,7 +474,8 @@ function CustomProviderDialog({
 
     const result = CustomProviderInputSchema.safeParse({
       apiFormat: customProviderApiFormat,
-      apiKey: customProviderApiKey.trim() || undefined,
+      apiKey: keySource === 'manual' ? customProviderApiKey.trim() || undefined : undefined,
+      apiKeySecretId: keySource === 'secret' ? selectedSecretId || undefined : undefined,
       baseUrl: baseUrlResult.data,
       headers,
       icon: customProviderIcon,
@@ -449,9 +493,7 @@ function CustomProviderDialog({
       handleOpenChange(false)
       onAdded(provider.id)
     } catch (error) {
-      setCustomProviderError(
-        error instanceof Error ? error.message : 'Unable to add the custom provider.'
-      )
+      setCustomProviderError(cleanIpcMessage(error, 'Unable to add the custom provider.'))
     }
   }
 
@@ -522,19 +564,51 @@ function CustomProviderDialog({
                 type="url"
                 value={customProviderBaseUrl}
               />
+              {endpointPreview ? (
+                <p
+                  className="truncate font-mono text-[11px] text-text-tertiary"
+                  title={endpointPreview}
+                >
+                  Resolved endpoint: {endpointPreview}
+                </p>
+              ) : null}
             </Field>
             <Field>
-              <FieldLabel htmlFor="custom-provider-api-key">API key (optional)</FieldLabel>
-              <Input
-                autoComplete="off"
-                className="font-mono"
-                id="custom-provider-api-key"
-                ink={false}
-                onChange={(event) => setCustomProviderApiKey(event.target.value)}
-                placeholder="your-api-key"
-                type="password"
-                value={customProviderApiKey}
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLabel htmlFor="custom-provider-api-key">API key (optional)</FieldLabel>
+                <SettingsSegmentedControl
+                  aria-label="API key source"
+                  onValueChange={(next) => {
+                    setKeySource(next)
+                    if (next === 'secret') setCustomProviderApiKey('')
+                    else setSelectedSecretId('')
+                  }}
+                  options={CUSTOM_KEY_SOURCE_OPTIONS}
+                  value={keySource}
+                />
+              </div>
+              {keySource === 'manual' ? (
+                <Input
+                  autoComplete="off"
+                  className="font-mono"
+                  id="custom-provider-api-key"
+                  ink={false}
+                  onChange={(event) => setCustomProviderApiKey(event.target.value)}
+                  placeholder="your-api-key"
+                  type="password"
+                  value={customProviderApiKey}
+                />
+              ) : (
+                <RadioSelect
+                  aria-label="Saved API key secret"
+                  className="w-full justify-between [&_span]:truncate"
+                  disabled={secrets.length === 0}
+                  ink={false}
+                  onValueChange={setSelectedSecretId}
+                  options={secretOptions}
+                  value={selectedSecretId}
+                />
+              )}
             </Field>
             <fieldset aria-label="API format" className="space-y-1.5">
               <legend className="text-sm font-medium text-foreground">API format</legend>

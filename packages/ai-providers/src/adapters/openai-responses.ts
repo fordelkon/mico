@@ -29,7 +29,11 @@ import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import { clampPromptCacheKey } from '../replay/identifiers'
-import { createOpenAIRequestHeaders } from '../transport/request-context'
+import {
+  applyExtraBody,
+  createOpenAIRequestHeaders,
+  mergeHeaderRecords
+} from '../transport/request-context'
 
 type OpenAIResponsesConfiguration = Extract<
   ChatProviderConfiguration,
@@ -135,6 +139,7 @@ type OpenAIResponsesRequest = {
   tools?: ReturnType<typeof toTools>
   max_output_tokens?: number
   temperature?: number
+  top_p?: number
   prompt_cache_key?: string
   prompt_cache_retention?: '24h'
   include?: Array<'reasoning.encrypted_content'>
@@ -256,12 +261,15 @@ function createOpenAIResponsesProvider(
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
+      customHeaders,
+      extraBody,
       maxTokens,
       messages,
       sessionId,
       temperature,
       toolChoice,
       tools,
+      topP,
       thinkingEffort,
       signal,
       onPerformanceMetrics
@@ -283,7 +291,10 @@ function createOpenAIResponsesProvider(
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const promptCacheRetention = cacheRetention === 'long' ? ('24h' as const) : undefined
-      const includeEncryptedReasoning = !previousResponse && thinkingEffort !== 'none'
+      const includeEncryptedReasoning =
+        !previousResponse &&
+        thinkingEffort !== 'none' &&
+        configuration.parameters?.reasoningEnabled !== false
       const features: OptionalRequestFeature[] = []
       if (tools?.length && toolChoice === 'none') features.push('toolChoiceNone')
       if (promptCacheRetention) features.push('promptCacheRetention')
@@ -291,6 +302,7 @@ function createOpenAIResponsesProvider(
       if (includeEncryptedReasoning) features.push('reasoningEncryptedContent')
 
       const serializedInput = toOpenAIInput(inputMessages, { includeEncryptedReasoning })
+      const mergedHeaders = mergeHeaderRecords(configuration.headers, customHeaders)
 
       // Responses uses a different stream vocabulary from Chat Completions, so
       // reasoning summaries and output text are parsed from response.* events below.
@@ -315,8 +327,11 @@ function createOpenAIResponsesProvider(
           }
           if (maxTokens !== undefined) body.max_output_tokens = maxTokens
           const reasoningEnabled = variant.includeThinking && thinkingEffort !== 'none'
-          // Reasoning models reject explicit temperature when reasoning is enabled.
-          if (temperature !== undefined && !reasoningEnabled) body.temperature = temperature
+          // Reasoning models reject explicit sampling controls when reasoning is enabled.
+          if (!reasoningEnabled) {
+            if (temperature !== undefined) body.temperature = temperature
+            if (topP !== undefined) body.top_p = topP
+          }
           if (promptCacheKey && !variant.disabledFeatures?.has('promptCacheKey')) {
             body.prompt_cache_key = promptCacheKey
           }
@@ -333,13 +348,13 @@ function createOpenAIResponsesProvider(
 
           const headers = createOpenAIRequestHeaders({
             apiKey: configuration.apiKey,
-            headers: configuration.headers,
+            headers: mergedHeaders,
             sessionId: promptCacheKey
           })
           return dependencies.fetch(responsesUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(body),
+            body: JSON.stringify(applyExtraBody(body, extraBody)),
             signal
           })
         }

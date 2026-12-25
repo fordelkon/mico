@@ -1,5 +1,9 @@
 import type { ProviderMetadata, UIMessageChunk } from 'ai'
 
+const THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
+
+type ThinkingEffort = (typeof THINKING_EFFORTS)[number]
+
 const THINKING_SELECTIONS = [
   'default',
   'none',
@@ -16,6 +20,20 @@ type ThinkingSelection = (typeof THINKING_SELECTIONS)[number]
 
 type JsonValue = boolean | JsonObject | JsonValue[] | null | number | string
 type JsonObject = { [key: string]: JsonValue }
+
+type ModelCapabilitiesMetadata = {
+  vision?: boolean
+  toolCalling?: boolean
+  reasoning?: boolean
+  reasoningLevels?: ThinkingEffort[]
+}
+
+type ModelPricingMetadata = {
+  inputPerMTok?: number
+  outputPerMTok?: number
+  cacheReadPerMTok?: number
+  cacheWritePerMTok?: number
+}
 
 type ModelReasoningCapabilities = {
   availability?: 'supported' | 'unknown'
@@ -89,16 +107,44 @@ type ChatProviderTool = { name: string; description: string; inputSchema: JsonOb
 
 type ChatToolChoice = 'auto' | 'none'
 
+type ChatProviderModelParameters = {
+  contextWindow?: number
+  maxTokens?: number
+  temperature?: number
+  topP?: number
+  topK?: number
+  frequencyPenalty?: number
+  presencePenalty?: number
+  stopSequences?: string[]
+  seed?: number
+  useMaxCompletionTokens?: boolean
+  thinkingBudget?: number
+  reasoningEnabled?: boolean
+  reasoningLevels?: ThinkingEffort[]
+  customHeaders?: Record<string, string>
+  extraBody?: JsonObject
+}
+
 type ChatProviderStreamInput = {
   cacheRetention?: CacheRetention
   collectPerformanceMetrics?: boolean
+  customHeaders?: Record<string, string>
+  extraBody?: JsonObject
+  frequencyPenalty?: number
   maxTokens?: number
   messages: ChatProviderMessage[]
+  presencePenalty?: number
+  seed?: number
   sessionId?: string
+  stopSequences?: string[]
   temperature?: number
+  thinkingBudget?: number
   toolChoice?: ChatToolChoice
   tools?: readonly ChatProviderTool[]
+  topK?: number
+  topP?: number
   thinkingEffort: ThinkingSelection
+  useMaxCompletionTokens?: boolean
   signal: AbortSignal
   onPerformanceMetrics?: (metrics: ProviderPerformanceMetrics) => void
 }
@@ -129,11 +175,7 @@ function providerFinish(input: Omit<ProviderFinish, 'type'>): ProviderFinish {
 }
 
 type ChatProviderConfiguration = ChatProviderConnection & {
-  parameters?: {
-    contextWindow?: number
-    maxTokens?: number
-    temperature?: number
-  }
+  parameters?: ChatProviderModelParameters
 }
 
 type ChatProviderConnection =
@@ -167,7 +209,14 @@ type ChatProviderConnection =
     }
 
 type DiscoverableProviderId = ChatProviderConfiguration['provider']
-type DiscoveredModel = { modelId: string; displayName: string }
+type DiscoveredModel = {
+  modelId: string
+  displayName: string
+  contextWindow?: number
+  maxTokens?: number
+  capabilities?: ModelCapabilitiesMetadata
+  pricing?: ModelPricingMetadata
+}
 type ModelDiscoveryInput = {
   provider: DiscoverableProviderId
   baseUrl: string
@@ -182,7 +231,7 @@ type ChatProviderDependencies = {
   createId: () => string
 }
 
-export { THINKING_SELECTIONS, isProviderFinish, providerFinish }
+export { THINKING_EFFORTS, THINKING_SELECTIONS, isProviderFinish, providerFinish }
 export type {
   CacheRetention,
   ChatProvider,
@@ -190,6 +239,7 @@ export type {
   ChatProviderConfiguration,
   ChatProviderDependencies,
   ChatProviderMessage,
+  ChatProviderModelParameters,
   ChatProviderReasoningPart,
   ChatProviderTextPart,
   ChatProviderTool,
@@ -202,8 +252,10 @@ export type {
   DiscoverableProviderId,
   JsonObject,
   JsonValue,
+  ModelCapabilitiesMetadata,
   ModelDiscoveryDependencies,
   ModelDiscoveryInput,
+  ModelPricingMetadata,
   ModelReasoningCapabilities,
   ProviderPerformanceMetrics,
   ProviderContinuation,
@@ -212,5 +264,6 @@ export type {
   ProviderTestResult,
   ProviderStreamPart,
   ProviderUsage,
+  ThinkingEffort,
   ThinkingSelection
 }

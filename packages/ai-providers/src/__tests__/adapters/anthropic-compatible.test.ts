@@ -1074,4 +1074,74 @@ describe('Anthropic-compatible provider', () => {
     })
     expect(fetch).toHaveBeenCalledTimes(4)
   })
+
+  it('user tunes Anthropic sampling stop sequences headers and extraBody when thinking is off, then temperature excludes top_p', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
+    const withTemp = createChatProvider(
+      providerConfig({
+        headers: { 'X-Origin': 'provider' },
+        parameters: {
+          temperature: 0.5,
+          topP: 0.9,
+          topK: 40,
+          stopSequences: ['DONE'],
+          customHeaders: { 'x-origin': 'model', 'X-Tag': 'v1' },
+          extraBody: { metadata: { user_id: 'u1' }, model: 'wrong', stream: false }
+        }
+      }),
+      streamDependencies(fetch)
+    )
+    const withTopPOnly = createChatProvider(
+      providerConfig({ parameters: { topP: 0.85, topK: 32 } }),
+      streamDependencies(fetch)
+    )
+
+    await collect(await withTemp.stream(streamInput('Hi', { thinkingEffort: 'none' })))
+    await collect(await withTopPOnly.stream(streamInput('Hi', { thinkingEffort: 'none' })))
+
+    const firstBody = await fetchCallRequestBody(fetch, 0)
+    expect(firstBody).toMatchObject({
+      model: 'claude',
+      stream: true,
+      temperature: 0.5,
+      top_k: 40,
+      stop_sequences: ['DONE'],
+      metadata: { user_id: 'u1' }
+    })
+    expect(firstBody).not.toHaveProperty('top_p')
+    expect(fetchCallHeaders(fetch, 0).get('x-origin')).toBe('model')
+    expect(fetchCallHeaders(fetch, 0).get('x-tag')).toBe('v1')
+
+    const secondBody = await fetchCallRequestBody(fetch, 1)
+    expect(secondBody).toMatchObject({ top_p: 0.85, top_k: 32 })
+    expect(secondBody).not.toHaveProperty('temperature')
+  })
+
+  it('user sets explicit thinkingBudget on Anthropic when maxTokens is omitted or capped, then budget stays below max_tokens', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => new Response('event: message_stop\ndata: {}\n\n'))
+    const autoMax = createChatProvider(
+      providerConfig({ parameters: { thinkingBudget: 16_384 } }),
+      streamDependencies(fetch)
+    )
+    const cappedMax = createChatProvider(
+      providerConfig({ parameters: { maxTokens: 8_192, thinkingBudget: 32_768 } }),
+      streamDependencies(fetch)
+    )
+
+    await collect(await autoMax.stream(streamInput('Think.', { thinkingEffort: 'high' })))
+    await collect(await cappedMax.stream(streamInput('Think.', { thinkingEffort: 'high' })))
+
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      max_tokens: 17_408,
+      thinking: { type: 'enabled', budget_tokens: 16_384 }
+    })
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      max_tokens: 8_192,
+      thinking: { type: 'enabled', budget_tokens: 7_168 }
+    })
+  })
 })

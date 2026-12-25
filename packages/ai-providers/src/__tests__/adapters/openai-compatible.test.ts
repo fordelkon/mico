@@ -703,4 +703,103 @@ describe('OpenAI-compatible provider', () => {
       { type: 'text-end', id: 'part' }
     ])
   })
+
+  it('user tunes sampling penalties stop sequences and overrides when streaming, then Chat Completions sends them safely', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(
+        async () =>
+          new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          )
+      )
+    const provider = createChatProvider(
+      providerConfig({
+        headers: { 'X-Shared': 'provider', 'X-Provider': '1' },
+        parameters: {
+          maxTokens: 2048,
+          useMaxCompletionTokens: true,
+          temperature: 0.4,
+          topP: 0.9,
+          frequencyPenalty: 0.5,
+          presencePenalty: -0.2,
+          stopSequences: ['END', 'STOP'],
+          seed: 42,
+          customHeaders: { 'x-shared': 'model', 'X-Model': '2' },
+          extraBody: {
+            chat_template_kwargs: { enable_thinking: false },
+            model: 'hijack',
+            stream: false
+          }
+        }
+      }),
+      streamDependencies(fetch)
+    )
+
+    await collect(await provider.stream(streamInput('Hi', { thinkingEffort: 'none' })))
+    await collect(await provider.stream(streamInput('Think', { thinkingEffort: 'high' })))
+
+    const plainBody = await fetchCallRequestBody(fetch, 0)
+    expect(plainBody).toMatchObject({
+      model: 'model',
+      stream: true,
+      max_completion_tokens: 2048,
+      temperature: 0.4,
+      top_p: 0.9,
+      frequency_penalty: 0.5,
+      presence_penalty: -0.2,
+      stop: ['END', 'STOP'],
+      seed: 42,
+      chat_template_kwargs: { enable_thinking: false }
+    })
+    expect(plainBody).not.toHaveProperty('max_tokens')
+
+    const headers = fetchCallHeaders(fetch, 0)
+    expect(headers.get('x-shared')).toBe('model')
+    expect(headers.get('x-provider')).toBe('1')
+    expect(headers.get('x-model')).toBe('2')
+
+    const reasoningBody = await fetchCallRequestBody(fetch, 1)
+    expect(reasoningBody).not.toHaveProperty('temperature')
+    expect(reasoningBody).not.toHaveProperty('top_p')
+    expect(reasoningBody).toMatchObject({
+      frequency_penalty: 0.5,
+      presence_penalty: -0.2,
+      stop: ['END', 'STOP'],
+      seed: 42,
+      reasoning_effort: 'high'
+    })
+  })
+
+  it('user disables reasoning or restricts levels on Chat Completions when streaming, then reasoning params match', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(
+        async () =>
+          new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          )
+      )
+    const disabledProvider = createChatProvider(
+      providerConfig({ parameters: { reasoningEnabled: false, temperature: 0.5, topP: 0.8 } }),
+      streamDependencies(fetch)
+    )
+    await expect(disabledProvider.getModelCapabilities()).resolves.toBeNull()
+    await collect(await disabledProvider.stream(streamInput('Hi', { thinkingEffort: 'high' })))
+    const disabledBody = await fetchCallRequestBody(fetch, 0)
+    expect(disabledBody).not.toHaveProperty('reasoning_effort')
+    expect(disabledBody).toMatchObject({ temperature: 0.5, top_p: 0.8 })
+
+    const subsetProvider = createChatProvider(
+      providerConfig({ parameters: { reasoningLevels: ['low', 'high'] } }),
+      streamDependencies(fetch)
+    )
+    await expect(subsetProvider.getModelCapabilities()).resolves.toEqual({
+      availability: 'unknown',
+      selectableEfforts: ['none', 'low', 'high'],
+      defaultEffort: 'high'
+    })
+    await collect(await subsetProvider.stream(streamInput('Hi', { thinkingEffort: 'xhigh' })))
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({ reasoning_effort: 'high' })
+  })
 })

@@ -40,10 +40,11 @@ import {
   toCustomProviderConfiguration
 } from '@shared/data/schemas/provider'
 import type { ProviderTestResult } from '@shared/ipc/schemas/providers'
-import type { SecretEntry } from '@shared/ipc/schemas/secrets'
+import { type SecretEntry, SecretNameSchema, SecretValueSchema } from '@shared/ipc/schemas/secrets'
 import {
   ArrowRightIcon,
   CheckCircle2Icon,
+  ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
   PlusIcon,
@@ -52,6 +53,7 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 
+import { cleanIpcMessage } from '../ipc-error'
 import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import {
@@ -65,6 +67,11 @@ import {
   customProviderApiFormats,
   ProviderIconPicker
 } from './custom-provider-dialog'
+import {
+  findProviderApiKeyLink,
+  resolveProviderEndpointPreview,
+  suggestSecretName
+} from './provider-endpoint'
 import { ProviderModelsSection } from './provider-models-section'
 import { ProviderTestMenu, type ProviderTestState } from './provider-test-menu'
 
@@ -286,11 +293,17 @@ function ProvidersSection({
   }>({})
   const [status, setStatus] = React.useState<ProviderStatus>(null)
   const [preferredKeyMode, setPreferredKeyMode] = React.useState<ApiKeySource | null>(null)
+  const [isCreatingSecret, setIsCreatingSecret] = React.useState(false)
+  const [newSecretName, setNewSecretName] = React.useState('')
+  const [newSecretValue, setNewSecretValue] = React.useState('')
+  const [newSecretError, setNewSecretError] = React.useState<string | null>(null)
+  const [savingSecret, setSavingSecret] = React.useState(false)
 
   React.useEffect(() => {
     let active = true
-    if (!window.api?.secrets?.manage) return
-    void window.api.secrets
+    const secretsApi = window.api?.secrets
+    if (!secretsApi) return
+    void secretsApi
       .manage({ action: 'list' })
       .then((result) => {
         if (active) setSecrets(result.entries)
@@ -348,24 +361,77 @@ function ProvidersSection({
     apiKeySecretId && secrets.length > 0 && !secrets.some((entry) => entry.id === apiKeySecretId)
   )
 
+  const displayedBaseUrl = fieldText.baseUrl ?? customProvider?.baseUrl ?? configuration.baseUrl
+  const endpointPreview = !fieldErrors.baseUrl
+    ? resolveProviderEndpointPreview(providerConfiguration.provider, displayedBaseUrl)
+    : null
+  const apiKeyLink = customProvider
+    ? findProviderApiKeyLink(displayedBaseUrl, customProvider.icon)
+    : null
+
+  const openInlineNewSecret = (): void => {
+    setNewSecretName(suggestSecretName(providerLabel))
+    setNewSecretValue('')
+    setNewSecretError(null)
+    setIsCreatingSecret(true)
+  }
+
+  const createInlineSecret = async (): Promise<void> => {
+    const secretsApi = window.api?.secrets
+    if (savingSecret || !secretsApi) return
+    const nameResult = SecretNameSchema.safeParse(newSecretName)
+    if (!nameResult.success) {
+      setNewSecretError(nameResult.error.issues[0]?.message ?? 'Enter a valid secret name.')
+      return
+    }
+    const valueResult = SecretValueSchema.safeParse(newSecretValue)
+    if (!valueResult.success) {
+      setNewSecretError(valueResult.error.issues[0]?.message ?? 'Enter a secret value.')
+      return
+    }
+    setSavingSecret(true)
+    setNewSecretError(null)
+    try {
+      const result = await secretsApi.manage({
+        action: 'save',
+        name: nameResult.data,
+        description: '',
+        value: valueResult.data
+      })
+      setSecrets(result.entries)
+      const created = result.entries.find((entry) => entry.name === nameResult.data)
+      if (created && customProvider) {
+        saveCustomProvider({ apiKey: undefined, apiKeySecretId: created.id })
+      }
+      setIsCreatingSecret(false)
+      setNewSecretName('')
+      setNewSecretValue('')
+    } catch (error) {
+      setNewSecretError(cleanIpcMessage(error, 'Could not save secret.'))
+    } finally {
+      setSavingSecret(false)
+    }
+  }
+
   const testModel = async (modelId: string): Promise<void> => {
     setIsTestingModel(true)
     setStatus(null)
     setTestState('testing')
 
     try {
-      const parameters = models.find((model) => model.modelId === modelId)?.parameters
+      const targetModel = models.find((model) => model.modelId === modelId)
       const metrics = await window.api.providers.testModel({
         configuration: providerConfiguration,
         modelId,
-        parameters
+        parameters: targetModel?.parameters,
+        capabilities: targetModel?.capabilities
       })
       setStatus({ kind: 'success', message: `${modelId} ready`, metrics })
       setTestState('success')
     } catch (error) {
       setStatus({
         kind: 'error',
-        message: error instanceof Error ? error.message : 'The provider returned an unknown error.'
+        message: cleanIpcMessage(error, 'The provider returned an unknown error.')
       })
       setTestState('error')
     } finally {
@@ -588,6 +654,7 @@ function ProvidersSection({
         ) : null}
         <div className="mt-5 space-y-7">
           <SettingsSectionCard
+            anchorId="settings-providers-connection"
             contentClassName="overflow-hidden rounded-xl"
             padded={false}
             aria-label="Connection"
@@ -640,6 +707,14 @@ function ProvidersSection({
                 <FieldError id={`${providerId}-base-url-error`} ink={false}>
                   {fieldErrors.baseUrl}
                 </FieldError>
+                {endpointPreview ? (
+                  <p
+                    className="truncate font-mono text-[11px] text-text-tertiary"
+                    title={endpointPreview}
+                  >
+                    Resolved endpoint: {endpointPreview}
+                  </p>
+                ) : null}
               </Field>
               {customProvider ? (
                 <>
@@ -705,19 +780,93 @@ function ProvidersSection({
                             options={secretOptions}
                             value={customProvider.apiKeySecretId ?? ''}
                           />
+                          {window.api?.secrets ? (
+                            <Button
+                              ink={false}
+                              onClick={() => {
+                                if (isCreatingSecret) setIsCreatingSecret(false)
+                                else openInlineNewSecret()
+                              }}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              <PlusIcon aria-hidden="true" className="size-3.5" />
+                              New secret
+                            </Button>
+                          ) : null}
                           {navigate ? (
                             <Button
                               ink={false}
                               onClick={() => navigate('secrets')}
                               size="sm"
                               type="button"
-                              variant="outline"
+                              variant="ghost"
                             >
                               Manage secrets
                               <ArrowRightIcon className="size-3.5" />
                             </Button>
                           ) : null}
                         </div>
+                        {isCreatingSecret ? (
+                          <div className="space-y-2.5 rounded-lg border border-border-subtle bg-surface-well p-3">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <Input
+                                aria-label="New secret name"
+                                className="h-8 font-mono text-xs"
+                                disabled={savingSecret}
+                                ink={false}
+                                onChange={(event) => {
+                                  setNewSecretName(event.target.value)
+                                  setNewSecretError(null)
+                                }}
+                                placeholder="OPENAI_API_KEY"
+                                value={newSecretName}
+                              />
+                              <Input
+                                aria-label="New secret value"
+                                autoComplete="off"
+                                className="h-8 font-mono text-xs"
+                                disabled={savingSecret}
+                                ink={false}
+                                onChange={(event) => {
+                                  setNewSecretValue(event.target.value)
+                                  setNewSecretError(null)
+                                }}
+                                placeholder="Paste API key value"
+                                type="password"
+                                value={newSecretValue}
+                              />
+                            </div>
+                            {newSecretError ? (
+                              <p className="text-xs text-danger" role="alert">
+                                {newSecretError}
+                              </p>
+                            ) : null}
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                disabled={savingSecret}
+                                ink={false}
+                                onClick={() => setIsCreatingSecret(false)}
+                                size="xs"
+                                type="button"
+                                variant="ghost"
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                disabled={savingSecret || !newSecretName.trim() || !newSecretValue}
+                                ink={false}
+                                onClick={() => void createInlineSecret()}
+                                size="xs"
+                                type="button"
+                                variant="default"
+                              >
+                                {savingSecret ? 'Saving…' : 'Save secret'}
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
                         {missingBoundSecret ? (
                           <SettingsAlert role="note" variant="warning">
                             The previously bound secret was deleted. Choose another secret or switch
@@ -726,6 +875,20 @@ function ProvidersSection({
                         ) : null}
                       </div>
                     )}
+                    {apiKeyLink ? (
+                      <p className="text-xs text-text-tertiary">
+                        Get API key from{' '}
+                        <a
+                          className="inline-flex items-center gap-1 font-medium text-brand hover:underline"
+                          href={apiKeyLink.url}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          <span>{apiKeyLink.label}</span>
+                          <ExternalLinkIcon aria-hidden="true" className="size-3" />
+                        </a>
+                      </p>
+                    ) : null}
                   </Field>
                   <fieldset aria-label="API format" className="space-y-1.5">
                     <legend className="text-sm font-medium text-foreground">API format</legend>

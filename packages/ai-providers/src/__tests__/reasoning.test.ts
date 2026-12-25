@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveThinkingSelection } from '../index'
+import {
+  applyReasoningCapabilityOverrides,
+  type ModelReasoningCapabilities,
+  resolveThinkingSelection,
+  snapReasoningLevel
+} from '../index'
 
 describe('reasoning capabilities', () => {
   it.each([
@@ -21,5 +26,37 @@ describe('reasoning capabilities', () => {
 
   it('user gets no thinking when capabilities are missing, then the selection is none', () => {
     expect(resolveThinkingSelection('xhigh', null)).toBe('none')
+  })
+
+  it('user snaps unavailable reasoning efforts when a subset is configured, then ties prefer higher effort', () => {
+    expect(snapReasoningLevel('xhigh', ['low', 'medium', 'high'])).toBe('high')
+    expect(snapReasoningLevel('medium', ['low', 'high'])).toBe('high')
+    expect(snapReasoningLevel('low', ['high', 'xhigh'])).toBe('high')
+    expect(snapReasoningLevel('medium', ['low', 'medium', 'high'])).toBe('medium')
+  })
+
+  it('user disables or restricts reasoning via model overrides when resolving capabilities, then effective levels update', () => {
+    const base: ModelReasoningCapabilities = {
+      availability: 'unknown',
+      selectableEfforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+      defaultEffort: 'medium'
+    }
+
+    expect(applyReasoningCapabilityOverrides(base, { reasoningEnabled: false })).toBeNull()
+    expect(applyReasoningCapabilityOverrides(base, { reasoningLevels: ['low', 'high'] })).toEqual({
+      availability: 'unknown',
+      selectableEfforts: ['none', 'low', 'high'],
+      defaultEffort: 'high'
+    })
+    expect(
+      applyReasoningCapabilityOverrides(null, {
+        reasoningEnabled: true,
+        reasoningLevels: ['high']
+      })
+    ).toEqual({
+      availability: 'supported',
+      selectableEfforts: ['none', 'high'],
+      defaultEffort: 'high'
+    })
   })
 })

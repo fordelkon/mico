@@ -892,4 +892,40 @@ describe('OpenAI Responses provider', () => {
       parts.filter((part) => part.type === 'tool-input-available').map((part) => part.toolCallId)
     ).toEqual(['call_done'])
   })
+
+  it('user configures topP headers extraBody and disables reasoning when calling Responses, then wire payload obeys overrides', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => sseResponse('event: response.completed\ndata: {}\n\n'))
+    const provider = createChatProvider(
+      providerConfig({
+        modelId: 'gpt-5.2',
+        headers: { 'X-Env': 'provider' },
+        parameters: {
+          temperature: 0.6,
+          topP: 0.9,
+          reasoningEnabled: false,
+          customHeaders: { 'x-env': 'model', 'X-Trace': 'abc' },
+          extraBody: { service_tier: 'flex', model: 'override', stream: false }
+        }
+      }),
+      streamDependencies(fetchMock)
+    )
+
+    await expect(provider.getModelCapabilities()).resolves.toBeNull()
+    await collect(await provider.stream(streamInput('Plain.', { thinkingEffort: 'high' })))
+
+    const body = await fetchCallRequestBody(fetchMock, 0)
+    expect(body).toMatchObject({
+      model: 'gpt-5.2',
+      stream: true,
+      temperature: 0.6,
+      top_p: 0.9,
+      service_tier: 'flex'
+    })
+    expect(body).not.toHaveProperty('reasoning')
+    expect(body).not.toHaveProperty('include')
+    expect(fetchCallHeaders(fetchMock, 0).get('x-env')).toBe('model')
+    expect(fetchCallHeaders(fetchMock, 0).get('x-trace')).toBe('abc')
+  })
 })

@@ -20,6 +20,8 @@ type ProviderEndpointDraft = {
 }
 type CatalogModel = {
   parameters?: ModelEntry['parameters']
+  capabilities?: ModelEntry['capabilities']
+  pricing?: ModelEntry['pricing']
   enabled: boolean
   manual?: boolean
   id: string
@@ -36,19 +38,23 @@ type ProviderCatalog = {
   selectedModelId: string | null
   selectedProviderId: ModelProvider | null
 }
+type ModelEntryUpdates = {
+  displayName?: ModelEntry['displayName']
+  parameters?: ModelEntry['parameters']
+  capabilities?: ModelEntry['capabilities']
+  pricing?: ModelEntry['pricing']
+}
 type ProviderLibraryActions = {
   addCustomProvider: (provider: Omit<CustomProvider, 'id'>) => Promise<CustomProvider>
   addModel: (model: AddModelRequest) => Promise<void>
   removeModel: (modelId: string) => Promise<void>
-  updateModel: (
-    id: string,
-    updates: Pick<ModelEntry, 'displayName' | 'parameters'>
-  ) => Promise<void>
+  updateModel: (id: string, updates: ModelEntryUpdates) => Promise<void>
   commitProviderDrafts: () => Promise<void>
   flushLibrary: () => Promise<void>
   removeCustomProvider: (providerId: ModelProvider) => Promise<void>
   selectModel: (modelId: string) => Promise<void>
   selectProvider: (providerId: ModelProvider | null) => Promise<void>
+  setModelsEnabled: (updates: ReadonlyArray<{ id: string; enabled: boolean }>) => Promise<void>
   syncModels: (providerId: ModelProvider, models: DiscoveredModel[]) => Promise<void>
   toggleModel: (model: CatalogModel, enabled: boolean) => Promise<void>
   updateConfiguration: (providerId: ModelProvider, configuration: ProviderEndpointDraft) => void
@@ -108,15 +114,30 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
       ...next.customProviders.filter(({ enabled }) => enabled).map(({ id }) => id)
     ],
     models: next.models.map(
-      ({ displayName, enabled, manual, id, modelId, provider, parameters }) => ({
+      ({
+        displayName,
         enabled,
         manual,
         id,
         modelId,
+        provider,
         parameters,
-        name: displayName || modelId,
-        providerId: provider
-      })
+        capabilities,
+        pricing
+      }) => {
+        const entry: CatalogModel = {
+          enabled,
+          manual,
+          id,
+          modelId,
+          parameters,
+          name: displayName || modelId,
+          providerId: provider
+        }
+        if (capabilities !== undefined) entry.capabilities = capabilities
+        if (pricing !== undefined) entry.pricing = pricing
+        return entry
+      }
     ),
     enabledModelIds: next.models.filter(({ enabled }) => enabled).map(({ id }) => id),
     selectedModelId: next.selectedModelId ?? null,
@@ -136,6 +157,7 @@ const ProviderLibraryActionsContext = React.createContext<ProviderLibraryActions
   removeCustomProvider: unavailable,
   selectModel: async () => undefined,
   selectProvider: async () => undefined,
+  setModelsEnabled: unavailable,
   syncModels: unavailable,
   toggleModel: unavailable,
   updateConfiguration: () => undefined,
@@ -385,7 +407,24 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       mutateStructure(async () => {
         editLibrary((current) => ({
           ...current,
-          models: current.models.map((item) => (item.id === id ? { ...item, ...updates } : item))
+          models: current.models.map((item) => {
+            if (item.id !== id) return item
+            const next: ModelEntry = { ...item }
+            if (updates.displayName !== undefined) next.displayName = updates.displayName
+            if ('parameters' in updates) {
+              if (updates.parameters === undefined) delete next.parameters
+              else next.parameters = updates.parameters
+            }
+            if ('capabilities' in updates) {
+              if (updates.capabilities === undefined) delete next.capabilities
+              else next.capabilities = updates.capabilities
+            }
+            if ('pricing' in updates) {
+              if (updates.pricing === undefined) delete next.pricing
+              else next.pricing = updates.pricing
+            }
+            return next
+          })
         }))
         await autosave.flush()
       }),
@@ -429,6 +468,21 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
         editLibrary((current) => ({
           ...current,
           models: current.models.map((item) => (item.id === model.id ? { ...item, enabled } : item))
+        }))
+      }),
+    [mutateStructure, editLibrary]
+  )
+  const setModelsEnabled = React.useCallback(
+    (updates: ReadonlyArray<{ id: string; enabled: boolean }>) =>
+      mutateStructure(() => {
+        if (updates.length === 0) return
+        const byId = new Map(updates.map((entry) => [entry.id, entry.enabled]))
+        editLibrary((current) => ({
+          ...current,
+          models: current.models.map((item) => {
+            const nextEnabled = byId.get(item.id)
+            return nextEnabled === undefined ? item : { ...item, enabled: nextEnabled }
+          })
         }))
       }),
     [mutateStructure, editLibrary]
@@ -477,6 +531,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       removeCustomProvider,
       selectModel,
       selectProvider,
+      setModelsEnabled,
       syncModels,
       toggleModel,
       updateConfiguration,
@@ -492,6 +547,7 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       removeCustomProvider,
       selectModel,
       selectProvider,
+      setModelsEnabled,
       syncModels,
       toggleModel,
       updateConfiguration,

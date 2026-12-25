@@ -739,4 +739,146 @@ describe('Models', () => {
       await rm(userDataPath, { force: true, recursive: true })
     }
   })
+
+  it('user edits pricing and display capability badges when a profile exists, then retry digest and provider cache stay intact', async () => {
+    const models = await createModels()
+    const entry = await selectOllamaModel(models, 'qwen3:8b')
+    const first = models.resolveForSession(null)
+    const profile = models.toProfile(first.configuration, entry.id, 'high')
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models.getLibrary().models.map((item) =>
+        item.id === entry.id
+          ? {
+              ...item,
+              capabilities: { vision: true, toolCalling: true },
+              pricing: { inputPerMTok: 3, outputPerMTok: 15, cacheReadPerMTok: 0.3 }
+            }
+          : item
+      )
+    })
+
+    const afterMetadataEdit = models.resolveForProfile(profile)
+    expect(afterMetadataEdit.provider).toBe(first.provider)
+    expect(models.getLibrary().models[0]).toMatchObject({
+      capabilities: { vision: true, toolCalling: true },
+      pricing: { inputPerMTok: 3, outputPerMTok: 15, cacheReadPerMTok: 0.3 }
+    })
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models.getLibrary().models.map((item) =>
+        item.id === entry.id
+          ? {
+              ...item,
+              parameters: { topP: 0.9, thinkingBudget: 16_384, extraBody: { keep_alive: '5m' } },
+              capabilities: { vision: true, toolCalling: true, reasoningLevels: ['low', 'high'] }
+            }
+          : item
+      )
+    })
+
+    expect(() => models.resolveForProfile(profile)).toThrow(/configuration changed/)
+    const afterWireEdit = models.resolveForSession(null)
+    expect(afterWireEdit.provider).not.toBe(first.provider)
+    expect(afterWireEdit.configuration.parameters).toEqual({
+      topP: 0.9,
+      thinkingBudget: 16_384,
+      extraBody: { keep_alive: '5m' },
+      reasoningLevels: ['low', 'high']
+    })
+  })
+
+  it('user disables reasoning or restricts levels on a model when reading capabilities, then overrides apply', async () => {
+    const baseCaps: ModelReasoningCapabilities = {
+      availability: 'unknown',
+      selectableEfforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+      defaultEffort: 'medium'
+    }
+    const models = await createModels({
+      createChatProvider: () => createFakeProvider(baseCaps)
+    })
+    const entry = await selectOllamaModel(models, 'qwen3:8b')
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models
+        .getLibrary()
+        .models.map((item) =>
+          item.id === entry.id
+            ? { ...item, capabilities: { reasoning: true, reasoningLevels: ['low', 'high'] } }
+            : item
+        )
+    })
+    expect(await models.getCapabilities(entry.id)).toEqual({
+      availability: 'supported',
+      selectableEfforts: ['none', 'low', 'high'],
+      defaultEffort: 'high'
+    })
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models
+        .getLibrary()
+        .models.map((item) =>
+          item.id === entry.id ? { ...item, capabilities: { reasoning: false } } : item
+        )
+    })
+    expect(await models.getCapabilities(entry.id)).toBeNull()
+  })
+
+  it('user syncs models with discovered metadata when refreshing, then new models seed metadata and edited models keep overrides', async () => {
+    const models = await createModels()
+    await enableOllama(models)
+    await models.syncModels({
+      provider: 'ollama',
+      models: [
+        {
+          modelId: 'claude-sonnet',
+          displayName: 'Claude Sonnet',
+          contextWindow: 200_000,
+          maxTokens: 16_384,
+          capabilities: { vision: true, toolCalling: true, reasoning: true },
+          pricing: { inputPerMTok: 3, outputPerMTok: 15 }
+        }
+      ]
+    })
+
+    const initial = models.getLibrary().models[0]
+    expect(initial).toMatchObject({
+      parameters: { contextWindow: 200_000, maxTokens: 16_384 },
+      capabilities: { vision: true, toolCalling: true, reasoning: true },
+      pricing: { inputPerMTok: 3, outputPerMTok: 15 }
+    })
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      models: models.getLibrary().models.map((item) => ({
+        ...item,
+        parameters: { ...item.parameters, temperature: 0.4 },
+        capabilities: { vision: false, reasoning: true, reasoningLevels: ['high'] },
+        pricing: { inputPerMTok: 5, outputPerMTok: 20 }
+      }))
+    })
+
+    await models.syncModels({
+      provider: 'ollama',
+      models: [
+        {
+          modelId: 'claude-sonnet',
+          displayName: 'Claude Sonnet',
+          contextWindow: 128_000,
+          capabilities: { vision: true },
+          pricing: { inputPerMTok: 1, outputPerMTok: 2 }
+        }
+      ]
+    })
+
+    expect(models.getLibrary().models[0]).toMatchObject({
+      parameters: { contextWindow: 200_000, maxTokens: 16_384, temperature: 0.4 },
+      capabilities: { vision: false, reasoning: true, reasoningLevels: ['high'] },
+      pricing: { inputPerMTok: 5, outputPerMTok: 20 }
+    })
+  })
 })

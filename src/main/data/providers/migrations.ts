@@ -6,6 +6,7 @@ type ProviderMigration = {
     | '0004_remove_use_max_completion_tokens'
     | '0005_model_parameters'
     | '0006_provider_secrets_and_manual_models'
+    | '0007_model_metadata'
   sql: string
 }
 
@@ -88,6 +89,13 @@ const providerMigrations: readonly ProviderMigration[] = [
       ALTER TABLE providers ADD COLUMN api_key_secret_id TEXT;
       ALTER TABLE providers ADD COLUMN secret_headers TEXT NOT NULL DEFAULT '[]';
       ALTER TABLE provider_models ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+    `
+  },
+  {
+    id: '0007_model_metadata',
+    sql: `
+      ALTER TABLE provider_models ADD COLUMN capabilities TEXT;
+      ALTER TABLE provider_models ADD COLUMN pricing TEXT;
     `
   }
 ]

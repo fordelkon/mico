@@ -1,13 +1,18 @@
 import type {
   CustomProvider,
+  ModelCapabilities,
   ModelEntry,
+  ModelParameters,
+  ModelPricing,
   ProviderConfiguration,
   ProviderLibrary,
   ProviderSecretHeader
 } from '@shared/data/schemas/provider'
 import {
   CustomProviderSchema,
+  ModelCapabilitiesSchema,
   ModelParametersSchema,
+  ModelPricingSchema,
   ProviderHeadersSchema,
   ProviderSecretHeadersSchema,
   toCustomProviderConfiguration
@@ -121,7 +126,9 @@ function replaceLibrary(
             providerId: model.provider,
             modelId: model.modelId,
             displayName: model.displayName,
-            parameters: JSON.stringify(model.parameters) ?? null,
+            parameters: serializeOptionalJson(model.parameters),
+            capabilities: serializeOptionalJson(model.capabilities),
+            pricing: serializeOptionalJson(model.pricing),
             enabled: model.enabled,
             manual: model.manual ?? false,
             discoveryOrder,
@@ -175,7 +182,8 @@ function syncProviderModels(
           })
           .where(eq(providerModels.id, existing.id))
           .run()
-      else
+      else {
+        const discoveredParameters = buildDiscoveredParameters(model)
         database.db
           .insert(providerModels)
           .values({
@@ -183,12 +191,16 @@ function syncProviderModels(
             providerId: provider,
             modelId: model.modelId,
             displayName: model.displayName,
+            parameters: serializeOptionalJson(discoveredParameters),
+            capabilities: serializeOptionalJson(model.capabilities),
+            pricing: serializeOptionalJson(model.pricing),
             enabled: false,
             manual: false,
             discoveryOrder,
             enabledOrder: null
           })
           .run()
+      }
     }
   })()
 }
@@ -234,7 +246,9 @@ function addProviderModel(
       providerId: model.provider,
       modelId: model.modelId,
       displayName: model.displayName ?? model.modelId,
-      parameters: JSON.stringify(model.parameters) ?? null,
+      parameters: serializeOptionalJson(model.parameters),
+      capabilities: serializeOptionalJson(model.capabilities),
+      pricing: serializeOptionalJson(model.pricing),
       enabled: false,
       manual: true,
       // New manual entries lead the inactive list, making the next activation easy to find.
@@ -258,6 +272,7 @@ function findEnabledModel(
       modelEntryId: providerModels.id,
       modelId: providerModels.modelId,
       parameters: providerModels.parameters,
+      capabilities: providerModels.capabilities,
       provider: providers
     })
     .from(providerModels)
@@ -278,6 +293,7 @@ function findEnabledModel(
     modelEntryId: row.modelEntryId,
     modelId: row.modelId,
     parameters: parseParameters(row.parameters),
+    capabilities: parseCapabilities(row.capabilities),
     providerDisplayName: row.provider.name ?? row.provider.id,
     configuration:
       row.provider.kind === 'builtin'
@@ -428,8 +444,41 @@ function toCustomProviderValues(provider: CustomProvider, codec?: SecretCodec) {
   }
 }
 
+function serializeOptionalJson(
+  value: ModelParameters | ModelCapabilities | ModelPricing | undefined
+): string | null {
+  if (!value) return null
+  const definedEntries = Object.entries(value).filter(([, entryValue]) => entryValue !== undefined)
+  if (definedEntries.length === 0) return null
+  return JSON.stringify(Object.fromEntries(definedEntries))
+}
+
+function buildDiscoveredParameters(
+  model: SyncModelsRequest['models'][number]
+): ModelEntry['parameters'] {
+  const candidate: Partial<ModelParameters> = {}
+  if (model.contextWindow !== undefined) candidate.contextWindow = model.contextWindow
+  if (model.maxTokens !== undefined) candidate.maxTokens = model.maxTokens
+  if (Object.keys(candidate).length === 0) return undefined
+  const parsed = ModelParametersSchema.safeParse(candidate)
+  if (parsed.success) return parsed.data
+  if (model.contextWindow !== undefined) {
+    const contextOnly = ModelParametersSchema.safeParse({ contextWindow: model.contextWindow })
+    return contextOnly.success ? contextOnly.data : undefined
+  }
+  return undefined
+}
+
 function parseParameters(value: string | null): ModelEntry['parameters'] {
   return value === null ? undefined : ModelParametersSchema.parse(JSON.parse(value))
+}
+
+function parseCapabilities(value: string | null): ModelEntry['capabilities'] {
+  return value === null ? undefined : ModelCapabilitiesSchema.parse(JSON.parse(value))
+}
+
+function parsePricing(value: string | null): ModelEntry['pricing'] {
+  return value === null ? undefined : ModelPricingSchema.parse(JSON.parse(value))
 }
 
 function toModelEntry(model: typeof providerModels.$inferSelect): ModelEntry {
@@ -442,6 +491,10 @@ function toModelEntry(model: typeof providerModels.$inferSelect): ModelEntry {
   }
   const parameters = parseParameters(model.parameters)
   if (parameters !== undefined) entry.parameters = parameters
+  const capabilities = parseCapabilities(model.capabilities)
+  if (capabilities !== undefined) entry.capabilities = capabilities
+  const pricing = parsePricing(model.pricing)
+  if (pricing !== undefined) entry.pricing = pricing
   if (model.manual) entry.manual = true
   return entry
 }

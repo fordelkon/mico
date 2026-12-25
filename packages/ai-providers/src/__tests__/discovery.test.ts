@@ -184,4 +184,59 @@ describe('discoverModels', () => {
     expect(error).toMatchObject({ name: 'ProviderError', kind: 'provider' })
     expect(String(error)).not.toContain('secret html error page')
   })
+
+  it('user discovers models from an OpenRouter-style gateway when metadata is returned, then limits capabilities and pricing parse', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'anthropic/claude-sonnet-4',
+              name: 'Claude Sonnet 4',
+              context_length: 200_000,
+              top_provider: { max_completion_tokens: 16_384 },
+              architecture: { input_modalities: ['text', 'image'] },
+              supported_parameters: ['tools', 'reasoning', 'temperature'],
+              pricing: {
+                prompt: '0.000003',
+                completion: '0.000015',
+                input_cache_read: '0.0000003',
+                input_cache_write: '0.00000375'
+              }
+            },
+            {
+              id: 'openrouter/auto',
+              pricing: { prompt: '-1', completion: '-1' }
+            }
+          ]
+        }),
+        { headers: { 'content-type': 'application/json' } }
+      )
+    )
+
+    await expect(
+      discoverModels(
+        { provider: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1' },
+        { fetch }
+      )
+    ).resolves.toEqual([
+      {
+        modelId: 'anthropic/claude-sonnet-4',
+        displayName: 'Claude Sonnet 4',
+        contextWindow: 200_000,
+        maxTokens: 16_384,
+        capabilities: { vision: true, toolCalling: true, reasoning: true },
+        pricing: {
+          inputPerMTok: 3,
+          outputPerMTok: 15,
+          cacheReadPerMTok: 0.3,
+          cacheWritePerMTok: 3.75
+        }
+      },
+      {
+        modelId: 'openrouter/auto',
+        displayName: 'openrouter/auto'
+      }
+    ])
+  })
 })

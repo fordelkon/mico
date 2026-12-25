@@ -23,6 +23,7 @@ import { createStreamSequencer } from '../streaming/sequencer'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import { safeParseJsonObject } from '../replay/transform-messages'
+import { applyExtraBody, mergeHeaderRecords } from '../transport/request-context'
 import { getNativeApiUrl } from '../transport/url'
 
 type OllamaConfiguration = Extract<ChatProviderConfiguration, { provider: 'ollama' }>
@@ -41,6 +42,12 @@ type OllamaRequestOptions = {
   num_ctx?: number
   num_predict?: number
   temperature?: number
+  top_p?: number
+  top_k?: number
+  frequency_penalty?: number
+  presence_penalty?: number
+  seed?: number
+  stop?: string[]
 }
 type OllamaRequest = {
   model: string
@@ -157,7 +164,9 @@ function createOllamaProvider(
     getModelCapabilities: async (signal?: AbortSignal) => {
       const response = await dependencies.fetch(getModelDetailsUrl(configuration.baseUrl), {
         method: 'POST',
-        headers: createOllamaHeaders(configuration.headers),
+        headers: createOllamaHeaders(
+          mergeHeaderRecords(configuration.headers, configuration.parameters?.customHeaders)
+        ),
         body: JSON.stringify({ model: configuration.modelId }),
         signal
       })
@@ -169,11 +178,19 @@ function createOllamaProvider(
         : null
     },
     stream: async ({
+      customHeaders,
+      extraBody,
+      frequencyPenalty,
       maxTokens,
       messages,
+      presencePenalty,
+      seed,
+      stopSequences,
       temperature,
       toolChoice,
       tools,
+      topK,
+      topP,
       thinkingEffort,
       signal,
       onPerformanceMetrics
@@ -188,17 +205,21 @@ function createOllamaProvider(
       if (tools?.length && toolChoice !== 'none') body.tools = toTools(tools)
       if (think !== undefined) body.think = think
       const contextWindow = configuration.parameters?.contextWindow
-      if (contextWindow !== undefined || maxTokens !== undefined || temperature !== undefined) {
-        const requestOptions: OllamaRequestOptions = {}
-        if (contextWindow !== undefined) requestOptions.num_ctx = contextWindow
-        if (maxTokens !== undefined) requestOptions.num_predict = maxTokens
-        if (temperature !== undefined) requestOptions.temperature = temperature
-        body.options = requestOptions
-      }
+      const requestOptions: OllamaRequestOptions = {}
+      if (contextWindow !== undefined) requestOptions.num_ctx = contextWindow
+      if (maxTokens !== undefined) requestOptions.num_predict = maxTokens
+      if (temperature !== undefined) requestOptions.temperature = temperature
+      if (topP !== undefined) requestOptions.top_p = topP
+      if (topK !== undefined) requestOptions.top_k = topK
+      if (frequencyPenalty !== undefined) requestOptions.frequency_penalty = frequencyPenalty
+      if (presencePenalty !== undefined) requestOptions.presence_penalty = presencePenalty
+      if (seed !== undefined) requestOptions.seed = seed
+      if (stopSequences?.length) requestOptions.stop = [...stopSequences]
+      if (Object.keys(requestOptions).length > 0) body.options = requestOptions
       const response = await dependencies.fetch(chatUrl, {
         method: 'POST',
-        headers: createOllamaHeaders(configuration.headers),
-        body: JSON.stringify(body),
+        headers: createOllamaHeaders(mergeHeaderRecords(configuration.headers, customHeaders)),
+        body: JSON.stringify(applyExtraBody(body, extraBody)),
         signal
       })
       await assertProviderResponse(response, signal)

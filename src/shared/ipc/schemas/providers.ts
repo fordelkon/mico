@@ -1,27 +1,38 @@
 import * as z from 'zod'
 
 import type {
+  ModelCapabilities,
   ModelEntry,
+  ModelPricing,
   ProviderConfiguration,
   ProviderId,
   ProviderLibrary
 } from '../../data/schemas/provider'
 import {
+  ModelCapabilitiesSchema,
   ModelDisplayNameSchema,
   ModelParametersSchema,
+  ModelPricingSchema,
   ModelProviderSchema,
   ProviderConfigurationSchema,
+  ProviderMaxTokensSchema,
   ProviderModelIdSchema
 } from '../../data/schemas/provider'
 
 const DiscoveredModelSchema = z.object({
   modelId: ProviderModelIdSchema,
-  displayName: ModelDisplayNameSchema
+  displayName: ModelDisplayNameSchema,
+  contextWindow: z.number().int().min(2).optional(),
+  maxTokens: ProviderMaxTokensSchema.optional(),
+  capabilities: ModelCapabilitiesSchema.optional(),
+  pricing: ModelPricingSchema.optional()
 })
 const AddModelRequestSchema = z
   .object({
     provider: ModelProviderSchema,
     parameters: ModelParametersSchema.optional(),
+    capabilities: ModelCapabilitiesSchema.optional(),
+    pricing: ModelPricingSchema.optional(),
     modelId: ProviderModelIdSchema,
     displayName: ModelDisplayNameSchema.optional()
   })
@@ -43,6 +54,7 @@ const TestModelRequestSchema = z
   .object({
     configuration: ProviderConfigurationSchema,
     parameters: ModelParametersSchema.optional(),
+    capabilities: ModelCapabilitiesSchema.optional(),
     modelId: ProviderModelIdSchema
   })
   .refine(
@@ -78,6 +90,8 @@ export {
 export type {
   AddModelRequest,
   DiscoveredModel,
+  ModelCapabilities,
+  ModelPricing,
   ProviderTestResult,
   SyncModelsRequest,
   TestModelRequest,

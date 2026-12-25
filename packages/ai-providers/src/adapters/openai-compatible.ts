@@ -28,7 +28,11 @@ import { createTaggedThinkingExtractor } from '../streaming/tagged-thinking'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
 import { clampPromptCacheKey } from '../replay/identifiers'
-import { createOpenAIRequestHeaders } from '../transport/request-context'
+import {
+  applyExtraBody,
+  createOpenAIRequestHeaders,
+  mergeHeaderRecords
+} from '../transport/request-context'
 
 type OpenAICompatibleConfiguration = Extract<
   ChatProviderConfiguration,
@@ -40,7 +44,13 @@ type OpenAICompatibleRequest = {
   stream: true
   stream_options?: { include_usage: true }
   max_tokens?: number
+  max_completion_tokens?: number
   temperature?: number
+  top_p?: number
+  frequency_penalty?: number
+  presence_penalty?: number
+  stop?: string[]
+  seed?: number
   prompt_cache_key?: string
   reasoning_effort?: string
   tool_choice?: 'auto' | 'none'
@@ -283,13 +293,21 @@ function createOpenAICompatibleProvider(
     stream: async ({
       cacheRetention,
       collectPerformanceMetrics,
+      customHeaders,
+      extraBody,
+      frequencyPenalty,
       maxTokens,
       messages,
+      presencePenalty,
+      seed,
       sessionId,
+      stopSequences,
       temperature,
       toolChoice,
       tools,
+      topP,
       thinkingEffort,
+      useMaxCompletionTokens,
       signal,
       onPerformanceMetrics
     }) => {
@@ -299,7 +317,7 @@ function createOpenAICompatibleProvider(
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
       const headers = createOpenAIRequestHeaders({
         apiKey: configuration.apiKey,
-        headers: configuration.headers,
+        headers: mergeHeaderRecords(configuration.headers, customHeaders),
         sessionId: promptCacheKey
       })
       const features: OptionalRequestFeature[] = []
@@ -326,17 +344,27 @@ function createOpenAICompatibleProvider(
           }
           if (collectPerformanceMetrics && !variant.disabledFeatures?.has('streamOptions'))
             body.stream_options = { include_usage: true }
-          if (maxTokens !== undefined) body.max_tokens = maxTokens
+          if (maxTokens !== undefined) {
+            if (useMaxCompletionTokens) body.max_completion_tokens = maxTokens
+            else body.max_tokens = maxTokens
+          }
           const reasoningEnabled = variant.includeThinking && thinkingEffort !== 'none'
-          // Reasoning models reject explicit temperature when reasoning is enabled.
-          if (temperature !== undefined && !reasoningEnabled) body.temperature = temperature
+          // Reasoning models reject explicit sampling controls when reasoning is enabled.
+          if (!reasoningEnabled) {
+            if (temperature !== undefined) body.temperature = temperature
+            if (topP !== undefined) body.top_p = topP
+          }
+          if (frequencyPenalty !== undefined) body.frequency_penalty = frequencyPenalty
+          if (presencePenalty !== undefined) body.presence_penalty = presencePenalty
+          if (stopSequences?.length) body.stop = [...stopSequences]
+          if (seed !== undefined) body.seed = seed
           if (promptCacheKey && !variant.disabledFeatures?.has('promptCacheKey'))
             body.prompt_cache_key = promptCacheKey
           if (variant.includeThinking) body.reasoning_effort = thinkingEffort
           return dependencies.fetch(chatUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(body),
+            body: JSON.stringify(applyExtraBody(body, extraBody)),
             signal
           })
         }

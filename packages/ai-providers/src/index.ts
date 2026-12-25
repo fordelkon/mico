@@ -17,9 +17,19 @@ export { createChatProvider } from './create-provider'
 export { discoverModels } from './discovery'
 export { ProviderError } from './transport/provider-error'
 export type { ProviderErrorKind, ProviderErrorOptions } from './transport/provider-error'
-export { resolveThinkingSelection } from './reasoning'
+export {
+  applyReasoningCapabilityOverrides,
+  normalizeReasoningLevels,
+  resolveThinkingSelection,
+  snapReasoningLevel
+} from './reasoning'
 export { testChatProvider, type ProviderTestDependencies } from './testing'
-export { isProviderFinish, providerFinish } from './contracts'
+export {
+  isProviderFinish,
+  providerFinish,
+  THINKING_EFFORTS,
+  THINKING_SELECTIONS
+} from './contracts'
 export {
   safeParseJsonObject,
   transformMessages,
@@ -54,6 +64,7 @@ export type {
   ChatProviderConfiguration,
   ChatProviderDependencies,
   ChatProviderMessage,
+  ChatProviderModelParameters,
   ChatProviderReasoningPart,
   ChatProviderTextPart,
   ChatProviderStreamInput,
@@ -66,8 +77,10 @@ export type {
   DiscoverableProviderId,
   JsonObject,
   JsonValue,
+  ModelCapabilitiesMetadata,
   ModelDiscoveryDependencies,
   ModelDiscoveryInput,
+  ModelPricingMetadata,
   ModelReasoningCapabilities,
   ProviderPerformanceMetrics,
   ProviderContinuation,
@@ -76,5 +89,6 @@ export type {
   ProviderTestResult,
   ProviderStreamPart,
   ProviderUsage,
+  ThinkingEffort,
   ThinkingSelection
 } from './contracts'
