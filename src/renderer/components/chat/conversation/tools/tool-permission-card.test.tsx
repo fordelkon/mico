@@ -1,6 +1,6 @@
 import type { ToolPermissionData } from '@mico/coding-agent/contracts'
 import type { ChatAPI } from '@shared/ipc/contracts'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ToolPermissionCard } from './tool-permission-card'
@@ -245,5 +245,102 @@ describe('tool permission card', () => {
       decision: 'modify_and_allow',
       modifiedInput: { file_path: 'revised.txt', content: 'final' }
     })
+  })
+
+  it('user uses keyboard shortcuts when reviewing a safe command, then Enter allows, Escape denies, A allows session, and E edits', () => {
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const scopedPermission: ToolPermissionData = {
+      ...permission,
+      suggestedSessionRule: {
+        scope: 'bash_prefix',
+        value: 'echo',
+        label: 'Allow "echo" commands in this workspace'
+      }
+    }
+
+    const { unmount } = render(
+      <ToolPermissionCard permission={scopedPermission} isActive onRespond={respond} />
+    )
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(respond).toHaveBeenLastCalledWith({
+      approvalId: scopedPermission.approvalId,
+      decision: 'allow'
+    })
+    unmount()
+
+    const denyRespond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const { unmount: unmountDeny } = render(
+      <ToolPermissionCard permission={scopedPermission} isActive onRespond={denyRespond} />
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(denyRespond).toHaveBeenLastCalledWith({
+      approvalId: scopedPermission.approvalId,
+      decision: 'deny'
+    })
+    unmountDeny()
+
+    const sessionRespond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const { unmount: unmountSession } = render(
+      <ToolPermissionCard permission={scopedPermission} isActive onRespond={sessionRespond} />
+    )
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(sessionRespond).toHaveBeenLastCalledWith({
+      approvalId: scopedPermission.approvalId,
+      decision: 'allow_session_rule',
+      sessionRule: { scope: 'bash_prefix', value: 'echo' }
+    })
+    unmountSession()
+
+    render(
+      <ToolPermissionCard
+        permission={scopedPermission}
+        isActive
+        onRespond={vi.fn<ChatAPI['respondToPermission']>()}
+      />
+    )
+    fireEvent.keyDown(window, { key: 'e' })
+    const editor = screen.getByLabelText('Edit command')
+    expect(editor).toBeVisible()
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(screen.queryByLabelText('Edit command')).not.toBeInTheDocument()
+  })
+
+  it('user presses plain Enter when reviewing a dangerous command, then it waits for modified Enter and styles Allow destructively', () => {
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const dangerousPermission: ToolPermissionData = {
+      ...permission,
+      input: { command: 'rm -rf dist' },
+      intent: 'dangerous'
+    }
+
+    render(<ToolPermissionCard permission={dangerousPermission} isActive onRespond={respond} />)
+
+    const allowButton = screen.getByRole('button', { name: 'Allow once' })
+    expect(allowButton).toHaveAttribute('data-variant', 'destructive')
+
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(respond).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true })
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: dangerousPermission.approvalId,
+      decision: 'allow'
+    })
+  })
+
+  it('user types in an input when an approval card is active, then approval keyboard shortcuts are ignored', () => {
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    render(
+      <>
+        <textarea aria-label="Message" />
+        <ToolPermissionCard permission={permission} isActive onRespond={respond} />
+      </>
+    )
+
+    const textarea = screen.getByRole('textbox', { name: 'Message' })
+    textarea.focus()
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(respond).not.toHaveBeenCalled()
   })
 })

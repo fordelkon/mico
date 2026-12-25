@@ -18,17 +18,31 @@ type Queue = NonNullable<ChatResponseSlice['followUps']>
 
 function FollowUpPanel({
   queue,
-  disabled
+  disabled,
+  compact = false
 }: {
   queue: Queue
   disabled: boolean
+  compact?: boolean
 }): React.JSX.Element | null {
   const { items, busy, paused, editingId, error } = queue
   const [collapsed, setCollapsed] = React.useState(false)
+  const [compactOverride, setCompactOverride] = React.useState<{
+    readonly compact: boolean
+    readonly expanded: boolean
+  }>({ compact, expanded: false })
   const listId = React.useId()
   if (!items.length && !error && !busy) return null
   const isEditing = Boolean(editingId)
-  const open = !collapsed || isEditing || Boolean(error)
+  const expandedInCompact = compact && compactOverride.compact && compactOverride.expanded
+  const open = isEditing || Boolean(error) || (compact ? expandedInCompact : !collapsed)
+  const toggleOpen = (): void => {
+    if (compact) {
+      setCompactOverride({ compact: true, expanded: !open })
+    } else {
+      setCollapsed(open)
+    }
+  }
   const label = busy
     ? 'Updating queue…'
     : paused
@@ -60,7 +74,7 @@ function FollowUpPanel({
             aria-controls={listId}
             disabled={isEditing || Boolean(error)}
             className="h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-lg px-1.5 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-            onClick={() => setCollapsed(open)}
+            onClick={toggleOpen}
           >
             {open ? (
               <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -69,9 +83,9 @@ function FollowUpPanel({
             )}
             <span role="status" className="flex min-w-0 items-center gap-1.5">
               <span className="truncate">{label}</span>
-              {!busy && items.length > 1 && (
+              {!busy && (compact || items.length > 1) && (
                 <span className="shrink-0 font-normal tabular-nums text-text-tertiary">
-                  {items.length} queued
+                  {compact ? `· ${items.length} queued` : `${items.length} queued`}
                 </span>
               )}
             </span>
@@ -175,7 +189,7 @@ function QueueRow({
     movingFrom.current = null
   }, [position, queue.busy])
   return (
-    <li className="flex min-w-0 flex-col">
+    <li className="group/queue-row flex min-w-0 flex-col">
       {position > 1 && (
         <Separator variant="hairline" ink={false} className="my-0.5 bg-border-hairline" />
       )}
@@ -219,74 +233,76 @@ function QueueRow({
                   )
                 ) : null}
               </Button>
-              {movable && (
-                <>
-                  <IconTooltipButton
-                    type="button"
-                    size="icon-sm"
-                    ink={false}
-                    className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                    icon={<ArrowUpIcon aria-hidden="true" />}
-                    label={`Move message ${position} up`}
-                    tooltip={
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>Move up</span>
-                        <span className="inline-flex items-center gap-0.5">
-                          <Kbd ink={false}>Alt</Kbd>
-                          <Kbd ink={false}>↑</Kbd>
+              <div className="flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-ui-out [@media(hover:hover)]:opacity-0 group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 motion-reduce:transition-none">
+                {movable && (
+                  <>
+                    <IconTooltipButton
+                      type="button"
+                      size="icon-sm"
+                      ink={false}
+                      className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      icon={<ArrowUpIcon aria-hidden="true" />}
+                      label={`Move message ${position} up`}
+                      tooltip={
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>Move up</span>
+                          <span className="inline-flex items-center gap-0.5">
+                            <Kbd ink={false}>Alt</Kbd>
+                            <Kbd ink={false}>↑</Kbd>
+                          </span>
                         </span>
-                      </span>
-                    }
-                    disabled={locked || position === 1}
-                    onKeyDown={handleMoveKey}
-                    onClick={(event) => move(-1, event.currentTarget)}
-                  />
-                  <IconTooltipButton
-                    type="button"
-                    size="icon-sm"
-                    ink={false}
-                    className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                    icon={<ArrowDownIcon aria-hidden="true" />}
-                    label={`Move message ${position} down`}
-                    tooltip={
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>Move down</span>
-                        <span className="inline-flex items-center gap-0.5">
-                          <Kbd ink={false}>Alt</Kbd>
-                          <Kbd ink={false}>↓</Kbd>
+                      }
+                      disabled={locked || position === 1}
+                      onKeyDown={handleMoveKey}
+                      onClick={(event) => move(-1, event.currentTarget)}
+                    />
+                    <IconTooltipButton
+                      type="button"
+                      size="icon-sm"
+                      ink={false}
+                      className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      icon={<ArrowDownIcon aria-hidden="true" />}
+                      label={`Move message ${position} down`}
+                      tooltip={
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>Move down</span>
+                          <span className="inline-flex items-center gap-0.5">
+                            <Kbd ink={false}>Alt</Kbd>
+                            <Kbd ink={false}>↓</Kbd>
+                          </span>
                         </span>
-                      </span>
-                    }
-                    disabled={locked || position === queue.items.length}
-                    onKeyDown={handleMoveKey}
-                    onClick={(event) => move(1, event.currentTarget)}
-                  />
-                </>
-              )}
-              <IconTooltipButton
-                ref={editButton}
-                onFocus={(event) => {
-                  if (wasEditing.current) event.preventDefault()
-                }}
-                className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                label={`Edit message ${position}`}
-                icon={<PencilIcon aria-hidden="true" />}
-                size="icon-sm"
-                ink={false}
-                type="button"
-                disabled={locked}
-                onClick={() => queue.edit(item.id)}
-              />
-              <IconTooltipButton
-                className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                label={`Remove message ${position}`}
-                icon={<XIcon aria-hidden="true" />}
-                size="icon-sm"
-                ink={false}
-                type="button"
-                disabled={locked}
-                onClick={() => void queue.remove(item.id)}
-              />
+                      }
+                      disabled={locked || position === queue.items.length}
+                      onKeyDown={handleMoveKey}
+                      onClick={(event) => move(1, event.currentTarget)}
+                    />
+                  </>
+                )}
+                <IconTooltipButton
+                  ref={editButton}
+                  onFocus={(event) => {
+                    if (wasEditing.current) event.preventDefault()
+                  }}
+                  className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                  label={`Edit message ${position}`}
+                  icon={<PencilIcon aria-hidden="true" />}
+                  size="icon-sm"
+                  ink={false}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => queue.edit(item.id)}
+                />
+                <IconTooltipButton
+                  className="text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                  label={`Remove message ${position}`}
+                  icon={<XIcon aria-hidden="true" />}
+                  size="icon-sm"
+                  ink={false}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => void queue.remove(item.id)}
+                />
+              </div>
             </div>
             {isExpandable ? (
               <p

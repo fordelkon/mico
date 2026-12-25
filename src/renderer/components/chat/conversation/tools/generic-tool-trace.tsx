@@ -45,6 +45,7 @@ function GenericToolTrace({
           aria-label="Tool input"
         >
           <ChatCodeBlock
+            bodyClassName="tool-trace__content overflow-auto"
             code={input.text}
             isStreaming={false}
             language={input.language}
@@ -56,6 +57,7 @@ function GenericToolTrace({
       {output ? (
         <div role="log" aria-label="Tool output">
           <ChatCodeBlock
+            bodyClassName="tool-trace__content overflow-auto"
             code={output.text}
             isStreaming={false}
             language={output.language}
@@ -68,4 +70,4 @@ function GenericToolTrace({
   )
 }
 
-export { GenericToolPayloadValueSchema, GenericToolTrace, formatGenericToolPayload }
+export { formatGenericToolPayload, GenericToolPayloadValueSchema, GenericToolTrace }

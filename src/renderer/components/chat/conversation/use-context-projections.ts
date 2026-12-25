@@ -142,6 +142,7 @@ function useContextProjections({
   isResponding,
   externalSelection
 }: UseContextProjectionsOptions): UseContextProjectionsResult {
+  const effectiveActive = active && Boolean(sessionId)
   const [overviewState, setOverviewState] = React.useState<OverviewState>(() =>
     createIdleOverview(sessionId)
   )
@@ -211,16 +212,16 @@ function useContextProjections({
   // Trigger quiet live refreshes while active when context measurement updates or a turn completes.
   const prevMeasurementRef = React.useRef(contextMeasurement)
   const prevRespondingRef = React.useRef(isResponding)
-  const prevActiveRef = React.useRef(active)
+  const prevActiveRef = React.useRef(effectiveActive)
   React.useEffect(() => {
-    const becameActive = !prevActiveRef.current && active
+    const becameActive = !prevActiveRef.current && effectiveActive
     const measurementChanged = prevMeasurementRef.current !== contextMeasurement
     const finishedResponding = prevRespondingRef.current === true && isResponding === false
-    prevActiveRef.current = active
+    prevActiveRef.current = effectiveActive
     prevMeasurementRef.current = contextMeasurement
     prevRespondingRef.current = isResponding
 
-    if (!active || becameActive) return
+    if (!effectiveActive || becameActive) return
     if (measurementChanged || finishedResponding) {
       queueMicrotask(() => {
         setOverviewTrigger((prev) => ({
@@ -230,11 +231,11 @@ function useContextProjections({
         }))
       })
     }
-  }, [active, contextMeasurement, isResponding])
+  }, [effectiveActive, contextMeasurement, isResponding])
 
   // Fetch session overview whenever active or explicitly refreshed, with StrictMode in-flight dedup.
   React.useEffect(() => {
-    if (!active) return
+    if (!effectiveActive) return
     let cancelled = false
     const reqId = ++overviewRequestIdRef.current
     const dedupKey = `${sessionId}:${overviewTrigger.nonce}`
@@ -318,7 +319,7 @@ function useContextProjections({
     return () => {
       cancelled = true
     }
-  }, [active, sessionId, overviewTrigger])
+  }, [effectiveActive, sessionId, overviewTrigger])
 
   const selectedStep = React.useMemo(() => {
     if (currentOverview.steps.length === 0) return null
@@ -345,7 +346,12 @@ function useContextProjections({
 
   // Fetch step projection detail in useEffect (never inside a state updater) with LRU + staleness bypass + StrictMode dedup.
   React.useEffect(() => {
-    if (!active || selectedRunId === null || selectedStepIndex === null || !selectedStepKeyString) {
+    if (
+      !effectiveActive ||
+      selectedRunId === null ||
+      selectedStepIndex === null ||
+      !selectedStepKeyString
+    ) {
       return
     }
     let cancelled = false
@@ -462,7 +468,7 @@ function useContextProjections({
       cancelled = true
     }
   }, [
-    active,
+    effectiveActive,
     sessionId,
     selectedRunId,
     selectedStepIndex,
@@ -539,7 +545,7 @@ function useContextProjections({
   }, [])
 
   const overviewLoading =
-    currentOverview.status === 'loading' || (active && currentOverview.status === 'idle')
+    currentOverview.status === 'loading' || (effectiveActive && currentOverview.status === 'idle')
   const overviewFailed = currentOverview.status === 'failed'
 
   const detailMatchesSelected =
@@ -547,7 +553,7 @@ function useContextProjections({
     currentDetail.key === selectedStepKeyString &&
     currentDetail.resolvedNonce === detailRefreshNonce
   const detailLoading =
-    active &&
+    effectiveActive &&
     selectedStep !== null &&
     selectedStep.hasDetail &&
     (!detailMatchesSelected || currentDetail.status === 'idle')

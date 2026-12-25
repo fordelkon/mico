@@ -51,18 +51,12 @@ function McpPayloadSection({
   const copyLabel = copied ? `Copied ${title.toLowerCase()}` : `Copy ${title.toLowerCase()}`
 
   return (
-    <div
-      className={
-        isError
-          ? 'overflow-hidden rounded-lg bg-(--chat-stderr-surface)'
-          : 'overflow-hidden rounded-lg bg-code-body'
-      }
-    >
+    <div className={isError ? 'bg-(--chat-stderr-surface)' : 'bg-transparent'}>
       <div
         className={
           isError
-            ? 'flex items-center justify-between gap-2 border-b border-(--chat-stderr-border) px-2.5 py-1.5'
-            : 'flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1.5'
+            ? 'flex items-center justify-between gap-2 border-b border-(--chat-stderr-border) px-2.5 py-1'
+            : 'flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1'
         }
       >
         <p
@@ -93,8 +87,8 @@ function McpPayloadSection({
       <pre
         className={
           isError
-            ? 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-destructive'
-            : 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-foreground'
+            ? 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-break-word text-destructive'
+            : 'm-0 overflow-x-auto p-2.5 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground'
         }
       >
         {content || '(No output)'}
@@ -123,7 +117,7 @@ function McpSchemaDisclosure({ schemaText }: { schemaText: string }): React.JSX.
           <span>Input schema</span>
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="mt-1.5" ink={false}>
+      <CollapsibleContent className="mt-1.5 border-t border-border-hairline" ink={false}>
         <McpPayloadSection content={schemaText} title="Schema" />
       </CollapsibleContent>
     </Collapsible>

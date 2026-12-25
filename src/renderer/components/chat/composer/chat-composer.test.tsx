@@ -988,7 +988,7 @@ describe('ChatComposer', () => {
     expect(screen.queryByRole('listbox', { name: 'Commands and skills' })).toBeNull()
   })
 
-  it.each(['Qwen 3 8B', 'Thinking effort: Medium', 'Tool permissions: Manual'])(
+  it.each(['Qwen 3 8B', 'Thinking effort: Medium', 'Tool permissions: Ask'])(
     'user opens %s when the command menu is open, then the menus do not stack',
     async (name) => {
       const user = userEvent.setup()
@@ -1079,16 +1079,32 @@ describe('ChatComposer', () => {
     renderWithLibrary(<PermissionComposer />)
     await waitForModelButton('Qwen 3 8B')
 
-    const manualButton = screen.getByRole('button', { name: 'Tool permissions: Manual' })
-    expect(manualButton).toHaveAttribute('data-permission-mode', 'default')
+    const askButton = screen.getByRole('button', { name: 'Tool permissions: Ask' })
+    expect(askButton).toHaveAttribute('data-permission-mode', 'default')
+    expect(askButton).toHaveTextContent('Ask')
 
-    await user.click(manualButton)
-    await user.click(screen.getByRole('menuitemradio', { name: 'Accept edits' }))
+    await user.click(askButton)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Auto-edit' }))
 
-    const acceptButton = screen.getByRole('button', { name: 'Tool permissions: Accept edits' })
-    expect(acceptButton).toBeVisible()
-    expect(acceptButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
+    const autoEditButton = screen.getByRole('button', { name: 'Tool permissions: Auto-edit' })
+    expect(autoEditButton).toBeVisible()
+    expect(autoEditButton).toHaveTextContent('Auto-edit')
+    expect(autoEditButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('user starts a chat without a workspace when the composer mounts, then the workspace pill is clearly labeled', () => {
+    renderWorkspaceComposer({ projectId: null, projectLabel: null })
+    const workspaceButton = screen.getByRole('button', { name: 'Choose workspace' })
+    expect(workspaceButton).toHaveTextContent('Choose workspace')
+  })
+
+  it('user opens skill completions when matches exist, then keyboard navigation hints appear in the popover footer', async () => {
+    const user = userEvent.setup()
+    renderWithLibrary(<ChatComposer {...props} />)
+    await user.type(screen.getByRole('textbox'), '$')
+    expect(await screen.findByRole('option', { name: /review/ })).toBeVisible()
+    expect(screen.getByText('↑↓ Navigate · ↵ Select · Esc Close')).toBeVisible()
   })
 
   it.each(['stop', 'disabled'] as const)(

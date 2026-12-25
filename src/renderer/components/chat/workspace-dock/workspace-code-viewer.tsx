@@ -1,4 +1,6 @@
+import { IconTooltipButton, Input } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
+import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
 
@@ -10,6 +12,21 @@ type WorkspaceCodeViewerProps = {
   readonly wrapLines?: boolean
   readonly ariaLabel?: string
   readonly className?: string
+  readonly findOpen?: boolean
+  readonly onFindOpenChange?: (open: boolean) => void
+  readonly showLineCountFooter?: boolean
+}
+
+type LineMatchOccurrence = {
+  readonly lineIndex: number
+  readonly start: number
+  readonly end: number
+  readonly matchIndex: number
+}
+
+type CollectedLineMatches = {
+  readonly allMatches: readonly LineMatchOccurrence[]
+  readonly byLine: ReadonlyMap<number, readonly LineMatchOccurrence[]>
 }
 
 type WorkspaceCodeRowProps = {
@@ -18,6 +35,9 @@ type WorkspaceCodeRowProps = {
   readonly rowClassName: string
   readonly tokens?: ThemedToken[]
   readonly wrapLines: boolean
+  readonly matches?: readonly LineMatchOccurrence[]
+  readonly activeMatchIndex: number
+  readonly rowRef?: (node: HTMLSpanElement | null) => void
 }
 
 function tokensMatchLine(tokens: ThemedToken[] | undefined, code: string): boolean {
@@ -37,42 +57,122 @@ function getRowGridClass(lineCount: number): string {
   return 'grid grid-cols-[2.75rem_minmax(0,1fr)]'
 }
 
+function collectLineMatches(lines: readonly string[], rawQuery: string): CollectedLineMatches {
+  const query = rawQuery.trim().toLowerCase()
+  if (!query) {
+    return { allMatches: [], byLine: new Map() }
+  }
+
+  const allMatches: LineMatchOccurrence[] = []
+  const byLine = new Map<number, LineMatchOccurrence[]>()
+  const queryLen = query.length
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const lowerLine = lines[lineIndex].toLowerCase()
+    let searchFrom = 0
+    while (searchFrom <= lowerLine.length - queryLen) {
+      const foundAt = lowerLine.indexOf(query, searchFrom)
+      if (foundAt === -1) break
+      const occurrence: LineMatchOccurrence = {
+        lineIndex,
+        start: foundAt,
+        end: foundAt + queryLen,
+        matchIndex: allMatches.length
+      }
+      allMatches.push(occurrence)
+      const list = byLine.get(lineIndex)
+      if (list) {
+        list.push(occurrence)
+      } else {
+        byLine.set(lineIndex, [occurrence])
+      }
+      searchFrom = foundAt + queryLen
+    }
+  }
+
+  return { allMatches, byLine }
+}
+
+function renderHighlightedTextWithMatches(
+  code: string,
+  matches: readonly LineMatchOccurrence[],
+  activeMatchIndex: number
+): React.ReactNode {
+  const segments: React.ReactNode[] = []
+  let cursor = 0
+
+  for (const occurrence of matches) {
+    if (occurrence.start > cursor) {
+      segments.push(
+        <React.Fragment key={`t-${cursor}`}>{code.slice(cursor, occurrence.start)}</React.Fragment>
+      )
+    }
+    const isActive = occurrence.matchIndex === activeMatchIndex
+    segments.push(
+      <mark
+        className={cn(
+          'rounded-[2px] text-foreground',
+          isActive ? 'bg-brand/30 ring-1 ring-brand' : 'bg-(--ll-hi)'
+        )}
+        data-active-match={isActive ? 'true' : undefined}
+        data-find-match="true"
+        key={`m-${occurrence.matchIndex}`}
+      >
+        {code.slice(occurrence.start, occurrence.end)}
+      </mark>
+    )
+    cursor = occurrence.end
+  }
+
+  if (cursor < code.length) {
+    segments.push(<React.Fragment key={`t-${cursor}`}>{code.slice(cursor)}</React.Fragment>)
+  }
+
+  return segments
+}
+
 const WorkspaceCodeRow = React.memo(function WorkspaceCodeRow({
   code,
   lineNumber,
   rowClassName,
   tokens,
-  wrapLines
+  wrapLines,
+  matches,
+  activeMatchIndex,
+  rowRef
 }: WorkspaceCodeRowProps): React.JSX.Element {
-  const completeTokens = tokensMatchLine(tokens, code) ? tokens : undefined
+  const hasMatches = Boolean(matches && matches.length > 0)
+  const completeTokens = !hasMatches && tokensMatchLine(tokens, code) ? tokens : undefined
 
   return (
-    <span className={rowClassName}>
+    <span className={rowClassName} ref={rowRef}>
       <span
         aria-hidden="true"
-        className="sticky left-0 z-10 select-none border-r border-border-hairline/70 bg-code-body pr-3 pl-3 text-right font-mono text-[11px] leading-[1.6] text-text-tertiary/65 tabular-nums"
+        className="sticky left-0 z-10 min-h-[19px] select-none border-r border-border-hairline/70 bg-code-body pr-3 pl-3 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
         data-line-number={lineNumber}
       >
         {lineNumber}
       </span>
       <span
         className={cn(
-          'pr-4 pl-3 font-mono text-xs leading-[1.6] text-foreground',
+          'min-h-[19px] pr-4 pl-3 font-mono text-xs leading-[19px] text-foreground',
           wrapLines ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre'
         )}
       >
-        {completeTokens
-          ? completeTokens.map((token, index) => (
-              <span
-                className="text-(--shiki-light) dark:text-(--shiki-dark)"
-                data-code-token
-                key={`${index}-${token.content}`}
-                style={token.htmlStyle}
-              >
-                {token.content}
-              </span>
-            ))
-          : code || ' '}
+        {hasMatches && matches
+          ? renderHighlightedTextWithMatches(code, matches, activeMatchIndex)
+          : completeTokens
+            ? completeTokens.map((token, index) => (
+                <span
+                  className="text-(--shiki-light) dark:text-(--shiki-dark)"
+                  data-code-token
+                  key={`${index}-${token.content}`}
+                  style={token.htmlStyle}
+                >
+                  {token.content}
+                </span>
+              ))
+            : code || ' '}
       </span>
     </span>
   )
@@ -83,8 +183,31 @@ const WorkspaceCodeViewer = React.memo(function WorkspaceCodeViewer({
   language,
   wrapLines = false,
   ariaLabel,
-  className
+  className,
+  findOpen: controlledFindOpen,
+  onFindOpenChange,
+  showLineCountFooter = true
 }: WorkspaceCodeViewerProps): React.JSX.Element {
+  const [uncontrolledFindOpen, setUncontrolledFindOpen] = React.useState(false)
+  const [findQuery, setFindQuery] = React.useState('')
+  const [activeMatchCursor, setActiveMatchCursor] = React.useState(0)
+
+  const findInputRef = React.useRef<HTMLInputElement | null>(null)
+  const rowRefs = React.useRef<Map<number, HTMLSpanElement | null>>(new Map())
+
+  const isFindControlled = controlledFindOpen !== undefined
+  const isFindOpen = isFindControlled ? controlledFindOpen : uncontrolledFindOpen
+
+  const setFindOpen = React.useCallback(
+    (nextOpen: boolean): void => {
+      if (!isFindControlled) {
+        setUncontrolledFindOpen(nextOpen)
+      }
+      onFindOpenChange?.(nextOpen)
+    },
+    [isFindControlled, onFindOpenChange]
+  )
+
   const normalizedCode = React.useMemo(() => code.replaceAll('\r\n', '\n'), [code])
   const normalizedLanguage = language.trim() || 'text'
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
@@ -104,37 +227,220 @@ const WorkspaceCodeViewer = React.memo(function WorkspaceCodeViewer({
   const lines = React.useMemo(() => normalizedCode.split('\n'), [normalizedCode])
   const rowClassName = getRowGridClass(lines.length)
 
+  const { allMatches, byLine } = React.useMemo(
+    () =>
+      isFindOpen ? collectLineMatches(lines, findQuery) : { allMatches: [], byLine: new Map() },
+    [findQuery, isFindOpen, lines]
+  )
+
+  const safeActiveMatchIndex =
+    allMatches.length > 0
+      ? ((activeMatchCursor % allMatches.length) + allMatches.length) % allMatches.length
+      : -1
+  const activeMatch = safeActiveMatchIndex >= 0 ? allMatches[safeActiveMatchIndex] : null
+
+  React.useEffect(() => {
+    if (isFindOpen) {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    }
+  }, [isFindOpen])
+
+  React.useEffect(() => {
+    if (!activeMatch) return
+    const targetRow = rowRefs.current.get(activeMatch.lineIndex)
+    targetRow?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeMatch])
+
+  const handleCloseFind = React.useCallback((): void => {
+    setFindOpen(false)
+    setFindQuery('')
+    setActiveMatchCursor(0)
+  }, [setFindOpen])
+
+  const handleStepMatch = React.useCallback(
+    (delta: number): void => {
+      if (allMatches.length === 0) return
+      setActiveMatchCursor((prev) => (prev + delta + allMatches.length) % allMatches.length)
+    },
+    [allMatches.length]
+  )
+
+  const handleViewerKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>): void => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (event.key === 'Escape' && isFindOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        handleCloseFind()
+        return
+      }
+      const isFindShortcut =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'f'
+      if (isFindShortcut) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (isFindOpen) {
+          findInputRef.current?.focus()
+          findInputRef.current?.select()
+        } else {
+          setFindOpen(true)
+        }
+      }
+    },
+    [handleCloseFind, isFindOpen, setFindOpen]
+  )
+
+  const handleFindInputKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        handleCloseFind()
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        handleStepMatch(event.shiftKey ? -1 : 1)
+      }
+    },
+    [handleCloseFind, handleStepMatch]
+  )
+
+  const lineCountLabel = `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`
+  const hasQuery = findQuery.trim().length > 0
+
   return (
     <div
       aria-label={ariaLabel ?? 'File content'}
       className={cn(
-        'min-h-0 flex-1 overflow-auto overscroll-contain bg-code-body focus-visible:outline-2 focus-visible:outline-ring',
+        'flex min-h-0 flex-1 flex-col overflow-hidden bg-code-body focus-visible:outline-2 focus-visible:outline-ring',
         className
       )}
       data-slot="code-block"
       data-wrap={wrapLines ? 'true' : 'false'}
       role="region"
       tabIndex={0}
+      onKeyDown={handleViewerKeyDown}
     >
-      <pre
-        className={cn(
-          'm-0 py-2 font-mono text-xs leading-[1.6] text-foreground',
-          wrapLines ? 'w-full min-w-0' : 'w-max min-w-full'
-        )}
-      >
-        <code className="block w-full">
-          {lines.map((line, index) => (
-            <WorkspaceCodeRow
-              code={line}
-              key={index}
-              lineNumber={index + 1}
-              rowClassName={rowClassName}
-              tokens={activeTokenLines?.[index]}
-              wrapLines={wrapLines}
+      {isFindOpen ? (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-border-hairline bg-surface-well/65 px-2.5 py-1.5">
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-text-tertiary"
             />
-          ))}
-        </code>
-      </pre>
+            <Input
+              ref={findInputRef}
+              aria-label="Find in file"
+              className="h-6 border-transparent bg-surface-primary pr-2 pl-6 text-xs shadow-none placeholder:text-text-tertiary focus-visible:border-border-default"
+              ink={false}
+              placeholder="Find in file..."
+              type="text"
+              value={findQuery}
+              onChange={(event) => {
+                setFindQuery(event.target.value)
+                setActiveMatchCursor(0)
+              }}
+              onKeyDown={handleFindInputKeyDown}
+            />
+          </div>
+
+          <span className="shrink-0 text-[11px] text-text-tertiary tabular-nums" role="status">
+            {hasQuery
+              ? allMatches.length > 0
+                ? `${safeActiveMatchIndex + 1} / ${allMatches.length}`
+                : '0 matches'
+              : lineCountLabel}
+          </span>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <IconTooltipButton
+              className="size-5 rounded-sm text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+              disabled={allMatches.length === 0}
+              icon={<ChevronUpIcon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label="Previous match"
+              size="icon-xs"
+              tooltip="Previous match (Shift+Enter)"
+              type="button"
+              onClick={() => handleStepMatch(-1)}
+            />
+            <IconTooltipButton
+              className="size-5 rounded-sm text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+              disabled={allMatches.length === 0}
+              icon={<ChevronDownIcon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label="Next match"
+              size="icon-xs"
+              tooltip="Next match (Enter)"
+              type="button"
+              onClick={() => handleStepMatch(1)}
+            />
+            <IconTooltipButton
+              className="size-5 rounded-sm text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+              icon={<XIcon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label="Close find"
+              size="icon-xs"
+              tooltip="Close find (Esc)"
+              type="button"
+              onClick={handleCloseFind}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        <pre
+          className={cn(
+            'm-0 py-2 font-mono text-xs leading-[19px] text-foreground',
+            wrapLines ? 'w-full min-w-0' : 'w-max min-w-full'
+          )}
+        >
+          <code className="block w-full">
+            {lines.map((line, index) => (
+              <WorkspaceCodeRow
+                activeMatchIndex={safeActiveMatchIndex}
+                code={line}
+                key={index}
+                lineNumber={index + 1}
+                matches={byLine.get(index)}
+                rowClassName={rowClassName}
+                rowRef={(node) => {
+                  if (node) {
+                    rowRefs.current.set(index, node)
+                  } else {
+                    rowRefs.current.delete(index)
+                  }
+                }}
+                tokens={activeTokenLines?.[index]}
+                wrapLines={wrapLines}
+              />
+            ))}
+          </code>
+        </pre>
+      </div>
+
+      {showLineCountFooter ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-hairline bg-code-header/45 px-3 py-1 text-[11px] text-text-tertiary tabular-nums">
+          <span>{lineCountLabel}</span>
+          {!isFindControlled ? (
+            <button
+              aria-pressed={isFindOpen}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 text-[11px] text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
+              type="button"
+              onClick={() => setFindOpen(!isFindOpen)}
+            >
+              <SearchIcon aria-hidden="true" className="size-2.5" />
+              <span>Find</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 })

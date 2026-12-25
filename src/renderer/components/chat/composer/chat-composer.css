@@ -28,19 +28,18 @@
   border-color: var(--border-subtle);
   box-shadow: var(--chat-composer-shadow);
   transition:
-    border-color 160ms var(--ll-ease-out),
-    box-shadow 180ms var(--ll-ease-out);
+    border-color 150ms var(--ease-ui-out),
+    box-shadow 170ms var(--ease-ui-out);
 }
 
 /* Once Looseleaf draws the hand-drawn sheet, clear the CSS border so only the
    ink outline paints while keeping the smooth rounded sheet elevation intact. */
 .chat-composer__surface[data-ink-ready] {
   border-color: transparent;
-  box-shadow: var(--chat-composer-shadow);
 }
 
 .chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path {
-  transition: stroke 160ms var(--ll-ease-out);
+  transition: stroke 150ms var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -57,15 +56,7 @@
 
   .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(:focus-within)
     > svg[data-ink="card"] {
-    --ll-pencil: color-mix(in srgb, var(--text-secondary) 82%, var(--surface-primary));
-  }
-
-  .dark
-    .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(
-      :focus-within
-    )
-    > svg[data-ink="card"] {
-    --ll-pencil: color-mix(in srgb, var(--text-primary) 44%, var(--surface-primary));
+    --ll-pencil: color-mix(in oklab, var(--ll-ink) 56%, var(--ll-paper));
   }
 }
 
@@ -78,18 +69,11 @@
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within) {
   border-color: transparent;
-  box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
 .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
   > svg[data-ink="card"] {
-  --ll-pencil: color-mix(in srgb, var(--ll-ink) 78%, var(--surface-primary));
-}
-
-.dark
-  .chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :focus-within)
-  > svg[data-ink="card"] {
-  --ll-pencil: color-mix(in srgb, var(--text-primary) 58%, var(--surface-primary));
+  --ll-pencil: color-mix(in oklab, var(--ll-ink) 72%, var(--ll-paper));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -120,11 +104,7 @@
 
 /* Single-row footer: attachment, model/thinking group, permission, send pinned
    right. The generation group shrinks first; sending never wraps. */
-.chat-composer-footer__generation {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
+.chat-composer-footer__generation,
 .chat-composer-footer__generation > .chat-model-selector {
   flex: 0 1 auto;
   min-width: 0;
@@ -151,23 +131,34 @@
     padding-inline: 0;
   }
 
-  .chat-composer-footer__follow-up > span {
+  .chat-composer-footer__follow-up > span,
+  .chat-composer-footer__shortcut {
     display: none;
   }
 }
 
-/* Keep the selected model readable in cramped panes. Reasoning keeps its
-   current value available through the trigger's hover and focus tooltip. */
+/* Keep the model selector chevron and compact thinking tier badge readable even
+   in cramped panes; Auto-edit stays labeled so elevated autonomy stays visible. */
 @container (max-width: 30rem) {
   .chat-thinking-selector__trigger .chat-composer-footer__label,
-  .chat-composer-footer__chevron {
+  .chat-thinking-selector__trigger .chat-composer-footer__chevron,
+  .chat-permission-selector__trigger[data-permission-mode="default"] .chat-composer-footer__label {
     display: none;
   }
 
+  .chat-thinking-selector__short {
+    display: inline;
+  }
+
   .chat-thinking-selector__trigger {
-    width: 1.75rem;
     flex: none;
-    padding-inline: 0;
+    gap: 0.25rem;
+    padding-inline: 0.375rem;
+  }
+
+  .chat-model-selector__trigger .chat-composer-footer__chevron {
+    width: 0.75rem;
+    height: 0.75rem;
   }
 
   .chat-composer-footer__generation .chat-model-selector__trigger {

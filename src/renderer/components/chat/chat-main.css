@@ -1,26 +1,19 @@
 .chat-paper {
-  --activity-disclosure-duration: 200ms;
-  --activity-disclosure-easing: var(--ll-ease-out);
+  --activity-disclosure-duration: 180ms;
+  --activity-disclosure-easing: var(--ease-ui-out);
   position: relative;
   isolation: isolate;
 }
 
 .chat-message-scroller [data-slot="message-scroller-content"] > * + * {
-  margin-top: 1rem;
+  margin-top: var(--chat-item-gap, 1.125rem);
 }
 
 .chat-message-scroller
   [data-slot="message-scroller-content"]
   > *
   + [data-slot="message-scroller-item"][data-role="user"] {
-  margin-top: 2rem;
-}
-
-.chat-message-scroller
-  [data-slot="message-scroller-content"]
-  > [data-slot="message-scroller-item"][data-role="assistant"]
-  + [data-slot="message-scroller-item"][data-role="assistant"] {
-  margin-top: 1.25rem;
+  margin-top: var(--chat-turn-gap, 2.25rem);
 }
 
 .chat-paper__conversation {
@@ -76,22 +69,18 @@
   contain: style;
 }
 
-.chat-message-scroller[data-streaming]
-  [data-slot="message-scroller-viewport"]:not(:hover):not(:focus-within):not(
-    [data-scrollable~="end"]
-  ) {
-  scrollbar-color: transparent transparent;
+/* Keep the last two transcript turns eagerly measured so streaming updates never
+   trigger content-visibility viewport measurement jitter. */
+.chat-message-item--tail {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
 }
 
 .chat-message-scroller[data-streaming]
   [data-slot="message-scroller-viewport"]:not(:hover):not(:focus-within):not(
     [data-scrollable~="end"]
-  )::-webkit-scrollbar-thumb,
-.chat-message-scroller[data-streaming]
-  [data-slot="message-scroller-viewport"]:not(:hover):not(:focus-within):not(
-    [data-scrollable~="end"]
-  )::-webkit-scrollbar-track {
-  background-color: transparent;
+  ) {
+  scrollbar-color: transparent transparent;
 }
 
 .chat-message-scroller [data-slot="message-scroller-button"]::after {
@@ -105,7 +94,7 @@
   border-radius: 999px;
   background-color: var(--brand);
   opacity: 0;
-  transition: opacity 140ms ease-out;
+  transition: opacity 140ms var(--ease-ui-out);
 }
 
 .chat-message-scroller
@@ -115,7 +104,6 @@
 
 .agent-activity {
   --activity-panel-surface: var(--surface-code-body);
-  --activity-node-surface: var(--chat-canvas);
   container-type: inline-size;
   width: 100%;
   min-width: 0;
@@ -126,34 +114,32 @@
 .agent-activity__live-status {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.5rem;
-  min-height: 2rem;
+  min-height: 1.75rem;
   height: auto;
   min-width: 0;
-  padding: 0.25rem;
+  padding: 0.1875rem 0.375rem;
   border-radius: var(--radius-lg);
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--type-ui, 0.8125rem);
+  line-height: 1.125rem;
   font-weight: 400;
   text-align: left;
-  justify-content: flex-start;
 }
 
 .agent-activity__trigger {
   width: 100%;
-  gap: 0.5rem;
-  min-height: 2rem;
-  padding: 0.25rem 0.375rem;
   transition:
-    background-color 150ms ease-out,
-    color 150ms ease-out;
+    background-color 140ms var(--ease-ui-out),
+    color 140ms var(--ease-ui-out);
 }
 
-/* Stable tracks keep streaming targets and disclosure controls in place as
-   state labels and elapsed time change. Thinking and grouped rows stay compact. */
+/* Single-row scannable tool trace: icon, action, target, inline summary chip,
+   state word, elapsed time, and disclosure chevron. */
 .agent-activity__trace[data-state] > .agent-activity__trigger {
   display: grid;
-  grid-template-columns: 1rem auto minmax(0, 1fr) auto auto 1rem;
+  grid-template-columns: 1rem auto minmax(0, 1fr) auto auto auto 1rem;
   column-gap: 0.5rem;
 }
 
@@ -172,28 +158,45 @@
   grid-row: 1;
 }
 
-.agent-activity__trace[data-state] > .agent-activity__trigger > .agent-activity__state {
+.agent-activity__meta {
   grid-column: 4;
   grid-row: 1;
-  font-size: 0.6875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  max-width: 15rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--type-caption, 0.75rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-activity__trace[data-state] > .agent-activity__trigger > .agent-activity__state {
+  grid-column: 5;
+  grid-row: 1;
+  font-size: var(--type-micro, 0.6875rem);
   font-weight: 400;
 }
 
 .agent-activity__elapsed {
-  grid-column: 5;
+  grid-column: 6;
   grid-row: 1;
   color: var(--text-tertiary);
-  font-size: 0.6875rem;
+  font-size: var(--type-micro, 0.6875rem);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
 .agent-activity__elapsed:not(:empty) {
-  min-width: 2.25rem;
+  min-width: 2rem;
 }
 
 .agent-activity__trace[data-state] > .agent-activity__trigger > .thinking-block__chevron {
-  grid-column: 6;
+  grid-column: 7;
   grid-row: 1;
 }
 
@@ -209,16 +212,32 @@
   width: 1rem;
   height: 1rem;
   flex: none;
-  background: var(--activity-node-surface);
   color: var(--text-tertiary);
   z-index: 1;
+}
+
+.agent-activity__node[data-state="running"] {
+  color: var(--chat-thinking-active-foreground);
+}
+
+.agent-activity__node[data-state="success"] {
+  color: var(--success);
+}
+
+.agent-activity__node[data-state="incomplete"] {
+  color: var(--warning);
+}
+
+.agent-activity__node[data-state="error"] {
+  color: var(--destructive);
 }
 
 .thinking-block[data-open="true"] > .agent-activity__trigger .thinking-block__chevron {
   transform: rotate(180deg);
 }
 
-.thinking-block__panel {
+.thinking-block__panel,
+.agent-activity__working-slot {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
@@ -227,12 +246,14 @@
     var(--activity-disclosure-easing);
 }
 
-.thinking-block[data-open="true"] > .thinking-block__panel {
+.thinking-block[data-open="true"] > .thinking-block__panel,
+.agent-activity__working-slot[data-visible="true"] {
   grid-template-rows: 1fr;
 }
 
 .agent-activity__body-inner,
-.thinking-block__panel-inner {
+.thinking-block__panel-inner,
+.agent-activity__working-inner {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -247,25 +268,23 @@
   margin-top: 0.125rem;
 }
 
+/* Segmented connector stops 2px outside each icon so the paper dot grid remains
+   visible without painting an opaque background mask behind icons. */
 .agent-activity__item:not(:last-child)::before {
   position: absolute;
-  inset: 1.5rem auto -0.5rem 0.875rem;
+  inset: 1.5rem auto -0.375rem 0.875rem;
   width: 1px;
   background: var(--border-subtle);
   content: "";
   pointer-events: none;
 }
 
-.agent-activity[data-live="true"] .agent-activity__item {
-  animation: agent-activity-item-fade-in 120ms var(--activity-disclosure-easing) both;
-}
-
+.agent-activity[data-live="true"] .agent-activity__item,
 .agent-activity[data-live="true"] .thinking-block__panel-inner > .thinking-block[data-state] {
   animation: agent-activity-item-fade-in 120ms var(--activity-disclosure-easing) both;
 }
 
-.agent-activity__action,
-.agent-activity__shimmer {
+.agent-activity__action {
   flex: none;
   color: var(--text-secondary);
   font-weight: 500;
@@ -278,16 +297,16 @@
   color: var(--text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.75rem;
+  font-size: var(--type-caption, 0.75rem);
 }
 
 .agent-activity__result {
   min-width: 0;
   padding: 0 0.75rem 0.25rem 1.875rem;
   color: var(--text-tertiary);
-  font-size: 0.75rem;
+  font-size: var(--type-caption, 0.75rem);
   line-height: 1.45;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .agent-activity__result--error {
@@ -309,11 +328,14 @@
   text-overflow: ellipsis;
 }
 
-/* Keep horizontal overscroll contained while letting vertical scrolling chain to the chat transcript. */
-.tool-trace__content {
-  max-height: 20rem;
+/* Keep horizontal overscroll contained while letting vertical scrolling chain to the transcript. */
+:is(.tool-trace__content, .thinking-block__reading, .agent-activity__terminal-viewport) {
   overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
+}
+
+.tool-trace__content {
+  max-height: 20rem;
 }
 
 .tool-trace__detail {
@@ -354,17 +376,13 @@
   color: var(--chat-diff-removed);
 }
 
-.dark .tool-trace__diff [data-code-token] {
-  color: var(--shiki-dark) !important;
-}
-
 .thinking-block__excerpt {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.75rem;
+  font-size: var(--type-caption, 0.75rem);
   color: var(--text-tertiary);
   font-weight: 400;
 }
@@ -372,29 +390,11 @@
 .thinking-block__reading {
   max-height: 20rem;
   overflow: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-gutter: stable;
+  overflow-wrap: break-word;
   padding: 0.25rem 0.75rem 0.5rem 0;
   color: var(--text-secondary);
-  font-size: 0.8125rem;
-  line-height: 1.75;
-}
-
-/* Keep the active node distinct without pulsing animation. */
-.agent-activity__node[data-state="running"] {
-  color: var(--chat-thinking-active-foreground);
-}
-
-.agent-activity__node[data-state="success"] {
-  color: var(--success);
-}
-
-.agent-activity__node[data-state="incomplete"] {
-  color: var(--warning);
-}
-
-.agent-activity__node[data-state="error"] {
-  color: var(--destructive);
+  font-size: var(--type-ui, 0.8125rem);
+  line-height: 1.7;
 }
 
 @keyframes agent-activity-item-fade-in {
@@ -414,7 +414,7 @@
   color: var(--text-tertiary);
   opacity: 0.7;
   transition:
-    opacity 120ms ease,
+    opacity 120ms var(--ease-ui-out),
     transform var(--activity-disclosure-duration) var(--activity-disclosure-easing);
 }
 
@@ -424,7 +424,7 @@
 }
 
 .agent-activity__trace .thinking-block__panel-inner {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   line-height: 1.6;
 }
 
@@ -436,11 +436,7 @@
 .agent-activity__trace
   .thinking-block__panel-inner
   > .agent-activity__trace
-  > .thinking-block__panel {
-  margin-left: 0;
-}
-
-/* The stable single-read group adds no visual wrapper or extra indentation. */
+  > .thinking-block__panel,
 .agent-activity__trace[data-single="true"] > .thinking-block__panel {
   margin-left: 0;
 }
@@ -458,29 +454,23 @@
     background-color: var(--surface-hover);
   }
 
-  .agent-activity__trigger:hover .agent-activity__node {
-    background-color: var(--activity-node-surface);
-    background-image: linear-gradient(var(--surface-hover), var(--surface-hover));
-  }
-
   .agent-activity__trigger:hover .thinking-block__chevron {
     opacity: 0.85;
   }
 }
 
-.tool-trace__terminal-bar {
-  background: transparent;
-}
-
-.tool-trace__terminal-bar:first-child {
+.tool-trace__command {
+  margin: 0;
+  padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--border-hairline);
   background: var(--surface-code-header);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 
 .agent-activity__terminal-viewport {
   max-height: 16rem;
   overflow: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-gutter: stable;
 }
 
 .agent-activity__terminal-viewport[data-expanded="true"] {
@@ -498,57 +488,48 @@
   gap: 0.5rem;
   min-width: 0;
   padding: 0.25rem;
-  font-size: 0.8125rem;
+  font-size: var(--type-ui, 0.8125rem);
 }
 
-/* Compact process row for conversation-local lifecycle feedback (compaction
-   outcome, stopped response). It borrows the agent activity row's box, type and
-   tones so transient state reads in the same rhythm as the timeline, without
-   claiming to be part of the message history. */
-@layer components {
-  .chat-process-row {
-    position: relative;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    min-width: 0;
-    min-height: 1.875rem;
-    padding: 0.1875rem 0.375rem;
-    border-radius: var(--radius-lg);
-    color: var(--text-secondary);
-    font-size: 0.8125rem;
-  }
+/* Compact process row for conversation-local lifecycle feedback (compaction outcome, stopped response). */
+.chat-process-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: 0.1875rem 0.375rem;
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+  font-size: var(--type-ui, 0.8125rem);
+}
 
-  .chat-process-row__node {
-    display: grid;
-    place-items: center;
-    width: 1rem;
-    height: 1rem;
-    flex: none;
-    color: var(--text-tertiary);
-  }
+.chat-process-row__node {
+  display: grid;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  color: var(--text-tertiary);
+}
 
-  .chat-process-row[data-tone="failed"] .chat-process-row__node {
-    color: var(--destructive);
-  }
+.chat-process-row__label {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+}
 
-  .chat-process-row__label {
-    min-width: 0;
-    margin: 0;
-    color: var(--text-secondary);
-  }
+.chat-process-row[data-tone="failed"] :is(.chat-process-row__node, .chat-process-row__label) {
+  color: var(--destructive);
+}
 
-  .chat-process-row[data-tone="failed"] .chat-process-row__label {
-    color: var(--destructive);
-  }
-
-  .chat-process-row__actions {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 0.125rem;
-  }
+.chat-process-row__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.125rem;
 }
 
 /* The word carries the state next to the color so neither is the only signal. */
@@ -561,9 +542,16 @@
   color: var(--destructive);
 }
 
-.agent-activity__trace[data-state="awaiting-approval"] .agent-activity__state,
-.agent-activity__trace[data-state="incomplete"] .agent-activity__state,
-.agent-activity__trace[data-state="denied"] .agent-activity__state {
+.agent-activity__trace[data-state="failed"] .agent-activity__action {
+  color: var(--text-primary);
+}
+
+.agent-activity__trace:is(
+    [data-state="awaiting-approval"],
+    [data-state="incomplete"],
+    [data-state="denied"]
+  )
+  .agent-activity__state {
   color: var(--warning);
 }
 
@@ -577,7 +565,7 @@
 
 @container (max-width: 30rem) {
   .agent-activity__trace[data-state] > .agent-activity__trigger {
-    grid-template-columns: 1rem minmax(0, 1fr) auto auto 1rem;
+    grid-template-columns: 1rem minmax(0, 1fr) auto auto auto 1rem;
     row-gap: 0.125rem;
   }
 
@@ -586,16 +574,21 @@
     grid-row: 2;
   }
 
-  .agent-activity__trace[data-state] > .agent-activity__trigger > .agent-activity__state {
+  .agent-activity__meta {
     grid-column: 3;
+    max-width: 8rem;
   }
 
-  .agent-activity__elapsed {
+  .agent-activity__trace[data-state] > .agent-activity__trigger > .agent-activity__state {
     grid-column: 4;
   }
 
-  .agent-activity__trace[data-state] > .agent-activity__trigger > .thinking-block__chevron {
+  .agent-activity__elapsed {
     grid-column: 5;
+  }
+
+  .agent-activity__trace[data-state] > .agent-activity__trigger > .thinking-block__chevron {
+    grid-column: 6;
   }
 }
 
@@ -607,11 +600,11 @@ html[data-navigation-transition="conversation"]::view-transition-new(workspace-c
 }
 
 html[data-navigation-transition="conversation"]::view-transition-old(conversation-paper) {
-  animation: conversation-paper-exit 140ms var(--ll-ease-out) both;
+  animation: conversation-paper-exit 120ms var(--ease-ui-out) both;
 }
 
 html[data-navigation-transition="conversation"]::view-transition-new(conversation-paper) {
-  animation: conversation-paper-enter 180ms var(--ll-ease-out) both;
+  animation: conversation-paper-enter 160ms var(--ease-ui-out) both;
 }
 
 @keyframes conversation-paper-exit {
@@ -635,12 +628,12 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   .thinking-block__chevron,
   .thinking-block__panel,
   .thinking-block__panel-inner,
-  .agent-activity__node {
+  .agent-activity__working-slot,
+  .agent-activity__node,
+  .chat-message-scroller [data-slot="message-scroller-button"]::after,
+  .workspace-dock-aside,
+  .workspace-dock-sash::after {
     animation: none;
-    transition: none;
-  }
-
-  .chat-message-scroller [data-slot="message-scroller-button"]::after {
     transition: none;
   }
 
@@ -648,50 +641,9 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   .agent-activity[data-live="true"] .thinking-block__panel-inner > .thinking-block[data-state] {
     animation: none;
   }
-
-  .workspace-dock-aside,
-  .workspace-dock-sash::after {
-    animation: none;
-    transition: none;
-  }
 }
 
-/* Electron frameless titlebar drag/no-drag parity and Windows caption handoff for the docked right workspace bar. */
-.home-workspace[data-platform="win32"] .workspace-dock-header,
-.home-workspace[data-platform="darwin"] .workspace-dock-header {
-  app-region: drag;
-  -webkit-app-region: drag;
-}
-
-.workspace-dock-header
-  :is(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    [role="button"],
-    [role="tab"],
-    [role="combobox"],
-    [tabindex]:not([tabindex="-1"])
-  ),
-.workspace-dock-header
-  :is(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    [role="button"],
-    [role="tab"],
-    [role="combobox"],
-    [tabindex]:not([tabindex="-1"])
-  )
-  * {
-  app-region: no-drag;
-  -webkit-app-region: no-drag;
-}
-
+/* Windows caption handoff when the docked right workspace panel occupies the top-right corner. */
 .home-workspace[data-platform="win32"] .workspace-dock-header {
   padding-right: var(--workspace-header-safe-right);
 }
@@ -704,7 +656,7 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
 
 .workspace-dock-aside {
   width: var(--workspace-dock-width, 440px);
-  transition: width 200ms var(--ll-ease-out);
+  transition: width 180ms var(--ease-ui-out);
 }
 
 @starting-style {
@@ -756,7 +708,7 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   border-radius: 9999px;
   content: "";
   background: transparent;
-  transition: background-color 140ms ease-out;
+  transition: background-color 140ms var(--ease-ui-out);
 }
 
 .workspace-dock-sash:hover::after,
@@ -766,17 +718,4 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
 
 [data-resizing="true"] > .workspace-dock-sash::after {
   background: color-mix(in oklab, var(--brand) 65%, var(--border-strong));
-}
-
-.tool-trace__command {
-  margin: 0;
-  padding: 0.5rem 0.625rem 0.5rem 0.75rem;
-  border-bottom: 1px solid var(--border-hairline);
-  background: var(--surface-code-header);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.agent-activity__trace[data-state="failed"] .agent-activity__action {
-  color: var(--text-primary);
 }

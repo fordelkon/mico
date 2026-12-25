@@ -11,7 +11,11 @@ import type {
 } from '@shared/ipc/schemas/plan-state'
 import {
   AlertTriangleIcon,
+  ArrowRightIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
   CircleDotIcon,
   CircleIcon,
   FileCode2Icon,
@@ -48,6 +52,11 @@ interface InFlightPlanRequest {
 interface CopyFeedbackState {
   readonly sessionId: string
   readonly message: string
+}
+
+interface ScopedStandaloneDiagnostics {
+  readonly sessionId: string
+  readonly report: SessionDiagnostics | null
 }
 
 interface TaskNodeStatusMeta {
@@ -298,9 +307,11 @@ function TaskGraphNodeItem({
 
 function TaskGraphSection({
   nodes,
+  goal,
   onSelectFile
 }: {
   nodes: readonly TaskGraphNode[]
+  goal?: string
   onSelectFile?: (relativePath: string) => void
 }): React.JSX.Element {
   const totalCount = nodes.length
@@ -316,6 +327,12 @@ function TaskGraphSection({
         </h3>
         <span className="text-[11px] text-text-tertiary tabular-nums">{progressPct}%</span>
       </div>
+
+      {goal ? (
+        <p className="whitespace-pre-wrap text-xs font-medium text-foreground wrap-anywhere">
+          {goal}
+        </p>
+      ) : null}
 
       <div
         aria-label="Task graph verification progress"
@@ -339,6 +356,105 @@ function TaskGraphSection({
           <TaskGraphNodeItem key={node.nodeId} node={node} onSelectFile={onSelectFile} />
         ))}
       </ol>
+    </section>
+  )
+}
+
+function CollapsibleHandoffNotes({
+  progress,
+  copyFeedback,
+  onCopyNextSteps
+}: {
+  readonly progress: TaskProgress
+  readonly copyFeedback: string
+  readonly onCopyNextSteps: () => void
+}): React.JSX.Element {
+  const [expanded, setExpanded] = React.useState(false)
+  const panelId = React.useId()
+  const doneCount = progress.completed.length
+  const nextCount = progress.next.length
+
+  return (
+    <section aria-label="Handoff notes" className="rounded-lg bg-surface-well/45">
+      <button
+        aria-controls={panelId}
+        aria-expanded={expanded}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-text-secondary">
+          <ChevronRightIcon
+            aria-hidden="true"
+            className={cn(
+              'size-3 shrink-0 text-text-tertiary transition-transform duration-150 motion-reduce:transition-none',
+              expanded && 'rotate-90'
+            )}
+          />
+          <span>Handoff notes</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2 text-[11px] text-text-tertiary tabular-nums">
+          {doneCount > 0 ? <span>{doneCount} done</span> : null}
+          {nextCount > 0 ? <span>{nextCount} next</span> : null}
+        </span>
+      </button>
+
+      {expanded ? (
+        <div
+          className="space-y-3 border-t border-border-hairline px-3 py-2.5 text-xs leading-relaxed text-text-secondary"
+          id={panelId}
+        >
+          {progress.next.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="flex items-center gap-1.5 font-medium text-foreground">
+                <ArrowRightIcon aria-hidden="true" className="size-3.5 text-brand" />
+                <span>Next steps</span>
+              </p>
+              <ul aria-label="Next steps" className="list-disc space-y-1 pl-4">
+                {progress.next.map((note, index) => (
+                  <li className="whitespace-pre-wrap wrap-anywhere" key={index}>
+                    {note}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {progress.completed.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="flex items-center gap-1.5 font-medium text-foreground">
+                <CheckIcon aria-hidden="true" className="size-3.5 text-success" />
+                <span>Completed</span>
+              </p>
+              <ul aria-label="Completed" className="list-disc space-y-1 pl-4">
+                {progress.completed.map((note, index) => (
+                  <li className="whitespace-pre-wrap wrap-anywhere" key={index}>
+                    {note}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {progress.next.length > 0 && (
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              <span className="text-[11px] text-text-secondary" role="status">
+                {copyFeedback}
+              </span>
+              <Button
+                className="shrink-0 text-xs"
+                ink={false}
+                size="xs"
+                type="button"
+                variant="outline"
+                onClick={onCopyNextSteps}
+              >
+                Copy next steps
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -471,12 +587,41 @@ function PlanTab({
     quiet: false
   }))
   const [copyFeedbackState, setCopyFeedbackState] = React.useState<CopyFeedbackState | null>(null)
+  const [standaloneDiagnostics, setStandaloneDiagnostics] =
+    React.useState<ScopedStandaloneDiagnostics>(() => ({
+      sessionId,
+      report: null
+    }))
 
   const requestIdRef = React.useRef(0)
+  const standaloneDiagRequestIdRef = React.useRef(0)
   const inFlightRef = React.useRef<InFlightPlanRequest | null>(null)
   const prevSessionIdRef = React.useRef(sessionId)
   const prevMessageCountRef = React.useRef(messages.length)
   const prevRespondingRef = React.useRef(isResponding)
+
+  // Standalone fallback: when rendered without parent-supplied diagnostics, fetch directly if available.
+  React.useEffect(() => {
+    if (diagnostics !== undefined) return
+    const diagnosticsApi = window.api?.sessions?.diagnostics
+    if (!diagnosticsApi) return
+
+    let cancelled = false
+    const reqId = ++standaloneDiagRequestIdRef.current
+    void diagnosticsApi(sessionId).then(
+      (report) => {
+        if (cancelled || reqId !== standaloneDiagRequestIdRef.current) return
+        setStandaloneDiagnostics({ sessionId, report })
+      },
+      () => {
+        // Ignore unavailable diagnostics in standalone mode.
+      }
+    )
+
+    return () => {
+      cancelled = true
+    }
+  }, [diagnostics, refreshTrigger.nonce, sessionId])
 
   // Quietly refresh durable plan state when new messages arrive or a response settles.
   React.useEffect(() => {
@@ -583,7 +728,16 @@ function PlanTab({
   const constraints = planState?.constraints ?? []
   const folds = planState?.folds ?? []
   const taint = planState?.taint ?? null
-  const diagnosticItems = React.useMemo(() => buildDiagnosticCheckItems(diagnostics), [diagnostics])
+  const resolvedDiagnostics =
+    diagnostics !== undefined
+      ? diagnostics
+      : standaloneDiagnostics.sessionId === sessionId
+        ? standaloneDiagnostics.report
+        : null
+  const diagnosticItems = React.useMemo(
+    () => buildDiagnosticCheckItems(resolvedDiagnostics),
+    [resolvedDiagnostics]
+  )
 
   const hasActiveTaint = Boolean(
     taint && (taint.privateDataRead || taint.untrustedExternalIngested)
@@ -679,20 +833,71 @@ function PlanTab({
         ) : loading && !hasAnyContent ? (
           <PlanSkeleton />
         ) : !hasAnyContent ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-12 text-center">
+          <div className="flex flex-col items-center justify-center gap-3 px-4 py-12 text-center">
             <ListChecksIcon aria-hidden="true" className="size-5 text-text-tertiary/55" />
-            <p className="text-xs font-medium text-foreground">No active plan yet</p>
-            <p className="max-w-60 text-[11px] leading-relaxed text-text-tertiary">
-              Task graphs, progress handoffs, constraints, and checks appear here automatically.
-            </p>
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-foreground">No active plan yet</p>
+              <p className="max-w-60 text-[11px] leading-relaxed text-text-tertiary">
+                Ask for a multi-step plan or handoff to track verified tasks, active blockers,
+                constraints, and run checks here.
+              </p>
+            </div>
+            {hasPlanStateApi ? (
+              <Button
+                disabled={loading}
+                ink={false}
+                size="xs"
+                type="button"
+                variant="outline"
+                onClick={handleRefresh}
+              >
+                Check for updates
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="space-y-5">
-            {hasTaskGraph && taskGraph && (
-              <TaskGraphSection nodes={taskGraph.nodes} onSelectFile={onSelectFile} />
+            {hasTaskGraph && resolvedProgress && resolvedProgress.blockers.length > 0 && (
+              <section
+                aria-label="Active blockers"
+                className="space-y-1.5 rounded-lg border border-danger-border/40 bg-danger-surface px-3 py-2.5 text-xs"
+                role="note"
+              >
+                <p className="flex items-center gap-1.5 font-medium text-destructive">
+                  <CircleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="tabular-nums">
+                    {resolvedProgress.blockers.length === 1
+                      ? '1 blocker'
+                      : `${resolvedProgress.blockers.length} blockers`}
+                  </span>
+                </p>
+                <ul aria-label="Blockers" className="list-disc space-y-1 pl-4 text-destructive/95">
+                  {resolvedProgress.blockers.map((note, index) => (
+                    <li className="whitespace-pre-wrap wrap-anywhere" key={index}>
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
 
-            {resolvedProgress && (
+            {hasTaskGraph && taskGraph && (
+              <TaskGraphSection
+                goal={resolvedProgress?.goal}
+                nodes={taskGraph.nodes}
+                onSelectFile={onSelectFile}
+              />
+            )}
+
+            {resolvedProgress && hasTaskGraph ? (
+              resolvedProgress.completed.length > 0 || resolvedProgress.next.length > 0 ? (
+                <CollapsibleHandoffNotes
+                  copyFeedback={copyFeedback}
+                  progress={resolvedProgress}
+                  onCopyNextSteps={handleCopyNextSteps}
+                />
+              ) : null
+            ) : resolvedProgress ? (
               <section aria-label="Task progress" className="space-y-2">
                 <h3 className="text-[11px] font-medium uppercase tracking-wider text-text-tertiary">
                   Task progress
@@ -718,7 +923,7 @@ function PlanTab({
                   </div>
                 )}
               </section>
-            )}
+            ) : null}
 
             {hasGovernance && (
               <GovernanceSection

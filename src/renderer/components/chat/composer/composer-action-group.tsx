@@ -164,6 +164,29 @@ function ComposerActionGroup({
   const showContext = mode === 'stop' && localCommand === '/context'
   const hasSecondaryAction = showContext || showFollowUps
   const demoteStop = mode === 'stop' && hasActiveApproval
+  const primaryFollowUp: 'queue' | 'steer' | null =
+    followUp === 'queue' && canQueue
+      ? 'queue'
+      : followUp === 'steer' && canSteer
+        ? 'steer'
+        : canQueue
+          ? 'queue'
+          : canSteer
+            ? 'steer'
+            : null
+  const compactFollowUpShortcut = (
+    <Kbd
+      aria-hidden="true"
+      className="chat-composer-footer__shortcut h-4 min-w-4 bg-brand/12 px-1 text-[10px] font-normal text-brand-ink"
+      ink={false}
+    >
+      {isMac ? '⌘↵' : 'Ctrl↵'}
+    </Kbd>
+  )
+  const primaryFollowUpClass =
+    'chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border border-brand-border bg-brand-surface text-xs font-medium text-brand-ink hover:bg-brand-surface/85'
+  const secondaryFollowUpClass =
+    'chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary'
   const primaryToneClass = demoteStop
     ? 'border-0 bg-surface-well text-text-primary hover:bg-surface-hover'
     : primaryDisabled
@@ -191,7 +214,9 @@ function ComposerActionGroup({
               type="button"
               variant="secondary"
               size="sm"
-              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary hover:bg-surface-hover"
+              buttonClassName={
+                primaryFollowUp === 'queue' ? primaryFollowUpClass : secondaryFollowUpClass
+              }
               label="Queue message"
               ariaKeyshortcuts={followUp === 'queue' ? modifiedShortcut : undefined}
               tooltip={
@@ -206,6 +231,7 @@ function ComposerActionGroup({
             >
               <ListPlusIcon aria-hidden="true" />
               <span>Queue</span>
+              {primaryFollowUp === 'queue' && compactFollowUpShortcut}
             </ActionButtonWithTooltip>
           )}
           {canSteer && (
@@ -213,7 +239,9 @@ function ComposerActionGroup({
               type="button"
               variant="secondary"
               size="sm"
-              buttonClassName="chat-composer-footer__follow-up h-7 gap-1.5 rounded-lg border-0 bg-surface-well text-xs font-medium text-text-primary hover:bg-surface-hover"
+              buttonClassName={
+                primaryFollowUp === 'steer' ? primaryFollowUpClass : secondaryFollowUpClass
+              }
               label="Steer current reply"
               ariaKeyshortcuts={followUp === 'steer' ? modifiedShortcut : undefined}
               tooltip={
@@ -228,6 +256,7 @@ function ComposerActionGroup({
             >
               <SignpostIcon aria-hidden="true" />
               <span>Steer</span>
+              {primaryFollowUp === 'steer' && compactFollowUpShortcut}
             </ActionButtonWithTooltip>
           )}
         </div>

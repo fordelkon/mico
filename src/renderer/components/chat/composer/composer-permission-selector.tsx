@@ -10,7 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui'
-import { ShieldCheckIcon, ShieldIcon } from 'lucide-react'
+import { ShieldIcon, ZapIcon } from 'lucide-react'
 import * as React from 'react'
 
 import {
@@ -36,7 +36,7 @@ function ComposerPermissionSelector({
     onTooltipOpenChange
   } = useMenuTooltipSuppression()
   const isAcceptEdits = mode === 'acceptEdits'
-  const modeLabel = isAcceptEdits ? 'Accept edits' : 'Manual'
+  const modeLabel = isAcceptEdits ? 'Auto-edit' : 'Ask'
 
   return (
     <EnsureComposerTooltipProvider>
@@ -49,20 +49,21 @@ function ComposerPermissionSelector({
                 data-permission-mode={mode}
                 className={
                   isAcceptEdits
-                    ? 'size-7 shrink-0 rounded-lg border-0 bg-warning-surface text-warning hover:bg-warning-surface/85 hover:text-warning'
-                    : 'size-7 shrink-0 rounded-lg border-0 bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+                    ? 'chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-full border border-warning/25 bg-warning-surface px-2.5 text-xs font-medium text-warning hover:bg-warning-surface/85 hover:text-warning'
+                    : 'chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
                 }
                 disabled={disabled}
                 ink={false}
-                size="icon-sm"
+                size="sm"
                 type="button"
                 variant="ghost"
               >
                 {isAcceptEdits ? (
-                  <ShieldCheckIcon aria-hidden="true" />
+                  <ZapIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 ) : (
-                  <ShieldIcon aria-hidden="true" />
+                  <ShieldIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 )}
+                <span className="chat-composer-footer__label">{modeLabel}</span>
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
@@ -88,11 +89,11 @@ function ComposerPermissionSelector({
           >
             <DropdownMenuRadioItem disabled={disabled} value="default">
               <ShieldIcon aria-hidden="true" className="text-text-secondary" />
-              Manual
+              Ask
             </DropdownMenuRadioItem>
             <DropdownMenuRadioItem disabled={disabled} value="acceptEdits">
-              <ShieldCheckIcon aria-hidden="true" className="text-warning" />
-              Accept edits
+              <ZapIcon aria-hidden="true" className="text-warning" />
+              Auto-edit
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>

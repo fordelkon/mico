@@ -9,6 +9,7 @@ import {
   MessageScrollerViewport,
   useMessageScroller
 } from '@mico/ui'
+import { cn } from '@mico/ui/lib/utils'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
 import type { ChatRetryState, MicoUIMessage } from '@renderer/types/chat'
 import { ArrowDownIcon, CircleAlertIcon, RotateCwIcon } from 'lucide-react'
@@ -45,6 +46,7 @@ type ChatMessageListProps = {
   isThinkingEnabled?: boolean
   messages: readonly MicoUIMessage[]
   isResponding: boolean
+  onInspectContext?: () => void
   onRetry?: () => void
   retry?: ChatRetryState
   status?: React.ReactNode
@@ -54,9 +56,33 @@ type SubscribedChatMessageListProps = Omit<ChatMessageListProps, 'messages'> & {
   source: ConversationTranscriptSource
 }
 
-function ConversationScrollHandle({ ref }: { ref?: React.Ref<() => void> }): null {
+function ConversationScrollHandle({
+  isResponding,
+  ref
+}: {
+  isResponding: boolean
+  ref?: React.Ref<() => void>
+}): null {
   const { scrollToEnd } = useMessageScroller()
-  React.useImperativeHandle(ref, () => () => scrollToEnd({ behavior: 'instant' }), [scrollToEnd])
+  const isRespondingRef = React.useRef(isResponding)
+  const pendingFollowRef = React.useRef(false)
+
+  React.useLayoutEffect(() => {
+    isRespondingRef.current = isResponding
+    if (isResponding && pendingFollowRef.current) {
+      pendingFollowRef.current = false
+      scrollToEnd({ behavior: 'instant' })
+    }
+  }, [isResponding, scrollToEnd])
+
+  React.useImperativeHandle(
+    ref,
+    () => () => {
+      if (!isRespondingRef.current) pendingFollowRef.current = true
+      scrollToEnd({ behavior: 'instant' })
+    },
+    [scrollToEnd]
+  )
   return null
 }
 
@@ -113,7 +139,7 @@ function ChatFailure({
         <CircleAlertIcon className="size-3.5" />
       </span>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <div className="min-w-0 leading-6 text-text-secondary wrap-anywhere">
+        <div className="min-w-0 leading-6 text-text-secondary wrap-break-word">
           {heading && <p className="font-medium text-text-primary">{heading}</p>}
           <p>{message}</p>
         </div>
@@ -144,6 +170,7 @@ function ChatMessageList({
   isThinkingEnabled = true,
   messages,
   isResponding,
+  onInspectContext,
   onRetry,
   retry,
   status
@@ -160,10 +187,40 @@ function ChatMessageList({
   ) : null
   const showPendingActivity = isResponding && !latestAssistant && !feedback
   const pendingLabel = isThinkingEnabled ? undefined : 'Working'
+  const [autoScrollHold, setAutoScrollHold] = React.useState(isResponding)
+
+  // Hold autoScroll through the final two animation frames after streaming ends so
+  // a large final chunk's ResizeObserver settles at the end, then release it so
+  // expanding settled tool or reasoning panels never yanks the viewport downward.
+  React.useEffect(() => {
+    let firstFrame = 0
+    let secondFrame = 0
+    if (isResponding) {
+      firstFrame = window.requestAnimationFrame(() => {
+        setAutoScrollHold(true)
+      })
+    } else {
+      firstFrame = window.requestAnimationFrame(() => {
+        secondFrame = window.requestAnimationFrame(() => {
+          setAutoScrollHold(false)
+        })
+      })
+    }
+    return () => {
+      window.cancelAnimationFrame(firstFrame)
+      window.cancelAnimationFrame(secondFrame)
+    }
+  }, [isResponding])
+
+  const shouldAutoScroll = isResponding || autoScrollHold
 
   return (
-    <MessageScrollerProvider key={conversationId} autoScroll defaultScrollPosition="end">
-      <ConversationScrollHandle ref={scrollToEndRef} />
+    <MessageScrollerProvider
+      key={conversationId}
+      autoScroll={shouldAutoScroll}
+      defaultScrollPosition="end"
+    >
+      <ConversationScrollHandle isResponding={shouldAutoScroll} ref={scrollToEndRef} />
       <MessageScroller
         className="chat-message-scroller"
         data-streaming={isResponding ? 'true' : undefined}
@@ -178,18 +235,23 @@ function ChatMessageList({
               {messages.map((message, index) => {
                 const isLatestAssistant = message === latestAssistant
                 const isMessageStreaming = isResponding && isLatestAssistant
-                const isSettled = !isMessageStreaming && index < messages.length - 1
+                const isSettled = !isMessageStreaming
+                const isNearTail = index >= messages.length - 2
                 return (
                   <MessageScrollerItem
                     key={message.id}
                     messageId={message.id}
                     data-role={message.role}
-                    className={isSettled ? 'chat-message-item--settled' : undefined}
+                    className={cn(
+                      isSettled && 'chat-message-item--settled',
+                      isNearTail && 'chat-message-item--tail'
+                    )}
                   >
                     <ChatMessage
                       message={message}
                       showActions={isLatestAssistant}
                       feedback={isLatestAssistant ? feedback : null}
+                      onInspectContext={message.role === 'assistant' ? onInspectContext : undefined}
                       pendingLabel={pendingLabel}
                       isStreaming={isMessageStreaming}
                     />
@@ -200,7 +262,11 @@ function ChatMessageList({
                 )
               })}
               {showPendingActivity && (
-                <MessageScrollerItem data-role="assistant" messageId="pending-assistant">
+                <MessageScrollerItem
+                  className="chat-message-item--tail"
+                  data-role="assistant"
+                  messageId="pending-assistant"
+                >
                   <ChatMessage
                     isStreaming
                     message={PENDING_ASSISTANT_MESSAGE}

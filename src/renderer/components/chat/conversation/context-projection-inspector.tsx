@@ -472,6 +472,7 @@ interface StepHeaderBarProps {
   attempt: number
   loadingTitle?: boolean
   hasSteps: boolean
+  bordered?: boolean
   canToggleTrajectory: boolean
   showTrajectory: boolean
   onToggleTrajectory: () => void
@@ -492,6 +493,7 @@ function StepHeaderBar({
   attempt,
   loadingTitle = false,
   hasSteps,
+  bordered = true,
   canToggleTrajectory,
   showTrajectory,
   onToggleTrajectory,
@@ -506,7 +508,12 @@ function StepHeaderBar({
   getCopyJson
 }: StepHeaderBarProps): React.JSX.Element {
   return (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
+    <div
+      className={cn(
+        'flex h-8 shrink-0 items-center justify-between gap-2 px-3',
+        bordered && 'border-b border-border-hairline'
+      )}
+    >
       <div className="flex min-w-0 items-center gap-0.5">
         {hasSteps && onSelectStep && (
           <IconTooltipButton
@@ -711,9 +718,13 @@ function ContextProjectionInspector({
       />
     ) : null
 
+  const showBudgetBar = Boolean(
+    detail && !loading && !failed && step.hasDetail && activeTab !== 'runs'
+  )
   const stepHeader = (
     <StepHeaderBar
       attempt={step.attempt}
+      bordered={!showBudgetBar}
       canCompact={canCompact}
       canToggleTrajectory={canToggleTrajectory}
       getCopyJson={detail ? () => JSON.stringify(detail, null, 2) : undefined}
@@ -938,9 +949,11 @@ function ContextProjectionInspector({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {stepHeader}
+      <div className={cn('shrink-0', showBudgetBar && 'border-b border-border-hairline')}>
+        {stepHeader}
+        {showBudgetBar && <BudgetPressureMeter detail={detail} />}
+      </div>
       {trajectoryPanel}
-      {activeTab !== 'runs' && <BudgetPressureMeter detail={detail} />}
 
       <Tabs
         className="flex min-h-0 flex-1 flex-col gap-0"
@@ -957,14 +970,14 @@ function ContextProjectionInspector({
           }
         }}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
           <TabsList
-            className="h-9 items-stretch gap-3 bg-transparent p-0 compact:aria-[orientation=horizontal]:h-9 calm:aria-[orientation=horizontal]:h-9"
+            className="h-8 items-stretch gap-3 bg-transparent p-0 compact:aria-[orientation=horizontal]:h-8 calm:aria-[orientation=horizontal]:h-8"
             ink={false}
             variant="line"
           >
             <TabsTrigger
-              className="h-9 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-9 calm:h-9"
+              className="h-8 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-8 calm:h-8"
               ink={false}
               value="assembly"
             >
@@ -972,7 +985,7 @@ function ContextProjectionInspector({
               <span className="text-[11px] text-text-tertiary tabular-nums">{blocks.length}</span>
             </TabsTrigger>
             <TabsTrigger
-              className="h-9 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-9 calm:h-9"
+              className="h-8 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-8 calm:h-8"
               ink={false}
               value="pipeline"
             >
@@ -982,7 +995,7 @@ function ContextProjectionInspector({
               </span>
             </TabsTrigger>
             <TabsTrigger
-              className="h-9 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-9 calm:h-9"
+              className="h-8 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-8 calm:h-8"
               ink={false}
               value="tools"
             >
@@ -990,7 +1003,7 @@ function ContextProjectionInspector({
               <span className="text-[11px] text-text-tertiary tabular-nums">{tools.length}</span>
             </TabsTrigger>
             <TabsTrigger
-              className="h-9 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-9 calm:h-9"
+              className="h-8 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-8 calm:h-8"
               ink={false}
               value="runs"
             >
@@ -1022,15 +1035,15 @@ function ContextProjectionInspector({
           className="flex min-h-0 flex-1 flex-col focus-visible:outline-none"
           value="assembly"
         >
-          <div className="shrink-0 space-y-1.5 border-b border-border-hairline px-3 py-2">
+          <div className="shrink-0 space-y-1 border-b border-border-hairline px-3 py-1.5">
             <div className="relative flex items-center">
               <SearchIcon
                 aria-hidden="true"
-                className="pointer-events-none absolute left-2.5 size-3.5 text-text-tertiary"
+                className="pointer-events-none absolute left-2 size-3.5 text-text-tertiary"
               />
               <Input
                 aria-label="Search context blocks"
-                className="h-7 pr-7 pl-8 text-xs md:text-xs"
+                className="h-6.5 pr-7 pl-7 text-xs md:text-xs"
                 ink={false}
                 placeholder="Search blocks, paths, handles..."
                 type="search"
@@ -1040,7 +1053,7 @@ function ContextProjectionInspector({
               {searchQuery && (
                 <button
                   aria-label="Clear search"
-                  className="absolute right-1.5 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-text-tertiary hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="absolute right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-text-tertiary hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                   type="button"
                   onClick={() => setSearchQuery('')}
                 >
@@ -1064,7 +1077,7 @@ function ContextProjectionInspector({
                     key={item.id}
                     aria-pressed={active}
                     className={cn(
-                      'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
+                      'inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
                       active
                         ? 'bg-surface-active font-medium text-foreground'
                         : 'font-normal text-text-tertiary hover:bg-surface-hover hover:text-text-secondary'
@@ -1536,7 +1549,11 @@ function ContextProjectionWorkbench({
         </div>
       )}
 
-      {failed ? (
+      {!sessionId ? (
+        <p className="px-3 py-8 text-center text-xs text-text-tertiary">
+          Send a message to inspect context projections.
+        </p>
+      ) : failed ? (
         <>
           {fallbackActionBar}
           <div className="space-y-2 px-3 py-3" role="alert">

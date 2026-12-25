@@ -97,7 +97,10 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   parts: AgentActivityPart[]
 }): React.JSX.Element {
   const isLive = isStreaming && !isSettled && !isRetrying
-  const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(false)
+  // Keep details open when the user watched this turn stream live so finishing
+  // never causes a jarring 200-600px upward collapse jump; historical loaded
+  // timelines mount settled and start auto-folded cleanly.
+  const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(() => isLive)
   const timelineId = React.useId()
   const segments = React.useMemo(() => toTimelineSegments(parts), [parts])
   const tools = React.useMemo(
@@ -151,6 +154,18 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
       ['DelegateResearch', 'RecordTaskProgress', 'ReadTaskProgress'].includes(toolName)
     )
   const waitingForNextPart = isLive && liveLabel === 'Working'
+  const waitingKey = waitingForNextPart ? `${id}:${parts.length}:${liveLabel}` : null
+  const [readyWaitingKey, setReadyWaitingKey] = React.useState<string | null>(null)
+
+  // Brief inter-tool pauses should not bounce the transcript height up and down.
+  React.useEffect(() => {
+    if (!waitingKey) return
+    const timer = window.setTimeout(() => setReadyWaitingKey(waitingKey), 220)
+    return () => window.clearTimeout(timer)
+  }, [waitingKey])
+
+  const showWorkingRow = waitingKey !== null && readyWaitingKey === waitingKey
+
   return (
     <section
       aria-label="Agent activity"
@@ -165,6 +180,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
         <Button
           aria-controls={timelineId}
           aria-expanded={keepDetailsOpen}
+          aria-label={label}
           className="agent-activity__trigger hover:text-text-primary"
           ink={false}
           onClick={() => setKeepDetailsOpen(!keepDetailsOpen)}
@@ -174,15 +190,21 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
           <span aria-hidden="true" className="agent-activity__node">
             <ListChecksIcon className="size-3.5 text-text-tertiary" />
           </span>
-          <span className="min-w-0 truncate" title={label}>
+          <span className="min-w-0 truncate tabular-nums" title={label}>
             {label}
+          </span>
+          <span
+            aria-hidden="true"
+            className="ml-auto shrink-0 text-[11px] font-normal tabular-nums text-text-tertiary"
+          >
+            {keepDetailsOpen ? `Collapse ${segments.length} steps` : `${segments.length} steps`}
           </span>
           <ChevronDownIcon
             aria-hidden="true"
             className={
               keepDetailsOpen
-                ? 'ml-auto size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
-                : 'ml-auto size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 motion-reduce:transition-none'
+                ? 'size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-180 ease-ui-out motion-reduce:transition-none'
+                : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-180 ease-ui-out motion-reduce:transition-none'
             }
           />
         </Button>
@@ -228,10 +250,18 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
           ))}
         </div>
       </div>
-      {waitingForNextPart && (
-        <div aria-hidden="true" className="agent-activity__live-status">
-          <ActivityLiveSpinner />
-          Working
+      {isLive && (
+        <div
+          aria-hidden="true"
+          className="agent-activity__working-slot"
+          data-visible={showWorkingRow ? 'true' : undefined}
+        >
+          <div className="agent-activity__working-inner">
+            <div className="agent-activity__live-status">
+              <ActivityLiveSpinner />
+              Working
+            </div>
+          </div>
         </div>
       )}
     </section>

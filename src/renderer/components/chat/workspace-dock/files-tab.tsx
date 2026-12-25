@@ -47,6 +47,7 @@ type FilesTabProps = {
   isResponding?: boolean
   onOpenExternalFile?: (relativePath: string) => void
   externalEditorLabel?: string
+  dockWidth?: number
 }
 
 type TouchKindGlyphMeta = {
@@ -97,6 +98,7 @@ type ScopedDirOverrides = {
   readonly map: ReadonlyMap<string, boolean>
 }
 
+const SPLIT_VIEW_WIDTH_THRESHOLD = 600
 const EMPTY_FILE_ENTRIES: readonly WorkspaceFileEntry[] = []
 const EMPTY_DIR_OVERRIDES: ReadonlyMap<string, boolean> = new Map()
 const IDLE_TREE_STATE: TreeState = { projectId: null, status: 'idle' }
@@ -290,11 +292,21 @@ function FilesTab({
   onSelectFilePath,
   isResponding = false,
   onOpenExternalFile,
-  externalEditorLabel
+  externalEditorLabel,
+  dockWidth
 }: FilesTabProps): React.JSX.Element {
   const [searchQuery, setSearchQuery] = React.useState('')
   const [filterMode, setFilterMode] = React.useState<FilesFilterMode>('all')
   const [wrapLines, setWrapLines] = React.useState(false)
+  const [findState, setFindState] = React.useState<{
+    readonly path: string | null
+    readonly open: boolean
+  }>({
+    path: null,
+    open: false
+  })
+  const [observedWidth, setObservedWidth] = React.useState<number | null>(null)
+  const [focusedTreePath, setFocusedTreePath] = React.useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = React.useState(0)
   const [previewRetryNonce, setPreviewRetryNonce] = React.useState(0)
   const [pathCopyFeedback, setPathCopyFeedback] = React.useState<CopyFeedback>(IDLE_COPY_FEEDBACK)
@@ -307,6 +319,8 @@ function FilesTab({
     map: new Map()
   })
 
+  const rootRef = React.useRef<HTMLDivElement | null>(null)
+  const treeListRef = React.useRef<HTMLUListElement | null>(null)
   const treeRequestIdRef = React.useRef(0)
   const previewRequestIdRef = React.useRef(0)
   const inFlightTreeRef = React.useRef<InFlightTreeRequest | null>(null)
@@ -321,6 +335,42 @@ function FilesTab({
     const normalized = normalizeWorkspaceRelativePath(selectedFilePath, projectRootPath)
     return normalized || null
   }, [projectRootPath, selectedFilePath])
+
+  const findOpen = findState.path === normalizedSelectedPath && findState.open
+  const handleFindOpenChange = React.useCallback(
+    (nextOpen: boolean): void => {
+      setFindState({ path: normalizedSelectedPath, open: nextOpen })
+    },
+    [normalizedSelectedPath]
+  )
+
+  React.useEffect(() => {
+    const node = rootRef.current
+    if (!node) return
+    const updateWidth = (nextWidth: number): void => {
+      const rounded = Math.round(nextWidth)
+      if (rounded > 0) {
+        setObservedWidth((prev) => (prev === rounded ? prev : rounded))
+      }
+    }
+    if (node.clientWidth > 0) {
+      updateWidth(node.clientWidth)
+    }
+    const ResizeObserverCtor = window.ResizeObserver
+    if (!ResizeObserverCtor) return
+    const observer = new ResizeObserverCtor((entriesList) => {
+      const first = entriesList[0]
+      if (first) {
+        updateWidth(first.contentRect.width)
+      }
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [projectId])
+
+  const effectiveContainerWidth =
+    observedWidth !== null && observedWidth > 0 ? observedWidth : (dockWidth ?? 0)
+  const isSplitLayout = effectiveContainerWidth >= SPLIT_VIEW_WIDTH_THRESHOLD
 
   const normalizedTouchedMap = React.useMemo(
     () => normalizeTouchedPathsMap(touchedPaths, projectRootPath),
@@ -583,6 +633,19 @@ function FilesTab({
     trimmedQuery
   ])
 
+  const setDirectoryExpanded = React.useCallback(
+    (entry: WorkspaceFileEntry, nextExpanded: boolean): void => {
+      if (!projectId) return
+      setScopedDirOverrides((prev) => {
+        const base = prev.projectId === projectId ? prev.map : new Map<string, boolean>()
+        const next = new Map(base)
+        next.set(entry.path, nextExpanded)
+        return { projectId, map: next }
+      })
+    },
+    [projectId]
+  )
+
   const handleToggleDirectory = React.useCallback(
     (entry: WorkspaceFileEntry): void => {
       if (!projectId) return
@@ -596,6 +659,112 @@ function FilesTab({
       })
     },
     [projectId, selectedAncestors]
+  )
+
+  const focusTreeEntry = React.useCallback((path: string): void => {
+    setFocusedTreePath(path)
+    const buttons =
+      treeListRef.current?.querySelectorAll<HTMLButtonElement>('button[data-tree-path]')
+    if (!buttons) return
+    for (const button of buttons) {
+      if (button.dataset.treePath === path) {
+        button.focus()
+        return
+      }
+    }
+  }, [])
+
+  const handleTreeKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLUListElement>): void => {
+      if (visibleEntries.length === 0) return
+      const activeButton =
+        event.target instanceof HTMLElement
+          ? event.target.closest<HTMLButtonElement>('button[data-tree-path]')
+          : null
+      const activePath =
+        activeButton?.dataset.treePath ?? focusedTreePath ?? visibleEntries[0]?.path
+      const currentIndex = visibleEntries.findIndex((entry) => entry.path === activePath)
+      if (currentIndex < 0) return
+
+      const currentEntry = visibleEntries[currentIndex]
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        const nextEntry = visibleEntries[Math.min(visibleEntries.length - 1, currentIndex + 1)]
+        if (nextEntry) focusTreeEntry(nextEntry.path)
+        return
+      }
+
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        const prevEntry = visibleEntries[Math.max(0, currentIndex - 1)]
+        if (prevEntry) focusTreeEntry(prevEntry.path)
+        return
+      }
+
+      if (event.key === 'Home') {
+        event.preventDefault()
+        const first = visibleEntries[0]
+        if (first) focusTreeEntry(first.path)
+        return
+      }
+
+      if (event.key === 'End') {
+        event.preventDefault()
+        const last = visibleEntries[visibleEntries.length - 1]
+        if (last) focusTreeEntry(last.path)
+        return
+      }
+
+      if (event.key === 'ArrowRight') {
+        if (currentEntry.kind !== 'directory') return
+        event.preventDefault()
+        if (!isDirectoryExpanded(currentEntry)) {
+          setDirectoryExpanded(currentEntry, true)
+          return
+        }
+        const nextEntry = visibleEntries[currentIndex + 1]
+        if (nextEntry && nextEntry.depth > currentEntry.depth) {
+          focusTreeEntry(nextEntry.path)
+        }
+        return
+      }
+
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        if (currentEntry.kind === 'directory' && isDirectoryExpanded(currentEntry)) {
+          setDirectoryExpanded(currentEntry, false)
+          return
+        }
+        if (!isFlatListMode) {
+          const ancestors = getAncestorDirectories(currentEntry.path)
+          const parentPath = ancestors[ancestors.length - 1]
+          if (parentPath && visibleEntries.some((item) => item.path === parentPath)) {
+            focusTreeEntry(parentPath)
+          }
+        }
+        return
+      }
+
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        if (currentEntry.kind === 'directory') {
+          handleToggleDirectory(currentEntry)
+        } else {
+          onSelectFilePath(currentEntry.path)
+        }
+      }
+    },
+    [
+      focusTreeEntry,
+      focusedTreePath,
+      handleToggleDirectory,
+      isDirectoryExpanded,
+      isFlatListMode,
+      onSelectFilePath,
+      setDirectoryExpanded,
+      visibleEntries
+    ]
   )
 
   const handleRefresh = React.useCallback((): void => {
@@ -672,8 +841,25 @@ function FilesTab({
     )
   }
 
-  // Read Mode: Master-Detail Push View — file preview owns 100% of vertical height.
-  if (normalizedSelectedPath !== null) {
+  const isTreeBusy =
+    activeTreeState.status === 'loading' ||
+    (activeTreeState.status === 'ready' && activeTreeState.isRefreshing)
+  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const findShortcutHint = isMac ? '⌘F' : 'Ctrl+F'
+
+  const renderPreviewPane = (showBackButton: boolean): React.JSX.Element => {
+    if (normalizedSelectedPath === null) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center bg-code-body px-6 py-10 text-center">
+          <FileCode2Icon aria-hidden="true" className="mb-2.5 size-5 text-text-tertiary/55" />
+          <p className="text-[13px] font-medium text-text-primary">Select a file to inspect</p>
+          <p className="mt-1 max-w-xs text-xs text-text-tertiary">
+            Choose a file from the tree or press Enter to view its contents.
+          </p>
+        </div>
+      )
+    }
+
     const selectedSplit = splitDisplayPath(normalizedSelectedPath)
     const isPathCopied = pathCopyFeedback.active && pathCopyFeedback.key === normalizedSelectedPath
     const isContentCopied =
@@ -689,18 +875,20 @@ function FilesTab({
       readyPreview !== null && (readyPreview.redactedSecretsCount > 0 || readyPreview.truncated)
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-surface-primary">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-primary">
         <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border-hairline px-2">
-          <IconTooltipButton
-            className="size-6 shrink-0 rounded-md text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
-            icon={<ChevronLeftIcon aria-hidden="true" className="size-3" />}
-            ink={false}
-            label="Back to files"
-            onClick={handleClosePreview}
-            size="icon-xs"
-            tooltip="Back to files"
-            type="button"
-          />
+          {showBackButton ? (
+            <IconTooltipButton
+              className="size-6 shrink-0 rounded-md text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+              icon={<ChevronLeftIcon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label="Back to files"
+              onClick={handleClosePreview}
+              size="icon-xs"
+              tooltip="Back to files"
+              type="button"
+            />
+          ) : null}
 
           <button
             aria-label={
@@ -732,6 +920,19 @@ function FilesTab({
                 {formatByteSize(readyPreview.rawBytes)}
               </span>
             ) : null}
+
+            <IconTooltipButton
+              aria-pressed={findOpen}
+              className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none"
+              disabled={!canCopyContent}
+              icon={<SearchIcon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label={findOpen ? 'Close find in file' : 'Find in file'}
+              onClick={() => handleFindOpenChange(!findOpen)}
+              size="icon-xs"
+              tooltip={`Find in file (${findShortcutHint})`}
+              type="button"
+            />
 
             <IconTooltipButton
               aria-pressed={wrapLines}
@@ -776,17 +977,6 @@ function FilesTab({
                 type="button"
               />
             ) : null}
-
-            <IconTooltipButton
-              className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
-              icon={<XIcon aria-hidden="true" className="size-3" />}
-              ink={false}
-              label="Close preview"
-              onClick={handleClosePreview}
-              size="icon-xs"
-              tooltip="Close preview"
-              type="button"
-            />
           </div>
         </div>
 
@@ -853,9 +1043,11 @@ function FilesTab({
           <WorkspaceCodeViewer
             ariaLabel={`File preview for ${activePreviewState.data.path}`}
             code={activePreviewState.data.text}
+            findOpen={findOpen}
             language={
               activePreviewState.data.language ?? getToolCodeLanguage(activePreviewState.data.path)
             }
+            onFindOpenChange={handleFindOpenChange}
             wrapLines={wrapLines}
           />
         )}
@@ -863,13 +1055,8 @@ function FilesTab({
     )
   }
 
-  // Browse Mode: Full-height file tree with a single h-10 top toolbar.
-  const isTreeBusy =
-    activeTreeState.status === 'loading' ||
-    (activeTreeState.status === 'ready' && activeTreeState.isRefreshing)
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface-primary">
+  const renderTreePane = (className?: string): React.JSX.Element => (
+    <div className={cn('flex min-h-0 flex-col bg-surface-primary', className)}>
       <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border-hairline px-2.5">
         <div className="relative min-w-0 flex-1">
           <SearchIcon
@@ -974,16 +1161,28 @@ function FilesTab({
             </p>
           </div>
         ) : (
-          <ul>
+          <ul
+            ref={treeListRef}
+            aria-label="Workspace files"
+            role="tree"
+            onKeyDown={handleTreeKeyDown}
+          >
             {visibleEntries.map((entry) => {
               if (entry.kind === 'directory') {
                 const expanded = isDirectoryExpanded(entry)
                 return (
-                  <li key={entry.path}>
+                  <li
+                    aria-expanded={expanded}
+                    aria-level={isFlatListMode ? 1 : entry.depth + 1}
+                    key={entry.path}
+                    role="treeitem"
+                  >
                     <button
                       aria-expanded={expanded}
                       className="relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
+                      data-tree-path={entry.path}
                       onClick={() => handleToggleDirectory(entry)}
+                      onFocus={() => setFocusedTreePath(entry.path)}
                       style={{ paddingLeft: `${entry.depth * 12 + 6}px` }}
                       type="button"
                     >
@@ -1015,12 +1214,26 @@ function FilesTab({
               const touchKind = normalizedTouchedMap.get(entry.path)
               const touchMeta = touchKind ? TOUCH_KIND_META[touchKind] : null
               const split = isFlatListMode ? splitDisplayPath(entry.path) : null
+              const isSelectedFile = entry.path === normalizedSelectedPath
 
               return (
-                <li key={entry.path}>
+                <li
+                  aria-level={isFlatListMode ? 1 : entry.depth + 1}
+                  aria-selected={isSelectedFile}
+                  key={entry.path}
+                  role="treeitem"
+                >
                   <button
-                    className="relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
+                    aria-current={isSelectedFile ? 'true' : undefined}
+                    className={cn(
+                      'relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
+                      isSelectedFile
+                        ? 'bg-surface-active text-text-primary'
+                        : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                    )}
+                    data-tree-path={entry.path}
                     onClick={() => onSelectFilePath(entry.path)}
+                    onFocus={() => setFocusedTreePath(entry.path)}
                     style={{
                       paddingLeft: isFlatListMode ? '8px' : `${entry.depth * 12 + 24}px`
                     }}
@@ -1072,6 +1285,31 @@ function FilesTab({
       </div>
     </div>
   )
+
+  // Adaptive Split View (>= 600px): persistent 210px file tree + right code viewer.
+  if (isSplitLayout) {
+    return (
+      <div
+        ref={rootRef}
+        className="flex min-h-0 flex-1 overflow-hidden bg-surface-primary"
+        data-layout="split"
+      >
+        {renderTreePane('w-[210px] shrink-0 border-r border-border-hairline')}
+        {renderPreviewPane(false)}
+      </div>
+    )
+  }
+
+  // Push Mode (< 600px): full-height Read Mode or Browse Mode.
+  return (
+    <div
+      ref={rootRef}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-primary"
+      data-layout="push"
+    >
+      {normalizedSelectedPath !== null ? renderPreviewPane(true) : renderTreePane('flex-1')}
+    </div>
+  )
 }
 
-export { FilesTab, type FilesTabProps }
+export { FilesTab, type FilesTabProps, SPLIT_VIEW_WIDTH_THRESHOLD }

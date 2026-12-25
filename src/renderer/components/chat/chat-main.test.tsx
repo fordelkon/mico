@@ -1380,4 +1380,116 @@ describe('ChatMain', () => {
     expect(openExternal).toHaveBeenCalledWith({ projectId: 'project-1', appId: 'file-manager' })
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
+
+  it('user starts a new chat when a workspace is bound, then Files, Terminal, and external handoff work before sending', async () => {
+    const user = userEvent.setup()
+    const listExternalApps = vi.fn<WorkspacesAPI['listExternalApps']>().mockResolvedValue({
+      apps: [{ id: 'file-manager', name: 'Finder', category: 'file-manager' }]
+    })
+    const listFiles = vi.fn<WorkspacesAPI['listFiles']>().mockResolvedValue({
+      projectId: 'project-1',
+      entries: [{ name: 'README.md', path: 'README.md', kind: 'file', depth: 0, size: 12 }],
+      truncated: false
+    })
+    const session: ChatActiveSessionSlice = {
+      ...createSessionSlice(),
+      activeConversation: null,
+      activeProject: {
+        id: 'project-1',
+        name: 'Project one',
+        rootPath: '/projects/one',
+        isDefault: false,
+        available: true
+      }
+    }
+    stubWindowApi({
+      ...window.api,
+      workspaces: {
+        ...window.api.workspaces,
+        listExternalApps,
+        listFiles
+      }
+    })
+
+    renderChatMain({ session, responses: idleResponses() })
+
+    expect(screen.getByText('Working in')).toBeVisible()
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    expect(within(header).getByRole('button', { name: 'Open workspace externally' })).toBeVisible()
+    expect(within(header).getByRole('button', { name: 'Terminal' })).toBeVisible()
+    await user.click(within(header).getByRole('button', { name: 'Files' }))
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+  })
+
+  it('user opens the right inspector when viewport is 1280px, then the left sidebar auto-collapses', async () => {
+    const user = userEvent.setup()
+    activeViewportStub = stubViewportWidth(1_280)
+
+    const session = createSessionSlice()
+    session.transcript = await createTranscript({ id: 'laptop-1280', messages: [] })
+
+    const { container } = render(
+      <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
+        <ProviderLibraryProvider>
+          <SidebarProvider defaultOpen={true}>
+            <Sidebar>
+              <div>Navigation</div>
+            </Sidebar>
+            <SidebarTrigger />
+            <ChatMain
+              compactions={createCompactions()}
+              responses={idleResponses()}
+              session={session}
+            />
+          </SidebarProvider>
+        </ProviderLibraryProvider>
+      </TooltipProvider>
+    )
+
+    const leftSidebar = container.querySelector('[data-slot="sidebar"]')
+    expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
+
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    await user.click(within(header).getByRole('button', { name: 'Changes' }))
+
+    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
+    expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
+  })
+
+  it('user receives a pending approval when follow-ups are queued, then the queue compacts and composer notes the approval', async () => {
+    const session = {
+      ...createSessionSlice(),
+      activeConversation: { id: 'conversation-approval-queue', title: 'Approval queue' },
+      transcript: await createTranscript({
+        id: 'approval-with-queue',
+        messages: [approvalMessage([pendingPermission])]
+      })
+    }
+
+    renderChatMain({
+      session,
+      responses: {
+        ...createResponseSlice(),
+        followUps: {
+          items: [{ id: 'fu-1', text: 'Next prompt' }],
+          paused: false,
+          busy: false,
+          add: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+          edit: vi.fn<() => void>(),
+          save: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+          remove: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+          swap: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+          setPaused: vi.fn<() => void>(),
+          refresh: vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+        }
+      }
+    })
+
+    const queue = screen.getByRole('region', { name: 'Follow-up queue' })
+    expect(within(queue).getByRole('status')).toHaveTextContent('Up next· 1 queued')
+    expect(queue.querySelector('ol')).toHaveAttribute('hidden')
+    expect(
+      screen.getByText('Review the pending approval above, or type a follow-up.')
+    ).toBeVisible()
+  })
 })

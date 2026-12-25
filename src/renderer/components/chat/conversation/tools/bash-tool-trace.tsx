@@ -122,87 +122,93 @@ const BashToolTrace = React.memo(function BashToolTrace({
       data-error={isError ? 'true' : undefined}
       data-state={isStreaming ? 'streaming' : 'complete'}
     >
-      {command ? (
+      {command || hasOutput ? (
         <div className="tool-trace__command flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-start gap-2 font-mono text-xs leading-5">
-            <span aria-hidden="true" className="select-none text-text-tertiary">
-              $
-            </span>
-            <pre
-              aria-label="Command"
-              className="m-0 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere font-mono text-foreground"
-            >
-              {command}
-            </pre>
-          </div>
+          {command ? (
+            <div className="flex min-w-0 flex-1 items-start gap-2 font-mono text-xs leading-5">
+              <span aria-hidden="true" className="select-none text-text-tertiary">
+                $
+              </span>
+              <pre
+                aria-label="Command"
+                className="m-0 min-w-0 flex-1 whitespace-pre-wrap wrap-break-word font-mono text-foreground"
+              >
+                {command}
+              </pre>
+            </div>
+          ) : (
+            <span className="self-center text-[11px] font-medium text-text-tertiary">Output</span>
+          )}
           <div className="-my-0.5 -mr-0.5 flex shrink-0 items-center gap-0.5">
-            <IconTooltipButton
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
-              icon={
-                <IconSwap
-                  from={<CopyIcon aria-hidden="true" className="size-3.5" />}
-                  state={copiedCommand ? 'to' : 'from'}
-                  to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+            {command ? (
+              <IconTooltipButton
+                className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+                icon={
+                  <IconSwap
+                    from={<CopyIcon aria-hidden="true" className="size-3.5" />}
+                    state={copiedCommand ? 'to' : 'from'}
+                    to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+                  />
+                }
+                ink={false}
+                label={copyCommandLabel}
+                size="icon-xs"
+                tooltip={copyCommandLabel}
+                type="button"
+                onClick={copyCommand}
+              />
+            ) : null}
+            {command && hasOutput ? (
+              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border-hairline" />
+            ) : null}
+            {hasOutput ? (
+              <>
+                <IconTooltipButton
+                  aria-pressed={wrapLines}
+                  className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none motion-reduce:active:scale-100"
+                  icon={<WrapTextIcon aria-hidden="true" className="size-3.5" />}
+                  ink={false}
+                  label={wrapLabel}
+                  size="icon-xs"
+                  tooltip={wrapLabel}
+                  type="button"
+                  onClick={toggleWrapLines}
                 />
-              }
-              ink={false}
-              label={copyCommandLabel}
-              size="icon-xs"
-              tooltip={copyCommandLabel}
-              type="button"
-              onClick={copyCommand}
-            />
-          </div>
-        </div>
-      ) : null}
-      {hasOutput ? (
-        <div className="tool-trace__terminal-bar flex h-7.5 items-center justify-between gap-2 border-b border-border-hairline px-2.5">
-          <span className="text-[11px] font-medium text-text-tertiary">Output</span>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <IconTooltipButton
-              aria-pressed={wrapLines}
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none motion-reduce:active:scale-100"
-              icon={<WrapTextIcon aria-hidden="true" className="size-3.5" />}
-              ink={false}
-              label={wrapLabel}
-              size="icon-xs"
-              tooltip={wrapLabel}
-              type="button"
-              onClick={toggleWrapLines}
-            />
-            <IconTooltipButton
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
-              icon={
-                <IconSwap
-                  from={<CopyIcon aria-hidden="true" className="size-3.5" />}
-                  state={copiedOutput ? 'to' : 'from'}
-                  to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+                <IconTooltipButton
+                  className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  icon={
+                    <IconSwap
+                      from={<CopyIcon aria-hidden="true" className="size-3.5" />}
+                      state={copiedOutput ? 'to' : 'from'}
+                      to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+                    />
+                  }
+                  ink={false}
+                  label={copyOutputLabel}
+                  size="icon-xs"
+                  tooltip={copyOutputLabel}
+                  type="button"
+                  onClick={copyOutput}
                 />
-              }
-              ink={false}
-              label={copyOutputLabel}
-              size="icon-xs"
-              tooltip={copyOutputLabel}
-              type="button"
-              onClick={copyOutput}
-            />
-            <IconTooltipButton
-              aria-pressed={expandedHeight}
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
-              icon={
-                expandedHeight ? (
-                  <Minimize2Icon aria-hidden="true" className="size-3.5" />
-                ) : (
-                  <Maximize2Icon aria-hidden="true" className="size-3.5" />
-                )
-              }
-              ink={false}
-              label={heightToggleLabel}
-              size="icon-xs"
-              tooltip={heightToggleLabel}
-              type="button"
-              onClick={() => setExpandedHeight((current) => !current)}
-            />
+                <IconTooltipButton
+                  aria-pressed={expandedHeight}
+                  className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  icon={
+                    expandedHeight ? (
+                      <Minimize2Icon aria-hidden="true" className="size-3.5" />
+                    ) : (
+                      <Maximize2Icon aria-hidden="true" className="size-3.5" />
+                    )
+                  }
+                  ink={false}
+                  label={heightToggleLabel}
+                  size="icon-xs"
+                  tooltip={heightToggleLabel}
+                  type="button"
+                  onClick={() => setExpandedHeight((current) => !current)}
+                />
+              </>
+            ) : null}
           </div>
         </div>
       ) : null}

@@ -356,10 +356,18 @@ describe('PlanTab', () => {
     )
     expect(onSelectFile).toHaveBeenCalledWith('src/shared/ipc/schemas/plan-state.ts')
 
-    // Task progress lists and Copy next steps remain intact.
+    // Active blockers stay prominent above the task graph while duplicate handoff lists collapse by default.
     expect(within(region).getByRole('list', { name: 'Blockers' })).toHaveTextContent(
       'Pending Wave 3 shell integration'
     )
+    expect(within(region).queryByRole('list', { name: 'Next steps' })).not.toBeInTheDocument()
+    expect(within(region).queryByRole('list', { name: 'Completed' })).not.toBeInTheDocument()
+
+    const handoffToggle = within(region).getByRole('button', { name: /^Handoff notes/ })
+    expect(handoffToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(handoffToggle)
+    expect(handoffToggle).toHaveAttribute('aria-expanded', 'true')
+
     expect(within(region).getByRole('list', { name: 'Next steps' })).toHaveTextContent(
       'Wire workspace dock shell'
     )
@@ -582,7 +590,8 @@ describe('PlanTab', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('user opens PlanTab when session has no plan, progress, or governance data, then calm empty state is displayed', async () => {
+  it('user opens PlanTab when session has no plan, progress, or governance data, then calm empty state offers check for updates', async () => {
+    const user = userEvent.setup()
     const planStateMock = vi
       .fn<(sessionId: string) => Promise<SessionPlanState>>()
       .mockResolvedValue(createPlanState())
@@ -595,6 +604,26 @@ describe('PlanTab', () => {
 
     expect(await screen.findByText('No active plan yet')).toBeVisible()
     expect(screen.queryByText(/^rev /)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Check for updates' }))
+    expect(planStateMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('user opens standalone PlanTab without parent diagnostics when runs failed, then run checks load directly', async () => {
+    const planStateMock = vi
+      .fn<(sessionId: string) => Promise<SessionPlanState>>()
+      .mockResolvedValue(createPlanState())
+    const diagnosticsMock = vi
+      .fn<(sessionId: string) => Promise<SessionDiagnostics>>()
+      .mockResolvedValue(createDiagnostics({ failedRuns: 2 }))
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { sessions: { planState: planStateMock, diagnostics: diagnosticsMock } }
+    })
+
+    render(<PlanTab messages={[]} sessionId="session-direct-diag" />)
+
+    expect(await screen.findByText('2 failed runs')).toBeVisible()
+    expect(diagnosticsMock).toHaveBeenCalledWith('session-direct-diag')
   })
 
   it('user copies next steps when clipboard write fails, then status announces Could not copy.', async () => {

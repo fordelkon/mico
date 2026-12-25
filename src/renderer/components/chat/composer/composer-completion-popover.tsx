@@ -1,6 +1,7 @@
 import type { SkillCatalog, SkillSource } from '@mico/coding-agent/contracts'
 import { Button, Paper, Popover, PopoverAnchor, PopoverContent } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
+import { StarIcon } from 'lucide-react'
 import * as React from 'react'
 
 import type { ComposerMenuItem, ComposerQueryMode } from './use-composer-skills'
@@ -204,11 +205,19 @@ function ComposerCompletionPopover({
                           </span>
                         ) : (
                           <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
-                            <span className="flex min-w-0 items-baseline gap-0.5">
-                              <span className="shrink-0 text-xs text-muted-foreground">$</span>
-                              <span className="min-w-0 truncate text-sm font-medium">
-                                {item.name}
+                            <span className="flex min-w-0 items-center gap-1">
+                              <span className="flex min-w-0 items-baseline gap-0.5">
+                                <span className="shrink-0 text-xs text-muted-foreground">$</span>
+                                <span className="min-w-0 truncate text-sm font-medium">
+                                  {item.name}
+                                </span>
                               </span>
+                              {item.favorite ? (
+                                <StarIcon
+                                  aria-hidden="true"
+                                  className="size-3 shrink-0 fill-warning/80 text-warning"
+                                />
+                              ) : null}
                             </span>
                             <span
                               className="shrink-0 text-xs text-text-tertiary"
@@ -275,6 +284,14 @@ function ComposerCompletionPopover({
                 </div>
               ) : null}
             </div>
+            {matches.length > 0 ? (
+              <div
+                aria-hidden="true"
+                className="flex shrink-0 items-center justify-between gap-2 border-t border-border-hairline px-3 py-1.5 text-[11px] text-text-tertiary"
+              >
+                <span>↑↓ Navigate · ↵ Select · Esc Close</span>
+              </div>
+            ) : null}
           </Paper>
         </PopoverContent>
       ) : null}

@@ -333,7 +333,18 @@ describe('ChangesTab', () => {
     const diffRegion = await screen.findByRole('region', { name: 'Git diff for src/index.ts' })
     expect(diffRegion).toHaveAttribute('tabindex', '0')
     expect(within(diffRegion).getByText('@@ -1,3 +1,4 @@')).toBeVisible()
-    expect(within(diffRegion).getByText('const newVal = 2')).toBeVisible()
+    expect(diffRegion).toHaveTextContent('const newVal = 2')
+    expect(diffRegion.querySelector('[data-old-line="1"]')).toHaveTextContent('1')
+    expect(diffRegion.querySelector('[data-new-line="3"]')).toHaveTextContent('3')
+    expect(diffRegion).toHaveAttribute('data-diff-added', '2')
+    expect(diffRegion).toHaveAttribute('data-diff-removed', '2')
+    // Per-file and toolbar aggregate +N -M stats reflect loaded git diff counts.
+    expect(screen.getByLabelText('2 additions, 2 deletions')).toHaveTextContent('+2-2')
+    expect(screen.getByLabelText('Loaded git diffs: 2 additions, 2 deletions')).toHaveTextContent(
+      '+2-2'
+    )
+    // Hover actions render in an overlay so filenames keep full resting width.
+    expect(container.querySelectorAll('[data-row-actions="overlay"]').length).toBeGreaterThan(0)
     // Raw git plumbing headers are stripped while removed content inside hunks stays intact.
     expect(diffRegion.textContent).not.toContain('diff --git')
     expect(diffRegion.textContent).not.toContain('index 1111111..2222222')
@@ -343,6 +354,10 @@ describe('ChangesTab', () => {
     expect(screen.getByText('Redacted 2 potential secrets.')).toBeVisible()
     expect(screen.getByText('Diff truncated to 128 KiB.')).toBeVisible()
     expect(gitFileDiff).toHaveBeenCalledTimes(1)
+
+    // Wrap lines and Expand/Collapse all controls work on git diffs.
+    await user.click(screen.getByRole('button', { name: 'Toggle word wrap' }))
+    expect(diffRegion).toHaveAttribute('data-wrap', 'true')
 
     // Collapsing and re-expanding reuses cache until Refresh.
     await user.click(screen.getByRole('button', { name: /^index\.ts/ }))
@@ -355,6 +370,51 @@ describe('ChangesTab', () => {
       expect(gitChanges).toHaveBeenCalledTimes(2)
       expect(gitFileDiff).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('user toggles expand all and wrap lines in chat changes when multiple files are edited, then all rows expand and collapse', async () => {
+    const user = userEvent.setup()
+    const messages: MicoUIMessage[] = [
+      createAssistantToolMessage('msg-bulk', [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-a',
+          toolName: 'Edit',
+          state: 'output-available',
+          input: { file_path: 'src/a.ts', old_string: 'const a = 1', new_string: 'const a = 2' },
+          output: 'Updated'
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-b',
+          toolName: 'Edit',
+          state: 'output-available',
+          input: { file_path: 'src/b.ts', old_string: 'const b = 1', new_string: 'const b = 2' },
+          output: 'Updated'
+        }
+      ])
+    ]
+
+    render(<ChangesTab messages={messages} projectId="proj-1" />)
+
+    const firstToggle = screen.getByRole('button', { name: /^a\.ts/ })
+    const secondToggle = screen.getByRole('button', { name: /^b\.ts/ })
+    expect(firstToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(secondToggle).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(screen.getByRole('button', { name: 'Expand all diffs' }))
+    expect(firstToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(secondToggle).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Toggle word wrap' }))
+    expect(screen.getByRole('region', { name: 'File diff for src/a.ts' })).toHaveAttribute(
+      'data-wrap',
+      'true'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Collapse all diffs' }))
+    expect(firstToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(secondToggle).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('user opens git tab when workspace is unbound non-git or fails, then empty states and retry work', async () => {
@@ -595,12 +655,28 @@ describe('FilesTab', () => {
     })
     expect(previewRegion).toHaveTextContent('export const answer = 42')
     expect(previewRegion).toHaveAttribute('data-wrap', 'false')
-    expect(previewRegion.querySelector('[data-line-number="1"]')).toHaveTextContent('1')
+    const line1Number = previewRegion.querySelector('[data-line-number="1"]')
+    expect(line1Number).toHaveTextContent('1')
+    expect(line1Number).toHaveClass('leading-[19px]')
     expect(previewRegion.querySelector('[data-line-number="2"]')).toHaveTextContent('2')
+    expect(within(previewRegion).getByText('2 lines')).toBeVisible()
     expect(screen.getByText('index.ts')).toBeVisible()
     expect(screen.getByText('2.0 KiB')).toBeVisible()
     expect(screen.getByText('Preview truncated to 64 KiB.')).toBeVisible()
     expect(screen.getByText('Redacted 1 potential secret.')).toBeVisible()
+    // No duplicate Close preview button beside Back to files.
+    expect(screen.queryByRole('button', { name: 'Close preview' })).not.toBeInTheDocument()
+
+    // In-viewer Quick Find highlights matches and closes on Escape.
+    await user.click(screen.getByRole('button', { name: 'Find in file' }))
+    const findInput = screen.getByLabelText('Find in file')
+    await user.type(findInput, 'export')
+    expect(within(previewRegion).getByRole('status')).toHaveTextContent('1 / 2')
+    expect(previewRegion.querySelectorAll('mark[data-find-match="true"]')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Next match' }))
+    expect(within(previewRegion).getByRole('status')).toHaveTextContent('2 / 2')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Find in file' })).not.toBeInTheDocument()
 
     // Word wrap toggles cleanly on WorkspaceCodeViewer.
     const wrapButton = screen.getByRole('button', { name: 'Toggle word wrap' })
@@ -635,11 +711,7 @@ describe('FilesTab', () => {
     )
     expect(await screen.findByText('Binary file preview is not available.')).toBeVisible()
     expect(screen.getAllByText('4.0 KiB').length).toBeGreaterThan(0)
-
-    // Close preview also clears selection.
-    await user.click(screen.getByRole('button', { name: 'Close preview' }))
-    expect(onSelectFilePath).toHaveBeenCalledTimes(2)
-    expect(onSelectFilePath).toHaveBeenLastCalledWith(null)
+    expect(screen.queryByRole('button', { name: 'Close preview' })).not.toBeInTheDocument()
   })
 
   it('user switches files when preview is loading or unbinds workspace, then stale previews drop and empty state shows', async () => {
@@ -773,5 +845,82 @@ describe('FilesTab', () => {
     )
     expect(await screen.findByRole('button', { name: /fresh\.ts/ })).toBeVisible()
     expect(listFiles).toHaveBeenCalledTimes(4)
+  })
+
+  it('user navigates the file tree with arrow keys and Enter when browsing, then directories expand collapse and files open', async () => {
+    const user = userEvent.setup()
+    const listFiles = vi
+      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .mockResolvedValue(sampleTree)
+    const onSelectFilePath = vi.fn<(path: string | null) => void>()
+    installWorkspacesApi({ listFiles })
+
+    render(
+      <FilesTab
+        onSelectFilePath={onSelectFilePath}
+        projectId="proj-1"
+        selectedFilePath={null}
+        touchedPaths={new Map()}
+      />
+    )
+
+    const tree = await screen.findByRole('tree', { name: 'Workspace files' })
+    const srcButton = within(tree).getByRole('button', { name: 'src' })
+    srcButton.focus()
+
+    // ArrowRight on expanded directory moves to its first child (`components`).
+    await user.keyboard('{ArrowRight}')
+    const componentsButton = within(tree).getByRole('button', { name: /components/ })
+    expect(componentsButton).toHaveFocus()
+
+    // ArrowRight on collapsed `components` expands it; ArrowDown focuses `App.tsx`.
+    await user.keyboard('{ArrowRight}')
+    expect(componentsButton).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{ArrowDown}')
+    const appButton = within(tree).getByRole('button', { name: /App\.tsx/ })
+    expect(appButton).toHaveFocus()
+
+    // ArrowLeft on a file jumps focus up to its parent directory.
+    await user.keyboard('{ArrowLeft}')
+    expect(componentsButton).toHaveFocus()
+
+    // ArrowDown back to App.tsx and Enter opens the file.
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onSelectFilePath).toHaveBeenCalledWith('src/components/App.tsx')
+  })
+
+  it('user inspects files when dock width reaches 600px, then adaptive split view renders tree and code viewer side by side', async () => {
+    const listFiles = vi
+      .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+      .mockResolvedValue(sampleTree)
+    const readFilePreview = vi
+      .fn<(request: WorkspaceFilePreviewRequest) => Promise<WorkspaceFilePreview>>()
+      .mockResolvedValue({
+        path: 'src/index.ts',
+        text: 'export const split = true',
+        rawBytes: 25,
+        truncated: false,
+        isBinary: false,
+        redactedSecretsCount: 0,
+        language: 'ts'
+      })
+    installWorkspacesApi({ listFiles, readFilePreview })
+
+    const { container } = render(
+      <FilesTab
+        dockWidth={640}
+        onSelectFilePath={vi.fn<(path: string | null) => void>()}
+        projectId="proj-1"
+        selectedFilePath="src/index.ts"
+        touchedPaths={new Map()}
+      />
+    )
+
+    expect(container.querySelector('[data-layout="split"]')).not.toBeNull()
+    expect(await screen.findByRole('region', { name: 'Workspace file tree' })).toBeVisible()
+    expect(
+      await screen.findByRole('region', { name: 'File preview for src/index.ts' })
+    ).toHaveTextContent('export const split = true')
+    expect(screen.queryByRole('button', { name: 'Back to files' })).not.toBeInTheDocument()
   })
 })

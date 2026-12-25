@@ -293,4 +293,26 @@ describe('ChatMessageList', () => {
       expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible()
     }
   )
+
+  it('user views a settled transcript when messages finish, then all settled items isolate style and tail disables auto visibility', () => {
+    const { container } = renderMessageList({
+      isResponding: false,
+      messages: [
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'First' }] },
+        { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Reply 1' }] },
+        { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Second' }] },
+        { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: 'Reply 2' }] }
+      ]
+    })
+
+    const items = Array.from(container.querySelectorAll('[data-slot="message-scroller-item"]'))
+    expect(items).toHaveLength(4)
+    for (const item of items) {
+      expect(item).toHaveClass('chat-message-item--settled')
+    }
+    expect(items[0]).not.toHaveClass('chat-message-item--tail')
+    expect(items[1]).not.toHaveClass('chat-message-item--tail')
+    expect(items[2]).toHaveClass('chat-message-item--tail')
+    expect(items[3]).toHaveClass('chat-message-item--tail')
+  })
 })

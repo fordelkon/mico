@@ -1,10 +1,10 @@
 import {
-  PermissionResponseSchema,
   type PermissionResponse,
+  PermissionResponseSchema,
   type ToolPermissionData,
   ToolTraceInputSchema
 } from '@mico/coding-agent/contracts'
-import { Alert, Badge, Button, Paper } from '@mico/ui'
+import { Alert, Badge, Button, Kbd, Paper } from '@mico/ui'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import {
   CircleAlertIcon,
@@ -42,14 +42,42 @@ function ToolPermissionStatus({
   )
 }
 
+function isShortcutBlockedTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable
+  ) {
+    return true
+  }
+  return Boolean(
+    target.closest(
+      '[contenteditable="true"], .xterm, .workspace-terminal-pane, [role="textbox"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+    )
+  )
+}
+
+function isInteractiveActionTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return Boolean(
+    target.closest(
+      'button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="option"]'
+    )
+  )
+}
+
 const ToolPermissionCard = React.memo(function ToolPermissionCard({
   permission,
   pendingPosition,
+  nextPreview,
   isActive,
   onRespond
 }: {
   permission: ToolPermissionData
   pendingPosition?: string
+  nextPreview?: string
   isActive: boolean
   onRespond: ChatAPI['respondToPermission']
 }): React.JSX.Element {
@@ -65,20 +93,25 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const suggestedRule = !isDangerous ? permission.suggestedSessionRule : undefined
   const isBashEdit = permission.toolName === 'Bash'
   const canEditInput = isBashEdit || permission.allowEditInput === true
+  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const modSymbol = isMac ? '⌘' : 'Ctrl+'
 
-  const submitResponse = async (response: PermissionResponse): Promise<void> => {
-    setSubmitting(true)
-    setError(null)
-    setEditError(null)
-    try {
-      await onRespond(response)
-    } catch (cause) {
-      setSubmitting(false)
-      setError(
-        `Could not answer this tool approval. ${cause instanceof Error ? cause.message : 'Return to the active conversation and try again.'}`
-      )
-    }
-  }
+  const submitResponse = React.useCallback(
+    async (response: PermissionResponse): Promise<void> => {
+      setSubmitting(true)
+      setError(null)
+      setEditError(null)
+      try {
+        await onRespond(response)
+      } catch (cause) {
+        setSubmitting(false)
+        setError(
+          `Could not answer this tool approval. ${cause instanceof Error ? cause.message : 'Return to the active conversation and try again.'}`
+        )
+      }
+    },
+    [onRespond]
+  )
 
   const parsedInput = React.useMemo(
     () => ToolTraceInputSchema.safeParse(permission.input),
@@ -94,7 +127,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   )
   const editLanguage = getToolCodeLanguage(input?.path)
 
-  const beginEdit = (): void => {
+  const beginEdit = React.useCallback((): void => {
     setEditError(null)
     setError(null)
     if (isBashEdit) {
@@ -103,14 +136,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       setDraftText(JSON.stringify(permission.input, null, 2))
     }
     setEditingApprovalId(permission.approvalId)
-  }
+  }, [input?.command, isBashEdit, permission.approvalId, permission.input])
 
-  const cancelEdit = (): void => {
+  const cancelEdit = React.useCallback((): void => {
     setEditingApprovalId(null)
     setEditError(null)
-  }
+  }, [])
 
-  const submitModified = (): void => {
+  const submitModified = React.useCallback((): void => {
     if (isBashEdit) {
       if (!draftText.trim()) {
         setEditError('Command cannot be empty.')
@@ -141,7 +174,89 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       return
     }
     void submitResponse(validatedResponse)
-  }
+  }, [draftText, isBashEdit, permission.approvalId, permission.input, submitResponse])
+
+  React.useEffect(() => {
+    if (!pending || submitting || editing) return
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (isShortcutBlockedTarget(event.target)) return
+
+      const noModifiers = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+      const modifiedEnter =
+        event.key === 'Enter' &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey
+
+      if (event.key === 'Escape' && noModifiers) {
+        event.preventDefault()
+        void submitResponse({ approvalId: permission.approvalId, decision: 'deny' })
+        return
+      }
+
+      if (modifiedEnter) {
+        event.preventDefault()
+        void submitResponse({ approvalId: permission.approvalId, decision: 'allow' })
+        return
+      }
+
+      if (
+        !isDangerous &&
+        event.key === 'Enter' &&
+        noModifiers &&
+        !isInteractiveActionTarget(event.target)
+      ) {
+        event.preventDefault()
+        void submitResponse({ approvalId: permission.approvalId, decision: 'allow' })
+        return
+      }
+
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'a' &&
+        suggestedRule
+      ) {
+        event.preventDefault()
+        void submitResponse({
+          approvalId: permission.approvalId,
+          decision: 'allow_session_rule',
+          sessionRule: {
+            scope: suggestedRule.scope,
+            value: suggestedRule.value
+          }
+        })
+        return
+      }
+
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'e' &&
+        canEditInput
+      ) {
+        event.preventDefault()
+        beginEdit()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [
+    beginEdit,
+    canEditInput,
+    editing,
+    isDangerous,
+    pending,
+    permission.approvalId,
+    submitResponse,
+    submitting,
+    suggestedRule
+  ])
 
   if (!pending) {
     return <ToolPermissionStatus permission={permission} />
@@ -162,7 +277,8 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   return (
     <Paper
       aria-label={`Approval for ${permission.toolName}`}
-      className="space-y-3 rounded-[14px] p-4 text-foreground [--ll-paper:var(--surface-primary)]"
+      className="relative space-y-3 rounded-[14px] p-4 text-foreground [--ll-paper:var(--surface-primary)]"
+      data-dangerous={isDangerous ? 'true' : undefined}
       ink={true}
       radius={14}
       role="group"
@@ -170,6 +286,12 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       shadow="slip"
       stock="paper"
     >
+      {isDangerous && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-2.5 left-0 w-[3px] rounded-r-full bg-danger-border"
+        />
+      )}
       <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border-hairline pb-3">
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span
@@ -192,7 +314,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         {(isDangerous || pendingPosition) && (
           <div className="flex shrink-0 items-center gap-2">
             {pendingPosition && (
-              <span className="text-xs tabular-nums text-text-tertiary">{pendingPosition}</span>
+              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-text-tertiary">
+                <span>{pendingPosition}</span>
+                {nextPreview && (
+                  <span className="max-w-28 truncate text-[11px] text-text-tertiary/85">
+                    Next: {nextPreview}
+                  </span>
+                )}
+              </span>
             )}
             {isDangerous && (
               <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
@@ -236,6 +365,23 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               onChange={(event) => {
                 setDraftText(event.target.value)
                 if (editError) setEditError(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  cancelEdit()
+                  return
+                }
+                if (
+                  event.key === 'Enter' &&
+                  (event.metaKey || event.ctrlKey) &&
+                  !event.altKey &&
+                  !event.shiftKey
+                ) {
+                  event.preventDefault()
+                  submitModified()
+                }
               }}
               spellCheck={false}
               value={draftText}
@@ -282,11 +428,18 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3">
+      {!editing && suggestedRule && (
+        <p className="rounded-lg bg-surface-well/65 px-2.5 py-1.5 text-xs text-text-secondary">
+          {suggestedRule.label}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
         {editing ? (
           <>
             <Button
-              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+              aria-keyshortcuts="Escape"
+              className="gap-1.5 rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               disabled={submitting}
               ink={false}
               onClick={cancelEdit}
@@ -294,29 +447,44 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               type="button"
               variant="ghost"
             >
-              Cancel edit
+              <span>Cancel edit</span>
+              <Kbd
+                aria-hidden="true"
+                className="h-4 min-w-4 bg-surface-well px-1 text-[10px] font-normal text-text-tertiary"
+                ink={false}
+              >
+                Esc
+              </Kbd>
             </Button>
             <Button
-              className="rounded-lg shadow-xs"
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              className="ml-auto gap-1.5 rounded-lg shadow-xs"
               disabled={submitting}
               ink={false}
               onClick={submitModified}
               size="sm"
               type="button"
-              variant="default"
+              variant={isDangerous ? 'destructive' : 'default'}
             >
-              Apply & allow
+              <span>Apply & allow</span>
+              <Kbd
+                aria-hidden="true"
+                className={
+                  isDangerous
+                    ? 'h-4 min-w-4 bg-danger/15 px-1 text-[10px] font-normal text-danger'
+                    : 'h-4 min-w-4 bg-primary-foreground/15 px-1 text-[10px] font-normal text-primary-foreground/85'
+                }
+                ink={false}
+              >
+                {modSymbol}↵
+              </Kbd>
             </Button>
           </>
         ) : (
           <>
-            {suggestedRule && (
-              <span className="mr-auto min-w-0 text-xs text-text-secondary">
-                {suggestedRule.label}
-              </span>
-            )}
             <Button
-              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+              aria-keyshortcuts="Escape"
+              className="gap-1.5 rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               disabled={submitting}
               ink={false}
               onClick={() =>
@@ -326,57 +494,94 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
               type="button"
               variant="ghost"
             >
-              Deny
-            </Button>
-            {canEditInput && (
-              <Button
-                className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                disabled={submitting}
+              <span>Deny</span>
+              <Kbd
+                aria-hidden="true"
+                className="h-4 min-w-4 bg-surface-well px-1 text-[10px] font-normal text-text-tertiary"
                 ink={false}
-                onClick={beginEdit}
-                size="sm"
-                type="button"
-                variant="outline"
               >
-                <PencilIcon aria-hidden="true" className="mr-1 size-3" />
-                Edit & allow
-              </Button>
-            )}
-            {suggestedRule && (
+                Esc
+              </Kbd>
+            </Button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {canEditInput && (
+                <Button
+                  aria-keyshortcuts="e"
+                  className="gap-1.5 rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                  disabled={submitting}
+                  ink={false}
+                  onClick={beginEdit}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <PencilIcon aria-hidden="true" className="size-3" />
+                  <span>Edit & allow</span>
+                  <Kbd
+                    aria-hidden="true"
+                    className="h-4 min-w-4 bg-surface-well px-1 text-[10px] font-normal text-text-tertiary"
+                    ink={false}
+                  >
+                    E
+                  </Kbd>
+                </Button>
+              )}
+              {suggestedRule && (
+                <Button
+                  aria-keyshortcuts="a"
+                  className="gap-1.5 rounded-lg"
+                  disabled={submitting}
+                  ink={false}
+                  onClick={() =>
+                    void submitResponse({
+                      approvalId: permission.approvalId,
+                      decision: 'allow_session_rule',
+                      sessionRule: {
+                        scope: suggestedRule.scope,
+                        value: suggestedRule.value
+                      }
+                    })
+                  }
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <span>Allow in session</span>
+                  <Kbd
+                    aria-hidden="true"
+                    className="h-4 min-w-4 bg-surface-well px-1 text-[10px] font-normal text-text-tertiary"
+                    ink={false}
+                  >
+                    A
+                  </Kbd>
+                </Button>
+              )}
               <Button
-                className="rounded-lg"
+                aria-keyshortcuts={isDangerous ? 'Control+Enter Meta+Enter' : 'Enter'}
+                className="gap-1.5 rounded-lg shadow-xs"
                 disabled={submitting}
                 ink={false}
                 onClick={() =>
-                  void submitResponse({
-                    approvalId: permission.approvalId,
-                    decision: 'allow_session_rule',
-                    sessionRule: {
-                      scope: suggestedRule.scope,
-                      value: suggestedRule.value
-                    }
-                  })
+                  void submitResponse({ approvalId: permission.approvalId, decision: 'allow' })
                 }
                 size="sm"
                 type="button"
-                variant="outline"
+                variant={isDangerous ? 'destructive' : 'default'}
               >
-                Allow in session
+                <span>Allow once</span>
+                <Kbd
+                  aria-hidden="true"
+                  className={
+                    isDangerous
+                      ? 'h-4 min-w-4 bg-danger/15 px-1 text-[10px] font-normal text-danger'
+                      : 'h-4 min-w-4 bg-primary-foreground/15 px-1 text-[10px] font-normal text-primary-foreground/85'
+                  }
+                  ink={false}
+                >
+                  {isDangerous ? `${modSymbol}↵` : '↵'}
+                </Kbd>
               </Button>
-            )}
-            <Button
-              className="rounded-lg shadow-xs"
-              disabled={submitting}
-              ink={false}
-              onClick={() =>
-                void submitResponse({ approvalId: permission.approvalId, decision: 'allow' })
-              }
-              size="sm"
-              type="button"
-              variant="default"
-            >
-              Allow once
-            </Button>
+            </div>
           </>
         )}
       </div>

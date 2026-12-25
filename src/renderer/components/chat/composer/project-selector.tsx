@@ -86,13 +86,9 @@ function ProjectSelector({
           : 'Choose workspace'
       }
       className={
-        projectLabel
-          ? isPill
-            ? 'h-7 max-w-full gap-1.5 rounded-full border border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary hover:border-border-default hover:bg-surface-primary hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
-            : 'h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
-          : isPill
-            ? 'size-7 rounded-full border border-border-subtle bg-surface-primary/85 text-text-secondary hover:border-border-default hover:bg-surface-primary hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
-            : 'size-7 rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+        isPill
+          ? 'h-7 max-w-full gap-1.5 rounded-full border border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary hover:border-border-default hover:bg-surface-primary hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+          : 'h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
       }
       disabled={disabled}
       ink={false}
@@ -120,7 +116,13 @@ function ProjectSelector({
           ) : null}
         </>
       ) : (
-        <FolderPlusIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        <>
+          <FolderPlusIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">Choose workspace</span>
+          {canSelectProject ? (
+            <ChevronDownIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          ) : null}
+        </>
       )}
     </Button>
   )

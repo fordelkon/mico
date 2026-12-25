@@ -11,6 +11,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import {
   CircleAlertIcon,
+  EraserIcon,
   ExternalLinkIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -144,9 +145,61 @@ function readTerminalFontFamily(): string {
   }
 }
 
+interface ParsedRgbColor {
+  readonly r: number
+  readonly g: number
+  readonly b: number
+}
+
+function parseRgbOrHexColor(value: string | undefined): ParsedRgbColor | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1)
+    if (hex.length === 3 || hex.length === 4) {
+      const r = Number.parseInt(hex[0] + hex[0], 16)
+      const g = Number.parseInt(hex[1] + hex[1], 16)
+      const b = Number.parseInt(hex[2] + hex[2], 16)
+      return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) ? { r, g, b } : null
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = Number.parseInt(hex.slice(0, 2), 16)
+      const g = Number.parseInt(hex.slice(2, 4), 16)
+      const b = Number.parseInt(hex.slice(4, 6), 16)
+      return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) ? { r, g, b } : null
+    }
+    return null
+  }
+  const match = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(trimmed)
+  if (!match) return null
+  return {
+    r: Math.min(255, Number.parseInt(match[1], 10)),
+    g: Math.min(255, Number.parseInt(match[2], 10)),
+    b: Math.min(255, Number.parseInt(match[3], 10))
+  }
+}
+
+function mixCssColors(
+  colorA: string | undefined,
+  colorB: string | undefined,
+  weightA: number
+): string | undefined {
+  const a = parseRgbOrHexColor(colorA)
+  const b = parseRgbOrHexColor(colorB)
+  if (!a) return colorB
+  if (!b) return colorA
+  const wA = Math.max(0, Math.min(1, weightA))
+  const wB = 1 - wA
+  const r = Math.round(a.r * wA + b.r * wB)
+  const g = Math.round(a.g * wA + b.g * wB)
+  const bl = Math.round(a.b * wA + b.b * wB)
+  return `rgb(${r}, ${g}, ${bl})`
+}
+
 function readXtermTheme(): ITheme {
   const root = document.documentElement
   const rootStyle = window.getComputedStyle(root)
+  const isDark = root.classList.contains('dark')
   const probe = document.createElement('span')
   probe.style.position = 'fixed'
   probe.style.visibility = 'hidden'
@@ -168,14 +221,14 @@ function readXtermTheme(): ITheme {
     return ctx
   }
 
-  const resolve = (tokenName: string): string | undefined => {
+  const resolveColorExpr = (expr: string, fallbackToken?: string): string | undefined => {
     probe.style.color = ''
-    probe.style.color = `var(${tokenName})`
+    probe.style.color = expr
     const computed = window.getComputedStyle(probe).color.trim()
     if (computed && RGB_OR_HEX_PATTERN.test(computed)) {
       return computed
     }
-    if (computed && !computed.startsWith('var(')) {
+    if (computed && !computed.startsWith('var(') && !computed.startsWith('color-mix(')) {
       const canvasCtx = getCanvasContext()
       if (canvasCtx) {
         try {
@@ -191,22 +244,120 @@ function readXtermTheme(): ITheme {
         }
       }
     }
-    const raw = rootStyle.getPropertyValue(tokenName).trim()
-    return raw && RGB_OR_HEX_PATTERN.test(raw) ? raw : undefined
+    if (fallbackToken) {
+      const raw = rootStyle.getPropertyValue(fallbackToken).trim()
+      return raw && RGB_OR_HEX_PATTERN.test(raw) ? raw : undefined
+    }
+    return undefined
+  }
+
+  const resolve = (...tokenNames: readonly string[]): string | undefined => {
+    for (const tokenName of tokenNames) {
+      const resolved = resolveColorExpr(`var(${tokenName})`, tokenName)
+      if (resolved) return resolved
+    }
+    return undefined
   }
 
   try {
-    const background = resolve('--surface-code-body') ?? 'transparent'
-    const foreground = resolve('--foreground')
-    const cursor = resolve('--brand')
-    const cursorAccent = resolve('--surface-code-body')
-    const selectionBackground = resolve('--surface-active')
-    const destructive = resolve('--destructive')
-    const success = resolve('--success')
-    const warning = resolve('--warning')
-    const brand = resolve('--brand')
-    const textTertiary = resolve('--text-tertiary')
+    const background =
+      resolve('--surface-code-body', '--surface-secondary', '--background') ?? 'transparent'
+    const foreground = resolve('--foreground', '--text-primary')
+    const cursor = resolve('--brand', '--foreground')
+    const cursorAccent = resolve('--surface-code-body', '--background')
+    const selectionBackground = resolve('--surface-active', '--border-default')
     const textSecondary = resolve('--text-secondary')
+    const textTertiary = resolve('--text-tertiary')
+    const textInverse = resolve('--text-inverse')
+    const surfacePrimary = resolve('--surface-primary')
+    const surfaceTertiary = resolve('--surface-tertiary')
+
+    const destructive = resolve('--destructive', '--danger')
+    const tomato = resolve('--ll-tomato', '--destructive', '--danger')
+    const success = resolve('--success')
+    const grass = resolve('--ll-grass', '--success')
+    const warning = resolve('--warning')
+    const tangerine = resolve('--ll-tangerine', '--warning')
+    const lemon = resolve('--ll-lemon', '--ll-tangerine', '--warning')
+    const sky = resolve('--ll-sky', '--brand')
+    const brand = resolve('--brand')
+    const grape = resolve('--ll-grape', '--ll-bubblegum')
+    const bubblegum = resolve('--ll-bubblegum', '--ll-grape')
+    const teal = resolve('--ll-teal')
+
+    const fallbackMagenta = grape ?? mixCssColors(brand, destructive, 0.5) ?? destructive ?? brand
+    const fallbackBrightMagenta =
+      bubblegum && bubblegum !== fallbackMagenta
+        ? bubblegum
+        : (mixCssColors(fallbackMagenta, isDark ? foreground : surfacePrimary, 0.72) ??
+          fallbackMagenta)
+    const fallbackCyan = teal ?? mixCssColors(success, sky ?? brand, 0.5) ?? success
+
+    if (isDark) {
+      const black = textInverse ?? surfaceTertiary ?? background
+      const brightBlack = textTertiary ?? mixCssColors(foreground, black, 0.55)
+      const white = textSecondary ?? mixCssColors(foreground, black, 0.78)
+      const brightWhite = foreground ?? surfacePrimary
+
+      const red = tomato ?? destructive
+      const brightRed =
+        destructive && destructive !== red ? destructive : mixCssColors(red, foreground, 0.78)
+      const green = grass ?? success
+      const brightGreen = mixCssColors(green, foreground, 0.78)
+      const yellow = tangerine ?? warning
+      const brightYellow =
+        lemon && lemon !== yellow ? lemon : mixCssColors(yellow, foreground, 0.78)
+      const blue = sky ?? brand
+      const brightBlue = mixCssColors(blue, foreground, 0.78)
+      const magenta = fallbackMagenta
+      const brightMagenta = fallbackBrightMagenta
+      const cyan = fallbackCyan
+      const brightCyan = mixCssColors(cyan, foreground, 0.78)
+
+      return {
+        background,
+        foreground,
+        cursor,
+        cursorAccent,
+        selectionBackground,
+        black,
+        red,
+        green,
+        yellow,
+        blue,
+        magenta,
+        cyan,
+        white,
+        brightBlack,
+        brightRed,
+        brightGreen,
+        brightYellow,
+        brightBlue,
+        brightMagenta,
+        brightCyan,
+        brightWhite
+      }
+    }
+
+    // Light paper surface: deep legible ink for normal ANSI, vibrant Looseleaf crayon accents for bright ANSI.
+    const black = foreground ?? textSecondary
+    const brightBlack = textTertiary ?? mixCssColors(black, surfacePrimary, 0.58)
+    const brightWhite = textInverse ?? surfacePrimary
+    const white = mixCssColors(textTertiary ?? textSecondary, brightWhite, 0.52) ?? textSecondary
+
+    const red = destructive ?? mixCssColors(tomato, black, 0.72)
+    const brightRed = tomato && tomato !== red ? tomato : mixCssColors(red, brightWhite, 0.78)
+    const green = success ?? mixCssColors(grass, black, 0.72)
+    const brightGreen = grass && grass !== green ? grass : mixCssColors(green, brightWhite, 0.78)
+    const yellow = warning ?? mixCssColors(tangerine, black, 0.72)
+    const brightYellow =
+      tangerine && tangerine !== yellow ? tangerine : mixCssColors(yellow, brightWhite, 0.78)
+    const blue = mixCssColors(sky ?? brand, black, 0.68) ?? sky ?? brand
+    const brightBlue = sky ?? brand
+    const magenta = mixCssColors(fallbackMagenta, black, 0.72) ?? fallbackMagenta
+    const brightMagenta = fallbackBrightMagenta
+    const cyan = mixCssColors(fallbackCyan, black, 0.7) ?? fallbackCyan
+    const brightCyan = fallbackCyan
 
     return {
       background,
@@ -214,22 +365,22 @@ function readXtermTheme(): ITheme {
       cursor,
       cursorAccent,
       selectionBackground,
-      black: textSecondary,
-      red: destructive,
-      green: success,
-      yellow: warning,
-      blue: brand,
-      magenta: brand,
-      cyan: success,
-      white: textSecondary,
-      brightBlack: textTertiary,
-      brightRed: destructive,
-      brightGreen: success,
-      brightYellow: warning,
-      brightBlue: brand,
-      brightMagenta: brand,
-      brightCyan: success,
-      brightWhite: foreground
+      black,
+      red,
+      green,
+      yellow,
+      blue,
+      magenta,
+      cyan,
+      white,
+      brightBlack,
+      brightRed,
+      brightGreen,
+      brightYellow,
+      brightBlue,
+      brightMagenta,
+      brightCyan,
+      brightWhite
     }
   } finally {
     probe.remove()
@@ -462,6 +613,26 @@ function TerminalTab({
         if (writeApi) {
           void writeApi({ sessionId, data }).catch(() => undefined)
         }
+      })
+
+      term.attachCustomKeyEventHandler((event) => {
+        if (event.type !== 'keydown') return true
+        const isMac = window.api?.windowControls?.platform === 'darwin'
+        const isClearShortcut = isMac
+          ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+          : event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+        if (isClearShortcut && event.key.toLowerCase() === 'k') {
+          event.preventDefault()
+          event.stopPropagation()
+          runtime.transcript = ''
+          try {
+            term.clear()
+          } catch {
+            // Ignore terminal clear errors in headless environments.
+          }
+          return false
+        }
+        return true
       })
 
       let resizeFrameId: number | null = null
@@ -918,6 +1089,41 @@ function TerminalTab({
     restartingSessionId
   ])
 
+  const handleClearActiveSession = React.useCallback((): void => {
+    if (!resolvedActiveSessionId) return
+    const runtime = runtimesRef.current.get(resolvedActiveSessionId)
+    if (!runtime) return
+    runtime.transcript = ''
+    if (runtime.term) {
+      try {
+        runtime.term.clear()
+      } catch {
+        // Ignore terminal clear errors in headless environments.
+      }
+      try {
+        runtime.term.focus()
+      } catch {
+        // Ignore focus errors in headless environments.
+      }
+    }
+  }, [resolvedActiveSessionId])
+
+  const handleContainerKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>): void => {
+      if (!active || !resolvedActiveSessionId || event.defaultPrevented) return
+      const isMac = window.api?.windowControls?.platform === 'darwin'
+      const isClearShortcut = isMac
+        ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+        : event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+      if (isClearShortcut && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        event.stopPropagation()
+        handleClearActiveSession()
+      }
+    },
+    [active, handleClearActiveSession, resolvedActiveSessionId]
+  )
+
   const handleRetry = React.useCallback((): void => {
     setActionErrorState(null)
     if (loadError) {
@@ -953,13 +1159,18 @@ function TerminalTab({
           : activeSession.status
         : null
   const statusMeta = connectionState ? CONNECTION_STATUS_META[connectionState] : null
+  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const clearShortcutHint = isMac ? '⌘K' : 'Ctrl+Shift+K'
   const externalButtonLabel = externalTerminalLabel
     ? `Open in ${externalTerminalLabel}`
     : 'Open external terminal'
 
   return (
     <EnsureTooltipProvider delayDuration={400} skipDelayDuration={200}>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        onKeyDown={handleContainerKeyDown}
+      >
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-2">
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             {sessions.map((session) => {
@@ -1025,6 +1236,20 @@ function TerminalTab({
                 />
                 <span>{statusMeta.label}</span>
               </span>
+            )}
+
+            {activeSession && (
+              <IconTooltipButton
+                className="size-6 shrink-0 rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                icon={<EraserIcon aria-hidden="true" className="size-3" />}
+                ink={false}
+                label="Clear terminal"
+                size="icon-xs"
+                tooltip={`Clear terminal (${clearShortcutHint})`}
+                tooltipSide="bottom"
+                type="button"
+                onClick={handleClearActiveSession}
+              />
             )}
 
             {activeSession && (
@@ -1116,10 +1341,45 @@ function TerminalTab({
             </div>
           ) : null}
         </div>
+
+        {activeSession && activeSession.status === 'exited' && (
+          <div
+            aria-label="Exited terminal actions"
+            className="flex shrink-0 items-center justify-between gap-2 border-t border-border-hairline bg-surface-well/65 px-3 py-1.5 text-xs"
+            role="region"
+          >
+            <span className="min-w-0 truncate text-[11px] text-text-secondary tabular-nums">
+              {activeSession.exitCode !== null
+                ? `Process exited (code ${activeSession.exitCode})`
+                : 'Process exited'}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                disabled={restartingSessionId === activeSession.id}
+                ink={false}
+                size="xs"
+                type="button"
+                variant="outline"
+                onClick={() => void handleRestartActiveSession()}
+              >
+                Restart
+              </Button>
+              <Button
+                ink={false}
+                size="xs"
+                type="button"
+                variant="ghost"
+                onClick={() => void handleKillSession(activeSession.id)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     </EnsureTooltipProvider>
   )
 }
 
 export type { TerminalTabProps }
-export { TerminalTab }
+export { readXtermTheme, TerminalTab }

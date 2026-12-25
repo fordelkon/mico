@@ -25,7 +25,7 @@ function renderAssistantMessage(
 }
 
 describe('ChatMessage', () => {
-  it('user stops a partial reply when cancellation settles, then the preserved answer is marked stopped', () => {
+  it('user stops a partial reply when cancellation settles, then the preserved answer is marked stopped without completion actions', () => {
     render(
       <ChatMessage
         isStreaming={false}
@@ -44,6 +44,78 @@ describe('ChatMessage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Response stopped')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument()
+  })
+
+  it('user copies an assistant reply when text spans tool calls or ends with a tool, then all text blocks copy joined', async () => {
+    const user = userEvent.setup()
+    // SAFETY: jsdom exposes no real clipboard; the spy is the seam for asserting what the user copies.
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    render(
+      <ChatMessage
+        isStreaming={false}
+        message={{
+          id: 'multi-block-complete',
+          role: 'assistant',
+          metadata: { completionState: 'complete' },
+          parts: [
+            { type: 'text', text: 'Checking the config first.' },
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'read-config',
+              toolName: 'Read',
+              state: 'output-available',
+              input: { path: 'tsconfig.json' },
+              output: '{}'
+            },
+            { type: 'text', text: 'Found the mismatch.' },
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'run-check',
+              toolName: 'Bash',
+              state: 'output-available',
+              input: { command: 'pnpm typecheck' },
+              output: 'ok'
+            }
+          ]
+        }}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledWith('Checking the config first.\n\nFound the mismatch.')
+  })
+
+  it('user sees an incomplete assistant reply when a stream drops without completing, then copy stays hidden', () => {
+    renderAssistantMessage([{ type: 'text', text: 'An unfinished persisted answer.' }])
+
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument()
+  })
+
+  it('user watches a streaming reply settle when context inspection is available, then footer space stays reserved and inspect runs', async () => {
+    const user = userEvent.setup()
+    const onInspectContext = vi.fn<() => void>()
+    const message: MicoUIMessage = {
+      id: 'reserved-footer',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Streaming reply' }]
+    }
+    const { container, rerender } = render(
+      <ChatMessage isStreaming message={message} onInspectContext={onInspectContext} />
+    )
+
+    const streamingFooter = container.querySelector('[data-slot="message-footer"]')
+    expect(streamingFooter).not.toBeNull()
+    expect(streamingFooter).toHaveClass('invisible')
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument()
+
+    rerender(
+      <ChatMessage isStreaming={false} message={message} onInspectContext={onInspectContext} />
+    )
+    const settledFooter = container.querySelector('[data-slot="message-footer"]')
+    expect(settledFooter).not.toBeNull()
+    expect(settledFooter).not.toHaveClass('invisible')
+    await user.click(screen.getByRole('button', { name: 'Inspect context' }))
+    expect(onInspectContext).toHaveBeenCalledOnce()
   })
 
   it('user reads tool output when the message rerenders, then earlier output is not appended twice', async () => {

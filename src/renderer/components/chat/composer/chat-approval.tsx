@@ -1,12 +1,8 @@
 import { type ConversationTranscriptSource, usePendingApprovals } from '@renderer/hooks/chat'
 import * as React from 'react'
 
+import { ToolPermissionCard } from '../conversation/tools/tool-permission-card'
 import { ComposerApprovalContext } from './composer-approval-context'
-
-const ToolPermissionCard = React.lazy(async () => {
-  const module = await import('../conversation/tools/tool-permission-card')
-  return { default: module.ToolPermissionCard }
-})
 
 /** Pending decisions belong to the active turn's composer, outside the transcript scroll area. */
 function ChatApproval({
@@ -19,6 +15,7 @@ function ChatApproval({
   const { pending, respond } = usePendingApprovals(source)
   const setApprovalActive = React.useContext(ComposerApprovalContext)
   const current = pending[0]
+  const nextPending = pending[1]
   const visible = isActive && Boolean(current)
 
   React.useEffect(() => {
@@ -28,17 +25,22 @@ function ChatApproval({
 
   if (!visible || !current) return null
 
+  const nextPreview = nextPending
+    ? nextPending.mcp
+      ? nextPending.mcp.serverName
+      : nextPending.toolName
+    : undefined
+
   return (
     <section aria-label="Pending tool approval" className="mb-2" role="group">
-      <React.Suspense fallback={null}>
-        <ToolPermissionCard
-          key={current.approvalId}
-          permission={current}
-          pendingPosition={pending.length > 1 ? `1 of ${pending.length}` : undefined}
-          isActive
-          onRespond={respond}
-        />
-      </React.Suspense>
+      <ToolPermissionCard
+        key={current.approvalId}
+        permission={current}
+        pendingPosition={pending.length > 1 ? `1 of ${pending.length}` : undefined}
+        nextPreview={nextPreview}
+        isActive
+        onRespond={respond}
+      />
     </section>
   )
 }

@@ -8,15 +8,17 @@ import {
   AttachmentTitle,
   Bubble,
   BubbleContent,
+  Button,
   IconSwap,
   IconTooltipButton,
   Message,
   MessageContent,
   MessageFooter
 } from '@mico/ui'
+import { cn } from '@mico/ui/lib/utils'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import { formatCompactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
-import { CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
+import { ArrowUpRightIcon, CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 import { Markdown } from '../../markdown/markdown'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
@@ -40,7 +42,7 @@ function MessageText({
   return markdown ? (
     <Markdown text={text} isStreaming={isStreaming} />
   ) : (
-    <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+    <div className="whitespace-pre-wrap wrap-break-word">{text}</div>
   )
 }
 
@@ -48,6 +50,7 @@ type ChatMessageProps = {
   message: MicoUIMessage
   isStreaming: boolean
   feedback?: React.ReactNode
+  onInspectContext?: () => void
   pendingLabel?: string
   showActions?: boolean
 }
@@ -336,6 +339,7 @@ function ChatMessageComponent({
   message,
   isStreaming,
   feedback,
+  onInspectContext,
   pendingLabel,
   showActions = false
 }: ChatMessageProps): React.JSX.Element {
@@ -346,7 +350,6 @@ function ChatMessageComponent({
     () => (isUser ? EMPTY_ASSISTANT_BLOCKS : groupAssistantParts(message.parts, partsCache)),
     [isUser, message.parts, partsCache]
   )
-  const tail = assistantBlocks.at(-1)
   const text = React.useMemo(
     () =>
       isUser
@@ -354,10 +357,13 @@ function ChatMessageComponent({
             .filter((part) => part.type === 'text')
             .map((part) => part.text)
             .join('')
-        : tail?.type === 'text'
-          ? tail.text
-          : '',
-    [isUser, message.parts, tail]
+        : assistantBlocks
+            .filter(
+              (block): block is Extract<AssistantBlock, { type: 'text' }> => block.type === 'text'
+            )
+            .map((block) => block.text)
+            .join('\n\n'),
+    [assistantBlocks, isUser, message.parts]
   )
   const documents = React.useMemo(
     () =>
@@ -373,7 +379,12 @@ function ChatMessageComponent({
         .join('\n\n'),
     [documents, text]
   )
-  const canCopy = Boolean(copyText) && (isUser || message.metadata?.completionState === 'complete')
+  const completionState = message.metadata?.completionState
+  const canCopy =
+    !isStreaming && copyText.trim().length > 0 && (isUser || completionState === 'complete')
+  const showInspectContext =
+    !isUser && !isStreaming && Boolean(onInspectContext) && assistantBlocks.length > 0
+  const hasFooterActions = canCopy || showInspectContext
 
   // Keep copy confirmation transient so repeated copies retain clear feedback.
   React.useEffect(() => {
@@ -402,7 +413,7 @@ function ChatMessageComponent({
                 </AttachmentMedia>
                 <AttachmentContent>
                   <AttachmentTitle title={name}>{name}</AttachmentTitle>
-                  <AttachmentDescription>{size}</AttachmentDescription>
+                  <AttachmentDescription className="tabular-nums">{size}</AttachmentDescription>
                 </AttachmentContent>
               </Attachment>
             ))}
@@ -453,7 +464,7 @@ function ChatMessageComponent({
             variant="muted"
             className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-ink-ready:bg-transparent"
           >
-            <BubbleContent className="rounded-(--radius-message) border-0 px-4 py-2.5 text-[length:clamp(0.875rem,calc(var(--chat-reply-size,15.5px)*0.96),1.125rem)] leading-[1.6]">
+            <BubbleContent className="rounded-(--radius-message) border-0 px-(--chat-bubble-px,1.125rem) py-(--chat-bubble-py,0.6875rem) text-[length:clamp(0.875rem,calc(var(--chat-reply-size,15.5px)*0.96),1.125rem)] leading-[1.6]">
               <div data-testid="answer-content">
                 <MessageText isStreaming={isStreaming} text={text} />
               </div>
@@ -469,27 +480,80 @@ function ChatMessageComponent({
               <p className="chat-process-row__label">Response stopped</p>
             </div>
           ) : null)}
-        {canCopy && (
-          <MessageFooter
-            className={`min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-out motion-reduce:transition-none${!isUser ? ' -ml-1.5' : ''}${showActions ? '' : ' [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'}`}
-          >
-            <IconTooltipButton
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
-              icon={
-                <IconSwap
-                  from={<CopyIcon aria-hidden="true" />}
-                  state={copyState === 'copied' ? 'to' : 'from'}
-                  to={<CheckIcon aria-hidden="true" className="text-success" />}
+        {!isUser ? (
+          hasFooterActions ? (
+            <MessageFooter
+              className={cn(
+                '-ml-1.5 min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-ui-out motion-reduce:transition-none',
+                !showActions &&
+                  '[@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'
+              )}
+            >
+              {canCopy && (
+                <IconTooltipButton
+                  className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  icon={
+                    <IconSwap
+                      from={<CopyIcon aria-hidden="true" />}
+                      state={copyState === 'copied' ? 'to' : 'from'}
+                      to={<CheckIcon aria-hidden="true" className="text-success" />}
+                    />
+                  }
+                  ink={false}
+                  label="Copy message"
+                  size="icon-xs"
+                  tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
+                  onClick={handleCopy}
                 />
-              }
-              ink={false}
-              label="Copy message"
-              size="icon-xs"
-              tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
-              onClick={handleCopy}
+              )}
+              {canCopy && text ? <SpeechButton text={text} /> : null}
+              {showInspectContext && onInspectContext ? (
+                <Button
+                  className="ml-1 h-6 gap-1 rounded-md px-1.5 text-[11px] font-normal text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+                  ink={false}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                  onClick={onInspectContext}
+                >
+                  <span>Inspect context</span>
+                  <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+                </Button>
+              ) : null}
+            </MessageFooter>
+          ) : (
+            /* Reserve the footer's vertical slot while streaming so settling causes zero layout jump. */
+            <MessageFooter
+              aria-hidden="true"
+              className="pointer-events-none invisible -ml-1.5 min-h-6 gap-0.5"
             />
-            {!isUser && text && <SpeechButton text={text} />}
-          </MessageFooter>
+          )
+        ) : (
+          canCopy && (
+            <MessageFooter
+              className={cn(
+                'min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-ui-out motion-reduce:transition-none',
+                !showActions &&
+                  '[@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'
+              )}
+            >
+              <IconTooltipButton
+                className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+                icon={
+                  <IconSwap
+                    from={<CopyIcon aria-hidden="true" />}
+                    state={copyState === 'copied' ? 'to' : 'from'}
+                    to={<CheckIcon aria-hidden="true" className="text-success" />}
+                  />
+                }
+                ink={false}
+                label="Copy message"
+                size="icon-xs"
+                tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
+                onClick={handleCopy}
+              />
+            </MessageFooter>
+          )
         )}
       </MessageContent>
     </Message>

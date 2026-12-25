@@ -18,7 +18,8 @@ import {
   type ChatCompactionsStore,
   type ChatResponseSlice,
   type ConversationTranscriptSource,
-  useConversationTranscript
+  useConversationTranscript,
+  usePendingApprovals
 } from '@renderer/hooks/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import {
@@ -50,7 +51,10 @@ import { WorkspaceDock, type WorkspaceDockTab } from './workspace-dock/workspace
 import './chat-main.css'
 
 const NARROW_VIEWPORT_QUERY = '(max-width: 767.98px)'
-const COMPACT_SIDEBAR_BREAKPOINT_QUERY = '(max-width: 1199.98px)'
+// Auto-collapse the left sidebar below 1360px (including 1280px laptops) when the
+// right workspace dock opens so the chat column keeps a comfortable reading measure.
+const COMPACT_SIDEBAR_BREAKPOINT_QUERY = '(max-width: 1359.98px)'
+const MIN_CHAT_COLUMN_WIDTH = 420
 const CONTEXT_GAUGE_SHOW_PCT = 70
 const CONTEXT_RING_RADIUS = 6
 const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS
@@ -610,6 +614,11 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
   >(() => new Map())
   const conversationId = session.activeConversation?.id
   const activeProjectId = session.activeProject?.id ?? null
+  const hasWorkspaceDock = Boolean(conversationId || activeProjectId)
+  const pendingApprovals = usePendingApprovals(
+    isActiveResponse && conversationId ? session.transcript : null
+  )
+  const hasActiveApproval = isActiveResponse && pendingApprovals.pending.length > 0
   const [contextRequest, setContextRequest] = React.useState<{
     conversationId?: string
     revision: number
@@ -729,7 +738,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     }
   }, [isCompactDesktop, leftSidebarOpen, workspaceDockOpen])
 
-  // Shrinking a wide window below 1200px while both sidebars are open collapses the left sidebar and preserves the inspector.
+  // Shrinking a wide window below 1360px while both sidebars are open collapses the left sidebar and preserves the inspector.
   React.useEffect(() => {
     const wasCompact = prevCompactDesktopRef.current
     prevCompactDesktopRef.current = isCompactDesktop
@@ -738,11 +747,11 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
       isCompactDesktop &&
       leftSidebar?.open &&
       workspaceDockOpen &&
-      Boolean(conversationId)
+      hasWorkspaceDock
     ) {
       leftSidebar.setOpen(false)
     }
-  }, [conversationId, isCompactDesktop, leftSidebar, workspaceDockOpen])
+  }, [hasWorkspaceDock, isCompactDesktop, leftSidebar, workspaceDockOpen])
 
   const openWorkspaceDock = React.useCallback(
     (tab: WorkspaceDockTab, step?: SelectedStepKey | null): void => {
@@ -804,7 +813,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
 
   // Cmd+Option+B / Ctrl+Alt+B toggles the right sidebar; Cmd+Option+T / Ctrl+Alt+T opens or closes Terminal.
   React.useEffect(() => {
-    if (!conversationId) return
+    if (!hasWorkspaceDock) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || event.shiftKey) return
       const isMac = window.api?.windowControls?.platform === 'darwin'
@@ -817,8 +826,13 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         if (workspaceDockOpen) {
           closeWorkspaceDock({ restoreFocus: true })
         } else {
-          lastOpenedTabRef.current = workspaceDockTab
+          const targetTab: WorkspaceDockTab =
+            conversationId || workspaceDockTab === 'files' || workspaceDockTab === 'terminal'
+              ? workspaceDockTab
+              : 'files'
+          lastOpenedTabRef.current = targetTab
           collapseLeftSidebarIfCompact()
+          setWorkspaceDockTab(targetTab)
           setWorkspaceDockOpen(true)
         }
         return
@@ -842,6 +856,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
     closeWorkspaceDock,
     collapseLeftSidebarIfCompact,
     conversationId,
+    hasWorkspaceDock,
     workspaceDockOpen,
     workspaceDockTab
   ])
@@ -926,6 +941,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
           />
         ) : undefined
       }
+      hasActiveApproval={hasActiveApproval}
       permissionMode={session.permissionMode}
       onPermissionModeChange={session.setPermissionMode}
       canAddProject={!session.activeConversation}
@@ -957,8 +973,13 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
   )
 
   const isConversationOpen = Boolean(session.activeConversation)
-  const showDesktopDock = Boolean(isConversationOpen && workspaceDockOpen && !isNarrowViewport)
+  const showDesktopDock = Boolean(hasWorkspaceDock && workspaceDockOpen && !isNarrowViewport)
   const canCompact = Boolean(handleCompact && !isActiveResponse && !isCompacting)
+  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const terminalTooltip = isMac ? 'Terminal (⌘⌥T)' : 'Terminal (Ctrl+Alt+T)'
+  const handleInspectContext = React.useCallback((): void => {
+    openWorkspaceDock('context')
+  }, [openWorkspaceDock])
 
   return (
     <div
@@ -977,7 +998,10 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         }
       }}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        style={showDesktopDock ? { minWidth: `min(${MIN_CHAT_COLUMN_WIDTH}px, 100%)` } : undefined}
+      >
         {session.activationError && (
           <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 pt-3 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
             <Alert
@@ -1034,6 +1058,72 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               onRegisterTrigger={registerTriggerRef}
             />
           </header>
+        ) : session.activeProject ? (
+          <header
+            aria-label="Conversation workspace"
+            className="workspace-header-safe flex h-12 shrink-0 items-center justify-end gap-3 px-4 sm:px-5"
+            role="group"
+          >
+            <EnsureTooltipProvider
+              delayDuration={500}
+              disableHoverableContent
+              skipDelayDuration={300}
+            >
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <WorkspaceExternalControls
+                  externalApps={externalApps}
+                  projectId={session.activeProject.id}
+                  projectRootPath={session.activeProject.rootPath}
+                />
+                {!showDesktopDock && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="mx-0.5 h-[13px] w-px shrink-0 bg-border-hairline"
+                    />
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconTooltipButton
+                        ref={(node) => registerTriggerRef('files', node)}
+                        aria-pressed={workspaceDockOpen && workspaceDockTab === 'files'}
+                        className={HEADER_ICON_BUTTON_CLASS}
+                        icon={<FolderTreeIcon aria-hidden="true" className="size-3.5" />}
+                        ink={false}
+                        label="Files"
+                        size="icon-sm"
+                        tooltip="Files"
+                        tooltipSide="bottom"
+                        type="button"
+                        onClick={() => handleHeaderOpenTab('files')}
+                      />
+                      <IconTooltipButton
+                        ref={(node) => registerTriggerRef('terminal', node)}
+                        aria-pressed={workspaceDockOpen && workspaceDockTab === 'terminal'}
+                        className={HEADER_ICON_BUTTON_CLASS}
+                        icon={
+                          <>
+                            <TerminalIcon aria-hidden="true" className="size-3.5" />
+                            {terminalRunningCount > 0 && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
+                              />
+                            )}
+                          </>
+                        }
+                        ink={false}
+                        label="Terminal"
+                        size="icon-sm"
+                        tooltip={terminalTooltip}
+                        tooltipSide="bottom"
+                        type="button"
+                        onClick={() => handleHeaderOpenTab('terminal')}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            </EnsureTooltipProvider>
+          </header>
         ) : (
           <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
         )}
@@ -1054,6 +1144,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                   receipts={responses.steering?.receipts}
                   isResponding={isActiveResponse}
                   isThinkingEnabled={session.thinkingEffort !== 'none'}
+                  onInspectContext={handleInspectContext}
                   onRetry={responses.canRetry ? responses.retryResponse : undefined}
                   retry={retry}
                   status={
@@ -1074,7 +1165,11 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
                 : 'flex min-h-0 flex-[0.9_1_auto] flex-col items-center overflow-y-auto px-4'
             }
           >
-            <div className="mt-auto w-full">{contextReport ?? <EmptyConversation />}</div>
+            <div className="mt-auto w-full">
+              {contextReport ?? (
+                <EmptyConversation projectLabel={session.activeProject?.name ?? null} />
+              )}
+            </div>
           </div>
         )}
 
@@ -1088,6 +1183,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
               {responses.followUps && (
                 <FollowUpPanel
                   key={`queue-${conversationId}`}
+                  compact={hasActiveApproval}
                   queue={responses.followUps}
                   disabled={composerMode === 'disabled'}
                 />
@@ -1101,7 +1197,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
         )}
       </div>
 
-      {session.activeConversation && (
+      {hasWorkspaceDock && (
         <SubscribedWorkspaceDock
           activeTab={workspaceDockTab}
           availableWidth={availableWidth}
@@ -1115,7 +1211,7 @@ function ChatMain({ session, responses, compactions }: ChatMainProps): React.JSX
           open={workspaceDockOpen}
           projectId={session.activeProject?.id ?? null}
           projectRootPath={session.activeProject?.rootPath ?? null}
-          sessionId={session.activeConversation.id}
+          sessionId={session.activeConversation?.id ?? ''}
           source={session.transcript}
           terminalRunningCount={terminalRunningCount}
           onClose={() => closeWorkspaceDock({ restoreFocus: true })}
@@ -1185,4 +1281,4 @@ function SteeringFeedback({
   )
 }
 
-export { ChatMain, COMPACT_SIDEBAR_BREAKPOINT_QUERY }
+export { ChatMain, COMPACT_SIDEBAR_BREAKPOINT_QUERY, MIN_CHAT_COLUMN_WIDTH }

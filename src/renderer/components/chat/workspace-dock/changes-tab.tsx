@@ -19,6 +19,8 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   CopyIcon,
   FileCode2Icon,
   FileDiffIcon,
@@ -27,13 +29,17 @@ import {
   GitBranchIcon,
   ImageIcon,
   RefreshCwIcon,
-  TerminalIcon
+  TerminalIcon,
+  WrapTextIcon
 } from 'lucide-react'
 import * as React from 'react'
+import type { ThemedToken } from 'shiki/core'
 
 import type { MicoUIMessage } from '../../../types/chat'
+import { useStreamingCodeHighlight } from '../../markdown/use-streaming-code-highlight'
 import { editPreview } from '../conversation/tools/edit-preview'
 import { DiffPreview } from '../conversation/tools/edit-tool-trace'
+import { getToolCodeLanguage } from '../conversation/tools/tool-code-preview'
 import {
   type ChatEditedFile,
   type ChatFileActivity,
@@ -92,7 +98,16 @@ type UnifiedDiffLine = {
   readonly kind: UnifiedDiffLineKind
   readonly marker: string
   readonly content: string
+  readonly oldLineNumber: number | null
+  readonly newLineNumber: number | null
 }
+
+type DiffLineCounts = {
+  readonly added: number
+  readonly removed: number
+}
+
+const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 const IDLE_GIT_STATE: GitChangesState = { projectId: null, status: 'idle' }
@@ -230,6 +245,16 @@ function FileTypeIcon({
   return <FileTextIcon aria-hidden="true" className={className} />
 }
 
+function tokensMatchLine(tokens: ThemedToken[] | undefined, code: string): boolean {
+  if (!tokens) return false
+  let offset = 0
+  for (const token of tokens) {
+    if (!code.startsWith(token.content, offset)) return false
+    offset += token.content.length
+  }
+  return offset === code.length
+}
+
 function parseUnifiedDiffLines(diffText: string): readonly UnifiedDiffLine[] {
   if (!diffText) return []
   const normalized = diffText.replaceAll('\r\n', '\n')
@@ -240,42 +265,111 @@ function parseUnifiedDiffLines(diffText: string): readonly UnifiedDiffLine[] {
 
   const parsed: UnifiedDiffLine[] = []
   let inHunk = false
+  let oldLine: number | null = null
+  let newLine: number | null = null
 
   for (const line of rawLines) {
     if (line.startsWith('diff --git ')) {
       inHunk = false
+      oldLine = null
+      newLine = null
       continue
     }
     if (line.startsWith('@@')) {
       inHunk = true
-      parsed.push({ kind: 'hunk', marker: '', content: line })
+      const match = HUNK_HEADER_RE.exec(line)
+      oldLine = match ? Number.parseInt(match[1], 10) : null
+      newLine = match ? Number.parseInt(match[2], 10) : null
+      parsed.push({
+        kind: 'hunk',
+        marker: '',
+        content: line,
+        oldLineNumber: null,
+        newLineNumber: null
+      })
       continue
     }
     if (!inHunk && PLUMBING_DIFF_PREFIXES.some((prefix) => line.startsWith(prefix))) {
       continue
     }
     if (line.startsWith('\\ No newline at end of file')) {
-      parsed.push({ kind: 'note', marker: '', content: line })
+      parsed.push({
+        kind: 'note',
+        marker: '',
+        content: line,
+        oldLineNumber: null,
+        newLineNumber: null
+      })
       continue
     }
     if (line.startsWith('+')) {
-      parsed.push({ kind: 'added', marker: '+', content: line.slice(1) })
+      const assignedNew = newLine
+      if (newLine !== null) newLine += 1
+      parsed.push({
+        kind: 'added',
+        marker: '+',
+        content: line.slice(1),
+        oldLineNumber: null,
+        newLineNumber: assignedNew
+      })
       continue
     }
     if (line.startsWith('-')) {
-      parsed.push({ kind: 'removed', marker: '-', content: line.slice(1) })
+      const assignedOld = oldLine
+      if (oldLine !== null) oldLine += 1
+      parsed.push({
+        kind: 'removed',
+        marker: '-',
+        content: line.slice(1),
+        oldLineNumber: assignedOld,
+        newLineNumber: null
+      })
       continue
     }
     if (line.startsWith(' ')) {
-      parsed.push({ kind: 'context', marker: ' ', content: line.slice(1) })
+      const assignedOld = oldLine
+      const assignedNew = newLine
+      if (oldLine !== null) oldLine += 1
+      if (newLine !== null) newLine += 1
+      parsed.push({
+        kind: 'context',
+        marker: ' ',
+        content: line.slice(1),
+        oldLineNumber: assignedOld,
+        newLineNumber: assignedNew
+      })
       continue
     }
     if (inHunk) {
-      parsed.push({ kind: 'context', marker: ' ', content: line })
+      const assignedOld = oldLine
+      const assignedNew = newLine
+      if (oldLine !== null) oldLine += 1
+      if (newLine !== null) newLine += 1
+      parsed.push({
+        kind: 'context',
+        marker: ' ',
+        content: line,
+        oldLineNumber: assignedOld,
+        newLineNumber: assignedNew
+      })
     }
   }
 
   return parsed
+}
+
+function countUnifiedDiffLines(lines: readonly UnifiedDiffLine[]): DiffLineCounts {
+  let added = 0
+  let removed = 0
+  for (const line of lines) {
+    if (line.kind === 'added') added += 1
+    else if (line.kind === 'removed') removed += 1
+  }
+  return { added, removed }
+}
+
+function countDiffTextStats(diffText: string): DiffLineCounts {
+  return countUnifiedDiffLines(parseUnifiedDiffLines(diffText))
 }
 
 function CopyPathButton({ path }: { readonly path: string }): React.JSX.Element {
@@ -329,6 +423,7 @@ function CopyPathButton({ path }: { readonly path: string }): React.JSX.Element 
 function ChatEditedFileRow({
   file,
   isExpanded,
+  wrapLines,
   projectId,
   projectRootPath,
   onToggle,
@@ -336,6 +431,7 @@ function ChatEditedFileRow({
 }: {
   readonly file: ChatEditedFile
   readonly isExpanded: boolean
+  readonly wrapLines: boolean
   readonly projectId: string | null
   readonly projectRootPath?: string | null
   readonly onToggle: (path: string) => void
@@ -349,7 +445,7 @@ function ChatEditedFileRow({
 
   return (
     <li className="min-w-0">
-      <div className="group flex min-w-0 items-center gap-2 px-3 py-2 transition-colors hover:bg-surface-hover/60 motion-reduce:transition-none">
+      <div className="group relative flex min-w-0 items-center gap-2 px-3 py-2 transition-colors hover:bg-surface-hover/60 motion-reduce:transition-none">
         <button
           aria-controls={panelId}
           aria-expanded={isExpanded}
@@ -386,23 +482,7 @@ function ChatEditedFileRow({
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none">
-            {projectId && onSelectFile ? (
-              <IconTooltipButton
-                className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
-                icon={<FileCode2Icon aria-hidden="true" className="size-3" />}
-                ink={false}
-                label={`Open in Files: ${displayPath}`}
-                onClick={() => onSelectFile(displayPath)}
-                size="icon-xs"
-                tooltip="Open in Files"
-                type="button"
-              />
-            ) : null}
-            <CopyPathButton path={displayPath} />
-          </div>
-
+        <div className="flex shrink-0 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 motion-reduce:transition-none">
           {file.editCount > 1 ? (
             <span
               className="font-mono text-[11px] text-text-tertiary tabular-nums"
@@ -427,6 +507,25 @@ function ChatEditedFileRow({
             <span className="text-(--chat-diff-removed)">-{file.removedLines}</span>
           </span>
         </div>
+
+        <div
+          className="pointer-events-none absolute inset-y-0 right-2 flex items-center gap-0.5 pl-3 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 motion-reduce:transition-none"
+          data-row-actions="overlay"
+        >
+          {projectId && onSelectFile ? (
+            <IconTooltipButton
+              className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+              icon={<FileCode2Icon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label={`Open in Files: ${displayPath}`}
+              onClick={() => onSelectFile(displayPath)}
+              size="icon-xs"
+              tooltip="Open in Files"
+              type="button"
+            />
+          ) : null}
+          <CopyPathButton path={displayPath} />
+        </div>
       </div>
 
       {isExpanded ? (
@@ -435,7 +534,12 @@ function ChatEditedFileRow({
             <div
               aria-label={`File diff for ${displayPath}`}
               aria-live="off"
-              className="max-h-80 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-ring"
+              className={cn(
+                'max-h-80 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-ring',
+                wrapLines &&
+                  '[&_pre]:w-full [&_pre]:min-w-0 [&_[data-kind]]:whitespace-pre-wrap [&_[data-kind]]:break-words'
+              )}
+              data-wrap={wrapLines ? 'true' : 'false'}
               role="region"
               tabIndex={0}
             >
@@ -462,6 +566,7 @@ function ChatEditedFileRow({
               )}
               code={file.latestWriteContent}
               language={file.language}
+              wrapLines={wrapLines}
             />
           ) : null}
           {file.isTruncated ? (
@@ -480,12 +585,35 @@ function ChatEditedFileRow({
 
 function UnifiedGitDiffView({
   diff,
-  filePath
+  filePath,
+  wrapLines
 }: {
   readonly diff: WorkspaceGitFileDiff
   readonly filePath: string
+  readonly wrapLines: boolean
 }): React.JSX.Element {
   const lines = React.useMemo(() => parseUnifiedDiffLines(diff.diff), [diff.diff])
+  const stats = React.useMemo(() => countUnifiedDiffLines(lines), [lines])
+  const language = React.useMemo(() => getToolCodeLanguage(filePath), [filePath])
+  const highlightCode = React.useMemo(
+    () =>
+      lines
+        .map((line) => (line.kind === 'hunk' || line.kind === 'note' ? '' : line.content))
+        .join('\n'),
+    [lines]
+  )
+  const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
+    code: highlightCode,
+    isStreaming: false,
+    language
+  })
+  const activeTokenLines = React.useMemo(
+    () =>
+      !isFallback && source.code === highlightCode && source.language === language
+        ? tokenLines
+        : undefined,
+    [highlightCode, isFallback, language, source.code, source.language, tokenLines]
+  )
   const hasNotice = diff.redactedSecretsCount > 0 || diff.truncated
 
   return (
@@ -515,6 +643,9 @@ function UnifiedGitDiffView({
       <div
         aria-label={`Git diff for ${filePath}`}
         className="max-h-80 overflow-auto overscroll-x-contain bg-code-body focus-visible:outline-2 focus-visible:outline-ring"
+        data-diff-added={stats.added}
+        data-diff-removed={stats.removed}
+        data-wrap={wrapLines ? 'true' : 'false'}
         role="region"
         tabIndex={0}
       >
@@ -525,12 +656,17 @@ function UnifiedGitDiffView({
         ) : lines.length === 0 ? (
           <p className="px-3 py-2.5 text-xs text-text-tertiary">No textual diff available.</p>
         ) : (
-          <pre className="m-0 min-w-max py-1.5 font-mono text-xs leading-[1.6]">
+          <pre
+            className={cn(
+              'm-0 py-1.5 font-mono text-xs leading-[19px]',
+              wrapLines ? 'w-full min-w-0' : 'w-max min-w-full'
+            )}
+          >
             {lines.map((line, index) => {
               if (line.kind === 'hunk') {
                 return (
                   <span
-                    className="block bg-code-header/80 px-3 py-0.5 text-[11px] font-medium text-text-tertiary"
+                    className="block min-h-[19px] bg-code-header/80 px-3 text-[11px] leading-[19px] font-medium text-text-tertiary"
                     data-diff-kind="hunk"
                     key={index}
                   >
@@ -541,7 +677,7 @@ function UnifiedGitDiffView({
               if (line.kind === 'note') {
                 return (
                   <span
-                    className="block px-3 py-0.5 text-[11px] text-text-tertiary"
+                    className="block min-h-[19px] px-3 text-[11px] leading-[19px] text-text-tertiary"
                     data-diff-kind="note"
                     key={index}
                   >
@@ -549,10 +685,15 @@ function UnifiedGitDiffView({
                   </span>
                 )
               }
+              const rowTokens = activeTokenLines?.[index]
+              const completeTokens = tokensMatchLine(rowTokens, line.content)
+                ? rowTokens
+                : undefined
+
               return (
                 <span
                   className={cn(
-                    'grid grid-cols-[1.75rem_minmax(0,1fr)] pr-4 whitespace-pre',
+                    'grid grid-cols-[2.5rem_2.5rem_1.25rem_minmax(0,1fr)] pr-4',
                     line.kind === 'added' && 'bg-(--chat-diff-added-surface) text-foreground',
                     line.kind === 'removed' && 'bg-(--chat-diff-removed-surface) text-foreground',
                     line.kind === 'context' && 'text-foreground/90'
@@ -562,8 +703,22 @@ function UnifiedGitDiffView({
                 >
                   <span
                     aria-hidden="true"
+                    className="min-h-[19px] select-none pr-2 pl-2 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
+                    data-old-line={line.oldLineNumber ?? undefined}
+                  >
+                    {line.oldLineNumber ?? ''}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="min-h-[19px] select-none border-r border-border-hairline/70 pr-2 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
+                    data-new-line={line.newLineNumber ?? undefined}
+                  >
+                    {line.newLineNumber ?? ''}
+                  </span>
+                  <span
+                    aria-hidden="true"
                     className={cn(
-                      'select-none text-center',
+                      'min-h-[19px] select-none text-center leading-[19px]',
                       line.kind === 'added' && 'text-(--chat-diff-added)',
                       line.kind === 'removed' && 'text-(--chat-diff-removed)',
                       line.kind === 'context' && 'text-text-tertiary'
@@ -571,7 +726,25 @@ function UnifiedGitDiffView({
                   >
                     {line.marker}
                   </span>
-                  <span>{line.content || ' '}</span>
+                  <span
+                    className={cn(
+                      'min-h-[19px] leading-[19px]',
+                      wrapLines ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre'
+                    )}
+                  >
+                    {completeTokens
+                      ? completeTokens.map((token, tokenIndex) => (
+                          <span
+                            className="text-(--shiki-light) dark:text-(--shiki-dark)"
+                            data-code-token
+                            key={`${tokenIndex}-${token.content}`}
+                            style={token.htmlStyle}
+                          >
+                            {token.content}
+                          </span>
+                        ))
+                      : line.content || ' '}
+                  </span>
                 </span>
               )
             })}
@@ -585,14 +758,18 @@ function UnifiedGitDiffView({
 function GitChangedFileRow({
   file,
   isExpanded,
+  wrapLines,
   diffState,
+  diffStats,
   onToggle,
   onRetryDiff,
   onSelectFile
 }: {
   readonly file: WorkspaceGitChange
   readonly isExpanded: boolean
+  readonly wrapLines: boolean
   readonly diffState: GitDiffEntryState | undefined
+  readonly diffStats: DiffLineCounts | null
   readonly onToggle: (path: string) => void
   readonly onRetryDiff: (path: string) => void
   readonly onSelectFile?: (relativePath: string) => void
@@ -609,7 +786,7 @@ function GitChangedFileRow({
 
   return (
     <li className="min-w-0">
-      <div className="group flex min-w-0 items-center gap-2 px-3 py-2 transition-colors hover:bg-surface-hover/60 motion-reduce:transition-none">
+      <div className="group relative flex min-w-0 items-center gap-2 px-3 py-2 transition-colors hover:bg-surface-hover/60 motion-reduce:transition-none">
         <button
           aria-controls={panelId}
           aria-expanded={isExpanded}
@@ -656,22 +833,16 @@ function GitChangedFileRow({
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none">
-            {canOpenInFiles && onSelectFile ? (
-              <IconTooltipButton
-                className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
-                icon={<FileCode2Icon aria-hidden="true" className="size-3" />}
-                ink={false}
-                label={`Open in Files: ${file.path}`}
-                onClick={() => onSelectFile(file.path)}
-                size="icon-xs"
-                tooltip="Open in Files"
-                type="button"
-              />
-            ) : null}
-            <CopyPathButton path={file.path} />
-          </div>
+        <div className="flex shrink-0 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 motion-reduce:transition-none">
+          {diffStats && (diffStats.added > 0 || diffStats.removed > 0) ? (
+            <span
+              aria-label={`${diffStats.added} additions, ${diffStats.removed} deletions`}
+              className="flex items-center gap-1 font-mono text-[11px] tabular-nums"
+            >
+              <span className="text-(--chat-diff-added)">+{diffStats.added}</span>
+              <span className="text-(--chat-diff-removed)">-{diffStats.removed}</span>
+            </span>
+          ) : null}
 
           {file.staged ? (
             <span
@@ -691,6 +862,25 @@ function GitChangedFileRow({
           >
             {statusMeta.glyph}
           </span>
+        </div>
+
+        <div
+          className="pointer-events-none absolute inset-y-0 right-2 flex items-center gap-0.5 pl-3 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 motion-reduce:transition-none"
+          data-row-actions="overlay"
+        >
+          {canOpenInFiles && onSelectFile ? (
+            <IconTooltipButton
+              className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+              icon={<FileCode2Icon aria-hidden="true" className="size-3" />}
+              ink={false}
+              label={`Open in Files: ${file.path}`}
+              onClick={() => onSelectFile(file.path)}
+              size="icon-xs"
+              tooltip="Open in Files"
+              type="button"
+            />
+          ) : null}
+          <CopyPathButton path={file.path} />
         </div>
       </div>
 
@@ -718,7 +908,7 @@ function GitChangedFileRow({
               </Button>
             </div>
           ) : (
-            <UnifiedGitDiffView diff={diffState.data} filePath={file.path} />
+            <UnifiedGitDiffView diff={diffState.data} filePath={file.path} wrapLines={wrapLines} />
           )}
         </div>
       ) : null}
@@ -752,6 +942,7 @@ function ChangesTab({
   onSelectFile
 }: ChangesTabProps): React.JSX.Element {
   const [scope, setScope] = React.useState<ChangesScope>('chat')
+  const [wrapLines, setWrapLines] = React.useState(false)
   const [toggledChatPaths, setToggledChatPaths] = React.useState<ReadonlyMap<string, boolean>>(
     () => new Map()
   )
@@ -994,6 +1185,35 @@ function ChangesTab({
     [diffEpoch]
   )
 
+  const gitFiles = React.useMemo(
+    () =>
+      activeGitState.status === 'ready' && activeGitState.data.isGitRepo
+        ? activeGitState.data.files
+        : [],
+    [activeGitState]
+  )
+
+  const gitStatsByPath = React.useMemo((): ReadonlyMap<string, DiffLineCounts> => {
+    const map = new Map<string, DiffLineCounts>()
+    for (const file of gitFiles) {
+      const entry = gitDiffCache.get(`${diffEpoch}:${file.path}`)
+      if (entry?.status === 'ready' && !entry.data.isBinary) {
+        map.set(file.path, countDiffTextStats(entry.data.diff))
+      }
+    }
+    return map
+  }, [diffEpoch, gitDiffCache, gitFiles])
+
+  const gitTotals = React.useMemo((): DiffLineCounts => {
+    let added = 0
+    let removed = 0
+    for (const stats of gitStatsByPath.values()) {
+      added += stats.added
+      removed += stats.removed
+    }
+    return { added, removed }
+  }, [gitStatsByPath])
+
   const gitDirtyCount =
     activeGitState.status === 'ready' && activeGitState.data.isGitRepo
       ? activeGitState.data.files.length
@@ -1002,6 +1222,35 @@ function ChangesTab({
     activeGitState.status === 'loading' ||
     (activeGitState.status === 'ready' && activeGitState.isRefreshing)
   const chatEditedCount = resolvedActivity.editedFiles.length
+
+  const allChatExpanded =
+    chatEditedCount > 0 &&
+    resolvedActivity.editedFiles.every(
+      (file, index) => toggledChatPaths.get(file.path) ?? index === 0
+    )
+  const allGitExpanded =
+    gitFiles.length > 0 && gitFiles.every((file) => expandedGitPaths.has(file.path))
+  const hasVisibleFiles = scope === 'chat' ? chatEditedCount > 0 : gitFiles.length > 0
+  const allCurrentExpanded = scope === 'chat' ? allChatExpanded : allGitExpanded
+
+  const handleToggleAllExpanded = React.useCallback((): void => {
+    if (scope === 'chat') {
+      const nextExpanded = !allChatExpanded
+      setToggledChatPaths(() => {
+        const next = new Map<string, boolean>()
+        for (const file of resolvedActivity.editedFiles) {
+          next.set(file.path, nextExpanded)
+        }
+        return next
+      })
+      return
+    }
+    if (!projectId) return
+    setScopedExpandedGit({
+      projectId,
+      paths: allGitExpanded ? new Set() : new Set(gitFiles.map((file) => file.path))
+    })
+  }, [allChatExpanded, allGitExpanded, gitFiles, projectId, resolvedActivity.editedFiles, scope])
 
   return (
     <Tabs
@@ -1026,49 +1275,93 @@ function ChangesTab({
           </TabsTrigger>
         </TabsList>
 
-        {scope === 'chat' ? (
-          chatEditedCount > 0 ? (
-            <span
-              aria-label={`${chatEditedCount} ${chatEditedCount === 1 ? 'file' : 'files'} changed, ${resolvedActivity.totalAdded} additions, ${resolvedActivity.totalRemoved} deletions`}
-              className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums"
-            >
-              <span className="text-(--chat-diff-added)">+{resolvedActivity.totalAdded}</span>
-              <span className="text-(--chat-diff-removed)">-{resolvedActivity.totalRemoved}</span>
-            </span>
-          ) : null
-        ) : (
-          <div className="flex min-w-0 items-center gap-1.5">
-            {activeGitState.status === 'ready' && activeGitState.data.isGitRepo ? (
+        <div className="flex min-w-0 items-center gap-1">
+          {scope === 'chat' ? (
+            chatEditedCount > 0 ? (
               <span
-                className="flex min-w-0 items-center gap-1 text-[11px] text-text-tertiary"
-                title={activeGitState.data.branch ?? 'Detached HEAD'}
+                aria-label={`${chatEditedCount} ${chatEditedCount === 1 ? 'file' : 'files'} changed, ${resolvedActivity.totalAdded} additions, ${resolvedActivity.totalRemoved} deletions`}
+                className="mr-0.5 flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums"
               >
-                <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
-                <span className="truncate font-mono">
-                  {activeGitState.data.branch ?? 'Detached HEAD'}
-                </span>
+                <span className="text-(--chat-diff-added)">+{resolvedActivity.totalAdded}</span>
+                <span className="text-(--chat-diff-removed)">-{resolvedActivity.totalRemoved}</span>
               </span>
-            ) : null}
-            {projectId ? (
+            ) : null
+          ) : (
+            <>
+              {activeGitState.status === 'ready' && activeGitState.data.isGitRepo ? (
+                <span
+                  className="flex min-w-0 items-center gap-1 text-[11px] text-text-tertiary"
+                  title={activeGitState.data.branch ?? 'Detached HEAD'}
+                >
+                  <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+                  <span className="truncate font-mono">
+                    {activeGitState.data.branch ?? 'Detached HEAD'}
+                  </span>
+                </span>
+              ) : null}
+              {gitTotals.added > 0 || gitTotals.removed > 0 ? (
+                <span
+                  aria-label={`Loaded git diffs: ${gitTotals.added} additions, ${gitTotals.removed} deletions`}
+                  className="ml-0.5 flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums"
+                >
+                  <span className="text-(--chat-diff-added)">+{gitTotals.added}</span>
+                  <span className="text-(--chat-diff-removed)">-{gitTotals.removed}</span>
+                </span>
+              ) : null}
+            </>
+          )}
+
+          {hasVisibleFiles ? (
+            <>
               <IconTooltipButton
                 className="size-6 shrink-0 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
-                disabled={isGitBusy}
                 icon={
-                  <RefreshCwIcon
-                    aria-hidden="true"
-                    className={cn('size-3', isGitBusy && 'animate-spin motion-reduce:animate-none')}
-                  />
+                  allCurrentExpanded ? (
+                    <ChevronsDownUpIcon aria-hidden="true" className="size-3" />
+                  ) : (
+                    <ChevronsUpDownIcon aria-hidden="true" className="size-3" />
+                  )
                 }
                 ink={false}
-                label="Refresh git changes"
-                onClick={handleRefreshGit}
+                label={allCurrentExpanded ? 'Collapse all diffs' : 'Expand all diffs'}
+                onClick={handleToggleAllExpanded}
                 size="icon-xs"
-                tooltip="Refresh git changes"
+                tooltip={allCurrentExpanded ? 'Collapse all' : 'Expand all'}
                 type="button"
               />
-            ) : null}
-          </div>
-        )}
+              <IconTooltipButton
+                aria-pressed={wrapLines}
+                className="size-6 shrink-0 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none"
+                icon={<WrapTextIcon aria-hidden="true" className="size-3" />}
+                ink={false}
+                label={wrapLines ? 'Disable word wrap' : 'Toggle word wrap'}
+                onClick={() => setWrapLines((prev) => !prev)}
+                size="icon-xs"
+                tooltip={wrapLines ? 'Disable word wrap' : 'Wrap lines'}
+                type="button"
+              />
+            </>
+          ) : null}
+
+          {scope === 'git' && projectId ? (
+            <IconTooltipButton
+              className="size-6 shrink-0 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+              disabled={isGitBusy}
+              icon={
+                <RefreshCwIcon
+                  aria-hidden="true"
+                  className={cn('size-3', isGitBusy && 'animate-spin motion-reduce:animate-none')}
+                />
+              }
+              ink={false}
+              label="Refresh git changes"
+              onClick={handleRefreshGit}
+              size="icon-xs"
+              tooltip="Refresh git changes"
+              type="button"
+            />
+          ) : null}
+        </div>
       </div>
 
       <TabsContent className="min-h-0 flex-1 overflow-y-auto" value="chat">
@@ -1095,6 +1388,7 @@ function ChangesTab({
                   onToggle={handleToggleChatFile}
                   projectId={projectId}
                   projectRootPath={projectRootPath}
+                  wrapLines={wrapLines}
                 />
               )
             })}
@@ -1165,12 +1459,14 @@ function ChangesTab({
                 return (
                   <GitChangedFileRow
                     diffState={gitDiffCache.get(diffKey)}
+                    diffStats={gitStatsByPath.get(file.path) ?? null}
                     file={file}
                     isExpanded={isExpanded}
                     key={file.path}
                     onRetryDiff={handleRetryGitDiff}
                     onSelectFile={onSelectFile}
                     onToggle={handleToggleGitFile}
+                    wrapLines={wrapLines}
                   />
                 )
               })}

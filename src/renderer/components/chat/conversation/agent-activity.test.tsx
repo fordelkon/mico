@@ -60,6 +60,24 @@ describe('ThinkingTrace', () => {
       'Inspecting the request. Reading files.'
     )
   })
+
+  it('user watches live reasoning when time passes, then elapsed seconds and the latest tail line appear', async () => {
+    vi.useFakeTimers()
+    render(
+      <ThinkingTrace
+        id="live-thinking"
+        isStreaming
+        text={'First line.\nChecking token projection details.\n'}
+      />
+    )
+
+    const trigger = screen.getByRole('button', { name: 'Thinking' })
+    expect(trigger).toHaveTextContent('Checking token projection details.')
+    expect(trigger).not.toHaveTextContent('First line.')
+
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(trigger).toHaveTextContent('3s')
+  })
 })
 
 describe('ToolTrace', () => {
@@ -392,7 +410,7 @@ describe('ToolTrace', () => {
     const write = screen.getByRole('button', {
       name: 'Write src/index.ts Wrote 1 line.'
     })
-    expect(screen.getByText('Wrote 1 line.')).toBeVisible()
+    expect(screen.getByText('1L')).toBeVisible()
     fireEvent.click(write)
     expect(screen.getByText('File preview')).toBeVisible()
     expect(screen.getByText('private implementation details')).toBeVisible()
@@ -820,7 +838,7 @@ describe('ToolTrace', () => {
       />
     )
 
-    expect(screen.getByText('Read 2 lines.')).toBeVisible()
+    expect(screen.getByText('2L')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Read src/index.ts Read 2 lines.' }))
     expect(screen.getByRole('log', { name: 'File content' })).toHaveTextContent(
       'export const done = true'
@@ -1087,12 +1105,12 @@ describe('AgentActivityTimeline', () => {
     expect(container.querySelectorAll('[data-ink-host]')).toHaveLength(0)
     expect(screen.queryByRole('button', { name: /^Agent activity:/ })).not.toBeInTheDocument()
 
-    expect(screen.getByText('Read 1 line.')).toBeVisible()
+    expect(screen.getByText('1L')).toBeVisible()
     const run = screen.getByRole('button', { name: 'Bash pnpm test Output available' })
     fireEvent.click(run)
 
     expect(run).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('Output')).toBeVisible()
+    expect(screen.getByRole('log', { name: 'Terminal output' })).toBeVisible()
     expect(screen.getAllByText('Tests passed').length).toBeGreaterThan(0)
   })
 
@@ -1128,7 +1146,7 @@ describe('AgentActivityTimeline', () => {
     expect(screen.getByRole('button', { name: /1 completed, 1 failed/ })).toBeVisible()
   })
 
-  it('user finishes a long tool run when reading the answer, then one summary opens all commands', () => {
+  it('user finishes a live long tool run when reading the answer, then steps stay open until collapsed', () => {
     const commands = ['one', 'two', 'three', 'four'].map((command) => ({
       type: 'dynamic-tool' as const,
       toolName: 'Bash',
@@ -1142,6 +1160,26 @@ describe('AgentActivityTimeline', () => {
     )
     expect(screen.getByRole('button', { name: 'Bash two Output available' })).toBeVisible()
     rerender(<AgentActivityTimeline id="long-run" isStreaming={false} parts={commands} />)
+    const summary = screen.getByRole('button', { name: 'Ran 4 commands' })
+    expect(summary).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Bash two Output available' })).toBeVisible()
+    fireEvent.click(summary)
+    expect(summary).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Bash two Output available' })).toBeNull()
+    fireEvent.click(summary)
+    expect(screen.getByRole('button', { name: 'Bash two Output available' })).toBeVisible()
+  })
+
+  it('user revisits a historical long tool run when already settled, then it starts folded to one summary', () => {
+    const commands = ['one', 'two', 'three', 'four'].map((command) => ({
+      type: 'dynamic-tool' as const,
+      toolName: 'Bash',
+      toolCallId: command,
+      input: { command },
+      state: 'output-available' as const,
+      output: 'ok'
+    }))
+    render(<AgentActivityTimeline id="historical-long-run" isStreaming={false} parts={commands} />)
     const summary = screen.getByRole('button', { name: 'Ran 4 commands' })
     expect(summary).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('button', { name: 'Bash two Output available' })).toBeNull()
@@ -1183,8 +1221,8 @@ describe('Read group collapsing', () => {
 
     fireEvent.click(group)
 
-    expect(screen.getByText('Read 1 line.')).toBeVisible()
-    expect(screen.getByText('Read 2 lines.')).toBeVisible()
+    expect(screen.getByText('1L')).toBeVisible()
+    expect(screen.getByText('2L')).toBeVisible()
     expect(screen.getByText('a.ts')).toBeVisible()
     expect(screen.getByText('b.ts')).toBeVisible()
     // Each read keeps its own row disclosure so the file content stays inspectable.
@@ -1211,7 +1249,7 @@ describe('Read group collapsing', () => {
     )
 
     expect(screen.queryByRole('button', { name: 'Read 1 file' })).not.toBeInTheDocument()
-    expect(screen.getByText('Read 1 line.')).toBeVisible()
+    expect(screen.getByText('1L')).toBeVisible()
   })
 
   it('user sees interrupted consecutive reads when generation stops, then the group makes no success claim', () => {
@@ -1563,8 +1601,8 @@ describe('Tool row status words and failure disclosure', () => {
       screen.getByRole('button', { name: 'Update src/math.ts Added 3 lines, removed 2 lines.' })
     )
     const diff = screen.getByRole('log', { name: 'File diff' })
-    expect(diff).toHaveTextContent('Applied change')
-    expect(diff).not.toHaveTextContent('Applied change 1')
+    expect(diff).not.toHaveTextContent('Applied change')
+    expect(within(diff).getByRole('button', { name: 'Copy diff' })).toBeInTheDocument()
     expect(within(diff).queryByText('+3')).toBeNull()
     expect(within(diff).queryByText('-2')).toBeNull()
   })

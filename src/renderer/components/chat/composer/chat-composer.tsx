@@ -38,6 +38,7 @@ type FollowUpAction = (text: string, onRecovered?: () => void) => Promise<boolea
 
 type ChatComposerProps = {
   approval?: React.ReactNode
+  hasActiveApproval?: boolean
   permissionMode?: PermissionMode
   onPermissionModeChange?: (mode: PermissionMode) => void
   canAddProject?: boolean
@@ -123,6 +124,7 @@ function countNewlines(text: string): number {
 
 function ChatComposer({
   approval,
+  hasActiveApproval: externalHasActiveApproval,
   permissionMode = 'default',
   onPermissionModeChange,
   canAddProject = false,
@@ -236,8 +238,13 @@ function ChatComposer({
     !isDisabled &&
     (mode === 'send' || (skills.queryMode === 'slash' && skills.matches.length > 0))
   const hasSkills = skills.knownSkillNames.size > 0
-  const capabilityHint =
-    mode === 'stop' && onQueue
+  const effectiveHasActiveApproval =
+    externalHasActiveApproval ?? (Boolean(approval) && hasActiveApproval)
+  const capabilityHint = effectiveHasActiveApproval
+    ? mode === 'stop' && (onQueue || onSteer)
+      ? 'Review the pending approval above, or type a follow-up.'
+      : 'Review the pending approval above.'
+    : mode === 'stop' && onQueue
       ? onSteer
         ? 'Queue a follow-up or steer this reply.'
         : 'Queue a follow-up for the next turn.'
@@ -688,14 +695,14 @@ function ChatComposer({
               <span
                 aria-hidden="true"
                 id={capabilityHintId}
-                className="pointer-events-none absolute top-0 right-0 left-0 z-0 truncate px-2 py-2 text-[15px] leading-6 text-text-tertiary/85 select-none"
+                className="pointer-events-none absolute top-0 right-0 left-0 z-0 truncate px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 text-text-tertiary/85 select-none"
               >
                 {capabilityHint}
               </span>
             ) : null}
             <Textarea
               ink={false}
-              className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[15px] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
+              className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
               ref={attachTextarea}
               aria-label="Message"
               // The visual hint is aria-hidden, so screen readers reach the
@@ -807,7 +814,7 @@ function ChatComposer({
                 isSending={draft.isSending}
                 isComposing={isComposing}
                 canSubmitDraft={canSubmitDraft}
-                hasActiveApproval={Boolean(approval) && hasActiveApproval}
+                hasActiveApproval={effectiveHasActiveApproval}
                 hasSelectedModel={hasSelectedModel}
                 localCommand={projection.localCommand}
                 showFollowUps={showFollowUps}

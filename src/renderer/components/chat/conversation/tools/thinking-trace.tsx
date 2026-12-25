@@ -2,6 +2,7 @@ import { Button } from '@mico/ui'
 import { ChevronDownIcon, LightbulbIcon } from 'lucide-react'
 import * as React from 'react'
 import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
+import { useElapsedSeconds } from './tool-trace'
 import { useTraceScroll } from './use-trace-scroll'
 
 type ThinkingTraceProps = {
@@ -34,9 +35,22 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
     followActive ? text : undefined
   )
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
+  const elapsedSeconds = useElapsedSeconds(isThinking)
   const contentId = `thinking-${id}`
   const label = labelOverride ?? (isThinking ? 'Thinking' : 'Thought')
-  const excerpt = !isThinking ? (excerptText ?? text).trim().split('\n')[0].slice(0, 160) : ''
+  const sourceText = excerptText ?? text
+  const excerpt = React.useMemo(() => {
+    const trimmed = sourceText.trim()
+    if (!trimmed) return ''
+    if (isThinking) {
+      const latestLine = trimmed
+        .split('\n')
+        .findLast((line) => line.trim().length > 0)
+        ?.trim()
+      return latestLine ? latestLine.slice(0, 160) : ''
+    }
+    return trimmed.split('\n')[0].slice(0, 160)
+  }, [isThinking, sourceText])
 
   if (!text && !isThinking) return null
 
@@ -45,8 +59,20 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
       <span className="agent-activity__node" data-state={isThinking ? 'running' : undefined}>
         <LightbulbIcon aria-hidden="true" className="size-3.5" />
       </span>
-      <span className={isThinking ? 'font-medium text-text-secondary' : 'agent-activity__action'}>
+      <span
+        className={
+          isThinking
+            ? 'shrink-0 font-medium text-text-secondary tabular-nums'
+            : 'agent-activity__action tabular-nums'
+        }
+      >
         {label}
+        {isThinking && elapsedSeconds >= 1 ? (
+          <span aria-hidden="true" className="font-normal text-text-tertiary">
+            {' '}
+            · {elapsedSeconds}s
+          </span>
+        ) : null}
       </span>
       {!expanded && excerpt ? (
         <span className="thinking-block__excerpt" title={excerpt}>
@@ -91,13 +117,13 @@ const ThinkingTrace = React.memo(function ThinkingTrace({
       <div className="thinking-block__panel" data-testid="thinking-panel">
         <div
           aria-hidden={!expanded}
-          className="thinking-block__panel-inner whitespace-pre-wrap"
+          className="thinking-block__panel-inner whitespace-pre-wrap wrap-break-word"
           id={contentId}
           inert={!expanded}
         >
           {hasOpened || expanded ? (
             <div
-              className="thinking-block__reading"
+              className="thinking-block__reading wrap-break-word"
               aria-label="Reasoning"
               ref={viewportRef}
               onScroll={onScroll}

@@ -38,6 +38,17 @@ const labels = {
   max: 'Max'
 } satisfies Record<Exclude<ThinkingSelection, 'default'>, string>
 
+const shortLabels = {
+  none: 'Off',
+  auto: 'On',
+  minimal: 'Min',
+  low: 'L',
+  medium: 'M',
+  high: 'H',
+  xhigh: 'XH',
+  max: 'Max'
+} satisfies Record<Exclude<ThinkingSelection, 'default'>, string>
+
 function ThinkingSelector({
   disabled,
   onValueChange,
@@ -56,6 +67,7 @@ function ThinkingSelector({
     return normalized === 'auto' && hasEffortLevels ? 'Auto' : labels[normalized]
   }
   const selectedLabel = labelFor(selected)
+  const shortLabel = selected === 'auto' && hasEffortLevels ? 'Auto' : shortLabels[selected]
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
@@ -77,6 +89,12 @@ function ThinkingSelector({
                   <LightbulbIcon aria-hidden="true" className="size-4 shrink-0" />
                 )}
                 <span className="chat-composer-footer__label truncate">{selectedLabel}</span>
+                <span
+                  aria-hidden="true"
+                  className="chat-thinking-selector__short hidden text-[11px] font-medium tabular-nums"
+                >
+                  {shortLabel}
+                </span>
                 <ChevronDownIcon
                   aria-hidden="true"
                   className="chat-composer-footer__chevron size-3.5 text-muted-foreground"
@@ -128,4 +146,4 @@ function ThinkingSelector({
   )
 }
 
-export { ThinkingSelector, labels as thinkingEffortLabels }
+export { labels as thinkingEffortLabels, ThinkingSelector }

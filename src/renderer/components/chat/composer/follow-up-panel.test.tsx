@@ -329,4 +329,16 @@ describe('FollowUpPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Refresh queue' }))
     expect(refresh).toHaveBeenCalledOnce()
   })
+
+  it('user views queued follow-ups when an approval compacts the panel, then it collapses to one line and remains expandable', async () => {
+    const user = userEvent.setup()
+    render(<FollowUpPanel compact queue={createQueue()} disabled={false} />)
+
+    const region = screen.getByRole('region', { name: 'Follow-up queue' })
+    expect(within(region).getByRole('status')).toHaveTextContent('Up next· 2 queued')
+    expect(region.querySelector('ol')).toHaveAttribute('hidden')
+
+    await user.click(screen.getByRole('button', { name: 'Expand queue' }))
+    expect(region.querySelector('ol')).not.toHaveAttribute('hidden')
+  })
 })

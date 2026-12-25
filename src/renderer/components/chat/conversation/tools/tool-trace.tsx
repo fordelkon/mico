@@ -143,9 +143,26 @@ function firstErrorLine(errorText: string | undefined): string {
 
 type ToolSummary =
   | { detail: string | null; kind: 'failure'; text: string }
-  | { kind: 'message'; isError: boolean; text: string; announce?: boolean }
+  | { chip?: string; kind: 'message'; isError: boolean; text: string; announce?: boolean }
   | { added: number; kind: 'diff'; removed: number; text: string }
   | { kind: 'output'; text: string }
+
+function compactSearchChip(firstLine: string | undefined): string {
+  if (!firstLine) return 'Done'
+  const filesMatch = /^Found (\d+) file\(s\)/i.exec(firstLine)
+  if (filesMatch) {
+    const count = Number(filesMatch[1])
+    return `${count} ${count === 1 ? 'file' : 'files'}`
+  }
+  const matchesMatch = /^Found (\d+) match(?:\(es\)|es)?/i.exec(firstLine)
+  if (matchesMatch) {
+    const count = Number(matchesMatch[1])
+    return `${count} ${count === 1 ? 'match' : 'matches'}`
+  }
+  if (/^No matches found\.?/i.test(firstLine)) return '0 matches'
+  if (/^No entries at this offset\.?/i.test(firstLine)) return '0 entries'
+  return firstLine
+}
 
 function displayBashCommand(command: string): string {
   const firstLine = command.trim().split('\n')[0] ?? ''
@@ -238,25 +255,33 @@ function getToolSummary(
 
   switch (part.toolName) {
     case 'Glob':
-    case 'Grep':
+    case 'Grep': {
+      const firstLine = (presentation?.type === 'search' ? presentation.content : output)?.split(
+        '\n'
+      )[0]
       return {
+        chip: compactSearchChip(firstLine),
         kind: 'message',
         isError: false,
-        text:
-          (presentation?.type === 'search' ? presentation.content : output)?.split('\n')[0] ||
-          'Search completed.'
+        text: firstLine || 'Search completed.'
       }
+    }
     case 'Read':
     case 'LoadSkill':
-    case 'ReadSkillResource':
+    case 'ReadSkillResource': {
+      const lines = countOutputLines(
+        presentation?.type === 'read' ? presentation.content : (output ?? '')
+      )
       return {
+        chip: `${lines}L`,
         kind: 'message',
         isError: false,
-        text: `Read ${countUnits(countOutputLines(presentation?.type === 'read' ? presentation.content : (output ?? '')), 'line')}.`
+        text: `Read ${countUnits(lines, 'line')}.`
       }
+    }
     case 'Edit': {
       const edits = presentation?.type === 'edit' ? presentation.edits : input?.edits
-      if (!edits) return { kind: 'message', isError: false, text: 'Updated file.' }
+      if (!edits) return { chip: 'Updated', kind: 'message', isError: false, text: 'Updated file.' }
       const previews = edits.map(editPreview)
       const added = previews.reduce((count, edit) => count + edit.addedCount, 0)
       const removed = previews.reduce((count, edit) => count + edit.removedCount, 0)
@@ -271,20 +296,24 @@ function getToolSummary(
       // Restored traces strip input.content for storage; the presentation payload
       // retains it, so fall back before counting zero lines.
       const content = input?.content ?? (presentation?.type === 'write' ? presentation.content : '')
+      const lines = countLines(content)
       return {
+        chip: `${lines}L`,
         kind: 'message',
         isError: false,
-        text: `Wrote ${countUnits(countLines(content), 'line')}.`
+        text: `Wrote ${countUnits(lines, 'line')}.`
       }
     }
     case 'Bash': {
       const content = presentation?.type === 'bash' ? presentation.content : output
-      if (content === undefined) return { kind: 'message', isError: false, text: 'Completed.' }
-      if (!content.trim()) return { kind: 'message', isError: false, text: '(No output)' }
+      if (content === undefined)
+        return { chip: 'Done', kind: 'message', isError: false, text: 'Completed.' }
+      if (!content.trim())
+        return { chip: '(No output)', kind: 'message', isError: false, text: '(No output)' }
       return compactOutputSummary(content)
     }
     default:
-      return { kind: 'message', isError: false, text: 'Completed.' }
+      return { chip: 'Done', kind: 'message', isError: false, text: 'Completed.' }
   }
 }
 
@@ -404,6 +433,38 @@ function ToolNode({
   return (
     <span aria-hidden="true" className="agent-activity__node" data-state={state}>
       <ToolIcon toolName={toolName} />
+    </span>
+  )
+}
+
+function ToolInlineSummary({ summary }: { summary: ToolSummary }): React.JSX.Element | null {
+  if (summary.kind === 'failure') return null
+  if (summary.kind === 'diff') {
+    return (
+      <span className="agent-activity__meta font-mono tabular-nums" title={summary.text}>
+        <span className="font-medium text-(--chat-diff-added)">+{summary.added}</span>
+        <span className="font-medium text-(--chat-diff-removed)">-{summary.removed}</span>
+      </span>
+    )
+  }
+  if (summary.kind === 'output') {
+    if (!summary.text) return null
+    return (
+      <span className="agent-activity__meta font-mono" title={summary.text}>
+        <span className="min-w-0 truncate">{summary.text}</span>
+      </span>
+    )
+  }
+  if (summary.isError) return null
+  const display = summary.chip ?? summary.text
+  if (!display) return null
+  return (
+    <span
+      aria-live={summary.announce ? 'polite' : undefined}
+      className="agent-activity__meta tabular-nums"
+      title={summary.text}
+    >
+      <span className="min-w-0 truncate">{display}</span>
     </span>
   )
 }
@@ -604,6 +665,16 @@ const ToolTrace = React.memo(function ToolTrace({
     () => (hasGenericPanel && (hasOpened || isExpanded) ? genericToolDetails(part) : null),
     [hasGenericPanel, hasOpened, isExpanded, part]
   )
+  const showSecondLineSummary = Boolean(
+    summary && (summary.kind === 'failure' || (summary.kind === 'message' && summary.isError))
+  )
+  const showInlineSummary = Boolean(
+    summary &&
+      !showSecondLineSummary &&
+      (part.toolName !== 'Bash' ||
+        (!isExpanded && summary.kind === 'output' && Boolean(summary.text)) ||
+        (activityState === 'completed' && summary.kind === 'message'))
+  )
   const header = (
     <>
       <ToolNode state={work?.isError ? 'error' : nodeState} toolName={part.toolName} />
@@ -613,13 +684,14 @@ const ToolTrace = React.memo(function ToolTrace({
           {tool.detail}
         </span>
       ) : null}
+      {showInlineSummary && summary ? <ToolInlineSummary summary={summary} /> : null}
       {stateWord ? (
         <span className="agent-activity__state" data-state={activityState}>
           {stateWord}
         </span>
       ) : null}
       {part.toolName === 'Bash' ? (
-        <span aria-hidden="true" className="agent-activity__elapsed">
+        <span aria-hidden="true" className="agent-activity__elapsed tabular-nums">
           {isRunning && elapsedSeconds >= 5 ? `${elapsedSeconds}s` : null}
         </span>
       ) : null}
@@ -659,12 +731,7 @@ const ToolTrace = React.memo(function ToolTrace({
           {header}
         </div>
       )}
-      {summary &&
-        (part.toolName !== 'Bash' ||
-          isFailed ||
-          (!isExpanded && summary.kind === 'output' && summary.text)) && (
-          <ToolSummaryLine summary={summary} />
-        )}
+      {showSecondLineSummary && summary && <ToolSummaryLine summary={summary} />}
       {part.permission &&
         activityState !== 'denied' &&
         activityState !== 'completed' &&
@@ -712,9 +779,10 @@ export {
   getToolActivityState,
   type ToolActivityPart,
   type ToolActivityState,
-  type ToolOutputDelta,
-  type ToolOutputStreamChunk,
   ToolNode,
   type ToolNodeState,
-  ToolTrace
+  type ToolOutputDelta,
+  type ToolOutputStreamChunk,
+  ToolTrace,
+  useElapsedSeconds
 }

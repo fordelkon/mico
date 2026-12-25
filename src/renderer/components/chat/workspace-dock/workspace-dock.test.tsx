@@ -2,6 +2,7 @@ import type { ContextMeasurement } from '@mico/coding-agent/contracts'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { TerminalAPI } from '@shared/ipc/contracts'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
+import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { SessionPlanState } from '@shared/ipc/schemas/plan-state'
 import type {
   WorkspaceFilePreview,
@@ -109,6 +110,8 @@ const emptyProjections: SessionContextProjections = {
 
 interface ControlledDockProps {
   readonly initialTab?: WorkspaceDockTab
+  readonly projectId?: string | null
+  readonly projectRootPath?: string | null
   readonly messages?: readonly MicoUIMessage[]
   readonly blockerCount?: number
   readonly terminalRunningCount?: number
@@ -123,6 +126,8 @@ interface ControlledDockProps {
 
 function ControlledWorkspaceDock({
   initialTab = 'changes',
+  projectId = 'proj-1',
+  projectRootPath = '/workspace/repo',
   messages = [createEditMessage()],
   blockerCount = 1,
   terminalRunningCount = 0,
@@ -141,14 +146,14 @@ function ControlledWorkspaceDock({
   const [activeTab, setActiveTab] = React.useState<WorkspaceDockTab>(initialTab)
   const [runningCount, setRunningCount] = React.useState(terminalRunningCount)
   const fileActivity = React.useMemo(
-    () => extractChatFileActivity(messages, '/workspace/repo'),
-    [messages]
+    () => extractChatFileActivity(messages, projectRootPath),
+    [messages, projectRootPath]
   )
 
   const dockProps: WorkspaceDockProps = {
     sessionId: 'session-1',
-    projectId: 'proj-1',
-    projectRootPath: '/workspace/repo',
+    projectId,
+    projectRootPath,
     messages,
     fileActivity,
     blockerCount,
@@ -254,7 +259,10 @@ describe('WorkspaceDock', () => {
     expect(within(tablist).getByRole('tab', { name: 'Files' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Terminal' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Plan (1 blocker)' })).toBeVisible()
-    expect(within(tablist).getByRole('tab', { name: 'Context' })).toBeVisible()
+    const contextTab = within(tablist).getByRole('tab', { name: 'Context (82%)' })
+    expect(contextTab).toBeVisible()
+    expect(contextTab).toHaveTextContent('82%')
+    expect(contextTab.querySelector('svg')).not.toBeNull()
     expect(tablist.querySelector('[data-slot="badge"]')).toBeNull()
     expect(dock.textContent).not.toContain('·')
 
@@ -297,7 +305,7 @@ describe('WorkspaceDock', () => {
     expect(planPreview).toHaveTextContent('// content of src/plan.ts')
 
     // Switch to Context tab and verify embedded workbench renders cleanly.
-    await user.click(within(tablist).getByRole('tab', { name: 'Context' }))
+    await user.click(within(tablist).getByRole('tab', { name: 'Context (82%)' }))
     expect(await within(dock).findByText('Context projection')).toBeVisible()
     expect(await within(dock).findByText('No activity yet.')).toBeVisible()
     expect(dock.textContent).not.toContain('·')
@@ -324,7 +332,10 @@ describe('WorkspaceDock', () => {
     expect(within(tablist).getByRole('tab', { name: 'Files' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Terminal' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Plan (1 blocker)' })).toBeVisible()
-    expect(within(tablist).getByRole('tab', { name: 'Context' })).toBeVisible()
+    const compactContextTab = within(tablist).getByRole('tab', { name: 'Context (82%)' })
+    expect(compactContextTab).toBeVisible()
+    expect(compactContextTab).toHaveTextContent('82%')
+    expect(compactContextTab.querySelector('svg')).not.toBeNull()
     expect(dock.textContent).not.toContain('·')
   })
 
@@ -412,5 +423,210 @@ describe('WorkspaceDock', () => {
     expect(dialog).toBeVisible()
     await user.click(within(dialog).getByRole('button', { name: 'Close workspace panel' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(3))
+  })
+
+  it('user docks the panel on Windows when safe caption zone narrows the header, then tabs switch to compact icons until wide', () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        windowControls: { platform: 'win32' }
+      }
+    })
+    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '440')
+
+    const { rerender } = render(<ControlledWorkspaceDock initialTab="changes" />)
+
+    const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    const tablist = within(dock).getByRole('tablist', { name: 'Workspace panels' })
+    expect(tablist).toHaveAttribute('data-tab-layout', 'icon')
+    expect(within(tablist).getByRole('tab', { name: 'Context (82%)' })).toHaveTextContent('82%')
+
+    // Widening to 560px clears 430px after the 124px Win32 safe zone (436px), restoring text labels.
+    fireEvent.click(within(dock).getByRole('button', { name: 'Expand workspace panel' }))
+    expect(tablist).toHaveAttribute('data-tab-layout', 'label')
+
+    // Re-checking DOM [data-platform="win32"] detection also works without windowControls API.
+    Reflect.deleteProperty(window, 'api')
+    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '440')
+    rerender(
+      <div data-platform="win32">
+        <ControlledWorkspaceDock initialTab="changes" />
+      </div>
+    )
+    expect(screen.getByRole('tablist', { name: 'Workspace panels' })).toHaveAttribute(
+      'data-tab-layout',
+      'icon'
+    )
+  })
+
+  it('user monitors context pressure when usage crosses 70%, 80%, and 95%, then ring and badge update tone in both layouts', () => {
+    const { rerender } = render(
+      <ControlledWorkspaceDock
+        contextMeasurement={{
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 6_500,
+          applicationInputBudgetTokens: 10_000
+        }}
+        initialTab="files"
+      />
+    )
+
+    const belowThreshold = screen.getByRole('tab', { name: 'Context (65%)' })
+    expect(belowThreshold.querySelector('svg')).not.toBeNull()
+    expect(belowThreshold).not.toHaveTextContent('65%')
+
+    rerender(
+      <ControlledWorkspaceDock
+        contextMeasurement={{
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 9_600,
+          applicationInputBudgetTokens: 10_000
+        }}
+        initialTab="files"
+      />
+    )
+    const criticalTab = screen.getByRole('tab', { name: 'Context (96%)' })
+    expect(criticalTab).toHaveTextContent('96%')
+    expect(within(criticalTab).getByText('96%')).toHaveClass('text-destructive')
+
+    // Compact icon mode preserves the critical badge and ring too.
+    rerender(
+      <ControlledWorkspaceDock
+        availableWidth={720}
+        contextMeasurement={{
+          policyId: 'unicode-heuristic-v1',
+          estimatedInputTokens: 9_600,
+          applicationInputBudgetTokens: 10_000
+        }}
+        initialTab="files"
+      />
+    )
+    const tablist = screen.getByRole('tablist', { name: 'Workspace panels' })
+    expect(tablist).toHaveAttribute('data-tab-layout', 'icon')
+    const compactCritical = within(tablist).getByRole('tab', { name: 'Context (96%)' })
+    expect(compactCritical).toHaveTextContent('96%')
+    expect(within(compactCritical).getByText('96%')).toHaveClass('text-destructive')
+  })
+
+  it('user opens the dock without a workspace when no project is bound, then Files and Terminal hide and active tab falls back', async () => {
+    const { rerender } = render(
+      <ControlledWorkspaceDock initialTab="files" projectId={null} projectRootPath={null} />
+    )
+
+    const tablist = screen.getByRole('tablist', { name: 'Workspace panels' })
+    expect(within(tablist).queryByRole('tab', { name: 'Files' })).not.toBeInTheDocument()
+    expect(within(tablist).queryByRole('tab', { name: 'Terminal' })).not.toBeInTheDocument()
+    expect(within(tablist).getByRole('tab', { name: /^Changes/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(within(tablist).getByRole('tab', { name: /^Plan/ })).toBeVisible()
+    expect(within(tablist).getByRole('tab', { name: 'Context (82%)' })).toBeVisible()
+
+    // Rebinding a project restores Files and Terminal cleanly.
+    rerender(
+      <ControlledWorkspaceDock
+        initialTab="changes"
+        projectId="proj-1"
+        projectRootPath="/workspace/repo"
+      />
+    )
+    await waitFor(() => {
+      expect(within(tablist).getByRole('tab', { name: 'Files' })).toBeVisible()
+      expect(within(tablist).getByRole('tab', { name: 'Terminal' })).toBeVisible()
+    })
+  })
+
+  it('user presses direct tab shortcuts when the dock is open on macOS or Linux, then visible tabs switch immediately', () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        windowControls: { platform: 'darwin' },
+        sessions: {
+          planState: vi
+            .fn<(sessionId: string) => Promise<SessionPlanState>>()
+            .mockResolvedValue(samplePlanState),
+          contextProjections: vi
+            .fn<(sessionId: string) => Promise<SessionContextProjections>>()
+            .mockResolvedValue(emptyProjections)
+        },
+        workspaces: {
+          listFiles: vi
+            .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+            .mockResolvedValue(sampleTree)
+        }
+      }
+    })
+
+    const { rerender } = render(<ControlledWorkspaceDock initialTab="changes" />)
+    const tablist = screen.getByRole('tablist', { name: 'Workspace panels' })
+
+    // macOS Option+digit produces non-digit event.key with DigitN event.code.
+    fireEvent.keyDown(window, { key: '¢', code: 'Digit4', metaKey: true, altKey: true })
+    expect(within(tablist).getByRole('tab', { name: /^Plan/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+
+    fireEvent.keyDown(window, { key: '∞', code: 'Digit5', metaKey: true, altKey: true })
+    expect(within(tablist).getByRole('tab', { name: 'Context (82%)' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+
+    // Switch to Linux where Ctrl+Alt+2 jumps to Files.
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        windowControls: { platform: 'linux' },
+        sessions: {
+          planState: vi
+            .fn<(sessionId: string) => Promise<SessionPlanState>>()
+            .mockResolvedValue(samplePlanState),
+          contextProjections: vi
+            .fn<(sessionId: string) => Promise<SessionContextProjections>>()
+            .mockResolvedValue(emptyProjections)
+        },
+        workspaces: {
+          listFiles: vi
+            .fn<(projectId: string) => Promise<WorkspaceFileTree>>()
+            .mockResolvedValue(sampleTree)
+        }
+      }
+    })
+    rerender(<ControlledWorkspaceDock initialTab="changes" />)
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', ctrlKey: true, altKey: true })
+    expect(within(tablist).getByRole('tab', { name: 'Files' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+  })
+
+  it('user opens Plan directly without visiting Context when runs failed, then decoupled diagnostics render run checks', async () => {
+    const diagnosticsMock = vi
+      .fn<(sessionId: string) => Promise<SessionDiagnostics>>()
+      .mockResolvedValue({
+        ...emptyProjections.diagnostics,
+        failedRuns: 1,
+        toolFailures: 2,
+        recent: []
+      })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        sessions: {
+          planState: vi
+            .fn<(sessionId: string) => Promise<SessionPlanState>>()
+            .mockResolvedValue(samplePlanState),
+          diagnostics: diagnosticsMock
+        }
+      }
+    })
+
+    render(<ControlledWorkspaceDock initialTab="plan" />)
+
+    expect(await screen.findByText('1 failed run')).toBeVisible()
+    expect(screen.getByText('2 tool failures')).toBeVisible()
+    expect(diagnosticsMock).toHaveBeenCalledWith('session-1')
   })
 })

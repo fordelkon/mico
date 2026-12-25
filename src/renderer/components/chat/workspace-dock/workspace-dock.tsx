@@ -36,11 +36,15 @@ const MIN_WORKSPACE_DOCK_WIDTH = 280
 const DEFAULT_WORKSPACE_DOCK_WIDTH = 440
 const MAX_WORKSPACE_DOCK_WIDTH = 760
 const COMPACT_TABS_WIDTH_THRESHOLD = 430
+const COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD = 360
+const WIN32_HEADER_SAFE_RIGHT_PX = 124
+const CONTEXT_BUDGET_BADGE_THRESHOLD = 70
 const WORKSPACE_DOCK_WIDTH_STORAGE_KEY = 'mico.workspaceDock.width'
 const KEYBOARD_RESIZE_STEP = 24
 const CONTEXT_TAB_RING_RADIUS = 5.5
 const CONTEXT_TAB_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_TAB_RING_RADIUS
 
+type DesktopPlatform = 'darwin' | 'win32' | 'linux'
 type WorkspaceDockTab = 'changes' | 'files' | 'terminal' | 'plan' | 'context'
 
 interface WorkspaceDockCssStyle extends React.CSSProperties {
@@ -89,6 +93,11 @@ interface ScopedSelectedFile {
 interface ScopedDiagnostics {
   readonly sessionId: string
   readonly report: SessionDiagnostics | null
+}
+
+interface InFlightDiagnosticsRequest {
+  readonly key: string
+  readonly promise: Promise<SessionDiagnostics | null>
 }
 
 interface DragResizeSession {
@@ -164,16 +173,61 @@ function writeStoredDockWidth(width: number): void {
   }
 }
 
-function ContextTabRing({
-  contextMeasurement
-}: {
-  readonly contextMeasurement?: ContextMeasurement
-}): React.JSX.Element {
+function parseDesktopPlatform(value: string | null | undefined): DesktopPlatform | null {
+  if (value === 'darwin' || value === 'win32' || value === 'linux') {
+    return value
+  }
+  return null
+}
+
+function readInitialDesktopPlatform(): DesktopPlatform | null {
+  const domPlatform = parseDesktopPlatform(
+    document.querySelector('[data-platform]')?.getAttribute('data-platform')
+  )
+  if (domPlatform) return domPlatform
+  return parseDesktopPlatform(window.api?.windowControls?.platform)
+}
+
+function readShortcutDigitIndex(event: KeyboardEvent): number | null {
+  if (event.code >= 'Digit1' && event.code <= 'Digit5') {
+    return Number(event.code.slice(5)) - 1
+  }
+  if (event.key >= '1' && event.key <= '5') {
+    return Number(event.key) - 1
+  }
+  return null
+}
+
+function formatTabShortcutHint(index: number, platform: DesktopPlatform | null): string {
+  const digit = index + 1
+  return platform === 'darwin' ? `⌘⌥${digit}` : `Ctrl+Alt+${digit}`
+}
+
+function computeContextBudgetPct(contextMeasurement?: ContextMeasurement): number | null {
   const budget = contextMeasurement?.applicationInputBudgetTokens
-  const budgetPct =
-    contextMeasurement && budget && budget > 0
-      ? Math.round((contextMeasurement.estimatedInputTokens * 100) / budget)
-      : null
+  if (!contextMeasurement || !budget || budget <= 0) return null
+  return Math.round((contextMeasurement.estimatedInputTokens * 100) / budget)
+}
+
+function getContextBudgetToneClass(budgetPct: number | null): string {
+  if (budgetPct !== null && budgetPct >= 95) return 'font-medium text-destructive'
+  if (budgetPct !== null && budgetPct >= 80) return 'font-medium text-warning'
+  return 'text-text-tertiary'
+}
+
+async function fetchSessionDiagnostics(sessionId: string): Promise<SessionDiagnostics | null> {
+  const sessionsApi = window.api?.sessions
+  if (sessionsApi?.diagnostics) {
+    return sessionsApi.diagnostics(sessionId)
+  }
+  if (sessionsApi?.contextProjections) {
+    const projections = await sessionsApi.contextProjections(sessionId)
+    return projections.diagnostics
+  }
+  return null
+}
+
+function ContextTabRing({ budgetPct }: { readonly budgetPct: number | null }): React.JSX.Element {
   const clampedPct = budgetPct !== null ? Math.max(0, Math.min(100, budgetPct)) : 0
   const strokeDashoffset = CONTEXT_TAB_RING_CIRCUMFERENCE * (1 - clampedPct / 100)
   const progressClass =
@@ -217,7 +271,7 @@ function ContextTabRing({
 
 function renderCompactTabIcon(
   tabId: WorkspaceDockTab,
-  contextMeasurement?: ContextMeasurement
+  budgetPct: number | null
 ): React.JSX.Element {
   switch (tabId) {
     case 'changes':
@@ -229,7 +283,7 @@ function renderCompactTabIcon(
     case 'plan':
       return <ListChecksIcon aria-hidden="true" className="size-3.5" />
     case 'context':
-      return <ContextTabRing contextMeasurement={contextMeasurement} />
+      return <ContextTabRing budgetPct={budgetPct} />
   }
 }
 
@@ -263,7 +317,12 @@ function WorkspaceDock({
   const [expanded, setExpanded] = React.useState(false)
   const [restoreWidth, setRestoreWidth] = React.useState<number>(DEFAULT_WORKSPACE_DOCK_WIDTH)
   const [isResizing, setIsResizing] = React.useState(false)
-  const [terminalEverOpened, setTerminalEverOpened] = React.useState(activeTab === 'terminal')
+  const [domPlatform, setDomPlatform] = React.useState<DesktopPlatform | null>(
+    readInitialDesktopPlatform
+  )
+  const [terminalEverOpened, setTerminalEverOpened] = React.useState(
+    Boolean(projectId) && activeTab === 'terminal'
+  )
   const [selectedFileState, setSelectedFileState] = React.useState<ScopedSelectedFile>(() => ({
     sessionId,
     path: null
@@ -272,13 +331,32 @@ function WorkspaceDock({
     sessionId,
     report: null
   }))
+  const [diagnosticsRefreshNonce, setDiagnosticsRefreshNonce] = React.useState(0)
 
-  if (activeTab === 'terminal' && !terminalEverOpened) {
+  const visibleTabs = React.useMemo(
+    () =>
+      projectId
+        ? WORKSPACE_DOCK_TABS
+        : WORKSPACE_DOCK_TABS.filter((tab) => tab.id !== 'files' && tab.id !== 'terminal'),
+    [projectId]
+  )
+
+  const resolvedActiveTab: WorkspaceDockTab = React.useMemo(() => {
+    if (visibleTabs.some((tab) => tab.id === activeTab)) return activeTab
+    return visibleTabs[0]?.id ?? 'changes'
+  }, [activeTab, visibleTabs])
+
+  if (projectId && resolvedActiveTab === 'terminal' && !terminalEverOpened) {
     setTerminalEverOpened(true)
   }
 
   const dragSessionRef = React.useRef<DragResizeSession | null>(null)
   const asideRef = React.useRef<HTMLElement | null>(null)
+  const diagnosticsRequestIdRef = React.useRef(0)
+  const inFlightDiagnosticsRef = React.useRef<InFlightDiagnosticsRequest | null>(null)
+  const prevDiagSessionIdRef = React.useRef(sessionId)
+  const prevDiagMessageCountRef = React.useRef(messages.length)
+  const prevDiagRespondingRef = React.useRef(isResponding)
   const tabRefs = React.useRef<DockTabButtonRefs>({
     changes: null,
     files: null,
@@ -288,14 +366,124 @@ function WorkspaceDock({
   })
   const prevDesktopOpenRef = React.useRef(false)
 
+  const platform = domPlatform ?? parseDesktopPlatform(window.api?.windowControls?.platform)
+  const isWin32 = platform === 'win32'
   const maxAllowedWidth = getMaxAllowedDockWidth(availableWidth)
   const effectiveWidth = clampDockWidth(width, maxAllowedWidth)
-  const isIconOnlyTabs = !isNarrowViewport && effectiveWidth < COMPACT_TABS_WIDTH_THRESHOLD
+  const effectiveTabStripWidth = effectiveWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
+  const compactTabsThreshold =
+    visibleTabs.length < WORKSPACE_DOCK_TABS.length
+      ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
+      : COMPACT_TABS_WIDTH_THRESHOLD
+  const isIconOnlyTabs = !isNarrowViewport && effectiveTabStripWidth < compactTabsThreshold
   const selectedFilePath = selectedFileState.sessionId === sessionId ? selectedFileState.path : null
   const sessionDiagnostics =
     diagnosticsState.sessionId === sessionId ? diagnosticsState.report : null
+  const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
+  const showContextBudgetPct =
+    contextBudgetPct !== null && contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD
 
   const desktopOpen = open && !isNarrowViewport
+
+  // Sync platform from any ancestor [data-platform] attribute after commit (e.g. Win32 safe zone).
+  React.useLayoutEffect(() => {
+    const ancestorPlatform = parseDesktopPlatform(
+      asideRef.current?.closest('[data-platform]')?.getAttribute('data-platform') ??
+        document.querySelector('[data-platform]')?.getAttribute('data-platform')
+    )
+    setDomPlatform((prev) => (prev === ancestorPlatform ? prev : ancestorPlatform))
+  }, [open, isNarrowViewport])
+
+  // Keep parent tab state aligned when workspace unbinding hides Files/Terminal.
+  React.useEffect(() => {
+    if (resolvedActiveTab !== activeTab) {
+      onTabChange(resolvedActiveTab)
+    }
+  }, [activeTab, onTabChange, resolvedActiveTab])
+
+  // Quietly trigger diagnostics refresh when messages arrive or a turn completes while Plan is visible.
+  React.useEffect(() => {
+    const sessionChanged = prevDiagSessionIdRef.current !== sessionId
+    const messageCountChanged = prevDiagMessageCountRef.current !== messages.length
+    const finishedResponding = prevDiagRespondingRef.current === true && isResponding === false
+    prevDiagSessionIdRef.current = sessionId
+    prevDiagMessageCountRef.current = messages.length
+    prevDiagRespondingRef.current = isResponding
+
+    if (sessionChanged) return
+    if (open && resolvedActiveTab === 'plan' && (messageCountChanged || finishedResponding)) {
+      queueMicrotask(() => {
+        setDiagnosticsRefreshNonce((prev) => prev + 1)
+      })
+    }
+  }, [isResponding, messages.length, open, resolvedActiveTab, sessionId])
+
+  // Decouple sessionDiagnostics from ContextTab so PlanTab receives live run checks directly.
+  React.useEffect(() => {
+    if (!open || resolvedActiveTab !== 'plan') return
+    const sessionsApi = window.api?.sessions
+    if (!sessionsApi?.diagnostics && !sessionsApi?.contextProjections) return
+
+    let cancelled = false
+    const reqId = ++diagnosticsRequestIdRef.current
+    const dedupKey = `${sessionId}:${diagnosticsRefreshNonce}`
+
+    let requestPromise: Promise<SessionDiagnostics | null>
+    if (inFlightDiagnosticsRef.current?.key === dedupKey) {
+      requestPromise = inFlightDiagnosticsRef.current.promise
+    } else {
+      requestPromise = fetchSessionDiagnostics(sessionId)
+      inFlightDiagnosticsRef.current = { key: dedupKey, promise: requestPromise }
+      const clearInFlight = (): void => {
+        if (inFlightDiagnosticsRef.current?.promise === requestPromise) {
+          inFlightDiagnosticsRef.current = null
+        }
+      }
+      void requestPromise.then(clearInFlight, clearInFlight)
+    }
+
+    void requestPromise.then(
+      (report) => {
+        if (cancelled || reqId !== diagnosticsRequestIdRef.current || !report) return
+        setDiagnosticsState({ sessionId, report })
+      },
+      () => {
+        // Keep PlanTab calm if diagnostics are unavailable.
+      }
+    )
+
+    return () => {
+      cancelled = true
+    }
+  }, [diagnosticsRefreshNonce, open, resolvedActiveTab, sessionId])
+
+  // Direct keyboard shortcuts (⌘⌥1–⌘⌥5 on macOS, Ctrl+Alt+1–5 on Windows/Linux) while Dock is open.
+  React.useEffect(() => {
+    if (!open) return
+
+    const handleWindowKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return
+      const matchesModifiers =
+        platform === 'darwin'
+          ? event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey
+          : platform === 'win32' || platform === 'linux'
+            ? event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey
+            : event.altKey && !event.shiftKey && event.metaKey !== event.ctrlKey
+      if (!matchesModifiers) return
+
+      const digitIndex = readShortcutDigitIndex(event)
+      if (digitIndex === null || digitIndex >= visibleTabs.length) return
+      const targetTab = visibleTabs[digitIndex]
+      if (!targetTab) return
+
+      event.preventDefault()
+      onTabChange(targetTab.id)
+      tabRefs.current[targetTab.id]?.focus()
+    }
+
+    window.addEventListener('keydown', handleWindowKeyDown)
+    return () => window.removeEventListener('keydown', handleWindowKeyDown)
+  }, [onTabChange, open, platform, visibleTabs])
 
   // Move focus into the desktop sidebar container when it opens so Escape works immediately
   // without opening a tooltip on the active icon tab or dropping focus on width recalculation.
@@ -441,27 +629,27 @@ function WorkspaceDock({
 
   const handleTabListKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>): void => {
-      const currentIndex = WORKSPACE_DOCK_TABS.findIndex((tab) => tab.id === activeTab)
+      const currentIndex = visibleTabs.findIndex((tab) => tab.id === resolvedActiveTab)
       if (currentIndex < 0) return
 
       let nextIndex: number | null = null
       if (event.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1) % WORKSPACE_DOCK_TABS.length
+        nextIndex = (currentIndex + 1) % visibleTabs.length
       } else if (event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + WORKSPACE_DOCK_TABS.length) % WORKSPACE_DOCK_TABS.length
+        nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length
       } else if (event.key === 'Home') {
         nextIndex = 0
       } else if (event.key === 'End') {
-        nextIndex = WORKSPACE_DOCK_TABS.length - 1
+        nextIndex = visibleTabs.length - 1
       }
 
       if (nextIndex === null) return
       event.preventDefault()
-      const nextTab = WORKSPACE_DOCK_TABS[nextIndex].id
+      const nextTab = visibleTabs[nextIndex].id
       onTabChange(nextTab)
       tabRefs.current[nextTab]?.focus()
     },
-    [activeTab, onTabChange]
+    [onTabChange, resolvedActiveTab, visibleTabs]
   )
 
   const handleAsideKeyDown = React.useCallback(
@@ -493,26 +681,28 @@ function WorkspaceDock({
             role="tablist"
             onKeyDown={handleTabListKeyDown}
           >
-            {WORKSPACE_DOCK_TABS.map((tab) => {
-              const selected = activeTab === tab.id
+            {visibleTabs.map((tab, tabIndex) => {
+              const selected = resolvedActiveTab === tab.id
               const planAriaLabel =
                 blockerCount > 0
                   ? `Plan (${blockerCount} ${blockerCount === 1 ? 'blocker' : 'blockers'})`
                   : 'Plan'
               const changesAriaLabel = editedCount > 0 ? `Changes (${editedCount})` : 'Changes'
+              const contextAriaLabel =
+                contextBudgetPct !== null ? `Context (${contextBudgetPct}%)` : 'Context'
               const compactAriaLabel =
                 tab.id === 'plan'
                   ? planAriaLabel
                   : tab.id === 'changes'
                     ? changesAriaLabel
-                    : tab.label
+                    : tab.id === 'context'
+                      ? contextAriaLabel
+                      : tab.label
+              const shortcutHint = formatTabShortcutHint(tabIndex, platform)
+              const contextToneClass = getContextBudgetToneClass(contextBudgetPct)
 
               return (
-                <Tooltip
-                  key={tab.id}
-                  disableHoverableContent
-                  open={isIconOnlyTabs ? undefined : false}
-                >
+                <Tooltip key={tab.id} disableHoverableContent>
                   <TooltipTrigger asChild>
                     <button
                       ref={(node) => {
@@ -524,12 +714,19 @@ function WorkspaceDock({
                           ? compactAriaLabel
                           : tab.id === 'plan' && blockerCount > 0
                             ? planAriaLabel
-                            : undefined
+                            : tab.id === 'context' && contextBudgetPct !== null
+                              ? contextAriaLabel
+                              : undefined
                       }
                       aria-selected={selected}
                       className={cn(
                         isIconOnlyTabs
-                          ? 'relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 motion-reduce:transition-none'
+                          ? cn(
+                              'relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 motion-reduce:transition-none',
+                              tab.id === 'context' && showContextBudgetPct
+                                ? 'w-auto gap-1 px-1.5'
+                                : 'w-7'
+                            )
                           : 'relative inline-flex h-12 shrink-0 cursor-pointer items-center gap-1.5 px-2 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 motion-reduce:transition-none',
                         isIconOnlyTabs
                           ? selected
@@ -547,7 +744,17 @@ function WorkspaceDock({
                     >
                       {isIconOnlyTabs ? (
                         <>
-                          {renderCompactTabIcon(tab.id, contextMeasurement)}
+                          {renderCompactTabIcon(tab.id, contextBudgetPct)}
+                          {tab.id === 'context' && showContextBudgetPct ? (
+                            <span
+                              className={cn(
+                                'text-[10px] leading-none tabular-nums',
+                                contextToneClass
+                              )}
+                            >
+                              {contextBudgetPct}%
+                            </span>
+                          ) : null}
                           {tab.id === 'changes' && editedCount > 0 ? (
                             <span
                               aria-hidden="true"
@@ -575,10 +782,18 @@ function WorkspaceDock({
                         </>
                       ) : (
                         <>
+                          {tab.id === 'context' ? (
+                            <ContextTabRing budgetPct={contextBudgetPct} />
+                          ) : null}
                           <span>{tab.label}</span>
                           {tab.id === 'changes' && editedCount > 0 ? (
                             <span className="text-[11px] tabular-nums text-text-tertiary">
                               {editedCount}
+                            </span>
+                          ) : null}
+                          {tab.id === 'context' && showContextBudgetPct ? (
+                            <span className={cn('text-[11px] tabular-nums', contextToneClass)}>
+                              {contextBudgetPct}%
                             </span>
                           ) : null}
                           {tab.id === 'terminal' && terminalRunningCount > 0 ? (
@@ -604,7 +819,10 @@ function WorkspaceDock({
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" sideOffset={6}>
-                    {compactAriaLabel}
+                    <span className="inline-flex items-center gap-2">
+                      <span>{compactAriaLabel}</span>
+                      <kbd className="font-mono text-[10px] opacity-75">{shortcutHint}</kbd>
+                    </span>
                   </TooltipContent>
                 </Tooltip>
               )
@@ -647,20 +865,22 @@ function WorkspaceDock({
       </EnsureTooltipProvider>
 
       <div
-        aria-labelledby={getTabId(activeTab)}
+        aria-labelledby={getTabId(resolvedActiveTab)}
         className="workspace-dock-panel flex min-h-0 flex-1 flex-col overflow-hidden"
         id={panelId}
         role="tabpanel"
       >
-        {terminalEverOpened ? (
+        {projectId && terminalEverOpened ? (
           <div
-            aria-hidden={activeTab !== 'terminal' ? true : undefined}
+            aria-hidden={resolvedActiveTab !== 'terminal' ? true : undefined}
             className={
-              activeTab === 'terminal' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'
+              resolvedActiveTab === 'terminal'
+                ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'hidden'
             }
           >
             <TerminalTab
-              active={open && activeTab === 'terminal'}
+              active={open && resolvedActiveTab === 'terminal'}
               externalTerminalLabel={externalTerminalLabel}
               projectId={projectId}
               onOpenExternalTerminal={onOpenExternalTerminal}
@@ -669,7 +889,7 @@ function WorkspaceDock({
           </div>
         ) : null}
 
-        {activeTab === 'changes' ? (
+        {resolvedActiveTab === 'changes' ? (
           <ChangesTab
             activity={fileActivity}
             isResponding={isResponding}
@@ -678,8 +898,9 @@ function WorkspaceDock({
             projectRootPath={projectRootPath}
             onSelectFile={handleJumpToFile}
           />
-        ) : activeTab === 'files' ? (
+        ) : resolvedActiveTab === 'files' ? (
           <FilesTab
+            dockWidth={isNarrowViewport ? undefined : effectiveWidth}
             externalEditorLabel={externalEditorLabel}
             isResponding={isResponding}
             projectId={projectId}
@@ -689,7 +910,7 @@ function WorkspaceDock({
             onOpenExternalFile={onOpenExternalFile}
             onSelectFilePath={handleSelectFilePath}
           />
-        ) : activeTab === 'plan' ? (
+        ) : resolvedActiveTab === 'plan' ? (
           <PlanTab
             diagnostics={sessionDiagnostics}
             isResponding={isResponding}
@@ -697,7 +918,7 @@ function WorkspaceDock({
             sessionId={sessionId}
             onSelectFile={handleJumpToFile}
           />
-        ) : activeTab === 'context' ? (
+        ) : resolvedActiveTab === 'context' ? (
           <ContextProjectionWorkbench
             canCompact={canCompact}
             contextMeasurement={contextMeasurement}

@@ -92,20 +92,41 @@ const DiffPreview = React.memo(function DiffPreview({
 
   const copyLabel = copied ? 'Copied diff' : 'Copy diff'
   const heading = isDraft ? 'Proposed change' : 'Applied change'
+  const showHeader = isDraft || showIndex
 
   return (
-    <div className="border-b border-border-hairline last:border-b-0">
-      <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1 text-[11px] text-text-tertiary">
-        <span>{showIndex ? `${heading} ${index + 1}` : heading}</span>
-        <div className="flex items-center gap-1.5">
-          {showCounts && (
-            <span className="flex items-center gap-1.5 font-mono tabular-nums">
-              <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
-              <span className="text-(--chat-diff-removed)">-{edit.removedCount}</span>
-            </span>
-          )}
+    <div className="group/diff relative border-b border-border-hairline last:border-b-0">
+      {showHeader ? (
+        <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1 text-[11px] text-text-tertiary">
+          <span>{showIndex ? `${heading} ${index + 1}` : heading}</span>
+          <div className="flex items-center gap-1.5">
+            {showCounts && (
+              <span className="flex items-center gap-1.5 font-mono tabular-nums">
+                <span className="text-(--chat-diff-added)">+{edit.addedCount}</span>
+                <span className="text-(--chat-diff-removed)">-{edit.removedCount}</span>
+              </span>
+            )}
+            <IconTooltipButton
+              className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+              icon={
+                copied ? (
+                  <CheckIcon aria-hidden="true" className="size-3 text-success" />
+                ) : (
+                  <CopyIcon aria-hidden="true" className="size-3" />
+                )
+              }
+              ink={false}
+              label={copyLabel}
+              size="icon-xs"
+              type="button"
+              onClick={handleCopy}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="sticky top-1.5 right-1.5 z-10 float-right -mb-6 pr-1.5 pt-1 transition-opacity duration-150 ease-ui-out [@media(hover:hover)]:opacity-0 group-hover/diff:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
           <IconTooltipButton
-            className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+            className="size-5 rounded-md bg-code-body/90 text-text-tertiary backdrop-blur-xs hover:bg-surface-hover hover:text-text-primary"
             icon={
               copied ? (
                 <CheckIcon aria-hidden="true" className="size-3 text-success" />
@@ -120,7 +141,7 @@ const DiffPreview = React.memo(function DiffPreview({
             onClick={handleCopy}
           />
         </div>
-      </div>
+      )}
       <pre className="tool-trace__diff m-0 min-w-max font-mono text-xs leading-5 text-foreground">
         {edit.lines.map((line, lineIndex) =>
           line.kind === 'omitted' ? (

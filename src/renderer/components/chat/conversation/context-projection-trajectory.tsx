@@ -401,28 +401,62 @@ function BudgetPressureMeter({ detail }: { detail: ContextProjectionSnapshot }):
   )
 
   return (
-    <div className="shrink-0 space-y-1.5 border-b border-border-hairline px-3 py-2.5 tabular-nums">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-1.5">
+    <div className="shrink-0 space-y-1 px-3 pb-2 tabular-nums">
+      <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-baseline gap-1">
           <span
-            className="text-[13px] font-medium text-foreground"
+            className="text-xs font-medium text-foreground"
             title={`${formatTokens(estimatedInput)} estimated input tokens`}
           >
             {formatCompactTokens(estimatedInput)}
           </span>
           {budget !== undefined ? (
             <>
-              <span className="text-xs text-text-tertiary">/ {formatCompactTokens(budget)}</span>
-              <span className={cn('text-xs font-medium', budgetPctClass)}>
+              <span className="text-[11px] text-text-tertiary">
+                / {formatCompactTokens(budget)}
+              </span>
+              <span className={cn('text-[11px] font-medium', budgetPctClass)}>
                 {formatPercent(estimatedInput, budget)}
               </span>
             </>
           ) : (
-            <span className="text-xs text-text-tertiary">est. tokens</span>
+            <span className="text-[11px] text-text-tertiary">est. tokens</span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        {meterScale > 0 && bucketRows.length > 0 && (
+          <div
+            aria-label="Step context token breakdown"
+            className={cn(
+              'relative flex h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-border-subtle',
+              isOverflowing && 'ring-1 ring-destructive/65'
+            )}
+            role="img"
+          >
+            {bucketRows.map((bucket) => (
+              <span
+                key={bucket.key}
+                className={`min-w-px ${bucket.swatchClass}`}
+                style={{ width: `${Math.min(100, (bucket.tokens / barDenominator) * 100)}%` }}
+                title={`${bucket.label}: ${formatTokens(bucket.tokens)} tokens`}
+              />
+            ))}
+            {budget !== undefined &&
+              thresholdTicks
+                .filter((tick) => tick.isAutoCompact)
+                .map((tick) => (
+                  <span
+                    key={tick.pct}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 w-0.5 bg-warning/90"
+                    style={{ left: `${tick.pct}%` }}
+                    title={tick.label}
+                  />
+                ))}
+          </div>
+        )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {cachedPct !== null && (
             <span
               className="text-[11px] font-medium text-success"
@@ -452,38 +486,6 @@ function BudgetPressureMeter({ detail }: { detail: ContextProjectionSnapshot }):
           </button>
         </div>
       </div>
-
-      {meterScale > 0 && bucketRows.length > 0 && (
-        <div
-          aria-label="Step context token breakdown"
-          className={cn(
-            'relative flex h-1.5 w-full overflow-hidden rounded-full bg-border-subtle',
-            isOverflowing && 'ring-1 ring-destructive/65'
-          )}
-          role="img"
-        >
-          {bucketRows.map((bucket) => (
-            <span
-              key={bucket.key}
-              className={`min-w-px ${bucket.swatchClass}`}
-              style={{ width: `${Math.min(100, (bucket.tokens / barDenominator) * 100)}%` }}
-              title={`${bucket.label}: ${formatTokens(bucket.tokens)} tokens`}
-            />
-          ))}
-          {budget !== undefined &&
-            thresholdTicks
-              .filter((tick) => tick.isAutoCompact)
-              .map((tick) => (
-                <span
-                  key={tick.pct}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-warning/90"
-                  style={{ left: `${tick.pct}%` }}
-                  title={tick.label}
-                />
-              ))}
-        </div>
-      )}
 
       {hasStatusLine && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-text-tertiary">
@@ -526,14 +528,13 @@ function BudgetPressureMeter({ detail }: { detail: ContextProjectionSnapshot }):
         </div>
       )}
 
-      {detail.userPromptPreview && (
-        <p className="line-clamp-1 text-[11px] text-text-tertiary" title={detail.userPromptPreview}>
-          {detail.userPromptPreview}
-        </p>
-      )}
-
       {detailsOpen && (
         <div className="space-y-2 border-t border-border-hairline pt-2 text-[11px] text-text-secondary">
+          {detail.userPromptPreview && (
+            <p className="line-clamp-2 text-text-tertiary" title={detail.userPromptPreview}>
+              {detail.userPromptPreview}
+            </p>
+          )}
           {bucketRows.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {bucketRows.map((bucket) => (

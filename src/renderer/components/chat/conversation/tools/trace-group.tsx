@@ -102,7 +102,7 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           }}
         >
           <ToolNode state={nodeState} toolName="Read" />
-          <span className="agent-activity__action">{label}</span>
+          <span className="agent-activity__action tabular-nums">{label}</span>
           <span aria-hidden="true" className="thinking-block__chevron">
             <ChevronDownIcon className="size-3.5" />
           </span>
