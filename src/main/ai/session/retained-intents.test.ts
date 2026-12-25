@@ -99,6 +99,58 @@ describe('RetainedUserIntentStore', () => {
     ).toThrow(/cannot be empty/i)
   })
 
+  it('user forks a chat when classifying tools, then only shared and current branch evidence reaches the classifier', async () => {
+    const { runtime } = await createSessionStore()
+    const { id: sessionId } = runtime.createSession({
+      title: 'Forked history',
+      defaultProfile: TEST_PROFILE
+    })
+    const record = (requestId: string) => {
+      const turn = runtime.beginTurn({
+        sessionId,
+        requestId,
+        profile: TEST_PROFILE,
+        retry: false,
+        userMessage: { role: 'user', parts: [{ type: 'text', text: requestId }] }
+      })
+      runtime.authorizationLedger.recordDecision({
+        sessionId,
+        runId: turn.runId,
+        toolCallId: requestId,
+        toolName: 'Read',
+        decision: 'user_approved',
+        argsSha256: 'a'.repeat(64),
+        reason: requestId
+      })
+      turn.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Done' }] })
+    }
+    const visible = () => ({
+      intents: runtime.retainedIntents.list(sessionId).entries.map((entry) => entry.content),
+      history: runtime.authorizationLedger
+        .listVisibleDecisions(sessionId)
+        .map((entry) => entry.reason)
+    })
+    record('shared')
+    const head = runtime.listBranches(sessionId)[0].headNodeId
+    if (!head) throw new Error('Expected the first turn to advance the branch.')
+    const fork = runtime.branchSession(sessionId, head)
+    record('fork')
+    runtime.retainedIntents.record({
+      sessionId,
+      kind: 'explicit_restriction',
+      content: 'fork-only rule'
+    })
+    runtime.switchBranch(sessionId, 'main')
+    record('parent')
+    expect(visible()).toEqual({ intents: ['shared', 'parent'], history: ['shared', 'parent'] })
+    runtime.switchBranch(sessionId, fork.id)
+    expect(visible()).toEqual({
+      intents: ['shared', 'fork', 'fork-only rule'],
+      history: ['shared', 'fork']
+    })
+    expect(runtime.authorizationLedger.verifyChain(sessionId).valid).toBe(true)
+  })
+
   it('user compacts a session after recording turns when listing retained intents, then verbatim user intents survive intact', async () => {
     let clock = 10_000
     const { runtime } = await createSessionStore({ now: () => (clock += 50) })

@@ -1,4 +1,5 @@
 import { canonicalJson } from '@main/data/canonical-json'
+import { visibleNodes, visibleCheckpoints } from '@main/data/sessions/branch-history'
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import * as z from 'zod'
@@ -103,7 +104,7 @@ class SessionCheckpoints {
   latestId(sessionId: string): string | null {
     const row = this.database.connection
       .prepare<[string], { id: string }>(
-        'SELECT id FROM context_checkpoints WHERE session_id = ? ORDER BY session_sequence DESC LIMIT 1'
+        `SELECT id FROM context_checkpoints WHERE id IN (${visibleCheckpoints}) ORDER BY session_sequence DESC LIMIT 1`
       )
       .get(sessionId)
     return row?.id ?? null
@@ -162,7 +163,7 @@ class SessionCheckpoints {
       .prepare<[string, number, number], { session_sequence: number }>(
         `SELECT session_sequence
          FROM session_nodes
-         WHERE session_id = ?
+         WHERE id IN (${visibleNodes})
            AND kind = 'run_completed'
            AND session_sequence < ?
            AND session_sequence >= ?
@@ -187,7 +188,7 @@ class SessionCheckpoints {
       .prepare<[string, number], CompactionNodeRow>(
         `SELECT id, run_id, session_sequence, kind, payload_blob_digest, payload_digest
          FROM session_nodes
-         WHERE session_id = ?
+         WHERE id IN (${visibleNodes})
            AND session_sequence <= ?
            AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded')
          ORDER BY session_sequence`
@@ -211,7 +212,7 @@ class SessionCheckpoints {
         `SELECT r.id, r.session_id
          FROM runs r
          JOIN session_nodes n ON n.run_id = r.id AND n.session_sequence = r.terminal_seq
-         WHERE r.session_id = ?
+         WHERE n.id IN (${visibleNodes})
            AND r.terminal_seq = ?
            AND r.status = 'completed'
            AND n.kind = 'run_completed'`
@@ -226,7 +227,7 @@ class SessionCheckpoints {
         `SELECT n.id
          FROM session_nodes n
          JOIN runs r ON r.id = n.run_id
-         WHERE n.session_id = ?
+         WHERE n.id IN (${visibleNodes})
            AND n.session_sequence <= ?
            AND (
              r.status = 'cancelled'

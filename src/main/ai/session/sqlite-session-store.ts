@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
+import type { ToolRecoveryRequest, ToolRecoveryState } from '@shared/ipc/schemas/tool-recovery'
+import { manageToolRecovery } from './tool-recovery'
 import type {
   ChatMessage,
   ContextProjectionArtifactPreview,
@@ -197,6 +199,7 @@ type SqliteSessionStoreDependencies = {
 }
 
 type BranchSessionOptions = {
+  parentBranchId?: string
   name?: string
   activate?: boolean
   actor?: string
@@ -564,6 +567,14 @@ class SqliteSessionStore implements SessionStore {
     return getSessionContextProjections(this.dependencies.database, sessionId)
   }
 
+  toolRecovery(request: ToolRecoveryRequest): ToolRecoveryState {
+    return manageToolRecovery(this.dependencies.database, this, request)
+  }
+
+  activeBranchId(sessionId: string): string {
+    return this.findSession(sessionId).active_branch_id
+  }
+
   getSessionPlanState(sessionId: string): SessionPlanState {
     const session = this.findSession(sessionId)
     return getSessionPlanState(
@@ -714,6 +725,16 @@ class SqliteSessionStore implements SessionStore {
         .prepare('SELECT id, branch_id FROM session_nodes WHERE session_id = ? AND id = ?')
         .get(sessionId, targetNodeId) as { id: string; branch_id: string } | undefined
       if (!targetNode) throw new Error('Target node does not exist in this session.')
+      // A new branch may still point to an ancestor's node until its first turn.
+      const parentBranchId = options.parentBranchId ?? targetNode.branch_id
+      if (
+        options.parentBranchId &&
+        !this.listBranches(sessionId).some(
+          (branch) => branch.id === parentBranchId && branch.headNodeId === targetNode.id
+        )
+      ) {
+        throw new Error('The branch changed. Refresh the conversation and try again.')
+      }
 
       const now = this.dependencies.now()
       const actor = options.actor ?? this.dependencies.ownerId
@@ -733,7 +754,7 @@ class SqliteSessionStore implements SessionStore {
       ).run(
         branchId,
         sessionId,
-        targetNode.branch_id,
+        parentBranchId,
         targetNode.id,
         targetNode.id,
         branchName,
@@ -750,7 +771,7 @@ class SqliteSessionStore implements SessionStore {
            WHERE session_id = ? AND branch_id = ? AND status = 'active'
            ORDER BY priority DESC, created_at ASC`
         )
-        .all(sessionId, targetNode.branch_id) as Array<{
+        .all(sessionId, parentBranchId) as Array<{
         kind: string
         scope: string
         content: string
@@ -795,7 +816,7 @@ class SqliteSessionStore implements SessionStore {
                 attempt_count, notes, ?, ?, ?, ?
          FROM working_task_nodes
          WHERE session_id = ? AND branch_id = ?`
-      ).run(branchId, txId, txId, now, now, sessionId, targetNode.branch_id)
+      ).run(branchId, txId, txId, now, now, sessionId, parentBranchId)
       db.prepare(
         `INSERT INTO working_task_edges (
            session_id, branch_id, node_id, depends_on_node_id
@@ -803,7 +824,7 @@ class SqliteSessionStore implements SessionStore {
          SELECT session_id, ?, node_id, depends_on_node_id
          FROM working_task_edges
          WHERE session_id = ? AND branch_id = ?`
-      ).run(branchId, sessionId, targetNode.branch_id)
+      ).run(branchId, sessionId, parentBranchId)
 
       if (activate) {
         db.prepare(
@@ -825,14 +846,14 @@ class SqliteSessionStore implements SessionStore {
         action: 'branch_created',
         targetKind: 'session_node',
         targetId: targetNode.id,
-        details: { parentBranchId: targetNode.branch_id, name: branchName, activated: activate },
+        details: { parentBranchId, name: branchName, activated: activate },
         now
       })
 
       return {
         id: branchId,
         sessionId,
-        parentBranchId: targetNode.branch_id,
+        parentBranchId,
         forkNodeId: targetNode.id,
         headNodeId: targetNode.id,
         name: branchName,
@@ -1274,6 +1295,10 @@ class SqliteSessionStore implements SessionStore {
       messages: this.eventLog.getTranscript(sessionId),
       recovery: this.runs.getRecovery(sessionId)
     }
+    if (loaded.branchId)
+      loaded.branchName = this.listBranches(sessionId).find(
+        (item) => item.id === loaded.branchId
+      )?.name
     if (followUps.length) loaded.followUps = followUps
     if (steering.length) loaded.steering = steering
     return loaded
@@ -1636,6 +1661,7 @@ class SqliteSessionStore implements SessionStore {
         if (verbatimText !== null) {
           this.#retainedIntents.record({
             sessionId: request.input.sessionId,
+            runId: accepted.started.runId,
             kind: 'user_message',
             content: verbatimText
           })
@@ -1809,7 +1835,7 @@ type SessionRow = {
 }
 function toSessionSummary(row: SessionRow): SessionSummary {
   // SAFETY: default profiles are serialized by canonicalJson from an ExecutionProfileSnapshot.
-  return {
+  const summary: SessionSummary = {
     id: row.id,
     title: row.title,
     projectId: row.project_id,
@@ -1822,6 +1848,8 @@ function toSessionSummary(row: SessionRow): SessionSummary {
     updatedAt: row.updated_at,
     lastActivityAt: row.last_activity_at
   }
+  if (row.active_branch_id !== 'main') summary.branchId = row.active_branch_id
+  return summary
 }
 
 export type {

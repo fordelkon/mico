@@ -30,6 +30,8 @@ const ExecutionProfileSnapshotSchema = z.object({
 })
 const SessionSummarySchema = z.object({
   id: SessionIdSchema,
+  branchId: z.string().min(1).optional(),
+  branchName: z.string().min(1).optional(),
   title: SessionTitleSchema,
   projectId: ProjectIdSchema.nullable().optional(),
   cwd: z.string().trim().min(1).nullable().optional(),

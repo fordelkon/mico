@@ -281,6 +281,7 @@ const detailStepProjectionQuery = `
   JOIN turns t ON t.id = p.turn_id
   LEFT JOIN model_steps ms
     ON ms.run_id = p.run_id AND ms.step_index = p.step_index AND ms.source_kind = 'model_step'
+  JOIN sessions s ON s.id = r.session_id AND r.branch_id = s.active_branch_id
   WHERE p.session_id = ? AND p.run_id = ? AND p.step_index = ?
 `
 

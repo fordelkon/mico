@@ -5,7 +5,9 @@ type SessionMigrationId =
   | '0002_tier2_tier3_harness'
   | '0003_step_context_projections'
   | '0004_projection_cas_blocks'
+  | '0005_artifact_run_links'
   | '0005_auto_classification_permission'
+  | '0006_retained_intent_origins'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -905,6 +907,38 @@ const sessionMigrations: readonly SessionMigration[] = [
     `
   },
   {
+    // Both 0005 IDs shipped independently. Their full IDs remain stable on either upgrade path.
+    id: '0005_artifact_run_links',
+    sql: `
+      -- A content-addressed handle can originate independently in several branches.
+      CREATE TABLE artifact_run_links (
+        session_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        branch_id TEXT NOT NULL,
+        run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        tool_name TEXT,
+        FOREIGN KEY (session_id, handle) REFERENCES artifact_handles(session_id, handle) ON DELETE CASCADE,
+        UNIQUE (session_id, handle, run_id)
+      );
+      CREATE UNIQUE INDEX artifact_branch_only ON artifact_run_links(session_id, handle, branch_id)
+        WHERE run_id IS NULL;
+      CREATE INDEX artifact_run_links_run ON artifact_run_links(run_id) WHERE run_id IS NOT NULL;
+
+      INSERT OR IGNORE INTO artifact_run_links(session_id, handle, branch_id, run_id, tool_name)
+      SELECT t.session_id, t.result_handle, r.branch_id, r.id, t.tool_name
+        FROM tool_ledger t JOIN runs r ON r.id = t.run_id AND r.session_id = t.session_id
+        JOIN artifact_handles h ON h.session_id = t.session_id AND h.handle = t.result_handle;
+      INSERT OR IGNORE INTO artifact_run_links(session_id, handle, branch_id, run_id, tool_name)
+      SELECT h.session_id, h.handle, r.branch_id, r.id, h.tool_name
+        FROM artifact_handles h JOIN runs r ON r.id = h.run_id AND r.session_id = h.session_id;
+      -- Pre-branch spill files have no provable fork position. Preserve them on main only.
+      INSERT INTO artifact_run_links(session_id, handle, branch_id, run_id, tool_name)
+      SELECT h.session_id, h.handle, 'main', NULL, h.tool_name FROM artifact_handles h
+        WHERE NOT EXISTS (SELECT 1 FROM artifact_run_links l
+                          WHERE l.session_id = h.session_id AND l.handle = h.handle);
+    `
+  },
+  {
     id: '0005_auto_classification_permission',
     sql: `
       CREATE TABLE retained_user_intents (
@@ -969,6 +1003,16 @@ const sessionMigrations: readonly SessionMigration[] = [
         WHERE run_id IS NOT NULL;
       CREATE INDEX auxiliary_model_steps_trace
         ON auxiliary_model_steps(trace_id, parent_span_id);
+    `
+  },
+  {
+    id: '0006_retained_intent_origins',
+    sql: `
+      -- Older rows have no trustworthy run identity. Keep their hashes and primary branch intact.
+      ALTER TABLE retained_user_intents ADD COLUMN branch_id TEXT NOT NULL DEFAULT 'main';
+      ALTER TABLE retained_user_intents ADD COLUMN run_id TEXT REFERENCES runs(id) ON DELETE CASCADE;
+      CREATE INDEX retained_user_intents_run ON retained_user_intents(run_id) WHERE run_id IS NOT NULL;
+      CREATE INDEX retained_user_intents_branch_seq ON retained_user_intents(session_id, branch_id, seq);
     `
   }
 ]

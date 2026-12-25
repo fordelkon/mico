@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
+import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
 
 type RetainedUserIntentKind = 'user_message' | 'goal_spec' | 'explicit_restriction'
@@ -11,6 +12,7 @@ type RetainedUserIntentStoreDependencies = {
 }
 
 type RecordRetainedUserIntentInput = {
+  runId?: string
   id?: string
   sessionId: string
   kind: RetainedUserIntentKind
@@ -165,11 +167,31 @@ class RetainedUserIntentStore {
         input.content
       )
 
-      db.prepare(
-        `INSERT INTO retained_user_intents (
-           id, session_id, seq, kind, content, content_hash, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, input.sessionId, seq, input.kind, input.content, contentHash, createdAt)
+      const result = db
+        .prepare(
+          `INSERT INTO retained_user_intents (
+           id, session_id, seq, kind, content, content_hash, created_at, branch_id, run_id
+         )
+         SELECT ?, s.id, ?, ?, ?, ?, ?, s.active_branch_id, ?
+         FROM sessions s
+         WHERE s.id = ? AND (? IS NULL OR EXISTS (
+           SELECT 1 FROM runs r WHERE r.session_id = s.id AND r.branch_id = s.active_branch_id AND r.id = ?
+         ))`
+        )
+        .run(
+          id,
+          seq,
+          input.kind,
+          input.content,
+          contentHash,
+          createdAt,
+          input.runId ?? null,
+          input.sessionId,
+          input.runId ?? null,
+          input.runId ?? null
+        )
+      if (!result.changes)
+        throw new Error('The intent does not belong to the active session branch.')
 
       return {
         id,
@@ -185,13 +207,16 @@ class RetainedUserIntentStore {
 
   list(sessionId: string, options?: ListRetainedUserIntentsOptions): ListRetainedUserIntentsResult {
     const rows = this.#database.connection
-      .prepare<[string], RetainedUserIntentRow>(
-        `SELECT id, session_id, seq, kind, content, content_hash, created_at
-         FROM retained_user_intents
-         WHERE session_id = ?
-         ORDER BY seq ASC`
+      .prepare<[string, string], RetainedUserIntentRow>(
+        `SELECT i.id, i.session_id, i.seq, i.kind, i.content, i.content_hash, i.created_at
+         FROM retained_user_intents i JOIN sessions s ON s.id = i.session_id
+         WHERE i.session_id = ? AND (
+           (i.run_id IS NULL AND i.branch_id = s.active_branch_id)
+           OR i.run_id IN (${visibleRuns})
+         )
+         ORDER BY i.seq ASC`
       )
-      .all(sessionId)
+      .all(sessionId, sessionId)
 
     let integrityValid = true
     const allEntries: RetainedUserIntentEntry[] = []

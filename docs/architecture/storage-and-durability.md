@@ -33,7 +33,7 @@ flowchart TD
   Main --> Engine
   Main --> JsonDocs
 
-  Engine --> SessionsDB["sessions.db (0001_mvcc_session_store, 24 tables and FTS5)"]
+  Engine --> SessionsDB["sessions.db (MVCC, CAS, FTS5)"]
   Engine --> MemoryDB["memory/memory.db (0001_memory_mvcc_bitemporal, 0o600)"]
   Engine --> CatalogDB["catalog.db (0001_catalog_index, Skills and MCP FTS5)"]
   Engine --> ProvidersDB["providers.db (Drizzle ORM, 0001 to 0005)"]
@@ -47,7 +47,7 @@ flowchart TD
 
 | Database & File Path | Owner & Migrations | Schema Inventory | Primary Responsibility & Notes |
 | --- | --- | --- | --- |
-| **`sessions.db`** (`userData/sessions.db`) | [`SessionDatabase`](../../src/main/data/sessions/database.ts) · [`migrations.ts`](../../src/main/data/sessions/migrations.ts) · `session_schema_migrations` · `0001_mvcc_session_store` | **24 tables / virtual tables** (23 tables + `artifact_chunks_fts`; **no** legacy `runtime_events` table) | Clean greenfield v1 MVCC + CAS session store: runs, turns, DAG nodes, 8-state tool ledger, CAS blobs, FTS5 artifacts, leases, branches, constraints, folds, checkpoints, audit hash chain, and working tasks. |
+| **`sessions.db`** (`userData/sessions.db`) | [`SessionDatabase`](../../src/main/data/sessions/database.ts) · [`migrations.ts`](../../src/main/data/sessions/migrations.ts) · `session_schema_migrations` | [Normalized tables and FTS5 schema](../../src/main/data/sessions/migrations.test.ts) | Turns, runs, tool results, branch history, approval decisions, user intents, usage, checkpoints, and working tasks. |
 | **`memory.db`** (`userData/memory/memory.db`) | [`MemoryDatabase`](../../src/main/data/memory/database.ts) · [`migrations.ts`](../../src/main/data/memory/migrations.ts) · `memory_schema_migrations` · `0001_memory_mvcc_bitemporal` | **8 tables** (`memory_meta`, `memory_commits`, `memory_entries`, `memory_versions`, `memory_evidence`, `memory_tombstones`, `memory_relations`, `memory_recall_log`) + **`memory_fts`** (`unicode61 remove_diacritics 2`) | Bi-temporal MVCC persistent memory store with POSIX `0o600` hardening on `memory.db`, `-wal`, and `-shm`. See [Bi-Temporal MVCC Memory](context-and-memory.md#bi-temporal-mvcc-memory) for recall scoring, taint controls, and evidence drift. |
 | **`catalog.db`** (`userData/catalog.db`) | [`CatalogDatabase`](../../src/main/data/catalog/database.ts) · [`CatalogStore`](../../src/main/data/catalog/catalog-store.ts) · [`migrations.ts`](../../src/main/data/catalog/migrations.ts) · `catalog_schema_migrations` · `0001_catalog_index` | **4 tables** (`catalog_revisions`, `skill_entries`, `mcp_servers`, `mcp_tools`) + **2 FTS5 tables** (`skills_fts`, `mcp_tools_fts`, `unicode61 remove_diacritics 2`) | Monotonic `skills` and `mcp` revisions, filesystem stat-cache (`dev`, `ino`, `mtime_ms`, `size`, `content_hash`), positive/negative description column split (BM25 searches query only positive columns so exclusions never boost hits), and negotiated MCP `protocol_mode` (`modern` \| `legacy`) pinned to `(server_id, revision)`. See [Tools, Skills, and MCP](tools-skills-mcp.md) for discovery, trust grading, and revalidation. |
 | **`providers.db`** (`userData/providers.db`) | [`ProviderDatabase`](../../src/main/data/providers/database.ts) · [`migrations.ts`](../../src/main/data/providers/migrations.ts) · [`schema.ts`](../../src/main/data/providers/schema.ts) · `provider_schema_migrations` · `0001`–`0005` | **3 tables** (`providers`, `provider_models`, `provider_library_state`) | Drizzle ORM (`drizzle-orm/better-sqlite3`) provider and model library. Seeds the built-in `ollama` entry and singleton `provider_library_state` row (`id = 1`), and removes legacy `providers.json`. |
@@ -66,6 +66,7 @@ Large and repeated payloads inside `sessions.db` are externalized out of relatio
 
 ### Restart-Durable Artifacts (`ArtifactHandleStore`)
 
+- Migration `0005_artifact_run_links` records every originating run for each deduplicated handle. Reads, previews, search, and pinning follow the [active branch and ancestor prefixes](../../src/main/data/sessions/branch-history.ts). The migration recovers origins from `tool_ledger.result_handle` and `artifact_handles.run_id`. Older artifacts with no known origin remain accessible on `main` only. New outputs written before settlement use the current run, or stay local to the current branch when no run is active.
 - **Deterministic 24-hex handles**: `computeArtifactHandle(text)` computes `sha256(text, 'utf16le').slice(0, 24)`, matching `TurnObservations` in `@mico/coding-agent` so runtime observation handles resolve seamlessly after restarts.
 - **Metadata and L0 previews**: `artifact_handles` stores `(session_id, handle)` mapped to `blob_digest`, `kind` (`tool_output`, `tool_error`, `archived_write_args`), `byte_length`, `utf16_length`, optional `run_id`/`tool_call_id`/`tool_name`, a surrogate-safe 256-character `l0_preview`, and `pinned_checkpoint_id` (indexed by partial index `artifact_handles_pinned`).
 - **Line-aligned chunking and FTS5**: `put()` splits payload text into ~4 KiB (`CHUNK_TARGET_BYTES = 4 * 1024`) line-aligned UTF-8 chunks in `artifact_chunks` (safely slicing oversized single lines on surrogate boundaries) and mirrors them into external-content FTS5 (`artifact_chunks_fts`, `tokenize='unicode61'`) via `AFTER INSERT`/`DELETE`/`UPDATE` triggers.
@@ -94,11 +95,14 @@ Large and repeated payloads inside `sessions.db` are externalized out of relatio
 
 ## Session Journal and Tool Ledger
 
-`sessions.db` ships as a clean greenfield migration (`0001_mvcc_session_store` in [`src/main/data/sessions/migrations.ts`](../../src/main/data/sessions/migrations.ts)) with **24 tables and virtual tables** and **no legacy `runtime_events` table**. Every event type, audit action, artifact kind, and projection kind is catalogued in `kind_registry`.
+`sessions.db` starts at [`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts). The migration ledger identifies each migration by its full ID. The independent migrations `0005_artifact_run_links` and `0005_auto_classification_permission` share a numeric prefix. An installation with either migration applies the missing one before `0006_retained_intent_origins`. Reopening skips applied migrations. Unknown IDs, including `0001_runtime_log` from the older `runtime_events` schema, still stop startup.
+
+The permission migration stores retained user intents, adds decision provenance and rationale, and extends auxiliary usage records to include classifier steps. Migration `0006_retained_intent_origins` adds a branch ID and optional run ID to each intent. Older rows keep their original content and hash and remain on `main` with no inferred run. A run association lets descendants inherit intents from the visible prefix of an ancestor. Intents without a run stay local to their branch.
 
 | Layer | Tables in `sessions.db` | Role |
 | --- | --- | --- |
-| Coordination & CAS | `mvcc_tx`, `kind_registry`, `blobs`, `artifact_handles`, `artifact_chunks`, `artifact_chunks_fts` | Monotonic MVCC watermarks, kind vocabulary, content-addressed payloads, and FTS5-indexed tool output artifacts. |
+| Coordination & CAS | `mvcc_tx`, `kind_registry`, `blobs`, `artifact_handles`, `artifact_run_links`, `artifact_chunks`, `artifact_chunks_fts` | Monotonic MVCC watermarks, kind vocabulary, content-addressed payloads, and FTS5-indexed tool output artifacts. |
+| Permissions and usage | `retained_user_intents`, `authorization_decisions`, `durable_approvals`, `session_taint`, `auxiliary_model_steps` | Intent history, decision provenance, pending approval recovery, session taint, and auxiliary token usage. |
 | Session & DAG | `sessions`, `session_leases`, `session_branches`, `session_nodes` | Session metadata, fenced leases, branch pointers, and the sequence-ordered DAG (`parent_node_id`, `branch_id`, `session_sequence`, `payload_digest`, `payload_blob_digest`). |
 | Execution & Tooling | `turns`, `runs`, `model_steps`, `tool_ledger`, `tool_traces` | Pinned turn inputs, attempt lifecycle, accepted model steps with normalized token/cache counters, 8-state tool ledger, and externalized trace presentations. |
 | Live Control & Recovery | `turn_steering`, `session_follow_ups`, `context_checkpoints`, `compaction_notices`, `working_tasks` | Durable mid-turn corrections, per-session follow-up queue, source-verified compaction checkpoints/notices, and latest task handoffs. |

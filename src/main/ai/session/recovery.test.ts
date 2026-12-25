@@ -247,6 +247,28 @@ describe('Session recovery', () => {
       blockedReason: expect.any(String)
     })
     expect(() => restored.getRetryProfile(session.id, run.runId)).toThrow(/unknown/i)
+    const { next } = restored.toolRecovery({ action: 'review', sessionId: session.id })
+    expect(next).toMatchObject({
+      runId: run.runId,
+      stepIndex: 2,
+      toolCallId: 'read',
+      toolName: 'Read',
+      argumentsPreview: '{"file_path":"a"}',
+      remaining: 1
+    })
+    const decision = {
+      action: 'confirm',
+      sessionId: session.id,
+      runId: run.runId,
+      stepIndex: 2,
+      toolCallId: 'read',
+      outcome: 'not_executed',
+      note: 'Confirmed that the process stopped before reading the file.'
+    } as const
+    expect(() => restored.toolRecovery({ ...decision, stepIndex: 1 })).toThrow(/changed/i)
+    expect(restored.toolRecovery(decision)).toEqual({ next: null })
+    expect(() => restored.toolRecovery(decision)).toThrow(/changed/i)
+    expect(restored.loadSession(session.id).recovery?.canRetry).toBe(true)
   })
 })
 

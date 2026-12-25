@@ -21,6 +21,7 @@ const EXPECTED_SCHEMA_TABLES = [
   'artifact_chunks',
   'artifact_chunks_fts',
   'artifact_handles',
+  'artifact_run_links',
   'audit_journal',
   'authorization_decisions',
   'auxiliary_model_steps',
@@ -69,7 +70,9 @@ describe('Session migrations', () => {
       '0002_tier2_tier3_harness',
       '0003_step_context_projections',
       '0004_projection_cas_blocks',
-      '0005_auto_classification_permission'
+      '0005_artifact_run_links',
+      '0005_auto_classification_permission',
+      '0006_retained_intent_origins'
     ])
     expect(
       database.connection
@@ -81,7 +84,9 @@ describe('Session migrations', () => {
       '0002_tier2_tier3_harness',
       '0003_step_context_projections',
       '0004_projection_cas_blocks',
-      '0005_auto_classification_permission'
+      '0005_artifact_run_links',
+      '0005_auto_classification_permission',
+      '0006_retained_intent_origins'
     ])
 
     const tables = database.connection
@@ -166,25 +171,117 @@ describe('Session migrations', () => {
     )
   })
 
-  it('user opens a legacy database when unknown migration ids exist, then startup fails loudly', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mico-v1-legacy-guard-'))
-    paths.push(directory)
-    const legacy = new Database(join(directory, 'sessions.db'))
-    try {
-      legacy.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      legacy
-        .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-        .run('0001_runtime_log', 1)
-    } finally {
-      legacy.close()
-    }
+  it.each(['0001_runtime_log', '0005_future_change'])(
+    'user opens a database when migration %s is unknown, then startup refuses it',
+    async (unknownId) => {
+      const directory = await mkdtemp(join(tmpdir(), 'mico-v1-legacy-guard-'))
+      paths.push(directory)
+      const legacy = new Database(join(directory, 'sessions.db'))
+      try {
+        legacy.exec(
+          'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+        )
+        legacy
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(unknownId, 1)
+      } finally {
+        legacy.close()
+      }
 
-    const reopened = new SessionDatabase({ getUserDataPath: () => directory })
-    databases.push(reopened)
-    await expect(reopened.initialize()).rejects.toThrow(/unknown migration 0001_runtime_log/i)
-  })
+      const reopened = new SessionDatabase({ getUserDataPath: () => directory })
+      databases.push(reopened)
+      await expect(reopened.initialize()).rejects.toThrow(`unknown migration ${unknownId}`)
+    }
+  )
+
+  it.each([
+    ['artifact links', ['0005_artifact_run_links']],
+    ['classifier', ['0005_auto_classification_permission']],
+    ['both', ['0005_artifact_run_links', '0005_auto_classification_permission']]
+  ] as const)(
+    'user upgrades when %s migrations already exist, then data survives and reopening is idempotent',
+    async (_label, ids) => {
+      const directory = await mkdtemp(join(tmpdir(), 'mico-parallel-upgrade-'))
+      paths.push(directory)
+      const existing = new Set<string>(ids)
+      const old = new Database(join(directory, 'sessions.db'))
+      try {
+        old.exec(
+          'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+        )
+        const mark = old.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)')
+        for (const migration of sessionMigrations) {
+          if (migration.id > '0004_projection_cas_blocks' && !existing.has(migration.id)) continue
+          old.exec(migration.sql)
+          mark.run(migration.id)
+        }
+        old.exec(
+          "INSERT INTO sessions(id, title, created_at, updated_at, last_activity_at) VALUES ('s', 'Conversation', 1, 1, 1)"
+        )
+        if (existing.has('0005_artifact_run_links')) {
+          new ArtifactHandleStore(old).putText('s', 'preserved evidence', { toolName: 'Read' })
+        }
+        if (existing.has('0005_auto_classification_permission')) {
+          old
+            .prepare(`INSERT INTO retained_user_intents(id, session_id, seq, kind, content, content_hash, created_at)
+          VALUES ('i', 's', 1, 'user_message', 'Original intent', ?, 2)`)
+            .run('a'.repeat(64))
+        }
+      } finally {
+        old.close()
+      }
+
+      const database = new SessionDatabase({ getUserDataPath: () => directory })
+      databases.push(database)
+      await database.initialize()
+      const db = database.connection
+      const migrations = 'SELECT id, applied_at FROM session_schema_migrations ORDER BY id'
+      const history = db.prepare<[], { id: string; applied_at: number }>(migrations).all()
+      expect(
+        history.filter(({ id, applied_at }) => existing.has(id) && applied_at === 1)
+      ).toHaveLength(existing.size)
+      expect(history.map(({ id }) => id)).toEqual(sessionMigrations.map(({ id }) => id))
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+      const handle = computeArtifactHandle('preserved evidence')
+      const artifact = new ArtifactHandleStore(db)
+      expect(artifact.has('s', handle)).toBe(existing.has('0005_artifact_run_links'))
+      expect(
+        db
+          .prepare('SELECT id, content, content_hash, run_id, branch_id FROM retained_user_intents')
+          .all()
+      ).toEqual(
+        existing.has('0005_auto_classification_permission')
+          ? [
+              {
+                id: 'i',
+                content: 'Original intent',
+                content_hash: 'a'.repeat(64),
+                run_id: null,
+                branch_id: 'main'
+              }
+            ]
+          : []
+      )
+
+      artifact.putText('s', 'new evidence')
+      db.prepare(`INSERT INTO retained_user_intents(id, session_id, seq, kind, content, content_hash, created_at, branch_id)
+       VALUES ('new', 's', 2, 'explicit_restriction', 'Check before editing', ?, 3, 'experiment')`).run(
+        'b'.repeat(64)
+      )
+      database.close()
+      await database.initialize()
+      expect(database.connection.prepare(migrations).all()).toEqual(history)
+      expect(
+        new ArtifactHandleStore(database.connection).get('s', computeArtifactHandle('new evidence'))
+      ).toBe('new evidence')
+      expect(
+        database.connection
+          .prepare("SELECT branch_id, run_id FROM retained_user_intents WHERE id = 'new'")
+          .get()
+      ).toEqual({ branch_id: 'experiment', run_id: null })
+    }
+  )
 
   it('user reopens a v1 database when artifacts and constraints exist, then constraints hold and deleting a session prunes CAS blobs', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mico-v1-reopen-'))
@@ -245,6 +342,52 @@ describe('Session migrations', () => {
     reopened.connection.prepare('DELETE FROM sessions WHERE id = ?').run('session-1')
     expect(new CasBlobStore(reopened.connection).pruneUnreferenced()).toBe(2)
     expect(reopened.connection.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
+  })
+
+  it('user upgrades from 0004 when handles have multiple origins, then ledger links survive and unowned artifacts stay on main', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v5-upgrade-'))
+    paths.push(directory)
+    const old = new Database(join(directory, 'sessions.db'))
+    try {
+      old.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 4)) {
+        old.exec(migration.sql)
+        old.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)').run(migration.id)
+      }
+      old.exec(`
+        INSERT INTO sessions(id, title, created_at, updated_at, last_activity_at) VALUES ('s', 'Older session', 1, 1, 1);
+        INSERT INTO turns(id, session_id, branch_id, ordinal, created_tx, created_at) VALUES
+          ('t1', 's', 'main', 1, 1, 1), ('t2', 's', 'child', 2, 2, 2);
+        INSERT INTO runs(id, session_id, branch_id, turn_id, attempt, request_id, status, started_at, started_seq) VALUES
+          ('r1','s','main','t1',1,'q1','completed',1,1), ('r2','s','child','t2',1,'q2','completed',2,2);
+        INSERT INTO tool_ledger(run_id, step_index, tool_call_id, session_id, turn_id, tool_name, state, result_handle, created_tx, updated_tx)
+          VALUES ('r2',1,'call','s','t2','Read','settled','shared',2,2);
+      `)
+      const blobs = new CasBlobStore(old)
+      for (const handle of ['shared', 'orphan', 'private']) {
+        const { digest } = blobs.putText(handle)
+        old
+          .prepare(`INSERT INTO artifact_handles(
+          session_id, handle, run_id, blob_digest, l0_preview, byte_length, utf16_length, created_tx, created_at
+        ) VALUES ('s', ?, ?, ?, '', 1, 1, 1, 1)`)
+          .run(handle, handle === 'orphan' ? null : 'r1', digest)
+      }
+    } finally {
+      old.close()
+    }
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+    const handles = new ArtifactHandleStore(upgraded.connection)
+    expect(handles.get('s', 'shared')).toBe('shared')
+    expect(handles.get('s', 'orphan')).toBe('orphan')
+    expect(handles.get('s', 'private')).toBe('private')
+    upgraded.connection.exec("UPDATE sessions SET active_branch_id = 'child' WHERE id = 's'")
+    expect(handles.get('s', 'shared')).toBe('shared')
+    expect(handles.get('s', 'private')).toBeUndefined()
+    expect(handles.get('s', 'orphan')).toBeUndefined()
   })
 
   it('user upgrades a 0003 database when 0004 applies, then projection columns default and blob ref triggers stay exact on update and cascade', async () => {

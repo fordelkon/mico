@@ -1,4 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
+import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { ChatMessage } from '@mico/coding-agent/contracts'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { toProviderCheckpointContext, toProviderReplayContext } from '@mico/coding-agent'
@@ -30,7 +31,7 @@ function getSessionReplay(
     .prepare<[string, string | null, number, number, number | null, string | null], RunRow>(
       `SELECT r.id, r.session_id, r.turn_id, r.attempt, r.status
        FROM runs r
-       WHERE r.session_id = ?
+       WHERE r.id IN (${visibleRuns})
          AND r.started_seq IS NOT NULL
          AND (
            (r.turn_id = ? AND r.attempt < ?)

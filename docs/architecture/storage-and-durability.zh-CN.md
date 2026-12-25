@@ -33,7 +33,7 @@ flowchart TD
   Main --> Engine
   Main --> JsonDocs
 
-  Engine --> SessionsDB["sessions.db (0001_mvcc_session_store, 24 张表与 FTS5)"]
+  Engine --> SessionsDB["sessions.db (MVCC, CAS, FTS5)"]
   Engine --> MemoryDB["memory/memory.db (0001_memory_mvcc_bitemporal, 0o600)"]
   Engine --> CatalogDB["catalog.db (0001_catalog_index, 技能与 MCP FTS5)"]
   Engine --> ProvidersDB["providers.db (Drizzle ORM, 0001 至 0005)"]
@@ -47,7 +47,7 @@ flowchart TD
 
 | 数据库与文件路径 | 归属模块与迁移 | 表结构清单 | 核心职责与说明 |
 | --- | --- | --- | --- |
-| **`sessions.db`**（`userData/sessions.db`） | [`SessionDatabase`](../../src/main/data/sessions/database.ts) · [`migrations.ts`](../../src/main/data/sessions/migrations.ts) · `session_schema_migrations` · `0001_mvcc_session_store` | **24 张表/虚拟表**（23 张常规表 + `artifact_chunks_fts`；**无**旧版 `runtime_events` 表） | 全新 v1 MVCC + CAS 会话存储：运行、回合、DAG 节点、8 状态工具账本、CAS Blob、FTS5 产物、租约、分支、约束、折叠、检查点、哈希链审计日志与工作任务。 |
+| **`sessions.db`**（`userData/sessions.db`） | [`SessionDatabase`](../../src/main/data/sessions/database.ts) · [`migrations.ts`](../../src/main/data/sessions/migrations.ts) · `session_schema_migrations` | [规范化表和 FTS5 索引结构](../../src/main/data/sessions/migrations.test.ts) | 回合、运行、工具结果、分支历史、审批决定、用户意图、用量、检查点和工作任务。 |
 | **`memory.db`**（`userData/memory/memory.db`） | [`MemoryDatabase`](../../src/main/data/memory/database.ts) · [`migrations.ts`](../../src/main/data/memory/migrations.ts) · `memory_schema_migrations` · `0001_memory_mvcc_bitemporal` | **8 张表**（`memory_meta`、`memory_commits`、`memory_entries`、`memory_versions`、`memory_evidence`、`memory_tombstones`、`memory_relations`、`memory_recall_log`）+ **`memory_fts`**（`unicode61 remove_diacritics 2`） | 双时态 MVCC 持久化记忆库，对 `memory.db`、`-wal` 和 `-shm` 施加 POSIX `0o600` 权限加固。召回评分、污点控制与证据漂移详见[上下文与记忆](context-and-memory.zh-CN.md)。 |
 | **`catalog.db`**（`userData/catalog.db`） | [`CatalogDatabase`](../../src/main/data/catalog/database.ts) · [`CatalogStore`](../../src/main/data/catalog/catalog-store.ts) · [`migrations.ts`](../../src/main/data/catalog/migrations.ts) · `catalog_schema_migrations` · `0001_catalog_index` | **4 张表**（`catalog_revisions`、`skill_entries`、`mcp_servers`、`mcp_tools`）+ **2 张 FTS5 虚拟表**（`skills_fts`、`mcp_tools_fts`，`unicode61 remove_diacritics 2`） | 单调递增的 `skills`/`mcp` 修订号、文件系统 stat 缓存（`dev`、`ino`、`mtime_ms`、`size`、`content_hash`）、正负面描述拆列（BM25 仅检索正向列，避免排除项误提权）以及绑定 `(server_id, revision)` 的协商 MCP `protocol_mode`（`modern` \| `legacy`）。发现、信任分级与派发复核详见[工具、技能与 MCP](tools-skills-mcp.zh-CN.md)。 |
 | **`providers.db`**（`userData/providers.db`） | [`ProviderDatabase`](../../src/main/data/providers/database.ts) · [`migrations.ts`](../../src/main/data/providers/migrations.ts) · [`schema.ts`](../../src/main/data/providers/schema.ts) · `provider_schema_migrations` · `0001`–`0005` | **3 张表**（`providers`、`provider_models`、`provider_library_state`） | 基于 Drizzle ORM（`drizzle-orm/better-sqlite3`）的服务商与模型配置库。初始化时写入内置 `ollama` 记录及单例 `provider_library_state` 行（`id = 1`），并清理旧版 `providers.json`。 |
@@ -66,6 +66,7 @@ flowchart TD
 
 ### 跨重启持久化产物（`ArtifactHandleStore`）
 
+- 迁移 `0005_artifact_run_links` 为每个去重句柄记录全部来源运行。读取、预览、检索与固定仅覆盖[当前分支及各级祖先分叉前的记录](../../src/main/data/sessions/branch-history.ts)。迁移通过 `tool_ledger.result_handle` 和 `artifact_handles.run_id` 恢复来源，无法确认来源的旧产物仅在 `main` 上可见。结算前写入的新产物关联当前运行，无活动运行时仅在写入它的分支上可见。
 - **确定性 24 位十六进制句柄**：`computeArtifactHandle(text)` 计算 `sha256(text, 'utf16le').slice(0, 24)`，与 `@mico/coding-agent` 中的 `TurnObservations` 完全一致，确保运行时观测句柄在应用重启后仍可无缝解析。
 - **元数据与 L0 预览**：`artifact_handles` 将 `(session_id, handle)` 映射到 `blob_digest`、`kind`（`tool_output`、`tool_error`、`archived_write_args`）、`byte_length`、`utf16_length`、可选的 `run_id`/`tool_call_id`/`tool_name`、代理对安全的 256 字符 `l0_preview` 以及 `pinned_checkpoint_id`（由部分索引 `artifact_handles_pinned` 加速）。
 - **按行对齐分块与 FTS5**：`put()` 将文本按约 4 KiB（`CHUNK_TARGET_BYTES = 4 * 1024`）行对齐切分至 `artifact_chunks`（对超长单行在代理对边界安全切分），并通过 `AFTER INSERT`/`DELETE`/`UPDATE` 触发器同步到外部内容表 FTS5（`artifact_chunks_fts`，`tokenize='unicode61'`）。
@@ -94,11 +95,14 @@ flowchart TD
 
 ## 会话日志与工具账本
 
-`sessions.db` 采用全新的绿地迁移 `0001_mvcc_session_store`（见 [`src/main/data/sessions/migrations.ts`](../../src/main/data/sessions/migrations.ts)），包含 **24 张表与虚拟表**，且**不再存在旧版 `runtime_events` 表**。所有节点类型、审计动作、产物类别与投影类别均登记于 `kind_registry`。
+`sessions.db` 的迁移从 [`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts) 开始。迁移记录按完整 ID 识别每项变更。`0005_artifact_run_links` 和 `0005_auto_classification_permission` 共用数字前缀，彼此独立。已应用其中一项的数据库只补上缺失的一项，随后执行 `0006_retained_intent_origins`。重新打开数据库会跳过已应用的迁移。遇到未知 ID（包括旧版 `runtime_events` 架构的 `0001_runtime_log`）时，启动仍会中止。
+
+权限迁移保存用户意图，记录授权决定的来源和理由，并在辅助模型用量中纳入分类器步骤。`0006_retained_intent_origins` 为每条意图增加分支 ID 和可选的运行 ID。旧记录保留原文与哈希值，归属 `main`，运行 ID 留空。带运行 ID 的意图可沿祖先分支在分叉前的可见历史继承，无运行 ID 的意图仅在所属分支可见。
 
 | 分层 | `sessions.db` 表清单 | 职责 |
 | --- | --- | --- |
-| 协调与 CAS | `mvcc_tx`、`kind_registry`、`blobs`、`artifact_handles`、`artifact_chunks`、`artifact_chunks_fts` | 单调 MVCC 水位线、类型词表、内容寻址载荷与 FTS5 索引的工具输出产物。 |
+| 协调与 CAS | `mvcc_tx`、`kind_registry`、`blobs`、`artifact_handles`、`artifact_run_links`、`artifact_chunks`、`artifact_chunks_fts` | 单调 MVCC 水位线、类型词表、内容寻址载荷与 FTS5 索引的工具输出产物。 |
+| 权限与用量 | `retained_user_intents`、`authorization_decisions`、`durable_approvals`、`session_taint`、`auxiliary_model_steps` | 用户意图历史、授权决定来源、待审批记录恢复、会话污点及辅助模型用量。 |
 | 会话与 DAG | `sessions`、`session_leases`、`session_branches`、`session_nodes` | 会话元数据、隔离租约、分支指针以及按序排列的 DAG 节点（`parent_node_id`、`branch_id`、`session_sequence`、`payload_digest`、`payload_blob_digest`）。 |
 | 执行与工具 | `turns`、`runs`、`model_steps`、`tool_ledger`、`tool_traces` | 固定的回合输入、运行生命周期、带规范化 Token/缓存计数的模型步骤、8 状态工具账本与外置轨迹展示。 |
 | 实时控制与恢复 | `turn_steering`、`session_follow_ups`、`context_checkpoints`、`compaction_notices`、`working_tasks` | 持久化回合中纠正、会话追问队列、经源摘要校验的压缩检查点/通知以及最新任务交接。 |

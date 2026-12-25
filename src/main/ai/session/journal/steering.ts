@@ -6,6 +6,7 @@ import {
 } from '@mico/coding-agent/contracts'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { canonicalJson } from '@main/data/canonical-json'
+import { visibleRuns } from '@main/data/sessions/branch-history'
 import { assertDigestMatches, buildSteeringDigestPayload, digest } from './event-integrity'
 import type { RunRow, SessionEventLog } from './event-log'
 
@@ -60,7 +61,7 @@ class SessionSteering {
              FROM turn_steering ts
              JOIN runs r ON r.id = ts.run_id
              JOIN turns t ON t.id = ts.turn_id
-             WHERE ts.session_id = ?
+             WHERE ts.run_id IN (${visibleRuns})
              ORDER BY ts.received_seq`
           )
           .all(sessionId)

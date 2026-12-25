@@ -6,6 +6,7 @@ import * as z from 'zod'
 
 import { canonicalJson } from './canonical-json'
 import { beginTx, currentTx } from './mvcc'
+import { visibleRuns } from './sessions/branch-history'
 
 const GZIP_THRESHOLD_BYTES = 2 * 1024
 const CHUNK_TARGET_BYTES = 4 * 1024
@@ -425,6 +426,12 @@ type SearchChunkRow = {
   rank: number
 }
 
+// Each use belongs to one branch. Only uses tied to a visible run can cross a fork.
+const visibleArtifactLink = `
+  FROM artifact_run_links a JOIN sessions s ON s.id = a.session_id
+  WHERE a.session_id = h.session_id AND a.handle = h.handle
+    AND (a.branch_id = s.active_branch_id OR a.run_id IN (${visibleRuns}))`
+
 /**
  * Restart-durable artifact store backed by `artifact_handles`, `artifact_chunks`,
  * `artifact_chunks_fts` (FTS5 unicode61), and `CasBlobStore`.
@@ -437,6 +444,30 @@ class ArtifactHandleStore {
     blobs?: CasBlobStore
   ) {
     this.blobs = blobs ?? new CasBlobStore(db)
+  }
+
+  private linkArtifact(sessionId: string, handle: string, meta: ArtifactHandleMeta): void {
+    // Some tools spill before the execution ledger settles and supply no run id.
+    type ArtifactRun = { id: string; branch_id: string }
+    const run = meta.runId
+      ? this.db
+          .prepare<[string, string], ArtifactRun>(
+            'SELECT id, branch_id FROM runs WHERE session_id = ? AND id = ?'
+          )
+          .get(sessionId, meta.runId)
+      : this.db
+          .prepare<[string], ArtifactRun>(
+            "SELECT id, branch_id FROM runs WHERE session_id = ? AND status = 'running'"
+          )
+          .get(sessionId)
+    if (meta.runId && !run) throw new Error('Artifact run does not belong to this session.')
+    this.db
+      .prepare(
+        `INSERT INTO artifact_run_links(session_id, handle, branch_id, run_id, tool_name)
+       SELECT id, ?, COALESCE(?, active_branch_id), ?, ? FROM sessions WHERE id = ?
+       ON CONFLICT DO UPDATE SET tool_name = COALESCE(tool_name, excluded.tool_name)`
+      )
+      .run(handle, run?.branch_id ?? null, run?.id ?? null, meta.toolName ?? null, sessionId)
   }
 
   put(
@@ -452,6 +483,10 @@ class ArtifactHandleStore {
         )
         .get(sessionId, handle)
       if (existing) {
+        if (existing.blob_digest !== sha256Buffer(Buffer.from(text, 'utf8'))) {
+          throw new Error('The observation handle already belongs to different content.')
+        }
+        this.linkArtifact(sessionId, handle, meta)
         if (meta.runId || meta.toolCallId || meta.toolName) {
           this.db
             .prepare(
@@ -508,6 +543,7 @@ class ArtifactHandleStore {
           now
         )
 
+      this.linkArtifact(sessionId, handle, meta)
       const insertChunk = this.db.prepare(
         `INSERT INTO artifact_chunks (
            session_id, handle, chunk_index, start_line, end_line,
@@ -538,22 +574,22 @@ class ArtifactHandleStore {
     return { handle, blob }
   }
 
-  get(sessionId: string, handle: string): string | undefined {
-    const row = this.db
-      .prepare<[string, string], { blob_digest: string }>(
-        'SELECT blob_digest FROM artifact_handles WHERE session_id = ? AND handle = ?'
+  private visibleDigest(sessionId: string, handle: string): string | undefined {
+    return this.db
+      .prepare<[string, string, string], { blob_digest: string }>(
+        `SELECT h.blob_digest FROM artifact_handles h WHERE h.session_id = ? AND h.handle = ?
+          AND EXISTS (SELECT 1 ${visibleArtifactLink})`
       )
-      .get(sessionId, handle)
-    if (!row) return undefined
-    return this.blobs.getText(row.blob_digest)
+      .get(sessionId, handle, sessionId)?.blob_digest
+  }
+
+  get(sessionId: string, handle: string): string | undefined {
+    const digest = this.visibleDigest(sessionId, handle)
+    return digest === undefined ? undefined : this.blobs.getText(digest)
   }
 
   has(sessionId: string, handle: string): boolean {
-    return Boolean(
-      this.db
-        .prepare('SELECT 1 FROM artifact_handles WHERE session_id = ? AND handle = ?')
-        .get(sessionId, handle)
-    )
+    return this.visibleDigest(sessionId, handle) !== undefined
   }
 
   pinHandles(sessionId: string, handles: ReadonlySet<string>, checkpointId: string): number {
@@ -564,6 +600,7 @@ class ArtifactHandleStore {
       )
       let pinned = 0
       for (const handle of handles) {
+        if (!this.has(sessionId, handle)) continue
         pinned += stmt.run(checkpointId, sessionId, handle).changes
       }
       return pinned
@@ -583,41 +620,23 @@ class ArtifactHandleStore {
       ? Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.floor(requestedLimit)))
       : DEFAULT_SEARCH_LIMIT
 
-    const rows = options.handle
-      ? this.db
-          .prepare<[string, string, string, number], SearchChunkRow>(
-            `SELECT
-               c.handle,
-               h.tool_name,
-               c.start_line,
-               c.end_line,
-               snippet(artifact_chunks_fts, 0, '[', ']', '...', 24) AS snippet,
-               bm25(artifact_chunks_fts) AS rank
-             FROM artifact_chunks_fts
-             JOIN artifact_chunks c ON c.id = artifact_chunks_fts.rowid
-             JOIN artifact_handles h ON h.session_id = c.session_id AND h.handle = c.handle
-             WHERE artifact_chunks_fts MATCH ? AND c.session_id = ? AND c.handle = ?
-             ORDER BY rank ASC, c.chunk_index ASC
-             LIMIT ?`
-          )
-          .all(ftsQuery, sessionId, options.handle, limit)
-      : this.db
-          .prepare<[string, string, number], SearchChunkRow>(
-            `SELECT
-               c.handle,
-               h.tool_name,
-               c.start_line,
-               c.end_line,
-               snippet(artifact_chunks_fts, 0, '[', ']', '...', 24) AS snippet,
-               bm25(artifact_chunks_fts) AS rank
-             FROM artifact_chunks_fts
-             JOIN artifact_chunks c ON c.id = artifact_chunks_fts.rowid
-             JOIN artifact_handles h ON h.session_id = c.session_id AND h.handle = c.handle
-             WHERE artifact_chunks_fts MATCH ? AND c.session_id = ?
-             ORDER BY rank ASC, c.handle ASC, c.chunk_index ASC
-             LIMIT ?`
-          )
-          .all(ftsQuery, sessionId, limit)
+    // Filter before ranking and limiting, including when several runs share the same content.
+    const rows = this.db
+      .prepare<[string, string, string, string | null, string | null, number], SearchChunkRow>(
+        `SELECT h.handle, origin.tool_name, h.start_line, h.end_line,
+                snippet(artifact_chunks_fts, 0, '[', ']', '...', 24) AS snippet,
+                bm25(artifact_chunks_fts) AS rank
+         FROM artifact_chunks_fts
+         JOIN artifact_chunks h ON h.id = artifact_chunks_fts.rowid
+         JOIN artifact_run_links origin ON origin.rowid = (
+           SELECT a.rowid ${visibleArtifactLink}
+           ORDER BY a.tool_name IS NULL, a.rowid LIMIT 1
+         )
+         WHERE artifact_chunks_fts MATCH ? AND h.session_id = ? AND (? IS NULL OR h.handle = ?)
+         ORDER BY rank ASC, h.handle ASC, h.chunk_index ASC
+         LIMIT ?`
+      )
+      .all(sessionId, ftsQuery, sessionId, options.handle ?? null, options.handle ?? null, limit)
 
     return rows.map((row) => ({
       handle: row.handle,

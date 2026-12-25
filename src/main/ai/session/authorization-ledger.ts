@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { canonicalJson } from '@main/data/canonical-json'
 import { beginTx } from '@main/data/mvcc'
+import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { PermissionResponse } from '@mico/coding-agent/contracts'
 import * as z from 'zod'
@@ -529,6 +530,37 @@ class AuthorizationLedger {
     }
 
     return { valid: true, count: rows.length }
+  }
+
+  /** Only history on the current path can inform the next permission decision. */
+  listVisibleDecisions(sessionId: string) {
+    return this.#database.connection
+      .prepare<
+        [string, string],
+        Pick<AuthorizationDecisionRecord, 'toolName' | 'decision' | 'intent' | 'reason'>
+      >(
+        `SELECT d.tool_name AS toolName, d.decision, d.intent, d.reason
+       FROM authorization_decisions d JOIN sessions s ON s.id = d.session_id
+       WHERE d.session_id = ? AND (d.run_id IN (${visibleRuns}) OR (d.run_id IS NULL AND s.active_branch_id = 'main'))
+       ORDER BY d.tx_id DESC, d.rowid DESC LIMIT 24`
+      )
+      .all(sessionId, sessionId)
+      .reverse()
+  }
+
+  recentDecisions(sessionId: string) {
+    return this.#database.connection
+      .prepare<
+        [string],
+        Pick<
+          AuthorizationDecisionRecord,
+          'id' | 'toolName' | 'decision' | 'createdAt' | 'reason' | 'decisionSource' | 'rationale'
+        >
+      >(
+        `SELECT id, tool_name AS toolName, decision, created_at AS createdAt, reason, decision_source AS decisionSource, rationale
+       FROM authorization_decisions WHERE session_id = ? ORDER BY tx_id DESC, rowid DESC LIMIT 100`
+      )
+      .all(sessionId)
   }
 
   listDecisions(sessionId: string, limit?: number): AuthorizationDecisionRecord[] {

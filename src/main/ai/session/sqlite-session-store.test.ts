@@ -1097,6 +1097,54 @@ describe('SqliteSessionStore', () => {
     expect(service.listSessions()).toEqual([])
   })
 
+  it('user switches branches when tools spill results, then previews and searches follow the visible runs', async () => {
+    const { service, session } = await createSession()
+    const backing = service.getObservationBackingStore(session.id)
+    const spill = (text: string, toolName = 'Read'): string => {
+      const handle = computeArtifactHandle(text)
+      backing.put(handle, text, { toolName })
+      return handle
+    }
+    const first = startTurn(service, session)
+    const shared = spill('shared ancestor output')
+    completeRun(service, first)
+    const head = service.listBranches(session.id)[0].headNodeId
+    if (!head) throw new Error('Expected a completed branch head.')
+    const child = service.branchSession(session.id, head, { name: 'research' })
+    const second = startTurn(service, session, 'child')
+    const privateHandle = spill('private branch marker')
+    const repeated = spill('identical payload', 'Bash')
+    expect(backing.get(privateHandle)).toBe('private branch marker')
+    expect(backing.get(shared)).toBe('shared ancestor output')
+    completeRun(service, second)
+    service.switchBranch(session.id, 'main')
+
+    expect(backing.has(privateHandle)).toBe(false)
+    expect(backing.get(privateHandle)).toBeUndefined()
+    expect(backing.readLines(privateHandle, 1, 1)).toBeUndefined()
+    expect(backing.searchRegex(privateHandle, 'marker')).toBeUndefined()
+    expect(backing.search('marker')).toEqual([])
+    expect(backing.search('marker', { handle: privateHandle })).toEqual([])
+    expect(backing.pinHandles(new Set([privateHandle]), 'checkpoint')).toBe(0)
+    expect(service.readArtifactPreview({ sessionId: session.id, handle: privateHandle })).toBeNull()
+    expect(backing.has(repeated)).toBe(false)
+    const third = startTurn(service, session, 'main-again')
+    expect(() => backing.put(privateHandle, 'different content')).toThrow(/different content/)
+    expect(backing.has(privateHandle)).toBe(false)
+    const later = spill('parent after fork marker')
+    spill('identical payload', 'Grep')
+    completeRun(service, third)
+    expect(backing.search('marker', { limit: 1 })).toMatchObject([{ handle: later }])
+    expect(backing.search('identical')).toMatchObject([{ handle: repeated, toolName: 'Grep' }])
+    service.switchBranch(session.id, child.id)
+    expect(backing.get(later)).toBeUndefined()
+    expect(backing.search('identical')).toMatchObject([{ handle: repeated, toolName: 'Bash' }])
+    expect(backing.search('marker')).toMatchObject([{ handle: privateHandle }])
+    expect(service.readArtifactPreview({ sessionId: session.id, handle: shared })?.text).toBe(
+      'shared ancestor output'
+    )
+  })
+
   it('user settles a large tool output when recording steps, then CAS stores it once and FTS5 survives restart', async () => {
     const directory = await createTemporaryWorkspace('mico-cas-dedup-')
     const { database, runtime: service } = await createSessionStore({ directory })
@@ -1420,8 +1468,11 @@ describe('SqliteSessionStore', () => {
     })
 
     // New turn on 'experiment' advances experiment head while 'main' stays at forkNode.
+    const inherited = service.loadSession(session.id).messages
+    const inheritedReplay = service.previewTurn(session.id, 'check', secondPrompt).replayMessages
     const second = startTurn(service, session, 'turn-2', secondPrompt)
     completeRun(service, second)
+    expect(service.loadSession(session.id).messages.length).toBeGreaterThan(inherited.length)
     const branchesAfterTurn = service.listBranches(session.id)
     const mainBranch = branchesAfterTurn.find((item) => item.id === 'main')
     const expBranch = branchesAfterTurn.find((item) => item.id === branch.id)
@@ -1440,6 +1491,11 @@ describe('SqliteSessionStore', () => {
 
     // Switch back to main, reopen DB from disk, and verify constraints & folds persisted cleanly.
     service.switchBranch(session.id, 'main')
+    expect(service.loadSession(session.id).messages).toEqual(inherited)
+    expect(service.previewTurn(session.id, 'check', secondPrompt).replayMessages).toEqual(
+      inheritedReplay
+    )
+    expect(service.getCompactionSource(session.id)?.throughSequence).toBe(source.throughSequence)
     database.close()
     const reopenedDb = await openSessionDatabase(directory)
     const reopened = new SqliteSessionStore({ database: reopenedDb })

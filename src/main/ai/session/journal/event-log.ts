@@ -1,4 +1,5 @@
 import { canonicalJson } from '@main/data/canonical-json'
+import { visibleRuns } from '@main/data/sessions/branch-history'
 import { ArtifactHandleStore, CasBlobStore, type CasJsonValue } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import { type CheckpointEvents, SessionCheckpoints } from './checkpoints'
@@ -778,7 +779,7 @@ class SessionEventLog {
                 result_blob_digest, result_handle, trace_meta_json,
                 payload_digest, settled_seq
          FROM tool_ledger INDEXED BY tool_ledger_task_progress
-         WHERE session_id = ?
+         WHERE run_id IN (${visibleRuns})
            AND tool_name = 'RecordTaskProgress'
            AND is_error = 0
            AND state = 'settled'
@@ -794,7 +795,7 @@ class SessionEventLog {
         .prepare<[string], { applied_seq: number }>(
           `SELECT applied_seq
            FROM turn_steering
-           WHERE session_id = ? AND status = 'applied' AND applied_seq IS NOT NULL
+           WHERE run_id IN (${visibleRuns}) AND status = 'applied' AND applied_seq IS NOT NULL
            ORDER BY applied_seq DESC
            LIMIT 1`
         )
@@ -832,7 +833,7 @@ class SessionEventLog {
     return this.dependencies.database.connection
       .prepare<[string], RunRow & { failure_json: string | null }>(
         `SELECT * FROM runs
-         WHERE session_id = ? AND started_seq IS NOT NULL
+         WHERE id IN (${visibleRuns}) AND started_seq IS NOT NULL
          ORDER BY started_seq DESC LIMIT 1`
       )
       .get(sessionId)
@@ -845,7 +846,7 @@ class SessionEventLog {
       .prepare<[string], TurnTranscriptRow>(
         `SELECT id, ordinal, user_message_blob_digest, user_message_digest
          FROM turns
-         WHERE session_id = ?
+         WHERE id IN (SELECT turn_id FROM runs WHERE id IN (${visibleRuns}))
          ORDER BY ordinal ASC`
       )
       .all(sessionId)
@@ -854,7 +855,7 @@ class SessionEventLog {
         `SELECT id, turn_id, attempt, status,
                 final_message_blob_digest, final_message_digest, final_message_kind
          FROM runs
-         WHERE session_id = ?
+         WHERE id IN (${visibleRuns})
          ORDER BY attempt ASC`
       )
       .all(sessionId)
@@ -1077,7 +1078,7 @@ class SessionEventLog {
       >(
         `SELECT accepted_run.id, accepted_run.turn_id
          FROM runs AS accepted_run
-         WHERE accepted_run.session_id = ?
+         WHERE accepted_run.id IN (${visibleRuns})
            AND accepted_run.status IN ('completed', 'cancelled')
            AND accepted_run.terminal_seq IS NOT NULL
            AND (? IS NULL OR accepted_run.id <> ?)

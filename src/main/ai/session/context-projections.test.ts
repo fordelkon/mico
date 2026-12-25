@@ -704,6 +704,13 @@ describe('Session context projection persistence', () => {
     store.switchBranch(session.id, 'main')
     const mainOverview = store.getSessionContextProjections(session.id)
     expect(mainOverview.steps.map((step) => step.runId)).toEqual([mainRun.runId])
+    expect(
+      store.getStepContextProjectionDetail({
+        sessionId: session.id,
+        runId: forkedRun.runId,
+        stepIndex: 1
+      })
+    ).toBeNull()
 
     store.switchBranch(session.id, forkedBranch.id)
     expect(store.getSessionContextProjections(session.id).steps.map((step) => step.runId)).toEqual([
