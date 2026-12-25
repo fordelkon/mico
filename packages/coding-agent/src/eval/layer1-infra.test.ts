@@ -457,6 +457,13 @@ describe('layer1-infra: episode bundles, checkpoints, and cassettes', () => {
     expect(upgraded.regraded.visiblePassed).toBe(true)
     expect(upgraded.regraded.hiddenPassed).toBe(true)
     expect(upgraded.changed).toBe(true)
+    await expect(
+      regradeSavedEpisode(fixedBundle.episodeDir, { ...baseScenario, id: 'unrelated' })
+    ).rejects.toThrow(/scenario/i)
+    await appendFile(join(fixedBundle.episodeDir, 'workspace-snapshot.json'), ' ')
+    await expect(regradeSavedEpisode(fixedBundle.episodeDir, baseScenario)).rejects.toThrow(
+      /integrity/i
+    )
 
     // Case 2: Original trial passed, but stricter hidden test reveals an edge-case defect.
     const passedTrial = makeTrial({ sessionId: 'ep-regrade-strict', passed: true })
@@ -486,6 +493,11 @@ describe('layer1-infra: episode bundles, checkpoints, and cassettes', () => {
     expect(baseRegrade.originalPassed).toBe(true)
     expect(baseRegrade.regraded.passed).toBe(false)
     expect(baseRegrade.changed).toBe(true)
+    await appendFile(join(noSnapshotBundle.episodeDir, 'workspace-snapshot.json'), '{}')
+    expect((await verifyEpisodeIntegrity(noSnapshotBundle.episodeDir)).valid).toBe(false)
+    await expect(regradeSavedEpisode(noSnapshotBundle.episodeDir, baseScenario)).rejects.toThrow(
+      /integrity/i
+    )
   })
 
   it('user resumes from checkpoint jsonl when duplicates and truncated tails exist, then latest valid trials load cleanly', async () => {

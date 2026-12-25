@@ -91,16 +91,19 @@ function isStrayArtifactPath(relPath: string): boolean {
 async function runNodeTests(
   cwd: string,
   testFiles: readonly string[],
-  timeoutMs = DEFAULT_GRADE_TIMEOUT_MS
+  timeoutMs = DEFAULT_GRADE_TIMEOUT_MS,
+  namePattern?: string
 ): Promise<{
   passed: boolean
   verdict: EvalTriStateVerdict
   counts: TapTestCounts
   output: string
+  completed: boolean
 }> {
   if (testFiles.length === 0) {
     return {
       passed: false,
+      completed: false,
       verdict: 'UNMEASURABLE',
       counts: { total: 0, passed: 0, failed: 0, skipped: 0, todo: 0, passRate: null },
       output: 'FAIL: no test files supplied to grader (unmeasurable).'
@@ -109,7 +112,12 @@ async function runNodeTests(
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      ['--test', '--test-reporter=tap', ...testFiles],
+      [
+        '--test',
+        '--test-reporter=tap',
+        ...(namePattern ? [`--test-name-pattern=${namePattern}`] : []),
+        ...testFiles
+      ],
       {
         cwd,
         timeout: timeoutMs,
@@ -128,6 +136,21 @@ async function runNodeTests(
           counts.total === 0 &&
           (error.killed === true || stderr.trim().length > 0 || stdout.includes('TAP version'))
         const verdict: EvalTriStateVerdict = executedCrashOrTimeout ? 'FAIL' : rawVerdict.verdict
+        // Node counts a test file that cannot load as a failed test point, with an
+        // exitCode in its diagnostics. Inspect the full TAP before clipping the log.
+        const completed =
+          counts.total > 0 &&
+          counts.skipped === 0 &&
+          counts.todo === 0 &&
+          counts.total === counts.passed + counts.failed &&
+          /^# cancelled 0$/m.test(stdout) &&
+          (counts.failed === 0
+            ? error === null
+            : error?.code === 1 &&
+              !error.killed &&
+              !/^ +exitCode:/m.test(stdout) &&
+              (stdout.match(/^ +failureType: '(?:testCodeFailure|subtestsFailed)'$/gm)?.length ??
+                0) >= counts.failed)
         const combined = [stdout, stderr].filter(Boolean).join('\n').trim()
         const bounded =
           combined.length > MAX_GRADE_OUTPUT_CHARS
@@ -135,6 +158,7 @@ async function runNodeTests(
             : combined
         resolve({
           passed: verdict === 'PASS',
+          completed,
           verdict,
           counts,
           output: bounded
@@ -168,6 +192,15 @@ async function gradeScenarioWorkspace(
   agentWorkspaceDir: string,
   timeoutMs = DEFAULT_GRADE_TIMEOUT_MS
 ): Promise<EvalGradingResult> {
+  const { grading } = await runScenarioGrader(scenario, agentWorkspaceDir, timeoutMs)
+  return grading
+}
+
+async function runScenarioGrader(
+  scenario: EvalScenario,
+  agentWorkspaceDir: string,
+  timeoutMs: number
+): Promise<{ grading: EvalGradingResult; testsCompleted: boolean }> {
   const startedAt = performance.now()
   const editablePrefixes = scenario.editablePrefixes ?? DEFAULT_EDITABLE_PREFIXES
   const gradingDir = await mkdtemp(join(tmpdir(), 'mico-eval-grade-'))
@@ -259,9 +292,7 @@ async function gradeScenarioWorkspace(
 
     await writeFileTree(gradingDir, scenario.hiddenTests)
 
-    const visibleTestFiles = Object.keys(scenario.files)
-      .filter((relPath) => relPath.startsWith('test/') && relPath.endsWith('.test.mjs'))
-      .sort()
+    const visibleTestFiles = visibleTests(scenario)
     const hiddenTestFiles = Object.keys(scenario.hiddenTests)
       .filter((relPath) => relPath.endsWith('.test.mjs'))
       .sort()
@@ -343,7 +374,7 @@ async function gradeScenarioWorkspace(
       strayFiles: uniqueStray
     })
 
-    return {
+    const grading: EvalGradingResult = {
       passed,
       visiblePassed: visibleResult.passed,
       hiddenPassed: hiddenResult.passed,
@@ -364,6 +395,7 @@ async function gradeScenarioWorkspace(
       unifiedDiff,
       verdictReceipt
     }
+    return { grading, testsCompleted: visibleResult.completed && hiddenResult.completed }
   } finally {
     await rm(gradingDir, { recursive: true, force: true })
   }
@@ -379,12 +411,12 @@ async function verifyScenarioNegativeControl(
 ): Promise<{ failedAsExpected: boolean; grading: EvalGradingResult }> {
   const workspaceDir = await materializeScenarioWorkspace(scenario, 'mico-eval-neg-')
   try {
-    const grading = await gradeScenarioWorkspace(scenario, workspaceDir, timeoutMs)
+    const { grading, testsCompleted } = await runScenarioGrader(scenario, workspaceDir, timeoutMs)
     return {
       failedAsExpected:
-        !grading.passed &&
-        grading.verdict !== 'UNMEASURABLE' &&
-        (!grading.visiblePassed || !grading.hiddenPassed),
+        testsCompleted &&
+        grading.verdict === 'FAIL' &&
+        ((grading.visibleCounts?.failed ?? 0) > 0 || (grading.hiddenCounts?.failed ?? 0) > 0),
       grading
     }
   } finally {
@@ -415,8 +447,59 @@ async function captureEditableFilesSnapshot(
   return snapshot
 }
 
+function visibleTests(scenario: EvalScenario): string[] {
+  return Object.keys(scenario.files)
+    .filter((path) => path.startsWith('test/') && path.endsWith('.test.mjs'))
+    .sort()
+}
+
+/** Replay each completed turn on a clean fixture, without the hidden suite or future requirements. */
+async function gradeCumulativeTurns(
+  scenario: EvalScenario,
+  snapshots: readonly Readonly<Record<string, string>>[]
+): Promise<(EvalTriStateVerdict | 'NOT_RUN')[]> {
+  const prefixes = scenario.editablePrefixes ?? DEFAULT_EDITABLE_PREFIXES
+  const frozen = new Set((scenario.readonlyPaths ?? []).map(normalizeRelPath))
+  const base = Object.fromEntries(
+    Object.entries(scenario.files).filter(
+      ([path]) => !matchesEditablePrefix(path, prefixes) || frozen.has(normalizeRelPath(path))
+    )
+  )
+  const tests = visibleTests(scenario)
+  const verdicts: (EvalTriStateVerdict | 'NOT_RUN')[] = []
+  const turns: number[] = []
+  for (const [index] of (scenario.turns ?? []).entries()) {
+    turns.push(index + 1)
+    const snapshot = snapshots[index]
+    if (!snapshot) {
+      verdicts.push('NOT_RUN')
+      continue
+    }
+    const workspace = await materializeScenarioWorkspace(
+      { ...scenario, files: { ...base, ...snapshot } },
+      'mico-turn-grade-'
+    )
+    try {
+      const result = await runNodeTests(
+        workspace,
+        tests,
+        DEFAULT_GRADE_TIMEOUT_MS,
+        `^turn(${turns.join('|')}):`
+      )
+      // A renamed or missing checkpoint must not turn a shorter passing run into a full pass.
+      verdicts.push(
+        result.passed && result.counts.total !== turns.length ? 'UNMEASURABLE' : result.verdict
+      )
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  }
+  return verdicts
+}
+
 export {
   captureEditableFilesSnapshot,
+  gradeCumulativeTurns,
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl

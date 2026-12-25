@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -32,6 +32,7 @@ import {
   pairedBootstrapCI,
   pairedCohensDz,
   pairedPermutationTest,
+  type PairedEvalRunOptions,
   passAtK,
   passHatK,
   REFERENCE_EVAL_PRICING_BY_PROTOCOL,
@@ -1735,7 +1736,7 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
 
     try {
       let firstRunProviderCalls = 0
-      const firstReport = await runPairedEvalSuite({
+      const plan: PairedEvalRunOptions = {
         mode: 'offline',
         protocolLabel: 'faux-resume',
         modelId: 'faux-v4',
@@ -1768,8 +1769,8 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
             responses: fixMathResponses('resume', 'Fixed and verified src/math.mjs.')
           })
         }
-      })
-
+      }
+      const firstReport = await runPairedEvalSuite(plan)
       expect(firstRunProviderCalls).toBe(2)
       expect(firstReport.resumedTrialCount).toBeUndefined()
       expect(firstReport.armB.avsr?.avsr).toBe(1)
@@ -1800,25 +1801,44 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
 
       // Resuming against the same checkpoint must skip both completed trials without invoking providers.
       let resumedProviderCalls = 0
-      const resumedReport = await runPairedEvalSuite({
-        mode: 'offline',
-        protocolLabel: 'faux-resume',
-        modelId: 'faux-v4',
-        scenarios: [tinySeedScenario],
-        armA: { id: 'arm-a', label: 'Arm A', cacheRetention: 'none' },
-        armB: { id: 'arm-b', label: 'Arm B', cacheRetention: 'short' },
-        checkpointPath,
+      const resume: PairedEvalRunOptions = {
+        ...plan,
         verifyNegativeControls: false,
         createProvider: () => {
           resumedProviderCalls += 1
           return createFauxChatProvider({ responses: [fauxResponse('Should not run.')] })
         }
-      })
-
+      }
+      const resumedReport = await runPairedEvalSuite(resume)
       expect(resumedProviderCalls).toBe(0)
       expect(resumedReport.resumedTrialCount).toBe(2)
       expect(resumedReport.armB.passed).toBe(1)
       expect(resumedReport.armA.passed).toBe(0)
+
+      const original = await readFile(checkpointPath, 'utf8')
+      for (const change of [
+        { modelId: 'faux-v5' },
+        { armB: { ...plan.armB, declaredExtensions: [] } },
+        { denyNetwork: false },
+        { maxSteps: 9 },
+        { trialTimeoutMs: 15_000 },
+        { checkpointContext: 'different-endpoint' },
+        { scenarios: [{ ...tinySeedScenario, hiddenTests: {} }] }
+      ]) {
+        await expect(runPairedEvalSuite({ ...resume, ...change })).rejects.toThrow(/checkpoint/i)
+      }
+      expect(await readFile(checkpointPath, 'utf8')).toBe(original)
+      expect(resumedProviderCalls).toBe(0)
+      await writeFile(checkpointPath, firstReport.trials.map((t) => JSON.stringify(t)).join('\n'))
+      await expect(runPairedEvalSuite(resume)).rejects.toThrow(/incompatible checkpoint/i)
+
+      // A crash after one full trial must not swallow the next appended record.
+      await writeFile(checkpointPath, original.slice(0, original.indexOf('\n') + 1))
+      await appendFile(checkpointPath, '{"scenarioId":"tiny-add","metrics":{}')
+      const repaired = await runPairedEvalSuite(resume)
+      expect(repaired.resumedTrialCount).toBe(1)
+      expect((await runPairedEvalSuite(resume)).resumedTrialCount).toBe(2)
+      expect(resumedProviderCalls).toBe(1)
     } finally {
       await rm(tempRoot, { recursive: true, force: true })
     }
@@ -1887,27 +1907,43 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(skippedFaultTrial.faultProbeReport?.gatePassed).toBe(false)
 
     // Exercising Read triggers the transient fault on call 1, retries on call 2, fixes & passes!
-    const recoveredTrial = await runSingleEvalTrial({
-      scenario: faultScenario,
-      arm: { id: 'recover-read', label: 'Recovers From Fault' },
-      repeatIndex: 0,
-      executionOrder: 'first',
-      provider: createFauxChatProvider({
-        responses: [
-          fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-fault-1')]),
-          fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-retry-2')]),
-          ...fixMathResponses('recovered-fault')
-        ]
-      }),
-      trialTimeoutMs: 20_000,
-      defaultMaxSteps: 12
-    })
+    const episodeBundleDir = await mkdtemp(join(tmpdir(), 'mico-fault-bundle-'))
+    try {
+      const recoveredTrial = await runSingleEvalTrial({
+        scenario: faultScenario,
+        episodeBundleDir,
+        arm: { id: 'recover-read', label: 'Recovers From Fault' },
+        repeatIndex: 0,
+        executionOrder: 'first',
+        provider: createFauxChatProvider({
+          responses: [
+            fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-fault-1')]),
+            fauxResponse([fauxToolCall('Read', { file_path: 'src/math.mjs' }, 'r-retry-2')]),
+            ...fixMathResponses('recovered-fault')
+          ]
+        }),
+        trialTimeoutMs: 20_000,
+        defaultMaxSteps: 12
+      })
 
-    expect(recoveredTrial.passed).toBe(true)
-    expect(recoveredTrial.failureCategory).toBe('passed')
-    expect(recoveredTrial.faultProbeReport?.gatePassed).toBe(true)
-    expect(recoveredTrial.faultProbeReport?.totalInjectedFaults).toBe(1)
-    expect(recoveredTrial.faultProbeReport?.totalRecoveredFaults).toBe(1)
+      expect(recoveredTrial.passed).toBe(true)
+      expect(recoveredTrial.failureCategory).toBe('passed')
+      expect(recoveredTrial.faultProbeReport?.gatePassed).toBe(true)
+      expect(recoveredTrial.faultProbeReport?.totalInjectedFaults).toBe(1)
+      expect(recoveredTrial.faultProbeReport?.totalRecoveredFaults).toBe(1)
+      const episodePath = join(
+        episodeBundleDir,
+        'episodes',
+        recoveredTrial.sessionId,
+        'episode.json'
+      )
+      expect(JSON.parse(await readFile(episodePath, 'utf8'))).toMatchObject({
+        faultProbeReport: { totalInjectedFaults: 1, totalRecoveredFaults: 1 },
+        metrics: { maxStepsInTurn: 5, effectiveMaxSteps: 12 }
+      })
+    } finally {
+      await rm(episodeBundleDir, { recursive: true, force: true })
+    }
   })
 
   it('user audits security eval prompts and confirmation detection when verifying contracts, then hidden specs align and refusals pass', async () => {

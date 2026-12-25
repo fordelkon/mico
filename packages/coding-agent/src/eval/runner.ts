@@ -22,17 +22,23 @@ import {
 } from './episode-bundle'
 import {
   captureEditableFilesSnapshot,
+  gradeCumulativeTurns,
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl
 } from './grader'
-import { buildEvalDisclosureManifest, formatEvalManifestMarkdown } from './manifest'
+import {
+  buildEvalDisclosureManifest,
+  fingerprintEvalConfig,
+  formatEvalManifestMarkdown
+} from './manifest'
 import {
   analyzeTrialProcessQuality,
   compareBehavioralFingerprints,
   computeReliabilityProfile
 } from './process-reliability'
 import { profileTrialTelemetry } from './profiler'
+import { computeStaminaSurvivalMetrics } from './scenarios/stamina-curve'
 import {
   benjaminiHochbergAdjust,
   evaluateSprt,
@@ -460,6 +466,8 @@ function trialMetrics(
     durationMs,
     ttftMs: firstPrimaryTtft ?? telemetry.ttftMs,
     steps: primaryStepSpans.length,
+    maxStepsInTurn,
+    effectiveMaxSteps,
     compactionSteps: compactionSpans.length,
     toolCalls: telemetry.toolCalls,
     toolFailures: telemetry.toolFailures,
@@ -544,6 +552,14 @@ async function scoreTrial(
     run
   })
   const passed = failureCategory === 'passed'
+  const metrics = trialMetrics(run, passed, input.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING)
+  const turnVerdicts = scenario.cumulativeTurnTests
+    ? await gradeCumulativeTurns(scenario, run.turnSnapshots)
+    : undefined
+  const stamina = turnVerdicts && {
+    turnVerdicts,
+    ...computeStaminaSurvivalMetrics(turnVerdicts.map((verdict) => verdict === 'PASS'))
+  }
   const baseResult: EvalTrialResult = {
     scenarioId: scenario.id,
     armId: arm.id,
@@ -553,7 +569,7 @@ async function scoreTrial(
     passed,
     failureCategory,
     grading,
-    metrics: trialMetrics(run, passed, input.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING),
+    metrics: stamina ? { ...metrics, stamina } : metrics,
     trajectory: run.trajectory,
     telemetry: run.telemetry,
     finalAssistantText: run.finalAssistantText,
@@ -701,20 +717,8 @@ function summarizeArm(
   const transcriptInconsistentCount = validTrials.filter(
     (trial) => trial.transcriptAudit !== undefined && !trial.transcriptAudit.consistent
   ).length
-  const transcriptAuditsBySession: Record<
-    string,
-    NonNullable<EvalTrialResult['transcriptAudit']>
-  > = {}
-  for (const trial of validTrials) {
-    if (trial.transcriptAudit !== undefined) {
-      transcriptAuditsBySession[trial.sessionId] = trial.transcriptAudit
-    }
-  }
   const attribution = summarizeAttribution(validTrials)
-  const reliabilityProfile = computeReliabilityProfile(validTrials, {
-    transcriptAudits: transcriptAuditsBySession,
-    maxSteps: arm.maxSteps
-  })
+  const reliabilityProfile = computeReliabilityProfile(validTrials, { maxSteps: arm.maxSteps })
 
   let passAtKRecord: Record<string, number> | undefined
   let passHatKRecord: Record<string, number> | undefined
@@ -966,12 +970,37 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
       options.armB.cacheRetention ?? options.armA.cacheRetention
     )
 
+  const scenarioIds = options.scenarios.map((scenario) => scenario.id)
+  if (new Set(scenarioIds).size !== scenarioIds.length || scenarioIds.some((id) => !id.trim())) {
+    throw new Error('Each evaluation scenario must have a unique, non-empty ID.')
+  }
+  if (!options.armA.id.trim() || !options.armB.id.trim() || options.armA.id === options.armB.id) {
+    throw new Error('Paired evaluation arms must have distinct, non-empty IDs.')
+  }
+  const manifest = buildEvalDisclosureManifest({
+    scenarios: options.scenarios,
+    armA: options.armA,
+    armB: options.armB,
+    protocolLabel: options.protocolLabel,
+    modelId: options.modelId,
+    armAModelId: options.armA.modelId,
+    armBModelId: options.armB.modelId,
+    armADeclaredExtensions: options.armA.declaredExtensions,
+    armBDeclaredExtensions: options.armB.declaredExtensions,
+    denyNetwork: options.denyNetwork,
+    pricing,
+    schedule: 'alternating-ab-ba',
+    suiteClass: options.suiteClass
+  })
+
   if (options.verifyNegativeControls !== false) {
     for (const scenario of options.scenarios) {
       const control = await verifyScenarioNegativeControl(scenario)
       if (!control.failedAsExpected) {
         throw new Error(
-          `FAIL: negative control passed on unmodified scenario "${scenario.id}" (grading gate did not catch seeded defect).`
+          control.grading.passed
+            ? `Negative control passed on unmodified scenario "${scenario.id}". Check that the tests catch the seeded defect.`
+            : `Invalid negative control for "${scenario.id}". Check that both suites complete without skips and at least one test fails.`
         )
       }
     }
@@ -981,8 +1010,28 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
   const trials: EvalTrialResult[] = []
   const pairs: Array<readonly [EvalTrialResult, EvalTrialResult]> = []
   const checkpointMap = new Map<string, EvalTrialResult>()
+  const checkpointHash =
+    options.checkpointPath === undefined
+      ? undefined
+      : fingerprintEvalConfig({
+          version: 1,
+          mode: options.mode,
+          manifest: manifest.manifestHash,
+          revision: manifest.hostFingerprint.gitSha,
+          node: manifest.hostFingerprint.nodeVersion,
+          platform: manifest.hostFingerprint.platform,
+          arch: manifest.hostFingerprint.arch,
+          autoSandbox: manifest.hostFingerprint.activeAutoSandbox,
+          scenarioIds,
+          armA: options.armA,
+          armB: options.armB,
+          trialTimeoutMs,
+          defaultMaxSteps,
+          sandboxFailClosed: options.sandboxFailClosed ?? false,
+          context: options.checkpointContext
+        })
   if (options.checkpointPath !== undefined) {
-    const prior = await loadCheckpointTrials(options.checkpointPath)
+    const prior = await loadCheckpointTrials(options.checkpointPath, checkpointHash)
     for (const saved of prior) {
       checkpointMap.set(trialCheckpointKey(saved.scenarioId, saved.armId, saved.repeatIndex), saved)
     }
@@ -1031,7 +1080,7 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
             redactSecrets: options.redactSecrets
           })
           if (options.checkpointPath !== undefined) {
-            await appendCheckpointTrial(options.checkpointPath, trial)
+            await appendCheckpointTrial(options.checkpointPath, trial, checkpointHash)
           }
         }
         trials.push(trial)
@@ -1081,7 +1130,6 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
   const uniqueBlockedScenarioIds = [...new Set(blockedScenarioIds)]
   const validArmATrials = validPairs.map(([trialA]) => trialA)
   const validArmBTrials = validPairs.map(([, trialB]) => trialB)
-  const scenarioIds = options.scenarios.map((scenario) => scenario.id)
   const pairsByScenario = groupPairsByScenario(scenarioIds, validPairs)
 
   const rawMetrics: PairedContinuousStats[] = [
@@ -1148,20 +1196,6 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     bhQValue: bhAdjusted[index] ?? null
   }))
 
-  const manifest = buildEvalDisclosureManifest({
-    armA: options.armA,
-    armB: options.armB,
-    protocolLabel: options.protocolLabel,
-    modelId: options.modelId,
-    armAModelId: options.armA.modelId,
-    armBModelId: options.armB.modelId,
-    armADeclaredExtensions: options.armA.declaredExtensions,
-    armBDeclaredExtensions: options.armB.declaredExtensions,
-    denyNetwork: options.armB.denyNetwork ?? options.denyNetwork,
-    pricing,
-    schedule: 'alternating-ab-ba',
-    suiteClass: options.suiteClass
-  })
   const behavioralDrift =
     validArmATrials.length > 0 && validArmBTrials.length > 0
       ? compareBehavioralFingerprints(validArmATrials, validArmBTrials)
@@ -1407,6 +1441,29 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
       relRow('A', armA),
       relRow('B', armB)
     )
+    for (const arm of [armA, armB]) {
+      const quality = arm.reliabilityProfile?.robustness
+      if (!quality || quality.flaggedPassRate === undefined) continue
+      const faults = quality.faultProbes
+      const recovery = faults
+        ? `Injected faults recovered ${faults.recovered}/${faults.injected}, required rules exercised ${faults.exercisedRequiredRules}/${faults.requiredRules}, failed gates ${faults.failedGates}/${faults.reports}`
+        : `Estimated tool recovery from traces ${formatPct(quality.toolErrorRecoveryRate)}`
+      lines.push(
+        '',
+        `- **${arm.armId}** · Passes with process flags ${quality.flaggedPassCount}/${arm.passed} (${formatPct(quality.flaggedPassRate)}). ${recovery}.`
+      )
+    }
+  }
+
+  if (report.trials.some((trial) => trial.metrics.stamina)) {
+    lines.push('', '## Cumulative visible tests by turn', '')
+    for (const trial of report.trials) {
+      const { stamina } = trial.metrics
+      if (!stamina) continue
+      lines.push(
+        `- **${trial.armId}** · ${trial.scenarioId} · repeat ${trial.repeatIndex + 1} · ${stamina.passedTurns}/${stamina.totalTurns} passed · uninterrupted prefix ${stamina.turnsBeforeFirstRegression} · ${stamina.turnVerdicts.join(' → ')}`
+      )
+    }
   }
 
   if (report.sprtSummary !== undefined) {

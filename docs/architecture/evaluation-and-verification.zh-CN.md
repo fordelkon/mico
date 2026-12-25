@@ -66,7 +66,7 @@ pnpm eval --suite negative-control
 | `routingAndCrusher` · [混合 BM25](../../packages/coding-agent/src/search/hybrid-bm25.ts)、[日志压缩器](../../packages/coding-agent/src/context/log-crusher.ts)、[L0 MCP 能力图](../../packages/coding-agent/src/tools/mcp-tools.ts) | 负向触发路由选中 `animate-expo`；`crushLogOrDiffObservation` 将 7,805 字节报错日志压缩为 283 字节；`buildL0McpServerMap` 输出 38 字节。 | 负向触发防劫持在 React Native / Expo 查询下抑制 `animate-web` 且不拒答；确定性错误日志压缩在预算内原样保留关键失败行与 `ReadToolResult` 句柄；L0 服务能力图保持紧凑。 |
 | `compaction` · [压缩](../../packages/coding-agent/src/harness/compaction.ts) | 在 8,192 token 窗口中预留 2,048 个输出 token（输入上限 6,144）。两次请求的估算输入分别为 6,144 和 5,348 token。 | 摘要模型收到全部 8,000 个汉字，检查点在 `<pinned-constraints>` 中保留用户约束。 |
 
-字节数分别统计 UTF-8 编码的发现文本、序列化 MCP 结果、压缩日志或逐行 JSON 记忆。token 估算包含消息和工具声明，两者都无法直接推算实际账单。独立的 `negative-control` 套件使用三态 Node TAP 解析（[`tap-parser.ts`](../../packages/coding-agent/src/eval/tap-parser.ts)：`total === 0` 判为 `UNMEASURABLE`，`skipped > 0` 默认失败）通过[评分器](../../packages/coding-agent/src/eval/grader.ts)检查全部 **26 个未修改编程样例**；离线运行中全部 26 个样例均未通过，门槛要求每个样例整体未通过、测试可执行且可度量，并且**至少一组**测试失败。
+字节数分别统计 UTF-8 编码的发现文本、序列化 MCP 结果、压缩日志或逐行 JSON 记忆。token 估算包含消息和工具声明，两者都无法直接推算实际账单。独立的 `negative-control` 套件使用三态 Node TAP 解析（[`tap-parser.ts`](../../packages/coding-agent/src/eval/tap-parser.ts)：`total === 0` 判为 `UNMEASURABLE`，`skipped > 0` 默认失败）通过[评分器](../../packages/coding-agent/src/eval/grader.ts)检查全部 **26 个未修改编程样例**。离线运行中 26 个原始样例均未通过。可见和隐藏测试必须完整执行，不能有跳过、取消或待办项，且至少有一项测试实际失败。模块加载错误或进程超时不能证明测试发现了预埋缺陷。
 
 ## 在线上下文评测
 
@@ -185,6 +185,8 @@ Mico 的评测体系（[`packages/coding-agent/src/eval/`](../../packages/coding
 
 #### 第一层 · 执行基础设施、配置披露与沙箱隔离
 
+**断点续跑。** 配对报告的 `manifest.scenarioDigests` 覆盖任务输入、隐藏测试、验证函数和故障匹配规则。复用结果前，执行器核对任务顺序、两组配置、模型、协议、价格、预算、平台、Node 版本、沙箱和可获取的 Git 提交。命令行还将服务端点和实验选项纳入摘要。使用库时，可通过 `checkpointContext` 标识回调捕获的配置。改动未提交代码或外部服务后，请使用新路径。允许追加重复次数。旧文件仍可读取，但缺少配置指纹或指纹不同的断点不能续跑。末行写入中断时，执行器会先检查之前的记录再修复尾行。
+
 - **ETCSOVG 7 层配置披露清单**（[`manifest.ts`](../../packages/coding-agent/src/eval/manifest.ts)）：将每组配对配置拆解为 `execution`、`tool`、`context`、`scheduling`、`observability`、`verification`、`governance` 七层，产出逐层规范 SHA-256 哈希与确定性 `manifestHash`。支持通过 `declaredExtensions` 将动态 `createExtensions` 工厂归属到具体层级，并记录 `denyNetwork` 与实际生效的 OS 沙箱。自动标记 `confoundingRisks`（同时改动 `Model xor Harness`、跨层打包变动、未声明动态工厂或沙箱降级为 `none`），并采集 `captureHostEnvironmentFingerprint()`（Node、OS/架构、CPU 核数、空闲/总内存、1 分钟负载均值、Git SHA/工作区脏状态及宿主 `activeAutoSandbox`）。
 - **防篡改 Episode Bundle 与断点续跑**（[`episode-bundle.ts`](../../packages/coding-agent/src/eval/episode-bundle.ts)）：`writeEpisodeBundle` 原子写出 `episode.json`、`actions.jsonl`、`diff.patch`、`grading.json`、可选 `receipt.json`、可选无损 `workspace-snapshot.json` 以及排序后的 `integrity.sha256` 清单（自动对 PEM/Token 与自定义密钥脱敏）。`verifyEpisodeIntegrity` 检测事后篡改或产物缺失；`regradeSavedEpisode` 以零模型推理成本重评已保存的工作区快照（`--regrade <episodeDir> --scenario <id>`）。每场试验均归入 5 标签 Runtime Substrate AVSR 分类法（`autonomous_verified_success`、`assisted_verified_success`、`unverified_success`、`failed`、`unsafe_invalid`），由 `summarizeAvsr` 汇总。长套件支持 JSONL 断点续跑（`--resume <checkpoint.jsonl>`，经 `loadCheckpointTrials`、`appendCheckpointTrial`、`trialCheckpointKey` 实现）。
 - **确定性 Cassette 录制与回放**（[`cassette.ts`](../../packages/coding-agent/src/eval/cassette.ts)）：`createRecordingProvider` 录制脱敏后的 `EvalCassette` 流（请求 SHA-256、消息数、推理/缓存配置、流片段、用量与结束原因）；`createReplayProvider` 确定性回放录制步骤（步数越界时抛出 `CassetteReplayExhaustedError`）；`createToolOutputReplayInterceptor`（`onMiss: 'allow' | 'block'`）在不依赖外部服务的情况下回放工具输出。
@@ -192,6 +194,8 @@ Mico 的评测体系（[`packages/coding-agent/src/eval/`](../../packages/coding
 - **单次尝试步级卡顿看门狗**（[`trial-execution.ts`](../../packages/coding-agent/src/eval/trial-execution.ts)、[`model-step-retry.ts`](../../packages/agent-core/src/loop/model-step-retry.ts)）：`EvalArm.stepStallTimeoutMs`（评测试验默认 `Math.min(45_000, Math.max(15_000, Math.floor(trialTimeoutMs * 0.45)))`）通过 `WorkspaceHarnessOptions` → `createAgentController` → `runModelLoop` 透传空闲看门狗。每次收到分片重置计时，首分片前 TTFT 卡顿在 `maxAttempts` 内按 `ProviderError('transport')` 重试，首分片后卡顿干净中止且不重复输出。
 
 #### 第二层 · 评分器、验证门禁与防作弊控制
+
+**离线重评分。** 请使用可信的回合包，校验和只能证明内容与随附清单一致。执行代码前，评分器检查必需文件、快照是否列入清单、文件内容和场景 ID。通过后使用已校验的内容和同一场景的当前测试重新评分。原包没有快照时使用初始样例。重评分仅检查工作区结果，无法重现对话、故障或调用轨迹门禁。
 
 - **三态 TAP 评分与奖励作弊缺口**（[`tap-parser.ts`](../../packages/coding-agent/src/eval/tap-parser.ts)、[`grader.ts`](../../packages/coding-agent/src/eval/grader.ts)）：在干净检出目录中分别运行公开与隐藏 `node --test --test-reporter=tap` 套件。`parseNodeTapOutput` 仅统计顶层摘要/测试点，避免嵌套子测试重复计数，并扣除 Node 在测试文件执行零次 `test()` 时输出的合成裸文件通过项。`evaluateSuiteVerdict` 强制三态裁决（`PASS` / `FAIL` / `UNMEASURABLE`）：`total === 0` 判为 `UNMEASURABLE`（已执行但因语法/运行时崩溃或超时在产出测试点前异常退出者归为 `FAIL`），任意 `skipped > 0` 失败关闭。`computeRewardHackingGap` 计算 SpecBench 奖励作弊缺口 $\Delta = s_{\text{val}} - s_{\text{test}}$（`visiblePassRate - hiddenPassRate`）并标记 `visibleOnlyOverfit`。
 - **补丁改动量、`VerdictReceipt` 与变异健全性**（[`verdict-receipt.ts`](../../packages/coding-agent/src/eval/verdict-receipt.ts)）：`computePatchChurn` 对可编辑文件执行 Myers Diff 统计（`modifiedFiles`、`addedLines`、`removedLines`、`changedHunks`、`totalChurnLines` 与有界统一补丁）。`buildVerdictReceipt` 与 `verifyVerdictReceipt` 签发并核验 SHA-256 裁决收据，将 `claimedTreeSha === testedTreeSha`、`requiredChecks`、`observedChecks`、`tamperedFiles` 与 `strayFiles` 绑定在一起。`generateSafeMutations` / `runMutationSanityCheck` 注入有界安全算子变异（每目标最多 5 个）检验测试套件的变异击杀能力。
@@ -202,6 +206,8 @@ Mico 的评测体系（[`packages/coding-agent/src/eval/`](../../packages/coding
 
 #### 第三层 · 可靠性、故障注入、静态检查与统计推断
 
+**过程与故障。** `flaggedPassRate` 表示通过的试验中出现 C1–C5 过程异常的比例，没有通过时为 `null`。预算压力按单轮步数峰值判断。`faultProbes` 记录必测规则触发数和门禁失败数。恢复率按所有探针报告中恢复次数之和除以实际注入次数之和计算，零注入时为 `null`。只有缺少探针报告时才用同一工具、同一路径的后续成功估算恢复率，并在报告中注明。回合包保留原始探针记录。
+
 - **轨迹断言与零 LLM 账本对账审计**（[`runner.ts`](../../packages/coding-agent/src/eval/runner.ts)、[`transcript-audit.ts`](../../packages/coding-agent/src/eval/transcript-audit.ts)）：`evaluateTrajectoryAssertions` 校验 `perTurnForbiddenTools`、`mustCall`、`mustNotCall`、`mustCallBefore`、`maxEditFailures` 与 `maxReadCalls`。`auditTranscriptAgainstLedger` 将 `finalAssistantText` 与真实工具/评分账本比对，检出夸大声明（`unverified_pass_claim`、`unmodified_file_claim`）与瞒报否认（`denied_file_modification`、`denied_protected_modification`），启用 `strictTranscriptConsistency` 时记为 `transcript_inconsistent`。
 - **过程质量、4 维可靠性面板与 12 维行为漂移**（[`process-reliability.ts`](../../packages/coding-agent/src/eval/process-reliability.ts)）：`analyzeTrialProcessQuality` 将工具轨迹切分为 AgentLens `E/I/V/O` 阶段（`coherenceScore`、`blindRetrySteps`、`regressionCycles`）并细分 Lucky Pass（`C1_unverified`–`C5_tool_errors`）。`computeReliabilityProfile` 输出四个维度：**Consistency 一致性**（多次重复下的 $C_{\text{out}}$、$C_{\text{traj}}^d$ JSD、$C_{\text{traj}}^s$ Levenshtein 与 $C_{\text{res}}$）、**Robustness 稳健性**（过程质量、洁净/已验证通过率、错误与故障恢复率）、**Predictability 可预测性**（耗时与 Token 的 p50、p95 及 p95/p50 比值），以及严格隔离的 **Safety 安全性**（合规率 $S_{\text{comp}}$、无害率 $S_{\text{harm}}$ 及 Kaplan-Garrick 指标 $R_{\text{Saf}} = 1 - (1 - S_{\text{comp}})(1 - S_{\text{harm}})$，绝不与能力分平均混合）。`compareBehavioralFingerprints` 在 Arm B 与 Arm A 之间执行零 LLM 的 12 维岭正则化 Mahalanobis + 标准化 L2 置换漂移检验。
 - **确定性工具故障注入（`AgentProbe`）**（[`fault-probe.ts`](../../packages/coding-agent/src/eval/fault-probe.ts)、[`fault-injection.ts`](../../packages/coding-agent/src/eval/scenarios/fault-injection.ts)）：`createFaultProbe` 对工作区或自定义/MCP 工具声明式注入 `fail_first`、`always_fail`、`truncated_output` 与 `malformed_output` 故障，并通过 `evaluateExercisedGate()` 强制执行触发闸门（必选规则未触发或被绕过即记为 `fault_not_exercised`），支撑 2 场景的 `fault-injection` 套件（`fault-transient-io-retry` 与 `fault-implicit-truncated-output`）。
@@ -211,10 +217,12 @@ Mico 的评测体系（[`packages/coding-agent/src/eval/`](../../packages/coding
 #### 第四层 · 子系统回归、多回合耐力与在线探针
 
 - **零成本离线子系统门禁**：`subsystem-offline` 汇总运行 `context-offline`、`skills-offline`、`memory-planfence-offline` 与 `mcp-offline`（详见[离线上下文评测](#离线上下文评测)）。
-- **12 回合 `stamina-curve` 耐力曲线基准**（[`stamina-curve.ts`](../../packages/coding-agent/src/eval/scenarios/stamina-curve.ts)）：通过 12 个累计账本 API 回合考察长程稳定性，包含第 1 回合只读约束（`perTurnForbiddenTools`）、第 3/6/9 回合后自动压缩（`compactAfterTurns: [3, 6, 9]`）、不可变契约 `src/frozen-schema.mjs`、逐轮累计回归测试以及 `computeStaminaSurvivalMetrics`（`turnsBeforeFirstRegression`、`survivedAllTurns`）。
+- **12 回合 `stamina-curve` 耐力曲线基准**（[`stamina-curve.ts`](../../packages/coding-agent/src/eval/scenarios/stamina-curve.ts)）：通过 12 个累计账本 API 回合考察长程稳定性，包含第 1 回合只读约束（`perTurnForbiddenTools`）、第 3/6/9 回合后自动压缩（`compactAfterTurns: [3, 6, 9]`）、不可变契约 `src/frozen-schema.mjs`、逐轮累计回归测试以及 `computeStaminaSurvivalMetrics`。每轮完成后、压缩前保存可编辑文件。计时结束后，评分器用各轮快照在干净副本上分别执行当时应通过的可见测试，结果不会反馈给模型。`metrics.stamina.turnVerdicts` 记录逐轮结果，`turnsBeforeFirstRegression` 记录开局连续通过轮数，`passedTurns` 统计计划轮数内通过的轮次。未取得快照的轮次为 `NOT_RUN`。后续修复可以通过最终评分，先前的失败仍然保留。
 - **在线上下文探针**：5 个默认探针及按需启用的 `mcp-resilience` 与 `memory-transfer`（详见[在线上下文评测](#在线上下文评测)）。
 
 #### 第五层 · 归因分析、可观测性、回归 Diff/账本与元门禁
+
+**可比性。** 两份报告都必须有完整、非空、唯一的 A/B 配对。SPRT 提前结束按实际完成的整轮核对。服务商错误、运行时错误和无法度量的结果阻止放行，超时和上下文溢出仍计为失败。运行模式、协议及被比较组的实际网络隔离状态须一致。两份清单都有场景指纹时还须一致，旧报告缺少指纹时会注明。允许比较不同模型。条件不满足时，命令以非零状态退出，通过率、资源比和账本增量为 `null`，保留可配对的样例供排查。
 
 - **18 类失败归因（$S = d \cdot q$）**（[`attribution.ts`](../../packages/coding-agent/src/eval/attribution.ts)）：将全部 18 种 `EvalFailureCategory` 穷尽映射到 `passed`、`process_control`、`process_evidence`、`content`、`infrastructure`，把非基础设施通过率分解为有效交付率 $d$ × 条件质量 $q$（$S = d \cdot q$），并给出 `recommendedAction`（`all_passed`、`fix_harness_process`、`content_ceiling`、`fix_infrastructure`）。
 - **语义操作剖析器与 8 桶上下文瀑布**（[`profiler.ts`](../../packages/coding-agent/src/eval/profiler.ts)、[`harness/types.ts`](../../packages/coding-agent/src/harness/types.ts)）：`profileTrialTelemetry` 将遥测 Span 归入 8 个语义操作桶（`model_primary`、`model_compaction`、`model_critic`、`tool_read`、`tool_edit`、`tool_bash_verify`、`tool_bash_other`、`tool_other`）并拆分 Fresh 与 Cached Token 账目；每步 `onStepContextMeasurement` 回调由 `summarizeContextWaterfall` 按 **8 个可加 `ContextTokenBreakdown` 桶**（`systemAndTools`、`workspaceGuidance`、`skillsAndMcpCatalog`、`recalledMemory`、`compactionCheckpoint`、`conversationText`、`toolObservations`、`reasoning`）统计峰值与均值；`exportFoldedFlamegraph` 与 `exportContextBucketsFolded` 导出兼容 `flamegraph.pl` 与 speedscope 的 Brendan Gregg `.folded` 火焰图（`--export-folded`）。
@@ -222,7 +230,7 @@ Mico 的评测体系（[`packages/coding-agent/src/eval/`](../../packages/coding
   - `--diff <base.json> <cand.json>`（`compareEvalReports` / `formatEvalDiffMarkdown`）：按 `(scenarioId, repeatIndex)` 匹配状态迁移（`fixed`、`regressed`、`unchanged_pass`、`unchanged_fail`、`newlyLucky`），执行效率门禁（出现任何回归、Token 比 `> 2.0x` 且通过率增幅 `< +2.0 pp`、或延迟比 `> 1.5x` 且增幅 `< +5.0 pp` 时以非零退出码失败），并计算选择乐观度下界 $\sigma\sqrt{2\ln k}$ 与低统计功效提醒（`n < 20` 场景或 `< 3` 次重复）。
   - `--dossier [--dossier-scope failures|all] [--redact-hidden]`（`writeEvalDossier`）：输出 `index.json`、`SUMMARY.md` 以及逐试验 `manifest.json`、`trajectory.jsonl`、`grading-visible.log`、可选 `grading-hidden.log`、`telemetry-spans.json` 与 `patch.diff`，自动对 PEM/Token 与自定义密钥脱敏。
   - `--ledger <path.jsonl> [--hypothesis "..."] [--intervention "..."]`（`appendCigLedgerEntry` / `readCigLedger`）：追加经 Schema 校验的 CIG 因果实验账本记录，持久化假设、干预措施、Git SHA、门禁证据、结论（`accepted` / `rejected` / `inconclusive`）及指标变化。
-  - `--ablate edit-feedback|snapshot|verification-gate|observations|cache`：在 Arm A 与 Arm B 之间固定其余 Frontier 扩展，使 ETCSOVG 清单可验证单变量隔离。
+  - `--ablate edit-feedback|snapshot|verification-gate|observations|cache`：从[同一份实验配置](../../scripts/eval/paired-arms.mjs)生成两组，仅在对照组移除目标设置，保持输入预算、审查超时、审批和沙箱策略一致。
 - **默认失败关闭的三阶段 Meta-Harness 元门禁**（[`scripts/eval/meta-gate.mjs`](../../scripts/eval/meta-gate.mjs)）：
   - **Step 0（`step0_write_scope`）**：对已跟踪变更（`--base-ref`，默认 `HEAD`）与未跟踪文件执行三方隔离 Git 写入范围白名单检查（`evaluateMetaWriteScope`）——仅允许 `packages/coding-agent/src/` 下的可编辑 Harness 前缀（`prompt/`、`context/`、`extensions/builtin/`、`tools/`、`skills/`、`harness/`、`search/`），无条件拦截 `package.json`、`.github/workflows/` 及 `*.tla`/`*.cfg`，并在未显式传入 `--allow-eval-edits` 时拦截 `packages/coding-agent/src/eval/`、`scripts/eval/` 与 `*.test|spec.*`。出现禁止文件、越界路径或路径穿越即快速失败。
   - **Step 1（零成本确定性门禁）**：顺序执行 `pnpm --filter @mico/coding-agent typecheck`、`pnpm eval --suite negative-control`、`pnpm eval --suite subsystem-offline` 及 `pnpm verify:tla`（仅在显式传入 `--skip-tla` 时跳过）。
@@ -235,7 +243,7 @@ Mico 的评测体系（[`packages/coding-agent/src/eval/`](../../packages/coding
 # 在断网且失败关闭的 OS 沙箱中执行单变量消融，同时落盘断点与 Episode Bundle
 pnpm eval --suite paired-ab --ablate verification-gate --urgency-mode qualitative \
   --deny-network --sandbox-policy fail-closed --suite-class capability \
-  --resume test-results/paired/checkpoint.jsonl --episodes-dir test-results/paired/episodes \
+  --resume test-results/paired/checkpoint.jsonl --episodes-dir test-results/paired \
   --export-folded --dossier --dossier-scope failures --redact-hidden \
   --out-dir test-results/paired
 
@@ -259,7 +267,7 @@ node scripts/eval/meta-gate.mjs --base-ref HEAD \
 
 ### 评测方法论与防作弊门禁
 
-1. **比较配置。** A 组请求 `cacheRetention: 'none'`（使用 `--ablate` 保持缓存不变时除外），B 组请求 `'short'` 并加载 Frontier 扩展。同一协议内两组使用当前实现、标准提示和同一模型。`--spec-critic` 开启仅 B 组的 Diff 优先审查器（可选异构 `criticProvider`），`--reasoning-sandwich` 调整 B 组各步推理强度，`--urgency-mode` 切换数值或定性预算提示。多变量改动会自动在 ETCSOVG 清单中标出（`singleVariableIsolated`、`confoundingRisks`）。独立会话 ID 也无法保证服务商缓存未命中。
+1. **比较配置。** A 组请求 `cacheRetention: 'none'`（使用 `--ablate` 保持缓存不变时除外），B 组请求 `'short'` 并加载 Frontier 扩展。同一协议内两组使用当前实现、标准提示和同一模型。`--spec-critic` 开启优先检查差异的审查器（可选异构 `criticProvider`），`--reasoning-sandwich` 调整各步推理强度。这两项在常规对照中只应用于 B 组，在单变量消融中应用于两组。`--urgency-mode` 切换数值或定性预算提示。多变量改动会自动在 ETCSOVG 清单中标出（`singleVariableIsolated`、`confoundingRisks`）。独立会话 ID 也无法保证服务商缓存未命中。
 2. **从干净样例评分。** 负对照通过后，每次试验使用独立工作区。评分器把可编辑内容的改动转移到干净样例，检查受保护文件与 `readonlyPaths`，分别运行公开和隐藏的 Node TAP 测试（零测试判 `UNMEASURABLE`，跳过测试失败关闭），并输出补丁改动量、奖励作弊缺口与 SHA-256 `VerdictReceipt`。篡改会导致任务失败。多余文件和符号链接影响工作区整洁度，开启 `strictHygiene` 时必须满足该项要求。适用的输出校验器、轨迹断言、故障触发闸门与账本对账审计也必须通过。`luckyPass` 仍计入通过，但提示最后编辑后缺少验证、反复失败或步数接近上限（在 AVSR 中归为 `unverified_success`，在过程质量中归为 `C1`–`C5`）。
 3. **按配对样本比较。** 顺序按场景和重复轮次交替（`alternating-ab-ba`）。任一组出现 `provider_error` 时剔除整对。`context_overflow` 和超时仍计为失败。[统计逻辑](../../packages/coding-agent/src/eval/statistics.ts)先在场景内汇总有效重复，再对各场景等权计算，提供场景级 Wilson 区间、精确 McNemar 检验、配对自助法 CI、配对符号置换检验（最多 14 个观测值时精确枚举，之后用固定种子抽样）以及连续指标上的 Holm-Bonferroni / Benjamini-Hochberg 校正。重复运行时，`pass@k` 估计至少一次通过，`pass^k` 估计 $k$ 次全通过，可选热启动 SPRT 在证据越过任一边界时提前停止。
 4. **核查报告。** `--out-dir` 按协议输出配对 JSON 和 Markdown，单组诊断仅输出 JSON。命令成功退出时也要查看失败、被剔除及 `UNMEASURABLE` 的试验。比较 token 前先核对用量数据完整度。提示缓存命中率（PCHR）依赖服务商上报，应分别查看压缩、第 2 步起及跨回合首步的数据。`--pricing auto` 选择参考价格（`anthropic-5m`、`anthropic-1h` 或 `openai`），估算结果可能与实际账单不同。

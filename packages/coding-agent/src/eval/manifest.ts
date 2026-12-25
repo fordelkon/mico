@@ -7,7 +7,7 @@ import type { PromptPreset } from '../prompt/system-prompt'
 import { resolveActiveBashSandbox } from '../tools/operations/bash'
 import type { ActiveBashSandbox, LocalBashSandboxMode } from '../tools/operations/types'
 import type { ToolProfile } from '../tools/workspace-tools'
-import type { EvalArm, EvalCostPricing } from './types'
+import type { EvalArm, EvalCostPricing, EvalScenario } from './types'
 
 const GIT_PROBE_TIMEOUT_MS = 2_000
 const BYTES_PER_GIB = 1024 ** 3
@@ -175,6 +175,7 @@ interface DiscloseEvalArmOptions {
 }
 
 interface BuildEvalDisclosureManifestOptions {
+  readonly scenarios?: readonly EvalScenario[]
   readonly armA: EvalArm
   readonly armB: EvalArm
   readonly protocolLabel: string
@@ -203,6 +204,8 @@ interface BuildEvalDisclosureManifestOptions {
 
 /** Paired evaluation disclosure manifest with ETCSOVG layer diffs and confounding checks. */
 interface EvalDisclosureManifest {
+  /** Digests cover the task, fixtures, held-out tests and grading policy without publishing them. */
+  readonly scenarioDigests?: Readonly<Record<string, string>>
   readonly schemaVersion: 1
   readonly protocolLabel: string
   readonly modelId: string
@@ -230,35 +233,29 @@ const KNOWN_EXTENSION_LAYERS = new Map<string, EtcsovgLayerName>([
   ['spec-critic', 'verification']
 ])
 
-function isCanonicalJsonArray(value: CanonicalJsonValue): value is readonly CanonicalJsonValue[] {
-  return Array.isArray(value)
-}
-
-function canonicalJson(value: CanonicalJsonValue): string {
-  if (value === null) return 'null'
-  if (isCanonicalJsonArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(',')}]`
-  }
-  if (value instanceof Object) {
-    const keys = Object.keys(value).sort()
-    const entries: string[] = []
-    for (const key of keys) {
-      const item = value[key]
-      if (item !== undefined) {
-        entries.push(`${JSON.stringify(key)}:${canonicalJson(item)}`)
-      }
-    }
-    return `{${entries.join(',')}}`
-  }
-  return JSON.stringify(value)
-}
-
 function sha256Hex(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-function hashCanonical(value: CanonicalJsonValue): string {
-  return sha256Hex(canonicalJson(value))
+/** Include executable validators and fault matchers that ordinary JSON would silently omit. */
+function fingerprintEvalConfig(
+  value: EvalScenario | Readonly<Record<string, CanonicalJsonValue | EvalArm | undefined>>
+): string {
+  return sha256Hex(
+    JSON.stringify(
+      value,
+      (_key, item: CanonicalJsonValue | RegExp | ((...args: never[]) => void)) => {
+        if (item instanceof Function) return { functionSource: item.toString() }
+        if (item instanceof RegExp) return { pattern: item.source, flags: item.flags }
+        if (item instanceof Object && !Array.isArray(item)) {
+          return Object.fromEntries(
+            Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          )
+        }
+        return item
+      }
+    )
+  )
 }
 
 function runGitProbe(args: readonly string[], cwd: string): string | null {
@@ -457,16 +454,16 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
   }
 
   const layerHashes: EtcsovgLayerHashes = {
-    execution: hashCanonical(execution),
-    tool: hashCanonical(tool),
-    context: hashCanonical(context),
-    scheduling: hashCanonical(scheduling),
-    observability: hashCanonical(observability),
-    verification: hashCanonical(verification),
-    governance: hashCanonical(governance)
+    execution: fingerprintEvalConfig(execution),
+    tool: fingerprintEvalConfig(tool),
+    context: fingerprintEvalConfig(context),
+    scheduling: fingerprintEvalConfig(scheduling),
+    observability: fingerprintEvalConfig(observability),
+    verification: fingerprintEvalConfig(verification),
+    governance: fingerprintEvalConfig(governance)
   }
 
-  const configHash = hashCanonical(layerHashes)
+  const configHash = fingerprintEvalConfig(layerHashes)
 
   return {
     armId: arm.id,
@@ -484,7 +481,7 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
 }
 
 function hashExecutionHarness(execution: EtcsovgExecutionLayer): string {
-  return hashCanonical({
+  return fingerprintEvalConfig({
     protocolLabel: execution.protocolLabel,
     thinkingEffort: execution.thinkingEffort,
     hasDynamicExtensionFactory: execution.hasDynamicExtensionFactory,
@@ -588,7 +585,13 @@ function buildEvalDisclosureManifest(
     )
   }
 
-  const manifestHash = hashCanonical({
+  const scenarioDigests =
+    options.scenarios &&
+    Object.fromEntries(
+      options.scenarios.map((scenario) => [scenario.id, fingerprintEvalConfig(scenario)])
+    )
+  const manifestHash = fingerprintEvalConfig({
+    ...(scenarioDigests && { scenarioDigests }),
     schemaVersion: 1,
     protocolLabel: options.protocolLabel,
     modelId: options.modelId,
@@ -615,6 +618,7 @@ function buildEvalDisclosureManifest(
     harnessChanged,
     singleVariableIsolated,
     confoundingRisks,
+    ...(scenarioDigests && { scenarioDigests }),
     manifestHash
   }
 }
@@ -796,6 +800,7 @@ export {
   captureHostEnvironmentFingerprint,
   discloseEvalArm,
   ETCSOVG_LAYERS,
+  fingerprintEvalConfig,
   formatEvalManifestMarkdown,
   type BuildEvalDisclosureManifestOptions,
   type DiscloseEvalArmOptions,

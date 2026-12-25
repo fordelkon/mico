@@ -753,6 +753,7 @@ const HIDDEN_TESTS = [
 
 const stamina12TurnLedgerApiScenario: EvalScenario = {
   id: 'stamina-12turn-ledger-api',
+  cumulativeTurnTests: true,
   title:
     '12-Turn StaminaBench Curve: Multi-Currency Ledger API with Periodic Compaction & Frozen Contract',
   category: 'state',

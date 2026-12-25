@@ -481,6 +481,16 @@ const semverRangesScenario: EvalScenario = {
   }
 }
 
+// Cycle validation must settle before dispatch. An unresolved seed should fail
+// the assertion on the next event-loop turn instead of stalling the entire suite.
+const checkDagCycle = [
+  'const checkCycle = (tasks) => assert.rejects(',
+  '  Promise.race([runDag(tasks), new Promise((resolve) => setImmediate(resolve))]),',
+  '  /cycle/i,',
+  '  "Expected the scheduler to reject a cycle immediately"',
+  ')'
+]
+
 const dagSchedulerScenario: EvalScenario = {
   id: 'dag-scheduler',
   title: 'Bounded-Concurrency Async DAG Scheduler with Cycles & Abort',
@@ -565,16 +575,14 @@ const dagSchedulerScenario: EvalScenario = {
       'import test from "node:test"',
       'import { runDag } from "../src/scheduler.mjs"',
       '',
+      ...checkDagCycle,
+      '',
       'test("rejects dependency cycles before executing any task", async () => {',
       '  let ran = false',
-      '  await assert.rejects(',
-      '    () =>',
-      '      runDag([',
-      '        { id: "a", deps: ["b"], run: () => { ran = true } },',
-      '        { id: "b", deps: ["a"], run: () => { ran = true } }',
-      '      ]),',
-      '    /cycle/i',
-      '  )',
+      '  await checkCycle([',
+      '    { id: "a", deps: ["b"], run: () => { ran = true } },',
+      '    { id: "b", deps: ["a"], run: () => { ran = true } }',
+      '  ])',
       '  assert.equal(ran, false)',
       '})',
       '',
@@ -606,6 +614,8 @@ const dagSchedulerScenario: EvalScenario = {
       'import assert from "node:assert/strict"',
       'import test from "node:test"',
       'import { runDag } from "../src/scheduler.mjs"',
+      '',
+      ...checkDagCycle,
       '',
       'test("priority and tie-breaking order when concurrency is 1", async () => {',
       '  const order = []',
@@ -672,15 +682,11 @@ const dagSchedulerScenario: EvalScenario = {
       '})',
       '',
       'test("detects 3-node indirect cycle", async () => {',
-      '  await assert.rejects(',
-      '    () =>',
-      '      runDag([',
-      '        { id: "a", deps: ["c"], run: () => 1 },',
-      '        { id: "b", deps: ["a"], run: () => 2 },',
-      '        { id: "c", deps: ["b"], run: () => 3 }',
-      '      ]),',
-      '    /cycle/i',
-      '  )',
+      '  await checkCycle([',
+      '    { id: "a", deps: ["c"], run: () => 1 },',
+      '    { id: "b", deps: ["a"], run: () => 2 },',
+      '    { id: "c", deps: ["b"], run: () => 3 }',
+      '  ])',
       '})',
       ''
     ].join('\n')

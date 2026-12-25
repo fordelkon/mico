@@ -24,6 +24,7 @@ import {
   type WorkspaceOperations
 } from '../tools/operations'
 import { createFaultProbe, type FaultProbe, type FaultProbeReport } from './fault-probe'
+import { captureEditableFilesSnapshot } from './grader'
 import { type EvalContextBucketSummary, summarizeContextWaterfall } from './profiler'
 import type { EvalArm, EvalScenario, EvalTrajectoryStep } from './types'
 
@@ -266,6 +267,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
   let maxStepsInTurn = 0
   let checkpoint: ReturnType<typeof checkpointMetrics> | undefined
   let manualCompactionCount = 0
+  const turnSnapshots: Record<string, string>[] = []
 
   // Duration includes harness startup and disposal. Only prompts and compactions share the timeout.
   const startedAt = performance.now()
@@ -286,6 +288,10 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
       const result = await harness.prompt(prompt, { signal: controller.signal })
       finalAssistantText = result.text
       maxStepsInTurn = Math.max(maxStepsInTurn, result.steps.length)
+      // Defer grading until after the timed trial. Never feed checkpoint results to the agent.
+      if (scenario.cumulativeTurnTests) {
+        turnSnapshots.push(await captureEditableFilesSnapshot(scenario, workspaceDir))
+      }
       if (!compactTurns.has(turn)) continue
       const compacted = await harness.compact({ signal: controller.signal })
       if (compacted.compacted) {
@@ -322,6 +328,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     finalAssistantText,
     effectiveMaxSteps,
     maxStepsInTurn,
+    turnSnapshots,
     checkpoint,
     activeSandbox,
     networkIsolated,

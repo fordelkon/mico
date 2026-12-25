@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { TelemetryRunSummary } from '@mico/agent-core'
 import * as z from 'zod'
@@ -88,11 +88,13 @@ interface MutableEpisodeMetadata {
   finalAssistantText?: string
   transcriptAudit?: TranscriptAuditResult
   processQuality?: TrialProcessQuality
+  faultProbeReport?: EvalTrialResult['faultProbeReport']
   profile?: EvalTrialProfile
   telemetry: TelemetryRunSummary
 }
 
 interface RegradeEpisodeResult {
+  readonly integrity: EpisodeIntegrityResult
   readonly originalPassed: boolean
   readonly regraded: EvalGradingResult
   readonly changed: boolean
@@ -105,6 +107,7 @@ const BUILTIN_SECRET_TOKEN_RE =
 const SHA256_LINE_RE = /^([0-9a-f]{64})  (.+)$/
 
 const EpisodePassedSchema = z.object({
+  scenarioId: z.string(),
   passed: z.boolean()
 })
 
@@ -324,6 +327,7 @@ async function writeEpisodeBundle(
   }
   if (trial.transcriptAudit !== undefined) episodePayload.transcriptAudit = trial.transcriptAudit
   if (trial.processQuality !== undefined) episodePayload.processQuality = trial.processQuality
+  if (trial.faultProbeReport) episodePayload.faultProbeReport = trial.faultProbeReport
   if (trial.profile !== undefined) episodePayload.profile = trial.profile
 
   const episodeJson = `${redactJsonStringValues(JSON.stringify(episodePayload, null, 2), redactSecrets)}\n`
@@ -402,6 +406,13 @@ async function writeEpisodeBundle(
  * post-hoc tampering, corruption, or missing bundle artifacts.
  */
 async function verifyEpisodeIntegrity(episodeDir: string): Promise<EpisodeIntegrityResult> {
+  return inspectEpisode(episodeDir)
+}
+
+async function inspectEpisode(
+  episodeDir: string,
+  inputs?: Map<string, string>
+): Promise<EpisodeIntegrityResult> {
   const integrityPath = join(episodeDir, 'integrity.sha256')
   let manifestText: string
   try {
@@ -474,9 +485,23 @@ async function verifyEpisodeIntegrity(episodeDir: string): Promise<EpisodeIntegr
     const actualDigest = sha256Buffer(bytes)
     if (actualDigest !== expectedDigest) {
       mismatches.push(fileName)
+    } else if (fileName === 'episode.json' || fileName === 'workspace-snapshot.json') {
+      inputs?.set(fileName, bytes.toString('utf8'))
     }
   }
 
+  for (const required of ['episode.json', 'grading.json', 'actions.jsonl', 'diff.patch']) {
+    if (!seenFiles.has(required)) mismatches.push(required)
+  }
+  // An unlisted snapshot must never be overlaid onto the clean grading workspace.
+  if (!seenFiles.has('workspace-snapshot.json')) {
+    try {
+      await stat(join(episodeDir, 'workspace-snapshot.json'))
+      mismatches.push('workspace-snapshot.json')
+    } catch (error) {
+      if (!(error instanceof Error && isMissingFileError(error))) throw error
+    }
+  }
   return {
     valid: checkedFiles > 0 && mismatches.length === 0 && missingFiles.length === 0,
     checkedFiles,
@@ -485,33 +510,12 @@ async function verifyEpisodeIntegrity(episodeDir: string): Promise<EpisodeIntegr
   }
 }
 
-async function readOriginalPassed(episodeDir: string): Promise<boolean> {
-  for (const fileName of ['episode.json', 'grading.json']) {
-    try {
-      const text = await readFile(join(episodeDir, fileName), 'utf8')
-      const parsed = EpisodePassedSchema.safeParse(JSON.parse(text))
-      if (parsed.success) return parsed.data.passed
-    } catch (error) {
-      if (error instanceof Error && isMissingFileError(error)) continue
-      throw error
-    }
-  }
-  throw new Error(`Episode bundle at "${episodeDir}" is missing episode.json and grading.json.`)
-}
-
-async function readWorkspaceSnapshot(episodeDir: string): Promise<Record<string, string> | null> {
-  try {
-    const text = await readFile(join(episodeDir, 'workspace-snapshot.json'), 'utf8')
-    const raw = JSON.parse(text)
-    const wrapped = SnapshotObjectSchema.safeParse(raw)
-    if (wrapped.success) return wrapped.data.files
-    const flat = FlatSnapshotSchema.safeParse(raw)
-    if (flat.success) return flat.data
-    throw new Error(`Invalid workspace-snapshot.json format in "${episodeDir}".`)
-  } catch (error) {
-    if (error instanceof Error && isMissingFileError(error)) return null
-    throw error
-  }
+function readWorkspaceSnapshot(text: string | undefined): Record<string, string> | null {
+  if (text === undefined) return null
+  const raw = JSON.parse(text)
+  const wrapped = SnapshotObjectSchema.safeParse(raw)
+  if (wrapped.success) return wrapped.data.files
+  return FlatSnapshotSchema.parse(raw)
 }
 
 /**
@@ -525,8 +529,23 @@ async function regradeSavedEpisode(
   scenario: EvalScenario,
   options?: RegradeEpisodeOptions
 ): Promise<RegradeEpisodeResult> {
-  const originalPassed = await readOriginalPassed(episodeDir)
-  const snapshotFiles = await readWorkspaceSnapshot(episodeDir)
+  // Grade the exact bytes that were hashed, even if the bundle is replaced during replay.
+  const inputs = new Map<string, string>()
+  const integrity = await inspectEpisode(episodeDir, inputs)
+  if (!integrity.valid) {
+    const files = [...integrity.mismatches, ...integrity.missingFiles].join(', ')
+    throw new Error(
+      `Episode integrity check failed in "${episodeDir}" (${files}). Restore the original bundle before regrading.`
+    )
+  }
+  const episode = EpisodePassedSchema.parse(JSON.parse(inputs.get('episode.json') ?? 'null'))
+  if (episode.scenarioId !== scenario.id) {
+    throw new Error(
+      `Episode belongs to scenario "${episode.scenarioId}". Regrade it with that scenario.`
+    )
+  }
+  const originalPassed = episode.passed
+  const snapshotFiles = readWorkspaceSnapshot(inputs.get('workspace-snapshot.json'))
   const tempDir = await materializeScenarioWorkspace(scenario, 'mico-eval-regrade-')
 
   try {
@@ -539,6 +558,7 @@ async function regradeSavedEpisode(
     }
     const regraded = await gradeScenarioWorkspace(scenario, tempDir, options?.timeoutMs)
     return {
+      integrity,
       originalPassed,
       regraded,
       changed: regraded.passed !== originalPassed
@@ -556,22 +576,25 @@ function trialCheckpointKey(scenarioId: string, armId: string, repeatIndex: numb
 /** Appends one completed trial record as a single JSONL line to the checkpoint file. */
 async function appendCheckpointTrial(
   checkpointPath: string,
-  trial: EvalTrialResult
+  trial: EvalTrialResult,
+  checkpointHash?: string
 ): Promise<void> {
   await mkdir(dirname(checkpointPath), { recursive: true })
-  const line = `${JSON.stringify(trial)}\n`
+  const line = `${JSON.stringify({ ...trial, checkpointHash })}\n`
   await appendFile(checkpointPath, line, { encoding: 'utf8', flag: 'a' })
 }
 
-function parseCheckpointTrialLine(line: string): EvalTrialResult | null {
+function parseCheckpointTrialLine(
+  line: string
+): (EvalTrialResult & { checkpointHash?: string }) | null | undefined {
   try {
     // SAFETY: Checkpoint lines are JSON-serialized EvalTrialResult records; structural
     // schema validation immediately below verifies required fields before returning.
-    const parsed = JSON.parse(line) as EvalTrialResult
+    const parsed = JSON.parse(line) as EvalTrialResult & { checkpointHash?: string }
     const validated = CheckpointTrialSchema.safeParse(parsed)
     return validated.success ? parsed : null
   } catch {
-    return null
+    return undefined
   }
 }
 
@@ -580,7 +603,10 @@ function parseCheckpointTrialLine(line: string): EvalTrialResult | null {
  * Returns `[]` when the file does not exist, deduplicates by `(scenarioId, armId, repeatIndex)`
  * keeping the last complete valid record, and tolerates truncated trailing partial lines.
  */
-async function loadCheckpointTrials(checkpointPath: string): Promise<EvalTrialResult[]> {
+async function loadCheckpointTrials(
+  checkpointPath: string,
+  expectedHash?: string
+): Promise<EvalTrialResult[]> {
   let raw: string
   try {
     raw = await readFile(checkpointPath, 'utf8')
@@ -590,15 +616,42 @@ async function loadCheckpointTrials(checkpointPath: string): Promise<EvalTrialRe
   }
 
   const byKey = new Map<string, EvalTrialResult>()
-  for (const rawLine of raw.split(/\r?\n/)) {
+  const lines = raw.split('\n')
+  let partialTail = false
+  for (const [index, rawLine] of lines.entries()) {
     const trimmed = rawLine.trim()
     if (trimmed.length === 0) continue
-    const trial = parseCheckpointTrialLine(trimmed)
-    if (trial === null) continue
+    const record = parseCheckpointTrialLine(trimmed)
+    if (!record) {
+      if (expectedHash === undefined) continue
+      if (
+        record === undefined &&
+        index === lines.length - 1 &&
+        trimmed.startsWith('{"scenarioId":')
+      ) {
+        partialTail = true
+        break
+      }
+      throw new Error(
+        `Invalid checkpoint record on line ${index + 1}. Restore the checkpoint or use a new path.`
+      )
+    }
+    const { checkpointHash, ...trial } = record
+    if (expectedHash !== undefined && checkpointHash !== expectedHash) {
+      throw new Error(
+        `Incompatible checkpoint at "${checkpointPath}" (line ${index + 1}). Use the original run configuration or a new checkpoint path.`
+      )
+    }
     const key = trialCheckpointKey(trial.scenarioId, trial.armId, trial.repeatIndex)
     byKey.set(key, trial)
   }
 
+  // Only a validated runner resume may repair a torn final append. Inspection stays read-only.
+  if (expectedHash !== undefined && raw.length && !raw.endsWith('\n')) {
+    if (partialTail)
+      await writeFileAtomically(checkpointPath, raw.slice(0, raw.lastIndexOf('\n') + 1))
+    else await appendFile(checkpointPath, '\n', 'utf8')
+  }
   return [...byKey.values()]
 }
 

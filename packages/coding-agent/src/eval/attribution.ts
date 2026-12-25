@@ -92,6 +92,9 @@ interface EvalReportDiff {
   readonly arm: 'armA' | 'armB'
   readonly baselineArmId: string
   readonly candidateArmId: string
+  readonly baselineModelId: string
+  readonly candidateModelId: string
+  readonly scenarioDigestsChecked: boolean
   readonly matchedPairs: number
   readonly unmatchedBaselineTrials: number
   readonly unmatchedCandidateTrials: number
@@ -100,9 +103,10 @@ interface EvalReportDiff {
   readonly newlyLuckyScenarios: readonly string[]
   readonly unchangedPass: readonly string[]
   readonly unchangedFail: readonly string[]
-  readonly baselineSolveRate: number
-  readonly candidateSolveRate: number
-  readonly solveRateDelta: number
+  /** Headline rates are withheld if the reports do not cover the same complete cohort. */
+  readonly baselineSolveRate: number | null
+  readonly candidateSolveRate: number | null
+  readonly solveRateDelta: number | null
   readonly tokenRatio: number | null
   readonly latencyRatio: number | null
   readonly costRatio: number | null
@@ -117,7 +121,7 @@ interface EvalReportDiff {
 type CigLedgerOutcome = 'accepted' | 'rejected' | 'inconclusive'
 
 interface CigLedgerMetricsSummary {
-  readonly solveRateDelta: number
+  readonly solveRateDelta: number | null
   readonly tokenRatio: number | null
   readonly latencyRatio: number | null
   readonly costRatio?: number | null
@@ -138,7 +142,7 @@ interface CigLedgerEntry {
 }
 
 const CigLedgerMetricsSummarySchema: z.ZodType<CigLedgerMetricsSummary> = z.object({
-  solveRateDelta: z.number().finite(),
+  solveRateDelta: z.number().finite().nullable(),
   tokenRatio: z.number().finite().nullable(),
   latencyRatio: z.number().finite().nullable(),
   costRatio: z.number().finite().nullable().optional(),
@@ -212,7 +216,7 @@ function summarizeAttribution(trials: readonly EvalTrialResult[]): EvalAttributi
   const processFailures = counts.process_control + counts.process_evidence
   const totalFailures = totalTrials - counts.passed
   let recommendedAction: EvalRecommendedAction
-  if (totalFailures === 0) {
+  if (totalTrials > 0 && totalFailures === 0) {
     recommendedAction = 'all_passed'
   } else if (
     evaluableTrials === 0 ||
@@ -316,11 +320,88 @@ function assessSelectionOptimism(input: {
   }
 }
 
-/**
- * Compares a baseline paired eval report against a candidate run on matched
- * `(scenarioId, repeatIndex)` trials, enforces the efficiency gate, and quantifies
- * Selection Optimism noise bounds.
- */
+/** An arm is eligible only when its original A/B pair has two unique, scored outcomes. */
+function indexComparableTrials(
+  report: PairedEvalReport,
+  arm: 'armA' | 'armB',
+  label: string,
+  reasons: string[]
+) {
+  const scenarios = new Set(report.scenarioIds)
+  const { totalPairs, blockedPairs } = report.solveRate
+  const stopped = report.sprtSummary?.decision === 'PASS' || report.sprtSummary?.decision === 'FAIL'
+  // The runner checks SPRT after a whole round. samplesUsed can end mid-round.
+  const repeats =
+    stopped && scenarios.size ? (totalPairs + blockedPairs) / scenarios.size : report.repeats
+  if (
+    !Number.isSafeInteger(report.repeats) ||
+    !Number.isSafeInteger(repeats) ||
+    repeats < 1 ||
+    repeats > report.repeats ||
+    report.scenarioIds.some((id) => !id.trim()) ||
+    scenarios.size !== report.scenarioIds.length ||
+    !report.armA.armId.trim() ||
+    !report.armB.armId.trim() ||
+    report.armA.armId === report.armB.armId
+  ) {
+    reasons.push(
+      `${label} has an invalid scenario, repeat or arm plan. Regenerate the paired report.`
+    )
+  }
+  if (blockedPairs > 0 || report.armA.blockedTrials > 0 || report.armB.blockedTrials > 0) {
+    reasons.push(`${label} reports blocked pairs. Rerun the affected tasks before comparing.`)
+  }
+
+  const groups = new Map<string, EvalTrialResult[]>()
+  let count = 0
+  for (const trial of report.trials) {
+    if (trial.armId === report[arm].armId) count += 1
+    const key = `${trial.scenarioId}::${trial.repeatIndex}`
+    if (
+      !scenarios.has(trial.scenarioId) ||
+      !Number.isSafeInteger(trial.repeatIndex) ||
+      trial.repeatIndex < 0 ||
+      trial.repeatIndex >= repeats ||
+      (trial.armId !== report.armA.armId && trial.armId !== report.armB.armId)
+    ) {
+      reasons.push(`${label} includes an unplanned trial at ${key} (${trial.armId}).`)
+      continue
+    }
+    const group = groups.get(key) ?? []
+    group.push(trial)
+    groups.set(key, group)
+  }
+  const expected = scenarios.size * repeats
+  if (groups.size !== expected) {
+    reasons.push(
+      `${label} expected ${expected} pairs and found ${groups.size}. Rerun missing scenarios.`
+    )
+  }
+  const trials = new Map<string, EvalTrialResult>()
+  for (const [key, group] of groups) {
+    const selected = group.find((trial) => trial.armId === report[arm].armId)
+    if (!selected || group.length !== 2 || group[0].armId === group[1].armId) {
+      reasons.push(`${label} has a missing or duplicate arm at ${key}. Supply one trial per arm.`)
+      continue
+    }
+    const blocked = group.find(
+      (trial) =>
+        !Object.hasOwn(ATTRIBUTION_BY_FAILURE_CATEGORY, trial.failureCategory) ||
+        classifyFailureAttribution(trial.failureCategory) === 'infrastructure' ||
+        trial.passed !== (trial.failureCategory === 'passed')
+    )
+    if (blocked) {
+      reasons.push(
+        `${label} cannot score ${key} (${blocked.armId}, ${blocked.failureCategory}). Rerun the pair.`
+      )
+      continue
+    }
+    trials.set(key, selected)
+  }
+  return { trials, count, repeats }
+}
+
+/** Compare complete paired reports. Keep individual diagnostics if the gate withholds aggregate results. */
 function compareEvalReports(
   baseline: PairedEvalReport,
   candidate: PairedEvalReport,
@@ -335,26 +416,57 @@ function compareEvalReports(
     options.minGainForLatencyIncrease ?? DEFAULT_MIN_GAIN_FOR_LATENCY_INCREASE
   const candidateCount = options.candidateCount ?? DEFAULT_CANDIDATE_COUNT
 
-  const baselineArmId = arm === 'armA' ? baseline.armA.armId : baseline.armB.armId
-  const candidateArmId = arm === 'armA' ? candidate.armA.armId : candidate.armB.armId
-
-  const baselineTrials = baseline.trials.filter((trial) => trial.armId === baselineArmId)
-  const candidateTrials = candidate.trials.filter((trial) => trial.armId === candidateArmId)
-
-  const candidateByKey = new Map<string, EvalTrialResult>()
-  for (const trial of candidateTrials) {
-    candidateByKey.set(`${trial.scenarioId}::${trial.repeatIndex}`, trial)
+  const gateReasons: string[] = []
+  const base = indexComparableTrials(baseline, arm, 'Baseline', gateReasons)
+  const next = indexComparableTrials(candidate, arm, 'Candidate', gateReasons)
+  const baseExecution = baseline.manifest?.[arm].execution
+  const nextExecution = candidate.manifest?.[arm].execution
+  const baseProtocol = baseExecution?.protocolLabel ?? baseline.protocolLabel
+  const nextProtocol = nextExecution?.protocolLabel ?? candidate.protocolLabel
+  if (baseProtocol !== nextProtocol || baseline.mode !== candidate.mode) {
+    gateReasons.push(
+      `Use the same mode and protocol for both reports (${baseline.mode}/${baseProtocol} vs ${candidate.mode}/${nextProtocol}).`
+    )
   }
 
+  const baseDigests = baseline.manifest?.scenarioDigests
+  const nextDigests = candidate.manifest?.scenarioDigests
+  const changedScenarios = new Set<string>()
+  if (baseDigests && nextDigests) {
+    for (const id of baseline.scenarioIds) {
+      if (
+        !Object.hasOwn(baseDigests, id) ||
+        !Object.hasOwn(nextDigests, id) ||
+        !baseDigests[id] ||
+        baseDigests[id] !== nextDigests[id]
+      ) {
+        changedScenarios.add(id)
+        gateReasons.push(
+          `Scenario ${id} has a missing or different digest. Rerun with the same task definition.`
+        )
+      }
+    }
+  }
   const matchedPairs: Array<readonly [EvalTrialResult, EvalTrialResult]> = []
-  const matchedKeys = new Set<string>()
-  for (const baseTrial of baselineTrials) {
-    const key = `${baseTrial.scenarioId}::${baseTrial.repeatIndex}`
-    const candTrial = candidateByKey.get(key)
-    if (!candTrial) continue
+  for (const [key, baseTrial] of base.trials) {
+    const candTrial = next.trials.get(key)
+    if (!candTrial || changedScenarios.has(baseTrial.scenarioId)) continue
+    if (baseTrial.metrics.networkIsolated !== candTrial.metrics.networkIsolated) {
+      gateReasons.push(
+        `Different network isolation at ${key}. Repeat both runs under the same policy.`
+      )
+      continue
+    }
     matchedPairs.push([baseTrial, candTrial])
-    matchedKeys.add(key)
   }
+  if (
+    matchedPairs.length === 0 ||
+    matchedPairs.length !== base.count ||
+    matchedPairs.length !== next.count
+  ) {
+    gateReasons.push('The reports need the same nonempty set of scored scenarios and repeats.')
+  }
+  const comparable = gateReasons.length === 0
 
   const fixedScenarios: string[] = []
   const regressedScenarios: string[] = []
@@ -420,13 +532,13 @@ function compareEvalReports(
   const latencyRatio = computePairedRatio(matchedPairs, (trial) => trial.metrics.durationMs)
   const costRatio = computePairedRatio(matchedPairs, (trial) => trial.metrics.estimatedCostUsd)
 
-  const gateReasons: string[] = []
   if (regressedScenarios.length > 0) {
     gateReasons.push(
       `Regressed ${regressedScenarios.length} scenario(s): ${regressedScenarios.join(', ')}`
     )
   }
   if (
+    comparable &&
     tokenRatio !== null &&
     tokenRatio > maxTokenMultiplier &&
     solveRateDelta < minGainForCostIncrease
@@ -436,6 +548,7 @@ function compareEvalReports(
     )
   }
   if (
+    comparable &&
     latencyRatio !== null &&
     latencyRatio > maxLatencyMultiplier &&
     solveRateDelta < minGainForLatencyIncrease
@@ -445,7 +558,7 @@ function compareEvalReports(
     )
   }
 
-  const minRepeats = Math.min(baseline.repeats, candidate.repeats)
+  const minRepeats = Math.min(base.repeats, next.repeats)
   const selectionOptimism = assessSelectionOptimism({
     scenarioCount: matchedScenarioSet.size,
     minRepeats,
@@ -457,22 +570,25 @@ function compareEvalReports(
 
   return {
     arm,
-    baselineArmId,
-    candidateArmId,
+    baselineArmId: baseline[arm].armId,
+    candidateArmId: candidate[arm].armId,
+    baselineModelId: baseExecution?.modelId ?? baseline.modelId,
+    candidateModelId: nextExecution?.modelId ?? candidate.modelId,
+    scenarioDigestsChecked: Boolean(baseDigests && nextDigests),
     matchedPairs: matchedPairs.length,
-    unmatchedBaselineTrials: baselineTrials.length - matchedPairs.length,
-    unmatchedCandidateTrials: candidateTrials.length - matchedKeys.size,
+    unmatchedBaselineTrials: base.count - matchedPairs.length,
+    unmatchedCandidateTrials: next.count - matchedPairs.length,
     fixedScenarios,
     regressedScenarios,
     newlyLuckyScenarios,
     unchangedPass,
     unchangedFail,
-    baselineSolveRate,
-    candidateSolveRate,
-    solveRateDelta,
-    tokenRatio,
-    latencyRatio,
-    costRatio,
+    baselineSolveRate: comparable ? baselineSolveRate : null,
+    candidateSolveRate: comparable ? candidateSolveRate : null,
+    solveRateDelta: comparable ? solveRateDelta : null,
+    tokenRatio: comparable ? tokenRatio : null,
+    latencyRatio: comparable ? latencyRatio : null,
+    costRatio: comparable ? costRatio : null,
     gatePassed: gateReasons.length === 0,
     gateReasons,
     selectionOptimism,
@@ -499,16 +615,28 @@ function formatSignedPp(delta: number): string {
 /** Renders a concise Markdown regression diff summary suitable for CLI or PR artifacts. */
 function formatEvalDiffMarkdown(diff: EvalReportDiff): string {
   const verdict = diff.gatePassed ? 'PASS' : 'FAIL'
+  const solveRate =
+    diff.baselineSolveRate === null ||
+    diff.candidateSolveRate === null ||
+    diff.solveRateDelta === null
+      ? 'withheld because the reports are incomplete or incompatible. Matched trials are diagnostic only.'
+      : `${formatPercent(diff.baselineSolveRate)} -> ${formatPercent(diff.candidateSolveRate)} (${formatSignedPp(diff.solveRateDelta)})`
   const lines: string[] = [
     `# Eval Regression Diff (${diff.arm}: \`${diff.baselineArmId}\` -> \`${diff.candidateArmId}\`)`,
     '',
     `- **Efficiency Gate**: **${verdict}**`,
+    `- **Models**: ${diff.baselineModelId} -> ${diff.candidateModelId}`,
+    `- **Scenario digests**: ${diff.scenarioDigestsChecked ? 'checked' : 'unavailable in one or both reports'}`,
     `- **Matched Pairs**: ${diff.matchedPairs} (unmatched baseline=${diff.unmatchedBaselineTrials}, candidate=${diff.unmatchedCandidateTrials})`,
-    `- **Solve Rate**: ${formatPercent(diff.baselineSolveRate)} -> ${formatPercent(diff.candidateSolveRate)} (${formatSignedPp(diff.solveRateDelta)})`,
-    `- **Resource Ratios**: tokens=${formatRatio(diff.tokenRatio)} · latency=${formatRatio(diff.latencyRatio)} · cost=${formatRatio(diff.costRatio)}`,
-    `- **Attribution (S = d * q)**: baseline d=${formatPercent(diff.baselineAttribution.effectiveDeliveryRate)} q=${formatPercent(diff.baselineAttribution.conditionalQuality)} -> candidate d=${formatPercent(diff.candidateAttribution.effectiveDeliveryRate)} q=${formatPercent(diff.candidateAttribution.conditionalQuality)} (action: \`${diff.candidateAttribution.recommendedAction}\`)`,
-    `- **Selection Optimism**: ${diff.selectionOptimism.advisory}`
+    `- **Solve Rate**: ${solveRate}`
   ]
+  if (diff.solveRateDelta !== null) {
+    lines.push(
+      `- **Resource Ratios**: tokens=${formatRatio(diff.tokenRatio)} · latency=${formatRatio(diff.latencyRatio)} · cost=${formatRatio(diff.costRatio)}`,
+      `- **Attribution (S = d * q)**: baseline d=${formatPercent(diff.baselineAttribution.effectiveDeliveryRate)} q=${formatPercent(diff.baselineAttribution.conditionalQuality)} -> candidate d=${formatPercent(diff.candidateAttribution.effectiveDeliveryRate)} q=${formatPercent(diff.candidateAttribution.conditionalQuality)} (action: \`${diff.candidateAttribution.recommendedAction}\`)`,
+      `- **Selection Optimism**: ${diff.selectionOptimism.advisory}`
+    )
+  }
 
   if (diff.gateReasons.length > 0) {
     lines.push('', '## Gate Failure Reasons', '')

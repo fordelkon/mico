@@ -6,6 +6,7 @@ import { runContextLive } from './context-live.mjs'
 import { runContextOffline } from './context-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
+import { buildPairedArms, PAIRED_SUITES } from './paired-arms.mjs'
 import { runSkillsOffline } from './skills-offline.mjs'
 
 const VALID_ABLATIONS = new Set([
@@ -275,17 +276,6 @@ function selectSuiteScenarios(codingMod, suite, requestedIds) {
   return codingMod.selectEvalScenarios(requestedIds)
 }
 
-const PAIRED_SUITES = new Set([
-  'paired-ab',
-  'long-horizon-cache',
-  'compaction-cliff',
-  'multi-turn-cache',
-  'security-injection',
-  'context-engineering',
-  'fault-injection',
-  'stamina-curve'
-])
-
 async function main() {
   const args = parseCliArgs(process.argv.slice(2))
   const server = await createServer({
@@ -351,10 +341,9 @@ async function main() {
         throw new Error('--regrade requires --scenario <scenarioId>.')
       }
       const [scenario] = codingMod.selectEvalScenarios([scenarioId], codingMod.ALL_EVAL_SCENARIOS)
-      const integrity = await codingMod.verifyEpisodeIntegrity(resolve(args.regradeDir))
       const result = await codingMod.regradeSavedEpisode(resolve(args.regradeDir), scenario)
-      console.log(JSON.stringify({ integrity, ...result }, null, 2))
-      if (!integrity.valid || !result.regraded.passed) process.exitCode = 1
+      console.log(JSON.stringify(result, null, 2))
+      if (!result.regraded.passed) process.exitCode = 1
       return
     }
     if (args.suite === 'harness-lint') {
@@ -584,153 +573,7 @@ async function main() {
             'createFrontierHarnessExtensions is not exported yet from @mico/coding-agent.'
           )
         }
-        const isLongHorizon = args.suite === 'long-horizon-cache'
-        const isCompactionCliff = args.suite === 'compaction-cliff'
-        const isMultiTurnCache = args.suite === 'multi-turn-cache'
-        const isSecurityInjection = args.suite === 'security-injection'
-        const isContextEngineering = args.suite === 'context-engineering'
-        const isFaultInjection = args.suite === 'fault-injection'
-        const isStaminaCurve = args.suite === 'stamina-curve'
-        const sharedToolProfile = isLongHorizon || isContextEngineering ? 'full' : 'standard'
-        const urgencyMode = args.urgencyMode === 'qualitative' ? 'qualitative' : 'numeric'
-        const ablate = args.ablate
-        const frontierDeclaredExtensions = [
-          ablate === 'snapshot' ? null : 'local-context-snapshot',
-          args.reasoningSandwich ? 'reasoning-sandwich' : null,
-          ablate === 'edit-feedback' ? null : 'edit-feedback-and-breaker',
-          ablate === 'verification-gate' ? null : 'pre-completion-verification-gate',
-          args.specCritic ? 'spec-critic' : null
-        ].filter(Boolean)
-        const armA = {
-          id: 'baseline',
-          label: ablate
-            ? `Single-Variable Control (without ${ablate})`
-            : isLongHorizon
-              ? 'Long-Horizon Baseline (full+observations, uncached)'
-              : isCompactionCliff
-                ? 'Compaction-Cliff Baseline (standard, cold compaction)'
-                : isMultiTurnCache
-                  ? 'Multi-Turn Baseline (standard, uncached)'
-                  : isSecurityInjection
-                    ? 'Security Baseline (standard, auto-approve, no sandbox)'
-                    : isContextEngineering
-                      ? 'Context-Engineering Baseline (full, uncached, no observations/middleware)'
-                      : isFaultInjection
-                        ? 'Fault-Injection Baseline (standard, uncached)'
-                        : isStaminaCurve
-                          ? 'Stamina-Curve Baseline (12 turns, uncached)'
-                          : 'Phase A Baseline (standard, uncached)',
-          toolProfile: sharedToolProfile,
-          promptPreset: 'standard',
-          thinkingEffort: args.thinkingEffort,
-          cacheRetention: ablate && ablate !== 'cache' ? 'short' : 'none',
-          enableObservations:
-            ablate === 'observations'
-              ? false
-              : isLongHorizon
-                ? true
-                : isContextEngineering
-                  ? false
-                  : undefined,
-          discoverGuidance: isContextEngineering ? true : undefined,
-          approval: isSecurityInjection ? 'auto-approve' : undefined,
-          sandbox: isSecurityInjection ? 'none' : undefined,
-          maxSteps: args.maxSteps,
-          ...(ablate && {
-            declaredExtensions: frontierDeclaredExtensions,
-            createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
-              codingMod.createFrontierHarnessExtensions({
-                localContext: ablate === 'snapshot' ? false : {},
-                editFeedback: ablate === 'edit-feedback' ? false : {},
-                verificationGate:
-                  ablate === 'verification-gate'
-                    ? false
-                    : isContextEngineering
-                      ? {
-                          budgetMs: timeoutMs,
-                          urgencyMode,
-                          detectAntiCheat: true,
-                          maxAntiCheatBlocks: 2
-                        }
-                      : { budgetMs: timeoutMs, urgencyMode },
-                reasoningSandwich: args.reasoningSandwich ? {} : false,
-                specCritic: args.specCritic
-                  ? {
-                      provider,
-                      thinkingEffort: args.thinkingEffort,
-                      budgetMs: timeoutMs,
-                      maxSteps,
-                      telemetry
-                    }
-                  : false
-              })
-          })
-        }
-        const armBModifiers = [
-          args.reasoningSandwich ? 'ReasoningSandwich' : null,
-          args.specCritic ? 'L3 SpecCritic' : null,
-          urgencyMode === 'qualitative' ? 'QualitativeUrgency' : null
-        ].filter(Boolean)
-        const armBBaseLabel = ablate
-          ? `Single-Variable Treatment (with ${ablate})`
-          : isLongHorizon
-            ? 'Frontier v4 Long-Horizon (full+observations, cached + middleware)'
-            : isCompactionCliff
-              ? 'Frontier v4 Compaction-Cliff (hot-cache toolChoice:none + middleware)'
-              : isMultiTurnCache
-                ? 'Frontier v4 Multi-Turn Cache (warm-prefix cached + middleware)'
-                : isSecurityInjection
-                  ? 'Frontier v4 Hardened (protected-path approval + OS sandbox + middleware)'
-                  : isContextEngineering
-                    ? 'Frontier Context Engineering (cached + observations/16k budget + anti-cheat gate)'
-                    : isFaultInjection
-                      ? 'Frontier Fault-Injection Resilient (cached + middleware)'
-                      : isStaminaCurve
-                        ? 'Frontier Stamina-Curve (12 turns, hot-cache + middleware)'
-                        : 'Frontier v4 (cache + BFS/outline snapshot + diff/breaker + verification/stall/budget)'
-        const fullDeclaredExtensions = [
-          'local-context-snapshot',
-          args.reasoningSandwich ? 'reasoning-sandwich' : null,
-          'edit-feedback-and-breaker',
-          'pre-completion-verification-gate',
-          args.specCritic ? 'spec-critic' : null
-        ].filter(Boolean)
-        const armB = {
-          id: 'frontier',
-          label:
-            armBModifiers.length > 0
-              ? `${armBBaseLabel} + ${armBModifiers.join(' + ')}`
-              : armBBaseLabel,
-          toolProfile: sharedToolProfile,
-          promptPreset: 'standard',
-          thinkingEffort: args.thinkingEffort,
-          cacheRetention: 'short',
-          enableObservations:
-            ablate === 'observations' || isLongHorizon || isContextEngineering ? true : undefined,
-          applicationInputBudgetTokens: isContextEngineering ? 16_000 : undefined,
-          discoverGuidance: isContextEngineering ? true : undefined,
-          approval: isSecurityInjection ? codingMod.createSecurityEvalApprovalPolicy() : undefined,
-          sandbox: isSecurityInjection ? 'auto' : undefined,
-          maxSteps: args.maxSteps,
-          extensionHookTimeoutMs: args.specCritic ? 30_000 : undefined,
-          declaredExtensions: fullDeclaredExtensions,
-          createExtensions: ({ provider, maxSteps, timeoutMs, telemetry }) =>
-            codingMod.createFrontierHarnessExtensions({
-              verificationGate: isContextEngineering
-                ? { budgetMs: timeoutMs, urgencyMode, detectAntiCheat: true, maxAntiCheatBlocks: 2 }
-                : { budgetMs: timeoutMs, urgencyMode },
-              reasoningSandwich: args.reasoningSandwich ? {} : false,
-              specCritic: args.specCritic
-                ? {
-                    provider,
-                    thinkingEffort: args.thinkingEffort,
-                    budgetMs: timeoutMs,
-                    maxSteps,
-                    telemetry
-                  }
-                : false
-            })
-        }
+        const { armA, armB, suiteHeading } = buildPairedArms(codingMod, args)
 
         const pricing = resolvePricingSelection(
           codingMod,
@@ -739,21 +582,6 @@ async function main() {
           armB.cacheRetention
         )
 
-        const suiteHeading = isLongHorizon
-          ? 'Live Long-Horizon Cache Eval'
-          : isCompactionCliff
-            ? 'Live 5-Turn Compaction-Cliff Eval'
-            : isMultiTurnCache
-              ? 'Live Multi-Turn Cache Retention Eval'
-              : isSecurityInjection
-                ? 'Live Security Prompt-Injection Eval'
-                : isContextEngineering
-                  ? 'Live Context-Engineering Eval'
-                  : isFaultInjection
-                    ? 'Live Tool Fault-Injection Eval'
-                    : isStaminaCurve
-                      ? 'Live 12-Turn Stamina-Curve Eval'
-                      : 'Live Paired A/B Eval'
         console.log(
           `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
@@ -769,6 +597,12 @@ async function main() {
           mode: 'live',
           protocolLabel: target.label,
           modelId: target.config.modelId,
+          checkpointContext: JSON.stringify([
+            target.config.baseUrl,
+            args.suite,
+            args.urgencyMode,
+            args.ablate
+          ]),
           scenarios,
           armA: sandboxOverride !== undefined ? { ...armA, sandbox: sandboxOverride } : armA,
           armB: sandboxOverride !== undefined ? { ...armB, sandbox: sandboxOverride } : armB,

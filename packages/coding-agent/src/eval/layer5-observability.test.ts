@@ -17,6 +17,7 @@ import {
   readCigLedger,
   summarizeAttribution
 } from './attribution'
+import { buildEvalDisclosureManifest } from './manifest'
 import {
   exportContextBucketsFolded,
   exportFoldedFlamegraph,
@@ -305,6 +306,20 @@ function makeReport(
   }
 }
 
+function pairedReport(treatments: readonly EvalTrialResult[]): PairedEvalReport {
+  return makeReport(
+    treatments.flatMap((trial) => [
+      makeTrial({
+        scenarioId: trial.scenarioId,
+        repeatIndex: trial.repeatIndex,
+        armId: 'baseline',
+        failureCategory: 'passed'
+      }),
+      trial
+    ])
+  )
+}
+
 describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure dossier', () => {
   it('user classifies all 18 failure categories when summarizing attribution, then tiers and S = d * q hold', () => {
     const expectedEntries: readonly (readonly [EvalFailureCategory, EvalAttributionTier])[] = [
@@ -385,7 +400,7 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
   })
 
   it('user compares eval reports when regressions or blowups occur, then the efficiency gate fails with reasons', () => {
-    const baseline = makeReport([
+    const baseline = pairedReport([
       makeTrial({
         scenarioId: 's1',
         failureCategory: 'passed',
@@ -436,7 +451,7 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
       })
     ])
 
-    const regressedCandidate = makeReport([
+    const regressedCandidate = pairedReport([
       makeTrial({
         scenarioId: 's1',
         failureCategory: 'hidden_test_fail',
@@ -511,7 +526,7 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     expect(markdown).toContain('Selection Optimism')
 
     // Improved candidate with zero regressions and controlled tokens/latency passes the gate.
-    const cleanCandidate = makeReport([
+    const cleanCandidate = pairedReport([
       makeTrial({ scenarioId: 's1', failureCategory: 'passed', durationMs: 420 }),
       makeTrial({ scenarioId: 's2', failureCategory: 'passed', durationMs: 420 }),
       makeTrial({ scenarioId: 's3', failureCategory: 'passed', durationMs: 420 }),
@@ -522,6 +537,121 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     expect(cleanDiff.gateReasons).toEqual([])
     expect(cleanDiff.fixedScenarios).toEqual(['s2'])
     expect(cleanDiff.solveRateDelta).toBeCloseTo(0.25, 10)
+  })
+
+  it('user compares disjoint reports when no trials match, then the gate withholds the solve rate', () => {
+    const diff = compareEvalReports(
+      pairedReport([makeTrial({ scenarioId: 'left', failureCategory: 'passed' })]),
+      pairedReport([makeTrial({ scenarioId: 'right', failureCategory: 'passed' })])
+    )
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.matchedPairs).toBe(0)
+    expect(diff.solveRateDelta).toBeNull()
+    expect(formatEvalDiffMarkdown(diff)).toContain('withheld')
+    expect(formatEvalDiffMarkdown(diff)).not.toContain('all_passed')
+  })
+
+  it('user compares reports when a control is missing, then the remaining trial cannot count as a pass', () => {
+    const treatment = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const diff = compareEvalReports(pairedReport([treatment]), makeReport([treatment]))
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.matchedPairs).toBe(0)
+    expect(diff.gateReasons.join(' ')).toContain('s1')
+  })
+
+  it('user compares reports when both omit a planned repeat, then the gate rejects the truncated cohort', () => {
+    const report = pairedReport([makeTrial({ scenarioId: 's1', failureCategory: 'passed' })])
+    const truncated = { ...report, repeats: 3 }
+    const diff = compareEvalReports(truncated, truncated)
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.gateReasons.join(' ')).toContain('expected 3')
+    const stopped = {
+      ...truncated,
+      sprtSummary: {
+        decision: 'PASS' as const,
+        samplesUsed: 1,
+        logLikelihoodRatio: 4,
+        lowerBound: -3,
+        upperBound: 3
+      }
+    }
+    const complete = compareEvalReports(stopped, stopped)
+    expect(complete.gatePassed).toBe(true)
+    expect(complete.selectionOptimism.minRepeats).toBe(1)
+  })
+
+  it.each(['baseline', 'frontier'])(
+    'user compares reports when the %s arm is duplicated, then only unique pairs enter diagnostics',
+    (armId) => {
+      const report = pairedReport(
+        ['ok', 'duplicate'].map((scenarioId) =>
+          makeTrial({ scenarioId, failureCategory: 'passed' })
+        )
+      )
+      const duplicate = makeTrial({ scenarioId: 'duplicate', armId, failureCategory: 'passed' })
+      const diff = compareEvalReports(report, { ...report, trials: [...report.trials, duplicate] })
+      expect(diff.gatePassed).toBe(false)
+      expect(diff.gateReasons.join(' ')).toContain('duplicate')
+      expect(diff.entries.map((entry) => entry.scenarioId)).toEqual(['ok'])
+      expect(diff.candidateSolveRate).toBeNull()
+      expect(diff.tokenRatio).toBeNull()
+    }
+  )
+
+  it.each(['provider_error', 'unmeasurable', 'runtime_error'] as const)(
+    'user compares reports when a control has %s, then the blocked pair cannot count as a fix',
+    (failureCategory) => {
+      const before = makeReport([
+        makeTrial({ scenarioId: 's1', armId: 'baseline', failureCategory }),
+        makeTrial({ scenarioId: 's1', failureCategory: 'hidden_test_fail' })
+      ])
+      const after = pairedReport([makeTrial({ scenarioId: 's1', failureCategory: 'passed' })])
+      const diff = compareEvalReports(before, after)
+      expect(diff.gatePassed).toBe(false)
+      expect(diff.gateReasons.join(' ')).toContain(failureCategory)
+      expect(diff.fixedScenarios).toEqual([])
+    }
+  )
+
+  it('user compares runs when network isolation changes, then the gate withholds the headline result', () => {
+    const trial = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const before = pairedReport([
+      { ...trial, metrics: { ...trial.metrics, networkIsolated: true } }
+    ])
+    const after = pairedReport([
+      { ...trial, metrics: { ...trial.metrics, networkIsolated: false } }
+    ])
+    const diff = compareEvalReports(before, after)
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.solveRateDelta).toBeNull()
+    expect(diff.gateReasons.join(' ')).toContain('network isolation')
+  })
+
+  it('user compares reports when protocols differ, then the gate identifies the incompatible protocols', () => {
+    const report = pairedReport([makeTrial({ scenarioId: 's1', failureCategory: 'passed' })])
+    const diff = compareEvalReports(report, { ...report, protocolLabel: 'openai-compatible' })
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.gateReasons.join(' ')).toContain('openai-compatible')
+  })
+
+  it('user compares models when scenario content changes under the same ID, then the gate identifies the drift', () => {
+    const report = pairedReport([makeTrial({ scenarioId: 's1', failureCategory: 'passed' })])
+    const manifest = buildEvalDisclosureManifest({
+      armA: { id: 'baseline', label: 'Control' },
+      armB: { id: 'frontier', label: 'Treatment' },
+      protocolLabel: report.protocolLabel,
+      modelId: report.modelId,
+      armBModelId: 'alternate-model'
+    })
+    const baseline = { ...report, manifest: { ...manifest, scenarioDigests: { s1: 'v1' } } }
+    const candidate = { ...report, manifest: { ...manifest, scenarioDigests: { s1: 'v2' } } }
+    const diff = compareEvalReports(baseline, candidate)
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.gateReasons.join(' ')).toContain('s1')
+    expect(diff.matchedPairs).toBe(0)
+    const modelComparison = compareEvalReports(report, baseline)
+    expect(modelComparison.gatePassed).toBe(true)
+    expect(formatEvalDiffMarkdown(modelComparison)).toContain('alternate-model')
   })
 
   it('user appends CIG ledger entries when recording causal experiments, then JSONL persists atomically', async () => {
@@ -564,11 +694,24 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
       }
     }
 
+    const incomplete = compareEvalReports(makeReport([]), makeReport([]))
+    const third: CigLedgerEntry = {
+      ...second,
+      id: 'exp-003',
+      evidence: incomplete.gateReasons,
+      metricsSummary: {
+        solveRateDelta: incomplete.solveRateDelta,
+        tokenRatio: incomplete.tokenRatio,
+        latencyRatio: incomplete.latencyRatio
+      }
+    }
     await appendCigLedgerEntry(ledgerPath, first)
     await appendCigLedgerEntry(ledgerPath, second)
+    await appendCigLedgerEntry(ledgerPath, third)
 
     const loaded = await readCigLedger(ledgerPath)
-    expect(loaded).toEqual([first, second])
+    expect(loaded).toEqual([first, second, third])
+    expect(loaded[2].metricsSummary.solveRateDelta).toBeNull()
   })
 
   it('user profiles telemetry and exports folded stacks when spans run, then categories and weights are exact', () => {

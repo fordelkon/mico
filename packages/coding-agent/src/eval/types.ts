@@ -15,6 +15,7 @@ import type {
   TrialProcessQuality
 } from './process-reliability'
 import type { EvalContextBucketSummary, EvalTrialProfile } from './profiler'
+import type { StaminaSurvivalMetrics } from './scenarios/stamina-curve'
 import type { SprtResult } from './statistics'
 import type { EvalTriStateVerdict, TapTestCounts } from './tap-parser'
 import type { TranscriptAuditResult } from './transcript-audit'
@@ -70,6 +71,8 @@ interface EvalScenario {
   readonly prompt: string
   /** Optional multi-turn user prompt sequence overriding single-turn `prompt`. */
   readonly turns?: readonly string[]
+  /** One cumulative visible test per turn, named "turnN: ...", scored independently after execution. */
+  readonly cumulativeTurnTests?: boolean
   /** 1-based turn indices after which `harness.compact()` runs automatically. */
   readonly compactAfterTurns?: readonly number[]
   /** Optional post-run validator checking final assistant output and/or workspace constraints. */
@@ -208,6 +211,12 @@ interface EvalTrialMetrics {
   readonly durationMs: number
   readonly ttftMs: number | null
   readonly steps: number
+  /** Peak per-turn use and its limit. Total steps can span multiple independent budgets. */
+  readonly maxStepsInTurn?: number
+  readonly effectiveMaxSteps?: number
+  readonly stamina?: StaminaSurvivalMetrics & {
+    readonly turnVerdicts: readonly (EvalTriStateVerdict | 'NOT_RUN')[]
+  }
   readonly compactionSteps: number
   readonly toolCalls: number
   readonly toolFailures: number
@@ -429,6 +438,8 @@ interface PairedEvalRunOptions {
   readonly sandboxFailClosed?: boolean
   /** Optional JSONL checkpoint path enabling resumable runs across process restarts. */
   readonly checkpointPath?: string
+  /** Stable identity for provider endpoints and other configuration captured by closures. */
+  readonly checkpointContext?: string
   /** Optional directory where per-trial tamper-evident Episode Bundles are written. */
   readonly episodeBundleDir?: string
   /** Optional secret substrings redacted from Episode Bundles. */

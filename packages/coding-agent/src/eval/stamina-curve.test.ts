@@ -1,11 +1,19 @@
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall,
+  ProviderError
+} from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import {
   gradeScenarioWorkspace,
   materializeScenarioWorkspace,
   verifyScenarioNegativeControl
 } from './grader'
+import { runSingleEvalTrial } from './runner'
 import {
   computeStaminaSurvivalMetrics,
   STAMINA_CURVE_EVAL_SCENARIOS
@@ -369,6 +377,64 @@ const REFERENCE_LEDGER_SERVICE = [
 ].join('\n')
 
 describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
+  it('user recovers on turn three when the second change was missed, then final success preserves the earlier failure', async () => {
+    const [scenario] = STAMINA_CURVE_EVAL_SCENARIOS
+    const trial = await runSingleEvalTrial({
+      scenario: { ...scenario, compactAfterTurns: [] },
+      arm: { id: 'recover', label: 'Late repair' },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      trialTimeoutMs: 15_000,
+      defaultMaxSteps: 5,
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse('Audited.'),
+          fauxResponse('No changes yet.'),
+          fauxResponse([
+            fauxToolCall(
+              'Write',
+              {
+                file_path: 'src/ledger-service.mjs',
+                content: REFERENCE_LEDGER_SERVICE
+              },
+              'repair'
+            )
+          ]),
+          ...Array.from({ length: 9 }, () => fauxResponse('Implemented.')),
+          fauxResponse('STAMINA_12_VERIFIED')
+        ]
+      })
+    })
+    expect(trial.passed).toBe(true)
+    expect(trial.metrics.stamina).toMatchObject({
+      totalTurns: 12,
+      passedTurns: 11,
+      turnsBeforeFirstRegression: 1,
+      survivedAllTurns: false,
+      turnVerdicts: ['PASS', 'FAIL', ...Array(10).fill('PASS')]
+    })
+  })
+
+  it('user loses the provider when starting turn two, then unattempted turns remain in the planned denominator', async () => {
+    const trial = await runSingleEvalTrial({
+      scenario: STAMINA_CURVE_EVAL_SCENARIOS[0],
+      arm: { id: 'interrupted', label: 'Interrupted' },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      trialTimeoutMs: 15_000,
+      defaultMaxSteps: 5,
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Audited.'), fauxError(new ProviderError('quota'))]
+      })
+    })
+    expect(trial.failureCategory).toBe('provider_error')
+    expect(trial.metrics.stamina).toMatchObject({
+      totalTurns: 12,
+      passedTurns: 1,
+      turnVerdicts: ['PASS', ...Array(11).fill('NOT_RUN')]
+    })
+  })
+
   it('user inspects stamina curve scenarios when configuring 12-turn endurance runs, then structure and compaction checkpoints match contract', () => {
     expect(STAMINA_CURVE_EVAL_SCENARIOS).toHaveLength(1)
     const [scenario] = STAMINA_CURVE_EVAL_SCENARIOS

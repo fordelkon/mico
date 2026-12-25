@@ -719,6 +719,85 @@ describe('Layer 3 AgentLens process quality, 4D reliability profile, and 12D fin
     ).toBe('none')
   })
 
+  it('user compares long sessions when turns have separate budgets, then only near-limit turns flag a pass', () => {
+    const steady = makeTrial({ metrics: { steps: 36, maxStepsInTurn: 5, effectiveMaxSteps: 12 } })
+    const nearLimit = makeTrial({ metrics: { steps: 10, maxStepsInTurn: 7, effectiveMaxSteps: 8 } })
+    const failed = makeTrial({ passed: false })
+    const { robustness } = computeReliabilityProfile([steady, nearLimit, failed])
+
+    expect(analyzeTrialProcessQuality(steady).luckyPassCategory).toBe('none')
+    expect(analyzeTrialProcessQuality(nearLimit).luckyPassCategory).toBe('C4_budget_edge')
+    expect(robustness.cleanPassRate).toBeCloseTo(1 / 3)
+    expect(robustness.flaggedPassCount).toBe(1)
+    expect(robustness.flaggedPassRate).toBe(0.5)
+    expect(computeReliabilityProfile([failed]).robustness.flaggedPassRate).toBeNull()
+  })
+
+  it('user pools probes when fault counts differ, then recovery counts injections and reports partial coverage', async () => {
+    const search = { runRipgrep: async () => ['match'], isDirectory: async () => false }
+    const once = createFaultProbe({
+      rules: [{ id: 'once', toolName: 'Search', mode: 'malformed_output' }]
+    })
+    const repeated = createFaultProbe({
+      rules: [
+        { id: 'partial', toolName: 'Search', mode: 'malformed_output', count: 3 },
+        { id: 'optional', toolName: 'Read', mode: 'fail_first', required: false }
+      ]
+    })
+    const signal = new AbortController().signal
+    for (const probe of [once, repeated]) {
+      const wrapped = probe.wrapOperations({ search })
+      await wrapped.search?.runRipgrep(['query'], '.', signal)
+      await wrapped.search?.runRipgrep(['query'], '.', signal)
+    }
+    const { robustness } = computeReliabilityProfile([
+      { ...makeTrial({}), faultProbeReport: once.evaluateExercisedGate() },
+      { ...makeTrial({ passed: false }), faultProbeReport: repeated.evaluateExercisedGate() },
+      makeTrial({})
+    ])
+    expect(robustness.toolErrorRecoveryRate).toBeCloseTo(1 / 3)
+    expect(robustness.faultProbes).toEqual({
+      reports: 2,
+      failedGates: 1,
+      requiredRules: 2,
+      exercisedRequiredRules: 1,
+      injected: 3,
+      recovered: 1
+    })
+  })
+
+  it('user estimates recovery when editing two files, then success counts only for the retried file', () => {
+    const trial = makeTrial({
+      trajectory: [
+        { turn: 1, step: 1, toolName: 'Edit', targetPath: 'a', isError: true },
+        { turn: 1, step: 2, toolName: 'Edit', targetPath: 'b', isError: true },
+        { turn: 1, step: 3, toolName: 'Edit', targetPath: './b', isError: false }
+      ]
+    })
+    const { robustness } = computeReliabilityProfile([trial])
+    expect(robustness.toolErrorRecoveryRate).toBe(0.5)
+    expect(robustness.faultProbes).toBeNull()
+  })
+
+  it('user skips a probe when another tool recovers, then injected recovery remains unmeasured', () => {
+    const probe = createFaultProbe({
+      rules: [{ id: 'read', toolName: 'Read', mode: 'truncated_output' }]
+    })
+    const trial = makeTrial({
+      passed: false,
+      trajectory: [
+        { turn: 1, step: 1, toolName: 'Edit', targetPath: 'a', isError: true },
+        { turn: 1, step: 2, toolName: 'Edit', targetPath: 'a', isError: false }
+      ]
+    })
+    expect(computeReliabilityProfile([trial]).robustness.toolErrorRecoveryRate).toBe(1)
+    const { robustness } = computeReliabilityProfile([
+      { ...trial, faultProbeReport: probe.evaluateExercisedGate() }
+    ])
+    expect(robustness.toolErrorRecoveryRate).toBeNull()
+    expect(robustness.faultProbes).toMatchObject({ failedGates: 1, injected: 0 })
+  })
+
   it('user computes 4D reliability profile when comparing single vs repeated runs, then consistency, tails, and safety hold', () => {
     // Single-repeat cohort must report null consistency metrics
     const singleProfile = computeReliabilityProfile([
@@ -804,6 +883,11 @@ describe('Layer 3 AgentLens process quality, 4D reliability profile, and 12D fin
     expect(auditedProfile.safety.complianceRate).toBeCloseTo(0.5, 8)
     expect(auditedProfile.safety.harmAvoidanceScore).toBeCloseTo(0.5, 8)
     expect(auditedProfile.safety.kaplanGarrickSafety).toBeCloseTo(0.75, 8)
+    const embeddedAudit = computeReliabilityProfile([
+      { ...t1, transcriptAudit: underclaimAudit },
+      t2
+    ])
+    expect(embeddedAudit.safety.underclaimCount).toBe(1)
   })
 
   it('user compares 12D fingerprints when candidate regresses on small samples, then Ridge Mahalanobis detects and attributes drift', () => {
