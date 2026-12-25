@@ -1,10 +1,13 @@
 const SIDEBAR_WIDTH_STORAGE_KEY = 'mico:sidebar-width'
+const DEFAULT_SIDEBAR_WIDTH = 240
 
+// 208px leaves >= 30px of draggable titlebar blank space between macOS traffic lights (80px)
+// and the sidebar toolbar (width - 98px) while aligning with 8px keyboard resize steps from 240px.
 const SIDEBAR_RESIZE_BOUNDS = {
   collapseThreshold: 100,
-  defaultWidth: 240,
+  defaultWidth: DEFAULT_SIDEBAR_WIDTH,
   maxWidth: 320,
-  minWidth: 180
+  minWidth: 208
 } as const
 
 function clampSidebarWidth(width: number): number {
@@ -36,6 +39,7 @@ function writePersistedSidebarWidth(width: number): void {
 }
 
 export {
+  DEFAULT_SIDEBAR_WIDTH,
   readPersistedSidebarWidth,
   SIDEBAR_RESIZE_BOUNDS,
   SIDEBAR_WIDTH_STORAGE_KEY,

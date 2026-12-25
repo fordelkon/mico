@@ -43,7 +43,7 @@ test('user edits an invocation when drafting, then completion, atomic deletion, 
   // The composer loads its catalog when it mounts; a page round-trip remounts
   // it so the freshly written skill joins the real discovery catalog.
   await app.window.getByRole('button', { name: 'Settings', exact: true }).click()
-  await app.window.getByRole('button', { name: 'Back', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Back to chat', exact: true }).click()
 
   const input = composer(app.window)
   await app.window.getByRole('button', { name: 'Skills', exact: true }).click()

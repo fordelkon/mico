@@ -132,5 +132,5 @@ export async function configureProvider(
   await dialog.getByRole('button', { name: 'Add model' }).click()
   await page.getByRole('switch', { name: `Enable ${endpoint.modelId}` }).click()
 
-  await page.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
 }

@@ -72,7 +72,7 @@ test('user configures model limits, chat settings, and dark theme when restartin
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
   await page.getByRole('radio', { name: 'Dark' }).click()
   await expect(page.locator('html')).toHaveClass(/dark/)
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
 
   await app.relaunch()
   await expect(app.window.locator('html')).toHaveClass(/dark/)
@@ -104,7 +104,7 @@ test('user configures model limits, chat settings, and dark theme when restartin
     'true'
   )
 
-  await app.window.getByRole('button', { name: 'Back', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Back to chat', exact: true }).click()
   const turn = provider.enqueue({ type: 'text', text: 'Saved model settings.' })
   await expect(app.window.getByRole('button', { name: 'Thinking effort: Off' })).toBeVisible()
   await sendUserMessage(app.window, 'Use my model settings')

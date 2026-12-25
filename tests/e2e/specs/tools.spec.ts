@@ -27,7 +27,7 @@ test('user reviews an extracted skill when a check passes, then only approval cr
   await toggle.click()
   await expect(toggle).toBeChecked()
   await expect(toggle).toBeEnabled()
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
   await prepareGreetingWorkspace(app)
   await writeFile(
     join(app.workspaceDir, 'greeting.test.cjs'),
@@ -228,7 +228,7 @@ test('user edits a file when the provider temporarily fails, then recovery prese
   await disableVerificationGate(app.window)
   await selectWorkspace(app)
   await app.window.getByRole('button', { name: /^Tool permissions:/ }).click()
-  await app.window.getByRole('menuitemradio', { name: 'Accept edits' }).click()
+  await app.window.getByRole('menuitemradio', { name: 'Auto-edit' }).click()
   provider.enqueue({
     type: 'tool',
     name: 'Read',
@@ -290,7 +290,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
   await expect(app.window.getByRole('button', { name: /^Workspace: project/ })).toBeVisible()
   await expect(app.window.getByRole('textbox', { name: 'Search workspaces' })).toBeHidden()
   await app.window.getByRole('button', { name: /^Tool permissions:/ }).click()
-  await app.window.getByRole('menuitemradio', { name: 'Accept edits' }).click()
+  await app.window.getByRole('menuitemradio', { name: 'Auto-edit' }).click()
 
   const write = provider.enqueue({
     type: 'tool',
@@ -557,7 +557,13 @@ test('user scrolls over expanded tool and reasoning panels when reading a long c
     .click()
   await waitForReply(page, assistantMessages(page).last())
 
-  await page.getByRole('button', { name: 'Read 2 files, Ran 1 command', exact: true }).click()
+  const activityToggle = page.getByRole('button', {
+    name: 'Read 2 files, Ran 1 command',
+    exact: true
+  })
+  if ((await activityToggle.getAttribute('aria-expanded')) === 'false') {
+    await activityToggle.click()
+  }
   await page.getByRole('button', { name: 'Thought', exact: true }).click()
   await page.getByRole('button', { name: /^Read long-file\.txt/ }).click()
   await page.getByRole('button', { name: /^Bash node long-output\.cjs/ }).click()

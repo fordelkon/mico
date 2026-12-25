@@ -5,5 +5,5 @@ export async function selectTheme(page: Page, theme: 'Dark' | 'Light'): Promise<
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
   await page.getByRole('radio', { name: theme, exact: true }).click()
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
 }

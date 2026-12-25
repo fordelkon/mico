@@ -3,6 +3,7 @@ import type { Conversation } from '@renderer/types/chat'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
+import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ConversationRow } from './conversation-row'
@@ -27,7 +28,7 @@ afterEach(() => {
 })
 
 describe('ConversationRow', () => {
-  it('user opens actions when a summary is pending, then deletion waits without sidebar feedback', async () => {
+  it('user opens actions when a summary is pending, then deletion shows a compaction hint', async () => {
     const user = userEvent.setup()
     render(
       <SidebarProvider>
@@ -38,10 +39,10 @@ describe('ConversationRow', () => {
     )
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible()
-    expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    const dropdownDelete = screen.getByRole('menuitem', { name: 'Delete' })
+    expect(dropdownDelete).toHaveAttribute('aria-disabled', 'true')
+    expect(dropdownDelete).toHaveAccessibleDescription('Unavailable while compacting')
+    expect(screen.getByText('Unavailable while compacting')).toBeVisible()
     expect(screen.queryByRole('menuitem', { name: 'Compact context' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Cancel summary' })).not.toBeInTheDocument()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
@@ -49,15 +50,15 @@ describe('ConversationRow', () => {
     await user.keyboard('{Escape}')
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Design notes' }))
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible()
-    expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    const contextDelete = screen.getByRole('menuitem', { name: 'Delete' })
+    expect(contextDelete).toHaveAttribute('aria-disabled', 'true')
+    expect(contextDelete).toHaveAccessibleDescription('Unavailable while compacting')
+    expect(screen.getByText('Unavailable while compacting')).toBeVisible()
     expect(screen.queryByRole('menuitem', { name: 'Compact context' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Cancel summary' })).not.toBeInTheDocument()
   })
 
-  it('user sees the title animate only when clipped, then short titles stay static', () => {
+  it('user sees a full-title tooltip when a title is clipped, then short titles stay clean', () => {
     const observers = new Map<Element, () => void>()
 
     class ResizeObserverMock {
@@ -83,41 +84,143 @@ describe('ConversationRow', () => {
       </SidebarProvider>
     )
 
-    const setTitleDimensions = (title: string, scrollWidth: number): HTMLButtonElement => {
-      const button = screen.getByRole('button', { name: title })
-      if (!(button instanceof HTMLButtonElement)) {
-        throw new Error('Conversation title must render as a button.')
+    const setTitleDimensions = (title: string, scrollWidth: number): HTMLSpanElement => {
+      const titleElement = [...observers.keys()].find((element) => element.textContent === title)
+      if (!(titleElement instanceof HTMLSpanElement)) {
+        throw new Error('Conversation title must be observed for truncation.')
       }
 
-      // The row observes its title viewport for resizing; reuse the observed element directly
-      // instead of probing the component's internal class names.
-      const viewport = [...observers.keys()].find((element) => element.textContent === title)
-      if (!(viewport instanceof HTMLSpanElement)) {
-        throw new Error('Conversation title viewport must be observed for resizing.')
-      }
-
-      Object.defineProperties(viewport, {
+      Object.defineProperties(titleElement, {
         clientWidth: { configurable: true, value: 100 },
         scrollWidth: { configurable: true, value: scrollWidth }
       })
 
-      const observer = observers.get(viewport)
-      if (!observer) throw new Error('Conversation title viewport must be observed for resizing.')
+      const observer = observers.get(titleElement)
+      if (!observer) throw new Error('Conversation title must be observed for truncation.')
       act(() => observer())
-      return button
+      return titleElement
     }
 
-    const longTitleButton = setTitleDimensions('A very long conversation title', 220)
-    const shortTitleButton = setTitleDimensions('Short title', 100)
+    const longTitle = setTitleDimensions('A very long conversation title', 220)
+    const shortTitle = setTitleDimensions('Short title', 100)
 
-    expect(longTitleButton).toHaveAttribute('data-title-overflowing', 'true')
-    // SAFETY: jsdom runs no CSS animations, so the custom properties driving the marquee are the
-    // only handle for the visible scroll duration and distance.
-    expect(longTitleButton).toHaveStyle({
-      '--conversation-row-title-duration': '2500ms',
-      '--conversation-row-title-offset': '120px'
-    })
-    expect(shortTitleButton).not.toHaveAttribute('data-title-overflowing')
+    expect(longTitle).toHaveAttribute('title', 'A very long conversation title')
+    expect(shortTitle).not.toHaveAttribute('title')
+  })
+
+  it('user views chats with timestamps when idle or responding, then relative times or spinners appear', () => {
+    const now = Date.UTC(2026, 5, 10, 12, 0, 0)
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps(
+            { id: 'now-chat', title: 'Fresh chat', lastActivityAt: now - 15_000 },
+            { now }
+          )}
+        />
+        <ConversationRow
+          {...rowProps(
+            { id: 'min-chat', title: 'Minutes chat', lastActivityAt: now - 2 * 60_000 },
+            { now }
+          )}
+        />
+        <ConversationRow
+          {...rowProps(
+            { id: 'hour-chat', title: 'Hours chat', lastActivityAt: now - 3 * 3_600_000 },
+            { now }
+          )}
+        />
+        <ConversationRow
+          {...rowProps(
+            { id: 'day-chat', title: 'Days chat', lastActivityAt: now - 2 * 86_400_000 },
+            { now }
+          )}
+        />
+        <ConversationRow
+          {...rowProps(
+            { id: 'busy-chat', title: 'Busy chat', lastActivityAt: now - 5 * 60_000 },
+            { isResponding: true, now }
+          )}
+        />
+      </SidebarProvider>
+    )
+
+    expect(screen.getByText('now')).toBeVisible()
+    expect(screen.getByText('2m')).toBeVisible()
+    expect(screen.getByText('3h')).toBeVisible()
+    expect(screen.getByText('2d')).toBeVisible()
+    expect(screen.queryByText('5m')).not.toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Generating response' })).toBeVisible()
+  })
+
+  it('user presses F2 on a focused row when renaming, then inline edit opens without switching chats', async () => {
+    const user = userEvent.setup()
+    const onSelectConversation = vi.fn<RowProps['onSelectConversation']>()
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps(
+            { id: 'conversation-1', title: 'Design notes' },
+            { onSelectConversation, selected: false }
+          )}
+        />
+      </SidebarProvider>
+    )
+
+    const button = screen.getByRole('button', { name: 'Design notes' })
+    button.focus()
+    await user.keyboard('{F2}')
+
+    expect(onSelectConversation).not.toHaveBeenCalled()
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Design notes')
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Conversation title' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Design notes' })).toHaveFocus()
+  })
+
+  it('user double-clicks an inactive or active row when navigating, then only the active row renames', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn<RowProps['onSelectConversation']>()
+
+    function ControlledRows(): React.JSX.Element {
+      const [activeId, setActiveId] = React.useState('active')
+      const select = (id: string, options?: { focusComposer?: boolean }): void => {
+        onSelect(id, options)
+        setActiveId(id)
+      }
+      return (
+        <SidebarProvider>
+          <ConversationRow
+            {...rowProps(
+              { id: 'inactive', title: 'Inactive chat' },
+              { onSelectConversation: select, selected: activeId === 'inactive' }
+            )}
+          />
+          <ConversationRow
+            {...rowProps(
+              { id: 'active', title: 'Active chat' },
+              { onSelectConversation: select, selected: activeId === 'active' }
+            )}
+          />
+        </SidebarProvider>
+      )
+    }
+
+    render(<ControlledRows />)
+
+    await user.dblClick(screen.getByRole('button', { name: 'Inactive chat' }))
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onSelect).toHaveBeenCalledWith('inactive', undefined)
+    expect(screen.queryByRole('textbox', { name: 'Conversation title' })).not.toBeInTheDocument()
+
+    // Now that the row is already active, double-clicking opens inline rename without re-selecting.
+    onSelect.mockClear()
+    await user.dblClick(screen.getByRole('button', { name: 'Inactive chat' }))
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(screen.getByRole('textbox', { name: 'Conversation title' })).toHaveValue('Inactive chat')
   })
 
   it('user can rename when choosing Rename, then the input is focused and selected', async () => {
@@ -153,7 +256,7 @@ describe('ConversationRow', () => {
         <ConversationRow
           {...rowProps(
             { id: 'conversation-1', title: 'Design notes' },
-            { onRenameConversation: rename }
+            { onRenameConversation: rename, selected: true }
           )}
         />
       </SidebarProvider>

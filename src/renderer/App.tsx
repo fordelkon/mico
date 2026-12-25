@@ -30,6 +30,33 @@ const SettingsMain = React.lazy(() => import('./components/settings/settings-mai
 const ACTIVE_PAGE_STORAGE_KEY = 'mico:active-page'
 const SETTINGS_PAGE_STORAGE_KEY = 'mico:settings-page'
 
+const OPEN_OVERLAY_SELECTOR = [
+  '[data-slot="dialog-content"][data-state="open"]',
+  '[data-slot="alert-dialog-content"][data-state="open"]',
+  '[data-slot="sheet-content"][data-state="open"]',
+  '[data-slot="popover-content"][data-state="open"]',
+  '[data-slot="dropdown-menu-content"][data-state="open"]',
+  '[data-slot="context-menu-content"][data-state="open"]',
+  '[role="dialog"]:not([data-state="closed"])',
+  '[role="alertdialog"]:not([data-state="closed"])',
+  '[role="menu"]:not([data-state="closed"])',
+  '[role="listbox"]:not([data-state="closed"])',
+  'dialog[open]',
+  '[aria-modal="true"]'
+].join(', ')
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"]'
+    )
+  )
+}
+
 function readPersistedActivePage(): 'chat' | 'settings' {
   try {
     return window.sessionStorage?.getItem(ACTIVE_PAGE_STORAGE_KEY) === 'settings'
@@ -100,6 +127,8 @@ function AppContent(): React.JSX.Element {
   }))
   const [sidebarToolbarHost, setSidebarToolbarHost] = React.useState<HTMLDivElement | null>(null)
   const activePageRef = React.useRef<'chat' | 'settings'>(activePage)
+  const leavingSettingsRef = React.useRef(false)
+  const pendingExitActionRef = React.useRef<(() => void) | null>(null)
 
   React.useEffect(() => {
     activePageRef.current = activePage
@@ -135,29 +164,68 @@ function AppContent(): React.JSX.Element {
     refreshCapabilities,
     activeSession
   } = workspace.session
-  const handleOpenSettings = React.useCallback((): void => {
-    if (activePageRef.current === 'settings') return
-
-    activePageRef.current = 'settings'
-    runPaperTransition('settings', () => setActivePage('settings'))
-  }, [])
-
   const leaveSettings = React.useCallback(
     async (changePage: () => void): Promise<void> => {
-      // Every settings exit observes the same draft and workspace snapshot boundary.
-      await commitProviderDrafts()
-      if (!activeSession) void refreshCapabilities().catch(() => undefined)
-      await refreshProjects().catch(() => undefined)
-      activePageRef.current = 'chat'
-      runPaperTransition('settings', changePage)
+      pendingExitActionRef.current = changePage
+      if (leavingSettingsRef.current) return
+      leavingSettingsRef.current = true
+      try {
+        // Every settings exit observes the same draft and workspace snapshot boundary.
+        await commitProviderDrafts()
+        if (!activeSession) void refreshCapabilities().catch(() => undefined)
+        await refreshProjects().catch(() => undefined)
+        const nextAction = pendingExitActionRef.current
+        pendingExitActionRef.current = null
+        activePageRef.current = 'chat'
+        if (nextAction) runPaperTransition('settings', nextAction)
+      } finally {
+        pendingExitActionRef.current = null
+        leavingSettingsRef.current = false
+      }
     },
     [activeSession, commitProviderDrafts, refreshCapabilities, refreshProjects]
   )
+
+  const handleOpenSettings = React.useCallback((): void => {
+    if (activePageRef.current === 'settings') {
+      void leaveSettings(() => setActivePage('chat'))
+      return
+    }
+
+    activePageRef.current = 'settings'
+    runPaperTransition('settings', () => setActivePage('settings'))
+  }, [leaveSettings])
 
   const handleBackFromSettings = React.useCallback(
     (): Promise<void> => leaveSettings(() => setActivePage('chat')),
     [leaveSettings]
   )
+
+  React.useEffect(() => {
+    if (activePage !== 'settings') return
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      ) {
+        return
+      }
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+      if (document.querySelector(OPEN_OVERLAY_SELECTOR)) return
+
+      event.preventDefault()
+      void handleBackFromSettings()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [activePage, handleBackFromSettings])
 
   const handleNewChat = React.useCallback((): void => {
     const start = (): void => {
@@ -165,11 +233,11 @@ function AppContent(): React.JSX.Element {
       setActivePage('chat')
       startNewChat()
     }
-    if (activePage === 'settings') void leaveSettings(start)
+    if (activePageRef.current === 'settings') void leaveSettings(start)
     else start()
-  }, [activePage, leaveSettings, startNewChat])
+  }, [leaveSettings, startNewChat])
 
-  // A sidebar project click starts that project's empty draft; the composer
+  // A workspace quick-add (+) click starts that project's empty draft; the composer
   // mirrors the same workspace handoff whether leaving settings or not.
   const handleSelectProject = React.useCallback(
     (project: WorkspaceProject): void => {
@@ -178,10 +246,10 @@ function AppContent(): React.JSX.Element {
         setActivePage('chat')
         startNewChat(project)
       }
-      if (activePage === 'settings') void leaveSettings(start)
+      if (activePageRef.current === 'settings') void leaveSettings(start)
       else start()
     },
-    [activePage, leaveSettings, startNewChat]
+    [leaveSettings, startNewChat]
   )
 
   const handleSelectSettingsPage = React.useCallback(
@@ -207,19 +275,20 @@ function AppContent(): React.JSX.Element {
   const activeConversationId = activeConversation?.id ?? null
   const handleSelectConversation = React.useCallback(
     (conversationId: string, options?: { focusComposer?: boolean }): void => {
-      if (activePage === 'settings') {
+      if (activePageRef.current === 'settings') {
         void leaveSettings(() => {
           setActivePage('chat')
           selectConversation(conversationId, options)
         })
         return
       }
-      // Rename flows and active-conversation re-selections skip visual transition.
+      // Conversation switches run synchronously via runPaperTransition('conversation', ...)
+      // so rapid clicks never wait on a view transition.
       runPaperTransition('conversation', () => selectConversation(conversationId, options), {
         skip: activeConversationId === conversationId || options?.focusComposer === false
       })
     },
-    [activeConversationId, activePage, leaveSettings, selectConversation]
+    [activeConversationId, leaveSettings, selectConversation]
   )
 
   return (

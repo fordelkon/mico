@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSidebar, type AppSidebarProps } from './app-sidebar'
 import {
+  DEFAULT_SIDEBAR_WIDTH,
   readPersistedSidebarWidth,
   SIDEBAR_RESIZE_BOUNDS,
   SIDEBAR_WIDTH_STORAGE_KEY
@@ -231,7 +232,76 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('button', { name: 'First conversation' })).toBeVisible()
   })
 
-  it('user selects a project when browsing history, then its conversations stay revealed', async () => {
+  it.each([
+    { platform: 'darwin', shortcut: '{Meta>},{/Meta}', hint: '⌘ B' },
+    { platform: 'win32', shortcut: '{Control>},{/Control}', hint: 'Ctrl B' },
+    { platform: 'linux', shortcut: '{Control>},{/Control}', hint: 'Ctrl B' }
+  ] as const)(
+    'user toggles settings with shortcut on $platform when switching views, then sidebar toggle shows its hint',
+    async ({ platform: currentPlatform, shortcut, hint }) => {
+      platform = currentPlatform
+      const user = userEvent.setup()
+      const onOpenSettings = vi.fn<() => void>()
+      const onBackFromSettings = vi.fn<() => void>()
+      const { rerender } = renderSidebar({
+        onBackFromSettings,
+        onOpenSettings,
+        settingsActive: false
+      })
+
+      await user.hover(screen.getByRole('button', { name: 'Toggle sidebar' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(hint)
+
+      await user.keyboard(shortcut)
+      expect(onOpenSettings).toHaveBeenCalledOnce()
+      expect(onBackFromSettings).not.toHaveBeenCalled()
+
+      rerender(
+        <SidebarProvider>
+          <AppSidebar
+            {...sidebarProps}
+            onBackFromSettings={onBackFromSettings}
+            onOpenSettings={onOpenSettings}
+            settingsActive
+          />
+        </SidebarProvider>
+      )
+
+      await user.keyboard(shortcut)
+      expect(onBackFromSettings).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('user enters settings when viewing the sidebar, then Back to chat appears while New chat stays available', async () => {
+    const user = userEvent.setup()
+    const onBackFromSettings = vi.fn<() => void>()
+    const onNewChat = vi.fn<() => void>()
+    renderSidebar({
+      onBackFromSettings,
+      onNewChat,
+      settingsActive: true,
+      settingsPage: 'appearance'
+    })
+
+    const backButton = screen.getByRole('button', { name: 'Back to chat' })
+    expect(backButton).toBeVisible()
+    expect(screen.getByText('Esc')).toBeVisible()
+
+    const newChatButton = screen.getByRole('button', { name: 'New chat' })
+    expect(newChatButton).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Appearance' })).toHaveAttribute(
+      'data-active',
+      'true'
+    )
+
+    await user.click(newChatButton)
+    expect(onNewChat).toHaveBeenCalledOnce()
+
+    await user.click(backButton)
+    expect(onBackFromSettings).toHaveBeenCalledOnce()
+  })
+
+  it('user clicks a workspace name when browsing history, then its list toggles without starting a chat', async () => {
     const user = userEvent.setup()
     const project = {
       id: 'mico',
@@ -248,10 +318,18 @@ describe('AppSidebar', () => {
       onSelectProject
     })
 
-    await user.click(screen.getByRole('button', { name: 'mico' }))
+    expect(screen.getByRole('button', { name: 'First conversation' })).toBeVisible()
 
+    await user.click(screen.getByText('mico'))
+    expect(onSelectProject).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'First conversation' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByText('mico'))
+    expect(onSelectProject).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'First conversation' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'New chat in mico' }))
     expect(onSelectProject).toHaveBeenCalledWith(project)
-    // Navigation must not collapse the group the user is still browsing.
     expect(screen.getByRole('button', { name: 'First conversation' })).toBeVisible()
   })
 
@@ -264,7 +342,7 @@ describe('AppSidebar', () => {
       ]
     })
 
-    await user.click(screen.getByRole('button', { name: 'Unavailable workspace: old' }))
+    await user.click(screen.getByText('Unavailable workspace: old'))
 
     expect(sidebarProps.onSelectProject).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Saved project chat' })).toBeVisible()
@@ -546,7 +624,7 @@ describe('AppSidebar', () => {
     )
   })
 
-  it('user searches when More is collapsed, then hidden settings remain reachable', async () => {
+  it('user searches when More is collapsed, then filter stays intact until cleared', async () => {
     const user = userEvent.setup()
     const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
     renderSidebar({ settingsActive: true, onSelectSettingsPage })
@@ -557,15 +635,23 @@ describe('AppSidebar', () => {
     const search = screen.getByRole('textbox', { name: 'Search settings' })
     await user.type(search, 'timeout{Enter}')
     expect(onSelectSettingsPage).toHaveBeenCalledWith('network')
+    expect(search).toHaveValue('timeout')
+
+    await user.click(screen.getByRole('button', { name: 'Clear settings search' }))
     expect(search).toHaveValue('')
     expect(screen.getByRole('button', { name: 'More settings' })).toHaveAttribute(
       'aria-expanded',
       'true'
     )
     expect(screen.getByRole('button', { name: 'Network' })).toBeVisible()
+
     await user.click(screen.getByRole('button', { name: 'More settings' }))
     await user.type(search, 'context window{Enter}')
     expect(onSelectSettingsPage).toHaveBeenLastCalledWith('providers')
+    expect(search).toHaveValue('context window')
+
+    await user.keyboard('{Escape}')
+    expect(search).toHaveValue('')
     expect(screen.getByRole('button', { name: 'MCP servers' })).toBeVisible()
   })
 
@@ -671,13 +757,14 @@ describe('AppSidebar', () => {
     expect(screen.queryByRole('button', { name: 'Chat 8' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Chat 9' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Show more' }))
+    await user.click(screen.getByRole('button', { name: 'Show more (2)' }))
     expect(screen.getByRole('button', { name: 'Chat 8' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Chat 9' })).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Show less' }))
     expect(screen.queryByRole('button', { name: 'Chat 8' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Chat 10' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Show more (2)' })).toBeVisible()
   })
 
   it('user opens command search when many chats exist, then six show until filtering reveals older matches', async () => {
@@ -725,6 +812,13 @@ describe('AppSidebar', () => {
 
     expect(backing.get(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('248')
     expect(readPersistedSidebarWidth()).toBe(248)
+
+    await user.dblClick(handle)
+    expect(handle).toHaveAttribute('aria-valuenow', String(DEFAULT_SIDEBAR_WIDTH))
+    expect(backing.get(SIDEBAR_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_SIDEBAR_WIDTH))
+
+    backing.set(SIDEBAR_WIDTH_STORAGE_KEY, '150')
+    expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.minWidth)
 
     backing.set(SIDEBAR_WIDTH_STORAGE_KEY, '999')
     expect(readPersistedSidebarWidth()).toBe(SIDEBAR_RESIZE_BOUNDS.maxWidth)

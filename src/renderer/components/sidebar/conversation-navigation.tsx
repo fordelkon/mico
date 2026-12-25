@@ -20,6 +20,7 @@ import { ApprovalIndicator, ConversationRow, DeleteChatDialog } from './conversa
 
 const DEFAULT_VISIBLE_CONVERSATIONS = 8
 const LOADING_SKELETON_ROWS = 5
+const RELATIVE_TIME_REFRESH_MS = 60_000
 
 function getVisibleConversations(
   conversations: Conversation[],
@@ -139,6 +140,7 @@ type ConversationListProps = {
   respondingConversationIds: ReadonlySet<string>
   commandKeyPressed: boolean
   expanded?: boolean
+  now: number
   onToggleExpanded?: () => void
   onDeleteConversation: (id: string) => Promise<void>
   onRenameConversation: (id: string, title: string) => Promise<void>
@@ -155,6 +157,7 @@ function ConversationList({
   respondingConversationIds,
   commandKeyPressed,
   expanded: controlledExpanded,
+  now,
   onToggleExpanded,
   onDeleteConversation,
   onRenameConversation,
@@ -171,6 +174,7 @@ function ConversationList({
     [activeConversationId, conversations, expanded]
   )
   const hasOverflow = conversations.length > DEFAULT_VISIBLE_CONVERSATIONS
+  const hiddenCount = conversations.length - visibleConversations.length
 
   return (
     <SidebarMenu className="relative" {...highlight.containerProps}>
@@ -185,6 +189,7 @@ function ConversationList({
           awaitingApproval={awaitingApprovalIds?.has(conversation.id)}
           isCompacting={compactingConversationIds?.has(conversation.id) ?? false}
           isResponding={respondingConversationIds.has(conversation.id)}
+          now={now}
           shortcutNumber={commandKeyPressed ? shortcutIndexes.get(conversation.id) : undefined}
           selected={conversation.id === activeConversationId}
           onDeleteConversation={onDeleteConversation}
@@ -197,10 +202,10 @@ function ConversationList({
       {hasOverflow && (
         <SidebarMenuItem className="relative z-10 mx-1.5 my-px">
           <SidebarMenuButton
-            className="h-7 rounded-lg px-2.5 text-xs font-normal text-text-tertiary transition-[background-color,color] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none"
+            className="h-7 rounded-lg px-2.5 text-xs font-normal text-text-tertiary tabular-nums transition-[background-color,color] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none"
             onClick={toggleExpanded}
           >
-            <span>{expanded ? 'Show less' : 'Show more'}</span>
+            <span>{expanded ? 'Show less' : `Show more (${hiddenCount})`}</span>
           </SidebarMenuButton>
         </SidebarMenuItem>
       )}
@@ -243,38 +248,29 @@ function ProjectConversations({
               <CollapsibleTrigger asChild>
                 <SidebarMenuButton
                   aria-label={`Toggle ${group.name} conversations`}
-                  className="h-8.5 w-7 shrink-0 justify-center rounded-l-lg rounded-r-none px-1.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.96] active:bg-transparent motion-reduce:transition-none motion-reduce:active:scale-100"
+                  className="project-group__main h-8.5 min-w-0 flex-1 gap-1.5 rounded-lg px-2 text-[13px] font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent active:scale-[0.99] active:bg-transparent focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100 [&>svg]:size-3.5"
+                  title={!open && awaitingApproval ? 'Approval needed' : (group.path ?? group.name)}
                 >
                   <ChevronRight
                     aria-hidden="true"
                     className={
                       open
-                        ? 'size-3.5 rotate-90 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
-                        : 'size-3.5 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                        ? 'size-3.5 shrink-0 rotate-90 text-text-tertiary transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                        : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
                     }
                   />
+                  <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                  {!open && awaitingApproval ? (
+                    <ApprovalIndicator name={group.name} />
+                  ) : !open && responding ? (
+                    <Spinner
+                      aria-label={`Generating response in ${group.name}`}
+                      className="size-3.5 shrink-0 text-text-tertiary"
+                    />
+                  ) : null}
                 </SidebarMenuButton>
               </CollapsibleTrigger>
-              <SidebarMenuButton
-                aria-label={group.name}
-                className="project-group__main h-8.5 min-w-0 flex-1 rounded-l-none rounded-r-lg px-2 text-[13px] font-medium text-text-primary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent active:scale-[0.99] active:bg-transparent motion-reduce:transition-none motion-reduce:active:scale-100"
-                onClick={() => {
-                  if (project) onSelectProject(project)
-                  else onToggle()
-                }}
-                title={!open && awaitingApproval ? 'Approval needed' : (group.path ?? group.name)}
-              >
-                <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
-                <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                {!open && awaitingApproval ? (
-                  <ApprovalIndicator name={group.name} />
-                ) : !open && responding ? (
-                  <Spinner
-                    aria-label={`Generating response in ${group.name}`}
-                    className="size-3.5 shrink-0 text-text-tertiary"
-                  />
-                ) : null}
-              </SidebarMenuButton>
               {project && (
                 <div className="project-group__new-chat">
                   <IconTooltipButton
@@ -291,7 +287,7 @@ function ProjectConversations({
             </div>
           </SidebarMenuItem>
         </SidebarMenu>
-        <CollapsibleContent className="pl-5">
+        <CollapsibleContent className="ml-3.5 border-l border-border-hairline pl-3">
           {group.conversations.length ? (
             <ConversationList {...listProps} conversations={group.conversations} />
           ) : (
@@ -316,6 +312,11 @@ function ConversationNavigation({
   onSelectProject,
   ...listProps
 }: ConversationNavigationProps): React.JSX.Element {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), RELATIVE_TIME_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [])
   const [pendingDelete, setPendingDelete] = React.useState<{
     conversation: Conversation
     confirm: () => void
@@ -341,6 +342,7 @@ function ConversationNavigation({
           {...listProps}
           expanded={expandedListIds?.has(group.id)}
           group={group}
+          now={now}
           onRequestDelete={handleRequestDelete}
           onSelectProject={onSelectProject}
           onToggle={() => onToggleGroup(group)}
@@ -362,6 +364,7 @@ function ConversationNavigation({
             {...listProps}
             conversations={recent}
             expanded={expandedListIds?.has('recent')}
+            now={now}
             onRequestDelete={handleRequestDelete}
             onToggleExpanded={
               onToggleExpandedList ? () => onToggleExpandedList('recent') : undefined

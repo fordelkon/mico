@@ -104,11 +104,11 @@ test('user selects a sidebar project when leaving a conversation, then its empty
   await app.window.getByRole('button', { name: 'Workspaces', exact: true }).click()
   await app.window.getByRole('button', { name: 'Add workspace', exact: true }).click()
   await expect(app.window.getByRole('heading', { name: projectName, exact: true })).toBeVisible()
-  await app.window.getByRole('button', { name: 'Back', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Back to chat', exact: true }).click()
 
   const sidebar = app.window.getByLabel('Sidebar', { exact: true })
   await composer(app.window).fill('Keep the new-chat draft')
-  await sidebar.getByRole('button', { name: projectName, exact: true }).click()
+  await sidebar.getByRole('button', { name: `New chat in ${projectName}`, exact: true }).click()
   await expect(app.window.getByLabel('Empty conversation', { exact: true })).toBeVisible()
   await expect(
     app.window.getByRole('button', {
@@ -134,16 +134,16 @@ test('user selects a sidebar project when leaving a conversation, then its empty
   ).toBeVisible()
   await composer(app.window).fill('Session follow-up draft')
 
-  // Opening the same project leaves its session intact and restores the new-chat surface.
-  await sidebar.getByRole('button', { name: projectName, exact: true }).click()
+  // Starting a new chat in the same project leaves its session intact and restores the new-chat surface.
+  await sidebar.getByRole('button', { name: `New chat in ${projectName}`, exact: true }).click()
   await expect(app.window.getByLabel('Empty conversation', { exact: true })).toBeVisible()
   await expect(composer(app.window)).toHaveValue('')
   await expect(app.window.getByRole('region', { name: 'Messages', exact: true })).toHaveCount(0)
   await composer(app.window).fill('Project landing draft')
-  await sidebar.getByRole('button', { name: 'Default', exact: true }).click()
+  await sidebar.getByRole('button', { name: 'New chat in Default', exact: true }).click()
   await expect(app.window.getByRole('button', { name: /^Workspace: Default/ })).toBeVisible()
   await expect(composer(app.window)).toHaveValue('Project landing draft')
-  await sidebar.getByRole('button', { name: projectName, exact: true }).click()
+  await sidebar.getByRole('button', { name: `New chat in ${projectName}`, exact: true }).click()
   await expect(
     app.window.getByRole('button', {
       name: `Workspace: ${projectName} (${app.workspaceDir})`,

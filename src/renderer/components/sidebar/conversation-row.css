@@ -2,45 +2,6 @@
   position: relative;
 }
 
-.conversation-row__title-viewport {
-  position: relative;
-  display: block;
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-}
-
-.conversation-row__title {
-  display: inline-block;
-  white-space: nowrap;
-}
-
-/* Fade overflowing titles smoothly before trailing actions or status spinners, including active rows. */
-[data-slot="sidebar-menu-button"][data-title-overflowing="true"] .conversation-row__title-viewport {
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-}
-
-/* Keep a softer right-edge fade during hover/focus marquee scroll so text never clips abruptly into actions. */
-[data-slot="sidebar-menu-button"][data-title-overflowing="true"]:hover
-  .conversation-row__title-viewport,
-.conversation-row:has(
-    [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:focus-visible
-  )
-  .conversation-row__title-viewport {
-  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
-}
-
-.conversation-row:has(
-    [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:focus-visible
-  )
-  .conversation-row__title,
-.conversation-row:hover
-  [data-slot="sidebar-menu-button"][data-title-overflowing="true"]
-  .conversation-row__title {
-  transition: transform var(--conversation-row-title-duration) linear 250ms;
-  transform: translateX(calc(-1 * var(--conversation-row-title-offset)));
-}
-
 .conversation-row[data-deleting="true"] {
   overflow: hidden;
   pointer-events: none;
@@ -59,15 +20,25 @@
 }
 
 /* Center via inset + auto block margin so @keyframes spin cannot interpolate translateY away. */
-.conversation-row__status {
+.conversation-row__meta {
   position: absolute;
   z-index: 15;
   inset-block: 0;
-  right: 11px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
   margin-block: auto;
   pointer-events: none;
-  opacity: 0;
+  opacity: 1;
   transition: opacity 150ms ease-out;
+}
+
+.conversation-row__time {
+  color: var(--text-tertiary);
+  font-size: var(--type-micro, 0.6875rem);
+  line-height: 1.36;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .conversation-row__approval svg:not([data-ink]) {
@@ -86,30 +57,21 @@
   border-radius: 5px;
   background: var(--surface-primary);
   color: var(--text-secondary);
-  font-size: 10px;
-  line-height: 1;
+  font-size: var(--type-micro, 0.6875rem);
+  line-height: 1.36;
   font-variant-numeric: tabular-nums;
   box-shadow: var(--shadow-hairline);
 }
 
-.conversation-row[data-responding="true"] .conversation-row__status {
-  opacity: 1;
-}
-
-.conversation-row[data-responding="true"]:hover .conversation-row__status,
-.conversation-row[data-responding="true"]:has(.conversation-row__actions :focus)
-  .conversation-row__status,
-.conversation-row[data-responding="true"]:has([aria-expanded="true"]) .conversation-row__status {
+.conversation-row:hover .conversation-row__meta,
+.conversation-row:focus-within .conversation-row__meta,
+.conversation-row:has([aria-expanded="true"]) .conversation-row__meta {
   opacity: 0;
 }
 
 .conversation-row:hover .conversation-row__actions,
-.conversation-row:has([aria-expanded="true"]) .conversation-row__actions,
-.conversation-row:not([data-responding="true"]):focus-within .conversation-row__actions,
-.conversation-row[data-responding="true"]:has(.conversation-row__actions :focus)
-  .conversation-row__actions,
-.conversation-row:has([data-active="true"]):not([data-responding="true"])
-  .conversation-row__actions {
+.conversation-row:focus-within .conversation-row__actions,
+.conversation-row:has([aria-expanded="true"]) .conversation-row__actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -132,19 +94,8 @@
 @media (prefers-reduced-motion: reduce) {
   .conversation-row[data-deleting="true"],
   .conversation-row__actions,
-  .conversation-row__status,
-  .conversation-row__title {
+  .conversation-row__meta {
     transition: none;
     animation: none;
-  }
-
-  /* Keep the resting right-edge fade when reduced motion suppresses marquee scrolling. */
-  [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:hover
-    .conversation-row__title-viewport,
-  .conversation-row:has(
-      [data-slot="sidebar-menu-button"][data-title-overflowing="true"]:focus-visible
-    )
-    .conversation-row__title-viewport {
-    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
   }
 }

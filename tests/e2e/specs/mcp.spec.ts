@@ -79,7 +79,7 @@ test('user enables one MCP tool when connecting a server, then only approved arg
     await page.getByRole('switch', { name: 'Enable server' }).check()
     await page.getByRole('button', { name: 'Save server' }).click()
     await expect(page.getByText('Build service', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
     await selectWorkspace(app)
     provider.enqueue({ type: 'tool', name: 'SearchMcpTools', id: 'catalog', input: {} })
     const found = provider.enqueue({ type: 'text', text: 'Found a build tool.' })

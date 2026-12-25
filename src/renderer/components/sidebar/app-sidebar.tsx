@@ -7,7 +7,6 @@ import {
   CommandList,
   CommandSeparator,
   CommandShortcut,
-  IconSwap,
   IconTooltipButton,
   InputGroup,
   InputGroupAddon,
@@ -33,7 +32,8 @@ import {
   ArrowLeft,
   ChevronRight,
   Moon,
-  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   SquarePen,
@@ -49,7 +49,7 @@ import {
   getVisibleConversations,
   groupSidebarConversations
 } from './conversation-navigation'
-import { writePersistedSidebarWidth } from './sidebar-width'
+import { DEFAULT_SIDEBAR_WIDTH, writePersistedSidebarWidth } from './sidebar-width'
 import './app-sidebar.css'
 
 import { moreSettings, primarySettings, settingsItems } from '../settings/settings-catalog'
@@ -155,15 +155,23 @@ function AppSidebar({
     [onSelectConversation]
   )
   const [filter, setFilter] = React.useState('')
+  const [prevSettingsActive, setPrevSettingsActive] = React.useState(settingsActive)
+  if (prevSettingsActive !== settingsActive) {
+    setPrevSettingsActive(settingsActive)
+    if (!settingsActive) setFilter('')
+  }
   const [showMore, setShowMore] = React.useState(() =>
     moreSettings.some((item) => item.page === settingsPage)
   )
   const selectSettings = (page: SettingsPage): void => {
     if (moreSettings.some((item) => item.page === page)) setShowMore(true)
-    setFilter('')
     onSelectSettingsPage?.(page)
     if (!settingsActive) onOpenSettings()
   }
+  const handleResetSidebarWidth = React.useCallback((): void => {
+    if (!resize) return
+    resize.setWidth(DEFAULT_SIDEBAR_WIDTH)
+  }, [resize])
   const filteredItems = React.useMemo(() => {
     const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
     if (terms.length === 0) return showMore ? settingsItems : primarySettings
@@ -300,13 +308,15 @@ function AppSidebar({
 
       event.preventDefault()
       if (key === 'k') setSearchOpen(true)
-      else if (key === ',') onOpenSettings()
-      else onNewChat()
+      else if (key === ',') {
+        if (settingsActive) onBackFromSettings()
+        else onOpenSettings()
+      } else onNewChat()
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onNewChat, onOpenSettings])
+  }, [onBackFromSettings, onNewChat, onOpenSettings, settingsActive])
 
   // Windows and Linux shells reserve Win/Super+digit for the taskbar/dock, so they use Alt.
   React.useEffect(() => {
@@ -357,11 +367,24 @@ function AppSidebar({
       <IconTooltipButton
         aria-expanded={sidebarExpanded}
         className="app-sidebar__toggle titlebar-button"
-        icon={<PanelLeft aria-hidden="true" className="app-sidebar__toggle-icon" />}
+        icon={
+          sidebarExpanded ? (
+            <PanelLeftClose aria-hidden="true" />
+          ) : (
+            <PanelLeftOpen aria-hidden="true" />
+          )
+        }
         ink={false}
         label="Toggle sidebar"
         onClick={toggleSidebar}
-        tooltip={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+        tooltip={
+          <>
+            <span>{sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}</span>
+            <Kbd ink={false} seed="shortcut-toggle-sidebar">
+              {shortcutModifier} B
+            </Kbd>
+          </>
+        }
       />
       <IconTooltipButton
         className="titlebar-button"
@@ -380,35 +403,17 @@ function AppSidebar({
       />
       <IconTooltipButton
         className="titlebar-button"
-        icon={
-          <IconSwap
-            from={<SquarePen />}
-            className="size-3.25"
-            state={settingsActive ? 'to' : 'from'}
-            to={<ArrowLeft />}
-          />
-        }
+        icon={<SquarePen aria-hidden="true" />}
         ink={false}
-        label={settingsActive ? 'Back' : 'New chat'}
-        onClick={
-          settingsActive
-            ? () => {
-                setFilter('')
-                onBackFromSettings()
-              }
-            : onNewChat
-        }
+        label="New chat"
+        onClick={onNewChat}
         tooltip={
-          settingsActive ? (
-            'Back'
-          ) : (
-            <>
-              <span>New chat</span>
-              <Kbd ink={false} seed="shortcut-new-chat">
-                {shortcutModifier} N
-              </Kbd>
-            </>
-          )
+          <>
+            <span>New chat</span>
+            <Kbd ink={false} seed="shortcut-new-chat">
+              {shortcutModifier} N
+            </Kbd>
+          </>
         }
       />
     </div>
@@ -425,7 +430,22 @@ function AppSidebar({
       >
         <SidebarHeader className="shrink-0 gap-0 p-0 pt-14">
           {settingsActive ? (
-            <div className="px-3.5 pt-1 pb-2">
+            <div className="flex flex-col gap-2 px-3.5 pt-1 pb-2">
+              <SidebarMenuButton
+                className="h-8.5 gap-2 rounded-lg px-2.5 text-[13px] font-medium text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary hover:[&_svg]:text-text-primary"
+                onClick={onBackFromSettings}
+              >
+                <ArrowLeft aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">Back to chat</span>
+                <Kbd
+                  aria-hidden="true"
+                  className="app-sidebar__hint-kbd ml-auto shrink-0"
+                  ink={false}
+                  seed="shortcut-back-to-chat"
+                >
+                  Esc
+                </Kbd>
+              </SidebarMenuButton>
               <InputGroup
                 className="h-8 rounded-lg border-border-subtle bg-surface-primary/80 shadow-none dark:bg-surface-primary/70"
                 ink={false}
@@ -438,7 +458,12 @@ function AppSidebar({
                   className="h-full text-xs md:text-xs placeholder:text-text-tertiary/80"
                   onChange={(event) => setFilter(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Escape') setFilter('')
+                    if (event.key === 'Escape' && filter) {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setFilter('')
+                      return
+                    }
                     if (
                       event.key === 'Enter' &&
                       filteredItems[0] &&
@@ -507,7 +532,7 @@ function AppSidebar({
                           >
                             <SidebarMenuButton
                               aria-current={settingsPage === page ? 'page' : undefined}
-                              className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-normal data-[active=true]:bg-sidebar-row-active data-[active=true]:font-normal data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                              className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-medium data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
                               isActive={settingsPage === page}
                               onClick={() => selectSettings(page)}
                             >
@@ -591,7 +616,11 @@ function AppSidebar({
             </SidebarFooter>
           </>
         )}
-        <SidebarResizeHandle className="app-sidebar__resize-handle" />
+        <SidebarResizeHandle
+          className="app-sidebar__resize-handle"
+          onDoubleClick={handleResetSidebarWidth}
+          title="Drag to resize, double-click to reset"
+        />
       </Sidebar>
 
       {toolbarPortalTarget ? createPortal(toolbar, toolbarPortalTarget) : toolbar}
@@ -690,7 +719,7 @@ function AppSidebar({
                   keywords={['settings', 'preferences', 'config', 'options']}
                   onSelect={() => {
                     handleSearchOpenChange(false)
-                    onOpenSettings()
+                    if (!settingsActive) onOpenSettings()
                   }}
                   value="Open Settings"
                 >
