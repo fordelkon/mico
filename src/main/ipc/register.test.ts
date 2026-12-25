@@ -13,6 +13,7 @@ import type { AppearancePreferences } from '@main/desktop/appearance-preferences
 import type { OpenExternalAppInput } from '@main/desktop/external-apps'
 import type { MainWindow } from '@main/desktop/main-window'
 import type { PreferencesStore } from '@main/desktop/preferences'
+import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import {
   type TerminalProcessHandle,
   WorkspaceTerminalManager
@@ -164,7 +165,13 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
       memories: { manage: vi.fn<Memories['manage']>() },
       systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
       preferences: {
-        get: vi.fn<PreferencesStore['get']>(),
+        get: () =>
+          PreferencesSchema.parse({
+            desktop: {},
+            agents: { mcp: { includeOnline: false } },
+            workspace: {},
+            skills: {}
+          }),
         update: vi.fn<PreferencesStore['update']>()
       },
       mcp: {
@@ -343,7 +350,7 @@ describe('MCP discovery', () => {
     mcpMarketplace.mockResolvedValue(payload)
 
     await expect(
-      handlers.get(IpcChannel.Mcp_Marketplace)?.(event, { refresh: true, includeOnline: false })
+      handlers.get(IpcChannel.Mcp_Marketplace)?.(event, { refresh: true, includeOnline: true })
     ).resolves.toEqual(payload)
     expect(mcpMarketplace).toHaveBeenCalledWith({ refresh: true, includeOnline: false })
   })

@@ -76,10 +76,12 @@ describe('MCP marketplace', () => {
     const binDir = join(root, 'bin')
     await mkdir(binDir, { recursive: true })
 
-    const npxPath = join(binDir, 'npx')
-    const uvxPath = join(binDir, 'uvx')
+    // Windows uses executable extensions, whereas POSIX checks the executable bit.
+    const windows = process.platform === 'win32'
+    const npxPath = join(binDir, windows ? 'npx.cmd' : 'npx')
+    const uvxPath = join(binDir, windows ? 'uvx.exe' : 'uvx')
     const dockerPath = join(binDir, 'docker')
-    const nodeDir = join(binDir, 'node')
+    const nodeDir = join(binDir, windows ? 'node.exe' : 'node')
 
     await writeFile(npxPath, '#!/bin/sh\n')
     await chmod(npxPath, 0o755)
@@ -91,7 +93,7 @@ describe('MCP marketplace', () => {
 
     const runtimes = await detectAvailableRuntimes({
       envPath: binDir,
-      platform: 'darwin',
+      platform: process.platform,
       extraDirs: []
     })
 

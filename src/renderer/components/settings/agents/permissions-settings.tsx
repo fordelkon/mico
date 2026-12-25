@@ -2,12 +2,14 @@ import { Badge, Button, Input, Toggle } from '@mico/ui'
 import {
   type AgentSettings,
   AgentSettingsSchema,
+  type AutoClassifySettings,
   type BashSandboxModeSetting,
   type toolGroups
 } from '@shared/ipc/schemas/agent-settings'
 import type { BashSandboxStatus } from '@shared/ipc/schemas/system-settings'
 import { ArrowRightIcon, PlusIcon, RotateCcwIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
+import { BackgroundModel } from '../background-model'
 import {
   type SegmentedOption,
   SettingsNumberInput,
@@ -72,6 +74,18 @@ const REQUIRED_OPTIONS: readonly SegmentedOption<'default' | 'block'>[] = [
   { value: 'block', label: 'Block' }
 ]
 
+const CLASSIFIED_OPTIONS: readonly SegmentedOption<PermissionChoice>[] = [
+  { value: 'default', label: 'Automatic' },
+  { value: 'ask', label: 'Always ask' },
+  { value: 'block', label: 'Block' }
+]
+
+const CLASSIFIER_LIMITS = [
+  { key: 'timeoutMs', title: 'Decision timeout', min: 3000, max: 60000, step: 1000, unit: 'ms' },
+  { key: 'maxConsecutiveDenials', title: 'Consecutive denials', min: 1, max: 20, step: 1 },
+  { key: 'maxWindowDenials', title: 'Denials in 50 decisions', min: 1, max: 50, step: 1 }
+] as const
+
 const SANDBOX_MODE_OPTIONS: readonly SegmentedOption<'auto' | 'none'>[] = [
   { value: 'auto', label: 'Automatic' },
   { value: 'none', label: 'Off' }
@@ -93,6 +107,11 @@ function isAtDefaults(value: AgentSettings): boolean {
     permissions.autoAllowSafeCommands === DEFAULT_PERMISSIONS.autoAllowSafeCommands &&
     permissions.protectSensitiveReads === DEFAULT_PERMISSIONS.protectSensitiveReads &&
     permissions.blockDangerousCommands === DEFAULT_PERMISSIONS.blockDangerousCommands &&
+    !permissions.autoClassify.enabled &&
+    !permissions.autoClassify.model &&
+    CLASSIFIER_LIMITS.every(
+      ({ key }) => permissions.autoClassify[key] === DEFAULT_PERMISSIONS.autoClassify[key]
+    ) &&
     sandbox.mode === DEFAULT_SANDBOX.mode &&
     sandbox.failClosed === DEFAULT_SANDBOX.failClosed &&
     sandbox.denyNetwork === DEFAULT_SANDBOX.denyNetwork &&
@@ -126,6 +145,7 @@ function PermissionsSettings(): React.JSX.Element {
   const denyNetworkId = React.useId()
   const pathInputId = React.useId()
   const timeoutInputId = React.useId()
+  const classifierId = React.useId()
 
   return (
     <PolicyPage
@@ -134,6 +154,11 @@ function PermissionsSettings(): React.JSX.Element {
     >
       {(value, _update, saving, _error, patch) => {
         const { permissions, sandbox, bashTimeoutSeconds } = value
+        const classifier = permissions.autoClassify
+        const changeClassifier = (delta: Partial<AutoClassifySettings>): Promise<boolean> =>
+          patch((current) => ({
+            permissions: { autoClassify: { ...current.permissions.autoClassify, ...delta } }
+          }))
         const atDefaults = isAtDefaults(value)
         const sandboxEnabled = sandbox.mode !== 'none'
 
@@ -208,7 +233,7 @@ function PermissionsSettings(): React.JSX.Element {
             >
               {TOOL_GROUPS.map(({ key, label, tooltip, required }) => (
                 <SettingsRow help={tooltip} key={key} title={label}>
-                  {required ? (
+                  {required && !classifier.enabled ? (
                     <SettingsSegmentedControl
                       aria-label={label}
                       disabled={saving}
@@ -221,7 +246,7 @@ function PermissionsSettings(): React.JSX.Element {
                       aria-label={label}
                       disabled={saving}
                       onValueChange={(choice) => changePermissions({ [key]: choice })}
-                      options={STANDARD_OPTIONS}
+                      options={required ? CLASSIFIED_OPTIONS : STANDARD_OPTIONS}
                       value={permissions[key]}
                     />
                   )}
@@ -301,6 +326,60 @@ function PermissionsSettings(): React.JSX.Element {
                   }
                 />
               </SettingsRow>
+            </SettingsSectionCard>
+
+            <SettingsSectionCard
+              anchorId="settings-permissions-classifier"
+              title="Model approvals"
+              description="The approval model receives user instructions, recent tool decisions, workspace paths and a summary of the proposed tool input. Each review may incur charges."
+              contentClassName={settingsRowListClass}
+              padded={false}
+            >
+              <SettingsRow
+                title="Let a model decide tool requests"
+                htmlFor={classifierId}
+                help="Eligible requests can be approved or denied without asking you. Model errors, timeouts and denial limits return decisions to you. Scheduled runs never use this setting."
+              >
+                <Toggle
+                  aria-label="Let a model decide tool requests"
+                  id={classifierId}
+                  ink={false}
+                  disabled={saving}
+                  checked={classifier.enabled}
+                  onCheckedChange={(enabled) => void changeClassifier({ enabled })}
+                />
+              </SettingsRow>
+              <BackgroundModel
+                key={classifier.model}
+                title="Approval model"
+                value={classifier.model ?? null}
+                disabled={saving}
+                onChange={(model) => void changeClassifier({ model: model ?? undefined })}
+                help="If this model is unavailable, Mico asks you for approval."
+              />
+              {classifier.enabled
+                ? CLASSIFIER_LIMITS.map((limit) => (
+                    <SettingsRow
+                      key={limit.key}
+                      title={limit.title}
+                      htmlFor={classifierId + limit.key}
+                    >
+                      <SettingsNumberInput
+                        aria-label={limit.title}
+                        id={classifierId + limit.key}
+                        disabled={saving}
+                        min={limit.min}
+                        max={limit.max}
+                        step={limit.step}
+                        unit={'unit' in limit ? limit.unit : undefined}
+                        value={classifier[limit.key]}
+                        onCommit={(next) =>
+                          next === null ? undefined : changeClassifier({ [limit.key]: next })
+                        }
+                      />
+                    </SettingsRow>
+                  ))
+                : null}
             </SettingsSectionCard>
 
             <SettingsSectionCard

@@ -510,6 +510,11 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
         setEditor(undefined)
         setReloadTick((tick) => tick + 1)
       } else if (result.kind === 'forgotten') {
+        if (result.relatedActiveKeys?.length) {
+          setNotice(
+            `Memory removed. Related memories are still active: ${result.relatedActiveKeys.join(', ')}.`
+          )
+        }
         setSettings(result.settings)
         setEditor(undefined)
         setReloadTick((tick) => tick + 1)

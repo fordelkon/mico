@@ -142,7 +142,7 @@ async function detectAvailableRuntimes(
         : []
 
   const searchDirs = [...new Set([...rawDirs, ...extraDirs])]
-  const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
+  const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : ['']
 
   const checkRuntime = async (runtime: McpRuntimeName): Promise<boolean> => {
     for (const dir of searchDirs) {

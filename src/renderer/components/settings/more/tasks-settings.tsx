@@ -69,7 +69,6 @@ import {
   SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
-import { projectOptions } from '../workspaces/project-options'
 import { useWorkspaceSettings } from '../workspaces/use-workspace-settings'
 
 const TASKS_VISIBLE_CAP = 10
@@ -192,7 +191,7 @@ function scopedWorkspaceName(
   projectId: string | null,
   projects: readonly WorkspaceProject[]
 ): string | null {
-  if (projectId === null) return null
+  if (projectId === null) return 'Default workspace'
   const match = projects.find((project) => project.id === projectId)
   return match ? match.name : 'Archived workspace'
 }
@@ -381,7 +380,10 @@ function TaskEditorDialog({
   const timeId = React.useId()
   const notesId = React.useId()
 
-  const baseOptions = projectOptions(projects)
+  const baseOptions = [
+    { value: '', label: 'Default workspace' },
+    ...projects.map(({ id, name }) => ({ value: id, label: name }))
+  ]
   const hasMatchingProject = Boolean(
     task.projectId && projects.some((project) => project.id === task.projectId)
   )
@@ -796,12 +798,17 @@ function TasksSettings({
       const view = await window.api.tasks.manage({ action: 'run-now', id: task.id })
       setTasks(view.tasks)
       const updated = view.tasks.find((item) => item.id === task.id)
-      if (updated?.lastRunStatus === 'failed') {
-        setError(updated.lastError ?? `“${task.title}” failed to run.`)
-      } else if (task.mode === 'run-readonly') {
+      if (updated?.lastRunStatus === 'skipped') {
+        setError(`Skipped “${task.title}”. Wait for the current task to finish and try again.`)
+      } else if (updated?.lastRunStatus === 'completed') {
         setNotice(`Ran “${task.title}” in a read-only background chat.`)
-      } else {
+      } else if (updated?.lastRunStatus === 'reminded') {
         setNotice(`Sent reminder notification for “${task.title}”.`)
+      } else {
+        setError(
+          updated?.lastError ??
+            `Could not confirm the result of “${task.title}”. Refresh tasks and try again.`
+        )
       }
     } catch (reason) {
       setError(cleanIpcMessage(reason, 'Could not trigger task.'))

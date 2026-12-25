@@ -143,11 +143,13 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
   const { value: agents, saving, patch } = usePreferences('agents')
   const timeoutId = React.useId()
   const ttlId = React.useId()
+  const onlineId = React.useId()
 
   if (!agents) return null
   const { mcp } = agents
 
   const customizedCount =
+    (mcp.includeOnline ? 0 : 1) +
     (mcp.defaultTimeoutSeconds !== DEFAULT_MCP_POLICY.defaultTimeoutSeconds ? 1 : 0) +
     (mcp.catalogTtlSeconds !== DEFAULT_MCP_POLICY.catalogTtlSeconds ? 1 : 0)
 
@@ -163,6 +165,20 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
         resetLabel="Reset MCP defaults"
         title="Global MCP defaults"
       >
+        <SettingsRow
+          htmlFor={onlineId}
+          title="Include online servers"
+          help="Turn off to browse only built-in presets without contacting the marketplace."
+        >
+          <Toggle
+            id={onlineId}
+            ink={false}
+            aria-label="Include online servers"
+            checked={mcp.includeOnline}
+            disabled={saving}
+            onCheckedChange={(includeOnline) => void patch({ mcp: { ...mcp, includeOnline } })}
+          />
+        </SettingsRow>
         <SettingsRow
           help="Default timeout for discovery and tool calls unless overridden per server (5–120 sec)."
           htmlFor={timeoutId}
@@ -250,8 +266,10 @@ function McpSettings(): React.JSX.Element {
   const { servers, busy, error, reload, accept, remove, toggleEnabled, toggleTool, disconnect } =
     useMcpServers()
   const marketplace = useMcpMarketplace()
+  const { value: policy } = usePreferences('agents')
+  const includeOnline = policy?.mcp.includeOnline ?? false
   const [activeTab, setActiveTab] = React.useState<'installed' | 'marketplace'>('installed')
-  const [marketplaceRequested, setMarketplaceRequested] = React.useState(false)
+  const requestedOnline = React.useRef<boolean | undefined>(undefined)
   const [installPreset, setInstallPreset] = React.useState<McpMarketplaceServer | null>(null)
   const [editing, setEditing] = React.useState<McpSavedServer>()
   const [importQueue, setImportQueue] = React.useState<McpServer[]>([])
@@ -263,11 +281,13 @@ function McpSettings(): React.JSX.Element {
 
   const openMarketplaceTab = React.useCallback((): void => {
     setActiveTab('marketplace')
-    if (!marketplaceRequested) {
-      setMarketplaceRequested(true)
-      void marketplace.load()
-    }
-  }, [marketplace, marketplaceRequested])
+  }, [])
+  const { load: loadMarketplace } = marketplace
+  React.useEffect(() => {
+    if (activeTab !== 'marketplace' || requestedOnline.current === includeOnline) return
+    requestedOnline.current = includeOnline
+    void loadMarketplace({ includeOnline })
+  }, [activeTab, includeOnline, loadMarketplace])
 
   const normalizedQuery = query.trim().toLowerCase()
   const visibleServers =
@@ -433,8 +453,7 @@ function McpSettings(): React.JSX.Element {
                 loading={marketplace.loading}
                 onInstall={(preset) => setInstallPreset(preset)}
                 onRefresh={() => {
-                  setMarketplaceRequested(true)
-                  void marketplace.load({ refresh: true })
+                  void marketplace.load({ refresh: true, includeOnline })
                 }}
                 refreshing={marketplace.refreshing}
               />

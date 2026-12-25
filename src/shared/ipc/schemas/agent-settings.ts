@@ -177,11 +177,13 @@ const HarnessSettingsSchema = z.strictObject({
 })
 
 const McpPolicySettingsSchema = z.strictObject({
+  includeOnline: z.boolean().default(true),
   defaultTimeoutSeconds: z.int().min(5).max(120).default(30),
   catalogTtlSeconds: z.int().min(0).max(300).default(60)
 })
 
 const McpPolicySettingsPatchSchema = z.strictObject({
+  includeOnline: z.boolean().optional(),
   defaultTimeoutSeconds: z.int().min(5).max(120).optional(),
   catalogTtlSeconds: z.int().min(0).max(300).optional()
 })

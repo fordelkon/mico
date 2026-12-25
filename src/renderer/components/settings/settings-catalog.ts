@@ -489,6 +489,13 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     keywords: 'auto-allow safe commands credentials .env block dangerous commands'
   },
   {
+    id: 'permissions-classifier',
+    title: 'Model approvals',
+    page: 'permissions',
+    anchor: 'settings-permissions-classifier',
+    keywords: 'automatic permission classifier approval model denial limits timeout'
+  },
+  {
     id: 'permissions-sandbox',
     title: 'OS sandbox & shell rules',
     page: 'permissions',
@@ -628,11 +635,11 @@ function searchSettings(query: string): SettingsSearchResult {
 export {
   moreSettings,
   primarySettings,
-  searchSettings,
-  settingsDeepHits,
-  settingsItems,
   type SettingsCatalogItem,
   type SettingsDeepHit,
   type SettingsPage,
-  type SettingsSearchResult
+  type SettingsSearchResult,
+  searchSettings,
+  settingsDeepHits,
+  settingsItems
 }

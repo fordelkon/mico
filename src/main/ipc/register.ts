@@ -349,7 +349,9 @@ function registerIpc(
       if (!mcp.marketplace) {
         throw new Error('MCP marketplace is unavailable.')
       }
-      return mcp.marketplace(request)
+      return mcp.marketplace(
+        preferences.get().agents.mcp.includeOnline ? request : { ...request, includeOnline: false }
+      )
     },
     [IpcChannel.Mcp_Disconnect]: async (id) => {
       if (!mcp.disconnect) {
