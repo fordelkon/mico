@@ -683,7 +683,141 @@ function formatMultiMatchPreview(
   return previews.join('\n')
 }
 
+type EditHunkInput = {
+  readonly old_string: string
+  readonly new_string: string
+  readonly replace_all?: boolean
+}
+
+type PlannedEditReplacement = {
+  readonly hunkIndex: number
+  readonly start: number
+  readonly end: number
+  readonly replacement: string
+}
+
+type ApplyEditHunksResult = {
+  readonly nextLf: string
+  readonly totalReplacements: number
+  readonly matchMode: 'exact' | 'fuzzy'
+  readonly previewLines: readonly string[]
+}
+
+/**
+ * Matches every hunk against the original LF-normalized source, rejects ambiguous or
+ * overlapping/nested spans, and applies all sorted replacements in one atomic pass.
+ */
+function applyEditHunks(sourceLf: string, hunks: readonly EditHunkInput[]): ApplyEditHunksResult {
+  const planned: PlannedEditReplacement[] = []
+  const previewLines: string[] = []
+  let totalReplacements = 0
+  let matchMode: 'exact' | 'fuzzy' = 'exact'
+
+  for (let index = 0; index < hunks.length; index += 1) {
+    const hunk = hunks[index]
+    const hunkLabel = hunks.length > 1 ? `Edit[${index}] ` : 'Edit '
+    const beforeLf = hunk.old_string.replaceAll('\r\n', '\n')
+    const afterLf = hunk.new_string.replaceAll('\r\n', '\n')
+    const replaceAll = hunk.replace_all ?? false
+
+    const matchResult = findEditMatches(sourceLf, beforeLf)
+    if (matchResult.spans.length === 0) {
+      const hintLine = findClosestEditLine(sourceLf, beforeLf)
+      const locationHint =
+        hintLine !== null
+          ? ` Closest candidate starts near line ${hintLine}:\n${formatNumberedSnippet(sourceLf, hintLine)}\nCheck exact indentation and surrounding lines.`
+          : ' Read the file again and copy the exact text to replace.'
+      throw new Error(`${hunkLabel}old_string was not found.${locationHint}`)
+    }
+
+    if (!replaceAll) {
+      const hasOverlap =
+        matchResult.spans.length > 1 ||
+        (matchResult.mode === 'exact'
+          ? sourceLf.indexOf(beforeLf, matchResult.spans[0].start + 1) >= 0
+          : findEditMatches(sourceLf.slice(matchResult.spans[0].start + 1), beforeLf).spans.length >
+            0)
+      if (hasOverlap) {
+        const lineNumbers = matchResult.spans
+          .slice(0, 6)
+          .map((span) => findLineNumberAtOffset(sourceLf, span.start))
+        const locations =
+          matchResult.spans.length > 1
+            ? ` Found ${matchResult.spans.length} matches at line(s) ${lineNumbers.join(', ')}:\n${formatMultiMatchPreview(sourceLf, matchResult.spans)}\n`
+            : ' '
+        throw new Error(
+          `${hunkLabel}old_string must match exactly once.${locations}Include more surrounding text, or set replace_all=true to change every occurrence.`
+        )
+      }
+    }
+
+    const selectedSpans = replaceAll ? matchResult.spans : [matchResult.spans[0]]
+    const hunkChangesAnything = selectedSpans.some(
+      (span) => sourceLf.slice(span.start, span.end) !== afterLf
+    )
+    if (!hunkChangesAnything) {
+      throw new Error(
+        `${hunkLabel}produced no change. Re-read the file and provide an actual change.`
+      )
+    }
+
+    for (const span of selectedSpans) {
+      planned.push({
+        hunkIndex: index,
+        start: span.start,
+        end: span.end,
+        replacement: afterLf
+      })
+    }
+
+    totalReplacements += selectedSpans.length
+    if (matchResult.mode === 'fuzzy') matchMode = 'fuzzy'
+    previewLines.push(
+      ...beforeLf.split('\n').map((line) => `- ${line}`),
+      ...afterLf.split('\n').map((line) => `+ ${line}`)
+    )
+  }
+
+  planned.sort(
+    (left, right) =>
+      left.start - right.start || left.end - right.end || left.hunkIndex - right.hunkIndex
+  )
+
+  for (let index = 1; index < planned.length; index += 1) {
+    const previous = planned[index - 1]
+    const current = planned[index]
+    if (current.start < previous.end) {
+      const firstHunk = Math.min(previous.hunkIndex, current.hunkIndex)
+      const secondHunk = Math.max(previous.hunkIndex, current.hunkIndex)
+      const overlapLine = findLineNumberAtOffset(sourceLf, current.start)
+      throw new Error(
+        `Edit[${firstHunk}] and Edit[${secondHunk}] match overlapping or nested spans near line ${overlapLine}. Combine overlapping changes into a single replacement or target distinct regions of the original file.`
+      )
+    }
+  }
+
+  let nextLf = ''
+  let cursor = 0
+  for (const item of planned) {
+    nextLf += sourceLf.slice(cursor, item.start) + item.replacement
+    cursor = item.end
+  }
+  nextLf += sourceLf.slice(cursor)
+
+  if (nextLf === sourceLf) {
+    throw new Error('Edit produced no change. Re-read the file and provide an actual change.')
+  }
+
+  return {
+    nextLf,
+    totalReplacements,
+    matchMode,
+    previewLines
+  }
+}
+
 export {
+  applyEditHunks,
   detectLineEnding,
   findClosestEditLine,
   findEditMatches,
@@ -693,7 +827,9 @@ export {
   generateWindowedDiff,
   normalizeForFuzzyMatch,
   splitBom,
+  type ApplyEditHunksResult,
   type BomSplitResult,
+  type EditHunkInput,
   type EditMatchResult,
   type EditSpan,
   type WindowedDiffResult

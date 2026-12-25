@@ -23,6 +23,7 @@ import {
 } from './delegate-task-tool'
 import type { ToolInterceptors } from './execution/interceptors'
 import { createEditTool } from './filesystem/edit-tool'
+import { FileContentTracker } from './filesystem/file-content-tracker'
 import { createFoldContextTool, type FoldContextOptions } from './fold-context-tool'
 import { createMcpTools, type McpSpillObservationHook, type McpTool } from './mcp-tools'
 import { createMemoryTools } from './memory-tools'
@@ -100,6 +101,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   excludeTools?: readonly string[]
   customTools?: readonly RegisteredAgentTool[]
   operations?: WorkspaceOperations
+  contentTracker?: FileContentTracker
   bashDefaultTimeoutMs?: number
 }
 
@@ -132,6 +134,10 @@ function createWorkspaceTools(
   const registryOptions: ToolRegistryOptions = {}
   if (options.permissionMode !== undefined) registryOptions.permissionMode = options.permissionMode
   if (requestApproval !== undefined) registryOptions.requestApproval = requestApproval
+  if (options.classifyPermission !== undefined)
+    registryOptions.classifyPermission = options.classifyPermission
+  if (options.classifyPermissionTimeoutMs !== undefined)
+    registryOptions.classifyPermissionTimeoutMs = options.classifyPermissionTimeoutMs
   if (options.autoAllowSafeCommands !== undefined)
     registryOptions.autoAllowSafeCommands = options.autoAllowSafeCommands
   if (options.blockDangerousCommands !== undefined)
@@ -200,7 +206,10 @@ function createWorkspaceTools(
 
   let tools: RegisteredAgentTool[] = []
   if (cwd) {
-    const readTool = registerTool(createReadTool({ operations: options.operations?.read }))
+    const contentTracker = options.contentTracker ?? new FileContentTracker()
+    const readTool = registerTool(
+      createReadTool({ operations: options.operations?.read, contentTracker })
+    )
     const searchToolOptions = {
       operations: options.operations?.search,
       protectSensitiveReads: options.protectSensitiveReads,
@@ -208,8 +217,12 @@ function createWorkspaceTools(
     }
     const globTool = registerTool(createGlobTool(searchToolOptions))
     const grepTool = registerTool(createGrepTool(searchToolOptions))
-    const writeTool = registerTool(createWriteTool({ operations: options.operations?.write }))
-    const editTool = registerTool(createEditTool({ operations: options.operations?.edit }))
+    const writeTool = registerTool(
+      createWriteTool({ operations: options.operations?.write, contentTracker })
+    )
+    const editTool = registerTool(
+      createEditTool({ operations: options.operations?.edit, contentTracker })
+    )
     const bashTool = registerTool(
       createBashTool({
         operations: options.operations?.bash,

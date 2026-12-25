@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,8 +6,14 @@ import * as z from 'zod'
 
 import { TurnObservations } from '../context/observations'
 import { defineAgentTool, registerTool } from './contract'
+import {
+  FileContentTracker,
+  computeContentHash,
+  shortContentHash
+} from './filesystem/file-content-tracker'
 import type { FoldContextOutcome, FoldContextRequest } from './fold-context-tool'
 import type { McpTool } from './mcp-tools'
+import type { ClassifyPermissionFn } from './permissions'
 import { createInMemoryTaskGraphStore } from './task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import type { ProgramTaintSummary } from './tool-program'
@@ -319,5 +325,73 @@ describe('createWorkspaceTools', () => {
       status: 'completed',
       summary: 'Explorer verified alpha.txt.'
     })
+  })
+
+  it('user wires contentTracker and classifyPermission when creating workspace tools, then stale edits block and classifier applies', async () => {
+    const cwd = await createTemporaryWorkspace('mico-workspace-cas-classifier-')
+    const filePath = join(cwd, 'shared.ts')
+    await writeFile(filePath, 'export const count = 1\n', 'utf8')
+
+    const contentTracker = new FileContentTracker()
+    const classifyPermission = vi.fn<ClassifyPermissionFn>(async (request) => {
+      if (request.toolName === 'Edit' || request.toolName === 'Write') {
+        return { decision: 'allow', rationale: 'Safe workspace edit.' }
+      }
+      return { decision: 'escalate' }
+    })
+    const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
+
+    const registry = createWorkspaceTools(cwd, {
+      toolProfile: 'standard',
+      contentTracker,
+      classifyPermission,
+      classifyPermissionTimeoutMs: 2_000,
+      requestApproval
+    })
+    const signal = new AbortController().signal
+
+    const readExec = await registry.execute(
+      { toolCallId: 'r1', toolName: 'Read', input: { file_path: 'shared.ts' } },
+      signal
+    )
+    expect(readExec.result.isError).toBe(false)
+
+    // External drift invalidates the session baseline recorded by Read.
+    await writeFile(filePath, 'export const count = 2\n', 'utf8')
+    const livePrefix = shortContentHash(computeContentHash('export const count = 2\n'))
+
+    const staleEdit = await registry.execute(
+      {
+        toolCallId: 'e1',
+        toolName: 'Edit',
+        input: {
+          file_path: 'shared.ts',
+          old_string: 'count = 1',
+          new_string: 'count = 3'
+        }
+      },
+      signal
+    )
+    // classifyPermission was forwarded and allowed Edit without hitting requestApproval.
+    expect(classifyPermission).toHaveBeenCalledTimes(1)
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(staleEdit.result.isError).toBe(true)
+    expect(staleEdit.result.output).toContain(livePrefix)
+
+    const recoveredWrite = await registry.execute(
+      {
+        toolCallId: 'w1',
+        toolName: 'Write',
+        input: {
+          file_path: 'shared.ts',
+          content: 'export const count = 4\n',
+          expected_hash: livePrefix
+        }
+      },
+      signal
+    )
+    expect(classifyPermission).toHaveBeenCalledTimes(2)
+    expect(recoveredWrite.result.isError).toBe(false)
+    await expect(readFile(filePath, 'utf8')).resolves.toBe('export const count = 4\n')
   })
 })

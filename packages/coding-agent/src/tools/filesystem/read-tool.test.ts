@@ -1,9 +1,10 @@
-import { writeFile } from 'node:fs/promises'
+import { realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
+import { FileContentTracker, computeContentHash } from './file-content-tracker'
 import { createReadTool } from './read-tool'
 
 describe('Read tool 15-format auto-outline', () => {
@@ -132,5 +133,31 @@ describe('Read tool 15-format auto-outline', () => {
     const shRes = await tool.execute({ file_path: 'deploy.sh' }, context)
     expect(shRes.details).toMatchObject({ mode: 'outline' })
     expect(shRes.output).toContain('task_11()')
+  })
+
+  it('user reads an auto-outlined file when contentTracker is attached, then tracker stores the full file hash without changing Read output', async () => {
+    const context = await createContext()
+    const tracker = new FileContentTracker()
+    const sections: string[] = ['# Outline CAS Test', '']
+    for (let i = 1; i <= 20; i += 1) {
+      sections.push(`## Heading ${i}`)
+      for (let line = 0; line < 26; line += 1) {
+        sections.push(`Paragraph line ${i}-${line} padding content for outline threshold.`)
+      }
+      sections.push('')
+    }
+    const content = sections.join('\n')
+    const filePath = join(context.cwd, 'GUIDE.md')
+    await writeFile(filePath, content, 'utf8')
+
+    const result = await createReadTool({ contentTracker: tracker }).execute(
+      { file_path: 'GUIDE.md' },
+      context
+    )
+
+    expect(result.details).toMatchObject({ path: 'GUIDE.md', mode: 'outline' })
+    expect(result.output).not.toContain('contentHash')
+    const canonical = await realpath(filePath)
+    expect(tracker.get(canonical)?.sha256).toBe(computeContentHash(content))
   })
 })

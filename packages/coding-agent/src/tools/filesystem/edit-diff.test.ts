@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  applyEditHunks,
   detectLineEnding,
   findEditMatches,
   generateWindowedDiff,
@@ -103,5 +104,50 @@ describe('edit-diff utilities', () => {
 
     const identical = generateWindowedDiff('same\nlines', 'same\nlines')
     expect(identical).toEqual({ diff: '', firstChangedLine: 0, addedLines: 0, removedLines: 0 })
+  })
+
+  it('user applies multiple hunks anchored to original source when replacements swap or appear out of order, then positions never drift', () => {
+    const source = ['const first = "alpha"', 'const second = "beta"', 'const third = "gamma"'].join(
+      '\n'
+    )
+
+    // Hunk 0 introduces text matching hunk 1 and targets a later line than hunk 1;
+    // original-file anchoring prevents both drift and false ambiguity.
+    const applied = applyEditHunks(source, [
+      { old_string: 'const third = "gamma"', new_string: 'const third = "alpha"' },
+      { old_string: 'const first = "alpha"', new_string: 'const first = "beta"' },
+      { old_string: 'const second = "beta"', new_string: 'const second = "gamma"' }
+    ])
+
+    expect(applied.matchMode).toBe('exact')
+    expect(applied.totalReplacements).toBe(3)
+    expect(applied.nextLf).toBe(
+      ['const first = "beta"', 'const second = "gamma"', 'const third = "alpha"'].join('\n')
+    )
+
+    // Adjacent touching spans without overlap are accepted cleanly.
+    const touching = applyEditHunks('foobar', [
+      { old_string: 'foo', new_string: 'FOO' },
+      { old_string: 'bar', new_string: 'BAR' }
+    ])
+    expect(touching.nextLf).toBe('FOOBAR')
+  })
+
+  it('user submits overlapping or nested multi-hunk edits when patching a file, then applyEditHunks rejects them with hunk diagnostics', () => {
+    const source = ['line one', 'const value = alpha + beta', 'line three'].join('\n')
+
+    expect(() =>
+      applyEditHunks(source, [
+        { old_string: 'const value = alpha + beta', new_string: 'const value = 1' },
+        { old_string: 'alpha + beta', new_string: '2' }
+      ])
+    ).toThrow(/Edit\[0\] and Edit\[1\].*overlapping or nested spans near line 2/)
+
+    expect(() =>
+      applyEditHunks(source, [
+        { old_string: 'value = alpha', new_string: 'x = 1' },
+        { old_string: 'alpha + beta', new_string: 'y + z' }
+      ])
+    ).toThrow(/Edit\[0\] and Edit\[1\].*overlapping or nested spans near line 2/)
   })
 })

@@ -1,22 +1,46 @@
-import type { JsonObject } from '@mico/ai-providers'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 
-import { defineAgentTool, emitToolOutputDelta, MAX_WRITE_BYTES, type AgentTool } from '../contract'
 import {
+  defineAgentTool,
+  emitToolOutputDelta,
+  MAX_WRITE_BYTES,
+  ToolExecutionFailureError,
+  type AgentTool,
+  type ToolInput
+} from '../contract'
+import {
+  applyEditHunks,
   detectLineEnding,
   findClosestEditLine,
   findEditMatches,
   findLineNumberAtOffset,
-  formatMultiMatchPreview,
   formatNumberedSnippet,
   generateWindowedDiff,
   splitBom
 } from './edit-diff'
+import {
+  computeContentHash,
+  shortContentHash,
+  verifyFileContent,
+  type FileContentTracker
+} from './file-content-tracker'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
 import { defaultEditOperations, type EditOperations } from '../operations'
 import { resolveWorkspacePath } from '../path-policy'
 import { checkWrittenFileSyntax } from './syntax-check'
+
+const EXPECTED_HASH_SCHEMA = z
+  .string()
+  .regex(
+    /^[a-fA-F0-9]{16,64}$/,
+    'expected_hash must be a 16-64 character hexadecimal SHA-256 prefix or digest.'
+  )
+  .optional()
+  .describe(
+    'Optional 16-64 hex SHA-256 prefix or full digest of the expected file contents for optimistic compare-and-swap.'
+  )
 
 const SingleEditHunkSchema = z.strictObject({
   old_string: z
@@ -64,13 +88,83 @@ const EditInputSchema = z.strictObject({
     .max(19)
     .optional()
     .describe(
-      'Optional extra sequential replacements applied atomically after old_string -> new_string. Omit when making a single replacement.'
-    )
+      'Optional extra non-overlapping replacements matched against the original file and applied atomically with old_string -> new_string. Omit when making a single replacement.'
+    ),
+  expected_hash: EXPECTED_HASH_SCHEMA
 })
 type EditInput = z.infer<typeof EditInputSchema>
 
 type EditToolOptions = {
   operations?: EditOperations
+  contentTracker?: FileContentTracker
+}
+
+const JsonObjectSchema = z.record(z.string(), z.json())
+const JsonStringSchema = z.string()
+const JsonArrayOrObjectSchema = z.union([z.array(z.json()), JsonObjectSchema])
+
+function promoteAlias(target: JsonObject, canonicalKey: string, aliases: readonly string[]): void {
+  if (target[canonicalKey] !== undefined) return
+  for (const alias of aliases) {
+    if (Object.hasOwn(target, alias) && target[alias] !== undefined) {
+      target[canonicalKey] = target[alias]
+      delete target[alias]
+      return
+    }
+  }
+}
+
+function normalizeEditHunkEntry(entry: JsonValue): JsonValue {
+  const parsed = JsonObjectSchema.safeParse(entry)
+  if (!parsed.success) return entry
+  const copy = { ...parsed.data }
+  promoteAlias(copy, 'old_string', ['oldText', 'old_text'])
+  promoteAlias(copy, 'new_string', ['newText', 'new_text'])
+  return copy
+}
+
+function parseAdditionalEditsJson(raw: string): JsonValue[] | JsonObject | undefined {
+  try {
+    const parsed = JsonArrayOrObjectSchema.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Repairs common LLM argument formatting mistakes on a shallow copy without mutating caller input:
+ * - Parses JSON-stringified `additional_edits`.
+ * - Wraps a single plain-object `additional_edits` into a 1-element array.
+ * - Maps alias keys (`path`, `oldText`/`old_text`, `newText`/`new_text`) only when the canonical
+ *   key is omitted, both at top level and inside `additional_edits` entries.
+ */
+function prepareEditArguments(raw: ToolInput): ToolInput {
+  const parsedRaw = JsonObjectSchema.safeParse(raw)
+  if (!parsedRaw.success) return raw
+  const copy = { ...parsedRaw.data }
+
+  promoteAlias(copy, 'file_path', ['path'])
+  promoteAlias(copy, 'old_string', ['oldText', 'old_text'])
+  promoteAlias(copy, 'new_string', ['newText', 'new_text'])
+
+  if (Object.hasOwn(copy, 'additional_edits')) {
+    let additional: JsonValue = copy.additional_edits
+    const asString = JsonStringSchema.safeParse(additional)
+    if (asString.success) {
+      const parsed = parseAdditionalEditsJson(asString.data)
+      if (parsed !== undefined) additional = parsed
+    }
+    const asObject = JsonObjectSchema.safeParse(additional)
+    if (asObject.success) {
+      additional = [asObject.data]
+    }
+    if (Array.isArray(additional)) {
+      copy.additional_edits = additional.map(normalizeEditHunkEntry)
+    }
+  }
+
+  return copy
 }
 
 function resolveHunks(input: EditInput): SingleEditHunk[] {
@@ -84,76 +178,38 @@ function resolveHunks(input: EditInput): SingleEditHunk[] {
     : [first]
 }
 
-type AppliedHunkResult = {
-  nextLf: string
-  replacements: number
-  mode: 'exact' | 'fuzzy'
-  beforeLf: string
-  afterLf: string
-}
-
-function applySingleHunk(
+function formatEditConflictMessage(
+  filePath: string,
+  reason: 'expected_hash_mismatch' | 'stale_since_read',
+  expectedHash: string,
+  actualHash: string,
   sourceLf: string,
-  hunk: SingleEditHunk,
-  hunkLabel: string
-): AppliedHunkResult {
-  const beforeLf = hunk.old_string.replaceAll('\r\n', '\n')
-  const afterLf = hunk.new_string.replaceAll('\r\n', '\n')
-  const replaceAll = hunk.replace_all ?? false
+  firstOldString: string
+): string {
+  const expectedPrefix = shortContentHash(expectedHash)
+  const currentPrefix = shortContentHash(actualHash)
+  const firstBeforeLf = firstOldString.replaceAll('\r\n', '\n')
+  const liveMatches = findEditMatches(sourceLf, firstBeforeLf)
+  const snippetLine =
+    liveMatches.spans.length > 0
+      ? findLineNumberAtOffset(sourceLf, liveMatches.spans[0].start)
+      : (findClosestEditLine(sourceLf, firstBeforeLf) ?? (sourceLf.length > 0 ? 1 : null))
+  const snippetBlock =
+    snippetLine !== null
+      ? `\nLive file near line ${snippetLine}:\n${formatNumberedSnippet(sourceLf, snippetLine)}`
+      : ''
 
-  const matchResult = findEditMatches(sourceLf, beforeLf)
-  if (matchResult.spans.length === 0) {
-    const hintLine = findClosestEditLine(sourceLf, beforeLf)
-    const locationHint =
-      hintLine !== null
-        ? ` Closest candidate starts near line ${hintLine}:\n${formatNumberedSnippet(sourceLf, hintLine)}\nCheck exact indentation and surrounding lines.`
-        : ' Read the file again and copy the exact text to replace.'
-    throw new Error(`${hunkLabel}old_string was not found.${locationHint}`)
-  }
-
-  if (!replaceAll) {
-    const hasOverlap =
-      matchResult.spans.length > 1 ||
-      (matchResult.mode === 'exact'
-        ? sourceLf.indexOf(beforeLf, matchResult.spans[0].start + 1) >= 0
-        : findEditMatches(sourceLf.slice(matchResult.spans[0].start + 1), beforeLf).spans.length >
-          0)
-    if (hasOverlap) {
-      const lineNumbers = matchResult.spans
-        .slice(0, 6)
-        .map((span) => findLineNumberAtOffset(sourceLf, span.start))
-      const locations =
-        matchResult.spans.length > 1
-          ? ` Found ${matchResult.spans.length} matches at line(s) ${lineNumbers.join(', ')}:\n${formatMultiMatchPreview(sourceLf, matchResult.spans)}\n`
-          : ' '
-      throw new Error(
-        `${hunkLabel}old_string must match exactly once.${locations}Include more surrounding text, or set replace_all=true to change every occurrence.`
-      )
-    }
-  }
-
-  const selectedSpans = replaceAll ? matchResult.spans : [matchResult.spans[0]]
-  let nextLf = ''
-  let cursor = 0
-  for (const span of selectedSpans) {
-    nextLf += sourceLf.slice(cursor, span.start) + afterLf
-    cursor = span.end
-  }
-  nextLf += sourceLf.slice(cursor)
-
-  if (nextLf === sourceLf) {
-    throw new Error(
-      `${hunkLabel}produced no change. Re-read the file and provide an actual change.`
+  if (reason === 'expected_hash_mismatch') {
+    return (
+      `Edit conflict on ${filePath}: expected_hash (${expectedPrefix}) does not match current file hash (${currentPrefix}).` +
+      `${snippetBlock}\nRe-read ${filePath} or retry Edit with expected_hash="${currentPrefix}".`
     )
   }
 
-  return {
-    nextLf,
-    replacements: selectedSpans.length,
-    mode: matchResult.mode,
-    beforeLf,
-    afterLf
-  }
+  return (
+    `Edit conflict on ${filePath}: file changed on disk since it was last read or written (expected ${expectedPrefix}, current hash ${currentPrefix}).` +
+    `${snippetBlock}\nRe-read ${filePath} to inspect the latest contents, or retry Edit with expected_hash="${currentPrefix}".`
+  )
 }
 
 function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
@@ -169,6 +225,7 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
       'Read the file before calling Edit and include enough surrounding context for old_string to match uniquely.',
       'Use replace_all only when every occurrence in the file should change.'
     ],
+    prepareArguments: prepareEditArguments,
     inputSchema: EditInputSchema,
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: false }),
     async validateInput({ old_string, new_string, additional_edits }) {
@@ -191,7 +248,7 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
     },
     async execute(input, context) {
       context.signal.throwIfAborted()
-      const { file_path } = input
+      const { file_path, expected_hash } = input
       const hunks = resolveHunks(input)
       const target = await resolveWorkspacePath(context.cwd, file_path)
       return withFileMutationQueue(
@@ -209,39 +266,54 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
           const lineEnding = detectLineEnding(withoutBom)
           const sourceLf = withoutBom.replaceAll('\r\n', '\n')
 
-          let currentLf = sourceLf
-          let totalReplacements = 0
-          let matchMode: 'exact' | 'fuzzy' = 'exact'
-          const previewLines: string[] = []
-
-          for (let index = 0; index < hunks.length; index += 1) {
-            const label = hunks.length > 1 ? `Edit[${index}] ` : 'Edit '
-            const applied = applySingleHunk(currentLf, hunks[index], label)
-            currentLf = applied.nextLf
-            totalReplacements += applied.replacements
-            if (applied.mode === 'fuzzy') matchMode = 'fuzzy'
-            previewLines.push(
-              ...applied.beforeLf.split('\n').map((line) => `- ${line}`),
-              ...applied.afterLf.split('\n').map((line) => `+ ${line}`)
+          const verification = verifyFileContent(
+            options.contentTracker,
+            target.canonical,
+            original,
+            expected_hash
+          )
+          if (!verification.ok) {
+            const expectedPrefix = shortContentHash(verification.expectedHash)
+            const currentPrefix = shortContentHash(verification.actualHash)
+            throw new ToolExecutionFailureError(
+              formatEditConflictMessage(
+                file_path,
+                verification.reason,
+                verification.expectedHash,
+                verification.actualHash,
+                sourceLf,
+                hunks[0].old_string
+              ),
+              {
+                details: {
+                  path: file_path,
+                  subject: { path: file_path },
+                  conflictReason: verification.reason,
+                  expectedHash: expectedPrefix,
+                  currentHash: currentPrefix
+                }
+              }
             )
           }
 
-          if (currentLf === sourceLf) {
-            throw new Error(
-              'Edit produced no change. Re-read the file and provide an actual change.'
-            )
-          }
+          const applied = applyEditHunks(sourceLf, hunks)
 
-          const summary = generateWindowedDiff(sourceLf, currentLf)
+          const summary = generateWindowedDiff(sourceLf, applied.nextLf)
           context.signal.throwIfAborted()
           await target.revalidate()
           emitToolOutputDelta(context, {
             stream: 'preview',
-            delta: previewLines.join('\n')
+            delta: applied.previewLines.join('\n')
           })
           const finalContent =
-            bom + (lineEnding === '\r\n' ? currentLf.replaceAll('\n', '\r\n') : currentLf)
+            bom + (lineEnding === '\r\n' ? applied.nextLf.replaceAll('\n', '\r\n') : applied.nextLf)
           await operations.writeFile(target.canonical, finalContent)
+
+          const contentHash = shortContentHash(
+            options.contentTracker
+              ? options.contentTracker.record(target.canonical, finalContent).sha256
+              : computeContentHash(finalContent)
+          )
 
           const syntaxError = isLocalOperations
             ? await checkWrittenFileSyntax(target.path, finalContent, context.signal)
@@ -249,12 +321,14 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
 
           const baseOutput =
             hunks.length > 1
-              ? `Successfully applied ${hunks.length} edit(s) (${totalReplacements} replacement(s)) in ${file_path}.`
-              : `Successfully replaced ${totalReplacements} occurrence(s) in ${file_path}.`
+              ? `Successfully applied ${hunks.length} edit(s) (${applied.totalReplacements} replacement(s)) in ${file_path}.`
+              : `Successfully replaced ${applied.totalReplacements} occurrence(s) in ${file_path}.`
           const details: JsonObject = {
             path: file_path,
-            replacements: totalReplacements,
-            matchMode,
+            subject: { path: file_path },
+            contentHash,
+            replacements: applied.totalReplacements,
+            matchMode: applied.matchMode,
             firstChangedLine: summary.firstChangedLine,
             addedLines: summary.addedLines,
             removedLines: summary.removedLines,
@@ -269,4 +343,4 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
   })
 }
 
-export { createEditTool, type EditToolOptions }
+export { createEditTool, prepareEditArguments, type EditToolOptions }

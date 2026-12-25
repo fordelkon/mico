@@ -4,7 +4,9 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createEditTool } from './edit-tool'
+import { registerTool } from '../contract'
+import { createEditTool, prepareEditArguments } from './edit-tool'
+import { FileContentTracker, computeContentHash, shortContentHash } from './file-content-tracker'
 import { createReadTool } from './read-tool'
 import { createWriteTool } from './write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
@@ -161,7 +163,13 @@ describe('workspace file tools', () => {
       createWriteTool().execute({ file_path: 'nested/a.txt', content: 'ok' }, context)
     ).resolves.toEqual({
       output: 'Created nested/a.txt.',
-      details: { path: 'nested/a.txt', operation: 'created', bytesWritten: 2 }
+      details: {
+        path: 'nested/a.txt',
+        subject: { path: 'nested/a.txt' },
+        operation: 'created',
+        bytesWritten: 2,
+        contentHash: shortContentHash(computeContentHash('ok'))
+      }
     })
 
     await expect(readFile(join(context.cwd, 'nested/a.txt'), 'utf8')).resolves.toBe('ok')
@@ -169,7 +177,13 @@ describe('workspace file tools', () => {
       createWriteTool().execute({ file_path: 'nested/a.txt', content: 'updated' }, context)
     ).resolves.toEqual({
       output: 'Replaced nested/a.txt.',
-      details: { path: 'nested/a.txt', operation: 'replaced', bytesWritten: 7 }
+      details: {
+        path: 'nested/a.txt',
+        subject: { path: 'nested/a.txt' },
+        operation: 'replaced',
+        bytesWritten: 7,
+        contentHash: shortContentHash(computeContentHash('updated'))
+      }
     })
     await expect(readFile(join(context.cwd, 'nested/a.txt'), 'utf8')).resolves.toBe('updated')
     expect(context.deltas).toEqual([
@@ -517,5 +531,203 @@ describe('workspace file tools', () => {
       linesReturned: 4,
       hasMore: false
     })
+  })
+
+  it('user passes aliased keys or malformed additional_edits when calling Edit, then prepareArguments repairs them without mutating input', async () => {
+    const context = await createContext()
+    await writeFile(join(context.cwd, 'repair.ts'), 'const a = 1\nconst b = 2\nconst c = 3\n')
+
+    const frozenRaw = Object.freeze({
+      path: 'repair.ts',
+      oldText: 'const a = 1',
+      newText: 'const a = 10',
+      additional_edits: JSON.stringify([{ old_text: 'const b = 2', new_text: 'const b = 20' }])
+    })
+    const registered = registerTool(createEditTool())
+    const prepared = await registered.prepare(frozenRaw, context)
+    const firstResult = await prepared.execute()
+
+    expect(firstResult.output).toContain('Successfully applied 2 edit(s)')
+    expect(frozenRaw).toEqual({
+      path: 'repair.ts',
+      oldText: 'const a = 1',
+      newText: 'const a = 10',
+      additional_edits: JSON.stringify([{ old_text: 'const b = 2', new_text: 'const b = 20' }])
+    })
+    await expect(readFile(join(context.cwd, 'repair.ts'), 'utf8')).resolves.toBe(
+      'const a = 10\nconst b = 20\nconst c = 3\n'
+    )
+
+    // Single plain-object additional_edits with aliases is wrapped into a 1-element array.
+    const singleObjRaw = Object.freeze({
+      file_path: 'repair.ts',
+      old_text: 'const a = 10',
+      new_text: 'const a = 100',
+      additional_edits: Object.freeze({ oldText: 'const c = 3', newText: 'const c = 300' })
+    })
+    const preparedObj = await registered.prepare(singleObjRaw, context)
+    await preparedObj.execute()
+    await expect(readFile(join(context.cwd, 'repair.ts'), 'utf8')).resolves.toBe(
+      'const a = 100\nconst b = 20\nconst c = 300\n'
+    )
+
+    // Alias is NOT promoted when the canonical key is already present, so strict schema rejects duplicates.
+    const conflicting = prepareEditArguments({
+      file_path: 'repair.ts',
+      path: 'other.ts',
+      old_string: 'a',
+      new_string: 'b'
+    })
+    expect(conflicting).toEqual({
+      file_path: 'repair.ts',
+      path: 'other.ts',
+      old_string: 'a',
+      new_string: 'b'
+    })
+    await expect(registered.prepare(conflicting, context)).rejects.toThrow(/Invalid tool input/)
+  })
+
+  it('user submits overlapping additional_edits when calling Edit, then Edit rejects the overlap and leaves the file untouched', async () => {
+    const context = await createContext()
+    const original = 'export const total = left + right\n'
+    await writeFile(join(context.cwd, 'overlap.ts'), original)
+
+    await expect(
+      createEditTool().execute(
+        {
+          file_path: 'overlap.ts',
+          old_string: 'total = left + right',
+          new_string: 'total = 0',
+          additional_edits: [{ old_string: 'left + right', new_string: '1' }]
+        },
+        context
+      )
+    ).rejects.toThrow(/overlapping or nested spans near line 1/)
+
+    await expect(readFile(join(context.cwd, 'overlap.ts'), 'utf8')).resolves.toBe(original)
+  })
+
+  it('user edits a file after external drift when contentTracker is active, then conflict shows live hash and snippet for recovery', async () => {
+    const context = await createContext()
+    const tracker = new FileContentTracker()
+    const readTool = createReadTool({ contentTracker: tracker })
+    const editTool = createEditTool({ contentTracker: tracker })
+    const filePath = join(context.cwd, 'cas.ts')
+    const initial = ['const keep = 1', 'const target = "v1"', 'const tail = 3'].join('\n')
+    await writeFile(filePath, initial)
+
+    // Windowed read still records the full-file CAS baseline for local files.
+    const windowed = await readTool.execute({ file_path: 'cas.ts', offset: 2, limit: 1 }, context)
+    expect(windowed.output).toBe('const target = "v1"\n\n[More content available. Use offset=3.]')
+
+    // Simulate external out-of-band edit on disk.
+    const externalContent = ['const keep = 1', 'const target = "v2"', 'const tail = 3'].join('\n')
+    await writeFile(filePath, externalContent)
+    const livePrefix = shortContentHash(computeContentHash(externalContent))
+
+    await expect(
+      editTool.execute(
+        {
+          file_path: 'cas.ts',
+          old_string: 'const target = "v1"',
+          new_string: 'const target = "v3"'
+        },
+        context
+      )
+    ).rejects.toThrow(
+      new RegExp(`Edit conflict on cas\\.ts.*${livePrefix}[\\s\\S]*2\\| const target = "v2"`)
+    )
+
+    // Retry using the live 16-hex expected_hash surfaced by the conflict error succeeds and records new hash.
+    const recovered = await editTool.execute(
+      {
+        file_path: 'cas.ts',
+        old_string: 'const target = "v2"',
+        new_string: 'const target = "v3"',
+        expected_hash: livePrefix
+      },
+      context
+    )
+    const afterRecovery = ['const keep = 1', 'const target = "v3"', 'const tail = 3'].join('\n')
+    expect(recovered.details).toMatchObject({
+      path: 'cas.ts',
+      subject: { path: 'cas.ts' },
+      contentHash: shortContentHash(computeContentHash(afterRecovery))
+    })
+
+    // Subsequent Edit immediately succeeds against the updated tracker baseline.
+    const followUp = await editTool.execute(
+      {
+        file_path: 'cas.ts',
+        old_string: 'const tail = 3',
+        new_string: 'const tail = 4'
+      },
+      context
+    )
+    expect(followUp.output).toContain('Successfully replaced 1 occurrence(s)')
+  })
+
+  it('user reads and edits a UTF-8 BOM file when contentTracker is shared, then BOM baseline matches without false conflict', async () => {
+    const context = await createContext()
+    const tracker = new FileContentTracker()
+    const readTool = createReadTool({ contentTracker: tracker })
+    const editTool = createEditTool({ contentTracker: tracker })
+    await writeFile(join(context.cwd, 'bom-cas.txt'), '\uFEFFalpha\r\nbeta\r\n')
+
+    const readRes = await readTool.execute({ file_path: 'bom-cas.txt' }, context)
+    expect(readRes.output).toBe('alpha\r\nbeta\r\n')
+
+    const editRes = await editTool.execute(
+      { file_path: 'bom-cas.txt', old_string: 'beta', new_string: 'gamma' },
+      context
+    )
+    expect(editRes.details).toMatchObject({
+      path: 'bom-cas.txt',
+      subject: { path: 'bom-cas.txt' },
+      contentHash: shortContentHash(computeContentHash('\uFEFFalpha\r\ngamma\r\n'))
+    })
+    await expect(readFile(join(context.cwd, 'bom-cas.txt'), 'utf8')).resolves.toBe(
+      '\uFEFFalpha\r\ngamma\r\n'
+    )
+  })
+
+  it('user overwrites an existing file with Write when disk drifted or expected_hash mismatches, then Write blocks the stale write cleanly', async () => {
+    const context = await createContext()
+    const tracker = new FileContentTracker()
+    const readTool = createReadTool({ contentTracker: tracker })
+    const writeTool = createWriteTool({ contentTracker: tracker })
+    const filePath = join(context.cwd, 'guarded.txt')
+    await writeFile(filePath, 'v1\n')
+
+    await readTool.execute({ file_path: 'guarded.txt' }, context)
+    await writeFile(filePath, 'v2-external\n')
+    const livePrefix = shortContentHash(computeContentHash('v2-external\n'))
+
+    await expect(
+      writeTool.execute({ file_path: 'guarded.txt', content: 'v3-stale\n' }, context)
+    ).rejects.toThrow(new RegExp(`Write conflict on guarded\\.txt.*${livePrefix}`))
+    await expect(readFile(filePath, 'utf8')).resolves.toBe('v2-external\n')
+
+    // Missing file with explicit expected_hash fails closed.
+    await expect(
+      writeTool.execute(
+        { file_path: 'missing.txt', content: 'x', expected_hash: livePrefix },
+        context
+      )
+    ).rejects.toThrow(/Write conflict on missing\.txt.*does not exist/)
+
+    // Overwriting with the matching expected_hash prefix succeeds and updates tracker metadata.
+    const written = await writeTool.execute(
+      { file_path: 'guarded.txt', content: 'v3-safe\n', expected_hash: livePrefix },
+      context
+    )
+    expect(written.details).toEqual({
+      path: 'guarded.txt',
+      subject: { path: 'guarded.txt' },
+      operation: 'replaced',
+      bytesWritten: 8,
+      contentHash: shortContentHash(computeContentHash('v3-safe\n'))
+    })
+    await expect(readFile(filePath, 'utf8')).resolves.toBe('v3-safe\n')
   })
 })

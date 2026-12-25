@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
@@ -7,9 +8,21 @@ import {
   isOutlineExtension,
   type SymbolOutlineEntry
 } from '../../workspace/symbol-outline'
-import { defineAgentTool, emitToolOutputDelta, MAX_READ_LINES, type AgentTool } from '../contract'
-import { defaultReadOperations, type ReadOperations, type ReadWindowResult } from '../operations'
+import {
+  defineAgentTool,
+  emitToolOutputDelta,
+  MAX_READ_LINES,
+  MAX_WRITE_BYTES,
+  type AgentTool
+} from '../contract'
+import {
+  defaultEditOperations,
+  defaultReadOperations,
+  type ReadOperations,
+  type ReadWindowResult
+} from '../operations'
 import { resolveWorkspacePath } from '../path-policy'
+import type { FileContentTracker } from './file-content-tracker'
 
 /**
  * Generated lockfiles rejected from unbounded Read calls (`graft` noise guard).
@@ -77,6 +90,35 @@ type ReadInput = z.infer<typeof ReadInputSchema>
 
 type ReadToolOptions = {
   operations?: ReadOperations
+  contentTracker?: FileContentTracker
+}
+
+async function recordReadBaseline(
+  tracker: FileContentTracker | undefined,
+  canonicalPath: string,
+  isLocalOperations: boolean,
+  window: ReadWindowResult,
+  offset: number,
+  signal: AbortSignal,
+  revalidate: () => Promise<void>
+): Promise<void> {
+  if (!tracker || signal.aborted) return
+  if (isLocalOperations) {
+    try {
+      await revalidate()
+      const fileStat = await stat(canonicalPath)
+      if (!fileStat.isFile() || fileStat.size > MAX_WRITE_BYTES) return
+      // Read via defaultEditOperations so BOM and line endings match Edit/Write CAS byte-for-byte.
+      const fullContent = await defaultEditOperations.readFile(canonicalPath)
+      tracker.record(canonicalPath, fullContent)
+    } catch {
+      // Best-effort CAS baseline tracking must never fail an otherwise successful Read.
+    }
+    return
+  }
+  if (!window.hasMore && offset === 1) {
+    tracker.record(canonicalPath, window.text)
+  }
 }
 
 function matchHighNoiseLockfile(
@@ -193,6 +235,7 @@ function tryBuildAutoOutlineView(
 
 function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
   const operations = options.operations ?? defaultReadOperations
+  const isLocalOperations = options.operations === undefined
   return defineAgentTool({
     name: 'Read',
     description:
@@ -244,6 +287,16 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
         target.path,
         offset,
         limit,
+        context.signal,
+        target.revalidate
+      )
+
+      await recordReadBaseline(
+        options.contentTracker,
+        target.canonical,
+        isLocalOperations,
+        window,
+        offset,
         context.signal,
         target.revalidate
       )
