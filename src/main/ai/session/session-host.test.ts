@@ -2548,6 +2548,29 @@ describe('SessionHost', () => {
     }
   })
 
+  it('user checks containment when isolation is off, then the configured network block is inactive', async () => {
+    const { database } = await createSessionStore()
+    const host = createHost({
+      database,
+      models: await createModels(() => ({
+        getModelCapabilities: async () => null,
+        stream: async () => textReply('Unused')
+      })),
+      agentSettings: () =>
+        AgentSettingsSchema.parse({ sandbox: { mode: 'none', networkPolicy: 'deny' } })
+    })
+    try {
+      expect(host.getContainmentStatus()).toMatchObject({
+        active: false,
+        backend: 'none',
+        networkPolicy: 'unrestricted'
+      })
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
+
   it('user approves with allow_grant and later revokes grants when managing approvals, then grants persist and change events emit', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-grants-')
     const { database } = await createSessionStore()
@@ -2650,7 +2673,7 @@ describe('SessionHost', () => {
       expect(changeEvents).toEqual([{ sessionId: session.id, projectId: null, reason: 'created' }])
 
       const containment = host.getContainmentStatus({ sessionId: session.id })
-      expect(containment.networkPolicy).toBe('deny')
+      expect(containment.networkPolicy).toBe(containment.active ? 'deny' : 'unrestricted')
       expect(containment.writableRoots).toEqual([cwd])
 
       expect(host.revokeApprovalGrant(grants[0].id, 'done')).toBe(true)

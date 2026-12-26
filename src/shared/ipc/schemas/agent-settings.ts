@@ -298,6 +298,12 @@ const AgentSettingsSchema = z
   )
 
 type AgentSettings = z.output<typeof AgentSettingsSchema>
+
+function effectiveCodeMode(
+  settings: Pick<AgentSettings, 'toolAccess' | 'codeMode'>
+): CodeModeLoadout {
+  return settings.toolAccess === 'default' ? settings.codeMode : 'off'
+}
 type AutoClassifyRules = z.output<typeof AutoClassifyRulesSchema>
 type AutoClassifySettings = z.output<typeof AutoClassifySettingsSchema>
 type HookRule = z.output<typeof HookRuleSchema>
@@ -357,6 +363,7 @@ export {
   BackgroundModelSchema,
   BashSandboxModeSchema,
   CodeModeSettingSchema,
+  effectiveCodeMode,
   EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,
   HarnessSettingsSchema,

@@ -380,8 +380,8 @@ describe('Settings alignment UI', () => {
     expect(getState().agents.codeMode).toBe('off')
   })
 
-  it('user restricts tool access to read-only when visiting Agents, then Code Mode loadout controls are disabled', async () => {
-    const { preferences } = createPreferencesFake({
+  it('user restricts tool access to read-only when visiting Agents, then Code Mode shows Off without losing the saved loadout', async () => {
+    const { preferences, getState } = createPreferencesFake({
       agents: PreferencesSchema.parse({
         desktop: {},
         skills: {},
@@ -397,6 +397,11 @@ describe('Settings alignment UI', () => {
     for (const label of ['Off', 'Hybrid', 'Code-only']) {
       expect(within(codeModeGroup).getByRole('button', { name: label })).toBeDisabled()
     }
+    expect(within(codeModeGroup).getByRole('button', { name: 'Off', pressed: true })).toBeVisible()
+    expect(screen.getByText(/Hybrid will resume/)).toBeVisible()
+    expect(getState().agents.codeMode).toBe('hybrid')
+    expect(screen.getByText(/Delegation is paused/)).toBeVisible()
+    expect(getState().agents.research.enabled).toBe(true)
   })
 
   it('user configures sandbox, network allowlist, defaults, and safe allowlist when visiting Permissions, then live status and settings update', async () => {
@@ -455,11 +460,19 @@ describe('Settings alignment UI', () => {
     await user.click(within(networkGroup).getByRole('button', { name: 'Allowlist only' }))
     expect(getState().agents.sandbox.networkPolicy).toBe('allowlist-proxy')
     expect(getState().agents.sandbox.denyNetwork).toBe(false)
+    const emptyAllowlist = /sandbox proxy blocks all domains/i
+    expect(screen.getByText(emptyAllowlist)).toBeVisible()
 
     const domainInput = screen.getByLabelText('Allowed network domains')
     await user.type(domainInput, 'registry.npmjs.org')
     await user.click(screen.getByRole('button', { name: 'Add domain' }))
     expect(getState().agents.sandbox.allowedDomains).toEqual(['registry.npmjs.org'])
+    expect(screen.queryByText(emptyAllowlist)).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Remove allowed domain registry.npmjs.org' })
+    )
+    expect(getState().agents.sandbox.allowedDomains).toEqual([])
+    expect(screen.getByText(emptyAllowlist)).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
     const pathInput = screen.getByPlaceholderText('~/.ssh or /path/to/secrets')

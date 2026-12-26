@@ -4,7 +4,7 @@ import {
   type ExcludableToolName
 } from '@mico/protocol'
 import { Button, Textarea, Toggle } from '@mico/ui'
-import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
+import { type AgentSettings, effectiveCodeMode } from '@shared/ipc/schemas/agent-settings'
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
@@ -31,11 +31,11 @@ import {
 import type { PolicyPatch } from './policy-page'
 import { useAppendInstructionsDraft } from './use-agents-settings'
 
-const CODE_MODE_OPTIONS: readonly SegmentedOption<CodeModeLoadout>[] = [
+const CODE_MODE_OPTIONS = [
   { value: 'off', label: 'Off' },
   { value: 'hybrid', label: 'Hybrid' },
   { value: 'code-only', label: 'Code-only' }
-]
+] as const satisfies readonly SegmentedOption<CodeModeLoadout>[]
 
 function CodingHarnessSection({
   value,
@@ -53,6 +53,8 @@ function CodingHarnessSection({
   onResetAdvanced: () => void
 }): React.JSX.Element {
   const { harness } = value
+  const loadout = effectiveCodeMode(value)
+  const savedMode = CODE_MODE_OPTIONS.find((option) => option.value === value.codeMode)?.label
   const appendState = useAppendInstructionsDraft(value.appendSystemPrompt, saving, patch)
 
   const editFeedbackId = React.useId()
@@ -78,7 +80,13 @@ function CodingHarnessSection({
       title="Code checks"
     >
       <SettingsRow
-        help="Hybrid keeps standard tools alongside sandboxed TypeScript RunCode; Code-only routes tools through RunCode for minimal prompt overhead. Requires default tool access."
+        help={
+          value.toolAccess === 'default'
+            ? 'Hybrid offers RunCode alongside standard tools. Code-only routes workspace tools through RunCode. Each tool call still follows your permissions.'
+            : savedMode && loadout !== value.codeMode
+              ? `${savedMode} will resume when you restore Default tool access.`
+              : 'Code Mode requires Default tool access.'
+        }
         searchHit="agents-code-mode"
         title="Code Mode"
       >
@@ -87,7 +95,7 @@ function CodingHarnessSection({
           disabled={saving || value.toolAccess !== 'default'}
           onValueChange={(codeMode) => void patch({ codeMode })}
           options={CODE_MODE_OPTIONS}
-          value={value.codeMode}
+          value={loadout}
         />
       </SettingsRow>
       <SettingsRow

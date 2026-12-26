@@ -78,6 +78,7 @@ import {
   buildSubagentPolicy,
   buildWorkerSandboxPolicy,
   createAgentPolicy,
+  desktopSandboxOptions,
   reportWorkers
 } from './agent-policy'
 import { ToolApprovals } from './approvals'
@@ -815,7 +816,7 @@ class SessionHost {
     const status: SandboxContainmentStatus = {
       backend: posture.engine,
       active,
-      networkPolicy: posture.networkPolicy
+      networkPolicy: active ? posture.networkPolicy : 'unrestricted'
     }
     if (posture.mode === 'read-only') {
       status.writableRoots = []
@@ -1368,15 +1369,9 @@ class SessionHost {
     const sandboxMode: SandboxMode = isScheduledReadonly
       ? 'read-only'
       : (turnModes?.sandboxMode ?? sessionMeta?.sandbox_mode ?? settings.defaultSandboxMode)
-    const configuredAllowlist =
-      settings.sandbox.allowedDomains.length > 0 ? [...settings.sandbox.allowedDomains] : undefined
     return resolveSandboxPosture({
-      sandbox: settings.sandbox.mode,
+      ...desktopSandboxOptions(settings.sandbox),
       sandboxMode,
-      networkPolicy: settings.sandbox.networkPolicy,
-      denyNetwork: settings.sandbox.denyNetwork,
-      allowlistDomains: configuredAllowlist,
-      failClosed: settings.sandbox.failClosed,
       deniedReadPaths: this.userDataDir
         ? [this.userDataDir, ...settings.sandbox.deniedReadPaths]
         : settings.sandbox.deniedReadPaths,

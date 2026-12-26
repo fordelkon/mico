@@ -67,6 +67,24 @@ describe('createAgentPolicy', () => {
     expect(updated.worktreeBash.networkPolicy).toBe('deny')
     expect(updated.patchTransaction.verifyDenyNetwork).toBe(true)
     expect(updated.worktreeBash.deniedReadPaths).toContain('confidential')
+    expect(createAgentPolicy(current, null).sandboxPosture?.networkPolicy).toBe('deny')
+  })
+
+  it('user clears the proxy allowlist when configuring a workspace, then the parent and workers inherit no development domains', () => {
+    const settings = AgentSettingsSchema.parse({
+      sandbox: { mode: 'bwrap', networkPolicy: 'allowlist-proxy', allowedDomains: [] }
+    })
+    const parent = createAgentPolicy(settings, null)
+    const worker = buildWorkerSandboxPolicy(settings, [])
+    expect(parent.sandboxPosture).toMatchObject({
+      networkPolicy: 'allowlist-proxy',
+      allowlistDomains: []
+    })
+    expect(parent.allowlistDomains).toEqual([])
+    expect(worker.worktreeBash).toMatchObject({
+      networkPolicy: 'allowlist-proxy',
+      allowlistDomains: []
+    })
   })
 
   it('user configures sandbox network policy and allowed domains when resolving policy, then posture and execution policy reflect them', () => {

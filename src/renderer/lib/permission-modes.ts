@@ -1,7 +1,24 @@
-import type { ApprovalMode, OsSandboxBackend, SandboxMode } from '@mico/protocol'
+import type {
+  ApprovalMode,
+  OsSandboxBackend,
+  SandboxMode,
+  SandboxNetworkPolicy
+} from '@mico/protocol'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 
 export const PRIMARY_APPROVAL_MODES = ['ask', 'auto', 'turbo'] as const
+
+export const ACCESS_LABELS = {
+  'read-only': 'Read-only',
+  'workspace-write': 'Workspace',
+  'full-access': 'Full'
+} as const satisfies Record<SandboxMode, string>
+
+export const NETWORK_LABELS = {
+  deny: 'Network blocked',
+  'allowlist-proxy': 'Network allowlist only',
+  unrestricted: 'Network unrestricted'
+} as const satisfies Record<SandboxNetworkPolicy, string>
 
 const APPROVAL_MODES = {
   ask: ['Request', 'Ask before changes unless preapproved.'],
@@ -33,6 +50,14 @@ export function sandboxLabel(backend: OsSandboxBackend): string {
   return SANDBOX_LABELS[backend]
 }
 
+export function sandboxNetworkPolicy(
+  sandbox: AgentSettings['sandbox'],
+  detected?: OsSandboxBackend
+): SandboxNetworkPolicy {
+  const mxc = sandbox.mode === 'mxc' || (sandbox.mode === 'auto' && detected === 'mxc')
+  return mxc || sandbox.denyNetwork ? 'deny' : sandbox.networkPolicy
+}
+
 export function sandboxNotice(
   access: SandboxMode,
   approval: ApprovalMode,
@@ -49,7 +74,10 @@ export function sandboxNotice(
   if (sandbox?.mode === 'mxc' && detected !== undefined && detected !== 'mxc') {
     return 'Microsoft MXC is unavailable. Commands are blocked until MXC is available or you change isolation.'
   }
-  if (detected === 'none') {
+  if (
+    detected === 'none' ||
+    (detected && sandbox && sandbox.mode !== 'auto' && sandbox.mode !== detected)
+  ) {
     return sandbox?.failClosed
       ? 'Shell commands are blocked because the sandbox is unavailable.'
       : `No sandbox available.${fallback}`
@@ -58,7 +86,7 @@ export function sandboxNotice(
     if (access === 'read-only') {
       return 'Turbo needs Workspace access to run commands and delegate edits automatically.'
     }
-    if (detected !== 'mxc' && sandbox?.networkPolicy === 'unrestricted' && !sandbox.denyNetwork) {
+    if (sandbox && sandboxNetworkPolicy(sandbox, detected) === 'unrestricted') {
       return 'Turbo needs restricted network access to run commands automatically.'
     }
   }

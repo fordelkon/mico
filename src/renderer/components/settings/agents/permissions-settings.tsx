@@ -1,6 +1,7 @@
-import type { SandboxMode } from '@mico/protocol'
+import { SANDBOX_MODES } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
 import {
+  ACCESS_LABELS,
   approvalModeDescription,
   approvalModeLabel,
   PRIMARY_APPROVAL_MODES,
@@ -52,11 +53,10 @@ interface RuleBucketSpec {
   placeholder: string
 }
 
-const DEFAULT_SANDBOX_OPTIONS: readonly SegmentedOption<SandboxMode>[] = [
-  { value: 'read-only', label: 'Read-only' },
-  { value: 'workspace-write', label: 'Workspace' },
-  { value: 'full-access', label: 'Full' }
-]
+const DEFAULT_SANDBOX_OPTIONS = SANDBOX_MODES.map((value) => ({
+  value,
+  label: ACCESS_LABELS[value]
+}))
 
 const DEFAULT_APPROVAL_OPTIONS = PRIMARY_APPROVAL_MODES.map((mode) => ({
   label: approvalModeLabel(mode),

@@ -1,7 +1,7 @@
 import type { SandboxNetworkPolicy } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
 import { isWindowsPlatform } from '@renderer/api'
-import { sandboxLabel } from '@renderer/lib/permission-modes'
+import { sandboxLabel, sandboxNetworkPolicy } from '@renderer/lib/permission-modes'
 import type { AgentSettings, BashSandboxModeSetting } from '@shared/ipc/schemas/agent-settings'
 import type { BashSandboxStatus } from '@shared/ipc/schemas/system-settings'
 import { PlusIcon, XIcon } from 'lucide-react'
@@ -68,6 +68,7 @@ function ExecutionSandboxSection({
   const sandboxEnabled = sandbox.mode !== 'none'
   const requireMxc = sandbox.mode === 'mxc'
   const usesMxc = requireMxc || (sandbox.mode === 'auto' && detectedSandbox === 'mxc')
+  const effectiveNetworkPolicy = sandboxNetworkPolicy(sandbox, detectedSandbox)
   const showMxc = requireMxc || detectedSandbox === 'mxc' || isWindowsPlatform()
 
   const changeSandbox = (delta: Partial<AgentSettings['sandbox']>): void => {
@@ -250,10 +251,10 @@ function ExecutionSandboxSection({
                 changeSandbox({ networkPolicy, denyNetwork: networkPolicy === 'deny' })
               }}
               options={NETWORK_POLICY_OPTIONS}
-              value={usesMxc ? 'deny' : sandbox.networkPolicy}
+              value={effectiveNetworkPolicy}
             />
           </SettingsRow>
-          {!usesMxc && sandbox.networkPolicy === 'allowlist-proxy' ? (
+          {effectiveNetworkPolicy === 'allowlist-proxy' ? (
             <div className="space-y-2.5 px-4">
               <div className="flex items-center gap-1.5">
                 <label
@@ -290,7 +291,11 @@ function ExecutionSandboxSection({
                     </Badge>
                   ))}
                 </div>
-              ) : null}
+              ) : (
+                <p className="text-xs text-text-secondary" role="status">
+                  The sandbox proxy blocks all domains until you add one.
+                </p>
+              )}
               <div className="flex items-center gap-2">
                 <Input
                   aria-invalid={Boolean(domainError) || undefined}

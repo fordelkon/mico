@@ -3,6 +3,7 @@ import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import * as React from 'react'
 
 import { SettingsNumberInput, settingsRowListClass } from '../settings-controls'
+import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
 import { SettingsAdvancedDisclosure, SettingsSectionCard } from '../settings-shell'
 import {
@@ -106,12 +107,27 @@ function ResearchWorkersSection({
   onChangeResearch: (delta: Partial<ResearchSettings>) => Promise<boolean>
 }): React.JSX.Element {
   const { research } = value
+  const navigate = useSettingsNavigation()
+  const restricted = value.toolAccess !== 'default'
   const delegationId = React.useId()
   const sharedContextId = React.useId()
   const taskId = React.useId()
 
   return (
     <SettingsSectionCard
+      action={
+        restricted && navigate ? (
+          <Button
+            ink={false}
+            onClick={() => navigate('chat')}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            Chat settings
+          </Button>
+        ) : undefined
+      }
       anchorId="settings-agents-research"
       contentClassName={settingsRowListClass}
       description="Workers can investigate, verify results, or edit code in separate worktrees."
@@ -119,7 +135,13 @@ function ResearchWorkersSection({
       title="Subagent delegation"
     >
       <SettingsRow
-        help="Let Mico assign tasks to workers. Each worker uses model tokens."
+        help={
+          restricted
+            ? research.enabled
+              ? 'Delegation is paused. Set Available tools to Default in Chat settings to resume it.'
+              : 'Delegation requires Default tool access in Chat settings.'
+            : 'Let Mico assign tasks to workers. Each worker uses model tokens.'
+        }
         htmlFor={delegationId}
         title="Enable delegation"
       >
@@ -157,7 +179,7 @@ function ResearchWorkersSection({
             <Toggle
               aria-label="Automatic delegation"
               checked={value.delegateTask}
-              disabled={saving || value.toolAccess !== 'default'}
+              disabled={saving || restricted}
               id={taskId}
               ink={false}
               onCheckedChange={(delegateTask) => void patch({ delegateTask })}

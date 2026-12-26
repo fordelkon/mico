@@ -16,7 +16,6 @@ import {
 import {
   type ApprovalMode,
   BUILTIN_SUBAGENT_PROFILES,
-  type CodeModeLoadout,
   READONLY_BUILTIN_SUBAGENT_PROFILES,
   resolveDesktopWorkerLimits,
   type SandboxMode,
@@ -25,6 +24,7 @@ import {
 } from '@mico/protocol'
 import {
   type AgentSettings,
+  effectiveCodeMode,
   HookInputFieldsSchema,
   matchesHook,
   toolGroups
@@ -157,6 +157,16 @@ function reportWorkers(
   }
 }
 
+function desktopSandboxOptions(sandbox: AgentSettings['sandbox']) {
+  return {
+    sandbox: sandbox.mode,
+    failClosed: sandbox.failClosed,
+    networkPolicy: sandbox.denyNetwork ? ('deny' as const) : sandbox.networkPolicy,
+    // Only callers that omit the list opt into the SDK's development domains.
+    allowlistDomains: sandbox.allowedDomains
+  }
+}
+
 /** The worker and its later verification must enforce the same filesystem and egress policy. */
 function buildWorkerSandboxPolicy(
   settings: AgentSettings,
@@ -164,16 +174,14 @@ function buildWorkerSandboxPolicy(
   getAgentSettings?: () => AgentSettings
 ) {
   const sandbox = structuredClone(settings.sandbox)
-  const windows =
-    resolveSandboxPosture({ sandbox: sandbox.mode }).engine === 'mxc' || sandbox.mode === 'mxc'
-  const networkPolicy = windows || sandbox.denyNetwork ? 'deny' : sandbox.networkPolicy
+  const posture = resolveSandboxPosture(desktopSandboxOptions(sandbox))
+  const windows = posture.engine === 'mxc' || sandbox.mode === 'mxc'
   const worktreeBash = {
     sandbox: windows ? ('mxc' as const) : sandbox.mode,
     failClosed: true,
-    networkPolicy,
-    denyNetwork: networkPolicy === 'deny',
-    allowlistDomains:
-      !windows && sandbox.allowedDomains.length > 0 ? sandbox.allowedDomains : undefined,
+    networkPolicy: posture.networkPolicy,
+    denyNetwork: posture.networkPolicy === 'deny',
+    allowlistDomains: windows ? undefined : posture.allowlistDomains,
     deniedReadPaths: [...deniedReadPaths]
   }
   const patchTransaction = {
@@ -274,13 +282,6 @@ function buildSubagentPolicy(
   return subagents
 }
 
-function resolveCodeModeSetting(setting: AgentSettings['codeMode']): CodeModeLoadout {
-  if (setting === 'off' || setting === 'hybrid' || setting === 'code-only') {
-    return setting
-  }
-  return setting ? 'hybrid' : 'off'
-}
-
 /** Each attempt gets its own budget. Delegated reads share their parent's interceptor. */
 function createAgentPolicy(
   settings: AgentSettings,
@@ -356,15 +357,9 @@ function createAgentPolicy(
     context.approvalModeOverride ?? context.approvalMode ?? defaultApprovalMode
 
   const deniedReadPaths = buildDeniedReadPaths(context.userDataDir, sandbox.deniedReadPaths)
-  const configuredAllowlist =
-    sandbox.allowedDomains.length > 0 ? [...sandbox.allowedDomains] : undefined
   const sandboxPosture = resolveSandboxPosture({
-    sandbox: sandbox.mode,
+    ...desktopSandboxOptions(sandbox),
     sandboxMode: effectiveSandboxMode,
-    networkPolicy: sandbox.networkPolicy,
-    denyNetwork: sandbox.denyNetwork,
-    allowlistDomains: configuredAllowlist,
-    failClosed: sandbox.failClosed,
     deniedReadPaths,
     inWorktree: context.inWorktree
   })
@@ -373,8 +368,7 @@ function createAgentPolicy(
     sandbox: activeSandbox === 'mxc' ? activeSandbox : sandbox.mode,
     sandboxMode: sandboxPosture.mode,
     networkPolicy: sandboxPosture.networkPolicy,
-    allowlistDomains:
-      sandboxPosture.allowlistDomains.length > 0 ? sandboxPosture.allowlistDomains : undefined,
+    allowlistDomains: sandboxPosture.allowlistDomains,
     failClosed: sandboxPosture.failClosed,
     denyNetwork: sandboxPosture.networkPolicy === 'deny',
     deniedReadPaths,
@@ -400,8 +394,7 @@ function createAgentPolicy(
     maxDurationMs: maxMinutes ? maxMinutes * 60_000 : undefined,
     disableResearch: !research.enabled,
     codeMode: (() => {
-      const loadout =
-        settings.toolAccess === 'default' ? resolveCodeModeSetting(settings.codeMode) : 'off'
+      const loadout = effectiveCodeMode(settings)
       if (loadout === 'off') return { loadout: 'off' }
       return {
         loadout,
@@ -479,5 +472,6 @@ export {
   buildSubagentPolicy,
   buildWorkerSandboxPolicy,
   createAgentPolicy,
+  desktopSandboxOptions,
   reportWorkers
 }
