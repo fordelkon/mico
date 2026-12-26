@@ -87,6 +87,14 @@ function matchesCadence(date: Date, cadence: TaskCadence, dayOfWeek: number): bo
   return false
 }
 
+function isDue(task: StoredScheduledTask, slot: Date, slotKey: string): boolean {
+  if (!task.enabled || !matchesCadence(slot, task.cadence, task.dayOfWeek)) return false
+  // A delayed tick must not overwrite a newer claim after a schedule change.
+  if (task.lastScheduledSlot !== null && task.lastScheduledSlot >= slotKey) return false
+  const { hours, minutes } = parseTime(task.time)
+  return hours === slot.getHours() && minutes === slot.getMinutes()
+}
+
 function computeNextRunAt(task: StoredScheduledTask, nowMs: number): number | null {
   if (!task.enabled || task.cadence === 'manual') return null
   const { hours, minutes } = parseTime(task.time)
@@ -243,7 +251,7 @@ class TaskScheduler {
       case 'run-now': {
         const task = doc.value.tasks.find((item) => item.id === request.id)
         if (!task) throw new Error('Scheduled task not found.')
-        await this.executeTask(task, null)
+        await this.executeTask(task)
         return this.toView(doc.value, this.now())
       }
     }
@@ -251,40 +259,28 @@ class TaskScheduler {
 
   async tick(): Promise<void> {
     if (this.stopped || !this.document) return
-    const nowDate = new Date(this.now())
-    const currentSlot = formatSlotKey(nowDate)
-    const hours = nowDate.getHours()
-    const minutes = nowDate.getMinutes()
-    const tasks = this.document.value.tasks
-
-    for (const task of tasks) {
+    const slot = new Date(this.now())
+    const slotKey = formatSlotKey(slot)
+    for (const task of this.document.value.tasks) {
       if (this.stopped) return
-      if (!task.enabled || task.cadence === 'manual') continue
-      if (task.lastScheduledSlot === currentSlot) continue
-      if (!matchesCadence(nowDate, task.cadence, task.dayOfWeek)) continue
-      const parsed = parseTime(task.time)
-      if (parsed.hours !== hours || parsed.minutes !== minutes) continue
-      await this.executeTask(task, currentSlot)
+      if (!isDue(task, slot, slotKey)) continue
+
+      // Previous tasks may have awaited work. Claim the current definition in
+      // the same serialized update that checks eligibility and deduplicates ticks.
+      let claimed: StoredScheduledTask | undefined
+      await this.document.update((current) => {
+        const latest = current.tasks.find((item) => item.id === task.id)
+        if (this.stopped || !latest || !isDue(latest, slot, slotKey)) return current
+        latest.lastScheduledSlot = slotKey
+        claimed = latest
+        return current
+      })
+      if (claimed && !this.stopped) await this.executeTask(claimed)
     }
   }
 
-  private async executeTask(task: StoredScheduledTask, slotKey: string | null): Promise<void> {
-    const doc = this.requireDocument()
+  private async executeTask(task: StoredScheduledTask): Promise<void> {
     const nowMs = this.now()
-
-    if (slotKey) {
-      let claimed = false
-      await doc.update((current) => ({
-        ...current,
-        tasks: current.tasks.map((item) => {
-          if (item.id !== task.id) return item
-          if (item.lastScheduledSlot === slotKey) return item
-          claimed = true
-          return { ...item, lastScheduledSlot: slotKey }
-        })
-      }))
-      if (!claimed) return
-    }
 
     const effectivePrompt = composeTaskPrompt(task)
     const eventPrompt = effectivePrompt.slice(0, MAX_EVENT_PROMPT_LENGTH)

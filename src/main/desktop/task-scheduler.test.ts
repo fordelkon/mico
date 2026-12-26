@@ -1,9 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TaskTriggeredEvent } from '@shared/ipc/schemas/tasks'
+import type { ScheduledTaskInput, TaskTriggeredEvent } from '@shared/ipc/schemas/tasks'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { computeNextRunAt, type StoredScheduledTask, TaskScheduler } from './task-scheduler'
+import {
+  computeNextRunAt,
+  type StoredScheduledTask,
+  TaskScheduler,
+  type TaskSchedulerDependencies
+} from './task-scheduler'
 
 function sampleTask(overrides: Partial<StoredScheduledTask> = {}): StoredScheduledTask {
   return {
@@ -54,116 +59,173 @@ describe('TaskScheduler', () => {
     expect(computeNextRunAt(sampleTask({ enabled: false }), saturdayMorning)).toBeNull()
   })
 
-  it('user runs scheduled tasks when triggered manually, then remind and read-only modes record outcomes and survive restart', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-'))
-    dirs.push(dir)
-    const triggered: TaskTriggeredEvent[] = []
-    const runReadonlyTask = vi.fn<() => Promise<{ sessionId: string }>>(async () => ({
-      sessionId: 'session-readonly-1'
-    }))
+  async function openScheduler(
+    dependencies: Omit<TaskSchedulerDependencies, 'userDataDir'>,
+    directory?: string
+  ) {
+    const dir = directory ?? (await mkdtemp(join(tmpdir(), 'mico-tasks-')))
+    if (!directory) dirs.push(dir)
     const scheduler = new TaskScheduler({
       userDataDir: dir,
-      now: () => new Date(2026, 4, 4, 8, 0, 0, 0).getTime(),
+      now: () => new Date(2026, 4, 4, 9).getTime(),
+      ...dependencies
+    })
+    schedulers.push(scheduler)
+    await scheduler.initialize()
+    return { dir, scheduler }
+  }
+
+  const review: ScheduledTaskInput = {
+    id: '00000000-0000-4000-8000-000000000001',
+    title: 'Review',
+    prompt: 'Summarize open PRs.',
+    cadence: 'daily',
+    time: '09:00',
+    projectId: null,
+    notes: 'Focus on regressions.',
+    mode: 'run-readonly'
+  }
+  const audit: ScheduledTaskInput = {
+    ...review,
+    id: '00000000-0000-4000-8000-000000000002',
+    title: 'Audit',
+    prompt: 'Check build config.',
+    projectId: 'proj-1',
+    notes: 'Be concise.'
+  }
+
+  it('user runs tasks manually when notes are set, then both prompts include notes and outcomes survive restart', async () => {
+    const triggered: TaskTriggeredEvent[] = []
+    const runReadonlyTask = vi.fn<NonNullable<TaskSchedulerDependencies['runReadonlyTask']>>(
+      async () => ({ sessionId: 'session-readonly-1' })
+    )
+    const { dir, scheduler } = await openScheduler({
       onTriggered: (event) => triggered.push(event),
       runReadonlyTask
     })
-    schedulers.push(scheduler)
-    await scheduler.initialize()
+    await scheduler.manage({ action: 'save', task: { ...review, mode: 'remind' } })
+    await scheduler.manage({ action: 'save', task: audit })
+    await scheduler.manage({ action: 'run-now', id: review.id })
+    await scheduler.manage({ action: 'run-now', id: audit.id })
 
-    const remindId = '00000000-0000-4000-8000-000000000001'
-    const readonlyId = '00000000-0000-4000-8000-000000000002'
-    await scheduler.manage({
-      action: 'save',
-      task: {
-        id: remindId,
-        title: 'Remind standup',
-        prompt: 'Summarize open PRs.',
-        cadence: 'daily',
-        time: '09:00',
-        dayOfWeek: 1,
-        projectId: null,
-        notes: '',
-        mode: 'remind',
-        enabled: true
-      }
-    })
-    await scheduler.manage({
-      action: 'save',
-      task: {
-        id: readonlyId,
-        title: 'Readonly audit',
-        prompt: 'Check build config.',
-        cadence: 'weekly',
-        time: '10:00',
-        dayOfWeek: 1,
-        projectId: 'proj-1',
-        notes: 'Be brief',
-        mode: 'run-readonly',
-        enabled: true
-      }
-    })
-
-    const afterRemind = await scheduler.manage({ action: 'run-now', id: remindId })
-    expect(afterRemind.tasks.find((task) => task.id === remindId)?.lastRunStatus).toBe('reminded')
-
-    const afterReadonly = await scheduler.manage({ action: 'run-now', id: readonlyId })
-    const readonlyTask = afterReadonly.tasks.find((task) => task.id === readonlyId)
-    expect(readonlyTask?.lastRunStatus).toBe('completed')
-    expect(readonlyTask?.lastSessionId).toBe('session-readonly-1')
+    expect(triggered.map((event) => event.prompt)).toEqual([
+      'Summarize open PRs.\n\nFocus on regressions.',
+      'Check build config.\n\nBe concise.'
+    ])
     expect(runReadonlyTask).toHaveBeenCalledOnce()
-    expect(triggered).toHaveLength(2)
-
-    const reloaded = new TaskScheduler({ userDataDir: dir })
-    schedulers.push(reloaded)
-    await reloaded.initialize()
-    const listed = await reloaded.manage({ action: 'list' })
-    expect(listed.tasks).toHaveLength(2)
-    expect(listed.tasks.find((task) => task.id === readonlyId)?.lastSessionId).toBe(
-      'session-readonly-1'
+    expect(runReadonlyTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: audit.id }),
+      'Check build config.\n\nBe concise.'
     )
+
+    scheduler.dispose()
+    const { scheduler: reloaded } = await openScheduler({}, dir)
+    const { tasks } = await reloaded.manage({ action: 'list' })
+    expect(tasks).toHaveLength(2)
+    expect(tasks.find((task) => task.id === review.id)?.lastRunStatus).toBe('reminded')
+    expect(tasks.find((task) => task.id === audit.id)).toMatchObject({
+      lastRunStatus: 'completed',
+      lastSessionId: 'session-readonly-1'
+    })
+  })
+
+  it.each([
+    {
+      change: 'disables',
+      request: { action: 'toggle', id: review.id, enabled: false },
+      prompts: [audit.prompt],
+      outcome: null
+    },
+    {
+      change: 'reschedules',
+      request: { action: 'save', task: { ...review, time: '10:00' } },
+      prompts: [audit.prompt],
+      outcome: null
+    },
+    {
+      change: 'edits',
+      request: { action: 'save', task: { ...review, prompt: 'New request.' } },
+      prompts: [audit.prompt, 'New request.'],
+      outcome: 'completed'
+    }
+  ] as const)(
+    'user $change a due task when another is running, then only the latest eligible prompt runs',
+    async ({ request, prompts, outcome }) => {
+      const started = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const calls: string[] = []
+      const { scheduler } = await openScheduler({
+        runReadonlyTask: async (task) => {
+          calls.push(task.prompt)
+          started.resolve()
+          await release.promise
+          return { sessionId: 'session-1' }
+        }
+      })
+      await scheduler.manage({ action: 'save', task: review })
+      await scheduler.manage({ action: 'save', task: audit })
+      const tick = scheduler.tick()
+      await Promise.race([started.promise, tick])
+      try {
+        await scheduler.manage(request)
+      } finally {
+        release.resolve()
+        await tick
+      }
+      expect(calls).toEqual(prompts)
+      const { tasks } = await scheduler.manage({ action: 'list' })
+      expect(tasks.find((task) => task.id === review.id)?.lastRunStatus).toBe(outcome)
+
+      // Only a successful claim consumes this minute.
+      await scheduler.manage({ action: 'save', task: { ...review, prompt: 'New request.' } })
+      await scheduler.tick()
+      expect(calls).toEqual([audit.prompt, 'New request.'])
+    }
+  )
+
+  it('user restarts when two checks overlap, then a daily task runs once per slot', async () => {
+    const runReadonlyTask = vi.fn<NonNullable<TaskSchedulerDependencies['runReadonlyTask']>>(
+      async () => ({ sessionId: 'session-1' })
+    )
+    let day = 4
+    const now = () => new Date(2026, 4, day, 9).getTime()
+    const { dir, scheduler } = await openScheduler({ runReadonlyTask, now })
+    await scheduler.manage({ action: 'save', task: review })
+    await Promise.all([scheduler.tick(), scheduler.tick()])
+    expect(runReadonlyTask).toHaveBeenCalledOnce()
+    scheduler.dispose()
+    const { scheduler: reloaded } = await openScheduler({ runReadonlyTask, now }, dir)
+    await reloaded.tick()
+    expect(runReadonlyTask).toHaveBeenCalledOnce()
+    day++
+    await reloaded.tick()
+    expect(runReadonlyTask).toHaveBeenCalledTimes(2)
   })
 
   it('user reopens tasks when a background run is active, then sees the same run through completion', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-running-'))
-    dirs.push(dir)
     const pending = Promise.withResolvers<{ sessionId: string }>()
     const changes: (string | null)[] = []
-    const scheduler = new TaskScheduler({
-      userDataDir: dir,
+    const { scheduler } = await openScheduler({
       onRunningChanged: (id) => changes.push(id),
-      runReadonlyTask: () => pending.promise
+      runReadonlyTask: async (task) =>
+        task.id === review.id ? pending.promise : { sessionId: 'unexpected' }
     })
-    schedulers.push(scheduler)
-    await scheduler.initialize()
-    const id = crypto.randomUUID()
-    await scheduler.manage({
-      action: 'save',
-      task: {
-        id,
-        title: 'Review',
-        prompt: 'Check the tests.',
-        cadence: 'manual',
-        time: '09:00',
-        projectId: null,
-        mode: 'run-readonly'
-      }
-    })
+    const { id } = review
+    await scheduler.manage({ action: 'save', task: { ...review, cadence: 'manual' } })
+    await scheduler.manage({ action: 'save', task: audit })
     const run = scheduler.manage({ action: 'run-now', id })
+    await scheduler.tick()
     const active = await scheduler.manage({ action: 'list' })
     pending.resolve({ sessionId: 'session-1' })
     const result = await run
     expect(active.runningTaskId).toBe(id)
+    expect(active.tasks.find((task) => task.id === audit.id)?.lastRunStatus).toBe('skipped')
     expect(result.runningTaskId).toBeUndefined()
     expect(changes).toEqual([id, null])
   })
 
   it('user migrates legacy localStorage tasks when launching twice, then tasks import once without duplicates', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-migrate-'))
-    dirs.push(dir)
-    const scheduler = new TaskScheduler({ userDataDir: dir })
-    schedulers.push(scheduler)
-    await scheduler.initialize()
-
+    const { scheduler } = await openScheduler({})
     const legacy = [
       {
         id: '00000000-0000-4000-8000-000000000099',
@@ -182,65 +244,5 @@ describe('TaskScheduler', () => {
 
     const second = await scheduler.manage({ action: 'migrate-legacy', tasks: legacy })
     expect(second.tasks).toHaveLength(1)
-  })
-
-  it('user runs scheduled tasks with notes when triggered in remind or read-only mode, then notes append below the prompt', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-notes-'))
-    dirs.push(dir)
-    const triggered: TaskTriggeredEvent[] = []
-    const runReadonlyTask = vi.fn<
-      (task: StoredScheduledTask, effectivePrompt: string) => Promise<{ sessionId: string }>
-    >(async () => ({ sessionId: 'session-notes-1' }))
-    const scheduler = new TaskScheduler({
-      userDataDir: dir,
-      now: () => new Date(2026, 4, 4, 8, 0, 0, 0).getTime(),
-      onTriggered: (event) => triggered.push(event),
-      runReadonlyTask
-    })
-    schedulers.push(scheduler)
-    await scheduler.initialize()
-
-    const remindId = '00000000-0000-4000-8000-000000000101'
-    const readonlyId = '00000000-0000-4000-8000-000000000102'
-    await scheduler.manage({
-      action: 'save',
-      task: {
-        id: remindId,
-        title: 'Standup reminder',
-        prompt: 'Summarize open PRs.',
-        cadence: 'daily',
-        time: '09:00',
-        dayOfWeek: 1,
-        projectId: null,
-        notes: 'Focus on regressions.',
-        mode: 'remind',
-        enabled: true
-      }
-    })
-    await scheduler.manage({
-      action: 'save',
-      task: {
-        id: readonlyId,
-        title: 'Config check',
-        prompt: 'Check build config.',
-        cadence: 'weekly',
-        time: '10:00',
-        dayOfWeek: 1,
-        projectId: null,
-        notes: 'Be concise.',
-        mode: 'run-readonly',
-        enabled: true
-      }
-    })
-
-    await scheduler.manage({ action: 'run-now', id: remindId })
-    await scheduler.manage({ action: 'run-now', id: readonlyId })
-
-    expect(triggered[0]?.prompt).toBe('Summarize open PRs.\n\nFocus on regressions.')
-    expect(triggered[1]?.prompt).toBe('Check build config.\n\nBe concise.')
-    expect(runReadonlyTask).toHaveBeenCalledWith(
-      expect.objectContaining({ id: readonlyId }),
-      'Check build config.\n\nBe concise.'
-    )
   })
 })
