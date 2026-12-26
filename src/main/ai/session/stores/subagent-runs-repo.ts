@@ -14,6 +14,7 @@ import type {
   SubagentForkFallbackReason,
   SubagentIsolationMode,
   SubagentMergeMode,
+  SubagentOutputFormat,
   SubagentPremise,
   SubagentRoleId,
   SubagentRunRecord,
@@ -25,6 +26,7 @@ import type {
 } from '@mico/protocol'
 import {
   SubagentContextModeSchema,
+  SubagentOutputFormatSchema,
   SubagentPremiseSchema,
   SubagentWorktreeDiffStatSchema
 } from '@mico/protocol/schemas'
@@ -54,6 +56,7 @@ const SubagentWorkerHistorySnapshotSchema = z.strictObject({
   runId: z.string().min(1),
   workerId: z.string().min(1),
   role: z.string().min(1),
+  outputFormat: SubagentOutputFormatSchema.optional(),
   effectiveContextMode: SubagentContextModeSchema,
   forkPrefix: z.array(z.custom<ChatProviderMessage>()),
   forkTools: z.array(z.custom<ChatProviderTool>()).optional(),
@@ -69,6 +72,7 @@ interface SubagentWorkerHistorySnapshot {
   readonly runId: string
   readonly workerId: string
   readonly role: SubagentRoleId
+  readonly outputFormat?: SubagentOutputFormat
   readonly effectiveContextMode: SubagentContextMode
   readonly forkPrefix: readonly ChatProviderMessage[]
   readonly forkTools?: readonly ChatProviderTool[]
@@ -677,6 +681,7 @@ class SubagentRunsRepo {
         }
       }
 
+      const requeued = update.state === 'queued'
       const nextPendingApprovalId =
         update.pendingApprovalId === null
           ? null
@@ -736,7 +741,11 @@ class SubagentRunsRepo {
              history_blob_digest = ?,
              pending_approval_id = ?,
              summary_preview = ?,
+             artifact_handle = ?,
+             structured_output_json = ?,
+             error = ?,
              started_at = ?,
+             finished_at = ?,
              updated_tx = ?,
              updated_at = ?
          WHERE id = ?`
@@ -774,8 +783,12 @@ class SubagentRunsRepo {
         nextWorktree.conflictFilesJson,
         nextHistoryDigest,
         nextPendingApprovalId,
-        update.summary !== undefined ? update.summary : existing.summary_preview,
-        update.startedAt !== undefined ? update.startedAt : existing.started_at,
+        update.summary ?? (requeued ? null : existing.summary_preview),
+        requeued ? null : existing.artifact_handle,
+        requeued ? null : existing.structured_output_json,
+        requeued ? null : existing.error,
+        update.startedAt ?? (requeued ? null : existing.started_at),
+        requeued ? null : existing.finished_at,
         txId,
         now,
         runId

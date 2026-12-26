@@ -6,6 +6,7 @@ import type {
   SubagentContextMode,
   SubagentEventRecord,
   SubagentForkFallbackReason,
+  SubagentOutputFormat,
   SubagentRoleId,
   SubagentRunRecord,
   SubagentRunState,
@@ -17,6 +18,7 @@ interface SubagentWorkerHistorySnapshot {
   readonly runId: string
   readonly workerId: string
   readonly role: SubagentRoleId
+  readonly outputFormat?: SubagentOutputFormat
   readonly effectiveContextMode: SubagentContextMode
   readonly forkPrefix: readonly ChatProviderMessage[]
   readonly forkTools?: readonly ChatProviderTool[]

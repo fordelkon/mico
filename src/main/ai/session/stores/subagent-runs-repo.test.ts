@@ -265,6 +265,7 @@ describe('SubagentRunsRepo', () => {
 
     const finalHistory = buildHistorySnapshot({
       runId: 'srun-1',
+      outputFormat: 'json',
       messages: [
         ...initialHistory.messages,
         {
@@ -342,6 +343,30 @@ describe('SubagentRunsRepo', () => {
       )
       .all()
     expect(settledAudit).toEqual([{ action: 'subagent_run_settled', target_id: 'srun-1' }])
+  })
+
+  it('user resumes a worker when a run failed, then the new assignment retains history without stale results', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database)
+    const { repo } = createRepoFixture(database)
+    const run = buildRunRecord()
+    const history = buildHistorySnapshot()
+    repo.createRun(run, history)
+    repo.settleRun(run.runId, {
+      state: 'failed',
+      usage: run.usage,
+      budget: run.budget,
+      summary: 'Prior draft',
+      artifactHandle: ARTIFACT_HANDLE,
+      structuredOutput: { result: 'draft' },
+      error: 'Verification failed',
+      finishedAt: 11_000,
+      updatedAt: 11_000,
+      history
+    })
+    repo.updateRunProgress(run.runId, { state: 'queued', updatedAt: 12_000 })
+    expect(repo.getRun(run.runId)).toEqual({ ...run, updatedAt: 12_000 })
+    expect(repo.loadWorkerHistory(run.runId)).toEqual(history)
   })
 
   it('user transitions worktree states through conflict, merge, and discard when reviewing edits, then merge and discard are audited', async () => {
