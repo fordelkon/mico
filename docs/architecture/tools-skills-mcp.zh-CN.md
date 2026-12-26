@@ -79,6 +79,8 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 工作区能否写入取决于隔离模式。MXC 禁止访问项目根目录下的受保护项和配置的拒绝路径，只授予有限的 Windows 与工具安装目录读取权限。[原生测试](../../packages/coding-agent/src/tools/operations/mxc.test.ts)在支持的系统上验证文件访问、回环、输出流、超时和取消。探测通过不能保证特定命令一定能启动。路径策略无法覆盖硬链接文件的所有别名。
 
+[工具发现](../../packages/coding-agent/src/tools/operations/mxc-tools.ts)为选定的可执行文件目录配套只读安装目录。它检查 Git、Node（含 NVM）、Go、.NET、CMake、PowerShell 7、Python（含 uv）的常见安装位置，以及内置 ripgrep、稳定版 MSVC Rust 和配套的 Visual Studio、Windows SDK 链接库。在沙箱中运行 `cargo --version` 或 `python --version` 可确认命令是否可用。沙箱内找不到命令无法证明宿主机未安装。沙箱使用临时主目录和 Cargo 目录，不导入宿主凭据、包缓存或任意宿主 PATH 项。离线构建需要能在沙箱内访问依赖。
+
 解析失败时，`unavailableBackend` 记录原始请求，`engine` 保持为 `none`。重建本地执行器时会保留这一差别，直接 Bash 和 `RunCode` 内嵌调用遵循相同规则。显式关闭后端或选择 `full-access` 仍会关闭隔离。
 
 `turbo` 审批模式直接放行普通 Bash 命令需要实际启用的隔离后端、`workspace-write` 访问权限和 `deny` 或 `allowlist-proxy` 网络策略。代理模式下，[出站代理](../../packages/coding-agent/src/governance/sandbox/egress-proxy.ts)按域名列表检查目标。仅有设置值无法证明操作系统隔离已生效。
@@ -112,6 +114,8 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 [轮次预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。桌面默认每轮共六次。向运行中的工作者发送引导不占新名额。上报 token 或连续失败次数达到配置上限后停止新派发，已运行的工作者仍按自身限额执行。工作者可额外使用一次无工具收尾步骤。[运行器](../../packages/coding-agent/src/agents/orchestration/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
 
+桌面端新配置在 **Settings → Agents → Worker limits** 中默认每次分派 24 步、600 秒活跃时间，最多可调至 64 步、1,800 秒。已保存 5 步、120 秒的用户可点 **Use longer limits** 更新这两项，保留其他预算。Coder 使用配置的限额。内置只读角色最多 12 步（Planner 为 10 步）、300 秒，自动报告的工作者最多 5 步、120 秒。批次或单项任务的更低限额仍然生效。累计步数包括之前的尝试和禁用工具的报告步骤。
+
 [任务图](../../packages/protocol/src/types/task-graph.ts)用 `readyNodeIds` 展示计划就绪项，用 [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) 展示无人值守候选项。验收条件、范围、尝试或依赖变化时，相关下游旧证据失效。宿主没有可信的节点凭证验证器时，只有无前置条件的待办可进入无人值守候选。交互分派仍由主代理决定，更新任务图本身不会启动工作者。
 
 | 工具 | 可观察结果 |
@@ -126,6 +130,8 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)扣除等待审批的时间，达到 80% 时警告，触及上限时可请求一次禁用工具的最终答复。`partial_budget` 保留部分结果供审核或恢复。
 
 只读角色包括 explorer、planner、verifier 和 adversary。只有工作区和沙箱支持时，桌面才会加入可写的 coder 角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)使用隔离的工作树与独占文件租约。自动合并经[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)处理，手动合并则停留在 `waiting_merge`，等待[审查](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts)。
+
+工作者耗尽步数或活跃时间时，通过路径与授权检查的修改会保留在隔离工作树中，等待手动审查。工作者仍显示中断状态，续跑后也需要手动合并。请在退出应用前审查、续跑或丢弃这些修改。退出时会释放活动工作树，保存的对话记录无法还原工作树。
 
 当前工作树路径必须与工作者记录一致。处理决策时拒绝对同一工作树发起另一次合并、丢弃或可写续跑。手动合并保留回滚快照直至验证和运行状态写入完成。若写入失败，恢复父工作区并保留补丁。丢弃决定须先落库再删除文件。重启后仅凭保存的运行记录无法授权合并或丢弃。
 
