@@ -17,8 +17,8 @@ import {
   type WorkspaceDockTab,
   type WorkspaceDockTabDefinition
 } from './workspace-dock-helpers'
-
 import { fitPanelItems, getPanelItem, PanelOverflow } from './workspace-panel-items'
+
 interface WorkspaceDockHeaderProps {
   readonly visibleTabs: readonly WorkspaceDockTabDefinition[]
   readonly resolvedActiveTab: WorkspaceDockTab
@@ -83,12 +83,6 @@ function WorkspaceDockHeader({
     stripWidth >= items.length * 30 + 30
   const compact = isIconOnlyTabs || hidden.length > 0
   const list = React.useRef<HTMLDivElement>(null)
-  const focusSelection = React.useRef(false)
-  React.useLayoutEffect(() => {
-    if (!focusSelection.current) return
-    focusSelection.current = false
-    list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
-  }, [resolvedActiveTab])
   return (
     <EnsureTooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
       <div className="workspace-dock-header flex h-12 shrink-0 items-center gap-2 border-b border-border-hairline px-2.5">
@@ -175,10 +169,10 @@ function WorkspaceDockHeader({
           </div>
           <PanelOverflow
             items={hidden}
-            onSelect={(tab) => {
-              focusSelection.current = true
-              onTabChange(tab)
+            onFocusSelection={() => {
+              list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
             }}
+            onSelect={onTabChange}
           />
         </div>
         <div className="flex shrink-0 items-center gap-0.5">

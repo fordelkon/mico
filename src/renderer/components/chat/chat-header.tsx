@@ -19,8 +19,8 @@ import {
 } from './workspace-dock/external-app-menu'
 import { extractLatestTaskProgress } from './workspace-dock/plan-tab'
 import {
-  computeContextBudgetPct,
   CONTEXT_BUDGET_BADGE_THRESHOLD,
+  computeContextBudgetPct,
   getContextBudgetToneClass,
   WORKSPACE_DOCK_TABS,
   type WorkspaceDockTab
@@ -74,7 +74,7 @@ function ConversationWorkspaceControls({
     const header = controlsRef.current?.closest('header')
     if (!header || !window.ResizeObserver) return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry?.contentRect.width) setHeaderWidth(Math.floor(entry.contentRect.width))
+      if (entry) setHeaderWidth(Math.floor(entry.contentRect.width))
     })
     observer.observe(header)
     return () => observer.disconnect()
@@ -102,14 +102,16 @@ function ConversationWorkspaceControls({
     )
   )
 
-  // The content box already excludes OS caption buttons. Preserve room for the
-  // title and session controls before spending the rest on workspace actions.
-  const available = headerWidth - (activeProject ? 48 : 0) - (sessionId ? 200 : 0)
+  // The observed content box excludes the OS caption buttons. Keep up to
+  // 120px for the title, plus the session button and gaps, independently of
+  // which icons or status labels were visible on the previous frame.
+  const titleWidth = Math.min(120, headerWidth / 3)
+  const available = headerWidth - (activeProject ? 41 : 0) - (sessionId ? titleWidth + 48 : 0)
   const { shown, hidden } = fitPanelItems(items, available)
+  const spare = available - items.length * 30
   const showPercent =
-    contextBudgetPct !== null &&
-    contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD &&
-    available >= items.length * 30 + 36
+    contextBudgetPct !== null && contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD && spare >= 36
+  const showStatus = spare - (showPercent ? 36 : 0) >= 96
 
   return (
     <EnsureTooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
@@ -128,6 +130,7 @@ function ConversationWorkspaceControls({
             )}
             {shown.map((item) => {
               const withPercent = item.id === 'context' && showPercent
+              const withStatus = showStatus && item.status
               const name =
                 item.id === 'context' && contextBudgetPct !== null
                   ? `Context ${contextBudgetPct}%`
@@ -143,10 +146,11 @@ function ConversationWorkspaceControls({
                       aria-pressed={dockOpen && activeTab === item.id}
                       className={cn(
                         'relative shrink-0 rounded-[7px] text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none',
-                        withPercent ? 'h-7 gap-1.5 px-1.5' : 'size-7 px-0'
+                        withPercent || withStatus ? 'h-7 gap-1.5 px-1.5' : 'size-7 px-0',
+                        withStatus && 'rounded-full bg-surface-secondary px-2'
                       )}
                       ink={false}
-                      size={withPercent ? 'sm' : 'icon-sm'}
+                      size={withPercent || withStatus ? 'sm' : 'icon-sm'}
                       type="button"
                       variant="ghost"
                       onClick={() => onOpenTab(item.id)}
@@ -155,8 +159,17 @@ function ConversationWorkspaceControls({
                       {item.dot && (
                         <span
                           aria-hidden="true"
-                          className={cn('absolute top-1 right-1 size-1.5 rounded-full', item.dot)}
+                          className={cn(
+                            'size-1.5 shrink-0 rounded-full',
+                            !withStatus && 'absolute top-1 right-1',
+                            item.dot
+                          )}
                         />
+                      )}
+                      {withStatus && (
+                        <span aria-hidden="true" className="text-[11px] font-medium tabular-nums">
+                          {item.status}
+                        </span>
                       )}
                       {withPercent && (
                         <span
@@ -245,15 +258,15 @@ function ChatHeader({
           >
             {session.activeConversation.title}
           </span>
+          {session.activeConversation.branchName && (
+            <span
+              className="ml-auto max-w-28 truncate text-xs text-text-secondary"
+              title={session.activeConversation.branchName}
+            >
+              {session.activeConversation.branchName}
+            </span>
+          )}
         </div>
-        {session.activeConversation.branchName && (
-          <span
-            className="max-w-28 truncate text-xs text-text-secondary"
-            title={session.activeConversation.branchName}
-          >
-            {session.activeConversation.branchName}
-          </span>
-        )}
         <SessionControls
           key={session.activeConversation.id + '-controls'}
           busy={busy}

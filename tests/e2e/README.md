@@ -62,7 +62,7 @@ The [source specs](specs/) exercise real adapters, IPC, tools, files and SQLite 
 
 ### Agent coverage limits
 
-[Agent activity](specs/agent-activity.spec.ts) drives two `SpawnAgent` workers through a local provider. It checks simultaneous running and failed states, keyboard inspection, and restored findings and handoff after relaunch. A two-read `RunCode` chain must restore only the selected output in the log. These checks exercise the conversation view. The [Agents tab](../../src/renderer/components/chat/workspace-dock/agents-tab.test.tsx), [permission selector](../../src/renderer/components/chat/composer/composer-permission-selector.test.tsx) and [Code Mode trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.test.tsx) own their local interactions. [IPC tests](../../src/main/ipc/register.test.ts) cover subscription handling separately.
+[Agent activity](specs/agent-activity.spec.ts) drives two `SpawnAgent` workers through a local provider. It checks simultaneous running and failed states, keyboard report expansion and inspection, and restored findings and handoff in a narrower dark window after relaunch. A two-read `RunCode` chain must restore only the selected output in the log. These checks exercise the conversation view. The [Agents tab](../../src/renderer/components/chat/workspace-dock/agents-tab.test.tsx), [permission selector](../../src/renderer/components/chat/composer/composer-permission-selector.test.tsx) and [Code Mode trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.test.tsx) own their local interactions. [IPC tests](../../src/main/ipc/register.test.ts) cover subscription handling separately.
 
 ## Writing scenarios
 

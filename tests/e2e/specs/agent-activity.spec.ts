@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from '../fixtures/local-provider.fixture'
+import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { selectWorkspace } from '../utils/workspace'
 
@@ -10,6 +11,7 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
 }, testInfo) => {
   const page = app.window
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await selectTheme(page, 'Light')
   await selectWorkspace(app)
   await writeFile(join(app.workspaceDir, 'manifest.txt'), 'Internal manifest\nreport.txt')
   await writeFile(join(app.workspaceDir, 'report.txt'), 'Public result\nFiltered line')
@@ -61,6 +63,15 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await expect(tasks.getByText('Failed', { exact: true })).toBeVisible()
   await expect(tasks.getByText('Completed', { exact: true })).toBeVisible()
   await expect(tasks.getByRole('button', { name: 'Inspect' })).toHaveCount(2)
+  const toggleReport = tasks.getByRole('button', { name: /^Report for / }).first()
+  await toggleReport.focus()
+  await page.keyboard.press('Enter')
+  const expanded = tasks.getByRole('region', { name: /^Report for / })
+  await expect(expanded).toContainText('index.ts')
+  expect(await expanded.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('agent-report.png'), scale: 'css' })
+  await toggleReport.press('Enter')
+  await expect(expanded).toBeHidden()
   const inspect = tasks.getByRole('button', { name: 'Inspect' }).first()
   await inspect.focus()
   await page.keyboard.press('Enter')
@@ -108,6 +119,23 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await expect(restored.getByText('Completed', { exact: true })).toBeVisible()
   await expect(restored.getByText('Failed', { exact: true })).toBeVisible()
   await expect(restored).toContainText('Session loading starts in sessions.ts.')
+  await selectTheme(app.window, 'Dark')
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win.isMaximized()) win.unmaximize()
+    win.setSize(1000, 760)
+  })
+  await restored
+    .getByRole('button', { name: /^Report for / })
+    .first()
+    .click()
+  await expect(restored.getByRole('region', { name: /^Report for / })).toContainText('index.ts')
+  expect(await restored.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
+  await app.window.screenshot({ path: testInfo.outputPath('agent-report-dark.png'), scale: 'css' })
+  await restored
+    .getByRole('button', { name: /^Report for / })
+    .first()
+    .click()
   await app.window.getByRole('button', { name: /^Save handoff / }).click()
   const handoff = app.window.getByRole('region', { name: 'Task progress' })
   await expect(handoff.getByRole('list', { name: 'Next steps' })).toContainText(

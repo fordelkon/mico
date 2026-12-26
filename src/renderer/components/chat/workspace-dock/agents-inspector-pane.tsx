@@ -78,6 +78,27 @@ function formatEventTime(timestamp: number): string {
   }
 }
 
+function formatWrapUp(run: SubagentRunRecord, detail: SubagentDetailEntry | null): string {
+  const transition = detail?.events.findLast((event) => event.kind === 'state_changed')
+  const reason = transition?.state === 'wrapping_up' ? transition.payload?.reason : undefined
+  const { maxSteps, maxToolCalls } = run.budget
+  const report = 'The agent prepared its report with tools disabled.'
+  switch (reason) {
+    case 'step_limit':
+      return `The agent used all ${maxSteps} work ${maxSteps === 1 ? 'step' : 'steps'}. ${report}`
+    case 'tool_call_limit':
+      return `The agent used all ${maxToolCalls} tool ${maxToolCalls === 1 ? 'call' : 'calls'}. ${report}`
+    case 'output_token_limit':
+      return `The agent reached its output token limit. ${report}`
+    case 'time_limit':
+      return `The agent reached its active time limit. ${report}`
+    case 'stop_wrap_up':
+      return `An early wrap-up was requested. ${report}`
+    default:
+      return 'The agent reached its work budget. The final report cannot make file changes.'
+  }
+}
+
 interface ArtifactPreviewState {
   readonly handle: string | null
   readonly status: 'idle' | 'loading' | 'loaded' | 'error'
@@ -403,12 +424,30 @@ function AgentsInspectorPane({
                 <p>
                   {run.state === 'timeout'
                     ? `The agent reached its ${formatElapsedDuration(run.budget.timeoutMs)} active time limit.`
-                    : 'The agent reached its work budget. The final report cannot make file changes.'}
+                    : formatWrapUp(run, detail)}
                   {run.worktree?.diffStat?.filesChanged === 0
                     ? ' No file changes were recorded.'
-                    : null}
+                    : run.worktree?.state === 'discarded' && worktreeFileCount > 0
+                      ? ' Changes in the discarded worktree were not kept.'
+                      : null}
                   {canResume ? ' Send a follow-up to continue.' : null}
+                  {run.worktree?.state === 'ready_for_merge'
+                    ? ' Review and merge any changes you want to keep before quitting Mico. Quitting deletes the isolated worktree.'
+                    : null}
                 </p>
+                {run.worktree?.state === 'ready_for_merge' ? (
+                  <Button
+                    className="-ml-1.5 gap-1.5 text-xs"
+                    ink={false}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => onSubTabChange('changes')}
+                  >
+                    <GitBranchIcon aria-hidden="true" className="size-3.5" />
+                    Review unmerged changes
+                  </Button>
+                ) : null}
                 {run.error && (
                   <details className="text-xs text-text-secondary">
                     <summary className="cursor-pointer">Technical details</summary>
@@ -416,7 +455,7 @@ function AgentsInspectorPane({
                   </details>
                 )}
               </div>
-            ) : run.error ? (
+            ) : !active && run.error ? (
               <Alert
                 className="rounded-lg border-0 px-3 py-2 text-xs"
                 ink={false}

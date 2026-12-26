@@ -32,6 +32,8 @@ type ToolOutputDelta = {
 type ToolActivityPart = DynamicToolUIPart & {
   liveOutput?: ToolOutputDelta
   permission?: ToolPermissionData
+  /** Worker milestones carry no inputs or outputs from which to infer a summary. */
+  statusOnly?: true
 }
 type ToolActivityState =
   | 'denied'

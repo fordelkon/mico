@@ -1755,9 +1755,9 @@ describe('ChatMain', () => {
 
     await waitFor(() => expect(listRuns).toHaveBeenCalledWith({ sessionId: 'conversation-2' }))
     const header = screen.getByRole('group', { name: 'Conversation workspace' })
-    expect(
-      await within(header).findByRole('button', { name: 'Agents (1 ready to merge)' })
-    ).toBeVisible()
+    const agents = await within(header).findByRole('button', { name: 'Agents (1 ready to merge)' })
+    expect(agents).toBeVisible()
+    expect(agents).toHaveTextContent('1 ready')
     const statusBar = await screen.findByRole('region', { name: 'Subagent activity' })
     expect(within(statusBar).getByRole('button', { name: '1 worktree ready' })).toBeVisible()
     act(() => {
@@ -1771,7 +1771,8 @@ describe('ChatMain', () => {
         }
       })
     })
-    expect(within(header).getByRole('button', { name: 'Agents (1 merge conflict)' })).toBeVisible()
+    expect(agents).toHaveAccessibleName('Agents (1 merge conflict)')
+    expect(agents).toHaveTextContent('1 conflict')
     expect(within(statusBar).getByRole('button', { name: '1 merge conflict' })).toBeVisible()
     expect(within(statusBar).queryByText('1 worktree ready')).not.toBeInTheDocument()
   })

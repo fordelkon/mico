@@ -11,6 +11,7 @@ import {
   getSelectedSubagentId,
   getSessionBubbledApprovals,
   getSubagentDetail,
+  getSubagentRun,
   hydrateSubagentDetail,
   loadSessionSubagents,
   loadSubagentWorktreeDiff,
@@ -130,6 +131,82 @@ describe('subagent-store', () => {
       events: [finalEvent],
       transcript: [{ kind: 'text', text: 'Final result' }]
     })
+  })
+
+  it('user opens a worker when tools start, then early output and tools survive replay', async () => {
+    const run = createRun({ runId: 'busy' })
+    const { runId, sessionId } = run
+    const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['getRunDetail']>>>()
+    stubWindowApi({ agents: { getRunDetail: () => pending.promise } })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    const thinking = createEventRecord({
+      id: 'thinking',
+      kind: 'progress',
+      payload: { phase: 'thinking', step: 2 },
+      runId
+    })
+    applySubagentEvent({ type: 'subagent.event', sessionId, event: thinking })
+    expect(getSubagentDetail(sessionId, runId)?.thinking).toBe(true)
+    applySubagentEvent({
+      type: 'subagent.delta',
+      stream: 'output',
+      sessionId,
+      subagentRunId: runId,
+      step: 1,
+      delta: 'Checking',
+      timestamp: 2_200
+    })
+    expect(getSubagentDetail(sessionId, runId)?.thinking).toBe(false)
+    const hydration = hydrateSubagentDetail(sessionId, runId)
+    const tool = createEventRecord({ id: 'read', runId, timestamp: 2_300 })
+    applySubagentEvent({ type: 'subagent.event', sessionId, event: tool })
+    pending.resolve({ run, events: [thinking], hasHistory: false })
+    expect(await hydration).toMatchObject({
+      events: [thinking, tool],
+      deltas: { output: 'Checking' },
+      thinking: false
+    })
+  })
+
+  it('user resumes when a worker times out, then the new reply starts cleanly', () => {
+    const run = createRun({ runId: 'retry' })
+    const sessionId = run.sessionId
+    const delta = {
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: run.runId,
+      stream: 'output',
+      step: 0,
+      delta: 'Interrupted',
+      timestamp: 2_100
+    } as const
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    applySubagentEvent(delta)
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: { ...run, state: 'timeout' } })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    applySubagentEvent({ ...delta, timestamp: 2_200, delta: 'New answer' })
+    expect(getSubagentDetail(sessionId, run.runId)?.deltas.output).toBe('New answer')
+  })
+
+  it('user refreshes when runs change, then late results preserve live updates', async () => {
+    const first = createRun({ runId: 'first' })
+    const second = createRun({ runId: 'second' })
+    const removed = createRun({ runId: 'removed' })
+    const { sessionId } = first
+    const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['listRuns']>>>()
+    stubWindowApi({ agents: { listRuns: () => pending.promise } })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: first })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: removed })
+    const loading = loadSessionSubagents(sessionId)
+    const done = { ...first, state: 'completed' as const, updatedAt: 3_000 }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: done })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: second })
+    applySubagentEvent({ type: 'subagent.removed', sessionId, subagentRunId: removed.runId })
+    pending.resolve([first, removed])
+    expect(await loading).toEqual([done, second])
+    expect(getSubagentRun(sessionId, first.runId)?.state).toBe('completed')
+    expect(getSubagentRun(sessionId, second.runId)).toEqual(second)
+    expect(getSubagentRun(sessionId, removed.runId)).toBeNull()
   })
 
   it('user reads a checkpoint when streaming overlaps replay, then only the already displayed output is cleared', async () => {
@@ -332,6 +409,40 @@ describe('subagent-store', () => {
       firstReviewRunId: 'failed-1',
       firstAttentionRunId: 'child-approval'
     })
+  })
+
+  it('user reviews a patch when work resumes, then only the new diff remains', async () => {
+    const run = createRun({
+      runId: 'patch',
+      state: 'waiting_merge',
+      isolationMode: 'worktree',
+      worktree: { state: 'ready_for_merge', mergePolicy: 'manual' }
+    })
+    const { sessionId, runId } = run
+    const original: AgentsWorktreeDiffResponse = {
+      runId,
+      workerId: run.workerId,
+      files: [],
+      diffStat: { filesChanged: 1, insertions: 1, deletions: 0, paths: ['a.ts'] },
+      diffText: '+First'
+    }
+    const pending = Promise.withResolvers<AgentsWorktreeDiffResponse>()
+    const worktreeDiff = vi
+      .fn<AgentsAPI['worktreeDiff']>()
+      .mockResolvedValueOnce(original)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ...original, diffText: '+Revised' })
+    stubWindowApi({ agents: { worktreeDiff } })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    await loadSubagentWorktreeDiff(sessionId, runId)
+    const late = loadSubagentWorktreeDiff(sessionId, runId, 'a.ts')
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: { ...run, state: 'running' } })
+    expect(getSubagentDetail(sessionId, runId)?.worktreeDiff).toBeNull()
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    await loadSubagentWorktreeDiff(sessionId, runId)
+    pending.resolve(original)
+    expect(await late).toBeNull()
+    expect(getSubagentDetail(sessionId, runId)?.worktreeDiff?.diffText).toBe('+Revised')
   })
 
   it('user executes steer, wrap-up, abort, resume, diff, merge, and discard actions when managing workers, then store reconciles results', async () => {

@@ -43,6 +43,20 @@ const ToolTrace = React.memo(function ToolTrace({
 }): React.JSX.Element {
   const activityState = getToolActivityState(part, isActive)
 
+  if (part.statusOnly) {
+    const status =
+      getToolStateWord(activityState) ?? (activityState === 'completed' ? 'Completed' : 'Running')
+    return (
+      <div className="agent-activity__trace text-text-tertiary" data-state={activityState}>
+        <div className="agent-activity__trigger">
+          <ToolNode state={getToolNodeState(activityState)} toolName={part.toolName} />
+          <span className="agent-activity__action">{toolLabel(part.toolName)}</span>
+          <span className="agent-activity__state">{status}</span>
+        </div>
+      </div>
+    )
+  }
+
   if (isSubagentCardTool(part.toolName)) {
     return (
       <SubagentCard

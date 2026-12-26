@@ -1,5 +1,12 @@
-import { type SubagentRunRecord, type SubagentRunState, toolLabel } from '@mico/protocol'
-import { Button, Paper, Spinner } from '@mico/ui'
+import { type SubagentRunState, toolLabel } from '@mico/protocol'
+import {
+  Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Paper,
+  Spinner
+} from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import { isRunActive, useSubagentRun, useSubagentsByToolCall } from '@renderer/stores'
 import {
@@ -7,11 +14,13 @@ import {
   ArrowUpRightIcon,
   BanIcon,
   CheckIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   GitBranchIcon,
   ShieldAlertIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { Markdown } from '../../../markdown/markdown'
 import { formatSubagentSteps } from '../../subagent-steps'
 import {
   type DecodedSubagentEntry,
@@ -80,6 +89,7 @@ function formatCardState(
   if (status === 'timeout') return { label: 'Timed out', tone: 'warning' }
   if (status === 'aborted') return { label: 'Aborted', tone: 'muted' }
 
+  if (activityState === 'denied') return { label: 'Denied', tone: 'error' }
   if (activityState === 'failed') return { label: 'Failed', tone: 'error' }
   if (activityState === 'completed') return { label: 'Completed', tone: 'success' }
   if (activityState === 'incomplete') return { label: 'Interrupted', tone: 'muted' }
@@ -122,88 +132,167 @@ function CardStatusIcon({
   return <BanIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
 }
 
-interface SubagentCardRowData {
-  readonly key: string
-  readonly runId?: string
-  readonly role: string
-  readonly headline: string
-  readonly state?: SubagentRunState
-  readonly status?: string
-  readonly stepsLabel?: string
-  readonly tokensLabel?: string
-  readonly filesLabel?: string
-  readonly mergeConflict?: boolean
-  readonly snippet?: string
-  readonly isError: boolean
-}
-
-function buildRowFromRecord(
-  run: SubagentRunRecord,
-  fallback?: DecodedSubagentEntry
-): SubagentCardRowData {
-  const headline =
-    run.title?.trim() ||
-    fallback?.title?.trim() ||
-    run.task.trim() ||
-    fallback?.task?.trim() ||
-    run.workerId
-  const filesCount = run.worktree?.diffStat?.filesChanged ?? fallback?.filesChanged
-  return {
-    key: run.runId,
-    runId: run.runId,
-    role: run.role,
-    headline,
-    state: run.state,
-    mergeConflict: run.state === 'waiting_merge' && run.worktree?.state === 'conflict',
-    stepsLabel: formatSubagentSteps(run.budget),
-    tokensLabel: run.usage.totalTokens > 0 ? formatCardTokens(run.usage.totalTokens) : undefined,
-    filesLabel:
-      run.worktree?.diffStat?.filesChanged === 0
-        ? 'No file changes'
-        : filesCount !== undefined && filesCount > 0
-          ? `${filesCount} ${filesCount === 1 ? 'file' : 'files'}`
-          : undefined,
-    snippet:
-      run.state === 'timeout'
-        ? `Active time limit reached after ${Math.ceil(run.budget.timeoutMs / 1000)} seconds.`
-        : (run.error ?? run.summary ?? fallback?.error ?? fallback?.summary),
-    isError: run.state === 'failed' || Boolean(run.error)
-  }
-}
-
-function buildRowFromDecoded(entry: DecodedSubagentEntry, index: number): SubagentCardRowData {
-  const headline =
-    entry.title?.trim() || entry.task?.trim() || entry.workerId || entry.runId || 'Subagent'
-  return {
-    key: entry.runId ?? entry.workerId ?? `decoded-${index}`,
-    runId: entry.runId,
-    role: entry.role,
-    headline,
-    state: entry.state,
-    status: entry.status,
-    stepsLabel:
-      entry.stepsUsed !== undefined
-        ? `${entry.stepsUsed} ${entry.stepsUsed === 1 ? 'step' : 'steps'}`
-        : undefined,
-    tokensLabel:
-      entry.totalTokens !== undefined && entry.totalTokens > 0
-        ? formatCardTokens(entry.totalTokens)
-        : undefined,
-    filesLabel:
-      entry.filesChanged !== undefined && entry.filesChanged > 0
-        ? `${entry.filesChanged} ${entry.filesChanged === 1 ? 'file' : 'files'}`
-        : undefined,
-    snippet: entry.error ?? entry.summary,
-    isError: entry.state === 'failed' || entry.status === 'failed' || Boolean(entry.error)
-  }
-}
-
 interface SubagentCardProps {
   readonly part: ToolActivityPart
   readonly toolName: SubagentCardToolName
   readonly sessionId?: string
   readonly activityState: ToolActivityState
   readonly onOpenAgent?: (runId: string) => void
+}
+
+function SubagentReport({
+  headline,
+  summary
+}: {
+  headline: string
+  summary: string
+}): React.JSX.Element {
+  const firstLine = summary.split('\n', 1)[0].trim()
+  const preview = firstLine.replace(/^#{1,6}\s+/, '').replace(/\*\*|`/g, '')
+
+  return (
+    <Collapsible className="mt-0.5 min-w-0 pl-5">
+      <CollapsibleTrigger
+        aria-label={`Report for ${headline}`}
+        className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-sm py-0.5 text-left text-text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+        />
+        <span className="shrink-0 font-medium">Report</span>
+        <span className="truncate text-text-tertiary group-data-[state=open]/collapsible:hidden">
+          {preview.length > 220 ? preview.slice(0, 220) + '…' : preview}
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent ink={false}>
+        <div
+          aria-label={`Report for ${headline}`}
+          className="mt-1 max-h-[min(60vh,40rem)] overflow-auto rounded-sm py-1 pr-2 text-text-primary wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          role="region"
+          tabIndex={0}
+        >
+          <Markdown isStreaming={false} text={summary} />
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+function SubagentCardRow({
+  entry,
+  sessionId,
+  activityState,
+  onOpenAgent
+}: Pick<SubagentCardProps, 'sessionId' | 'activityState' | 'onOpenAgent'> & {
+  entry: DecodedSubagentEntry
+}): React.JSX.Element {
+  const { runId } = entry
+  const run = useSubagentRun(sessionId, runId)
+  const headline =
+    run?.title?.trim() ||
+    entry.title ||
+    run?.task.trim() ||
+    entry.task ||
+    run?.workerId ||
+    entry.workerId ||
+    runId ||
+    'Subagent'
+  const state = run?.state ?? entry.state
+  const active = state ? isRunActive(state) : entry.status === 'running_in_background'
+  const statusInfo = formatCardState(state, entry.status, activityState)
+  // A resumed run can outlive the saved tool result. Avoid replaying a previous attempt's error.
+  const fallback = !run || run.state === entry.state ? entry : undefined
+  const worktreeState = run?.worktree?.state ?? fallback?.worktreeState
+  const conflict = state === 'waiting_merge' && worktreeState === 'conflict'
+  const steps = run
+    ? formatSubagentSteps(run.budget)
+    : entry.stepsUsed !== undefined
+      ? `${entry.stepsUsed} ${entry.stepsUsed === 1 ? 'step' : 'steps'}`
+      : undefined
+  const tokens = run?.usage.totalTokens ?? entry.totalTokens
+  const files = run?.worktree?.diffStat?.filesChanged ?? fallback?.filesChanged
+  const metaParts = [
+    steps,
+    tokens && tokens > 0 ? formatCardTokens(tokens) : undefined,
+    run?.worktree?.diffStat?.filesChanged === 0
+      ? 'No file changes'
+      : files
+        ? `${files} ${files === 1 ? 'file' : 'files'}`
+        : undefined,
+    !active && state !== 'waiting_merge' && worktreeState === 'ready_for_merge'
+      ? 'Changes awaiting review'
+      : undefined
+  ].filter(Boolean)
+
+  const rawError = active ? undefined : (run?.error ?? fallback?.error)?.trim()
+  const error =
+    run?.state === 'timeout'
+      ? `Active time limit reached after ${Math.ceil(run.budget.timeoutMs / 1000)} seconds.`
+      : rawError
+  const summary = active ? undefined : (run?.summary ?? fallback?.summary)?.trim()
+
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0" data-run-state={state}>
+      <div className="relative flex min-w-0 items-center gap-2">
+        <CardStatusIcon state={state} tone={statusInfo.tone} />
+        <span
+          className="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium text-text-primary wrap-anywhere"
+          title={headline}
+        >
+          {headline}
+        </span>
+        <span
+          className={cn(
+            'shrink-0 text-[11px] font-medium',
+            statusInfo.tone === 'warning'
+              ? 'text-warning'
+              : statusInfo.tone === 'error'
+                ? 'text-destructive'
+                : statusInfo.tone === 'success'
+                  ? 'text-success'
+                  : statusInfo.tone === 'active'
+                    ? 'text-brand'
+                    : 'text-text-tertiary'
+          )}
+        >
+          {conflict ? 'Merge conflict' : statusInfo.label}
+        </span>
+        {runId && onOpenAgent ? (
+          <Button
+            className="static h-6 shrink-0 gap-1 px-1.5 text-[11px] text-text-secondary after:absolute after:inset-0 hover:text-text-primary"
+            title={`Open conversation · ${headline}`}
+            ink={false}
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={() => onOpenAgent(runId)}
+          >
+            <span>Inspect</span>
+            <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+          </Button>
+        ) : null}
+      </div>
+
+      <div className="min-w-0 pl-5.5 text-xs text-text-tertiary">
+        <span>{formatCardRole(run?.role ?? entry.role)}</span>
+        {metaParts.length > 0 && <span className="tabular-nums"> · {metaParts.join(' · ')}</span>}
+        {error && (
+          <p
+            className={cn(
+              'mt-0.5 max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere',
+              statusInfo.tone === 'warning' ? 'text-warning' : 'text-destructive'
+            )}
+          >
+            {error}
+          </p>
+        )}
+      </div>
+      {summary && summary !== rawError && summary !== error && (
+        <SubagentReport headline={headline} summary={summary} />
+      )}
+    </div>
+  )
 }
 
 const SubagentCard = React.memo(function SubagentCard({
@@ -219,51 +308,21 @@ const SubagentCard = React.memo(function SubagentCard({
     [part.input, rawOutput, toolName]
   )
 
-  const liveByToolCall = useSubagentsByToolCall(sessionId ?? null, part.toolCallId)
-  const liveByPrimaryRun = useSubagentRun(sessionId ?? null, decoded.primaryRunId ?? null)
-
-  const rows = React.useMemo((): readonly SubagentCardRowData[] => {
-    if (toolName === 'SpawnAgent' && liveByToolCall.length > 0) {
-      return liveByToolCall.map((run) =>
-        buildRowFromRecord(
-          run,
-          decoded.entries.find((entry) => entry.runId === run.runId)
-        )
-      )
+  const spawned = useSubagentsByToolCall(
+    sessionId,
+    toolName === 'SpawnAgent' ? part.toolCallId : null
+  )
+  const entries = React.useMemo((): readonly DecodedSubagentEntry[] => {
+    // Run snapshots can arrive before the batch result, or hydrate one at a time on replay.
+    if (spawned.length > 0 && decoded.targetRunIds.length === 0) {
+      return spawned.map(({ runId, role }) => ({ runId, role }))
     }
-    if (liveByPrimaryRun && decoded.entries.length <= 1) {
-      return [buildRowFromRecord(liveByPrimaryRun, decoded.entries[0])]
+    if (decoded.entries.length === 1 && !decoded.entries[0].runId && decoded.primaryRunId) {
+      return [{ ...decoded.entries[0], runId: decoded.primaryRunId }]
     }
-    if (decoded.entries.length > 0) {
-      return decoded.entries.map((entry, index) => {
-        if (liveByPrimaryRun && entry.runId === liveByPrimaryRun.runId) {
-          return buildRowFromRecord(liveByPrimaryRun, entry)
-        }
-        return buildRowFromDecoded(entry, index)
-      })
-    }
-    return [
-      {
-        key: part.toolCallId,
-        role: 'agent',
-        headline: toolLabel(toolName),
-        snippet: part.state === 'output-error' ? part.errorText : undefined,
-        isError: part.state === 'output-error'
-      }
-    ]
-  }, [
-    decoded.entries,
-    liveByPrimaryRun,
-    liveByToolCall,
-    part.errorText,
-    part.state,
-    part.toolCallId,
-    toolName
-  ])
-
-  const anyWaitingApproval = rows.some((row) => row.state === 'waiting_approval')
-  const anyActive = rows.some((row) => (row.state ? isRunActive(row.state) : false))
-
+    if (decoded.entries.length > 0) return decoded.entries
+    return [{ role: 'agent', title: toolLabel(toolName) }]
+  }, [decoded, spawned, toolName])
   return (
     <section
       aria-label={`${toolLabel(toolName)} subagent activity`}
@@ -273,7 +332,7 @@ const SubagentCard = React.memo(function SubagentCard({
       <Paper
         className={cn(
           'rounded-xl border border-border-subtle px-3 py-2 text-xs text-foreground [--ll-paper:var(--surface-primary)]',
-          anyWaitingApproval && 'border-warning/45 bg-warning-surface/35'
+          'has-[[data-run-state=waiting_approval]]:border-warning/45 has-[[data-run-state=waiting_approval]]:bg-warning-surface/35'
         )}
         ink={false}
         radius={12}
@@ -282,86 +341,24 @@ const SubagentCard = React.memo(function SubagentCard({
         stock="slip"
       >
         <div className="divide-y divide-border-hairline/70">
-          {rows.map((row) => {
-            const statusInfo = formatCardState(row.state, row.status, activityState)
-            const metaParts = [row.stepsLabel, row.tokensLabel, row.filesLabel].filter(Boolean)
-            const inspectRunId = row.runId
-            const canInspect = Boolean(inspectRunId && onOpenAgent)
-            const preview = row.snippet
-              ?.trim()
-              .split('\n', 1)[0]
-              ?.replace(/^#{1,6}\s+/, '')
-
-            return (
-              <div
-                className="relative flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0"
-                key={row.key}
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <CardStatusIcon state={row.state} tone={statusInfo.tone} />
-                  <span
-                    className="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium text-text-primary wrap-anywhere"
-                    title={row.headline}
-                  >
-                    {row.headline}
-                  </span>
-                  <span
-                    className={cn(
-                      'shrink-0 text-[11px] font-medium',
-                      statusInfo.tone === 'warning'
-                        ? 'text-warning'
-                        : statusInfo.tone === 'error'
-                          ? 'text-destructive'
-                          : statusInfo.tone === 'success'
-                            ? 'text-success'
-                            : statusInfo.tone === 'active'
-                              ? 'text-brand'
-                              : 'text-text-tertiary'
-                    )}
-                  >
-                    {row.mergeConflict ? 'Merge conflict' : statusInfo.label}
-                  </span>
-                  {canInspect && inspectRunId && onOpenAgent ? (
-                    <Button
-                      className="static h-6 shrink-0 gap-1 px-1.5 text-[11px] text-text-secondary after:absolute after:inset-0 hover:text-text-primary"
-                      title={`Open conversation · ${row.headline}`}
-                      ink={false}
-                      size="xs"
-                      type="button"
-                      variant="ghost"
-                      onClick={() => onOpenAgent(inspectRunId)}
-                    >
-                      <span>Inspect</span>
-                      <ArrowUpRightIcon aria-hidden="true" className="size-3" />
-                    </Button>
-                  ) : null}
-                </div>
-
-                <div className="min-w-0 pl-5.5 text-xs text-text-tertiary">
-                  <span>{formatCardRole(row.role)}</span>
-                  {metaParts.length > 0 && (
-                    <span className="tabular-nums"> · {metaParts.join(' · ')}</span>
-                  )}
-                  {preview ? (
-                    <span
-                      className={cn(
-                        'mt-0.5 wrap-anywhere',
-                        row.isError || !canInspect ? 'line-clamp-2' : 'line-clamp-1',
-                        row.isError ? 'text-destructive' : 'text-text-secondary'
-                      )}
-                    >
-                      {preview.length > 220 ? preview.slice(0, 220) + '…' : preview}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            )
-          })}
+          {entries.map((entry, index) => (
+            <SubagentCardRow
+              key={entry.runId ?? entry.workerId ?? index}
+              entry={entry}
+              sessionId={sessionId}
+              activityState={activityState}
+              onOpenAgent={onOpenAgent}
+            />
+          ))}
         </div>
+        {part.state === 'output-error' && part.errorText && (
+          <p className="mt-1 max-h-24 overflow-auto pl-5.5 whitespace-pre-wrap text-destructive wrap-anywhere">
+            {part.errorText}
+          </p>
+        )}
         {decoded.timedOut ? (
           <p className="mt-1 pl-5.5 text-[11px] text-warning">
-            Wait timed out while{' '}
-            {anyActive ? 'agents continue running in the background' : 'waiting'}.
+            Wait timed out. Pending agents were left running.
           </p>
         ) : null}
       </Paper>

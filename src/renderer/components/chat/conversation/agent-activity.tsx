@@ -259,7 +259,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
                   }
                   text={segment.parts.map((part) => part.text).join('\n\n')}
                 />
-              ) : isCodeModeTool(segment.part.toolName) ? (
+              ) : !segment.part.statusOnly && isCodeModeTool(segment.part.toolName) ? (
                 <CodeModeTrace isActive={isLive} part={segment.part} sessionId={sessionId} />
               ) : (
                 <ToolTrace

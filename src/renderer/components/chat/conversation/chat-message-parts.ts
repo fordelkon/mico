@@ -106,6 +106,7 @@ function areActivityPartsEqual(previous: AgentActivityPart, next: AgentActivityP
     return (
       previous.toolCallId === next.toolCallId &&
       previous.toolName === next.toolName &&
+      previous.statusOnly === next.statusOnly &&
       previous.state === next.state &&
       previous.input === next.input &&
       ('output' in previous ? previous.output : undefined) ===

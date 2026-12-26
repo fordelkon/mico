@@ -209,12 +209,16 @@ describe('WorkspaceDock', () => {
     )
     const tabs = within(screen.getByRole('tablist', { name: 'Workspace panels' }))
     expect(tabs.getAllByRole('tab')).toHaveLength(1)
-    await user.click(screen.getByRole('button', { name: 'More workspace panels' }))
+    const more = screen.getByRole('button', { name: 'More workspace panels' })
+    expect(more).toHaveAccessibleDescription('Plan (1 blocker)')
+    more.focus()
+    await user.keyboard('{Enter}{Escape}')
+    await waitFor(() => expect(more).toHaveFocus())
+    await user.click(more)
     await user.click(await screen.findByRole('menuitem', { name: 'Plan (1 blocker)' }))
-    expect(tabs.getByRole('tab', { name: 'Plan (1 blocker)' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    const plan = tabs.getByRole('tab', { name: 'Plan (1 blocker)' })
+    expect(plan).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(plan).toHaveFocus())
     fireEvent.keyDown(window, { key: '1', code: 'Digit1', ctrlKey: true, altKey: true })
     expect(tabs.getByRole('tab', { name: 'Changes (1)' })).toHaveFocus()
   })
@@ -779,13 +783,28 @@ describe('WorkspaceDock', () => {
       }
     })
 
-    render(<ControlledWorkspaceDock initialTab="changes" />)
+    // In a narrow panel only two tabs fit beside the overflow menu.
+    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '300')
+    render(
+      <div data-platform="win32">
+        <ControlledWorkspaceDock initialTab="changes" />
+      </div>
+    )
 
     const tablist = screen.getByRole('tablist', { name: 'Workspace panels' })
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(2)
+    expect(within(tablist).getByRole('tab', { name: 'Changes (1)' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
     const agentsTab = within(tablist).getByRole('tab', { name: 'Agents (1 waiting approval)' })
     expect(agentsTab).toBeVisible()
+    const user = userEvent.setup()
+    within(tablist).getByRole('tab', { name: 'Changes (1)' }).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(agentsTab).toHaveFocus()
 
-    // With 6 visible tabs (Changes, Files, Terminal, Agents, Plan, Context), Ctrl+Alt+4 activates Agents.
+    // Agents stays shortcut 4 even when it is the second visible icon.
     fireEvent.keyDown(window, { key: '4', code: 'Digit4', ctrlKey: true, altKey: true })
     expect(agentsTab).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Inspect IPC layer')).toBeVisible()

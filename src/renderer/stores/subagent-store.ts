@@ -44,6 +44,7 @@ type SubagentDetailEntry = {
   readonly events: readonly SubagentEventRecord[]
   readonly transcript?: readonly SubagentTranscriptPart[]
   readonly deltas: SubagentDetailDeltas
+  readonly thinking?: boolean
   readonly hasHistory: boolean
   readonly loading: boolean
   readonly loaded: boolean
@@ -567,6 +568,52 @@ function appendBoundedText(base: string, chunk: string): string {
   return combined.slice(combined.length - MAX_DELTA_STREAM_CHARS)
 }
 
+// Keep incoming activity in the same bounded cache even before the inspector opens.
+function detailForRun(sessionId: string, runId: string): SubagentDetailEntry {
+  return (
+    getSubagentDetail(sessionId, runId) ?? {
+      sessionId,
+      runId,
+      run: getSubagentRun(sessionId, runId),
+      events: EMPTY_EVENTS,
+      deltas: EMPTY_DELTAS,
+      hasHistory: false,
+      loading: false,
+      loaded: false,
+      error: null,
+      worktreeDiff: null,
+      worktreeDiffLoading: false,
+      worktreeDiffError: null
+    }
+  )
+}
+
+function mergeDetailEvents(
+  checkpoint: readonly SubagentEventRecord[],
+  live: readonly SubagentEventRecord[]
+): readonly SubagentEventRecord[] {
+  const ids = new Set(checkpoint.map((event) => event.id))
+  const pending = live.filter((event) => !ids.has(event.id))
+  const events = [...checkpoint, ...pending]
+  if (pending.length > 0) events.sort((a, b) => a.timestamp - b.timestamp)
+  return Object.freeze(events.slice(-MAX_DETAIL_EVENTS))
+}
+
+function isThinking(
+  run: SubagentRunRecord | null,
+  events: readonly SubagentEventRecord[],
+  deltas: SubagentDetailDeltas
+): boolean {
+  if (run && run.state !== 'running' && run.state !== 'wrapping_up') return false
+  const last = events.findLast(
+    (event) =>
+      event.kind === 'tool_call' ||
+      event.kind === 'state_changed' ||
+      (event.kind === 'progress' && event.payload?.step !== undefined)
+  )
+  return last?.payload?.phase === 'thinking' && last.timestamp > deltas.updatedAt
+}
+
 function applyDeltaToDeltas(
   current: SubagentDetailDeltas,
   stream: SubagentDeltaStream,
@@ -586,6 +633,42 @@ function applyDeltaToDeltas(
     lastStep: nextStep,
     updatedAt: nextUpdatedAt
   })
+}
+
+function invalidateWorktreeRequests(runId: string): void {
+  for (const key of inFlightWorktreeDiffByRunId.keys()) {
+    if (key === runId || key.startsWith(`${runId}\0`)) inFlightWorktreeDiffByRunId.delete(key)
+  }
+}
+
+function syncRunDetail(
+  sessionId: string,
+  run: SubagentRunRecord,
+  previous: SubagentRunRecord | undefined
+): void {
+  const active = isRunActive(run.state)
+  // The same worker ID can run again. A diff from either side of that transition
+  // cannot describe what is currently available for review.
+  const invalidate =
+    previous &&
+    (isRunActive(previous.state) !== active ||
+      previous.worktree?.state !== run.worktree?.state ||
+      (!active && previous.updatedAt !== run.updatedAt))
+  if (invalidate) invalidateWorktreeRequests(run.runId)
+  const detail = getSubagentDetail(sessionId, run.runId)
+  if (!detail) return
+  setDetailEntryLru(
+    run.runId,
+    Object.freeze({
+      ...detail,
+      run,
+      thinking: active && detail.thinking,
+      deltas: active ? detail.deltas : EMPTY_DELTAS,
+      worktreeDiff: invalidate ? null : detail.worktreeDiff,
+      worktreeDiffLoading: !invalidate && detail.worktreeDiffLoading,
+      worktreeDiffError: invalidate ? null : detail.worktreeDiffError
+    })
+  )
 }
 
 function commitSessionRuns(
@@ -628,6 +711,9 @@ function commitSessionRuns(
     emitKeyed(toolCallListeners, key)
   }
   for (const runId of changedRunIds) {
+    const run = nextMap.get(runId)
+    if (run) syncRunDetail(sessionId, run, previousMap?.get(runId))
+    else invalidateWorktreeRequests(runId)
     emitKeyed(runListeners, runKey(sessionId, runId))
   }
 }
@@ -637,18 +723,6 @@ function upsertRunRecord(sessionId: string, run: SubagentRunRecord): void {
   const nextMap = new Map(previousMap)
   nextMap.set(run.runId, run)
   commitSessionRuns(sessionId, nextMap, new Set([run.runId]))
-
-  const hydrated = detailsByRunId.get(run.runId)
-  if (hydrated) {
-    setDetailEntryLru(
-      run.runId,
-      Object.freeze({
-        ...hydrated,
-        sessionId,
-        run
-      })
-    )
-  }
 }
 
 /** Pure reducer applying coalesced main-process `agents:event` frames to store state. */
@@ -659,8 +733,7 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
       return
     }
     case 'subagent.event': {
-      const hydrated = detailsByRunId.get(event.event.runId)
-      if (!hydrated) return
+      const hydrated = detailForRun(event.sessionId, event.event.runId)
       if (hydrated.events.some((existing) => existing.id === event.event.id)) return
       const appended = [...hydrated.events, event.event]
       const bounded =
@@ -671,14 +744,14 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         event.event.runId,
         Object.freeze({
           ...hydrated,
+          thinking: isThinking(hydrated.run, bounded, hydrated.deltas),
           events: Object.freeze(bounded)
         })
       )
       return
     }
     case 'subagent.delta': {
-      const hydrated = detailsByRunId.get(event.subagentRunId)
-      if (!hydrated) return
+      const hydrated = detailForRun(event.sessionId, event.subagentRunId)
       const nextDeltas = applyDeltaToDeltas(
         event.step !== hydrated.deltas.lastStep ? EMPTY_DELTAS : hydrated.deltas,
         event.stream,
@@ -690,6 +763,7 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         event.subagentRunId,
         Object.freeze({
           ...hydrated,
+          thinking: false,
           deltas: nextDeltas
         })
       )
@@ -747,6 +821,7 @@ function loadSessionSubagents(sessionId: string): Promise<readonly SubagentRunRe
   const inFlight = inFlightListBySession.get(sessionId)
   if (inFlight) return inFlight
 
+  const before = runsBySession.get(sessionId)
   const request = listRunsApi({ sessionId })
     .then((runs) => {
       const previousMap = runsBySession.get(sessionId)
@@ -758,24 +833,18 @@ function loadSessionSubagents(sessionId: string): Promise<readonly SubagentRunRe
         }
       }
       for (const run of runs) {
+        if (before?.has(run.runId) && !previousMap?.has(run.runId)) continue
         nextMap.set(run.runId, run)
         changedRunIds.add(run.runId)
       }
-      commitSessionRuns(sessionId, nextMap, changedRunIds)
-      for (const run of runs) {
-        const hydrated = detailsByRunId.get(run.runId)
-        if (hydrated) {
-          setDetailEntryLru(
-            run.runId,
-            Object.freeze({
-              ...hydrated,
-              sessionId,
-              run
-            })
-          )
-        }
+      // The list may predate a newly started worker, a terminal snapshot or removal.
+      for (const [id, current] of previousMap ?? []) {
+        const snapshot = nextMap.get(id)
+        if (current !== before?.get(id) && (!snapshot || current.updatedAt >= snapshot.updatedAt))
+          nextMap.set(id, current)
       }
-      return runs
+      commitSessionRuns(sessionId, nextMap, changedRunIds)
+      return [...nextMap.values()]
     })
     .finally(() => {
       if (inFlightListBySession.get(sessionId) === request) {
@@ -794,7 +863,7 @@ function hydrateSubagentDetail(
   options?: { readonly force?: boolean; readonly eventLimit?: number }
 ): Promise<SubagentDetailEntry | null> {
   const getDetailApi = getDesktopApi()?.agents?.getRunDetail
-  const existing = detailsByRunId.get(runId) ?? null
+  const existing = getSubagentDetail(sessionId, runId)
   if (!getDetailApi) return Promise.resolve(existing)
   if (!options?.force && existing?.loaded && !existing.error) {
     setDetailEntryLru(runId, existing)
@@ -806,19 +875,10 @@ function hydrateSubagentDetail(
 
   const cachedRun = runsBySession.get(sessionId)?.get(runId) ?? existing?.run ?? null
   const pendingEntry: SubagentDetailEntry = Object.freeze({
-    sessionId,
-    runId,
+    ...(existing ?? detailForRun(sessionId, runId)),
     run: cachedRun,
-    events: existing?.events ?? EMPTY_EVENTS,
-    transcript: existing?.transcript,
-    deltas: existing?.deltas ?? EMPTY_DELTAS,
-    hasHistory: existing?.hasHistory ?? false,
     loading: true,
-    loaded: existing?.loaded ?? false,
-    error: null,
-    worktreeDiff: existing?.worktreeDiff ?? null,
-    worktreeDiffLoading: existing?.worktreeDiffLoading ?? false,
-    worktreeDiffError: existing?.worktreeDiffError ?? null
+    error: null
   })
   setDetailEntryLru(runId, pendingEntry)
 
@@ -849,10 +909,11 @@ function hydrateSubagentDetail(
   const request = readCheckpoint()
     .then(
       (response) => {
-        const latest = detailsByRunId.get(runId)
         const current = runsBySession.get(sessionId)?.get(runId)
+        if (!current && !getSubagentDetail(sessionId, runId)) return null
         const run = current && current.updatedAt > response.run.updatedAt ? current : response.run
         if (run === response.run) upsertRunRecord(sessionId, run)
+        const latest = getSubagentDetail(sessionId, runId)
         const deltas = latest?.deltas ?? EMPTY_DELTAS
         const tail = response.transcript?.at(-1)
         const output = deltas.text + deltas.output
@@ -866,11 +927,13 @@ function hydrateSubagentDetail(
               tail?.kind === 'text' &&
               tail.text === output &&
               response.transcript.length > (latest?.transcript?.length ?? 0)))
+        const events = mergeDetailEvents(response.events, latest?.events ?? EMPTY_EVENTS)
         const nextEntry: SubagentDetailEntry = Object.freeze({
           sessionId,
           runId,
           run,
-          events: Object.freeze([...response.events]),
+          events,
+          thinking: isThinking(run, events, deltas),
           transcript: response.transcript,
           deltas: replayed ? EMPTY_DELTAS : deltas,
           hasHistory: response.hasHistory,
@@ -1024,20 +1087,11 @@ function loadSubagentWorktreeDiff(
   const inFlight = inFlightWorktreeDiffByRunId.get(inFlightKey)
   if (inFlight) return inFlight
 
-  const existing = detailsByRunId.get(runId)
-  const cachedRun = runsBySession.get(sessionId)?.get(runId) ?? existing?.run ?? null
+  const existing = detailForRun(sessionId, runId)
+  const cachedRun = runsBySession.get(sessionId)?.get(runId) ?? existing.run
   const loadingEntry: SubagentDetailEntry = Object.freeze({
-    sessionId,
-    runId,
+    ...existing,
     run: cachedRun,
-    events: existing?.events ?? EMPTY_EVENTS,
-    transcript: existing?.transcript,
-    deltas: existing?.deltas ?? EMPTY_DELTAS,
-    hasHistory: existing?.hasHistory ?? false,
-    loading: existing?.loading ?? false,
-    loaded: existing?.loaded ?? false,
-    error: existing?.error ?? null,
-    worktreeDiff: existing?.worktreeDiff ?? null,
     worktreeDiffLoading: true,
     worktreeDiffError: null
   })
@@ -1049,6 +1103,7 @@ function loadSubagentWorktreeDiff(
   const request = diffApi(payload)
     .then(
       (diff) => {
+        if (inFlightWorktreeDiffByRunId.get(inFlightKey) !== request) return null
         const latest = detailsByRunId.get(runId) ?? loadingEntry
         setDetailEntryLru(
           runId,
@@ -1062,6 +1117,7 @@ function loadSubagentWorktreeDiff(
         return diff
       },
       (cause: Error | string) => {
+        if (inFlightWorktreeDiffByRunId.get(inFlightKey) !== request) return null
         const latest = detailsByRunId.get(runId) ?? loadingEntry
         const message =
           cause instanceof Error ? cause.message : 'Could not load worktree diff. Try again.'
@@ -1118,18 +1174,6 @@ async function discardSubagentWorktree(
   if (reason !== undefined) request.reason = reason
   const response = await discardApi(request)
   upsertRunRecord(sessionId, response.run)
-  const hydrated = detailsByRunId.get(runId)
-  if (hydrated) {
-    setDetailEntryLru(
-      runId,
-      Object.freeze({
-        ...hydrated,
-        worktreeDiff: null,
-        worktreeDiffLoading: false,
-        worktreeDiffError: null
-      })
-    )
-  }
   return response
 }
 

@@ -101,7 +101,9 @@ describe('AgentsTab', () => {
     })
     render(<AgentsTab dockWidth={680} sessionId="session-1" />)
     const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
-    expect(await chat.findByText('Read')).toBeVisible()
+    const activity = within(await chat.findByRole('region', { name: 'Agent activity' }))
+    expect(activity.getByText('Read')).toBeVisible()
+    expect(activity.queryByText('0L')).not.toBeInTheDocument()
     expect(chat.getAllByText('Ready')).toHaveLength(1)
     const copyButtons = chat.getAllByRole('button', { name: 'Copy message' })
     await user.click(copyButtons[copyButtons.length - 1])
@@ -109,6 +111,121 @@ describe('AgentsTab', () => {
     const thought = chat.getByRole('button', { name: 'Thought' })
     await user.click(thought)
     expect(thought).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('user watches a resumed worker when a tool fails, then only the current status appears', async () => {
+    const run = createRun({
+      runId: 'tool-progress',
+      error: 'Previous timeout',
+      summary: 'Previous summary'
+    })
+    const tool = createEvent({
+      id: 'start',
+      runId: run.runId,
+      toolCallId: 'write-call',
+      toolName: 'Write',
+      payload: { phase: 'start', step: 3, input: 'private tool content' }
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run,
+          events: [
+            createEvent({
+              id: 'previous-tool',
+              runId: run.runId,
+              toolCallId: 'old-call',
+              payload: { phase: 'start', step: 6 }
+            }),
+            createEvent({
+              id: 'resumed',
+              runId: run.runId,
+              kind: 'state_changed',
+              state: 'running'
+            }),
+            createEvent({
+              id: 'thinking',
+              runId: run.runId,
+              kind: 'progress',
+              payload: { phase: 'thinking', step: 3 }
+            })
+          ],
+          hasHistory: true,
+          transcript: [{ kind: 'reasoning', text: 'Preparing the change' }]
+        })
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(screen.queryByText('Previous timeout')).not.toBeInTheDocument()
+    expect(chat.queryByText('Previous summary')).not.toBeInTheDocument()
+    expect(await chat.findByText('Thinking')).toBeVisible()
+    expect(chat.queryByRole('button', { name: 'Thinking' })).not.toBeInTheDocument()
+    act(() => {
+      applySubagentEvent({ type: 'subagent.event', sessionId: run.sessionId, event: tool })
+    })
+    expect(chat.queryByText('Thinking')).not.toBeInTheDocument()
+    expect(chat.getByText('Write')).toBeVisible()
+    expect(chat.getByText('Running')).toBeVisible()
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: run.sessionId,
+        event: { ...tool, id: 'end', payload: { phase: 'end', step: 3, isError: true } }
+      })
+    })
+    expect(chat.getAllByText('Write')).toHaveLength(1)
+    expect(chat.getByText('Failed')).toBeVisible()
+    expect(chat.queryByText('Running')).not.toBeInTheDocument()
+    expect(chat.queryByText('private tool content')).not.toBeInTheDocument()
+  })
+
+  it('user reviews partial work when the report differs from the last update, then can inspect retained edits', async () => {
+    const user = userEvent.setup()
+    const run = createRun({
+      runId: 'partial',
+      state: 'partial_budget',
+      summary: '**Final report**',
+      isolationMode: 'worktree',
+      role: 'coder',
+      worktree: {
+        state: 'ready_for_merge',
+        mergePolicy: 'manual',
+        diffStat: { filesChanged: 1, insertions: 3, deletions: 0, paths: ['src/lib.rs'] }
+      }
+    })
+    run.budget = { ...run.budget, stepsUsed: 6, maxSteps: 5 }
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run,
+          events: [
+            createEvent({
+              id: 'wrap',
+              runId: run.runId,
+              kind: 'state_changed',
+              state: 'wrapping_up',
+              payload: { reason: 'step_limit' }
+            })
+          ],
+          hasHistory: true,
+          transcript: [{ kind: 'text', text: 'Interim update' }]
+        })
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(await chat.findByText('Interim update')).toBeVisible()
+    expect(chat.getByText('Final report')).toBeVisible()
+    expect(screen.getByText(/5 work steps/)).toHaveTextContent(/report.*tools disabled/)
+    expect(screen.getByText(/before quitting Mico/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Review unmerged changes' }))
+    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Manual merge')).toBeVisible()
   })
 
   it('user reviews a timeout when the worker has no saved history, then the time limit is readable and resuming is disabled', async () => {

@@ -62,7 +62,7 @@ MICO_E2E_EXECUTABLE_PATH="$PWD/dist/mac-arm64/Mico.app/Contents/MacOS/Mico" pnpm
 
 ### 代理测试的覆盖边界
 
-[代理活动场景](specs/agent-activity.spec.ts)通过本地服务商驱动两个 `SpawnAgent` 工作者，检查运行中与失败状态同时可见、键盘查看详情，以及重启后恢复调查结果和交接记录。串联两次读取的 `RunCode` 程序在恢复后只能在输出日志中显示筛选后的内容。这些断言覆盖对话视图。[Agents 面板](../../src/renderer/components/chat/workspace-dock/agents-tab.test.tsx)、[权限选择器](../../src/renderer/components/chat/composer/composer-permission-selector.test.tsx)和 [Code Mode 轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.test.tsx)分别验证局部交互。[IPC 测试](../../src/main/ipc/register.test.ts)单独验证订阅处理。
+[代理活动场景](specs/agent-activity.spec.ts)通过本地服务商驱动两个 `SpawnAgent` 工作者，检查运行中与失败状态同时可见、键盘展开报告和查看详情，以及重启后在较窄的深色窗口中恢复调查结果和交接记录。串联两次读取的 `RunCode` 程序在恢复后只能在输出日志中显示筛选后的内容。这些断言覆盖对话视图。[Agents 面板](../../src/renderer/components/chat/workspace-dock/agents-tab.test.tsx)、[权限选择器](../../src/renderer/components/chat/composer/composer-permission-selector.test.tsx)和 [Code Mode 轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.test.tsx)分别验证局部交互。[IPC 测试](../../src/main/ipc/register.test.ts)单独验证订阅处理。
 
 ## 编写场景
 
