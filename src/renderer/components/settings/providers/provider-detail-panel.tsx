@@ -112,16 +112,15 @@ function ProviderDetailPanel({
               </AlertDialog>
             </>
           ) : null}
-          {canTest ? (
-            <ProviderTestMenu
-              hasModels={hasModels}
-              isTesting={isTestingModel}
-              models={models}
-              onTestModel={onTestModel}
-              providerLabel={providerLabel}
-              testState={testState}
-            />
-          ) : null}
+          <ProviderTestMenu
+            disabled={!canTest}
+            hasModels={hasModels}
+            isTesting={isTestingModel}
+            models={models}
+            onTestModel={onTestModel}
+            providerLabel={providerLabel}
+            testState={testState}
+          />
           <Toggle
             aria-label={`Enable ${providerLabel}`}
             checked={enabled}

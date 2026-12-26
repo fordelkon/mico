@@ -117,12 +117,16 @@ function useProvidersSection({
   const headerCustomizedCount = Object.keys(activeHeaders).length + activeSecretHeaders.length
 
   const { baseUrl, headers, secretHeaders } = configuration
-  const providerConfiguration = React.useMemo<ProviderConfiguration>(
+  const validConnection = !fieldErrors.baseUrl && !fieldErrors.headers
+  // Invalid drafts must also invalidate in-flight requests against the last valid configuration.
+  const providerConfiguration = React.useMemo<ProviderConfiguration | null>(
     () =>
-      customProvider
-        ? toCustomProviderConfiguration(customProvider)
-        : toBuiltinOllamaConfiguration({ baseUrl, headers, secretHeaders }),
-    [customProvider, baseUrl, headers, secretHeaders]
+      !validConnection
+        ? null
+        : customProvider
+          ? toCustomProviderConfiguration(customProvider)
+          : toBuiltinOllamaConfiguration({ baseUrl, headers, secretHeaders }),
+    [customProvider, baseUrl, headers, secretHeaders, validConnection]
   )
 
   const testRevision = React.useRef(0)
@@ -157,9 +161,10 @@ function useProvidersSection({
     apiKeySecretId && secrets.length > 0 && !secrets.some((entry) => entry.id === apiKeySecretId)
   )
 
-  const displayedBaseUrl = fieldText.baseUrl ?? customProvider?.baseUrl ?? configuration.baseUrl
+  const protocol: ProviderConfiguration['provider'] = customProvider?.apiFormat ?? 'ollama'
+  const displayedBaseUrl = fieldText.baseUrl ?? customProvider?.baseUrl ?? baseUrl
   const endpointPreview = !fieldErrors.baseUrl
-    ? resolveProviderEndpointPreview(providerConfiguration.provider, displayedBaseUrl)
+    ? resolveProviderEndpointPreview(protocol, displayedBaseUrl)
     : null
   const apiKeyLink = customProvider
     ? findProviderApiKeyLink(displayedBaseUrl, customProvider.icon)
@@ -235,6 +240,7 @@ function useProvidersSection({
   }
 
   const testModel = async (modelId: string): Promise<void> => {
+    if (!providerConfiguration) return
     const revision = ++testRevision.current
     setIsTestingModel(true)
     setStatus(null)
@@ -313,46 +319,17 @@ function useProvidersSection({
     })
   }
 
-  const applyHeaders = (nextHeaders: Record<string, string>, flush = false): void => {
-    if (customProvider) {
-      editCustomProvider({ headers: nextHeaders })
-      if (flush) void flushLibrary().catch(() => undefined)
-    } else {
-      updateConfiguration(providerId, { ...configuration, headers: nextHeaders })
-      if (flush) void flushLibrary().catch(() => undefined)
-    }
-  }
-
   const handleHeadersChange = (nextValue: string): void => {
     setHeadersDraft({ providerId, value: nextValue })
-    if (!nextValue.trim()) {
-      setFieldErrors((current) => ({ ...current, headers: undefined }))
-      applyHeaders({}, false)
-      return
-    }
-    const parsed = validateProviderHeadersJson(nextValue)
-    if (parsed.ok) {
-      setFieldErrors((current) => ({ ...current, headers: undefined }))
-      applyHeaders(parsed.data, false)
-    }
+    const parsed = validateProviderHeadersJson(nextValue.trim() || '{}')
+    setFieldErrors((current) => ({ ...current, headers: parsed.ok ? undefined : parsed.error }))
+    if (!parsed.ok) return
+    if (customProvider) editCustomProvider({ headers: parsed.data })
+    else updateConfiguration(providerId, { ...configuration, headers: parsed.data })
   }
 
   const handleHeadersBlur = (): void => {
-    if (!headersText.trim()) {
-      setFieldErrors((current) => ({ ...current, headers: undefined }))
-      applyHeaders({}, true)
-      return
-    }
-    const parsed = validateProviderHeadersJson(headersText)
-    if (parsed.ok) {
-      setFieldErrors((current) => ({ ...current, headers: undefined }))
-      applyHeaders(parsed.data, true)
-    } else {
-      setFieldErrors((current) => ({
-        ...current,
-        headers: 'Custom headers must be valid JSON mapping strings to strings.'
-      }))
-    }
+    if (!fieldErrors.headers) void flushLibrary().catch(() => undefined)
   }
 
   const applySecretHeaders = (nextSecretHeaders: ProviderSecretHeader[]): void => {
@@ -429,6 +406,7 @@ function useProvidersSection({
     activeSecretHeaders,
     headersText,
     headerCustomizedCount,
+    protocol,
     providerConfiguration,
     fieldText,
     fieldErrors,

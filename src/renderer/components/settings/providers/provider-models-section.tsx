@@ -48,6 +48,7 @@ function ProviderModelsSection({
   isCustomProvider,
   onFetchStart,
   onStatusChange,
+  protocol,
   providerConfiguration,
   providerId,
   providerLabel
@@ -55,7 +56,8 @@ function ProviderModelsSection({
   isCustomProvider: boolean
   onFetchStart: () => void
   onStatusChange: (status: ProviderStatus) => void
-  providerConfiguration: ProviderConfiguration
+  protocol: ProviderConfiguration['provider']
+  providerConfiguration: ProviderConfiguration | null
   providerId: ModelProvider
   providerLabel: string
 }): React.JSX.Element {
@@ -63,7 +65,8 @@ function ProviderModelsSection({
   const { library } = useProviderLibraryState()
   const [fetchingConfiguration, setFetchingConfiguration] =
     React.useState<ProviderConfiguration | null>(null)
-  const isFetchingModels = fetchingConfiguration === providerConfiguration
+  const isFetchingModels =
+    fetchingConfiguration !== null && fetchingConfiguration === providerConfiguration
   const discoveryRevision = React.useRef(0)
   React.useLayoutEffect(() => {
     return () => {
@@ -137,6 +140,7 @@ function ProviderModelsSection({
   }
 
   const fetchModels = async (): Promise<void> => {
+    if (!providerConfiguration) return
     const revision = ++discoveryRevision.current
     const isCurrent = (): boolean => revision === discoveryRevision.current
     setFetchingConfiguration(providerConfiguration)
@@ -183,7 +187,8 @@ function ProviderModelsSection({
             </Button>
             <Button
               aria-label={`Fetch ${providerLabel} models`}
-              disabled={isFetchingModels}
+              data-settings-hit="providers-test"
+              disabled={!providerConfiguration || isFetchingModels}
               ink={false}
               onClick={() => void fetchModels()}
               size="sm"
@@ -228,6 +233,7 @@ function ProviderModelsSection({
               </InputGroupAddon>
               <InputGroupInput
                 aria-label={`Search ${providerLabel} models`}
+                data-settings-hit="providers-model-params"
                 className="[&::-webkit-search-cancel-button]:appearance-none"
                 onChange={(event) => setModelsSearch(event.target.value)}
                 placeholder="Search models"
@@ -401,6 +407,7 @@ function ProviderModelsSection({
             <EmptyContent className="flex-row flex-wrap justify-center gap-2">
               <Button
                 aria-label={`Add ${providerLabel} model`}
+                data-settings-hit="providers-model-params"
                 disabled={isFetchingModels}
                 ink={false}
                 onClick={(event) => setEditor({ trigger: event.currentTarget })}
@@ -413,7 +420,8 @@ function ProviderModelsSection({
               </Button>
               <Button
                 aria-label={`Fetch ${providerLabel} models`}
-                disabled={isFetchingModels}
+                data-settings-hit="providers-test"
+                disabled={!providerConfiguration || isFetchingModels}
                 ink={false}
                 onClick={() => void fetchModels()}
                 size="sm"
@@ -437,7 +445,7 @@ function ProviderModelsSection({
             onFetchStart()
             if (!editor.model) setModelsSearch('')
           }}
-          protocol={providerConfiguration.provider}
+          protocol={protocol}
           providerId={providerId}
           providerLabel={providerLabel}
         />

@@ -1,9 +1,9 @@
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
-import { stubWindowApi } from '@renderer/test/window-api'
+import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
 import type { SecretEntry } from '@shared/ipc/schemas/secrets'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -74,6 +74,49 @@ function setupProvidersSettings(initial: ProviderLibrary, initialSecrets: Secret
 }
 
 describe('Providers detail and model list UX', () => {
+  it('user invalidates an endpoint when fetching models, then the old catalog cannot replace their models', async () => {
+    const user = userEvent.setup()
+    setupProvidersSettings(createProviderLibraryFixture())
+    const pending = Promise.withResolvers<Awaited<ReturnType<ProvidersAPI['discoverModels']>>>()
+    const api = window.api.providers
+    vi.mocked(api.discoverModels).mockReturnValueOnce(pending.promise)
+    await user.click(await screen.findByRole('button', { name: 'Fetch Ollama models' }))
+    const url = screen.getByLabelText('Base URL')
+    fireEvent.change(url, { target: { value: 'incomplete' } })
+    expect(screen.getByRole('button', { name: 'Fetch Ollama models' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Test Ollama model' })).toBeDisabled()
+    fireEvent.change(url, { target: { value: 'http://localhost:11434' } })
+    await act(async () => pending.resolve([]))
+    expect(api.syncModels).not.toHaveBeenCalled()
+    expect(screen.getByText('Qwen 3 8B')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Fetch Ollama models' }))
+    await waitFor(() => expect(api.syncModels).toHaveBeenCalledTimes(1))
+  })
+
+  it('user types invalid headers when a test is pending, then only the corrected draft can be tested', async () => {
+    const user = userEvent.setup()
+    setupProvidersSettings(createProviderLibraryFixture())
+    const pending = Promise.withResolvers<Awaited<ReturnType<ProvidersAPI['testModel']>>>()
+    const api = window.api.providers
+    vi.mocked(api.testModel).mockReturnValueOnce(pending.promise)
+    await user.click(await screen.findByRole('button', { name: 'Test Ollama model' }))
+    await user.click(screen.getByRole('option', { name: 'Qwen 3 8B' }))
+    await user.click(screen.getByRole('button', { name: /Custom headers & secrets/ }))
+    const headers = screen.getByLabelText('Custom headers')
+    fireEvent.change(headers, { target: { value: '{' } })
+    await act(async () => pending.resolve({ durationMs: 12 }))
+    expect(screen.queryByText('qwen3:8b ready')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Test Ollama model' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Fetch Ollama models' })).toBeDisabled()
+    fireEvent.change(headers, { target: { value: '{"X-Test":"new"}' } })
+    await user.click(screen.getByRole('button', { name: 'Test Ollama model' }))
+    await user.click(screen.getByRole('option', { name: 'Qwen 3 8B' }))
+    expect(await screen.findByText('qwen3:8b ready')).toBeVisible()
+    expect(vi.mocked(api.testModel).mock.calls.at(-1)?.[0].configuration.headers).toEqual({
+      'X-Test': 'new'
+    })
+  })
+
   it('user clears Ollama headers when a secret is bound, then no header survives', async () => {
     const user = userEvent.setup()
     const ctx = setupProvidersSettings({

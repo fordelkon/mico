@@ -8,6 +8,7 @@ import { SearchableSelectListbox } from '../searchable-select-listbox'
 type ProviderTestState = 'error' | 'idle' | 'success' | 'testing'
 
 function ProviderTestMenu({
+  disabled,
   hasModels,
   isTesting,
   models,
@@ -15,6 +16,7 @@ function ProviderTestMenu({
   providerLabel,
   testState
 }: {
+  disabled?: boolean
   hasModels: boolean
   isTesting: boolean
   models: CatalogModel[]
@@ -26,7 +28,7 @@ function ProviderTestMenu({
     <SearchableSelectListbox
       align="end"
       contentClassName="w-72"
-      disabled={isTesting}
+      disabled={disabled || isTesting}
       emptyMessage="No models found."
       getItemKey={(model) => model.id}
       getItemText={(model) => model.name}
@@ -39,7 +41,7 @@ function ProviderTestMenu({
         <Button
           aria-label={`Test ${providerLabel} model`}
           className="group/test-menu h-8 gap-1.5 rounded-lg border-border-subtle bg-surface-primary px-2.5 text-xs font-medium hover:bg-surface-hover"
-          disabled={!hasModels}
+          disabled={disabled || !hasModels}
           ink={false}
           type="button"
           variant="outline"

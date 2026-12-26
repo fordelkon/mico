@@ -22,7 +22,7 @@ function ProvidersSection({
     <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-3xl px-6 py-5 sm:px-8">
         <ProviderDetailPanel
-          canTest={Boolean(state.displayedBaseUrl.trim()) && !state.fieldErrors.baseUrl}
+          canTest={Boolean(state.providerConfiguration)}
           customProvider={state.customProvider}
           enabled={state.configuration.enabled}
           hasModels={state.hasModels}
@@ -90,6 +90,7 @@ function ProvidersSection({
             isCustomProvider={Boolean(state.customProvider)}
             onFetchStart={state.handleFetchStart}
             onStatusChange={state.setStatus}
+            protocol={state.protocol}
             providerConfiguration={state.providerConfiguration}
             providerId={providerId}
             providerLabel={state.providerLabel}
