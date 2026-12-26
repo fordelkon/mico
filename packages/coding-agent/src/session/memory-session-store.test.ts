@@ -392,6 +392,30 @@ describe('InMemorySessionStore', () => {
     ])
   })
 
+  it('user skips a pending correction when applying a batch, then the entire prefix stays pending', () => {
+    const store = createStore()
+    const { id: sessionId } = store.createSession()
+    const requestId = 'req-1'
+    const handle = store.beginTurn({
+      sessionId,
+      requestId,
+      userMessage: userChat('Refactor'),
+      profile: baseProfile,
+      retry: false
+    })
+    const steering = handle.steering!
+    const receipts = ['a', 'b', 'c'].map((id) =>
+      steering.receive({ sessionId, requestId, id, text: `Correction ${id}` })
+    )
+    expect(() => steering.apply(['a', 'c'])).toThrow('pending updates changed')
+    expect(store.getSteeringReceipts(sessionId)).toEqual(receipts)
+    handle.complete(assistantChat('Done'))
+    expect(store.getTree(sessionId).buildReplayMessages()).toEqual([
+      userChat('Refactor'),
+      { role: 'assistant', parts: [{ type: 'text', text: 'Done' }] }
+    ])
+  })
+
   it('user compacts earlier turns with tail retention when history grows, then replay projects checkpoint plus retained turns and tracks coverage', () => {
     const store = createStore()
     const session = store.createSession({ cwd: '/workspace/app' })

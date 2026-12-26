@@ -54,6 +54,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 ## 会话生命周期
 
 - 同一时间只运行一次 `prompt()`。`steer()` 在步骤边界追加纠正，`followUp()` 排队发起新回合。返回结果汇总所有已处理回合的步骤、轨迹、用量与事件，文本来自最后一个回合。使用文本前先检查 `aborted`。通过 `subscribe()` 可在请求失败时保留此前的事件。
+- `abort()` 和外部取消信号在首次存储刷新期间也有效。`steer()` 会同步拒绝空白、过长或超限的纠正。拒绝的纠正不会自动交给下一轮。
 - 可信的同步校验器 `validateResponse(text)` 成功时返回 `null`，失败时返回格式问题。预算允许时可以再用一步纯文本回复修正，第二次失败会使请求失败。不要在回调中放入隐藏评分规则。
 - [会话历史](src/session/memory-session-store.ts)默认保存在内存中，设置 `sessionFile` 可以保存 [JSONL 树](src/session/jsonl-session-store.ts)。空闲时，`branch()` 切换重放路径，`compact()` 摘要历史，`checkpointWorkspace()` 将当前叶子与可选的[工作区快照](src/workspace/snapshot.ts)配对。`rewindWorkspace()` 可能覆盖文件。工作区检查点仅在当前会话实例中有效。
 - 桌面的 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts)在派发前记录意图、副作用前记录开始、发布前记录结算。已开始但结果未知的调用会阻塞重试与压缩，直到[核对结果](../../src/main/ai/session/journal/tool-journal-reconcile.ts)。

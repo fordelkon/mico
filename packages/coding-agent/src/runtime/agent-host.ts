@@ -8,15 +8,17 @@ import {
   type ToolExecutionTrace
 } from '@mico/agent-core'
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
-import type {
-  ChatUserMessage,
-  ContextMeasurement,
-  ExecutionProfileSnapshot,
-  ApprovalMode,
-  SteeringReceipt,
-  SubagentStreamEvent,
-  TurnStartRequest,
-  TurnStreamEvent
+import {
+  type ChatUserMessage,
+  type ContextMeasurement,
+  type ExecutionProfileSnapshot,
+  type ApprovalMode,
+  MAX_STEERING_LENGTH,
+  MAX_STEERING_UPDATES,
+  type SteeringReceipt,
+  type SubagentStreamEvent,
+  type TurnStartRequest,
+  type TurnStreamEvent
 } from '@mico/protocol'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import type { JsonlSessionStore } from '../session/jsonl-session-store'
@@ -584,6 +586,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
       let stepMeasurementCount = 0
       let activeTurnPromise: Promise<void> | null = null
       let activeRequestId: string | null = null
+      let steeringReady = false
       let abortRequested = false
       const queuedSteering: string[] = []
       const queuedFollowUps: string[] = []
@@ -606,23 +609,19 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
         }
       }
 
-      const flushPendingSteering = (requestId: string): void => {
-        if (queuedSteering.length === 0) return
-        const pending = queuedSteering.splice(0)
-        for (const text of pending) {
-          try {
-            agent.steerTurn({
-              ownerId: defaultOwnerId,
-              request: {
-                sessionId: currentSessionId,
-                requestId,
-                id: createId(),
-                text
-              }
-            })
-          } catch {
-            // Turn settled or rejected steering before delivery.
-          }
+      const sendSteering = (requestId: string, text: string): void => {
+        agent.steerTurn({
+          ownerId: defaultOwnerId,
+          request: { sessionId: currentSessionId, requestId, id: createId(), text }
+        })
+      }
+
+      const abortPrompt = (): void => {
+        abortRequested = true
+        queuedSteering.length = 0
+        queuedFollowUps.length = 0
+        if (activeRequestId !== null) {
+          void agent.abortTurn({ ownerId: defaultOwnerId, requestId: activeRequestId })
         }
       }
 
@@ -637,11 +636,8 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
         events: AgentEvent[]
         aborted: boolean
       }> => {
-        await store.flush(currentSessionId)
-
         const requestId = createId()
         activeRequestId = requestId
-        abortRequested = false
 
         const collectedEvents: AgentEvent[] = []
         const collectedSteps: AgentStep[] = []
@@ -651,18 +647,6 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
         let capturedError: Error | undefined
 
         const settled = Promise.withResolvers<{ aborted: boolean; errorMessage?: string }>()
-
-        const onExternalAbort = (): void => {
-          abortRequested = true
-          void agent.abortTurn({ ownerId: defaultOwnerId, requestId })
-        }
-        if (promptOptions?.signal) {
-          if (promptOptions.signal.aborted) {
-            onExternalAbort()
-          } else {
-            promptOptions.signal.addEventListener('abort', onExternalAbort, { once: true })
-          }
-        }
 
         const request: TurnStartRequest = {
           sessionId: currentSessionId,
@@ -726,7 +710,8 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
               onAgentEvent: (event) => {
                 collectedEvents.push(event)
                 if (event.type === 'agent_start') {
-                  flushPendingSteering(requestId)
+                  steeringReady = true
+                  for (const text of queuedSteering.splice(0)) sendSteering(requestId, text)
                 } else if (event.type === 'tool_execution_end') {
                   collectedTraces.push(event.execution.trace)
                 } else if (event.type === 'step_end') {
@@ -770,8 +755,8 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
             aborted: false
           }
         } finally {
-          promptOptions?.signal?.removeEventListener('abort', onExternalAbort)
           if (activeRequestId === requestId) {
+            steeringReady = false
             activeRequestId = null
           }
         }
@@ -788,6 +773,9 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
         ): Promise<AgentSessionTurnResult> {
           assertSessionOpen()
           assertIdle('prompt')
+          // Cancellation belongs to the whole prompt, including flushes before and between turns.
+          abortRequested = promptOptions?.signal?.aborted ?? false
+          promptOptions?.signal?.addEventListener('abort', abortPrompt, { once: true })
 
           const turnWork = (async (): Promise<AgentSessionTurnResult> => {
             const allSteps: AgentStep[] = []
@@ -799,6 +787,11 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
 
             let nextPromptText: string | undefined = text
             while (nextPromptText !== undefined) {
+              await store.flush(currentSessionId)
+              if (abortRequested) {
+                wasAborted = true
+                break
+              }
               const single = await runSingleTurn(nextPromptText, promptOptions)
               allSteps.push(...single.steps)
               allTraces.push(...single.toolTraces)
@@ -814,10 +807,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
               }
               finalText = single.text
               wasAborted = single.aborted
-              if (wasAborted) {
-                queuedFollowUps.length = 0
-                break
-              }
+              if (wasAborted) break
               nextPromptText = queuedFollowUps.shift()
             }
 
@@ -840,6 +830,9 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
           try {
             return await turnWork
           } finally {
+            promptOptions?.signal?.removeEventListener('abort', abortPrompt)
+            queuedSteering.length = 0
+            queuedFollowUps.length = 0
             if (activeTurnPromise === tracked) {
               activeTurnPromise = null
             }
@@ -848,23 +841,19 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
 
         steer(text: string): void {
           assertSessionOpen()
-          if (activeRequestId !== null) {
-            try {
-              agent.steerTurn({
-                ownerId: defaultOwnerId,
-                request: {
-                  sessionId: currentSessionId,
-                  requestId: activeRequestId,
-                  id: createId(),
-                  text
-                }
-              })
-              return
-            } catch {
-              // If the turn is still in pre-admission setup (before beginTurn), queue for agent_start.
-            }
+          const correction = text.trim()
+          if (!correction || correction.length > MAX_STEERING_LENGTH) {
+            throw new Error(`Enter a correction of 1 to ${MAX_STEERING_LENGTH} characters.`)
           }
-          queuedSteering.push(text)
+          if (activeRequestId !== null && steeringReady) {
+            // A rejection from a running turn must never be retried against another request.
+            sendSteering(activeRequestId, correction)
+            return
+          }
+          if (queuedSteering.length >= MAX_STEERING_UPDATES) {
+            throw new Error('This reply has reached its update limit. Queue a follow-up instead.')
+          }
+          queuedSteering.push(correction)
         },
 
         followUp(text: string): void {
@@ -872,14 +861,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
           queuedFollowUps.push(text)
         },
 
-        abort(): void {
-          abortRequested = true
-          queuedSteering.length = 0
-          queuedFollowUps.length = 0
-          if (activeRequestId !== null) {
-            void agent.abortTurn({ ownerId: defaultOwnerId, requestId: activeRequestId })
-          }
-        },
+        abort: abortPrompt,
 
         async waitForIdle(): Promise<void> {
           if (activeTurnPromise !== null) {
@@ -1080,13 +1062,8 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
           if (sessionDisposed) return
           sessionDisposed = true
           checkpoints.clear()
-          queuedSteering.length = 0
-          queuedFollowUps.length = 0
+          abortPrompt()
           openedSessions.delete(session)
-          if (activeRequestId !== null) {
-            abortRequested = true
-            void agent.abortTurn({ ownerId: defaultOwnerId, requestId: activeRequestId })
-          }
           try {
             if (activeTurnPromise !== null) {
               await activeTurnPromise

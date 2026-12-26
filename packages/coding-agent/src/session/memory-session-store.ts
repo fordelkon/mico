@@ -1360,7 +1360,8 @@ class InMemorySessionStore implements SessionStore {
       .filter((receipt): receipt is SteeringReceipt => receipt?.status === 'pending')
     let pendingCursor = 0
 
-    for (const id of ids) {
+    // Validate the entire prefix before recording any item, as in the SQLite transaction.
+    for (const id of new Set(ids)) {
       if (!runReceiptSet.has(id)) {
         throw new Error('Missing steering receipt for this reply.')
       }
@@ -1376,6 +1377,8 @@ class InMemorySessionStore implements SessionStore {
         throw new Error('The pending updates changed. Review the conversation before continuing.')
       }
       pendingCursor += 1
+    }
+    for (const receipt of pendingQueue.slice(0, pendingCursor)) {
       receipt.status = 'applied'
       run.timeline.push({ kind: 'steering_applied', id: receipt.id, text: receipt.text })
     }

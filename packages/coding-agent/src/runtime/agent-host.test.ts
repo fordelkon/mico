@@ -1,5 +1,6 @@
 import { StepLimitError, type AgentEvent, type TelemetrySpanEnd } from '@mico/agent-core'
 import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
+import { MAX_STEERING_UPDATES } from '@mico/protocol'
 import {
   createFauxChatProvider,
   fauxResponse,
@@ -538,6 +539,74 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     }
   })
 
+  it.each(['session', 'signal'] as const)(
+    'user cancels via %s when a prompt is flushing, then only the next prompt reaches the model',
+    async (source) => {
+      const provider = createFauxChatProvider({ responses: [fauxResponse('Ready.')] })
+      const session = await createAgentSession({ provider, cwd: null })
+      try {
+        const controller = new AbortController()
+        const pending = session.prompt('Do not run.', { signal: controller.signal })
+        session.steer('Cancelled correction.')
+        session.followUp('Cancelled follow-up.')
+        if (source === 'session') session.abort()
+        else controller.abort()
+
+        expect(await pending).toMatchObject({ aborted: true, steps: [], messages: [] })
+        expect(provider.getState().requests).toHaveLength(0)
+        expect(await session.prompt('Start again.')).toMatchObject({
+          aborted: false,
+          text: 'Ready.'
+        })
+        expect(provider.getState().requests).toHaveLength(1)
+      } finally {
+        await session.dispose()
+      }
+    }
+  )
+
+  it.each(['before admission', 'during execution'] as const)(
+    'user exceeds the steering limit %s when correcting a turn, then excess text never reaches a later turn',
+    async (timing) => {
+      const provider = createFauxChatProvider({
+        responses: ['First.', 'Corrected.', 'Next.', 'Unexpected.'].map((text) =>
+          fauxResponse(text)
+        )
+      })
+      const session = await createAgentSession({ provider, cwd: null })
+      const corrections = Array.from({ length: MAX_STEERING_UPDATES }, (_, i) => `Correction ${i}`)
+      let rejection: unknown
+      const correct = (): void => {
+        for (const text of corrections) session.steer(text)
+        try {
+          session.steer('Excess correction.')
+        } catch (error) {
+          rejection = error
+        }
+      }
+      try {
+        const unsubscribe = session.subscribe((event) => {
+          if (timing === 'during execution' && event.type === 'step_start') {
+            unsubscribe()
+            correct()
+          }
+        })
+        const pending = session.prompt('First prompt.')
+        if (timing === 'before admission') correct()
+        const first = await pending
+        const next = await session.prompt('Independent prompt.')
+        expect(first.events.filter((event) => event.type === 'steering_applied')).toMatchObject([
+          { texts: corrections }
+        ])
+        expect(next.events.filter((event) => event.type === 'steering_applied')).toEqual([])
+        expect(next.text).toBe('Next.')
+        expect(rejection).toMatchObject({ message: expect.stringContaining('update limit') })
+      } finally {
+        await session.dispose()
+      }
+    }
+  )
+
   it('user aborts resets or exceeds maxSteps when running AgentSession, then lifecycle invariants hold', async () => {
     const cwd = await createTemporaryWorkspace('mico-min-lifecycle-')
     await writeFile(join(cwd, 'a.txt'), 'data', 'utf8')
@@ -1063,51 +1132,53 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     await reloaded.dispose()
   })
 
-  it('user enables mid-turn auto-compaction when tool output exceeds budget, then the next step receives compacted history', async () => {
-    const cwd = await createTemporaryWorkspace('mico-ws-autocompact-')
-    await writeFile(join(cwd, 'a.txt'), 'alpha file content\n', 'utf8')
-
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([
-          fauxText(`Step 1 analysis: ${'x'.repeat(8_000)}`),
-          fauxToolCall('Read', { file_path: 'a.txt' }, 'c-a')
-        ]),
-        fauxResponse('Mid-turn compacted summary of a.txt.'),
-        fauxResponse('Finished after auto-compaction.')
-      ]
-    })
-
-    const session = await createAgentSession({
-      ...minimalPreset,
-      provider,
-      cwd,
-      approval: 'auto-approve',
-      autoCompaction: {
-        enabled: true,
-        budgetTokens: 2_500,
-        keepRecentTokens: 0,
-        midTurn: true
+  it.each([
+    { mode: 'without steering', updates: [] },
+    { mode: 'with steering', updates: ['PRIORITY_STEER_NOTE'] }
+  ])(
+    'user exceeds the budget $mode when a tool settles, then the next step sees the checkpoint followed by pending updates',
+    async ({ updates }) => {
+      const cwd = await createTemporaryWorkspace('mico-ws-autocompact-')
+      await writeFile(join(cwd, 'a.txt'), 'alpha file content\n', 'utf8')
+      const summary = 'Mid-turn compacted summary of a.txt.'
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxText(`Step 1 analysis: ${'x'.repeat(8_000)}`),
+            fauxToolCall('Read', { file_path: 'a.txt' }, 'c-a')
+          ]),
+          fauxResponse(summary),
+          fauxResponse('Finished after auto-compaction.')
+        ]
+      })
+      const session = await createAgentSession({
+        ...minimalPreset,
+        provider,
+        cwd,
+        approval: 'auto-approve',
+        autoCompaction: { enabled: true, budgetTokens: 2_500, midTurn: true, keepRecentTokens: 0 }
+      })
+      try {
+        session.subscribe((event) => {
+          if (event.type === 'tool_execution_end') {
+            for (const text of updates) session.steer(text)
+          }
+        })
+        const result = await session.prompt('Inspect a.txt')
+        expect(result.text).toBe('Finished after auto-compaction.')
+        const calls = provider.getState().requests
+        expect(calls).toHaveLength(3)
+        const texts = calls[2].messages
+          .filter((message) => message.role === 'user')
+          .flatMap((message) =>
+            message.parts.map((part) => (part.type === 'text' ? part.text : ''))
+          )
+        expect(texts).toEqual([expect.stringContaining(summary), ...updates])
+      } finally {
+        await session.dispose()
       }
-    })
-
-    try {
-      const result = await session.prompt('Inspect a.txt')
-      expect(result.text).toBe('Finished after auto-compaction.')
-      const calls = provider.getState().requests
-      expect(calls).toHaveLength(3)
-      const thirdCallMessages = calls[2]?.messages ?? []
-      const checkpointMessage = thirdCallMessages.find(
-        (message) =>
-          message.role === 'user' &&
-          message.parts[0]?.type === 'text' &&
-          message.parts[0].text.includes('Mid-turn compacted summary of a.txt.')
-      )
-      expect(checkpointMessage).toBeDefined()
-    } finally {
-      await session.dispose()
     }
-  })
+  )
 
   it('user enables pre-prompt auto-compaction when prior history exceeds budget, then history compacts before the new turn', async () => {
     const cwd = await createTemporaryWorkspace('mico-ws-precompact-')
@@ -1154,44 +1225,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
             message.parts[0].text === 'Short next question.'
         )
       ).toBe(true)
-    } finally {
-      await session.dispose()
-    }
-  })
-
-  it('user compacts mid-turn while steering is queued when autoCompaction triggers, then pending steering still reaches the next step', async () => {
-    const cwd = await createTemporaryWorkspace('mico-ws-compact-steer-')
-    await writeFile(join(cwd, 'a.txt'), 'alpha file content\n', 'utf8')
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([
-          fauxText(`Step 1 analysis: ${'y'.repeat(8_000)}`),
-          fauxToolCall('Read', { file_path: 'a.txt' }, 'r1')
-        ]),
-        fauxResponse('Summary of read files.'),
-        fauxResponse('Applied steering after compaction.')
-      ]
-    })
-    const session = await createAgentSession({
-      ...minimalPreset,
-      provider,
-      cwd,
-      approval: 'auto-approve',
-      autoCompaction: { enabled: true, budgetTokens: 2_500, midTurn: true, keepRecentTokens: 0 }
-    })
-
-    try {
-      let steered = false
-      session.subscribe((event) => {
-        if (event.type === 'tool_execution_end' && !steered) {
-          steered = true
-          session.steer('PRIORITY_STEER_NOTE')
-        }
-      })
-      const result = await session.prompt('Read a.txt and summarize.')
-      expect(result.text).toBe('Applied steering after compaction.')
-      const lastRequest = provider.getState().requests.at(-1)
-      expect(JSON.stringify(lastRequest?.messages ?? [])).toContain('PRIORITY_STEER_NOTE')
     } finally {
       await session.dispose()
     }
