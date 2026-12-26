@@ -6,44 +6,53 @@
 
 ## 形式化验证（TLA+）
 
-在仓库根目录运行 `pnpm verify:tla`。[验证脚本](../../scripts/formal/verify-tla.mjs)使用项目锁定的 `tla` 依赖，递归扫描 `packages/` 和 `src/` 下所有 `*.tla` 模型（跳过 `node_modules`、`dist` 和 `out`），并要求每个 `.tla` 文件旁均有同名 `.cfg` 配置。脚本按工作池并发执行（默认并发 `min(4, availableParallelism())`，可通过 `TLA_CONCURRENCY` 覆盖），按模型缓存输出，通过时打印去重状态数、生成状态数、搜索深度与耗时的单行摘要（设置 `TLA_VERBOSE=1` 可输出完整 TLC 日志），失败时打印完整反例与诊断信息。找不到模型、缺少 `.cfg`、SANY/TLC 发出任何警告、缺少 `Model checking completed. No error has been found.` 或任一检查失败都会以非零退出码终止。[CI 工作流](../../.github/workflows/ci.yml)中的 `Formal & offline evals` 任务会与单元测试覆盖率并行执行 `pnpm verify:tla`，校验全部发现的 TLA+ 模型。
+在仓库根目录运行 `pnpm verify:tla`。[验证脚本](../../scripts/formal/verify-tla.mjs)使用锁定的 `tla`，递归扫描 `packages/` 和 `src/`，跳过 `node_modules`、`dist` 和 `out`。每个模型必须有同名 `.cfg`，`models/` 下每个 `.cfg` 也必须有对应模型。默认并发数为 `min(4, availableParallelism())`，可用 `TLA_CONCURRENCY` 调整。每项检查默认超时 300 秒，可用 `TLA_TIMEOUT_MS` 调整。脚本逐项报告启动、状态数、深度与耗时，失败时输出完整诊断。`TLA_VERBOSE=1` 可查看成功日志。
+
+找不到模型、出现警告、超时或缺少成功标记都会导致验证失败。[负控](../../scripts/formal/model-suite.mjs)在临时副本中引入回滚丢失消息、双重污染审批缺失、压缩期间忽略未知结果和目录验证范围过宽四种错误。每个副本都必须触发指定的动作性质反例。语法错误不能通过负控。[CI](../../.github/workflows/ci.yml) 运行同一命令。
 
 这些模型在有限状态转换上穷尽检查安全不变量、转移行为性质（`[][A]_vars`）、无死锁（`CHECK_DEADLOCK TRUE`）以及弱公平性（`WF_vars`）下的有界时序活性（`~>` / `<>`）。外部副作用与 OS/JS 调度公平性仍以符号建模，因此形式化验证与下方运行时套件互补而非替代。
 
-### 核心循环模型（`packages/agent-core/models/`，2 个模型）
+### 模型循环与服务商模型
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
-| [ModelStepRetry](../../packages/agent-core/models/ModelStepRetry.tla) | 多步共享重试预算、非确定性重试等待上限、输出/不可重试错误/取消后禁止重试、重试计数单调不减与最终结算活性（`WF_vars`） | 服务商错误分类、部分响应流与计时器调度 |
-| [RepeatedToolFailures](../../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败、滑动窗口振荡（`WindowSize > StopAfter`）、混合批次按目标清除失败记录、增量计数表一致性与工具单向停用 | 工具调用与结果配对、目标提取与恢复提示 |
+| [ModelStepRetry](../../packages/agent-core/models/ModelStepRetry.tla) | 达到步数上限后允许一次禁用工具的收尾。重试计数跨步骤和收尾共享。输出、取消和不可重试错误均阻止重试。弱公平假设下最终结算。 | 服务商错误分类、部分响应流与计时器调度 |
+| [RepeatedToolFailures](../../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败与滑动窗口振荡、分目标清理、计数一致性、及时且不重复的告警，以及不提前且不可逆的工具停用。 | 工具调用与结果配对、目标提取与恢复提示 |
+| [ToolResultSettlement](../../packages/agent-core/models/ToolResultSettlement.tla) | 三个位置、两个 ID、无效调用及部分回调。每个结果仅发布一次，回放遵循提交顺序。 | 端口须返回全部有效结果，同一 ID 内保持提交顺序。 |
+| [ProviderNegotiation](../../packages/ai-providers/models/ProviderNegotiation.tla) | 两次发送仅共享成功的协商结果。两个可选特性和一次认证回退将每次发送限制在五次尝试内。取消或终止错误停止探测。 | HTTP 响应与思考格式选择 |
 
-### 编程代理模型（`packages/coding-agent/models/`，12 个模型）
+### 编程代理模型
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
-| [CompactionTurnAdmission](../../packages/coding-agent/models/CompactionTurnAdmission.tla) | 手动压缩/活跃回合/删除会话互斥、单次压缩不同时产出检查点与失败/取消通知、未知结果/中止/配置漂移下检查点完整性、自动压缩熔断器、跨重试回合检查点锚定不可变与门控释放活性（`WF_vars`） | 摘要分批、Token 估算、SQLite 锁与关闭排空 |
+| [CompactionTurnAdmission](../../packages/coding-agent/models/CompactionTurnAdmission.tla) | 手动压缩、回合与删除操作互斥。摘要生成期间出现未知结果会阻止接纳，只有新增覆盖才能推进检查点。检查重试锚定、中止、配置漂移、熔断与门控释放。 | 摘要分批、Token 估算、SQLite 锁与关闭排空 |
 | [DurableJournal](../../packages/coding-agent/models/DurableJournal.tla) | 调用须先接纳才能启动，拒绝的调用可以不启动就结算。终止后每次只核对一个未知结果，保留原执行历史。未核对完或归属目标任务时禁止直接重试。 | [SQLite 回放顺序](../../src/main/ai/session/sqlite-session-store.test.ts)、[目标归属](../../src/main/ai/session/research-goal.test.ts)、摘要与实际副作用 |
 | [FileMutationQueue](../../packages/coding-agent/models/FileMutationQueue.tla) | 基于队尾 Promise 链的同键互斥、同键先入先出、静默时队尾无泄漏清理与入队任务完成活性（`WF_vars`） | 规范路径、符号链接、大小写处理与实际写盘 |
-| [FollowUpQueue](../../packages/coding-agent/models/FollowUpQueue.tla) | 交错编辑/删除/相邻交换下的两阶段队首预览与事务提交/过期队首拒绝/回滚、已接纳集合单调增长与按快照消费 | SQLite 事务、请求身份与跨进程队列界面 |
+| [FollowUpQueue](../../packages/coding-agent/models/FollowUpQueue.tla) | 仅提交与预览一致的队首。拒绝和回滚保留期间发生的编辑。在宿主最终响应的假设下，准入最终结算。 | SQLite 事务、请求身份与跨进程队列界面 |
+| [HeadlessTurnAdmission](../../packages/coding-agent/models/HeadlessTurnAdmission.tla) | 两个请求、刷新期间取消及一次超限纠正。已拒绝或取消的纠正不会进入下一次请求。 | 宿主信号与实际存储刷新 |
 | [SessionTree](../../packages/coding-agent/models/SessionTree.tla) | `message`、`compaction`（`firstKeptEntryId`）、`context_edit`（`targetId`）及级联回滚下的引用完整性、分支无环与全节点对父链追溯最近公共祖先唯一性 | 消息内容、JSONL 解析、压缩回放与服务商元数据 |
-| [SteeringQueue](../../packages/coding-agent/models/SteeringQueue.tla) | 交错到达下的两阶段快照与前缀批次应用、应用前/后重复投递幂等与冲突拒绝、已应用前缀单调增长、结束后禁止写入及快照收敛活性（`WF_vars`） | SQLite 事件、请求校验与渲染进程投递 |
-| [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 污点不静默降级、日志只追加、崩溃后清除待处理状态、重放轮数耗尽时不再请求审批 | 桥接副作用与重放存储 |
+| [SteeringQueue](../../packages/coding-agent/models/SteeringQueue.tla) | 先进先出快照、文本不可变、重复请求幂等、非法批次原子拒绝、结束后禁止写入及快照最终结算。 | SQLite 事件、请求校验与渲染进程投递 |
+| [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 继承的污染标记只能增加。双重污染时对外读取须先审批。日志只追加，崩溃清除待审批项，重放轮数耗尽后不再请求审批。 | 桥接副作用与重放存储 |
 | [CodeModeReplyOrder](../../packages/coding-agent/models/CodeModeReplyOrder.tla) | 重放保持原始结果的交付顺序，后续调用依赖先前结果时也能完成 | 工作线程调度、回调交付与取消 |
 | [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 子代理权限受直接上级约束，恢复时不能扩权。前台转后台后继续执行，停机时禁止派生并等待工作者退出。 | [嵌套 Shell 限制](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、具体权限模式与超时 |
+| [SubagentResumePermissions](../../packages/coding-agent/models/SubagentResumePermissions.tla) | 同一工作者恢复两次。持久化审批和沙箱上限只能收紧，派发遵守审查期间提交的限制。 | 具体权限与 SQLite 进度写入 |
 | [SubagentTurnBudget](../../packages/coding-agent/models/SubagentTurnBudget.tla) | 两个回合共享会话并发槽位。批量预留要么全部成功，要么全部撤销。建档失败只退还失败成员的配额。关停时等待已预留和运行中的工作者。 | [审批和存储写入延迟](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、Token 计量和连续失败顺序 |
 | [ToolBatchWindow](../../packages/coding-agent/models/ToolBatchWindow.tla) | 4 个调用、2 个读槽。按先入先出顺序授锁，写操作独占。取消或派发失败后不再启动新调用，在公平结算假设下等待在途调用结束后返回。 | [钩子改写与实际释放锁](../../packages/coding-agent/src/tools/execution/batch.test.ts)、[结果顺序](../../packages/coding-agent/src/tools/registry.test.ts)和回调 |
 | [WorktreeMergeGate](../../packages/coding-agent/models/WorktreeMergeGate.tla) | 并发丢弃不能中断手动合并或覆盖合并结果。验证或写库失败时恢复父工作区并保留补丁。 | [SQLite 写入故障和重试](../../src/main/ai/session/session-host.test.ts)、[并发决策](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、Git 和清理失败 |
 
-### 桌面宿主模型（`src/main/`，6 个模型）
+### 桌面宿主与渲染进程模型
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
 | [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) | 双窗口隔离（`NoCrossWindowInterference`）、拒绝/中止/发送异常下的审批默认拒绝（`FailClosedApproval`）、`SingleTerminalEvent`、已结算提交抗迟到取消与销毁（`SettledCommitIrreversible`）、`NoLeakedPendingApprovals` 与 `TurnsEventuallyFinish`（`WF_vars`） | Electron `WebContents` 生命周期事件、IPC 预加载桥接与渲染进程流状态 |
 | [DurableApprovalExpiry](../../src/main/ai/session/models/DurableApprovalExpiry.tla) | 窗口归属、漂移与到期校验。结算到期时保留已知结果，两处授权见证均留空，重放也不能补写。事务失败时保留待恢复的启动记录。 | [SQLite 故障注入和重启](../../src/main/ai/session/sqlite-session-store.test.ts)、[窗口送达](../../src/main/ai/session/approvals.test.ts)和实际工具副作用 |
 | [GoalLifecycle](../../src/main/ai/session/models/GoalLifecycle.tla) | 启动前已有未知结果时阻止准入且不消耗预算。回合内发现未知结果时计一次。人工等待时间不计入时限，在公平推进假设下最终暂停或终止。 | [持久化尝试记录](../../src/main/ai/session/goal-runner.test.ts)、时钟、验证器重试与重启 |
-| [McpCallRevalidation](../../src/main/ai/mcp/models/McpCallRevalidation.tla) | 干净的非破坏性调用走 60 秒热连接 TTL（`DEFAULT_CATALOG_TTL_MS = 60_000`）快路径（`warm ∧ verified ∧ !poolCatalogDirty ∧ !poolTtlExpired`），破坏性、冷连接、脏目录（`notifications/tools/list_changed`）或 TTL 过期调用强制执行实时 `readCatalog` 复验；检查 `SingleFlightTransport`、`AtMostOnceSideEffect`、`DiscoverySaveConsistency`、`ShutdownClosesAllPooled`、`NoStaleDispatch`、`NoWarmBypassWhenDirtyOrExpired`、`NoRetryAfterDispatch`、`ReconnectOnlyWhenWarmAndUndispatched`、`QueuedCallersNeverDeadlock` 与 `CloseClosesAllPooled`（`WF_vars`） | Stdio/HTTP 传输、JSON-RPC 编解码、参数校验与 Presenter 出站脱敏 |
-| [MemoryStoreMvcc](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) | 两个键和两个固定快照跨越写入、墓碑和回滚。延迟写入必须拒绝旧修订号，其他键的更新不应阻止本键提交。已提交的历史内容不可变。 | [并发编辑、过期还原和重启后删除状态](../../src/main/ai/memory/memories.test.ts)、来源、检索与证据 |
+| [McpCallRevalidation](../../src/main/ai/mcp/models/McpCallRevalidation.tla) | 两个只读工具和一个破坏性工具共用连接池。只有定义一致的工具可复用有效校验。列举期间的通知会使校验失效。调用串行执行，仅允许派发前失败时重试，关闭时排空连接池。 | Stdio/HTTP 传输、JSON-RPC 编解码、参数校验与 Presenter 出站脱敏 |
+| [MemoryStoreMvcc](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) | 两个键、两个固定快照覆盖延迟修订检查、墓碑、回滚与不可变历史。对第一个键模拟本地写入，即使中间有外部提交，也只看见本轮最后一次写入或删除的结果。 | [并发编辑、过期还原和重启后删除状态](../../src/main/ai/memory/memories.test.ts)、来源、检索与证据 |
 | [SessionLeaseFencing](../../src/main/data/models/SessionLeaseFencing.tla) | 单会话、单类租约、两个持有者、三代凭证。用发放历史和剩余时间核对租约行。未被清理或接管的过期记录仍可匹配续租。被替代的旧凭证不能续租、释放或通过带时间检查的提交。 | [截止时刻同一持有者重新获取](../../src/main/data/mvcc.test.ts)、[检查点代次校验](../../src/main/ai/session/sqlite-session-store.test.ts)、SQLite 锁和不带代次的维护操作 |
+| [SessionRecovery](../../src/main/ai/session/models/SessionRecovery.tla) | 一个父运行、两个工作者和至多两次重启。在公平推进下每个中断运行结算一次，保留已完成工作及待合并状态。 | SQLite 事务失败与重开 |
+| [ScheduledTaskClaim](../../src/main/desktop/models/ScheduledTaskClaim.tla) | 两个任务、两个有序的本地分钟。重叠调度须重新检查资格，每个时隙最多认领一次，后台任务互斥。 | 时钟变化、认领后启动前崩溃 |
+| [FollowUpRendererSync](../../src/renderer/hooks/chat/models/FollowUpRendererSync.tla) | 派发中断与另一条消息的保存交错。队列保持暂停，避免消息回显，在准入结算和 IPC 成功投递后收敛。 | 渲染进程订阅与 IPC 失败 |
 
 ### 模型的验证边界
 

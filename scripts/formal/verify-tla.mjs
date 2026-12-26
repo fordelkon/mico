@@ -1,14 +1,17 @@
 import { spawn } from 'node:child_process'
-import { readdirSync, statSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { dirname, extname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
+
+import { collectModels, controls, runControl } from './model-suite.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const modelRoots = [join(root, 'packages'), join(root, 'src')]
 const tlaCli = resolve(root, 'node_modules/tla/dist/cli.js')
-const skippedDirs = new Set(['node_modules', 'dist', 'out'])
+const timeoutMs = Number(process.env.TLA_TIMEOUT_MS ?? 300_000)
+if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
+  throw new Error('TLA_TIMEOUT_MS must be a positive 32-bit integer.')
 const verbose = process.env.TLA_VERBOSE === '1'
 
 const STATES_PATTERN = /([\d,]+)\s+states generated,\s*([\d,]+)\s+distinct states found/u
@@ -34,13 +37,16 @@ function summarizeTlcOutput(output, elapsedMs) {
   return parts.join(', ')
 }
 
-function runTla(model) {
+function runTla(model, expectedViolation) {
   return new Promise((resolveRun, rejectRun) => {
     const startedAt = performance.now()
     const stdoutChunks = []
     const stderrChunks = []
     const child = spawn(process.execPath, [tlaCli, '-noGenerateSpecTE', '-cleanup', model], {
       cwd: root,
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     })
 
@@ -60,10 +66,16 @@ function runTla(model) {
       const completedCleanly = COMPLETED_PATTERN.test(combined)
 
       let failureReason = null
-      if (code !== 0) {
-        failureReason = `TLA verification exited with ${signal ? `signal ${signal}` : `code ${code}`}`
+      if (child.killed) {
+        failureReason = `TLA verification timed out after ${timeoutMs}ms`
       } else if (hasWarning) {
         failureReason = 'TLA verification emitted SANY/TLC warnings'
+      } else if (expectedViolation) {
+        const violation = combined.match(/^Error: Action property (\w+) is violated\.$/mu)
+        if (code !== 13 || violation?.[1] !== expectedViolation || completedCleanly)
+          failureReason = `Expected an action counterexample for ${expectedViolation}`
+      } else if (code !== 0) {
+        failureReason = `TLA verification exited with ${signal ? `signal ${signal}` : `code ${code}`}`
       } else if (!completedCleanly) {
         failureReason = 'TLA verification exited 0 without reporting clean completion'
       }
@@ -80,23 +92,6 @@ function runTla(model) {
   })
 }
 
-function collectModels(directory) {
-  if (!statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
-    return []
-  }
-  const models = []
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (skippedDirs.has(entry.name)) continue
-    const fullPath = join(directory, entry.name)
-    if (entry.isDirectory()) {
-      models.push(...collectModels(fullPath))
-      continue
-    }
-    if (entry.isFile() && extname(entry.name) === '.tla') models.push(fullPath)
-  }
-  return models
-}
-
 const models = modelRoots
   .flatMap((dir) => collectModels(dir))
   .sort((left, right) => left.localeCompare(right))
@@ -104,14 +99,13 @@ if (models.length === 0) {
   throw new Error('No TLA+ models were found under packages/ or src/.')
 }
 
-for (const model of models) {
-  const config = model.replace(/\.tla$/u, '.cfg')
-  if (!statSync(config, { throwIfNoEntry: false })) {
-    throw new Error(
-      `Missing TLA+ configuration for ${relative(root, model)}: ${relative(root, config)}`
-    )
-  }
-}
+const jobs = [
+  ...models.map((model) => ({ displayPath: relative(root, model), run: () => runTla(model) })),
+  ...controls.map((control) => ({
+    displayPath: 'negative control ' + control.property,
+    run: () => runControl(root, control, runTla)
+  }))
+]
 
 const requestedConcurrency = Number.parseInt(process.env.TLA_CONCURRENCY ?? '', 10)
 const concurrency =
@@ -121,67 +115,41 @@ const concurrency =
 
 const suiteStartedAt = performance.now()
 let nextModel = 0
-const results = Array.from({ length: models.length })
+const failures = []
 
 async function verifyWorker() {
-  while (nextModel < models.length) {
-    const index = nextModel
-    nextModel += 1
-    const model = models[index]
-    const displayPath = relative(root, model)
+  while (nextModel < jobs.length) {
+    const { displayPath, run } = jobs[nextModel++]
+    console.log(`START ${displayPath}`)
     try {
-      const outcome = await runTla(model)
-      results[index] = { displayPath, ...outcome }
-    } catch (error) {
-      results[index] = {
-        displayPath,
-        ok: false,
-        failureReason: error instanceof Error ? error.message : String(error),
-        elapsedMs: 0,
-        stdout: '',
-        stderr: error instanceof Error ? (error.stack ?? error.message) : String(error),
-        summary: 'spawn error'
+      const result = await run()
+      if (result.ok) {
+        console.log(`PASS ${displayPath} (${result.summary})`)
+      } else {
+        failures.push(displayPath)
+        console.error(`FAIL ${displayPath} (${result.summary}) — ${result.failureReason}`)
       }
+      if (!result.ok || verbose) {
+        if (result.stdout.trim()) console.log(result.stdout.trimEnd())
+        if (result.stderr.trim()) console.error(result.stderr.trimEnd())
+      }
+    } catch (error) {
+      failures.push(displayPath)
+      console.error(`FAIL ${displayPath}`, error)
     }
   }
 }
 
-await Promise.all(
-  Array.from({ length: Math.min(concurrency, models.length) }, () => verifyWorker())
-)
-
-const failures = []
-for (const result of results) {
-  if (result.ok) {
-    console.log(`PASS ${result.displayPath} (${result.summary})`)
-    if (verbose) {
-      if (result.stdout.trim()) console.log(result.stdout.trimEnd())
-      if (result.stderr.trim()) console.error(result.stderr.trimEnd())
-    }
-  } else {
-    console.error(`FAIL ${result.displayPath} (${result.summary}) — ${result.failureReason}`)
-    failures.push(result)
-  }
-}
+await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => verifyWorker()))
 
 const totalSeconds = ((performance.now() - suiteStartedAt) / 1000).toFixed(2)
-
 if (failures.length > 0) {
-  for (const failure of failures) {
-    console.error(`\n=== FAILURE ${failure.displayPath}: ${failure.failureReason} ===`)
-    if (failure.stdout.trim()) {
-      console.error('--- stdout ---')
-      console.error(failure.stdout.trimEnd())
-    }
-    if (failure.stderr.trim()) {
-      console.error('--- stderr ---')
-      console.error(failure.stderr.trimEnd())
-    }
-  }
   console.error(
-    `\nTLA+ verification failed: ${failures.length}/${results.length} models failed in ${totalSeconds}s.`
+    `TLA+ verification failed: ${failures.length}/${jobs.length} checks failed in ${totalSeconds}s.\n${failures.join('\n')}`
   )
   process.exitCode = 1
 } else {
-  console.log(`\nVerified ${results.length} TLA+ models in ${totalSeconds}s.`)
+  console.log(
+    `Verified ${models.length} TLA+ models and ${controls.length} negative controls in ${totalSeconds}s.`
+  )
 }
