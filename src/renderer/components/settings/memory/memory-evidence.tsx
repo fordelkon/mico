@@ -1,4 +1,5 @@
 import { Button } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import type {
   MemoryItem,
   MemorySource,
@@ -40,7 +41,7 @@ function OriginalMessage({
   const load = async (): Promise<void> => {
     setStatus('loading')
     try {
-      const result = await window.api.memory.source(request)
+      const result = await desktopApi.memory.source(request)
       setSource(result ?? undefined)
       setStatus(result ? 'idle' : 'unavailable')
     } catch {

@@ -7,50 +7,28 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Badge,
   Button,
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-  IconTooltipButton,
-  Input,
-  Toggle,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger
+  TooltipProvider
 } from '@mico/ui'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import { Archive, Check, FolderOutput, Pencil, Pin, PlusIcon, StarIcon, X } from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import * as React from 'react'
 
 import {
-  type SegmentedOption,
-  SettingsSegmentedControl,
-  settingsRowListClass
-} from '../settings-controls'
-import { SettingsRow } from '../settings-row'
-import {
-  SettingsAdvancedDisclosure,
   SettingsAlert,
-  SettingsCardAlert,
   SettingsPageShell,
   SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
 import { PinnedReferences } from './pinned-references'
-import { withProjectSettings } from './project-options'
 import { useWorkspaceSettings } from './use-workspace-settings'
-
-type ProjectGuidanceChoice = 'inherit' | 'on' | 'off'
-
-const PROJECT_GUIDANCE_OPTIONS: readonly SegmentedOption<ProjectGuidanceChoice>[] = [
-  { value: 'inherit', label: 'Default' },
-  { value: 'on', label: 'Always load' },
-  { value: 'off', label: 'Off' }
-]
+import { WorkspaceGuidanceSection } from './workspace-guidance-section'
+import { WorkspaceProjectRow } from './workspace-project-row'
 
 const WORKSPACES_VISIBLE_CAP = 10
 
@@ -87,22 +65,9 @@ function WorkspaceSettings(): React.JSX.Element {
   const showHeaderAction = isLoading || projects.length > 0
   const [pinProject, setPinProject] = React.useState<(typeof projects)[number]>()
   const [showAllProjects, setShowAllProjects] = React.useState(false)
-  const [showAllOverrides, setShowAllOverrides] = React.useState(false)
-  const guidanceToggleId = React.useId()
-
-  const perProjectOverrides = React.useMemo(
-    () =>
-      projects.filter((project) => {
-        const entry = workspacePreferences?.projects.find((item) => item.id === project.id)
-        return entry?.discoverGuidance !== undefined
-      }).length,
-    [projects, workspacePreferences]
-  )
 
   const visibleProjects = showAllProjects ? projects : projects.slice(0, WORKSPACES_VISIBLE_CAP)
   const hiddenProjectsCount = projects.length - visibleProjects.length
-  const visibleOverrides = showAllOverrides ? projects : projects.slice(0, WORKSPACES_VISIBLE_CAP)
-  const hiddenOverridesCount = projects.length - visibleOverrides.length
 
   return (
     <>
@@ -160,190 +125,27 @@ function WorkspaceSettings(): React.JSX.Element {
               padded={false}
             >
               {visibleProjects.map((project) => {
-                const bookmarkLabel = project.isDefault
-                  ? `${project.name} is the default workspace`
-                  : `Set ${project.name} as default`
                 const refCount =
                   workspacePreferences?.projects.find((item) => item.id === project.id)?.references
                     .length ?? 0
 
                 return (
-                  <section className="px-4 py-3.5" key={project.id}>
-                    {renamingId === project.id ? (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          aria-label="Workspace name"
-                          autoFocus
-                          className="h-8 min-w-0 flex-1"
-                          disabled={busy}
-                          ink={false}
-                          onChange={(event) => setRenameDraft(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') void saveRename(project.id)
-                            if (event.key === 'Escape') cancelRename()
-                          }}
-                          value={renameDraft}
-                        />
-                        <IconTooltipButton
-                          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                          disabled={busy}
-                          icon={<Check aria-hidden="true" className="size-3.5" />}
-                          ink={false}
-                          label={`Save ${project.name} name`}
-                          onClick={() => void saveRename(project.id)}
-                          size="icon-sm"
-                          type="button"
-                          variant="ghost"
-                        />
-                        <IconTooltipButton
-                          className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                          disabled={busy}
-                          icon={<X aria-hidden="true" className="size-3.5" />}
-                          ink={false}
-                          label={`Cancel renaming ${project.name}`}
-                          onClick={cancelRename}
-                          size="icon-sm"
-                          type="button"
-                          variant="ghost"
-                        />
-                      </div>
-                    ) : (
-                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                          <IconTooltipButton
-                            aria-pressed={project.isDefault}
-                            className={
-                              project.isDefault
-                                ? 'shrink-0 rounded-lg text-brand hover:bg-brand-surface hover:text-brand'
-                                : 'shrink-0 rounded-lg text-text-tertiary/60 hover:bg-surface-hover hover:text-brand'
-                            }
-                            disabled={busy}
-                            icon={
-                              <StarIcon
-                                aria-hidden="true"
-                                className={
-                                  project.isDefault ? 'size-4 fill-brand text-brand' : 'size-4'
-                                }
-                              />
-                            }
-                            ink={false}
-                            label={bookmarkLabel}
-                            onClick={() => {
-                              if (!project.isDefault) void setDefault(project.id)
-                            }}
-                            size="icon-sm"
-                            tooltip={bookmarkLabel}
-                            type="button"
-                            variant="ghost"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="truncate text-sm font-medium text-text-primary">
-                                {project.name}
-                              </h3>
-                              {project.isDefault ? (
-                                <Badge ink={false} size="sm" variant="secondary">
-                                  Default
-                                </Badge>
-                              ) : null}
-                              {project.available === false ? (
-                                <Badge ink={false} size="sm" variant="warning">
-                                  Unavailable
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <p
-                              className="mt-0.5 truncate font-mono text-xs text-text-tertiary"
-                              title={project.rootPath}
-                            >
-                              {project.rootPath}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1 self-end sm:self-center">
-                          <Button
-                            aria-label={`Pinned references for ${project.name}${refCount > 0 ? ` (${refCount})` : ''}`}
-                            className={
-                              refCount > 0
-                                ? 'h-7 gap-1 rounded-lg px-2 text-xs text-brand tabular-nums hover:bg-brand-surface hover:text-brand'
-                                : 'h-7 gap-1 rounded-lg px-2 text-xs text-text-secondary tabular-nums hover:bg-surface-hover hover:text-text-primary'
-                            }
-                            ink={false}
-                            onClick={() => setPinProject(project)}
-                            size="xs"
-                            type="button"
-                            variant="ghost"
-                          >
-                            <Pin aria-hidden="true" className="size-3.5" />
-                            <span>{refCount > 0 ? `Pinned (${refCount})` : 'Pinned'}</span>
-                          </Button>
-                          <IconTooltipButton
-                            className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                            disabled={project.available === false}
-                            icon={<FolderOutput aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`Reveal ${project.name} in folder`}
-                            onClick={() => void revealWorkspace(project.id)}
-                            size="icon-sm"
-                            tooltip={
-                              project.available === false
-                                ? 'Folder is not available on disk'
-                                : `Reveal ${project.name} in folder`
-                            }
-                            type="button"
-                            variant="ghost"
-                          />
-                          <IconTooltipButton
-                            className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                            disabled={busy}
-                            icon={<Pencil aria-hidden="true" className="size-3.5" />}
-                            ink={false}
-                            label={`Rename ${project.name}`}
-                            onClick={() => {
-                              beginRename(project)
-                            }}
-                            size="icon-sm"
-                            type="button"
-                            variant="ghost"
-                          />
-                          {project.isDefault ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className="inline-flex">
-                                  <Button
-                                    aria-label={`Archive ${project.name}`}
-                                    className="rounded-lg text-text-secondary"
-                                    disabled
-                                    ink={false}
-                                    size="icon-sm"
-                                    type="button"
-                                    variant="ghost"
-                                  >
-                                    <Archive aria-hidden="true" className="size-3.5" />
-                                  </Button>
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent side="top" sideOffset={6}>
-                                Set another workspace as default before archiving.
-                              </TooltipContent>
-                            </Tooltip>
-                          ) : (
-                            <IconTooltipButton
-                              className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                              disabled={busy}
-                              icon={<Archive aria-hidden="true" className="size-3.5" />}
-                              ink={false}
-                              label={`Archive ${project.name}`}
-                              onClick={() => requestArchive(project)}
-                              size="icon-sm"
-                              type="button"
-                              variant="ghost"
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </section>
+                  <WorkspaceProjectRow
+                    busy={busy}
+                    isRenaming={renamingId === project.id}
+                    key={project.id}
+                    onBeginRename={beginRename}
+                    onCancelRename={cancelRename}
+                    onOpenPinned={setPinProject}
+                    onRenameDraftChange={setRenameDraft}
+                    onRequestArchive={requestArchive}
+                    onReveal={(projectId) => void revealWorkspace(projectId)}
+                    onSaveRename={(projectId) => void saveRename(projectId)}
+                    onSetDefault={(projectId) => void setDefault(projectId)}
+                    project={project}
+                    refCount={refCount}
+                    renameDraft={renameDraft}
+                  />
                 )
               })}
               {projects.length > WORKSPACES_VISIBLE_CAP ? (
@@ -391,117 +193,14 @@ function WorkspaceSettings(): React.JSX.Element {
           </SettingsSectionCard>
         )}
 
-        {workspacePreferences || workspacePrefsError ? (
-          <SettingsSectionCard
-            anchorId="settings-workspaces-guidance"
-            contentClassName={workspacePreferences ? settingsRowListClass : undefined}
-            padded={false}
-            title="Workspace guidance"
-          >
-            {workspacePrefsError ? (
-              <SettingsCardAlert
-                action={
-                  !workspacePreferences ? (
-                    <Button
-                      ink={false}
-                      onClick={reloadWorkspacePrefs}
-                      size="xs"
-                      type="button"
-                      variant="outline"
-                    >
-                      Retry
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {workspacePrefsError}
-              </SettingsCardAlert>
-            ) : null}
-            {workspacePreferences ? (
-              <>
-                <SettingsRow
-                  help="Discover and include repository guidance files such as AGENTS.md, CLAUDE.md, and DESIGN.md on new turns."
-                  htmlFor={guidanceToggleId}
-                  title="Auto-load repository guidance"
-                >
-                  <Toggle
-                    aria-label="Auto-load repository guidance"
-                    checked={workspacePreferences.discoverGuidance}
-                    disabled={savingWorkspacePrefs}
-                    id={guidanceToggleId}
-                    ink={false}
-                    onCheckedChange={(discoverGuidance) =>
-                      void patchWorkspacePrefs({ discoverGuidance })
-                    }
-                  />
-                </SettingsRow>
-                {projects.length > 0 ? (
-                  <SettingsAdvancedDisclosure
-                    customizedCount={perProjectOverrides}
-                    onReset={() => {
-                      void patchWorkspacePrefs((current) => ({
-                        projects: current.projects
-                          .map((entry) => ({
-                            id: entry.id,
-                            references: entry.references,
-                            git: entry.git
-                          }))
-                          .filter((entry) => Boolean(entry.git) || entry.references.length > 0)
-                      }))
-                    }}
-                    resetDisabled={savingWorkspacePrefs}
-                    resetLabel="Reset overrides"
-                    title="Per-workspace overrides"
-                  >
-                    {visibleOverrides.map((project) => {
-                      const savedOverride = workspacePreferences.projects.find(
-                        (entry) => entry.id === project.id
-                      )?.discoverGuidance
-                      const choice: ProjectGuidanceChoice =
-                        savedOverride === undefined ? 'inherit' : savedOverride ? 'on' : 'off'
-                      return (
-                        <SettingsRow
-                          help={<span className="font-mono">{project.rootPath}</span>}
-                          key={project.id}
-                          title={project.name}
-                        >
-                          <SettingsSegmentedControl
-                            aria-label={`Guidance discovery for ${project.name}`}
-                            disabled={savingWorkspacePrefs}
-                            onValueChange={(nextChoice) => {
-                              const discoverGuidance =
-                                nextChoice === 'inherit' ? undefined : nextChoice === 'on'
-                              void patchWorkspacePrefs((current) => ({
-                                projects: withProjectSettings(current, project.id, {
-                                  discoverGuidance
-                                }).projects
-                              }))
-                            }}
-                            options={PROJECT_GUIDANCE_OPTIONS}
-                            value={choice}
-                          />
-                        </SettingsRow>
-                      )
-                    })}
-                    {projects.length > WORKSPACES_VISIBLE_CAP ? (
-                      <div className="flex justify-center px-4 py-2">
-                        <Button
-                          ink={false}
-                          onClick={() => setShowAllOverrides((prev) => !prev)}
-                          size="xs"
-                          type="button"
-                          variant="ghost"
-                        >
-                          {showAllOverrides ? 'Show less' : `Show more (${hiddenOverridesCount})`}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </SettingsAdvancedDisclosure>
-                ) : null}
-              </>
-            ) : null}
-          </SettingsSectionCard>
-        ) : null}
+        <WorkspaceGuidanceSection
+          error={workspacePrefsError}
+          onPatch={patchWorkspacePrefs}
+          onReload={reloadWorkspacePrefs}
+          preferences={workspacePreferences}
+          projects={projects}
+          saving={savingWorkspacePrefs}
+        />
       </SettingsPageShell>
       {pinProject ? (
         <PinnedReferences onClose={() => setPinProject(undefined)} project={pinProject} />

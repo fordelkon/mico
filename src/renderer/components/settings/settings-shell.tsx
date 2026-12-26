@@ -1,196 +1,31 @@
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
   Button,
   Card,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  EnsureTooltipProvider,
-  Separator,
-  Skeleton,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger
+  Separator
 } from '@mico/ui'
-import {
-  AlertCircleIcon,
-  AlertTriangleIcon,
-  BookOpenIcon,
-  CheckCircle2Icon,
-  ChevronRightIcon,
-  InfoIcon,
-  RotateCcwIcon
-} from 'lucide-react'
+import { ChevronRightIcon, RotateCcwIcon } from 'lucide-react'
 import * as React from 'react'
-import { settingsRowListClass } from './settings-controls'
 
-type SettingsAlertVariant = 'default' | 'destructive' | 'info' | 'success' | 'warning' | 'note'
+import { settingsRowListClass } from './settings-controls'
+import {
+  SettingsAlert,
+  type SettingsAlertProps,
+  type SettingsAlertVariant,
+  SettingsCardAlert,
+  type SettingsCardAlertProps,
+  SettingsHelpTip,
+  type SettingsHelpTipProps,
+  SettingsPageSkeleton,
+  type SettingsPageSkeletonProps,
+  SettingsRowsSkeleton,
+  type SettingsRowsSkeletonProps
+} from './settings-shell-feedback'
 
 function joinClasses(...parts: Array<string | false | undefined>): string {
   return parts.filter(Boolean).join(' ')
-}
-
-function defaultAlertIcon(variant: SettingsAlertVariant): React.JSX.Element {
-  switch (variant) {
-    case 'destructive':
-      return <AlertCircleIcon aria-hidden="true" />
-    case 'warning':
-      return <AlertTriangleIcon aria-hidden="true" />
-    case 'success':
-      return <CheckCircle2Icon aria-hidden="true" />
-    case 'note':
-      return <BookOpenIcon aria-hidden="true" />
-    case 'info':
-    case 'default':
-      return <InfoIcon aria-hidden="true" />
-  }
-}
-
-type SettingsHelpTipProps = {
-  content: React.ReactNode
-  label?: string
-  side?: React.ComponentProps<typeof TooltipContent>['side']
-  align?: React.ComponentProps<typeof TooltipContent>['align']
-  className?: string
-}
-
-function SettingsHelpTip({
-  content,
-  label,
-  side = 'top',
-  align,
-  className
-}: SettingsHelpTipProps): React.JSX.Element {
-  return (
-    <EnsureTooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            className={joinClasses(
-              'inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-text-tertiary transition-colors duration-150 ease-ll-out hover:text-text-secondary focus-visible:text-text-secondary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
-              className
-            )}
-            type="button"
-          >
-            <span className="sr-only">{label ?? 'More information'}</span>
-            <InfoIcon aria-hidden="true" className="size-3.5" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent
-          align={align}
-          className="max-w-64 text-left text-xs leading-relaxed font-normal"
-          side={side}
-          sideOffset={6}
-        >
-          {content}
-        </TooltipContent>
-      </Tooltip>
-    </EnsureTooltipProvider>
-  )
-}
-
-const SKELETON_ROW_WIDTHS = [
-  { label: 'w-36', control: 'w-20' },
-  { label: 'w-44', control: 'w-32' },
-  { label: 'w-32', control: 'w-10' },
-  { label: 'w-40', control: 'w-28' }
-] as const
-
-type SettingsRowsSkeletonProps = {
-  rows?: number
-  label?: string | false
-  className?: string
-}
-
-function SettingsRowsSkeleton({
-  rows = 3,
-  label = 'Loading settings',
-  className
-}: SettingsRowsSkeletonProps): React.JSX.Element {
-  return (
-    <div
-      className={joinClasses(settingsRowListClass, className)}
-      role={label ? 'status' : undefined}
-    >
-      {label ? <span className="sr-only">{label}</span> : null}
-      {Array.from({ length: rows }, (_, index) => {
-        const widths = SKELETON_ROW_WIDTHS[index % SKELETON_ROW_WIDTHS.length]
-        return (
-          <div
-            aria-hidden="true"
-            className="flex items-center justify-between gap-5 px-4 py-0.5"
-            key={index}
-          >
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-0.5">
-              <Skeleton className={joinClasses('h-3.5 rounded-sm', widths.label)} />
-            </div>
-            <Skeleton className={joinClasses('h-7 shrink-0 rounded-md', widths.control)} />
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-type SettingsPageSkeletonProps = {
-  label?: string
-  sections?: number
-  rowsPerSection?: number
-  className?: string
-}
-
-function SettingsPageSkeleton({
-  label = 'Loading settings',
-  sections = 2,
-  rowsPerSection = 3,
-  className
-}: SettingsPageSkeletonProps): React.JSX.Element {
-  return (
-    <div
-      className={joinClasses(
-        'paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden',
-        className
-      )}
-      role="status"
-    >
-      <span className="sr-only">{label}</span>
-      <header
-        aria-hidden="true"
-        className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4"
-      >
-        <div className="mx-auto flex w-full max-w-3xl items-center">
-          <Skeleton className="h-6 w-36 rounded-md" />
-        </div>
-      </header>
-      <Separator className="opacity-50" variant="pencil" />
-      <div aria-hidden="true" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-          {Array.from({ length: sections }, (_, index) => (
-            <div className="flex flex-col gap-3" key={index}>
-              <div className="px-0.5">
-                <Skeleton
-                  className={joinClasses('h-4 rounded-sm', index === 0 ? 'w-28' : 'w-36')}
-                />
-              </div>
-              <Card
-                className="gap-0 rounded-xl py-0"
-                ink={false}
-                radius={12}
-                shadow="hair"
-                stock="card"
-              >
-                <div className="overflow-hidden rounded-xl">
-                  <SettingsRowsSkeleton label={false} rows={rowsPerSection} />
-                </div>
-              </Card>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
 }
 
 type SettingsPageShellProps = {
@@ -324,8 +159,8 @@ function SettingsSectionCard({
             {title ? (
               <div className="flex items-center gap-1.5">
                 <HeadingTag
-                  id={resolvedHeadingId}
                   className="text-sm leading-snug font-semibold tracking-[-0.01em] text-text-primary"
+                  id={resolvedHeadingId}
                 >
                   {title}
                 </HeadingTag>
@@ -386,96 +221,6 @@ function SettingsDetails({
   )
 }
 
-type SettingsAlertProps = {
-  variant?: SettingsAlertVariant
-  title?: React.ReactNode
-  icon?: React.ReactNode
-  action?: React.ReactNode
-  role?: 'alert' | 'status' | 'note'
-  ink?: boolean
-  className?: string
-  children: React.ReactNode
-}
-
-function SettingsAlert({
-  variant = 'destructive',
-  title,
-  icon,
-  action,
-  role = 'alert',
-  ink = false,
-  className,
-  children
-}: SettingsAlertProps): React.JSX.Element {
-  return (
-    <Alert variant={variant} role={role} ink={ink} className={joinClasses('rounded-xl', className)}>
-      {icon ?? defaultAlertIcon(variant)}
-      {title ? <AlertTitle>{title}</AlertTitle> : null}
-      <AlertDescription
-        className={action ? 'flex w-full flex-wrap items-center justify-between gap-3' : undefined}
-      >
-        <div className="min-w-0 flex-1">{children}</div>
-        {action ? <div className="shrink-0">{action}</div> : null}
-      </AlertDescription>
-    </Alert>
-  )
-}
-
-const cardAlertToneClasses = {
-  default:
-    'bg-surface-well text-text-secondary [&>[data-slot=card-alert-icon]]:text-text-secondary',
-  destructive:
-    'bg-danger-surface/65 text-destructive [&>[data-slot=card-alert-icon]]:text-destructive',
-  info: 'bg-surface-well text-text-secondary [&>[data-slot=card-alert-icon]]:text-ll-ink-you',
-  note: 'bg-surface-well text-text-secondary [&>[data-slot=card-alert-icon]]:text-text-secondary',
-  success: 'bg-success-surface/65 text-success [&>[data-slot=card-alert-icon]]:text-success',
-  warning: 'bg-warning-surface/65 text-warning [&>[data-slot=card-alert-icon]]:text-warning'
-} as const satisfies Record<SettingsAlertVariant, string>
-
-type SettingsCardAlertProps = SettingsAlertProps & {
-  wrapperClassName?: string
-}
-
-function SettingsCardAlert({
-  variant = 'destructive',
-  title,
-  icon,
-  action,
-  role = 'alert',
-  className,
-  wrapperClassName,
-  children
-}: SettingsCardAlertProps): React.JSX.Element {
-  return (
-    <div
-      className={joinClasses(
-        'flex items-start gap-3 border-t border-border-hairline px-4 py-3 text-[13px] leading-relaxed first:border-t-0',
-        cardAlertToneClasses[variant],
-        wrapperClassName,
-        className
-      )}
-      data-slot="settings-card-alert"
-      data-variant={variant}
-      role={role}
-    >
-      <span
-        aria-hidden="true"
-        className="mt-0.5 shrink-0 [&_svg]:size-4"
-        data-slot="card-alert-icon"
-      >
-        {icon ?? defaultAlertIcon(variant)}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          {title ? <div className="font-semibold text-current">{title}</div> : null}
-          <div className="min-w-0">{children}</div>
-        </div>
-        {action ? <div className="shrink-0">{action}</div> : null}
-      </div>
-    </div>
-  )
-}
-
 type SettingsAdvancedPlacement = 'card-footer' | 'standalone' | 'dialog'
 
 type SettingsAdvancedDisclosureProps = {
@@ -529,14 +274,14 @@ function SettingsAdvancedDisclosure({
   if (placement === 'dialog') {
     return (
       <Collapsible
-        open={isOpen}
-        onOpenChange={handleOpenChange}
         className="group/collapsible border-t border-border-hairline pt-3"
+        onOpenChange={handleOpenChange}
+        open={isOpen}
       >
         <CollapsibleTrigger asChild>
           <button
-            type="button"
             className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+            type="button"
           >
             <ChevronRightIcon
               aria-hidden="true"
@@ -546,17 +291,17 @@ function SettingsAdvancedDisclosure({
             {statusIndicator}
           </button>
         </CollapsibleTrigger>
-        <CollapsibleContent ink={false} className="pt-3">
+        <CollapsibleContent className="pt-3" ink={false}>
           <div className={joinClasses('space-y-4', contentClassName)}>{children}</div>
           {onReset && customizedCount > 0 ? (
             <div className="mt-3 flex items-center justify-end border-t border-border-hairline pt-2.5">
               <Button
-                type="button"
-                ink={false}
-                size="xs"
-                variant="ghost"
                 disabled={resetDisabled}
+                ink={false}
                 onClick={onReset}
+                size="xs"
+                type="button"
+                variant="ghost"
               >
                 <RotateCcwIcon className="size-3" />
                 {resetLabel}
@@ -570,15 +315,15 @@ function SettingsAdvancedDisclosure({
 
   const body = (
     <Collapsible
-      open={isOpen}
-      onOpenChange={handleOpenChange}
       className="group/collapsible"
       data-slot={placement === 'card-footer' ? 'settings-advanced-footer' : undefined}
+      onOpenChange={handleOpenChange}
+      open={isOpen}
     >
       <CollapsibleTrigger asChild>
         <button
-          type="button"
           className="flex min-h-10 w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+          type="button"
         >
           <ChevronRightIcon
             aria-hidden="true"
@@ -588,17 +333,17 @@ function SettingsAdvancedDisclosure({
           {statusIndicator}
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent ink={false} className="border-t border-border-hairline">
+      <CollapsibleContent className="border-t border-border-hairline" ink={false}>
         <div className={contentClassName ?? settingsRowListClass}>{children}</div>
         {onReset && customizedCount > 0 ? (
           <div className="flex items-center justify-end border-t border-border-hairline px-4 py-2">
             <Button
-              type="button"
-              ink={false}
-              size="xs"
-              variant="ghost"
               disabled={resetDisabled}
+              ink={false}
               onClick={onReset}
+              size="xs"
+              type="button"
+              variant="ghost"
             >
               <RotateCcwIcon className="size-3" />
               {resetLabel}
@@ -611,7 +356,7 @@ function SettingsAdvancedDisclosure({
 
   if (placement === 'standalone') {
     return (
-      <SettingsSectionCard padded={false} contentClassName="overflow-hidden rounded-xl">
+      <SettingsSectionCard contentClassName="overflow-hidden rounded-xl" padded={false}>
         {body}
       </SettingsSectionCard>
     )

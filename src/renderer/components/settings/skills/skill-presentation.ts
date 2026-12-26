@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillSource, SkillTrustGrade } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillSource, SkillTrustGrade } from '@mico/protocol'
 import type { SkillTrustPolicy, SkillWritableSource } from '@shared/ipc/schemas/skill-settings'
 
 type Skill = SkillCatalog['skills'][number]

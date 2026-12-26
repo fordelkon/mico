@@ -1,4 +1,5 @@
 import { __resetPreferencesStoreForTests } from '@renderer/hooks/use-preferences'
+import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import type { PreferencesAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { render, screen, waitFor } from '@testing-library/react'
@@ -58,6 +59,7 @@ function createDefaultPreferencesApi(): PreferencesAPI {
 describe('WorkspaceSettings', () => {
   beforeEach(() => {
     __resetPreferencesStoreForTests()
+    resetWorkspaceStoreForTests()
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {

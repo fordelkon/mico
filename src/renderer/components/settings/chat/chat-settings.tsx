@@ -1,4 +1,5 @@
 import { Button, RadioSelect, Toggle } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import type * as React from 'react'
 
 import { defaultChat, useReadingEditor } from '../appearances/reading-preferences'
@@ -17,7 +18,7 @@ import { ToolSettings } from './tool-settings'
 
 function ChatSettings(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
-  const shortcut = window.api?.windowControls?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl + Enter'
+  const shortcut = isMacPlatform() ? '⌘ Enter' : 'Ctrl + Enter'
 
   const composerCustomized =
     preferences.sendKey !== defaultChat.sendKey || preferences.followUp !== defaultChat.followUp

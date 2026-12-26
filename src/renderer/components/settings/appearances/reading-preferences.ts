@@ -1,72 +1,245 @@
-import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
+import {
+  PERMISSION_MODES,
+  type PermissionMode,
+  THINKING_SELECTIONS,
+  type ThinkingSelection
+} from '@mico/protocol'
 import type { LegacyPreferencesMigration } from '@shared/ipc/schemas/preferences'
 import * as React from 'react'
-import * as z from 'zod'
 import './reading-preferences.css'
 
-const strictReadingFields = {
-  interfaceFont: z.enum(['default', 'system', 'noto']),
-  codeFont: z.enum(['jetbrains', 'system', 'menlo', 'consolas']),
-  replyFont: z.enum(['serif', 'sans']),
-  fontSize: z.number().min(13).max(22).multipleOf(0.5),
-  lineHeight: z.enum(['compact', 'normal', 'loose']),
-  density: z.enum(['compact', 'calm', 'comfortable']),
-  width: z.enum(['narrow', 'standard', 'wide', 'full']),
-  lineNumbers: z.boolean(),
-  wrap: z.boolean()
+const INTERFACE_FONTS = ['default', 'system', 'noto'] as const
+const CODE_FONTS = ['jetbrains', 'system', 'menlo', 'consolas'] as const
+const REPLY_FONTS = ['serif', 'sans'] as const
+const LINE_HEIGHTS = ['compact', 'normal', 'loose'] as const
+const DENSITIES = ['compact', 'calm', 'comfortable'] as const
+const WIDTHS = ['narrow', 'standard', 'wide', 'full'] as const
+const REASONING_DISPLAYS = ['collapsed', 'streaming', 'expanded'] as const
+const TOOL_DISPLAYS = ['errors', 'edits', 'all'] as const
+const SEND_KEYS = ['enter', 'modified'] as const
+const FOLLOW_UP_MODES = ['queue', 'steer'] as const
+
+type InterfaceFont = (typeof INTERFACE_FONTS)[number]
+type CodeFont = (typeof CODE_FONTS)[number]
+type ReplyFont = (typeof REPLY_FONTS)[number]
+type LineHeight = (typeof LINE_HEIGHTS)[number]
+type ReadingDensity = (typeof DENSITIES)[number]
+type ReadingWidth = (typeof WIDTHS)[number]
+type ReasoningDisplay = (typeof REASONING_DISPLAYS)[number]
+type ToolDisplay = (typeof TOOL_DISPLAYS)[number]
+type SendKey = (typeof SEND_KEYS)[number]
+type FollowUpMode = (typeof FOLLOW_UP_MODES)[number]
+
+interface ReadingOnlyPreferences {
+  interfaceFont: InterfaceFont
+  codeFont: CodeFont
+  replyFont: ReplyFont
+  fontSize: number
+  lineHeight: LineHeight
+  density: ReadingDensity
+  width: ReadingWidth
+  lineNumbers: boolean
+  wrap: boolean
 }
 
-const strictChatFields = {
-  readAloud: z.boolean(),
-  voice: z.string().max(1024),
-  rate: z.number().min(0.5).max(2),
-  markdown: z.boolean(),
-  foldTimeline: z.boolean(),
-  reasoning: z.enum(['collapsed', 'streaming', 'expanded']),
-  tools: z.enum(['errors', 'edits', 'all']),
-  sendKey: z.enum(['enter', 'modified']),
-  followUp: z.enum(['queue', 'steer'])
+interface ChatOnlyPreferences {
+  readAloud: boolean
+  voice: string
+  rate: number
+  markdown: boolean
+  foldTimeline: boolean
+  reasoning: ReasoningDisplay
+  tools: ToolDisplay
+  sendKey: SendKey
+  followUp: FollowUpMode
 }
 
-const readingFields = {
-  interfaceFont: strictReadingFields.interfaceFont.catch('default'),
-  codeFont: strictReadingFields.codeFont.catch('jetbrains'),
-  replyFont: strictReadingFields.replyFont.catch('serif'),
-  fontSize: strictReadingFields.fontSize.catch(15.5),
-  lineHeight: strictReadingFields.lineHeight.catch('normal'),
-  density: strictReadingFields.density.catch('calm'),
-  width: strictReadingFields.width.catch('standard'),
-  lineNumbers: strictReadingFields.lineNumbers.catch(true),
-  wrap: strictReadingFields.wrap.catch(false)
-}
-const chatFields = {
-  readAloud: strictChatFields.readAloud.catch(false),
-  voice: strictChatFields.voice.catch(''),
-  rate: strictChatFields.rate.catch(1),
-  markdown: strictChatFields.markdown.catch(true),
-  foldTimeline: strictChatFields.foldTimeline.catch(true),
-  reasoning: strictChatFields.reasoning.catch('collapsed'),
-  tools: strictChatFields.tools.catch('errors'),
-  sendKey: strictChatFields.sendKey.catch('enter'),
-  followUp: strictChatFields.followUp.catch('queue')
+type ReadingPreferences = ReadingOnlyPreferences & ChatOnlyPreferences
+
+type JsonPrimitive = string | number | boolean | null
+type JsonValue = JsonPrimitive | JsonObject | JsonArray
+type JsonObject = { readonly [key: string]: JsonValue | undefined }
+type JsonArray = readonly JsonValue[]
+
+const defaultReading: ReadingOnlyPreferences = {
+  interfaceFont: 'default',
+  codeFont: 'jetbrains',
+  replyFont: 'serif',
+  fontSize: 15.5,
+  lineHeight: 'normal',
+  density: 'calm',
+  width: 'standard',
+  lineNumbers: true,
+  wrap: false
 }
 
-const readingSchema = z.object(readingFields)
-const chatSchema = z.object(chatFields)
-const schema = z.object({ ...readingFields, ...chatFields })
-const strictSchema = z.strictObject({ ...strictReadingFields, ...strictChatFields })
+const defaultChat: ChatOnlyPreferences = {
+  readAloud: false,
+  voice: '',
+  rate: 1,
+  markdown: true,
+  foldTimeline: true,
+  reasoning: 'collapsed',
+  tools: 'errors',
+  sendKey: 'enter',
+  followUp: 'queue'
+}
 
-type ReadingPreferences = z.infer<typeof schema>
-const defaultReading = readingSchema.parse({})
-const defaultChat = chatSchema.parse({})
+const defaultPreferences: ReadingPreferences = {
+  ...defaultReading,
+  ...defaultChat
+}
+
+const ALLOWED_PREFERENCE_KEYS: ReadonlySet<string> = new Set(Object.keys(defaultPreferences))
+
+function isPlainJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return value !== null && Object.prototype.toString.call(value) === '[object Object]'
+}
+
+function isStringValue(value: JsonValue | undefined): value is string {
+  return Object.prototype.toString.call(value) === '[object String]'
+}
+
+function isFiniteNumber(value: JsonValue | undefined): value is number {
+  return Object.prototype.toString.call(value) === '[object Number]' && Number.isFinite(value)
+}
+
+function isBooleanValue(value: JsonValue | undefined): value is boolean {
+  return value === true || value === false
+}
+
+function parseEnumValue<T extends string>(
+  value: JsonValue | undefined,
+  allowed: readonly T[]
+): T | undefined {
+  for (const candidate of allowed) {
+    if (value === candidate) return candidate
+  }
+  return undefined
+}
+
+function parseFontSize(value: JsonValue | undefined): number | undefined {
+  if (!isFiniteNumber(value)) return undefined
+  if (value < 13 || value > 22 || !Number.isInteger(value * 2)) return undefined
+  return value
+}
+
+function parseVoice(value: JsonValue | undefined): string | undefined {
+  if (!isStringValue(value) || value.length > 1024) return undefined
+  return value
+}
+
+function parseRate(value: JsonValue | undefined): number | undefined {
+  if (!isFiniteNumber(value) || value < 0.5 || value > 2) return undefined
+  return value
+}
+
+function parseJsonObject(rawText: string): JsonObject | null {
+  try {
+    const parsed: JsonValue = JSON.parse(rawText)
+    return isPlainJsonObject(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function parseReadingPreferencesLenient(raw: JsonObject | null): ReadingPreferences {
+  if (!raw) return { ...defaultPreferences }
+  return {
+    interfaceFont:
+      parseEnumValue(raw.interfaceFont, INTERFACE_FONTS) ?? defaultReading.interfaceFont,
+    codeFont: parseEnumValue(raw.codeFont, CODE_FONTS) ?? defaultReading.codeFont,
+    replyFont: parseEnumValue(raw.replyFont, REPLY_FONTS) ?? defaultReading.replyFont,
+    fontSize: parseFontSize(raw.fontSize) ?? defaultReading.fontSize,
+    lineHeight: parseEnumValue(raw.lineHeight, LINE_HEIGHTS) ?? defaultReading.lineHeight,
+    density: parseEnumValue(raw.density, DENSITIES) ?? defaultReading.density,
+    width: parseEnumValue(raw.width, WIDTHS) ?? defaultReading.width,
+    lineNumbers: isBooleanValue(raw.lineNumbers) ? raw.lineNumbers : defaultReading.lineNumbers,
+    wrap: isBooleanValue(raw.wrap) ? raw.wrap : defaultReading.wrap,
+    readAloud: isBooleanValue(raw.readAloud) ? raw.readAloud : defaultChat.readAloud,
+    voice: parseVoice(raw.voice) ?? defaultChat.voice,
+    rate: parseRate(raw.rate) ?? defaultChat.rate,
+    markdown: isBooleanValue(raw.markdown) ? raw.markdown : defaultChat.markdown,
+    foldTimeline: isBooleanValue(raw.foldTimeline) ? raw.foldTimeline : defaultChat.foldTimeline,
+    reasoning: parseEnumValue(raw.reasoning, REASONING_DISPLAYS) ?? defaultChat.reasoning,
+    tools: parseEnumValue(raw.tools, TOOL_DISPLAYS) ?? defaultChat.tools,
+    sendKey: parseEnumValue(raw.sendKey, SEND_KEYS) ?? defaultChat.sendKey,
+    followUp: parseEnumValue(raw.followUp, FOLLOW_UP_MODES) ?? defaultChat.followUp
+  }
+}
+
+function parseReadingPreferencesStrict(raw: JsonObject): ReadingPreferences | null {
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_PREFERENCE_KEYS.has(key)) return null
+  }
+  const interfaceFont = parseEnumValue(raw.interfaceFont, INTERFACE_FONTS)
+  const codeFont = parseEnumValue(raw.codeFont, CODE_FONTS)
+  const replyFont = parseEnumValue(raw.replyFont, REPLY_FONTS)
+  const fontSize = parseFontSize(raw.fontSize)
+  const lineHeight = parseEnumValue(raw.lineHeight, LINE_HEIGHTS)
+  const density = parseEnumValue(raw.density, DENSITIES)
+  const width = parseEnumValue(raw.width, WIDTHS)
+  const voice = parseVoice(raw.voice)
+  const rate = parseRate(raw.rate)
+  const reasoning = parseEnumValue(raw.reasoning, REASONING_DISPLAYS)
+  const tools = parseEnumValue(raw.tools, TOOL_DISPLAYS)
+  const sendKey = parseEnumValue(raw.sendKey, SEND_KEYS)
+  const followUp = parseEnumValue(raw.followUp, FOLLOW_UP_MODES)
+
+  if (
+    interfaceFont === undefined ||
+    codeFont === undefined ||
+    replyFont === undefined ||
+    fontSize === undefined ||
+    lineHeight === undefined ||
+    density === undefined ||
+    width === undefined ||
+    !isBooleanValue(raw.lineNumbers) ||
+    !isBooleanValue(raw.wrap) ||
+    !isBooleanValue(raw.readAloud) ||
+    voice === undefined ||
+    rate === undefined ||
+    !isBooleanValue(raw.markdown) ||
+    !isBooleanValue(raw.foldTimeline) ||
+    reasoning === undefined ||
+    tools === undefined ||
+    sendKey === undefined ||
+    followUp === undefined
+  ) {
+    return null
+  }
+
+  return {
+    interfaceFont,
+    codeFont,
+    replyFont,
+    fontSize,
+    lineHeight,
+    density,
+    width,
+    lineNumbers: raw.lineNumbers,
+    wrap: raw.wrap,
+    readAloud: raw.readAloud,
+    voice,
+    rate,
+    markdown: raw.markdown,
+    foldTimeline: raw.foldTimeline,
+    reasoning,
+    tools,
+    sendKey,
+    followUp
+  }
+}
+
 const STORAGE_KEY = 'mico.reading.v1'
 const listeners = new Set<() => void>()
 
 function read(): ReadingPreferences {
   try {
-    return schema.parse(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}'))
+    const rawText = window.localStorage.getItem(STORAGE_KEY)
+    return parseReadingPreferencesLenient(rawText ? parseJsonObject(rawText) : null)
   } catch {
-    return schema.parse({})
+    return { ...defaultPreferences }
   }
 }
 
@@ -90,25 +263,38 @@ function useReadingEditor(): ReadingEditorState {
   const preferences = useReadingPreferences()
   const [error, setError] = React.useState<string | null>(null)
   const save = (patch: Partial<ReadingPreferences>): void => {
-    const parsed = strictSchema.safeParse({ ...current, ...patch })
-    if (!parsed.success) {
+    const parsed = parseReadingPreferencesStrict({ ...current, ...patch })
+    if (!parsed) {
       setError('Invalid display preference value. Check the setting and try again.')
       return
     }
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.data))
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
     } catch {
       setError('Mico could not save this preference. Check local storage and try again.')
       return
     }
     setError(null)
-    current = parsed.data
+    current = parsed
     for (const listener of listeners) listener()
   }
   return { preferences, save, error }
 }
 
-const LegacyDepthSchema = z.union([z.literal('last'), ThinkingSelectionSchema])
+const LEGACY_THINKING_DEPTHS: readonly ('last' | ThinkingSelection)[] = [
+  'last',
+  ...THINKING_SELECTIONS
+]
+
+function parsePermissionMode(value: JsonValue | undefined): PermissionMode | undefined {
+  return parseEnumValue(value, PERMISSION_MODES)
+}
+
+function parseLegacyThinkingDepth(
+  value: JsonValue | undefined
+): 'last' | ThinkingSelection | undefined {
+  return parseEnumValue(value, LEGACY_THINKING_DEPTHS)
+}
 
 interface LegacyReadingHostMigration {
   hasLegacyKeys: boolean
@@ -120,19 +306,19 @@ function readLegacyReadingHostMigration(): LegacyReadingHostMigration {
   try {
     const rawText = window.localStorage.getItem(STORAGE_KEY)
     if (!rawText) return { hasLegacyKeys: false, payload: {} }
-    const raw = z.record(z.string(), z.json()).safeParse(JSON.parse(rawText))
-    if (!raw.success) return { hasLegacyKeys: false, payload: {} }
-    const hasPerm = Object.hasOwn(raw.data, 'defaultPermissionMode')
-    const hasDepth = Object.hasOwn(raw.data, 'thinkingDepth')
+    const raw = parseJsonObject(rawText)
+    if (!raw) return { hasLegacyKeys: false, payload: {} }
+    const hasPerm = Object.hasOwn(raw, 'defaultPermissionMode')
+    const hasDepth = Object.hasOwn(raw, 'thinkingDepth')
     if (!hasPerm && !hasDepth) return { hasLegacyKeys: false, payload: {} }
     const payload: LegacyPreferencesMigration = {}
     if (hasPerm) {
-      const parsedPerm = PermissionModeSchema.safeParse(raw.data.defaultPermissionMode)
-      if (parsedPerm.success) payload.defaultPermissionMode = parsedPerm.data
+      const parsedPerm = parsePermissionMode(raw.defaultPermissionMode)
+      if (parsedPerm !== undefined) payload.defaultPermissionMode = parsedPerm
     }
     if (hasDepth) {
-      const parsedDepth = LegacyDepthSchema.safeParse(raw.data.thinkingDepth)
-      if (parsedDepth.success) payload.thinkingDepth = parsedDepth.data
+      const parsedDepth = parseLegacyThinkingDepth(raw.thinkingDepth)
+      if (parsedDepth !== undefined) payload.thinkingDepth = parsedDepth
     }
     return { hasLegacyKeys: true, payload }
   } catch {
@@ -145,7 +331,7 @@ function stripLegacyReadingHostKeys(): void {
   try {
     const rawText = window.localStorage.getItem(STORAGE_KEY)
     if (!rawText) return
-    const next = schema.parse(JSON.parse(rawText))
+    const next = parseReadingPreferencesLenient(parseJsonObject(rawText))
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     current = next
     for (const listener of listeners) listener()

@@ -1,7 +1,7 @@
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
 
-function projectOptions(projects: WorkspaceProject[]) {
+function projectOptions(projects: readonly WorkspaceProject[]) {
   return [
     { value: '', label: 'All workspaces' },
     ...projects.map(({ id, name }) => ({ value: id, label: name }))

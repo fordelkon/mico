@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillDocument } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillDocument } from '@mico/protocol'
 import {
   Badge,
   Button,
@@ -13,6 +13,7 @@ import {
   TabsList,
   TabsTrigger
 } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import { Check, Copy, FolderOpen, Pencil } from 'lucide-react'
 import * as React from 'react'
 
@@ -83,7 +84,7 @@ function SkillDetailDialog({
 
   React.useEffect(() => {
     let active = true
-    void window.api.skills.readDocument({ projectId, skillId: skill.id }).then(
+    void desktopApi.skills.readDocument({ projectId, skillId: skill.id }).then(
       (document) => {
         if (active) setResult({ revision, document })
       },

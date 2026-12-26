@@ -1,4 +1,5 @@
 import { Button, RadioSelect, Spinner, Textarea, Toggle } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import * as React from 'react'
 
@@ -21,7 +22,7 @@ function GeneralSettings(): React.JSX.Element {
   const [instructionsSaved, setInstructionsSaved] = React.useState(false)
   const pendingDraftRef = React.useRef<string | null>(null)
 
-  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const isMac = isMacPlatform()
   const closeToTrayTitle = isMac ? 'Keep running in menu bar' : 'Close to system tray'
   const closeToTrayHelp = isMac
     ? 'Keep Mico running in the menu bar when you close the window.'

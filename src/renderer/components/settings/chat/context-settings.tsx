@@ -1,7 +1,4 @@
-import {
-  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
-  resolveModelInputLimit
-} from '@mico/coding-agent/contracts'
+import { DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS, resolveModelInputLimit } from '@mico/protocol'
 import { Button, Toggle } from '@mico/ui'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'

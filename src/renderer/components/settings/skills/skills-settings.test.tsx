@@ -1,4 +1,5 @@
-import type { SkillCatalog } from '@mico/coding-agent/contracts'
+import type { SkillCatalog } from '@mico/protocol'
+import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import type { SkillsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import type { SkillSourceInfo, SkillValidationResult } from '@shared/ipc/schemas/skill-settings'
@@ -103,6 +104,7 @@ const preferences = {
 }
 
 beforeEach(() => {
+  resetWorkspaceStoreForTests()
   let current = PreferencesSchema.parse({ skills: {}, desktop: {}, agents: {}, workspace: {} })
   preferences.get.mockReset().mockImplementation(async () => current)
   preferences.update.mockReset().mockImplementation(async (patch) => {

@@ -9,380 +9,61 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-  Field,
-  FieldError,
-  FieldLabel,
   IconTooltipButton,
-  Input,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
   Spinner
 } from '@mico/ui'
-import {
-  MAX_SECRETS,
-  SecretDescriptionSchema,
-  type SecretEntry,
-  SecretNameSchema,
-  type SecretRequest,
-  SecretValueSchema,
-  type SecretView
-} from '@shared/ipc/schemas/secrets'
+import { MAX_SECRETS } from '@shared/ipc/schemas/secrets'
 import {
   ChevronRightIcon,
-  EyeIcon,
-  EyeOffIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   Trash2Icon,
   XIcon
 } from 'lucide-react'
-import * as React from 'react'
-import { cleanIpcMessage } from '../ipc-error'
+import type * as React from 'react'
+
 import {
   SettingsAlert,
-  SettingsHelpTip,
   SettingsPageShell,
   SettingsRowsSkeleton,
   SettingsSectionCard
 } from '../settings-shell'
-
-type EditorState = { mode: 'add' } | { mode: 'edit'; entry: SecretEntry }
+import { SecretEditorDialog } from './secret-editor-dialog'
+import { useSecretsSettings } from './use-secrets-settings'
 
 const SECRETS_VISIBLE_CAP = 10
 
-function SecretEditorDialog({
-  editor,
-  existingEntries,
-  saving,
-  error,
-  onClose,
-  onSave
-}: {
-  editor: EditorState
-  existingEntries: readonly SecretEntry[]
-  saving: boolean
-  error: string
-  onClose: () => void
-  onSave: (request: Extract<SecretRequest, { action: 'save' }>) => Promise<void>
-}): React.JSX.Element {
-  const isEditing = editor.mode === 'edit'
-  const editingEntry = isEditing ? editor.entry : undefined
-
-  const [name, setName] = React.useState(editingEntry?.name ?? '')
-  const [description, setDescription] = React.useState(editingEntry?.description ?? '')
-  const [value, setValue] = React.useState('')
-  const [visible, setVisible] = React.useState(false)
-  const [submitted, setSubmitted] = React.useState(false)
-
-  const parsedName = SecretNameSchema.safeParse(name)
-  const parsedDescription = SecretDescriptionSchema.safeParse(description)
-  const parsedValue = SecretValueSchema.safeParse(value)
-
-  const normalizedName = name.trim().toLowerCase()
-  const duplicateEntry =
-    normalizedName.length > 0
-      ? existingEntries.find(
-          (entry) => entry.name.toLowerCase() === normalizedName && entry.id !== editingEntry?.id
-        )
-      : undefined
-
-  const nameError = submitted
-    ? !parsedName.success
-      ? parsedName.error.issues[0]?.message
-      : duplicateEntry
-        ? `A secret named “${name.trim()}” already exists.`
-        : undefined
-    : undefined
-
-  const descriptionError =
-    submitted && !parsedDescription.success ? parsedDescription.error.issues[0]?.message : undefined
-
-  const valueError =
-    submitted && !parsedValue.success ? parsedValue.error.issues[0]?.message : undefined
-
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    setSubmitted(true)
-    if (
-      saving ||
-      !parsedName.success ||
-      !parsedDescription.success ||
-      !parsedValue.success ||
-      duplicateEntry
-    ) {
-      return
-    }
-    const request: Extract<SecretRequest, { action: 'save' }> = {
-      action: 'save',
-      name: parsedName.data,
-      description: parsedDescription.data,
-      value: parsedValue.data
-    }
-    if (editingEntry) {
-      request.id = editingEntry.id
-    }
-    void onSave(request)
-  }
-
-  return (
-    <Dialog
-      onOpenChange={(open) => {
-        if (!open && !saving) onClose()
-      }}
-      open
-    >
-      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-md">
-        <DialogHeader className="pb-4">
-          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
-            {isEditing ? 'Edit secret' : 'Add secret'}
-          </DialogTitle>
-          <DialogDescription>
-            Stored encrypted in your operating system keychain. Values cannot be viewed again after
-            saving.
-          </DialogDescription>
-        </DialogHeader>
-
-        <form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={handleSubmit}>
-          <DialogBody className="-mx-(--dialog-p) space-y-4 px-(--dialog-p) py-1">
-            <Field invalid={Boolean(nameError)}>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="secret-name">Name</FieldLabel>
-                <SettingsHelpTip
-                  content="Start with a letter or underscore. Use letters, numbers, periods, hyphens, or underscores."
-                  label="About secret name"
-                />
-              </div>
-              <Input
-                aria-invalid={Boolean(nameError) || undefined}
-                autoComplete="off"
-                className="font-mono"
-                disabled={saving}
-                id="secret-name"
-                ink={false}
-                maxLength={64}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="GITHUB_TOKEN"
-                spellCheck={false}
-                value={name}
-              />
-              <FieldError ink={false}>{nameError}</FieldError>
-            </Field>
-
-            <Field invalid={Boolean(descriptionError)}>
-              <FieldLabel htmlFor="secret-description">Description (optional)</FieldLabel>
-              <Input
-                aria-invalid={Boolean(descriptionError) || undefined}
-                disabled={saving}
-                id="secret-description"
-                ink={false}
-                maxLength={160}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="Personal access token for repository workflows"
-                value={description}
-              />
-              <FieldError ink={false}>{descriptionError}</FieldError>
-            </Field>
-
-            <Field invalid={Boolean(valueError)}>
-              <FieldLabel htmlFor="secret-value">Secret value</FieldLabel>
-              <InputGroup
-                aria-invalid={Boolean(valueError) || undefined}
-                className="border-border-subtle bg-surface-primary shadow-none"
-                ink={false}
-              >
-                <InputGroupInput
-                  aria-describedby={isEditing ? 'secret-value-rotation-help' : undefined}
-                  aria-invalid={Boolean(valueError) || undefined}
-                  autoComplete="off"
-                  className="font-mono"
-                  disabled={saving}
-                  id="secret-value"
-                  maxLength={8192}
-                  onChange={(event) => setValue(event.target.value)}
-                  placeholder={
-                    isEditing ? 'Enter new value to rotate secret' : 'Paste secret value'
-                  }
-                  spellCheck={false}
-                  type={visible ? 'text' : 'password'}
-                  value={value}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={visible ? 'Hide secret value' : 'Show secret value'}
-                    aria-pressed={visible}
-                    disabled={saving}
-                    ink={false}
-                    onClick={() => setVisible((current) => !current)}
-                    size="icon-xs"
-                  >
-                    {visible ? <EyeOffIcon /> : <EyeIcon />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              {isEditing ? (
-                <p
-                  className="text-[12px] leading-[1.45] text-text-tertiary"
-                  id="secret-value-rotation-help"
-                >
-                  {editingEntry?.hint
-                    ? `Stored value (${editingEntry.hint}) cannot be read back. Re-enter or paste a new value to save changes.`
-                    : 'Stored values cannot be read back. Re-enter or paste a new value to save changes.'}
-                </p>
-              ) : null}
-              <FieldError ink={false}>{valueError}</FieldError>
-            </Field>
-          </DialogBody>
-
-          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
-
-          <DialogFooter className="mt-4">
-            <Button
-              disabled={saving}
-              ink={false}
-              onClick={onClose}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              Cancel
-            </Button>
-            <Button disabled={saving} ink={true} size="sm" type="submit">
-              {saving ? <Spinner /> : null}
-              {isEditing ? 'Update secret' : 'Save secret'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 function SecretsSettings(): React.JSX.Element {
-  const [view, setView] = React.useState<SecretView>()
-  const [busy, setBusy] = React.useState(true)
-  const [error, setError] = React.useState('')
-  const [notice, setNotice] = React.useState('')
-  const [query, setQuery] = React.useState('')
-  const [showAllSecrets, setShowAllSecrets] = React.useState(false)
-  const [editor, setEditor] = React.useState<EditorState | null>(null)
-  const [dialogError, setDialogError] = React.useState('')
-  const [removing, setRemoving] = React.useState<SecretEntry | null>(null)
-  const [revision, reload] = React.useReducer((value: number) => value + 1, 0)
-
-  React.useEffect(() => {
-    let active = true
-    void window.api.secrets
-      .manage({ action: 'list' })
-      .then(
-        (result) => {
-          if (active) setView(result)
-        },
-        (reason) => {
-          if (active) {
-            setError(cleanIpcMessage(reason, 'Could not load secrets. Refresh to try again.'))
-          }
-        }
-      )
-      .finally(() => {
-        if (active) setBusy(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [revision])
-
-  const refresh = (): void => {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    reload()
-  }
-
-  const runMutation = async (
-    request: SecretRequest,
-    successNotice: string,
-    target: 'page' | 'dialog'
-  ): Promise<boolean> => {
-    setBusy(true)
-    setNotice('')
-    if (target === 'dialog') {
-      setDialogError('')
-    } else {
-      setError('')
-    }
-    try {
-      const next = await window.api.secrets.manage(request)
-      setView(next)
-      setNotice(successNotice)
-      return true
-    } catch (reason) {
-      const message = cleanIpcMessage(
-        reason,
-        'Could not update secrets. Check keychain access and try again.'
-      )
-      if (target === 'dialog') {
-        setDialogError(message)
-      } else {
-        setError(message)
-      }
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openAddDialog = (): void => {
-    setDialogError('')
-    setEditor({ mode: 'add' })
-  }
-
-  const openEditDialog = (entry: SecretEntry): void => {
-    setDialogError('')
-    setEditor({ mode: 'edit', entry })
-  }
-
-  const closeEditor = (): void => {
-    setDialogError('')
-    setEditor(null)
-  }
-
-  const handleSave = async (request: Extract<SecretRequest, { action: 'save' }>): Promise<void> => {
-    const ok = await runMutation(
-      request,
-      request.id ? `Updated secret “${request.name}”.` : `Saved secret “${request.name}”.`,
-      'dialog'
-    )
-    if (ok) {
-      setEditor(null)
-      setDialogError('')
-    }
-  }
-
-  const handleRemove = async (entry: SecretEntry): Promise<void> => {
-    const ok = await runMutation(
-      { action: 'remove', id: entry.id },
-      `Removed secret “${entry.name}”.`,
-      'page'
-    )
-    if (ok) {
-      setRemoving(null)
-    }
-  }
+  const {
+    view,
+    busy,
+    error,
+    notice,
+    query,
+    setQuery,
+    showAllSecrets,
+    toggleShowAllSecrets,
+    editor,
+    dialogError,
+    removing,
+    setRemoving,
+    refresh,
+    openAddDialog,
+    openEditDialog,
+    closeEditor,
+    handleSave,
+    handleRemove
+  } = useSecretsSettings()
 
   const entries = view?.entries ?? []
   const encryptionAvailable = view?.encryptionAvailable ?? false
@@ -628,7 +309,7 @@ function SecretsSettings(): React.JSX.Element {
                 <li className="flex justify-center px-4 py-2">
                   <Button
                     ink={false}
-                    onClick={() => setShowAllSecrets((prev) => !prev)}
+                    onClick={toggleShowAllSecrets}
                     size="xs"
                     type="button"
                     variant="ghost"

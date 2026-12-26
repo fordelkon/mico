@@ -1,4 +1,5 @@
 import { RadioSelect } from '@mico/ui'
+import { getDesktopApi } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
 import type * as React from 'react'
@@ -16,7 +17,7 @@ function CompactionSetting({
   const { patch } = usePreferences('desktop')
 
   const handleChange = (autoCompaction: DesktopSettings['autoCompaction']): void => {
-    if (window.api?.preferences) {
+    if (getDesktopApi()?.preferences) {
       void patch({ autoCompaction })
       return
     }

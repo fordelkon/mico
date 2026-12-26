@@ -1,11 +1,12 @@
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
+import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { DesktopApi, PreferencesAPI, TasksAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import type { ScheduledTaskView } from '@shared/ipc/schemas/tasks'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TasksSettings } from '../more/tasks-settings'
 import { AgentsSettings } from './agents-settings'
 import { PermissionsSettings } from './permissions-settings'
@@ -58,6 +59,9 @@ function createPreferencesFake(initial?: Partial<Preferences>) {
 }
 
 describe('Settings alignment UI', () => {
+  beforeEach(() => {
+    resetWorkspaceStoreForTests()
+  })
   it('user enables model approvals when configuring Permissions, then limits persist and reset restores manual review', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()

@@ -1,8 +1,13 @@
+import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import type { MemoryResult, ParsedMemoryRequest } from '@shared/ipc/schemas/memory'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { MemorySettings } from './memory-settings'
+
+beforeEach(() => {
+  resetWorkspaceStoreForTests()
+})
 
 it('user edits a project note when another revision exists, then the draft and error stay visible', async () => {
   const user = userEvent.setup()

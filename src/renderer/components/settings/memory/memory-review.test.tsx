@@ -1,3 +1,4 @@
+import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import type {
   MemoryItem,
   MemoryResult,
@@ -7,8 +8,12 @@ import type {
 } from '@shared/ipc/schemas/memory'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { MemorySettings } from './memory-settings'
+
+beforeEach(() => {
+  resetWorkspaceStoreForTests()
+})
 
 const settings = { automatic: true, project: true, fileReminders: true, topics: 3 }
 const note: MemoryItem = {

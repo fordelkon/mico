@@ -1,5 +1,6 @@
-import type { ModelReasoningCapabilities } from '@mico/coding-agent/contracts'
+import type { ModelReasoningCapabilities } from '@mico/protocol'
 import { Button, RadioSelect, Skeleton } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import {
   ChatModelSelector,
   getEligibleModels
@@ -29,7 +30,7 @@ function ThinkingDepthSetting(): React.JSX.Element | null {
     let active = true
     // The library selection updates optimistically. Query the committed model in main.
     void commitProviderDrafts()
-      .then(() => (active ? window.api.chat.getCapabilities() : null))
+      .then(() => (active ? desktopApi.chat.getCapabilities() : null))
       .then(
         (next) => {
           if (active) setCapabilities(next)

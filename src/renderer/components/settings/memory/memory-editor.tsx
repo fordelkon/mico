@@ -2,7 +2,7 @@ import type {
   MemoryEnforcement,
   MemoryKnowledgeClass,
   MemoryVerificationState
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import {
   Button,
   Dialog,
@@ -13,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  FieldError,
   FieldLabel,
   Input,
   RadioSelect,
@@ -28,7 +27,8 @@ import {
 import * as React from 'react'
 
 import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
-import { SettingsAdvancedDisclosure, SettingsAlert, SettingsHelpTip } from '../settings-shell'
+import { SettingsAlert, SettingsHelpTip } from '../settings-shell'
+import { MemoryEditorDetails } from './memory-editor-details'
 import { formatTimestamp, MemoryEvidence } from './memory-evidence'
 
 const MAX_CONTENT_BYTES = 4096
@@ -44,22 +44,6 @@ const statusOptions: readonly SegmentedOption<MemoryVerificationState>[] = [
   { value: 'verified', label: 'Verified' },
   { value: 'unverified', label: 'Unverified' },
   { value: 'rejected', label: 'Rejected' }
-]
-
-const memoryTypeOptions: readonly { value: '' | MemoryKnowledgeClass; label: string }[] = [
-  { value: '', label: 'Auto' },
-  { value: 'constraint', label: 'Rule' },
-  { value: 'procedural', label: 'Workflow' },
-  { value: 'belief', label: 'Fact' },
-  { value: 'preference', label: 'Preference' },
-  { value: 'episodic', label: 'Event' }
-]
-
-const ruleStrengthOptions: readonly { value: '' | MemoryEnforcement; label: string }[] = [
-  { value: '', label: 'Auto' },
-  { value: 'hard_guardrail', label: 'Strict rule' },
-  { value: 'default_policy', label: 'Default rule' },
-  { value: 'soft_style', label: 'Gentle preference' }
 ]
 
 function parseClauses(raw: string) {
@@ -128,9 +112,6 @@ function MemoryEditor({
   const [sourceQuote, setSourceQuote] = React.useState(item?.sourceQuote ?? '')
 
   const pinnedToggleId = React.useId()
-  const conditionsId = React.useId()
-  const exceptionsId = React.useId()
-  const quoteId = React.useId()
 
   const contentBytes = React.useMemo(() => new TextEncoder().encode(content).length, [content])
   const overLimit = contentBytes > MAX_CONTENT_BYTES
@@ -179,10 +160,10 @@ function MemoryEditor({
 
   return (
     <Dialog
-      open
       onOpenChange={(open) => {
         if (!open && !busy) onCancel()
       }}
+      open
     >
       <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] sm:max-w-lg">
         <DialogHeader className="pb-4">
@@ -205,9 +186,7 @@ function MemoryEditor({
                   className="w-full max-w-full justify-between [&_span]:truncate"
                   disabled={busy || Boolean(item) || !workspaceName}
                   ink={false}
-                  onValueChange={(next) => {
-                    setScope(next)
-                  }}
+                  onValueChange={setScope}
                   options={[
                     { value: 'user', label: 'User' },
                     {
@@ -387,8 +366,19 @@ function MemoryEditor({
               />
             </Field>
 
-            <SettingsAdvancedDisclosure
+            <MemoryEditorDetails
+              busy={busy}
+              conditionsError={conditionsError}
+              conditionsText={conditionsText}
               customizedCount={advancedCustomizedCount}
+              enforcement={enforcement}
+              exceptionsError={exceptionsError}
+              exceptionsText={exceptionsText}
+              knowledgeClass={knowledgeClass}
+              onConditionsChange={setConditionsText}
+              onEnforcementChange={setEnforcement}
+              onExceptionsChange={setExceptionsText}
+              onKnowledgeClassChange={setKnowledgeClass}
               onReset={() => {
                 setKnowledgeClass('')
                 setEnforcement('')
@@ -396,98 +386,16 @@ function MemoryEditor({
                 setExceptionsText('')
                 setSourceQuote('')
               }}
-              placement="dialog"
-              resetDisabled={busy}
-              resetLabel="Reset details"
-              title={
-                conditionsError || exceptionsError
-                  ? 'Details & rules · Check entries'
-                  : 'Details & rules'
-              }
-            >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field disabled={busy}>
-                  <FieldLabel>Memory type</FieldLabel>
-                  <RadioSelect
-                    aria-label="Memory type"
-                    className="w-full max-w-full justify-between [&_span]:truncate"
-                    disabled={busy}
-                    ink={false}
-                    onValueChange={setKnowledgeClass}
-                    options={memoryTypeOptions}
-                    value={knowledgeClass}
-                  />
-                </Field>
-                <Field disabled={busy}>
-                  <FieldLabel>Rule strength</FieldLabel>
-                  <RadioSelect
-                    aria-label="Rule strength"
-                    className="w-full max-w-full justify-between [&_span]:truncate"
-                    disabled={busy}
-                    ink={false}
-                    onValueChange={setEnforcement}
-                    options={ruleStrengthOptions}
-                    value={enforcement}
-                  />
-                </Field>
-              </div>
-
-              <Field invalid={Boolean(conditionsError)}>
-                <FieldLabel htmlFor={conditionsId}>Conditions (one per line, up to 8)</FieldLabel>
-                <Textarea
-                  aria-invalid={Boolean(conditionsError)}
-                  aria-describedby={conditionsError ? `${conditionsId}-error` : undefined}
-                  className="min-h-16 text-[13px]"
-                  disabled={busy}
-                  id={conditionsId}
-                  ink={false}
-                  onChange={(event) => setConditionsText(event.target.value)}
-                  placeholder="Only when modifying database migrations"
-                  value={conditionsText}
-                />
-                <FieldError id={`${conditionsId}-error`} ink={false}>
-                  {conditionsError}
-                </FieldError>
-              </Field>
-
-              <Field invalid={Boolean(exceptionsError)}>
-                <FieldLabel htmlFor={exceptionsId}>Exceptions (one per line, up to 8)</FieldLabel>
-                <Textarea
-                  aria-invalid={Boolean(exceptionsError)}
-                  aria-describedby={exceptionsError ? `${exceptionsId}-error` : undefined}
-                  className="min-h-16 text-[13px]"
-                  disabled={busy}
-                  id={exceptionsId}
-                  ink={false}
-                  onChange={(event) => setExceptionsText(event.target.value)}
-                  placeholder="Except throwaway prototype scripts"
-                  value={exceptionsText}
-                />
-                <FieldError id={`${exceptionsId}-error`} ink={false}>
-                  {exceptionsError}
-                </FieldError>
-              </Field>
-
-              <Field>
-                <FieldLabel htmlFor={quoteId}>Source quote (optional)</FieldLabel>
-                <Input
-                  disabled={busy}
-                  id={quoteId}
-                  ink={false}
-                  maxLength={320}
-                  onChange={(event) => setSourceQuote(event.target.value)}
-                  placeholder="Exact instruction or policy quote"
-                  value={sourceQuote}
-                />
-              </Field>
-            </SettingsAdvancedDisclosure>
+              onSourceQuoteChange={setSourceQuote}
+              sourceQuote={sourceQuote}
+            />
 
             {item ? (
               <div className="space-y-1.5 border-t border-border-hairline pt-3 text-xs text-text-secondary">
                 <p className="tabular-nums">
                   Version {item.revision} · Updated {formatTimestamp(item.updatedAt)}
                 </p>
-                <MemoryEvidence record={item} identity={item} projectId={projectId} />
+                <MemoryEvidence identity={item} projectId={projectId} record={item} />
                 {item.driftState && (
                   <p>
                     File check · {item.driftState}

@@ -1,4 +1,4 @@
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { ContextMeasurement } from '@mico/protocol'
 import {
   Badge,
   Button,
@@ -9,6 +9,7 @@ import {
   IconTooltipButton,
   RadioSelect
 } from '@mico/ui'
+import { getDesktopApi } from '@renderer/api'
 import { PROJECTION_BUCKETS } from '@renderer/components/chat/conversation/context-projection-shared'
 import type { SessionCacheDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { UsagePeriod, UsageRow } from '@shared/ipc/schemas/system-settings'
@@ -330,12 +331,12 @@ function SessionCacheCoverage({
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
-    if (!activeConversationId || !window.api?.sessions?.cacheDiagnostics) {
+    const cacheDiagnostics = getDesktopApi()?.sessions?.cacheDiagnostics
+    if (!activeConversationId || !cacheDiagnostics) {
       return
     }
     let active = true
-    void window.api.sessions
-      .cacheDiagnostics(activeConversationId)
+    void cacheDiagnostics(activeConversationId)
       .then((result) => {
         if (active) {
           setCacheState({ conversationId: activeConversationId, data: result })

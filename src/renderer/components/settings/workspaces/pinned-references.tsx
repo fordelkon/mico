@@ -15,6 +15,7 @@ import {
   Input,
   Textarea
 } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import {
@@ -72,7 +73,7 @@ function PinnedReferences({
     setPicking(true)
     setIssue(undefined)
     try {
-      const picked = await window.api.attachments.pickCodeDocuments()
+      const picked = await desktopApi.attachments.pickCodeDocuments()
       if (!picked.length) return
       if (items.length + picked.length > MAX_REFERENCES) {
         setIssue(`Choose fewer files. A workspace can have up to ${MAX_REFERENCES} references.`)

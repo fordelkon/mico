@@ -1,3 +1,4 @@
+import { desktopApi } from '@renderer/api'
 import type {
   SystemSettingsRequest,
   SystemSettingsResult,
@@ -25,7 +26,7 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
     let active = true
     const request: SystemSettingsRequest =
       page === 'usage' ? { action: 'usage', period } : { action: page }
-    void window.api.systemSettings
+    void desktopApi.systemSettings
       .manage(request)
       .then(
         (result) => {
@@ -59,7 +60,7 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
     setNotice('')
     let refreshing = false
     try {
-      const result = await window.api.systemSettings.manage(request)
+      const result = await desktopApi.systemSettings.manage(request)
       if (result.kind === 'action') {
         if (!result.completed) {
           if (request.action === 'open-folder')

@@ -1,15 +1,16 @@
+import { desktopApi, getDesktopApi } from '@renderer/api'
 import { BUILTIN_MCP_PRESETS } from '@shared/data/mcp-presets'
-import {
-  type McpAvailableRuntimes,
-  type McpMarketplaceRequest,
-  type McpMarketplaceResponse,
-  type McpSavedServer,
-  type McpServer,
-  McpServerSchema
+import type {
+  McpAvailableRuntimes,
+  McpMarketplaceRequest,
+  McpMarketplaceResponse,
+  McpSavedServer,
+  McpServer
 } from '@shared/ipc/schemas/mcp'
 import * as React from 'react'
 
 import { cleanIpcMessage } from '../ipc-error'
+import { validateMcpServer } from './mcp-validation'
 
 const EMPTY_RUNTIMES: McpAvailableRuntimes = {
   npx: false,
@@ -46,7 +47,7 @@ function useMcpServers(): McpServersState {
   const [servers, setServers] = React.useState<McpSavedServer[]>()
   const [busy, setBusy] = React.useState(true)
   const [error, setError] = React.useState('')
-  const fetchServers = React.useCallback((): Promise<McpSavedServer[]> => window.api.mcp.list(), [])
+  const fetchServers = React.useCallback((): Promise<McpSavedServer[]> => desktopApi.mcp.list(), [])
 
   const reload = React.useCallback(async (): Promise<void> => {
     setBusy(true)
@@ -81,7 +82,7 @@ function useMcpServers(): McpServersState {
     setBusy(true)
     setError('')
     try {
-      setServers(await window.api.mcp.remove(id))
+      setServers(await desktopApi.mcp.remove(id))
       return true
     } catch (cause) {
       setError(
@@ -95,8 +96,8 @@ function useMcpServers(): McpServersState {
 
   const toggleEnabled = React.useCallback(
     async (server: McpSavedServer, enabled: boolean): Promise<boolean> => {
-      const parsed = McpServerSchema.safeParse({ ...server, enabled } satisfies McpServer)
-      if (!parsed.success) {
+      const parsed = validateMcpServer({ ...server, enabled } satisfies McpServer)
+      if (!parsed.ok) {
         setError('Server configuration is invalid. Edit the server before changing its status.')
         return false
       }
@@ -104,7 +105,7 @@ function useMcpServers(): McpServersState {
       setBusy(true)
       setError('')
       try {
-        setServers(await window.api.mcp.save(parsed.data))
+        setServers(await desktopApi.mcp.save(parsed.data))
         return true
       } catch (cause) {
         setError(
@@ -129,12 +130,12 @@ function useMcpServers(): McpServersState {
           : [...server.allowedTools, toolName]
         : server.allowedTools.filter((name) => name !== toolName)
       const nextEnabled = nextAllowed.length > 0 ? server.enabled : false
-      const parsed = McpServerSchema.safeParse({
+      const parsed = validateMcpServer({
         ...server,
         allowedTools: nextAllowed,
         enabled: nextEnabled
       } satisfies McpServer)
-      if (!parsed.success) {
+      if (!parsed.ok) {
         setError('Server configuration is invalid. Edit the server before changing tool access.')
         return false
       }
@@ -142,7 +143,7 @@ function useMcpServers(): McpServersState {
       setBusy(true)
       setError('')
       try {
-        setServers(await window.api.mcp.save(parsed.data))
+        setServers(await desktopApi.mcp.save(parsed.data))
         return true
       } catch (cause) {
         setError(
@@ -160,11 +161,12 @@ function useMcpServers(): McpServersState {
   )
 
   const disconnect = React.useCallback(async (id: string): Promise<boolean> => {
-    if (!window.api?.mcp?.disconnect) return false
+    const disconnectApi = getDesktopApi()?.mcp?.disconnect
+    if (!disconnectApi) return false
     setBusy(true)
     setError('')
     try {
-      setServers(await window.api.mcp.disconnect(id))
+      setServers(await disconnectApi(id))
       return true
     } catch (cause) {
       setError(cleanIpcMessage(cause, 'Could not disconnect server session.'))
@@ -196,8 +198,9 @@ function useMcpMarketplace(): McpMarketplaceState {
     setError('')
 
     try {
-      const response: McpMarketplaceResponse = window.api?.mcp?.marketplace
-        ? await window.api.mcp.marketplace(request)
+      const marketplaceApi = getDesktopApi()?.mcp?.marketplace
+      const response: McpMarketplaceResponse = marketplaceApi
+        ? await marketplaceApi(request)
         : {
             servers: [...BUILTIN_MCP_PRESETS],
             source: 'builtin',

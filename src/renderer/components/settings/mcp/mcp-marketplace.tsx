@@ -34,6 +34,7 @@ import {
 import * as React from 'react'
 
 import { SettingsAlert, SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
+import { isSafeExternalUrl } from './mcp-validation'
 
 const MARKETPLACE_VISIBLE_CAP = 24
 const DISPLAYED_RUNTIMES = ['npx', 'uvx', 'docker'] as const
@@ -51,16 +52,6 @@ function primaryPackageArg(args?: readonly string[]): string {
     return trimmed.toLowerCase()
   }
   return ''
-}
-
-function isSafeExternalUrl(raw?: string): boolean {
-  if (!raw) return false
-  try {
-    const parsed = new URL(raw)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
-  } catch {
-    return false
-  }
 }
 
 /** Checks whether a marketplace entry matches an already-installed MCP server. */

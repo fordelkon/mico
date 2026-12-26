@@ -1,4 +1,5 @@
 import { Button, RadioSelect, Spinner } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import { getEligibleModels } from '@renderer/components/chat/composer/chat-model-selector'
 import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
@@ -72,7 +73,7 @@ function BackgroundModel({
     if (!selected || unavailable) return
     setTest({ status: 'testing' })
     try {
-      const metrics = await window.api.providers.testModel({
+      const metrics = await desktopApi.providers.testModel({
         configuration: custom
           ? toCustomProviderConfiguration(custom)
           : toBuiltinOllamaConfiguration(library.configurations.ollama),

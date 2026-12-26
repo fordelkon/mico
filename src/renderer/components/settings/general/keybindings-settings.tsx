@@ -12,6 +12,7 @@ import {
   Kbd,
   KbdGroup
 } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import { Search, X } from 'lucide-react'
 import * as React from 'react'
 
@@ -56,7 +57,7 @@ function KeybindingsSettings(): React.JSX.Element {
   const navigatePage = useSettingsNavigation()
   const [query, setQuery] = React.useState('')
 
-  const isMac = window.api?.windowControls?.platform === 'darwin'
+  const isMac = isMacPlatform()
   const mod = isMac ? '⌘' : 'Ctrl'
   const altMod = isMac ? '⌥' : 'Alt'
   const switchMod = isMac ? '⌘' : 'Alt'

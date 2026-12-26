@@ -1,4 +1,4 @@
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { ContextMeasurement } from '@mico/protocol'
 import * as React from 'react'
 
 import { ProvidersSettings } from './providers/providers-settings'

@@ -1,27 +1,5 @@
-/* Shared settings numeric stepper, gliding segmented control, and range slider derived from semantic tokens. */
-
-.settings-segmented {
-  position: relative;
-}
-
-.settings-segmented__thumb {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;
-  border-radius: 6px;
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-hairline);
-  will-change: transform, width, height;
-}
-
-.settings-segmented__thumb[data-animate="true"] {
-  transition:
-    transform 180ms var(--ll-ease-out),
-    width 180ms var(--ll-ease-out),
-    height 180ms var(--ll-ease-out);
-}
+/* Settings-specific range slider and legacy native numeric stepper styles (used by model-dialog.tsx).
+   Shared SegmentedControl and NumberField/NumberInput styles live in @mico/ui/styles/controls.css. */
 
 .settings-number {
   display: inline-flex;
@@ -298,18 +276,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-segmented__thumb,
-  .settings-segmented__thumb[data-animate="true"],
   .settings-number,
   .settings-number__step,
   .settings-number__step svg,
   .settings-number__clear,
   .settings-range::-webkit-slider-thumb {
     transition: none;
-  }
-
-  .settings-segmented__thumb {
-    will-change: auto;
   }
 
   .settings-number__step:not(:disabled):active svg,
