@@ -250,6 +250,34 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
         assertMcpToolArguments(tool, args, assertCurrent)
       }
 
+      const callWithData: NonNullable<McpTool['callWithData']> = async (args, signal) => {
+        assertCallable(args)
+        return pool.withConnection(
+          server,
+          revision,
+          protocolMode,
+          effectiveServerTimeout,
+          signal,
+          assertCurrent,
+          {
+            prepare: (connection, operationSignal, session) =>
+              revalidateToolCatalog({
+                connection,
+                operationSignal,
+                session,
+                catalog,
+                toolName: tool.name,
+                normalizedExpected,
+                isDestructive,
+                catalogTtlMs: getCatalogTtlMs(),
+                now
+              }),
+            dispatch: (connection, operationSignal) =>
+              connection.call(tool.name, args, tool.inputSchema, operationSignal)
+          }
+        )
+      }
+
       return {
         ...structuredClone(tool),
         serverId: server.id,
@@ -260,33 +288,8 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
         timeoutMs: effectiveServerTimeout,
         target: displayServerTarget(server),
         assertCallable,
-        call: async (args, signal) => {
-          assertCallable(args)
-          return pool.withConnection(
-            server,
-            revision,
-            protocolMode,
-            effectiveServerTimeout,
-            signal,
-            assertCurrent,
-            {
-              prepare: (connection, operationSignal, session) =>
-                revalidateToolCatalog({
-                  connection,
-                  operationSignal,
-                  session,
-                  catalog,
-                  toolName: tool.name,
-                  normalizedExpected,
-                  isDestructive,
-                  catalogTtlMs: getCatalogTtlMs(),
-                  now
-                }),
-              dispatch: (connection, operationSignal) =>
-                connection.call(tool.name, args, tool.inputSchema, operationSignal)
-            }
-          )
-        }
+        callWithData,
+        call: async (args, signal) => (await callWithData(args, signal)).text
       }
     })
 }

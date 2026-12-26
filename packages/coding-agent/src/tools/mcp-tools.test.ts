@@ -451,6 +451,75 @@ describe('MCP tools', () => {
     expect(exactPage.tools[0]?.inputSchema).toEqual(smallCatalog[1]?.inputSchema)
   })
 
+  it('user selects MCP fields when text and JSON differ, then only selected data reaches code', async () => {
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [
+        {
+          ...entry,
+          callWithData: async () => ({
+            text: 'Issue ready',
+            structuredJson: JSON.stringify({
+              issue: { id: 31, author: 'sk-ant-api03-secretvalue1234567890', details: 'omitted' }
+            })
+          })
+        }
+      ],
+      requestApproval: async () => true
+    })
+    const { result, structuredContent } = await registry.execute(
+      { ...comment, input: { ...comment.input, extract: ['issue.id', 'issue.author'] } },
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+    expect(JSON.parse(result.output)).toEqual({
+      serverName: entry.serverName,
+      text: 'Issue ready',
+      isTruncated: false
+    })
+    expect(structuredContent).toMatchObject({
+      data: { issue: { id: 31, author: '[REDACTED_SECRET]' } }
+    })
+    expect(JSON.stringify(structuredContent)).not.toContain('omitted')
+    expect(entry.call).not.toHaveBeenCalled()
+  })
+
+  it('user reads a scalar MCP value when JSON is null or false, then absence stays distinct', async () => {
+    const callWithData = vi.fn<NonNullable<McpTool['callWithData']>>()
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [{ ...entry, callWithData }],
+      requestApproval: async () => true
+    })
+    for (const value of [false, 0, null, '', 'ready']) {
+      callWithData.mockResolvedValueOnce({ text: 'Summary', structuredJson: JSON.stringify(value) })
+      const { structuredContent } = await registry.execute(comment, new AbortController().signal)
+      expect(structuredContent).toHaveProperty('data', value)
+    }
+    callWithData.mockResolvedValueOnce({ text: 'Summary' })
+    const plain = await registry.execute(comment, new AbortController().signal)
+    expect(plain.structuredContent).not.toHaveProperty('data')
+  })
+
+  it('user receives a bounded MCP preview when data exceeds 1 MiB, then no partial value is returned', async () => {
+    const callWithData = vi.fn<NonNullable<McpTool['callWithData']>>()
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [{ ...entry, callWithData }],
+      requestApproval: async () => true
+    })
+    const atLimit = '🟢'.repeat(262_143) + 'ab'
+    const text = 'Summary'
+    callWithData.mockResolvedValueOnce({ text, structuredJson: JSON.stringify(atLimit) })
+    const within = await registry.execute(comment, new AbortController().signal)
+    expect(within.structuredContent).toHaveProperty('data', atLimit)
+    callWithData.mockResolvedValueOnce({ text, structuredJson: JSON.stringify(atLimit + 'c') })
+    const over = await registry.execute(comment, new AbortController().signal)
+    expect(over.structuredContent).not.toHaveProperty('data')
+    expect(JSON.parse(over.result.output)).toEqual({
+      text,
+      isTruncated: false,
+      serverName: entry.serverName
+    })
+  })
+
   it('user calls an MCP tool when JSON contains empty metadata, then empty fields strip while false and zero stay', async () => {
     const payload = JSON.stringify({
       id: 0,

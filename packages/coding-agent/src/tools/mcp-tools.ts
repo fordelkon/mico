@@ -7,7 +7,7 @@ import { canonicalizeJson } from '../governance/policy/approval-format'
 import { renderMcpStubDeclarations } from '../governance/sandbox/code-mode/sdk-generator'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
-import { applyJsonFieldProjection } from './projection'
+import { applyJsonFieldProjection, parseStructuredJson } from './projection'
 import { redactSecrets } from '../governance/sandbox/secret-redactor'
 
 const MAX_OUTPUT_BYTES = 32 * 1024
@@ -107,6 +107,13 @@ const SearchInput = z.strictObject({
   format: z.enum(['json_schema', 'ts_stub']).optional()
 })
 
+interface McpToolCallResult {
+  /** Bounded text for the model-facing presenter. */
+  readonly text: string
+  /** Complete JSON after host binding redaction, independent of the text preview. */
+  readonly structuredJson?: string
+}
+
 interface McpTool {
   readonly serverId: string
   readonly serverName: string
@@ -125,6 +132,8 @@ interface McpTool {
   readonly assertCallable?: (args: JsonObject) => void | Promise<void>
   /** Recheck identity, current permissions and schema before sending the approved input. */
   readonly call: (args: JsonObject, signal: AbortSignal) => Promise<string>
+  /** Same checks and single dispatch as call, with an optional machine-readable result. */
+  readonly callWithData?: (args: JsonObject, signal: AbortSignal) => Promise<McpToolCallResult>
 }
 
 interface McpToolSource {
@@ -572,20 +581,6 @@ function catalogPage(
   return { output: JSON.stringify(pageObj), structuredContent: pageObj }
 }
 
-function parseStructuredJson(text: string): JsonObject | JsonValue[] | null {
-  const trimmed = text.trim()
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null
-  try {
-    const parsed = JsonValueSchema.safeParse(JSON.parse(trimmed))
-    if (!parsed.success) return null
-    const value = parsed.data
-    if (Array.isArray(value) || isJsonObject(value)) return value
-    return null
-  } catch {
-    return null
-  }
-}
-
 function isEmptyJsonFieldValue(value: JsonValue): boolean {
   if (value === null || value === '') return true
   if (Array.isArray(value)) return value.length === 0
@@ -792,16 +787,44 @@ type McpStructuredCallResult = {
 }
 
 // Measure the serialized envelope, including escaping, without ever slicing JSON.
+function readMcpData(
+  result: McpToolCallResult,
+  projectedText: string,
+  extract?: readonly string[]
+): JsonValue | undefined {
+  const { structuredJson } = result
+  // Text-only tools historically expose objects and arrays. Never infer data from a
+  // compacted preview or promote a plain text response like "123" to a number.
+  if (structuredJson === undefined) {
+    if (Buffer.byteLength(projectedText) > MAX_MCP_STRUCTURED_DATA_BYTES) return undefined
+    return parseStructuredJson(projectedText) ?? undefined
+  }
+  if (Buffer.byteLength(structuredJson) > MAX_MCP_STRUCTURED_DATA_BYTES) return undefined
+  let json = projectedText
+  if (structuredJson !== result.text) {
+    const safeJson = redactMcpSecrets(structuredJson).text
+    json = extract?.length ? applyJsonFieldProjection(safeJson, extract).text : safeJson
+  }
+  if (Buffer.byteLength(json) > MAX_MCP_STRUCTURED_DATA_BYTES) return undefined
+  try {
+    // Explicit MCP structured output can be any JSON value, including null.
+    const parsed = JsonValueSchema.safeParse(JSON.parse(json))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function toolResult(
   serverName: string,
   toolName: string,
-  rawText: string,
+  result: McpToolCallResult,
   maxInlineBytes: number,
   extract?: readonly string[],
   onSpillObservation?: McpSpillObservationHook
 ): McpStructuredCallResult {
   // Always redact secrets BEFORE field projection or spilling so leaked tokens never leave the firewall.
-  const preRedacted = redactMcpSecrets(rawText)
+  const preRedacted = redactMcpSecrets(result.text)
   const projected =
     extract && extract.length > 0
       ? applyJsonFieldProjection(preRedacted.text, extract)
@@ -822,10 +845,7 @@ function toolResult(
     }
   }
 
-  const redactedStructuredData =
-    Buffer.byteLength(projected.text, 'utf8') <= MAX_MCP_STRUCTURED_DATA_BYTES
-      ? parseStructuredJson(projected.text)
-      : parseStructuredJson(presented.text)
+  const redactedStructuredData = readMcpData(result, projected.text, extract)
 
   const buildEnvelope = (end: number): McpCallEnvelope => {
     // Do not leave half a supplementary character at the truncation boundary.
@@ -860,7 +880,7 @@ function toolResult(
     if (envelope.handle !== undefined) structured.handle = envelope.handle
     if (envelope.spillHint !== undefined) structured.spillHint = envelope.spillHint
     if (envelope.extractedPaths !== undefined) structured.extractedPaths = envelope.extractedPaths
-    if (redactedStructuredData !== null) structured.data = redactedStructuredData
+    if (redactedStructuredData !== undefined) structured.data = redactedStructuredData
     return structured
   }
 
@@ -1147,12 +1167,14 @@ function createMcpTools(
       const entry = resolve(input)
       try {
         signal.throwIfAborted()
-        const text = await entry.call(input.arguments, signal)
+        const result = entry.callWithData
+          ? await entry.callWithData(input.arguments, signal)
+          : { text: await entry.call(input.arguments, signal) }
         signal.throwIfAborted()
         const presented = toolResult(
           entry.serverName,
           entry.name,
-          text,
+          result,
           maxInlineBytes,
           input.extract,
           onSpillObservation
@@ -1190,6 +1212,7 @@ export {
   type McpPresenterOptions,
   type McpSpillObservationHook,
   type McpTool,
+  type McpToolCallResult,
   type McpToolSource,
   type McpToolsOptions
 }
