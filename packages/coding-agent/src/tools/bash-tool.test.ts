@@ -380,14 +380,26 @@ describe('bash tool', () => {
   it('user cancels a command with a background descendant when aborting, then the entire process group terminates', async () => {
     const { cwd } = await createContext()
     const controller = new AbortController()
-    const command =
-      "node -e \"const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); process.stdout.write(JSON.stringify({ parent: process.pid, child: child.pid })); setTimeout(() => {}, 30000)\""
+    // Report readiness only once the descendant requires SIGKILL on Unix.
+    await writeFile(
+      join(cwd, 'tree.cjs'),
+      `if (process.send) {
+        process.on('SIGTERM', () => {})
+        process.send('ready')
+        setTimeout(() => {}, 30_000)
+      } else {
+        const child = require('node:child_process').fork(__filename, [], { silent: true })
+        child.once('message', () => {
+          process.stdout.write(JSON.stringify({ parent: process.pid, child: child.pid }))
+        })
+      }`
+    )
     let output = ''
     const ready = Promise.withResolvers<void>()
     let childPid: number | undefined
 
     const pending = createBashTool().execute(
-      { command },
+      { command: 'node tree.cjs' },
       {
         cwd,
         toolCallId: 'bash-tree',
@@ -400,7 +412,7 @@ describe('bash tool', () => {
       }
     )
     const drained = pending.catch(() => undefined)
-    const cleanup = async () => {
+    commandCleanups.push(async () => {
       controller.abort()
       await drained
       if (childPid !== undefined) {
@@ -410,21 +422,19 @@ describe('bash tool', () => {
           // Already terminated.
         }
       }
-    }
-    commandCleanups.push(cleanup)
+    })
 
-    try {
-      await Promise.race([ready.promise, pending])
-      const pids: { parent: number; child: number } = JSON.parse(output)
-      childPid = pids.child
-      controller.abort()
-      await expect(pending).rejects.toThrow('Command aborted')
-      await removeTemporaryPaths()
-      expect(() => process.kill(pids.parent, 0)).toThrow(/ESRCH/)
-      expect(() => process.kill(pids.child, 0)).toThrow(/ESRCH/)
-    } finally {
-      await cleanup()
-    }
+    await Promise.race([ready.promise, pending])
+    const pids: { parent: number; child: number } = JSON.parse(output)
+    childPid = pids.child
+    controller.abort()
+    await expect(pending).rejects.toThrow('Command aborted')
+    // The shell can exit before the OS reaps the processes it started.
+    await vi.waitFor(() => {
+      expect(() => process.kill(pids.parent, 0), `Parent PID ${pids.parent}`).toThrow(/ESRCH/)
+      expect(() => process.kill(pids.child, 0), `Child PID ${pids.child}`).toThrow(/ESRCH/)
+    })
+    childPid = undefined
   })
 
   it.each([
