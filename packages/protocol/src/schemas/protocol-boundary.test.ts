@@ -201,9 +201,12 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     )
   })
 
-  it('user validates approval grants and digests when responding to permissions, then missing grants and bad digests reject', () => {
-    const valid = PermissionResponseSchema.parse({
-      approvalId: SAMPLE_UUID,
+  it.each([
+    { decision: 'allow' },
+    { decision: 'deny' },
+    { decision: 'allow_session_rule', sessionRule: { scope: 'bash_prefix', value: 'pnpm test' } },
+    { decision: 'modify_and_allow', modifiedInput: { command: 'pnpm test' } },
+    {
       decision: 'allow_grant',
       grant: {
         scope: 'workspace',
@@ -211,16 +214,32 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
         matcherValue: 'github:create_issue',
         schemaDigest: SAMPLE_SHA256
       }
-    })
-    expect(valid.grant?.schemaDigest).toBe(SAMPLE_SHA256)
+    }
+  ])(
+    'user selects $decision when reviewing a tool, then the reply preserves the decision and its scope',
+    (decision) => {
+      const reply = { approvalId: SAMPLE_UUID, ...decision }
+      expect(PermissionResponseSchema.parse(reply)).toEqual(reply)
+    }
+  )
 
-    expect(
-      PermissionResponseSchema.safeParse({
-        approvalId: SAMPLE_UUID,
-        decision: 'allow_grant'
-      }).success
-    ).toBe(false)
+  it.each([
+    ['allow_session_rule', 'sessionRule'],
+    ['modify_and_allow', 'modifiedInput'],
+    ['allow_grant', 'grant']
+  ])(
+    'user selects %s when %s is missing, then the reply identifies the missing field',
+    (decision, field) => {
+      expect(
+        PermissionResponseSchema.safeParse({ approvalId: SAMPLE_UUID, decision })
+      ).toMatchObject({
+        success: false,
+        error: { issues: [{ path: [field] }] }
+      })
+    }
+  )
 
+  it('user reviews MCP permissions when a worker requests a grant, then valid digests survive and malformed ones fail', () => {
     expect(
       PermissionResponseSchema.safeParse({
         approvalId: SAMPLE_UUID,
@@ -391,8 +410,14 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     expectTypeOf<z.infer<typeof SerializedIpcErrorSchema>>().toEqualTypeOf<SerializedIpcError>()
     expectTypeOf<z.infer<typeof AgentHostCommandSchema>>().toEqualTypeOf<AgentHostCommand>()
     expectTypeOf<z.infer<typeof AgentHostEventSchema>>().toEqualTypeOf<AgentHostEvent>()
-    expectTypeOf<z.infer<typeof ChatMessageSchema>>().toEqualTypeOf<ChatMessage>()
-    expectTypeOf<z.infer<typeof ChatToolTracePartSchema>>().toEqualTypeOf<ChatToolTracePart>()
+    // Trace variants use intersections in the public types and flat objects in the schemas.
+    type MutuallyAssignable<A, B> = [A, B] extends [B, A] ? true : false
+    expectTypeOf<
+      MutuallyAssignable<z.infer<typeof ChatMessageSchema>, ChatMessage>
+    >().toEqualTypeOf<true>()
+    expectTypeOf<
+      MutuallyAssignable<z.infer<typeof ChatToolTracePartSchema>, ChatToolTracePart>
+    >().toEqualTypeOf<true>()
     expectTypeOf<z.infer<typeof CodeModeInputSchema>>().toEqualTypeOf<CodeModeInput>()
     expectTypeOf<z.infer<typeof ToolOutputSchemaSchema>>().toEqualTypeOf<ToolOutputSchema>()
     expectTypeOf<
@@ -437,7 +462,9 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     expectTypeOf<z.infer<typeof PermissionResponseSchema>>().toEqualTypeOf<PermissionResponse>()
     expectTypeOf<z.infer<typeof ToolPermissionDataSchema>>().toEqualTypeOf<ToolPermissionData>()
     expectTypeOf<z.infer<typeof SessionSummarySchema>>().toEqualTypeOf<SessionSummary>()
-    expectTypeOf<z.infer<typeof PersistedSessionSchema>>().toEqualTypeOf<PersistedSession>()
+    expectTypeOf<
+      MutuallyAssignable<z.infer<typeof PersistedSessionSchema>, PersistedSession>
+    >().toEqualTypeOf<true>()
     expectTypeOf<z.infer<typeof ResearchInputSchema>>().toEqualTypeOf<ResearchInput>()
     expectTypeOf<z.infer<typeof ResearchResultsSchema>>().toEqualTypeOf<ResearchResult[]>()
     expectTypeOf<z.infer<typeof SkillCatalogSchema>>().toEqualTypeOf<SkillCatalog>()
@@ -472,7 +499,6 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     expectTypeOf<z.infer<typeof ToolOutputDeltaDataSchema>>().toEqualTypeOf<ToolOutputDeltaData>()
     expectTypeOf<z.infer<typeof TurnStartRequestSchema>>().toEqualTypeOf<TurnStartRequest>()
     expectTypeOf<z.infer<typeof TurnStreamEventSchema>>().toEqualTypeOf<TurnStreamEvent>()
-    expect(AGENT_HOST_PROTOCOL_VERSION).toBe(1)
   })
 })
 

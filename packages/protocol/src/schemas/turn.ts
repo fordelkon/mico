@@ -42,7 +42,7 @@ const TurnStartRequestSchema = z.object({
   retryRunId: z.string().trim().min(1).optional()
 }) satisfies z.ZodType<TurnStartRequest>
 
-const TurnStreamEventSchema: z.ZodType<TurnStreamEvent> = z.discriminatedUnion('type', [
+const TurnStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('steering'),
     requestId: TurnRequestIdSchema,
@@ -83,7 +83,7 @@ const TurnStreamEventSchema: z.ZodType<TurnStreamEvent> = z.discriminatedUnion('
   }),
   z.object({ type: z.literal('cancelled'), requestId: TurnRequestIdSchema }),
   z.object({ type: z.literal('finish'), requestId: TurnRequestIdSchema })
-])
+]) satisfies z.ZodType<TurnStreamEvent>
 
 export {
   ToolOutputDeltaDataSchema,

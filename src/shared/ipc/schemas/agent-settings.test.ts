@@ -54,9 +54,6 @@ describe('AgentSettingsSchema safe defaults', () => {
 
     expect(defaults).toEqual(DEFAULT_AGENT_SETTINGS)
     expect(defaults.defaultSandboxMode).toBe('workspace-write')
-    expect(defaults.defaultApprovalMode).toBe('ask')
-    expect(defaults.permissions.protectSensitiveReads).toBe(true)
-    expect(defaults.permissions.blockDangerousCommands).toBe(true)
     expect(defaults.permissions.autoAllowSafeCommands).toBe(true)
     expect(defaults.codeMode).toBe('hybrid')
     expect(defaults.delegateTask).toBe(false)

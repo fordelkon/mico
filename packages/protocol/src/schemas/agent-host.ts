@@ -53,7 +53,7 @@ const AgentHostCommandSchema = z.discriminatedUnion('type', [
   })
 ]) satisfies z.ZodType<AgentHostCommand>
 
-const AgentHostEventSchema: z.ZodType<AgentHostEvent> = z.discriminatedUnion('type', [
+const AgentHostEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('ready'),
     protocolVersion: AgentHostProtocolVersionSchema
@@ -93,6 +93,6 @@ const AgentHostEventSchema: z.ZodType<AgentHostEvent> = z.discriminatedUnion('ty
     error: SerializedIpcErrorSchema,
     fatal: z.boolean().optional()
   })
-])
+]) satisfies z.ZodType<AgentHostEvent>
 
 export { AgentHostCommandSchema, AgentHostEventSchema, AgentHostProtocolVersionSchema }

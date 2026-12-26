@@ -164,37 +164,30 @@ describe('Agents IPC schemas', () => {
     ).toBe(false)
   })
 
-  it('user steers, wraps up, aborts, or resumes a subagent when validating control IPC schemas, then strict boundaries enforce inputs', () => {
-    expect(
-      AgentsSteerRequestSchema.parse({
-        sessionId: 'session-1',
-        runId: 'srun-1',
+  it.each([
+    ['steer', AgentsSteerRequestSchema],
+    ['resume', AgentsResumeRequestSchema]
+  ] as const)(
+    'user sends a %s request when controlling a worker, then blank messages and short timeouts are rejected',
+    (_, schema) => {
+      const target = { sessionId: 'session-1', runId: 'srun-1' }
+      const request = {
+        ...target,
         message: 'Focus on the failing test.',
         wait: true,
         timeoutMs: 30_000
+      }
+      expect(schema.parse(request)).toEqual(request)
+      expect(schema.parse({ ...target, message: ' Continue ' })).toEqual({
+        ...target,
+        message: 'Continue'
       })
-    ).toEqual({
-      sessionId: 'session-1',
-      runId: 'srun-1',
-      message: 'Focus on the failing test.',
-      wait: true,
-      timeoutMs: 30_000
-    })
-    expect(
-      AgentsSteerRequestSchema.safeParse({
-        sessionId: 'session-1',
-        runId: 'srun-1',
-        message: '   '
-      }).success
-    ).toBe(false)
-    expect(
-      AgentsSteerRequestSchema.safeParse({
-        sessionId: 'session-1',
-        runId: 'srun-1',
-        message: 'hi',
-        timeoutMs: 500
-      }).success
-    ).toBe(false)
+      expect(schema.safeParse({ ...target, message: '   ' }).success).toBe(false)
+      expect(schema.safeParse({ ...request, timeoutMs: 500 }).success).toBe(false)
+    }
+  )
+
+  it('user controls a subagent when work is running, then IPC preserves steering and stop details', () => {
     expect(
       AgentsSteerResponseSchema.parse({
         runId: 'srun-1',
@@ -251,25 +244,6 @@ describe('Agents IPC schemas', () => {
       state: 'aborted',
       worktreeDiscarded: true
     })
-
-    expect(
-      AgentsResumeRequestSchema.parse({
-        sessionId: 'session-1',
-        runId: 'srun-1',
-        message: 'Also add regression coverage for empty diffs.'
-      })
-    ).toEqual({
-      sessionId: 'session-1',
-      runId: 'srun-1',
-      message: 'Also add regression coverage for empty diffs.'
-    })
-    expect(
-      AgentsResumeRequestSchema.safeParse({
-        sessionId: 'session-1',
-        runId: 'srun-1',
-        message: ''
-      }).success
-    ).toBe(false)
   })
 
   it('user inspects, merges, or discards a subagent worktree when validating worktree IPC schemas, then path escapes reject and results round-trip', () => {

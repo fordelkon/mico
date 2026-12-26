@@ -110,7 +110,7 @@ const ChatToolTracePresentationSchema: z.ZodType<ChatToolTracePresentation> = z.
   ]
 )
 
-const ChatToolTracePartSchema: z.ZodType<ChatToolTracePart> = z.union([
+const ChatToolTracePartSchema = z.union([
   z.object({
     type: z.literal('tool-trace'),
     toolCallId: z.string().trim().min(1).max(200),
@@ -129,7 +129,7 @@ const ChatToolTracePartSchema: z.ZodType<ChatToolTracePart> = z.union([
     state: z.literal('output-error'),
     errorText: z.string().trim().min(1).max(500)
   })
-])
+]) satisfies z.ZodType<ChatToolTracePart>
 
 const ChatMessagePartsSchema = z
   .array(
@@ -163,7 +163,7 @@ const ChatMessageObjectSchema = z.object({
   providerMetadata: z.custom<ProviderMetadata>().optional()
 })
 
-const ChatMessageSchema: z.ZodType<ChatMessage> = ChatMessageObjectSchema.refine(
+const ChatMessageSchema = ChatMessageObjectSchema.refine(
   (message) =>
     message.role === 'assistant' || message.parts.every((part) => part.type !== 'data-steering'),
   { message: 'Only assistant output can contain steering markers.' }
@@ -171,7 +171,7 @@ const ChatMessageSchema: z.ZodType<ChatMessage> = ChatMessageObjectSchema.refine
   (message) =>
     message.role === 'user' || message.parts.every((part) => part.type !== 'data-skill-invocation'),
   { message: 'Only user messages may invoke skills.' }
-)
+) satisfies z.ZodType<ChatMessage>
 
 const ChatUserMessageSchema: z.ZodType<ChatUserMessage> = ChatMessageObjectSchema.extend({
   role: z.literal('user')
