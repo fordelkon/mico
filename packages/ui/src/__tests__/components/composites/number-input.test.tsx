@@ -125,12 +125,11 @@ describe('NumberInput', () => {
     expect(onCommit).not.toHaveBeenCalled()
   })
 
-  it('user steps and clears a nullable number when starting empty, then value commits and resets to null', async () => {
-    const user = userEvent.setup()
+  function renderNullableBudget(initialValue: number | null) {
     const committed: Array<number | null> = []
 
     function NullableHarness(): React.JSX.Element {
-      const [budget, setBudget] = React.useState<number | null>(null)
+      const [budget, setBudget] = React.useState(initialValue)
       return (
         <NumberInput
           aria-label="Budget cap"
@@ -154,7 +153,12 @@ describe('NumberInput', () => {
 
     render(<NullableHarness />)
 
-    const input = screen.getByRole('spinbutton', { name: 'Budget cap' })
+    return { committed, input: screen.getByRole('spinbutton', { name: 'Budget cap' }) }
+  }
+
+  it('user steps and clears a nullable number when starting empty, then value commits and resets to null', async () => {
+    const user = userEvent.setup()
+    const { committed, input } = renderNullableBudget(null)
     const inc = screen.getByRole('button', { name: 'Increase Budget cap' })
     const dec = screen.getByRole('button', { name: 'Decrease Budget cap' })
 
@@ -170,6 +174,22 @@ describe('NumberInput', () => {
     await user.click(screen.getByRole('button', { name: 'Reset budget cap to Auto' }))
     expect(input).toHaveValue('')
     expect(committed).toEqual([48_000, null])
+  })
+
+  it('user tabs to the reset button when a budget is set, then Enter clears it exactly once', async () => {
+    const user = userEvent.setup()
+    const { committed, input } = renderNullableBudget(48_000)
+    expect(input).toHaveValue('48000')
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Reset budget cap to Auto' })).toHaveFocus()
+    expect(committed).toEqual([])
+
+    await user.keyboard('{Enter}')
+    expect(committed).toEqual([null])
+    expect(input).toHaveValue('')
+    expect(input).not.toHaveAttribute('aria-valuenow')
+    expect(screen.queryByRole('button', { name: 'Reset budget cap to Auto' })).toBeNull()
   })
 
   it('user presses Escape when editing a draft number, then uncommitted input reverts', async () => {
