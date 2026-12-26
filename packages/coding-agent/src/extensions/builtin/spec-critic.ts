@@ -14,7 +14,7 @@ import {
 } from '@mico/ai-providers'
 import { defineExtension, type Extension } from '../types'
 import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
-import { resolveWorkspacePath } from '../../tools/path-policy'
+import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import {
   BashCommandInputSchema,
   hasMaskedExitCode,

@@ -1,4 +1,4 @@
-import { createWorkspaceTools } from '../workspace-tools'
+import { createWorkspaceTools } from '../../runtime/workspace-tools'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 

@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../contracts'
+import type { ChatMessage } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 import {
   getMessageText,

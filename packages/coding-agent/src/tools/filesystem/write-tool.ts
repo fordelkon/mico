@@ -19,7 +19,7 @@ import {
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
 import { defaultEditOperations, defaultWriteOperations, type WriteOperations } from '../operations'
-import { resolveWorkspacePath } from '../path-policy'
+import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import { checkWrittenFileSyntax } from './syntax-check'
 
 const WriteInputSchema = z.strictObject({

@@ -17,8 +17,8 @@ import {
   isSensitiveCredentialPath,
   resolveWorkspacePath,
   SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS
-} from '../path-policy'
-import { ToolPermissionDeniedError } from '../permissions'
+} from '../../workspace/fs/path-policy'
+import { ToolPermissionDeniedError } from '../../governance/policy'
 import { truncateLine } from '../truncate'
 
 const MAX_GREP_LINE_CHARS = 500

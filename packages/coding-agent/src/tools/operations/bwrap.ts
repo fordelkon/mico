@@ -2,7 +2,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
-import { isProtectedWorkspaceFileName, normalizePolicySegment } from '../path-policy'
+import {
+  isProtectedWorkspaceFileName,
+  normalizePolicySegment
+} from '../../workspace/fs/path-policy'
 import {
   PROTECTED_FILES,
   PROTECTED_SEGMENT_SEQUENCES,

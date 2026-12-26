@@ -56,6 +56,56 @@ type ToolHookOptions = {
 
 const DEFAULT_HOOK_TIMEOUT_MS = 10_000
 const DEFAULT_BEFORE_HOOK_ASK_REASON = 'A beforeToolCall hook requires your approval.'
+const HOOK_SELECTOR_FIELDS = ['server', 'serverId', 'session_id', 'environment_id'] as const
+
+function jsonValuesEqual(left: JsonValue, right: JsonValue): boolean {
+  if (Object.is(left, right)) return true
+  if (left === null || right === null) return false
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1) {
+      if (!jsonValuesEqual(left[index], right[index])) return false
+    }
+    return true
+  }
+  if (
+    !Array.isArray(left) &&
+    !Array.isArray(right) &&
+    left instanceof Object &&
+    right instanceof Object
+  ) {
+    const leftKeys = Object.keys(left)
+    const rightKeys = Object.keys(right)
+    if (leftKeys.length !== rightKeys.length) return false
+    for (const key of leftKeys) {
+      if (!Object.hasOwn(right, key)) return false
+      if (!jsonValuesEqual(left[key], right[key])) return false
+    }
+    return true
+  }
+  return false
+}
+
+/**
+ * Codex `preserveHookSelector` invariant: if the original tool input specified a routing selector
+ * (`server`, `serverId`, `session_id`, `environment_id`), an interceptor input rewrite MUST NOT
+ * alter or strip that selector to silently redirect execution to a different MCP server, terminal
+ * session, or environment. Returns a clear rejection message on violation, or `null` when intact.
+ */
+function preserveHookSelector(originalInput: ToolInput, modifiedInput: ToolInput): string | null {
+  for (const field of HOOK_SELECTOR_FIELDS) {
+    if (!Object.hasOwn(originalInput, field) || originalInput[field] === undefined) {
+      continue
+    }
+    if (!Object.hasOwn(modifiedInput, field) || modifiedInput[field] === undefined) {
+      return `Tool call blocked: beforeToolCall interceptor cannot strip routing selector "${field}".`
+    }
+    if (!jsonValuesEqual(originalInput[field], modifiedInput[field])) {
+      return `Tool call blocked: beforeToolCall interceptor cannot alter routing selector "${field}".`
+    }
+  }
+  return null
+}
 
 function resolveHookTimeoutMs(timeoutMs?: number): number {
   if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) return timeoutMs
@@ -128,6 +178,10 @@ async function resolveBeforeToolCall(
     }
     if (decision?.action === 'modify') {
       const frozenInput = freezeInput(decision.input)
+      const selectorViolation = preserveHookSelector(snapshot.input, frozenInput)
+      if (selectorViolation !== null) {
+        return { kind: 'block', reason: selectorViolation }
+      }
       return decision.askReason !== undefined
         ? { kind: 'modify', input: frozenInput, askReason: decision.askReason }
         : { kind: 'modify', input: frozenInput }
@@ -202,7 +256,9 @@ async function applyAfterToolCall(
 }
 
 export {
+  HOOK_SELECTOR_FIELDS,
   applyAfterToolCall,
+  preserveHookSelector,
   resolveBeforeToolCall,
   snapshotToolCall,
   type AfterToolCallContext,

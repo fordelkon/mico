@@ -4,21 +4,21 @@ import {
   createEmptyTaskGraphSnapshot,
   getReadyTaskNodes,
   READ_TASK_GRAPH,
-  TaskGraphNodeSchema,
-  TaskGraphNodeStatusSchema,
-  TaskGraphNodeUpsertSchema,
-  TaskGraphSnapshotSchema,
-  TaskGraphUpdateInputSchema,
-  UPDATE_TASK_GRAPH,
-  validateAndApplyTaskGraphUpdate,
   type TaskGraphErrorCode,
   type TaskGraphNode,
+  TaskGraphNodeSchema,
   type TaskGraphNodeStatus,
+  TaskGraphNodeStatusSchema,
   type TaskGraphNodeUpsert,
+  TaskGraphNodeUpsertSchema,
   type TaskGraphSnapshot,
+  TaskGraphSnapshotSchema,
   type TaskGraphUpdateInput,
-  type TaskGraphUpdateResult
-} from '../contracts/task-graph'
+  TaskGraphUpdateInputSchema,
+  type TaskGraphUpdateResult,
+  UPDATE_TASK_GRAPH,
+  validateAndApplyTaskGraphUpdate
+} from '@mico/protocol/schemas'
 import { defineAgentTool, ToolValidationError, type AgentTool } from './contract'
 
 const ReadTaskGraphInputSchema = z.strictObject({})

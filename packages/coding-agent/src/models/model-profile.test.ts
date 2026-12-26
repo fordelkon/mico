@@ -1,8 +1,8 @@
 import type { ChatProviderConfiguration } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import type { ExecutionProfileSnapshot } from '../contracts'
+import type { ExecutionProfileSnapshot } from '@mico/protocol'
 import { SessionModelProfile, type SessionModels } from './model-profile'
-import type { SessionProfileStore } from '../session/session-store'
+import type { SessionProfileStore } from '../ports'
 
 const sessionId = 'session'
 const originalProfile: ExecutionProfileSnapshot = {

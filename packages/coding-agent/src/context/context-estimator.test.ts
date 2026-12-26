@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import type { ContextMeasurement, ContextTokenBreakdown } from '../contracts'
+import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
 import {
   addContextMeasurementBucket,
   estimateInputTokens,

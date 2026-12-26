@@ -22,23 +22,23 @@
  */
 import * as z from 'zod'
 import {
-  MemoryCategorySchema,
-  MemoryDriftStateSchema,
-  MemoryEnforcementSchema,
-  MemoryKnowledgeClassSchema,
-  MemoryScopeSchema,
-  MemoryTaintLevelSchema,
-  MemoryTaskPhaseSchema,
-  MemoryVerificationStateSchema,
   type MemoryCategory,
+  MemoryCategorySchema,
   type MemoryDriftState,
+  MemoryDriftStateSchema,
   type MemoryEnforcement,
+  MemoryEnforcementSchema,
   type MemoryKnowledgeClass,
+  MemoryKnowledgeClassSchema,
   type MemoryScope,
+  MemoryScopeSchema,
   type MemoryTaintLevel,
+  MemoryTaintLevelSchema,
   type MemoryTaskPhase,
-  type MemoryVerificationState
-} from '../contracts/memory'
+  MemoryTaskPhaseSchema,
+  type MemoryVerificationState,
+  MemoryVerificationStateSchema
+} from '@mico/protocol/schemas'
 
 const MAX_MEMORY_CONTENT_BYTES = 4 * 1024
 const MAX_MEMORY_SEARCH_BYTES = 16 * 1024

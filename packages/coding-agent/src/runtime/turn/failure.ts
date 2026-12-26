@@ -1,4 +1,4 @@
-import type { TurnFailure } from '../../contracts'
+import type { TurnFailure } from '@mico/protocol'
 import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import { ModelSelectionError } from '../../models/model-selection'
@@ -6,6 +6,8 @@ import { ModelSelectionError } from '../../models/model-selection'
 class SkillInvocationError extends Error {}
 
 class ContextAdmissionError extends Error {}
+
+class ResponseValidationError extends Error {}
 
 /** An application policy limit, independent of any provider's actual context capacity. */
 class ContextBudgetExceeded extends ContextAdmissionError {
@@ -28,6 +30,7 @@ function toTurnFailure(error: Error): TurnFailure {
   if (
     error instanceof SkillInvocationError ||
     error instanceof ContextAdmissionError ||
+    error instanceof ResponseValidationError ||
     error instanceof ToolLoopError
   )
     return { code: 'provider_error', message: error.message }
@@ -52,4 +55,10 @@ function providerFailureMessage(error: Error): string {
   return "Couldn't generate a response. Please try again."
 }
 
-export { ContextAdmissionError, ContextBudgetExceeded, SkillInvocationError, toTurnFailure }
+export {
+  ContextAdmissionError,
+  ContextBudgetExceeded,
+  ResponseValidationError,
+  SkillInvocationError,
+  toTurnFailure
+}

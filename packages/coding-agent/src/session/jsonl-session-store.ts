@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
-import type { ChatMessage } from '../contracts/chat'
+import type { ChatMessage } from '@mico/protocol'
 import {
   type AbandonedBranchCollection,
   type BranchOptions,

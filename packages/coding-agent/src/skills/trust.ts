@@ -1,4 +1,4 @@
-import type { SkillTrustGrade } from '../contracts/skills'
+import type { SkillTrustGrade } from '@mico/protocol'
 
 interface SkillTrustFinding {
   readonly rule: string

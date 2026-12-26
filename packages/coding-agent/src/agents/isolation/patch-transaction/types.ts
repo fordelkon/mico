@@ -1,0 +1,75 @@
+import type { LocalBashSandboxMode } from '../../../tools/operations/types'
+import type { AntiCheatViolation } from '../../../verification/anti-cheat'
+import type { RuntimeVerdictReceipt } from '../../../verification/receipt'
+
+const DEFAULT_VERIFY_TIMEOUT_MS = 120_000
+
+interface PatchVerifyCommandResult {
+  readonly exitCode: number | null
+  readonly stdout: string
+  readonly stderr: string
+  readonly timedOut?: boolean
+}
+
+interface ExecutePatchTransactionInput {
+  readonly mainCwd: string
+  readonly worktreePath: string
+  readonly baseFileHashes: ReadonlyMap<string, string>
+  readonly ownedPaths?: readonly string[]
+  readonly verifyCommand?: string
+  readonly verifyTimeoutMs?: number
+  readonly verifySandboxMode?: LocalBashSandboxMode
+  readonly verifySandboxFailClosed?: boolean
+  readonly verifyDenyNetwork?: boolean
+  readonly requiredChecks?: readonly string[]
+  readonly scenarioId?: string
+  readonly gitExecutable?: string
+  readonly now?: () => number
+  readonly runVerifyCommand?: (
+    command: string,
+    cwd: string,
+    timeoutMs: number
+  ) => Promise<PatchVerifyCommandResult>
+}
+
+type PatchTransactionFailureStage =
+  | 'extract_security_gate'
+  | 'base_currency_check'
+  | 'backup_snapshot'
+  | 'apply_failed'
+  | 'verify_failed'
+  | 'receipt_invalid'
+
+type PatchTransactionResult =
+  | {
+      readonly committed: true
+      readonly rolledBack: false
+      readonly stage: 'committed'
+      readonly appliedFiles: readonly string[]
+      readonly addedFiles: readonly string[]
+      readonly modifiedFiles: readonly string[]
+      readonly deletedFiles: readonly string[]
+      readonly receipt: RuntimeVerdictReceipt
+      readonly verifyResult?: PatchVerifyCommandResult
+    }
+  | {
+      readonly committed: false
+      readonly rolledBack: boolean
+      readonly stage: PatchTransactionFailureStage
+      readonly reason: string
+      readonly appliedFiles: readonly string[]
+      readonly conflicts?: readonly string[]
+      readonly protectedPaths?: readonly string[]
+      readonly outOfLeasePaths?: readonly string[]
+      readonly antiCheatViolations?: readonly AntiCheatViolation[]
+      readonly verifyResult?: PatchVerifyCommandResult
+      readonly worktreePreserved: true
+    }
+
+export {
+  DEFAULT_VERIFY_TIMEOUT_MS,
+  type ExecutePatchTransactionInput,
+  type PatchTransactionFailureStage,
+  type PatchTransactionResult,
+  type PatchVerifyCommandResult
+}

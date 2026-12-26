@@ -1,23 +1,17 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-  createFauxChatProvider,
-  fauxResponse,
-  type ChatProviderMessage,
-  type ChatProviderTool
-} from '@mico/ai-providers'
+import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type {
-  ContextProjectionCompactionDecision,
-  ContextProjectionSnapshot,
-  TurnStartRequest
-} from '../contracts'
 import {
   ContextProjectionArtifactPreviewSchema,
   ContextProjectionArtifactRequestSchema,
   ContextProjectionAuxiliaryStepSchema,
-  ContextProjectionSnapshotSchema
-} from '../contracts'
+  type ContextProjectionCompactionDecision,
+  type ContextProjectionSnapshot,
+  ContextProjectionSnapshotSchema,
+  type TurnStartRequest
+} from '@mico/protocol/schemas'
 import { createReasoningSandwichExtension } from '../extensions/builtin/reasoning-sandwich'
 import { defineExtension } from '../extensions'
 import { SessionModelProfile } from '../models/model-profile'
@@ -32,8 +26,8 @@ import {
 } from '../runtime/test-helpers'
 import { captureTurnContext } from '../runtime/turn/context'
 import { TurnExecutor } from '../runtime/turn/executor'
-import type { SessionStore, TurnRunHandle } from '../session/session-store'
-import { redactSecrets } from '../tools/security/secret-redactor'
+import type { SessionStore, TurnRunHandle } from '../ports'
+import { redactSecrets } from '../governance/sandbox/secret-redactor'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import {
   buildContextProjectionSnapshot,

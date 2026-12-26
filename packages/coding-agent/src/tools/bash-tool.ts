@@ -6,7 +6,7 @@ import {
   isReadOnlyBashCommand,
   type BashCommandIntentResult,
   type BashNetworkDirection
-} from './bash-intent'
+} from '../governance/shell'
 import {
   DEFAULT_BASH_TIMEOUT_MS,
   defineAgentTool,
@@ -20,7 +20,7 @@ import {
   type ToolExecutionResult
 } from './contract'
 import { createLocalBashOperations, type BashOperations } from './operations'
-import { redactSecrets } from './security/secret-redactor'
+import { redactSecrets } from '../governance/sandbox/secret-redactor'
 import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal

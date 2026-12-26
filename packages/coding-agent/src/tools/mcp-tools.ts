@@ -1,11 +1,11 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
-import { McpCallInputSchema, type McpToolAnnotations } from '../contracts/mcp'
-import { generateMcpToolStubs } from '../sandbox/ts-stub-generator'
+import { McpCallInputSchema, type McpToolAnnotations } from '@mico/protocol/schemas'
+import { generateMcpToolStubs } from '../governance/sandbox/code-mode/ts-stub-generator'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
 import { applyJsonFieldProjection } from './projection'
-import { redactSecrets } from './security/secret-redactor'
+import { redactSecrets } from '../governance/sandbox/secret-redactor'
 
 const MAX_OUTPUT_BYTES = 32 * 1024
 

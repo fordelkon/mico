@@ -1,7 +1,7 @@
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import * as z from 'zod'
-import { unsafeKnowledgeReason } from '../contracts/knowledge-safety'
+import { unsafeKnowledgeReason } from '@mico/protocol'
 import { parseSkillDocument } from '../skills/document'
 import {
   checkSkillCollisionAgainstCatalog,
@@ -13,7 +13,7 @@ import { createSkillSnapshot } from '../skills/snapshot'
 import { gradeSkillTrust } from '../skills/trust'
 import { defineAgentTool, registerTool } from './contract'
 import { withFileMutationQueue } from './filesystem/file-mutation-queue'
-import { resolveWorkspacePath } from './path-policy'
+import { resolveWorkspacePath } from '../workspace/fs/path-policy'
 
 const SKILL_EXTRACTION_REMINDER =
   '[Skill extraction] Before the final reply, review the verified work. For a reproducible bug with a non-obvious fix and a passing check, call SaveSkill once now. Describe the trigger and give reusable steps to reproduce, decide, fix and verify. Skip routine or cosmetic edits and workflows already covered by a skill. Omit private details. Never retry after denial. Then answer in the requested format.'

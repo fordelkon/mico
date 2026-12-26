@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SkillCatalogSchema } from '../contracts'
+import { SkillCatalogSchema } from '@mico/protocol/schemas'
 import { parseSkillDocument } from './document'
 import { detectSkillCollisions, lintSkillDocument } from './lint'
 import {

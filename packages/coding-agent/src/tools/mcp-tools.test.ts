@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 import { parseToolTracePayload, toStoredToolTrace } from '../presentation/tool-trace-presentation'
-import { McpCallResultSchema, McpSearchResultsSchema } from '../contracts/mcp'
+import { McpCallResultSchema, McpSearchResultsSchema } from '@mico/protocol/schemas'
 import {
   MAX_MCP_INLINE_BYTES,
   buildL0McpServerMap,
@@ -12,8 +12,8 @@ import {
   type McpTool
 } from './mcp-tools'
 import { ToolRegistry } from './registry'
-import type { ToolPermissionOptions } from './permissions'
-import { createWorkspaceTools } from './workspace-tools'
+import type { ToolPermissionOptions } from '../governance/policy'
+import { createWorkspaceTools } from '../runtime/workspace-tools'
 
 const entry = {
   serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',

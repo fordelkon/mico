@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { ChatDocumentPart, ChatMessage } from '../contracts'
-import { parsePinnedConstraintsSection } from './compaction/cut-point'
+import type { ChatDocumentPart, ChatMessage } from '@mico/protocol'
+import { parsePinnedConstraintsSection } from './compaction/section-parsers'
 
 const SESSION_CONSTRAINT_TAG_RE = /<\/?session-constraints\b[^>]*>/gi
 

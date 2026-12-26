@@ -1,4 +1,5 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import type { ActiveBashSandbox } from '../../ports/tool-contract'
 
 type ReadWindowResult = {
   text: string
@@ -60,7 +61,6 @@ type WorkspaceOperations = {
 type ShellConfig = { executable: string; arguments: string[] }
 
 type LocalBashSandboxMode = 'none' | 'seatbelt' | 'bwrap' | 'auto'
-type ActiveBashSandbox = 'none' | 'seatbelt' | 'bwrap'
 
 type SeatbeltProfileOptions = {
   /** Additional files or directories that the sandboxed process must not read. */

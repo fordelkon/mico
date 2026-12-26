@@ -1,5 +1,5 @@
 import type { ChatProviderMessage, ChatProviderTextPart } from '@mico/ai-providers'
-import { unsafeKnowledgeReason } from '../../contracts/knowledge-safety'
+import { unsafeKnowledgeReason } from '@mico/protocol'
 
 // Deliberately accept only complete, labelled assignments to short identifiers.
 // A bare value or a reference in a request to perform work is not an assignment.

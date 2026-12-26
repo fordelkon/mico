@@ -1,8 +1,13 @@
 import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
 import type { ToolErrorKind } from '@mico/agent-core'
-import type { ToolPermissionData } from '../contracts/permissions'
 
 import * as z from 'zod'
+import type {
+  BashCommandClassification,
+  BashCommandIntent,
+  ToolInput,
+  ToolOperation
+} from '../ports/tool-contract'
 
 const MAX_READ_BYTES = 256 * 1024
 const MAX_READ_LINES = 2_000
@@ -31,7 +36,6 @@ type ToolExecutionResult = {
   output: string
   details?: JsonValue
 }
-type ToolInput = JsonObject
 
 class ToolValidationError extends Error {
   readonly errorKind: ToolErrorKind = 'validation'
@@ -58,23 +62,6 @@ class ToolExecutionFailureError extends Error {
     if (options.details !== undefined) this.details = options.details
   }
 }
-type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'dangerous'
-
-type BashCommandClassification = {
-  intent: BashCommandIntent
-  riskNotice?: string
-  matchedRule?: string
-}
-
-/** Effects derived from schema-validated input, independent of provider tool names. */
-type ToolOperation =
-  | { kind: 'read-only' }
-  | { kind: 'file-read'; path: string }
-  | { kind: 'file-write'; path: string; allowMissing: boolean }
-  | { kind: 'command'; intent?: BashCommandIntent; riskNotice?: string }
-  | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']> }
-  | { kind: 'memory-write'; scope: 'user' | 'project' }
-  | { kind: 'unknown' }
 /** A semantic rejection with a model-facing hint for recovering on retry. */
 type ToolValidationFailure = { message: string }
 /**

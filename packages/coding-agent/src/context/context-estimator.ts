@@ -1,5 +1,5 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
-import type { ContextMeasurement, ContextTokenBreakdown } from '../contracts'
+import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
 
 const MAX_SCHEMA_NODES = 100_000
 

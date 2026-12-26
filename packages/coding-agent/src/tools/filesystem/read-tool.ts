@@ -7,7 +7,7 @@ import {
   extractSymbolOutline,
   isOutlineExtension,
   type SymbolOutlineEntry
-} from '../../workspace/symbol-outline'
+} from '../../workspace/outline'
 import {
   defineAgentTool,
   emitToolOutputDelta,
@@ -21,7 +21,7 @@ import {
   type ReadOperations,
   type ReadWindowResult
 } from '../operations'
-import { resolveWorkspacePath } from '../path-policy'
+import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import type { FileContentTracker } from './file-content-tracker'
 
 /**

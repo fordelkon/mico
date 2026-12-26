@@ -7,8 +7,9 @@ import type { TurnObservations } from '../context/observations'
 import type { ActiveContextFold } from '../context/provider-input'
 import type { HotCacheCompactionContext } from '../context/compaction/summarizer'
 import { ReplayAnchors } from '../context/replay-anchors'
-import { SubagentWorkerStore } from '../tools/delegate-task-tool'
-import { SessionApprovalRules } from '../tools/permissions'
+import { ActiveToolController } from '../tools/active-tools'
+import { SubagentWorkerStore } from '../agents/task'
+import { SessionApprovalRules } from '../governance/policy'
 
 /**
  * Tail-latched scoped guidance entry (`AGENTS.md` / `DESIGN.md`) pinned to the history
@@ -71,6 +72,8 @@ interface SessionTurnState {
   latchedScopedGuidance: LatchedScopedGuidance[]
   /** Session-scoped deduplication paths for path-bound pre-edit project memory reminders. */
   surfacedMemoryHintPaths: Set<string>
+  /** Cache-safe active-tool filter, custom predicate, and MCP annotation phase gate. */
+  activeTools: ActiveToolController
   anchors: ReplayAnchors
   hotCacheContext?: HotCacheCompactionContext
 }
@@ -100,6 +103,7 @@ function createSessionTurnState(): SessionTurnState {
     loadedScopedGuidanceKeys: new Set(),
     latchedScopedGuidance: [],
     surfacedMemoryHintPaths: new Set(),
+    activeTools: new ActiveToolController(),
     anchors: new ReplayAnchors()
   }
 }
@@ -164,10 +168,44 @@ export class SessionRuntime {
     if (state) resetSessionTurnState(state, details)
   }
 
+  /**
+   * Clears workspace-derived observations, scoped guidance, and folds while advancing
+   * `workspaceGeneration` (used on branch/rewind so extensions refresh snapshots).
+   */
+  invalidateWorkspaceState(sessionId: string): void {
+    const state = this.forTurn(sessionId)
+    resetSessionTurnState(state)
+  }
+
+  /**
+   * Resets all session runtime state for a fresh session while preserving a strictly
+   * higher `workspaceGeneration` when the caller reuses the same fixed session ID.
+   */
+  resetForNewSession(sessionId: string): void {
+    const existing = this.states.get(sessionId)
+    const nextGeneration = (existing?.workspaceGeneration ?? 0) + 1
+    if (existing) {
+      existing.sessionRules.clear()
+      existing.activeTools.reset()
+      resetSessionTurnState(existing)
+      existing.privateDataRead = false
+      existing.untrustedExternalIngested = false
+      existing.taintHydrated = false
+      existing.consecutiveStepLimitTurns = 0
+      existing.surfacedMemoryHintPaths.clear()
+      existing.usageCalibration = createUsageCalibrationState()
+      existing.workspaceGeneration = nextGeneration
+      return
+    }
+    const fresh = this.forTurn(sessionId)
+    fresh.workspaceGeneration = nextGeneration
+  }
+
   delete(sessionId: string): void {
     const state = this.states.get(sessionId)
     if (state) {
       state.sessionRules.clear()
+      state.activeTools.reset()
       resetSessionTurnState(state)
     }
     this.states.delete(sessionId)

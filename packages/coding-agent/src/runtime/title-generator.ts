@@ -1,7 +1,7 @@
 import { SESSION_TITLE_INSTRUCTIONS } from '../prompt/title-instructions'
 import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import { resolveEffectiveThinkingEffort } from '../models/model-profile'
-import type { SessionSummary } from '../contracts'
+import type { SessionSummary } from '@mico/protocol'
 import { prepareTextInput } from '../context/provider-input'
 import type { TextGeneration } from '@mico/agent-core'
 

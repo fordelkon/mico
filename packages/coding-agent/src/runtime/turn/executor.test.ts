@@ -1,22 +1,17 @@
-import {
-  createFauxChatProvider,
-  fauxResponse,
-  fauxToolCall,
-  type ChatProvider,
-  type ProviderStreamPart
-} from '@mico/ai-providers'
+import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import type { TurnStartRequest, TurnStreamEvent } from '../../contracts'
+import type { TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
 import { defineExtension } from '../../extensions'
 import { InMemorySessionStore } from '../../session'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { CodingAgent } from '../coding-agent'
 import { SessionModelProfile } from '../../models/model-profile'
-import type { SessionStore, TurnRunHandle } from '../../session/session-store'
+import type { SessionStore, TurnRunHandle } from '../../ports'
 import {
   collectTurnEvents,
   createMockTurnHandle,

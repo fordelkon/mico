@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage, ChatUserMessage, ExecutionProfileSnapshot } from '../contracts'
+import {
+  type ChatMessage,
+  type ChatUserMessage,
+  type ExecutionProfileSnapshot,
+  RECORD_TASK_PROGRESS,
+  type TaskProgress
+} from '@mico/protocol'
 import { toProviderCheckpointContext } from '../context/provider-messages'
-import { RECORD_TASK_PROGRESS, type TaskProgress } from '../contracts/task-progress'
 import { InMemorySessionStore } from './memory-session-store'
 
 const baseProfile: ExecutionProfileSnapshot = {
@@ -871,5 +876,109 @@ describe('InMemorySessionStore', () => {
         retry: false
       })
     ).toThrow('Request ID was already used by a failed run.')
+  })
+
+  it('user runs governance observations and mid-turn compaction when using InMemorySessionStore, then taint constraints folds and leases hold', () => {
+    const store = createStore()
+    const session = store.createSession({ cwd: '/workspace/app' })
+
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: false,
+      untrustedExternalIngested: false
+    })
+    store.recordSessionTaint(session.id, { privateDataRead: true })
+    store.recordSessionTaint(session.id, {
+      privateDataRead: false,
+      untrustedExternalIngested: true
+    })
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true
+    })
+
+    store.recordConstraint({ sessionId: session.id, content: 'Never edit migrations.' })
+    store.recordConstraint({ sessionId: session.id, content: 'Never edit migrations.' })
+    expect(store.listConstraints(session.id).map((entry) => entry.content)).toEqual([
+      'Never edit migrations.'
+    ])
+
+    const foldRange = store.resolveFoldSequenceRange(session.id, ['c-1'])
+    expect(foldRange).toEqual({ startSequence: 1, endSequence: 1 })
+    store.recordContextFold({
+      sessionId: session.id,
+      startSequence: 1,
+      endSequence: 1,
+      summary: '[span-1] folded search output',
+      retainedHandles: ['c-1'],
+      estimatedSavedTokens: 120
+    })
+    expect(store.listContextFolds(session.id)).toHaveLength(1)
+
+    const backing = store.getObservationBackingStore(session.id)
+    backing.put('aaaaaaaaaaaaaaaaaaaaaaaa', 'line 1 alpha\nline 2 needle\nline 3 omega', {
+      toolName: 'Read'
+    })
+    backing.put('bbbbbbbbbbbbbbbbbbbbbbbb', 'temporary output', { toolName: 'Bash' })
+    expect(backing.has('aaaaaaaaaaaaaaaaaaaaaaaa')).toBe(true)
+    expect(backing.search?.('needle')).toHaveLength(1)
+    expect(backing.readLines?.('aaaaaaaaaaaaaaaaaaaaaaaa', 2, 3)?.text).toBe(
+      'line 2 needle\nline 3 omega'
+    )
+    expect(backing.searchRegex?.('aaaaaaaaaaaaaaaaaaaaaaaa', 'line [23]')).toHaveLength(2)
+    expect(backing.pinHandles?.(new Set(['aaaaaaaaaaaaaaaaaaaaaaaa']), 'ckpt-1')).toBe(1)
+    expect(backing.has('aaaaaaaaaaaaaaaaaaaaaaaa')).toBe(true)
+    expect(backing.has('bbbbbbbbbbbbbbbbbbbbbbbb')).toBe(false)
+
+    store.recordAuthorizationDecision({
+      sessionId: session.id,
+      toolCallId: 'tc-1',
+      toolName: 'Bash',
+      argsSha256: 'abc',
+      decision: 'user_denied',
+      reason: 'Denied in test'
+    })
+    expect(store.getAuthorizationAudit(session.id)).toHaveLength(1)
+
+    const turn1 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'mt-1',
+      userMessage: userChat('Turn 1'),
+      profile: baseProfile,
+      retry: false
+    })
+    turn1.complete(assistantChat('Turn 1 reply'))
+
+    const turn2 = store.beginTurn({
+      sessionId: session.id,
+      requestId: 'mt-2',
+      userMessage: userChat('Turn 2'),
+      profile: baseProfile,
+      retry: false
+    })
+    expect(store.hasUnsettledToolOutcomes(session.id)).toBe(false)
+    const source = store.getCompactionSource(session.id)
+    expect(source).not.toBeNull()
+    store.beginMidTurnCompaction(session.id)
+    const midCheckpoint = store.acceptMidTurnContextCheckpoint({
+      sessionId: session.id,
+      coverage: { throughSequence: source!.throughSequence },
+      sourceDigest: source!.sourceDigest,
+      summary: 'Mid-turn checkpoint of Turn 1',
+      trigger: 'auto'
+    })
+    store.endCompaction(session.id)
+    expect(midCheckpoint.checkpointEventId).toBeTruthy()
+    turn2.complete(assistantChat('Turn 2 reply'))
+    expect(
+      store
+        .getTree(session.id)
+        .buildReplayMessages()
+        .some(
+          (msg) =>
+            msg.role === 'user' &&
+            msg.parts[0]?.type === 'text' &&
+            msg.parts[0].text.includes('Mid-turn checkpoint of Turn 1')
+        )
+    ).toBe(true)
   })
 })

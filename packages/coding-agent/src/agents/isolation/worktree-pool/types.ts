@@ -1,0 +1,75 @@
+import * as z from 'zod'
+import type { HardenedLocalBashOperationsOptions } from '../../../tools/operations/bash'
+import type { ActiveBashSandbox, LocalBashSandboxMode } from '../../../tools/operations/types'
+
+const DEFAULT_MAX_ACTIVE_WORKTREES = 8
+const META_FILE_SUFFIX = '.meta.json'
+
+const WorktreeMetadataSchema = z.strictObject({
+  entryId: z.string().min(1),
+  workerId: z.string().min(1),
+  backend: z.enum(['git-worktree', 'copy']),
+  mainCwd: z.string().min(1),
+  repoRoot: z.string().min(1).nullable(),
+  worktreeRoot: z.string().min(1),
+  worktreePath: z.string().min(1),
+  headSha: z.string().nullable(),
+  createdAt: z.number().int().nonnegative()
+})
+type WorktreeMetadata = z.infer<typeof WorktreeMetadataSchema>
+
+interface WorktreeLease {
+  readonly workerId: string
+  readonly entryId: string
+  readonly backend: 'git-worktree' | 'copy'
+  readonly mainCwd: string
+  readonly repoRoot: string | null
+  readonly worktreeRoot: string
+  readonly worktreePath: string
+  readonly headSha: string | null
+  readonly createdAt: number
+  readonly baseFileHashes: ReadonlyMap<string, string>
+}
+
+interface WorktreePoolOptions {
+  readonly mainCwd: string
+  readonly poolRootDir?: string
+  readonly gitExecutable?: string
+  readonly maxActiveWorktrees?: number
+  readonly now?: () => number
+}
+
+interface WorktreePruneReport {
+  readonly prunedCount: number
+  readonly prunedPaths: readonly string[]
+  readonly errors: readonly string[]
+}
+
+interface WorktreeProtectedPaths {
+  readonly worktreeGitFile: string | null
+  readonly gitDir: string | null
+  readonly commonGitDir: string | null
+  readonly protectedPaths: readonly string[]
+}
+
+interface WritableWorkerSandboxSupportOptions {
+  readonly sandbox?: LocalBashSandboxMode
+  readonly allowUnsandboxed?: boolean
+  readonly platform?: NodeJS.Platform
+  readonly activeSandbox?: ActiveBashSandbox
+}
+
+type WorktreeWorkerBashOperationsOptions = Omit<HardenedLocalBashOperationsOptions, 'inheritEnv'>
+
+export {
+  DEFAULT_MAX_ACTIVE_WORKTREES,
+  META_FILE_SUFFIX,
+  WorktreeMetadataSchema,
+  type WorktreeLease,
+  type WorktreeMetadata,
+  type WorktreePoolOptions,
+  type WorktreeProtectedPaths,
+  type WorktreePruneReport,
+  type WorktreeWorkerBashOperationsOptions,
+  type WritableWorkerSandboxSupportOptions
+}

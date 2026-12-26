@@ -1,12 +1,12 @@
-import { fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { createReasoningSandwichExtension } from './index'
-import { createTestHarness } from '../../harness/test'
+import { createTestAgentSession } from '../../__tests__/session-test-helper'
 
 describe('reasoning-sandwich', () => {
   it('user runs ReasoningSandwich when using a budget-mode provider or hitting test failures, then budget mode stays passive and failures escalate', async () => {
     // 1. Budget-mode provider (isAdaptiveThinking === false) must stay passive (no mid-turn effort change).
-    const budgetTest = await createTestHarness({
+    const budgetTest = await createTestAgentSession({
       files: { 'src/a.mjs': 'export const a = 1\n' },
       thinkingEffort: 'medium',
       extensions: [
@@ -40,7 +40,7 @@ describe('reasoning-sandwich', () => {
     }
 
     // 2. Adaptive provider escalates from low -> high after 2 consecutive verification failures.
-    const escalateTest = await createTestHarness({
+    const escalateTest = await createTestAgentSession({
       files: {
         'src/a.mjs': 'export const a = 1\n',
         'test/a.test.mjs': [

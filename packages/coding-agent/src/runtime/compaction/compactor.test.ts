@@ -1,12 +1,10 @@
 import {
-  createFauxChatProvider,
-  fauxResponse,
-  fauxToolCall,
   type ChatProvider,
   type ProviderStreamPart,
   providerFinish,
   ProviderError
 } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'

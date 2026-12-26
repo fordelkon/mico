@@ -1,0 +1,404 @@
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
+import {
+  computeWorkspaceFileHashes,
+  copyWorkspaceEntry,
+  copyWorkspaceTree,
+  hasIgnoredSegment,
+  sanitizeSegment
+} from './hash'
+import {
+  DEFAULT_MAX_ACTIVE_WORKTREES,
+  META_FILE_SUFFIX,
+  WorktreeMetadataSchema,
+  type WorktreeLease,
+  type WorktreeMetadata,
+  type WorktreePoolOptions,
+  type WorktreePruneReport
+} from './types'
+
+interface PorcelainDirtyPaths {
+  readonly syncPaths: readonly string[]
+  readonly deletePaths: readonly string[]
+}
+
+function parsePorcelainV1Z(output: string): PorcelainDirtyPaths {
+  const syncSet = new Set<string>()
+  const deleteSet = new Set<string>()
+  const tokens = output.split('\0')
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]
+    index += 1
+    if (token.length < 4) continue
+    const x = token[0]
+    const y = token[1]
+    const path = token.slice(3)
+    if (!path) continue
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+      const oldPath = tokens[index]
+      index += 1
+      if (oldPath && !hasIgnoredSegment(oldPath)) {
+        deleteSet.add(oldPath)
+      }
+      if (!hasIgnoredSegment(path)) {
+        syncSet.add(path)
+      }
+      continue
+    }
+    if (hasIgnoredSegment(path)) continue
+    if (y === 'D' || x === 'D') {
+      deleteSet.add(path)
+    } else {
+      syncSet.add(path)
+    }
+  }
+  return {
+    syncPaths: [...syncSet],
+    deletePaths: [...deleteSet]
+  }
+}
+
+async function syncDirtyFilesIntoWorktree(
+  gitExecutable: string,
+  repoRoot: string,
+  worktreeRoot: string
+): Promise<void> {
+  const env = buildHardenedGitEnv()
+  const porcelain = await runGit(gitExecutable, ['status', '--porcelain=v1', '-z', '-uall'], {
+    cwd: repoRoot,
+    env
+  })
+  const { syncPaths, deletePaths } = parsePorcelainV1Z(porcelain)
+
+  for (const relPath of deletePaths) {
+    const srcPath = join(repoRoot, relPath)
+    const destPath = join(worktreeRoot, relPath)
+    try {
+      await lstat(srcPath)
+      // File exists on disk (e.g., staged delete with restored working file): copy instead.
+      await copyWorkspaceEntry(srcPath, destPath)
+    } catch {
+      await rm(destPath, { recursive: true, force: true })
+    }
+  }
+
+  for (const relPath of syncPaths) {
+    const srcPath = join(repoRoot, relPath)
+    const destPath = join(worktreeRoot, relPath)
+    try {
+      const info = await lstat(srcPath)
+      if (info.isDirectory()) {
+        await copyWorkspaceTree(srcPath, destPath)
+      } else {
+        await copyWorkspaceEntry(srcPath, destPath)
+      }
+    } catch {
+      await rm(destPath, { recursive: true, force: true })
+    }
+  }
+}
+
+interface GitRepoInfo {
+  readonly repoRoot: string
+  readonly headSha: string
+  readonly subpath: string
+}
+
+async function detectGitRepo(gitExecutable: string, mainCwd: string): Promise<GitRepoInfo | null> {
+  const env = buildHardenedGitEnv()
+  try {
+    const canonicalMain = await realpath(mainCwd)
+    const rawRoot = (
+      await runGit(gitExecutable, ['rev-parse', '--show-toplevel'], {
+        cwd: canonicalMain,
+        env
+      })
+    ).trim()
+    if (!rawRoot) return null
+    const repoRoot = await realpath(rawRoot)
+    const headSha = (
+      await runGit(gitExecutable, ['rev-parse', '--verify', 'HEAD'], {
+        cwd: repoRoot,
+        env
+      })
+    ).trim()
+    if (!headSha) return null
+    const subpath = relative(repoRoot, canonicalMain).replaceAll('\\', '/')
+    if (subpath.startsWith('..')) return null
+    return { repoRoot, headSha, subpath }
+  } catch {
+    return null
+  }
+}
+
+async function removeWorktreeOnDisk(
+  gitExecutable: string,
+  backend: 'git-worktree' | 'copy',
+  repoRoot: string | null,
+  worktreeRoot: string
+): Promise<void> {
+  if (backend === 'git-worktree' && repoRoot !== null) {
+    const env = buildHardenedGitEnv()
+    try {
+      await runGit(gitExecutable, ['worktree', 'remove', '--force', worktreeRoot], {
+        cwd: repoRoot,
+        env
+      })
+    } catch {
+      await rm(worktreeRoot, { recursive: true, force: true })
+      await runGit(gitExecutable, ['worktree', 'prune'], {
+        cwd: repoRoot,
+        env
+      }).catch(() => {})
+    }
+    // Ensure directory is completely gone even if git left untracked nested artifacts.
+    await rm(worktreeRoot, { recursive: true, force: true })
+    return
+  }
+  await rm(worktreeRoot, { recursive: true, force: true })
+}
+
+/**
+ * Isolated writable worker sandbox pool backed by hardened `git worktree add --detach`
+ * (with dirty working-tree sync and automatic temp-directory copy fallback for non-Git workspaces)
+ * plus a stale/orphan worktree janitor.
+ */
+class WorktreePool {
+  readonly #mainCwd: string
+  readonly #poolRootDir: string
+  readonly #gitExecutable: string
+  readonly #maxActiveWorktrees: number
+  readonly #now: () => number
+  readonly #active = new Map<string, WorktreeLease>()
+
+  constructor(options: WorktreePoolOptions) {
+    this.#mainCwd = resolve(options.mainCwd)
+    this.#poolRootDir = resolve(
+      options.poolRootDir ?? join(tmpdir(), 'mico-worktree-pool', sanitizeSegment(this.#mainCwd))
+    )
+    this.#gitExecutable = options.gitExecutable ?? 'git'
+    this.#maxActiveWorktrees = Math.max(
+      1,
+      Math.floor(options.maxActiveWorktrees ?? DEFAULT_MAX_ACTIVE_WORKTREES)
+    )
+    this.#now = options.now ?? (() => Date.now())
+  }
+
+  get poolRootDir(): string {
+    return this.#poolRootDir
+  }
+
+  /**
+   * Acquires a fresh isolated writable worktree for `workerId`, syncing any dirty files
+   * from `mainCwd` and recording `baseFileHashes` for Stage-2 PlanFence verification.
+   */
+  async acquire(workerId: string): Promise<WorktreeLease> {
+    const trimmedWorkerId = workerId.trim()
+    if (!trimmedWorkerId) {
+      throw new Error('Worktree acquisition requires a non-empty workerId.')
+    }
+    if (this.#active.has(trimmedWorkerId)) {
+      throw new Error(`Worker "${trimmedWorkerId}" already holds an active worktree.`)
+    }
+    if (this.#active.size >= this.#maxActiveWorktrees) {
+      throw new Error(
+        `Worktree pool limit reached (${this.#active.size}/${this.#maxActiveWorktrees}). Clean up finished worktrees before creating new ones.`
+      )
+    }
+
+    await mkdir(this.#poolRootDir, { recursive: true })
+    const entryId = `${sanitizeSegment(trimmedWorkerId)}-${randomUUID().slice(0, 8)}`
+    const worktreeRoot = join(this.#poolRootDir, entryId)
+    const createdAt = Math.max(0, Math.floor(this.#now()))
+    const baseFileHashes = await computeWorkspaceFileHashes(this.#mainCwd)
+
+    const gitInfo = await detectGitRepo(this.#gitExecutable, this.#mainCwd)
+    let backend: 'git-worktree' | 'copy' = 'copy'
+    let repoRoot: string | null = null
+    let headSha: string | null = null
+    let worktreePath = worktreeRoot
+
+    if (gitInfo !== null) {
+      try {
+        const env = buildHardenedGitEnv()
+        await runGit(
+          this.#gitExecutable,
+          ['worktree', 'add', '--detach', '--force', worktreeRoot, gitInfo.headSha],
+          {
+            cwd: gitInfo.repoRoot,
+            env
+          }
+        )
+        await syncDirtyFilesIntoWorktree(this.#gitExecutable, gitInfo.repoRoot, worktreeRoot)
+        backend = 'git-worktree'
+        repoRoot = gitInfo.repoRoot
+        headSha = gitInfo.headSha
+        worktreePath = gitInfo.subpath ? join(worktreeRoot, gitInfo.subpath) : worktreeRoot
+      } catch {
+        // Fall back transparently to an isolated directory copy if git worktree creation fails.
+        await rm(worktreeRoot, { recursive: true, force: true }).catch(() => {})
+        await copyWorkspaceTree(this.#mainCwd, worktreeRoot)
+        backend = 'copy'
+        repoRoot = null
+        headSha = null
+        worktreePath = worktreeRoot
+      }
+    } else {
+      await copyWorkspaceTree(this.#mainCwd, worktreeRoot)
+    }
+
+    const metadata: WorktreeMetadata = {
+      entryId,
+      workerId: trimmedWorkerId,
+      backend,
+      mainCwd: this.#mainCwd,
+      repoRoot,
+      worktreeRoot,
+      worktreePath,
+      headSha,
+      createdAt
+    }
+    await writeFile(
+      join(this.#poolRootDir, `${entryId}${META_FILE_SUFFIX}`),
+      JSON.stringify(metadata, null, 2),
+      'utf8'
+    )
+
+    const lease: WorktreeLease = {
+      workerId: trimmedWorkerId,
+      entryId,
+      backend,
+      mainCwd: this.#mainCwd,
+      repoRoot,
+      worktreeRoot,
+      worktreePath,
+      headSha,
+      createdAt,
+      baseFileHashes
+    }
+    this.#active.set(trimmedWorkerId, lease)
+    return lease
+  }
+
+  get(workerId: string): WorktreeLease | undefined {
+    return this.#active.get(workerId.trim())
+  }
+
+  listActive(): readonly WorktreeLease[] {
+    return [...this.#active.values()]
+  }
+
+  /** Cleans up and unregisters the worktree belonging to `workerId`. */
+  async cleanup(workerId: string): Promise<boolean> {
+    const trimmedWorkerId = workerId.trim()
+    const lease = this.#active.get(trimmedWorkerId)
+    if (!lease) return false
+    this.#active.delete(trimmedWorkerId)
+    await removeWorktreeOnDisk(
+      this.#gitExecutable,
+      lease.backend,
+      lease.repoRoot,
+      lease.worktreeRoot
+    )
+    await rm(join(this.#poolRootDir, `${lease.entryId}${META_FILE_SUFFIX}`), {
+      force: true
+    }).catch(() => {})
+    return true
+  }
+
+  /** Cleans up all currently active worktrees tracked by this pool. */
+  async cleanupAll(): Promise<number> {
+    const workers = [...this.#active.keys()]
+    let count = 0
+    for (const workerId of workers) {
+      if (await this.cleanup(workerId)) count += 1
+    }
+    return count
+  }
+
+  /**
+   * Orphan & stale worktree janitor: scans `poolRootDir` for worktrees older than `maxAgeMs`
+   * (including orphans left by crashed processes) and removes them cleanly.
+   */
+  async pruneStaleWorktrees(maxAgeMs: number): Promise<WorktreePruneReport> {
+    const threshold = Math.max(0, Math.floor(maxAgeMs))
+    const currentNow = this.#now()
+    const prunedPaths: string[] = []
+    const errors: string[] = []
+
+    let entries
+    try {
+      entries = await readdir(this.#poolRootDir, { withFileTypes: true })
+    } catch {
+      return { prunedCount: 0, prunedPaths, errors }
+    }
+
+    const handledDirs = new Set<string>()
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(META_FILE_SUFFIX)) continue
+      const metaPath = join(this.#poolRootDir, entry.name)
+      try {
+        const rawText = await readFile(metaPath, 'utf8')
+        const parsed = WorktreeMetadataSchema.safeParse(JSON.parse(rawText))
+        if (!parsed.success) {
+          await rm(metaPath, { force: true })
+          continue
+        }
+        const meta = parsed.data
+        handledDirs.add(meta.entryId)
+        const ageMs = currentNow - meta.createdAt
+        if (ageMs < threshold) continue
+
+        await removeWorktreeOnDisk(
+          this.#gitExecutable,
+          meta.backend,
+          meta.repoRoot,
+          meta.worktreeRoot
+        )
+        await rm(metaPath, { force: true })
+        const activeLease = this.#active.get(meta.workerId)
+        if (activeLease?.entryId === meta.entryId) {
+          this.#active.delete(meta.workerId)
+        }
+        prunedPaths.push(meta.worktreeRoot)
+      } catch (error) {
+        errors.push(
+          error instanceof Error
+            ? `Failed to prune ${entry.name}: ${error.message}`
+            : `Failed to prune ${entry.name}.`
+        )
+      }
+    }
+
+    // Also prune orphan directories lacking a metadata sidecar whose mtime exceeds `maxAgeMs`.
+    for (const entry of entries) {
+      if (!entry.isDirectory() || handledDirs.has(entry.name)) continue
+      const dirPath = join(this.#poolRootDir, entry.name)
+      try {
+        const info = await stat(dirPath)
+        const ageMs = currentNow - info.mtimeMs
+        if (ageMs < threshold) continue
+        await rm(dirPath, { recursive: true, force: true })
+        prunedPaths.push(dirPath)
+      } catch (error) {
+        errors.push(
+          error instanceof Error
+            ? `Failed to prune orphan directory ${entry.name}: ${error.message}`
+            : `Failed to prune orphan directory ${entry.name}.`
+        )
+      }
+    }
+
+    return {
+      prunedCount: prunedPaths.length,
+      prunedPaths,
+      errors
+    }
+  }
+}
+
+export { WorktreePool }

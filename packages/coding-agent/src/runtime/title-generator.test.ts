@@ -1,10 +1,6 @@
 import { TextGeneration } from '@mico/agent-core'
-import {
-  type ChatProvider,
-  createFauxChatProvider,
-  fauxResponse,
-  providerFinish
-} from '@mico/ai-providers'
+import { type ChatProvider, providerFinish } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { TitleGenerator } from './title-generator'
 

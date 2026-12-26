@@ -5,7 +5,7 @@ import {
   READ_TASK_GRAPH,
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
-} from '../contracts/task-graph'
+} from '@mico/protocol'
 import { registerTool } from './contract'
 import { ToolRegistry } from './registry'
 import { createInMemoryTaskGraphStore, createTaskGraphTools } from './task-graph-tool'

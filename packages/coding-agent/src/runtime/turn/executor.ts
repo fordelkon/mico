@@ -1,16 +1,18 @@
 import { StepProjection } from '../../extensions/step-projection'
 import type { ChatProvider, ChatProviderMessage } from '@mico/ai-providers'
 import {
-  TurnSteerRequestSchema,
   type SteeringReceipt,
-  type TurnSteerRequest
-} from '../../contracts'
-import type { TurnStartRequest, TurnStreamEvent } from '../../contracts/turn'
-import type { SessionTitleStore } from '../../session/session-store'
+  type TurnStartRequest,
+  type TurnSteerRequest,
+  TurnSteerRequestSchema,
+  type TurnStreamEvent
+} from '@mico/protocol/schemas'
+import type { SessionTitleStore } from '../../ports'
 import {
   runModelLoop,
   StepLimitError,
   TextGeneration,
+  type AgentEvent,
   type ModelLoopInput,
   type TelemetryContext
 } from '@mico/agent-core'
@@ -28,7 +30,37 @@ import { resolveTransformedBoundary, type StepPrepareDiagnostics } from './conte
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
 import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './admission'
+import { ResponseValidationError } from './failure'
 import { ActiveTurn, StepBudgetExceeded } from './settlement'
+
+function extractExtensionPrefixMessages(
+  originalHistory: readonly ChatProviderMessage[],
+  transformedHistory: readonly ChatProviderMessage[]
+): ChatProviderMessage[] {
+  if (originalHistory.length === 0 || transformedHistory.length <= originalHistory.length) {
+    return []
+  }
+  const firstOriginal = originalHistory[0]
+  const firstOriginalJson = JSON.stringify(firstOriginal)
+  const candidatePrefixLen = transformedHistory.length - originalHistory.length
+  const candidateMsg = transformedHistory[candidatePrefixLen]
+  if (candidateMsg === firstOriginal || JSON.stringify(candidateMsg) === firstOriginalJson) {
+    return structuredClone(transformedHistory.slice(0, candidatePrefixLen))
+  }
+  const matchIndex = transformedHistory.findIndex(
+    (msg) => msg === firstOriginal || JSON.stringify(msg) === firstOriginalJson
+  )
+  if (matchIndex > 0) {
+    return structuredClone(transformedHistory.slice(0, matchIndex))
+  }
+  return []
+}
+
+interface TurnExecutionHooks {
+  readonly onAgentEvent?: (event: AgentEvent) => void
+  readonly onTurnError?: (error: Error) => void
+  readonly validateResponse?: (text: string) => string | null
+}
 
 type TurnExecutorOptions = TurnAdmissionOptions & {
   getTitleOptions?: () => TitleOptions
@@ -37,6 +69,11 @@ type TurnExecutorOptions = TurnAdmissionOptions & {
   maxSteps?: number
   maxAttempts?: number
   retryDelayMs?: number
+  stepStallTimeoutMs?: number
+  validateResponse?: (text: string) => string | null
+  disableMidTurnCompaction?: boolean
+  onAgentEvent?: (sessionId: string, requestId: string, event: AgentEvent) => void
+  onTurnError?: (sessionId: string, requestId: string, error: Error) => void
   extensions?: readonly Extension[]
   onExtensionError?: (event: ExtensionErrorEvent) => void
   extensionHookTimeoutMs?: number
@@ -58,6 +95,11 @@ class TurnExecutor {
   private readonly maxAttempts?: number
   private readonly maxAssistantTextChars: number
   private readonly retryDelayMs?: number
+  private readonly stepStallTimeoutMs?: number
+  private readonly validateResponse?: (text: string) => string | null
+  private readonly disableMidTurnCompaction?: boolean
+  private readonly onAgentEvent?: (sessionId: string, requestId: string, event: AgentEvent) => void
+  private readonly onTurnError?: (sessionId: string, requestId: string, error: Error) => void
   private readonly getSessionState?: TurnAdmissionOptions['getSessionState']
 
   private readonly getExtensionRunner: () => Promise<ExtensionRunner> | undefined
@@ -69,6 +111,11 @@ class TurnExecutor {
     maxAttempts,
     maxAssistantTextChars = DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
     retryDelayMs,
+    stepStallTimeoutMs,
+    validateResponse,
+    disableMidTurnCompaction,
+    onAgentEvent,
+    onTurnError,
     extensions,
     onExtensionError,
     extensionHookTimeoutMs,
@@ -86,6 +133,11 @@ class TurnExecutor {
     this.maxAttempts = maxAttempts
     this.maxAssistantTextChars = maxAssistantTextChars
     this.retryDelayMs = retryDelayMs
+    this.stepStallTimeoutMs = stepStallTimeoutMs
+    this.validateResponse = validateResponse
+    this.disableMidTurnCompaction = disableMidTurnCompaction
+    this.onAgentEvent = onAgentEvent
+    this.onTurnError = onTurnError
     const extensionOptions =
       onExtensionError !== undefined || extensionHookTimeoutMs !== undefined
         ? {
@@ -108,7 +160,8 @@ class TurnExecutor {
   startTurn(
     { ownerId, request }: { ownerId: string; request: TurnStartRequest },
     emit: (event: TurnStreamEvent) => void,
-    onTitleUpdated?: (update: SessionTitleUpdate) => void
+    onTitleUpdated?: (update: SessionTitleUpdate) => void,
+    hooks?: TurnExecutionHooks
   ): void {
     if (this.admissionClosed)
       throw new Error('The application is shutting down. New turns cannot start.')
@@ -138,7 +191,7 @@ class TurnExecutor {
       this.maxAssistantTextChars
     )
     this.activeTurns.set(key, turn)
-    const execution = this.execute({ key, request, turn, onTitleUpdated, previous })
+    const execution = this.execute({ key, request, turn, onTitleUpdated, hooks, previous })
     this.executions.set(execution, turn)
     void execution.then(
       () => this.executions.delete(execution),
@@ -237,12 +290,14 @@ class TurnExecutor {
     request,
     turn,
     onTitleUpdated,
+    hooks,
     previous
   }: {
     key: string
     request: TurnStartRequest
     turn: ActiveTurn
     onTitleUpdated?: (update: SessionTitleUpdate) => void
+    hooks?: TurnExecutionHooks
     previous: Promise<void>[]
   }): Promise<void> {
     const { emit } = turn
@@ -301,14 +356,21 @@ class TurnExecutor {
 
       const projection = new StepProjection(request.sessionId)
       let transformedBoundary: number | undefined
+      let extensionPrefixMessages: ChatProviderMessage[] = []
       let midTurnCompacted = false
+      let repairingResponse = false
+      const effectiveValidateResponse =
+        hooks?.validateResponse ?? policy?.validateResponse ?? this.validateResponse
       const injectedContinuationPrompts = new Set<string>()
       const prepareExtensionStep = async (
         stepNumber: number,
         history: readonly ChatProviderMessage[],
         toolsAllowed: boolean
       ): Promise<void> => {
-        if (!extensionRunner) return
+        if (!extensionRunner) {
+          extensionPrefixMessages = []
+          return
+        }
         const messages = await projection.prepare(
           extensionRunner,
           stepNumber,
@@ -317,6 +379,7 @@ class TurnExecutor {
           provider.isAdaptiveThinking?.()
         )
         transformedBoundary = resolveTransformedBoundary(history, context.boundary, messages)
+        extensionPrefixMessages = extractExtensionPrefixMessages(history, messages)
       }
       await prepareExtensionStep(1, context.history, true)
       turn.controller.signal.throwIfAborted()
@@ -396,8 +459,11 @@ class TurnExecutor {
               extensionInjectedMessages && extensionInjectedMessages.size > 0
                 ? extensionInjectedMessages
                 : undefined,
+            extensionPrefixMessages:
+              extensionPrefixMessages.length > 0 ? extensionPrefixMessages : undefined,
             continuationPromptTexts:
-              injectedContinuationPrompts.size > 0 ? injectedContinuationPrompts : undefined
+              injectedContinuationPrompts.size > 0 ? injectedContinuationPrompts : undefined,
+            suppressRuntimeMeter: repairingResponse
           }
           const prepared = context.prepareStep(
             messages,
@@ -465,7 +531,27 @@ class TurnExecutor {
         },
         maxAttempts: policy?.maxAttempts ?? this.maxAttempts,
         retryDelayMs: policy?.retryDelayMs ?? this.retryDelayMs,
+        stepStallTimeoutMs: policy?.stepStallTimeoutMs ?? this.stepStallTimeoutMs,
         onRetry: (event) => emit({ type: 'retry', requestId: request.requestId, ...event }),
+        onEvent:
+          this.onAgentEvent || hooks?.onAgentEvent
+            ? (event) => {
+                if (this.onAgentEvent) {
+                  try {
+                    this.onAgentEvent(request.sessionId, request.requestId, event)
+                  } catch {
+                    // Observer errors must never disrupt turn execution.
+                  }
+                }
+                if (hooks?.onAgentEvent) {
+                  try {
+                    hooks.onAgentEvent(event)
+                  } catch {
+                    // Observer errors must never disrupt turn execution.
+                  }
+                }
+              }
+            : undefined,
         thinkingEffort: effectiveThinkingEffort,
         signal: turn.controller.signal,
         emit: (chunk) => {
@@ -489,6 +575,9 @@ class TurnExecutor {
       ): Promise<ChatProviderMessage[] | undefined> => {
         if (
           midTurnCompacted ||
+          this.disableMidTurnCompaction ||
+          policy?.disableMidTurnCompaction ||
+          policy?.disableCompaction ||
           !this.compactor?.compactMidTurn ||
           this.compactor.isAutoCompactionCircuitOpen?.(request.sessionId) ||
           this.runtime.hasUnsettledToolOutcomes?.(request.sessionId) ||
@@ -576,25 +665,68 @@ class TurnExecutor {
       // always update SessionTurnState even when no extensions are attached.
       loopInput.onAfterStep = async (step, afterContext) => {
         context.recordStepUsage(afterContext.usage)
-        if (!extensionRunner) return undefined
-        const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
-          sessionId: request.sessionId,
-          step,
-          history: afterContext.history,
-          cwd: handle.cwd,
-          signal: turn.controller.signal
+        let afterDecision: Awaited<ReturnType<ExtensionRunner['runAfterModelStep']>>
+        if (extensionRunner) {
+          const event: Parameters<ExtensionRunner['runAfterModelStep']>[0] = {
+            sessionId: request.sessionId,
+            step,
+            history: afterContext.history,
+            cwd: handle.cwd,
+            signal: turn.controller.signal
+          }
+          if (afterContext.usage !== undefined) event.usage = afterContext.usage
+          if (afterContext.maxSteps !== undefined) event.maxSteps = afterContext.maxSteps
+          if (afterContext.remainingSteps !== undefined) {
+            event.remainingSteps = afterContext.remainingSteps
+          }
+          if (afterContext.elapsedMs !== undefined) event.elapsedMs = afterContext.elapsedMs
+          afterDecision = await extensionRunner.runAfterModelStep(event)
+          if (afterDecision?.action === 'continue' && afterDecision.continuationPrompt?.trim()) {
+            injectedContinuationPrompts.add(afterDecision.continuationPrompt.trim())
+          }
         }
-        if (afterContext.usage !== undefined) event.usage = afterContext.usage
-        if (afterContext.maxSteps !== undefined) event.maxSteps = afterContext.maxSteps
-        if (afterContext.remainingSteps !== undefined) {
-          event.remainingSteps = afterContext.remainingSteps
+        if (!effectiveValidateResponse || step.toolResults.length > 0) {
+          return afterDecision
         }
-        if (afterContext.elapsedMs !== undefined) event.elapsedMs = afterContext.elapsedMs
-        const afterDecision = await extensionRunner.runAfterModelStep(event)
-        if (afterDecision?.action === 'continue' && afterDecision.continuationPrompt?.trim()) {
-          injectedContinuationPrompts.add(afterDecision.continuationPrompt.trim())
+        if (step.continuationPrompt || afterDecision?.action === 'continue') {
+          if (repairingResponse) {
+            throw new ResponseValidationError(
+              'The response format repair did not finish in one step.'
+            )
+          }
+          return afterDecision
         }
-        return afterDecision
+        const assistantText = step.assistant.parts
+          .filter((part) => part.type === 'text')
+          .map((part) => part.text)
+          .join('')
+        const validationError = effectiveValidateResponse(assistantText)
+        if (validationError === null) {
+          return afterDecision
+        }
+        if (
+          repairingResponse ||
+          afterContext.remainingSteps === 0 ||
+          afterDecision?.action === 'stop'
+        ) {
+          const detail = validationError.trim()
+          throw new ResponseValidationError(
+            detail
+              ? `The reply failed the response format check: ${detail}`
+              : 'The reply failed the response format check. Review the requested format and step budget.'
+          )
+        }
+        repairingResponse = true
+        const detail = validationError.trim()
+        const repairPrompt = detail
+          ? `Reformat the previous reply to match the requested response format exactly. Issue: ${detail}. Preserve the observed outcome. Do not call tools or add commentary.`
+          : 'Reformat the previous reply to match the requested response format exactly. Preserve the observed outcome. Do not call tools or add commentary.'
+        injectedContinuationPrompts.add(repairPrompt)
+        return {
+          action: 'continue',
+          disableTools: true,
+          continuationPrompt: repairPrompt
+        }
       }
 
       await runModelLoop(loopInput)
@@ -605,14 +737,30 @@ class TurnExecutor {
       // Publish and release in the same tick so listeners can immediately start the next turn.
       turn.emitTerminal(await turn.complete())
     } catch (error) {
+      const normalizedError =
+        error instanceof Error ? error : new Error('Unknown chat provider error')
       if (error instanceof StepLimitError) {
         const failedState = this.getSessionState?.(request.sessionId)
         if (failedState) failedState.consecutiveStepLimitTurns += 1
       }
+      if (!turn.controller.signal.aborted) {
+        if (this.onTurnError) {
+          try {
+            this.onTurnError(request.sessionId, request.requestId, normalizedError)
+          } catch {
+            // Observer errors must never mask turn settlement.
+          }
+        }
+        if (hooks?.onTurnError) {
+          try {
+            hooks.onTurnError(normalizedError)
+          } catch {
+            // Observer errors must never mask turn settlement.
+          }
+        }
+      }
       if (turn.terminal && !turn.controller.signal.aborted) throw error
-      turn.emitTerminal(
-        await turn.fail(error instanceof Error ? error : new Error('Unknown chat provider error'))
-      )
+      turn.emitTerminal(await turn.fail(normalizedError))
       if (error instanceof CompactionPersistenceFailed) throw error
     } finally {
       try {
@@ -637,4 +785,4 @@ class TurnExecutor {
 }
 
 export { TurnExecutor }
-export type { TurnExecutorOptions }
+export type { TurnExecutionHooks, TurnExecutorOptions }

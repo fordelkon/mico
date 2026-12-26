@@ -20,27 +20,32 @@ import {
   type ChatMessage,
   type ExecutionProfileSnapshot,
   MAX_STEERING_UPDATES,
+  RECORD_TASK_PROGRESS,
   type SessionSummary,
   type SteeringReceipt,
+  type TaskProgress,
+  TaskProgressSchema,
   type TurnFailure,
   type TurnSteerRequest,
   TurnSteerRequestSchema
-} from '../contracts'
+} from '@mico/protocol/schemas'
 import { toProviderReplayContext } from '../context/provider-messages'
+import type { ObservationBackingStore } from '../context/observations'
 import type {
   CompactionNoticeReason,
   PendingTurnContext,
   ProviderUserMessage,
+  SessionAuthorizationAuditRecord,
   SessionStore,
+  StoredContextFold,
+  StoredSessionConstraint,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
   TurnRunHandle
-} from './session-store'
-import {
-  RECORD_TASK_PROGRESS,
-  type TaskProgress,
-  TaskProgressSchema
-} from '../contracts/task-progress'
+} from '../ports'
+import type { JsonlSessionStore } from './jsonl-session-store'
 import { replayToolResults } from './tool-replay'
-import { SessionTree } from './session-tree'
+import { type BranchOptions, SessionTree } from './session-tree'
 import type { CompactionTreeEntry, SessionTreeEntry } from './types'
 
 const DEFAULT_SESSION_TITLE = 'New chat'
@@ -60,6 +65,157 @@ interface CreateSessionInput {
   cwd?: string | null
   projectId?: string | null
   defaultProfile?: ExecutionProfileSnapshot | null
+  tree?: SessionTree
+  jsonlStore?: JsonlSessionStore
+}
+
+interface StoredAuthorizationAuditEntry extends SessionAuthorizationAuditRecord {
+  readonly sessionId: string
+  readonly runId?: string | null
+}
+
+/** Lightweight per-session in-memory observation backing store supporting search, line slicing, and regex. */
+class InMemoryObservationBackingStore implements ObservationBackingStore {
+  private readonly blobs = new Map<string, { text: string; toolName: string | null }>()
+  private readonly pinned = new Map<string, Set<string>>()
+
+  get(handle: string): string | undefined {
+    return this.blobs.get(handle)?.text
+  }
+
+  has(handle: string): boolean {
+    return this.blobs.has(handle)
+  }
+
+  put(handle: string, text: string, meta?: { toolName?: string }): void {
+    this.blobs.set(handle, { text, toolName: meta?.toolName ?? null })
+  }
+
+  pinHandles(handles: ReadonlySet<string>, checkpointId: string): number {
+    const pinnedSet = this.pinned.get(checkpointId) ?? new Set<string>()
+    let count = 0
+    for (const handle of handles) {
+      if (this.blobs.has(handle)) {
+        pinnedSet.add(handle)
+        count += 1
+      }
+    }
+    this.pinned.set(checkpointId, pinnedSet)
+    for (const handle of this.blobs.keys()) {
+      if (!handles.has(handle)) {
+        this.blobs.delete(handle)
+      }
+    }
+    return count
+  }
+
+  search(
+    query: string,
+    options?: { handle?: string; limit?: number }
+  ): Array<{
+    handle: string
+    toolName: string | null
+    startLine: number
+    endLine: number
+    snippet: string
+    score: number
+  }> {
+    const terms = query
+      .toLowerCase()
+      .split(/\s+/)
+      .map((term) => term.trim())
+      .filter((term) => term.length > 0)
+    if (terms.length === 0) return []
+    const limit = Math.max(1, options?.limit ?? 10)
+    const hits: Array<{
+      handle: string
+      toolName: string | null
+      startLine: number
+      endLine: number
+      snippet: string
+      score: number
+    }> = []
+
+    const entries =
+      options?.handle !== undefined
+        ? (() => {
+            const blob = this.blobs.get(options.handle)
+            return blob ? ([[options.handle, blob]] as const) : []
+          })()
+        : [...this.blobs.entries()]
+
+    for (const [handle, blob] of entries) {
+      const lines = blob.text.split('\n')
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]
+        const lower = line.toLowerCase()
+        let score = 0
+        for (const term of terms) {
+          if (lower.includes(term)) score += 1
+        }
+        if (score > 0) {
+          hits.push({
+            handle,
+            toolName: blob.toolName,
+            startLine: index + 1,
+            endLine: index + 1,
+            snippet: line.slice(0, 240),
+            score
+          })
+        }
+      }
+    }
+    hits.sort((left, right) => right.score - left.score || left.startLine - right.startLine)
+    return hits.slice(0, limit)
+  }
+
+  readLines(
+    handle: string,
+    startLine: number,
+    endLine: number
+  ): { text: string; totalLines: number; startLine: number; endLine: number } | undefined {
+    const blob = this.blobs.get(handle)
+    if (!blob) return undefined
+    const lines = blob.text.split('\n')
+    const totalLines = lines.length
+    const clampedStart = Math.max(1, Math.min(startLine, totalLines))
+    const clampedEnd = Math.max(clampedStart, Math.min(endLine, totalLines))
+    return {
+      text: lines.slice(clampedStart - 1, clampedEnd).join('\n'),
+      totalLines,
+      startLine: clampedStart,
+      endLine: clampedEnd
+    }
+  }
+
+  searchRegex(
+    handle: string,
+    pattern: string,
+    maxMatches = 50
+  ): Array<{ line: number; text: string }> | undefined {
+    const blob = this.blobs.get(handle)
+    if (!blob) return undefined
+    let regex: RegExp
+    try {
+      regex = new RegExp(pattern)
+    } catch {
+      return []
+    }
+    const matches: Array<{ line: number; text: string }> = []
+    const lines = blob.text.split('\n')
+    for (let index = 0; index < lines.length; index += 1) {
+      if (regex.test(lines[index])) {
+        matches.push({ line: index + 1, text: lines[index] })
+        if (matches.length >= maxMatches) break
+      }
+    }
+    return matches
+  }
+
+  clear(): void {
+    this.blobs.clear()
+    this.pinned.clear()
+  }
 }
 
 interface CompactionNoticeRecord {
@@ -136,8 +292,12 @@ interface ProjectedRunMessage {
 interface SessionRecord {
   summary: SessionSummary
   tree: SessionTree
+  jsonlStore?: JsonlSessionStore
+  persistenceQueue: Promise<void>
+  pendingPersistenceError: Error | null
   nextSequence: number
   nextTurnOrdinal: number
+  nextConstraintTx: number
   activeRunId: string | null
   isCompacting: boolean
   turns: Map<string, TurnRecord>
@@ -150,6 +310,13 @@ interface SessionRecord {
   compactionBoundaries: CompactionBoundary[]
   checkpointCoverageByEntryId: Map<string, number>
   compactionNotices: CompactionNoticeRecord[]
+  taint: { privateDataRead: boolean; untrustedExternalIngested: boolean }
+  constraints: Array<
+    StoredSessionConstraint & { readonly scope?: string; readonly createdTx: number }
+  >
+  contextFolds: StoredContextFold[]
+  authorizationAudit: StoredAuthorizationAuditEntry[]
+  observationStore: InMemoryObservationBackingStore
 }
 
 function canonicalizeJsonValue(value: JsonValue): string {
@@ -285,13 +452,14 @@ class InMemorySessionStore implements SessionStore {
   }
 
   createSession(input: CreateSessionInput = {}): SessionSummary {
-    const id = input.id ?? this.createId()
+    const existingTree = input.jsonlStore?.tree ?? input.tree
+    const id = input.id ?? existingTree?.header.id ?? this.createId()
     if (this.sessions.has(id)) {
       throw new Error(`Session already exists: ${id}`)
     }
-    const createdAt = this.now()
-    const title = input.title ?? DEFAULT_SESSION_TITLE
-    const cwd = input.cwd ?? null
+    const createdAt = existingTree?.header.createdAt ?? this.now()
+    const title = input.title ?? existingTree?.header.title ?? DEFAULT_SESSION_TITLE
+    const cwd = input.cwd !== undefined ? input.cwd : (existingTree?.header.cwd ?? null)
     const projectId = input.projectId ?? null
     const defaultProfile = input.defaultProfile ? { ...input.defaultProfile } : null
 
@@ -306,20 +474,26 @@ class InMemorySessionStore implements SessionStore {
       lastActivityAt: createdAt
     }
 
-    const tree = new SessionTree({
-      id,
-      cwd,
-      title,
-      createdAt,
-      createId: this.createId,
-      now: this.now
-    })
+    const tree =
+      existingTree ??
+      new SessionTree({
+        id,
+        cwd,
+        title,
+        createdAt,
+        createId: this.createId,
+        now: this.now
+      })
 
-    this.sessions.set(id, {
+    const session: SessionRecord = {
       summary,
       tree,
+      jsonlStore: input.jsonlStore,
+      persistenceQueue: Promise.resolve(),
+      pendingPersistenceError: null,
       nextSequence: 0,
       nextTurnOrdinal: 0,
+      nextConstraintTx: 0,
       activeRunId: null,
       isCompacting: false,
       turns: new Map(),
@@ -331,8 +505,15 @@ class InMemorySessionStore implements SessionStore {
       steeringAppliedEntryIds: new Set(),
       compactionBoundaries: [],
       checkpointCoverageByEntryId: new Map(),
-      compactionNotices: []
-    })
+      compactionNotices: [],
+      taint: { privateDataRead: false, untrustedExternalIngested: false },
+      constraints: [],
+      contextFolds: [],
+      authorizationAudit: [],
+      observationStore: new InMemoryObservationBackingStore()
+    }
+    this.hydrateBoundariesFromTree(session)
+    this.sessions.set(id, session)
 
     return cloneSummary(summary)
   }
@@ -358,7 +539,11 @@ class InMemorySessionStore implements SessionStore {
       .map((session) => cloneSummary(session.summary))
   }
 
-  branchSession(sessionId: string, entryId: string | null): void {
+  branch(sessionId: string, entryId: string | null, options?: BranchOptions): void {
+    this.branchSession(sessionId, entryId, options)
+  }
+
+  branchSession(sessionId: string, entryId: string | null, options?: BranchOptions): void {
     const session = this.requireSession(sessionId)
     if (session.activeRunId !== null) {
       throw new Error('Session already has an active run.')
@@ -366,8 +551,99 @@ class InMemorySessionStore implements SessionStore {
     if (session.isCompacting) {
       throw new Error('A summary is running for this session.')
     }
-    session.tree.branch(entryId)
+    session.observationStore.clear()
+    if (session.jsonlStore) {
+      if (options?.lesson?.trim() || options?.summarizeAbandonedBranch) {
+        this.trackWrite(session, session.jsonlStore.branchWithSummary(entryId, options))
+      } else {
+        session.jsonlStore.branch(entryId)
+      }
+    } else {
+      session.tree.branch(entryId, options)
+    }
     session.summary.updatedAt = this.now()
+  }
+
+  async labelSession(sessionId: string, entryId: string, label: string): Promise<void> {
+    const session = this.requireSession(sessionId)
+    if (session.jsonlStore) {
+      await this.flush(sessionId)
+      await session.jsonlStore.appendLabel(entryId, label)
+    } else {
+      session.tree.appendLabel(entryId, label)
+    }
+    session.summary.updatedAt = this.now()
+  }
+
+  async flush(sessionId?: string): Promise<void> {
+    if (sessionId !== undefined) {
+      const session = this.sessions.get(sessionId)
+      if (!session) return
+      await this.flushSession(session)
+      return
+    }
+    for (const session of this.sessions.values()) {
+      await this.flushSession(session)
+    }
+  }
+
+  resetSession(
+    sessionId: string,
+    options?: { id?: string; cwd?: string | null; preserveId?: boolean }
+  ): string {
+    const session = this.requireSession(sessionId)
+    if (session.activeRunId !== null) {
+      throw new Error('Session already has an active run.')
+    }
+    if (session.isCompacting) {
+      throw new Error('A summary is running for this session.')
+    }
+    const nextId = options?.preserveId ? sessionId : (options?.id ?? this.createId())
+    const cwd = options?.cwd !== undefined ? options.cwd : (session.summary.cwd ?? null)
+    const timestamp = this.now()
+
+    if (session.jsonlStore) {
+      session.jsonlStore.branch(null)
+    } else {
+      session.tree = new SessionTree({
+        id: nextId,
+        cwd,
+        title: DEFAULT_SESSION_TITLE,
+        createdAt: timestamp,
+        createId: this.createId,
+        now: this.now
+      })
+    }
+
+    session.nextSequence = 0
+    session.nextTurnOrdinal = 0
+    session.nextConstraintTx = 0
+    session.turns.clear()
+    session.runs.clear()
+    session.runsByRequestId.clear()
+    session.orderedRunIds.length = 0
+    session.steeringReceipts.length = 0
+    session.steeringById.clear()
+    session.steeringAppliedEntryIds.clear()
+    session.compactionBoundaries.length = 0
+    session.checkpointCoverageByEntryId.clear()
+    session.compactionNotices.length = 0
+    session.taint = { privateDataRead: false, untrustedExternalIngested: false }
+    session.constraints.length = 0
+    session.contextFolds.length = 0
+    session.authorizationAudit.length = 0
+    session.observationStore.clear()
+    session.summary.title = DEFAULT_SESSION_TITLE
+    session.summary.cwd = cwd
+    session.summary.updatedAt = timestamp
+    session.summary.lastActivityAt = timestamp
+
+    if (nextId !== sessionId && !session.jsonlStore) {
+      this.sessions.delete(sessionId)
+      session.summary.id = nextId
+      this.sessions.set(nextId, session)
+    }
+    return session.summary.id
   }
 
   getSteeringReceipts(sessionId: string): SteeringReceipt[] {
@@ -376,6 +652,119 @@ class InMemorySessionStore implements SessionStore {
 
   getCompactionNotices(sessionId: string): CompactionNoticeRecord[] {
     return this.requireSession(sessionId).compactionNotices.map((notice) => ({ ...notice }))
+  }
+
+  getAuthorizationAudit(sessionId: string): readonly StoredAuthorizationAuditEntry[] {
+    return this.requireSession(sessionId).authorizationAudit.map((entry) => ({ ...entry }))
+  }
+
+  getObservationBackingStore(sessionId: string): ObservationBackingStore {
+    return this.requireSession(sessionId).observationStore
+  }
+
+  clearObservationBackingStore(sessionId: string): void {
+    this.sessions.get(sessionId)?.observationStore.clear()
+  }
+
+  readSessionTaint(sessionId: string): StoredSessionTaint | null {
+    const session = this.sessions.get(sessionId)
+    if (!session) return null
+    return { ...session.taint }
+  }
+
+  recordSessionTaint(sessionId: string, update: StoredSessionTaintUpdate): void {
+    const session = this.requireSession(sessionId)
+    if (update.privateDataRead === true) session.taint.privateDataRead = true
+    if (update.untrustedExternalIngested === true) {
+      session.taint.untrustedExternalIngested = true
+    }
+  }
+
+  recordAuthorizationDecision(input: StoredAuthorizationAuditEntry): void {
+    const session = this.sessions.get(input.sessionId)
+    if (!session) return
+    session.authorizationAudit.push({ ...input })
+  }
+
+  hasUnsettledToolOutcomes(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId)
+    if (!session) return false
+    if (session.activeRunId !== null) {
+      const activeRun = session.runs.get(session.activeRunId)
+      if (activeRun) {
+        const turn = session.turns.get(activeRun.turnId)
+        if (turn && this.hasUnknownToolOutcomes(session, turn)) return true
+      }
+    }
+    return this.hasUnretriableLatestRun(session)
+  }
+
+  listConstraints(sessionId: string): readonly StoredSessionConstraint[] {
+    const session = this.sessions.get(sessionId)
+    if (!session) return []
+    return session.constraints.map((entry) => ({ ...entry }))
+  }
+
+  recordConstraint(input: {
+    sessionId: string
+    kind?: string
+    content: string
+    scope?: string
+  }): void {
+    const session = this.requireSession(input.sessionId)
+    const kind = input.kind ?? 'constraint'
+    const normalized = input.content.trim()
+    if (!normalized) return
+    const existing = session.constraints.find(
+      (item) => item.kind === kind && item.content === normalized
+    )
+    if (existing) return
+    session.constraints.push({
+      id: this.createId(),
+      kind,
+      content: normalized,
+      scope: input.scope,
+      createdTx: ++session.nextConstraintTx
+    })
+  }
+
+  listContextFolds(sessionId: string): readonly StoredContextFold[] {
+    const session = this.sessions.get(sessionId)
+    if (!session) return []
+    return session.contextFolds.map((entry) => ({
+      ...entry,
+      retainedHandles: entry.retainedHandles ? [...entry.retainedHandles] : undefined
+    }))
+  }
+
+  resolveFoldSequenceRange(
+    sessionId: string,
+    _coveredToolCallIds?: readonly string[]
+  ): { startSequence: number; endSequence: number } | null {
+    const session = this.sessions.get(sessionId)
+    if (!session) return null
+    const latest = Math.max(1, session.nextSequence, this.getLatestCheckpointCoverage(sessionId))
+    return { startSequence: latest, endSequence: latest }
+  }
+
+  recordContextFold(input: {
+    sessionId: string
+    startSequence: number
+    endSequence: number
+    summary: string
+    retainedHandles?: readonly string[]
+    estimatedSavedTokens?: number
+  }): void {
+    const session = this.requireSession(input.sessionId)
+    const fold: StoredContextFold = {
+      id: this.createId(),
+      summary: input.summary,
+      startSequence: input.startSequence,
+      endSequence: input.endSequence,
+      retainedHandles: input.retainedHandles !== undefined ? [...input.retainedHandles] : undefined,
+      estimatedSavedTokens: input.estimatedSavedTokens
+    }
+    session.contextFolds.push(fold)
   }
 
   readTaskProgress(sessionId: string): TaskProgress | null {
@@ -447,6 +836,7 @@ class InMemorySessionStore implements SessionStore {
         : null
 
     return {
+      runId: run.id,
       cwd,
       projectId,
       replayMessages: replay.messages,
@@ -520,6 +910,17 @@ class InMemorySessionStore implements SessionStore {
     session.isCompacting = true
   }
 
+  beginMidTurnCompaction(sessionId: string): void {
+    const session = this.requireSession(sessionId)
+    if (session.isCompacting) {
+      throw new Error('A summary is already running for this session.')
+    }
+    if (this.hasUnsettledToolOutcomes(sessionId)) {
+      throw new Error(UNKNOWN_TOOL_OUTCOME_MESSAGE)
+    }
+    session.isCompacting = true
+  }
+
   endCompaction(sessionId: string): void {
     const session = this.sessions.get(sessionId)
     if (session) session.isCompacting = false
@@ -580,7 +981,35 @@ class InMemorySessionStore implements SessionStore {
     if (session.activeRunId !== null) {
       throw new Error('Session already has an active run.')
     }
+    return this.commitContextCheckpoint(session, input, false)
+  }
+
+  acceptMidTurnContextCheckpoint(input: {
+    sessionId: string
+    coverage: { throughSequence: number }
+    sourceDigest: string
+    summary: string
+    trigger: 'manual' | 'auto'
+  }): AcceptedContextCheckpoint {
+    const session = this.requireSession(input.sessionId)
+    return this.commitContextCheckpoint(session, input, true)
+  }
+
+  private commitContextCheckpoint(
+    session: SessionRecord,
+    input: {
+      sessionId: string
+      coverage: { throughSequence: number }
+      sourceDigest: string
+      summary: string
+      trigger: 'manual' | 'auto'
+    },
+    allowActiveRun: boolean
+  ): AcceptedContextCheckpoint {
     if (this.hasUnretriableLatestRun(session)) {
+      throw new Error(UNKNOWN_TOOL_OUTCOME_MESSAGE)
+    }
+    if (allowActiveRun && this.hasUnsettledToolOutcomes(input.sessionId)) {
       throw new Error(UNKNOWN_TOOL_OUTCOME_MESSAGE)
     }
     if (input.summary.trim().length === 0) {
@@ -643,11 +1072,31 @@ class InMemorySessionStore implements SessionStore {
     if (fileOps.readFiles.length > 0) compactionInput.readFiles = fileOps.readFiles
     if (fileOps.modifiedFiles.length > 0) compactionInput.modifiedFiles = fileOps.modifiedFiles
 
-    const entry = session.tree.appendCompaction(compactionInput)
-    session.checkpointCoverageByEntryId.set(entry.id, boundary.sequence)
+    let entryId: string
+    if (session.jsonlStore) {
+      this.trackWrite(session, session.jsonlStore.appendCompaction(compactionInput))
+      const leafId = session.tree.leafId
+      if (!leafId) {
+        throw new Error('Compaction entry was not appended to session tree.')
+      }
+      entryId = leafId
+    } else {
+      const entry = session.tree.appendCompaction(compactionInput)
+      entryId = entry.id
+    }
+    session.checkpointCoverageByEntryId.set(entryId, boundary.sequence)
+    if (allowActiveRun && session.activeRunId !== null) {
+      const activeRun = session.runs.get(session.activeRunId)
+      if (activeRun) {
+        const activeTurn = session.turns.get(activeRun.turnId)
+        if (activeTurn) {
+          activeTurn.baseLeafId = entryId
+        }
+      }
+    }
     session.summary.updatedAt = this.now()
 
-    return { checkpointEventId: entry.id }
+    return { checkpointEventId: entryId }
   }
 
   recordCompactionNotice(input: {
@@ -1106,6 +1555,22 @@ class InMemorySessionStore implements SessionStore {
     this.touchSession(session)
   }
 
+  private appendTreeMessage(
+    session: SessionRecord,
+    message: ChatProviderMessage,
+    extra?: MessageTreeEntryExtra
+  ): string {
+    if (session.jsonlStore) {
+      this.trackWrite(session, session.jsonlStore.appendMessage(message, extra))
+      const leafId = session.tree.leafId
+      if (!leafId) {
+        throw new Error('Message entry was not appended to session tree.')
+      }
+      return leafId
+    }
+    return session.tree.appendMessage(message, extra).id
+  }
+
   private commitTurnToTree(
     session: SessionRecord,
     turn: TurnRecord,
@@ -1113,17 +1578,21 @@ class InMemorySessionStore implements SessionStore {
     displayAssistant?: ChatMessage
   ): void {
     if (session.tree.leafId !== turn.baseLeafId) {
-      session.tree.branch(turn.baseLeafId)
+      if (session.jsonlStore) {
+        session.jsonlStore.branch(turn.baseLeafId)
+      } else {
+        session.tree.branch(turn.baseLeafId)
+      }
     }
 
-    session.tree.appendMessage(toProviderReplayContext(turn.userMessage), {
+    this.appendTreeMessage(session, toProviderReplayContext(turn.userMessage), {
       displayMessage: turn.userMessage,
       requestId: completingRun.requestId
     })
 
     if (turn.contextMessages) {
       for (const contextMessage of turn.contextMessages) {
-        session.tree.appendMessage(contextMessage, { requestId: completingRun.requestId })
+        this.appendTreeMessage(session, contextMessage, { requestId: completingRun.requestId })
       }
     }
 
@@ -1152,14 +1621,14 @@ class InMemorySessionStore implements SessionStore {
       if (index === lastAssistantIndex && displayAssistant !== undefined) {
         extra.displayMessage = displayAssistant
       }
-      const entry = session.tree.appendMessage(projected.message, extra)
+      const entryId = this.appendTreeMessage(session, projected.message, extra)
       if (projected.isSteeringApplied) {
-        session.steeringAppliedEntryIds.add(entry.id)
+        session.steeringAppliedEntryIds.add(entryId)
       }
     }
 
     if (lastAssistantIndex === -1 && displayAssistant !== undefined) {
-      session.tree.appendMessage(toProviderReplayContext(displayAssistant), {
+      this.appendTreeMessage(session, toProviderReplayContext(displayAssistant), {
         displayMessage: displayAssistant,
         requestId: completingRun.requestId
       })
@@ -1303,6 +1772,52 @@ class InMemorySessionStore implements SessionStore {
     return messages
   }
 
+  private hydrateBoundariesFromTree(session: SessionRecord): void {
+    const branch = session.tree.getBranch()
+    for (let index = 0; index < branch.length; index += 1) {
+      const entry = branch[index]
+      if (entry.type === 'message' && entry.message.role === 'assistant') {
+        const next = branch[index + 1]
+        if (next?.type === 'message' && next.message.role === 'tool') continue
+        const sequence = ++session.nextSequence
+        session.compactionBoundaries.push({
+          sequence,
+          leafId: entry.id,
+          turnId: `hydrated:${entry.id}`,
+          runId: `hydrated:${entry.id}`
+        })
+      } else if (entry.type === 'compaction') {
+        const coverage = session.nextSequence
+        session.checkpointCoverageByEntryId.set(entry.id, coverage)
+      }
+    }
+  }
+
+  private trackWrite<T>(session: SessionRecord, operation: Promise<T>): void {
+    // Attach a rejection handler synchronously so a chained failure never triggers
+    // an UnhandledPromiseRejection before persistenceQueue advances to await it.
+    void operation.catch(() => {})
+    session.persistenceQueue = session.persistenceQueue.then(async () => {
+      try {
+        await operation
+      } catch (error) {
+        if (session.pendingPersistenceError === null) {
+          session.pendingPersistenceError =
+            error instanceof Error ? error : new Error(String(error))
+        }
+      }
+    })
+  }
+
+  private async flushSession(session: SessionRecord): Promise<void> {
+    await session.persistenceQueue
+    if (session.pendingPersistenceError !== null) {
+      const error = session.pendingPersistenceError
+      session.pendingPersistenceError = null
+      throw error
+    }
+  }
+
   private touchSession(session: SessionRecord): void {
     const timestamp = this.now()
     session.summary.updatedAt = timestamp
@@ -1328,5 +1843,10 @@ class InMemorySessionStore implements SessionStore {
   }
 }
 
-export type { CompactionNoticeRecord, CreateSessionInput, InMemorySessionStoreOptions }
-export { InMemorySessionStore }
+export type {
+  CompactionNoticeRecord,
+  CreateSessionInput,
+  InMemorySessionStoreOptions,
+  StoredAuthorizationAuditEntry
+}
+export { InMemoryObservationBackingStore, InMemorySessionStore }

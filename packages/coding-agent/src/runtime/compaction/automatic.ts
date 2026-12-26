@@ -1,5 +1,5 @@
 import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
-import type { ContextProjectionCompactionDecision } from '../../contracts'
+import type { ContextProjectionCompactionDecision } from '@mico/protocol'
 import {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   MIN_COMPACTION_ROI_REMAINING_STEPS,
@@ -12,7 +12,7 @@ import {
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { SessionCompactor } from './compactor'
-import type { SessionCompactionReadStore, SessionStore } from '../../session/session-store'
+import type { SessionCompactionReadStore, SessionStore } from '../../ports'
 import { ContextAdmissionError, ContextBudgetExceeded } from '../turn/failure'
 
 interface PendingContextOptions {

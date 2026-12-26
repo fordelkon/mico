@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { TurnObservations } from '../context/observations'
-import { createWorkspaceTools } from './workspace-tools'
+import { createWorkspaceTools } from '../runtime/workspace-tools'
 
 describe('ReadToolResult', () => {
   it('user pages through Unicode evidence when the boundary splits a pair, then no character is lost or repeated', async () => {

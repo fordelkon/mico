@@ -1,19 +1,19 @@
 import type { TelemetryContext, TelemetrySink } from '@mico/agent-core'
 import type { CacheRetention } from '@mico/ai-providers'
 import {
-  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   type ContextProjectionCompactionDecision,
+  DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   type ToolPermissionData,
   type TurnStartRequest
-} from '../../contracts'
-import type { TurnAdmissionStore } from '../../session/session-store'
+} from '@mico/protocol'
+import type { TurnAdmissionStore, TurnExecutionPolicy } from '../../ports'
 import type { ExtensionRunner } from '../../extensions'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../../tools/contract'
-import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../tools/permissions'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/policy'
 import type { McpToolSource } from '../../tools/mcp-tools'
 import type { WorkspaceOperations } from '../../tools/operations'
-import type { ToolProfile } from '../../tools/workspace-tools'
+import type { ToolProfile } from '../workspace-tools'
 import type { TurnMemory } from '../../memory/reference'
 import {
   modelInputBudget,
@@ -67,6 +67,7 @@ interface TurnTelemetrySinkInput {
 type TurnPolicy = Pick<
   TurnContextOptions,
   | 'onlyBuiltInTools'
+  | 'includeTools'
   | 'excludeTools'
   | 'interceptors'
   | 'autoAllowSafeCommands'
@@ -87,18 +88,27 @@ type TurnPolicy = Pick<
   | 'bashDefaultTimeoutMs'
   | 'promptPreset'
   | 'appendSystemPrompt'
+  | 'overrideSystemPrompt'
+  | 'projectGuidance'
   | 'cacheRetention'
   | 'discoverGuidance'
+  | 'discoverSkills'
+  | 'userHome'
+  | 'enableObservations'
   | 'runtimeMeter'
-> & {
-  defaultPermissionMode?: TurnContextOptions['permissionMode']
-  applicationInputBudgetTokens?: number | false
-  disableResearch?: boolean
-  maxSteps?: number
-  maxDurationMs?: number
-  maxAttempts?: number
-  retryDelayMs?: number
-}
+> &
+  TurnExecutionPolicy & {
+    defaultPermissionMode?: TurnContextOptions['permissionMode']
+    applicationInputBudgetTokens?: number | false
+    disableResearch?: boolean
+    disableMidTurnCompaction?: boolean
+    maxSteps?: number
+    maxDurationMs?: number
+    maxAttempts?: number
+    retryDelayMs?: number
+    stepStallTimeoutMs?: number
+    validateResponse?: (text: string) => string | null
+  }
 
 type TurnAdmissionOptions = {
   resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
@@ -106,6 +116,8 @@ type TurnAdmissionOptions = {
   skillPreferences?: TurnContextOptions['skillPreferences']
   requestApproval: RequestApproval
   createTelemetrySink?: (input: TurnTelemetrySinkInput) => TelemetrySink | undefined
+  /** Optional fixed telemetry context (traceId + sink) forwarded directly to turns and compaction. */
+  telemetry?: TelemetryContext
   profiles: SessionModelProfile
   runtime: TurnAdmissionStore
   compactor?: Pick<SessionCompactor, 'compact'> &
@@ -117,13 +129,24 @@ type TurnAdmissionOptions = {
   mcp?: McpToolSource
   customTools?: readonly RegisteredAgentTool[]
   toolProfile?: ToolProfile
+  includeTools?: readonly string[]
   excludeTools?: readonly string[]
   codeMode?: TurnContextOptions['codeMode']
   delegateTask?: TurnContextOptions['delegateTask']
   operations?: WorkspaceOperations
   promptPreset?: PromptPreset
+  appendSystemPrompt?: string
+  overrideSystemPrompt?: string
+  projectGuidance?: string
+  discoverGuidance?: boolean
+  discoverSkills?: boolean
+  userHome?: string
+  enableObservations?: boolean
+  runtimeMeter?: boolean
   cacheRetention?: CacheRetention
   maxSteps?: number
+  /** When false, preserves explicit requested thinkingEffort even when provider capabilities are null. */
+  resolveCapabilitiesThinking?: boolean
   getSessionState?: (sessionId: string) => SessionTurnState
 }
 
@@ -139,11 +162,13 @@ function createTurnAdmission({
   profiles,
   requestApproval,
   createTelemetrySink,
+  telemetry: fixedTelemetry,
   compactor,
   getAutoCompactionPercent,
   getSessionState,
   resolveTurnPolicy,
   maxSteps,
+  resolveCapabilitiesThinking,
   applicationInputBudgetTokens: budget,
   ...contextOptions
 }: TurnAdmissionOptions) {
@@ -188,7 +213,7 @@ function createTurnAdmission({
         : budget === undefined
           ? available
           : Math.min(defaultBudget, available)
-    if (!isRetry && !preview?.existing) {
+    if (!isRetry && !preview?.existing && resolveCapabilitiesThinking !== false) {
       effectiveThinkingEffort = await waitForSetup(
         signal,
         resolveEffectiveThinkingEffort(provider, requestedThinkingEffort)
@@ -205,9 +230,9 @@ function createTurnAdmission({
       providerId: configuration.provider,
       modelId: configuration.modelId
     })
-    const turnTelemetry: TelemetryContext | undefined = telemetrySink
-      ? { traceId: request.requestId, sink: telemetrySink }
-      : undefined
+    const turnTelemetry: TelemetryContext | undefined =
+      fixedTelemetry ??
+      (telemetrySink ? { traceId: request.requestId, sink: telemetrySink } : undefined)
     const readSessionTaint = runtime.readSessionTaint
       ? () => runtime.readSessionTaint?.(request.sessionId) ?? null
       : undefined
@@ -320,7 +345,13 @@ function createTurnAdmission({
         effectiveInputBudgetTokens = resolveEffectiveBudget(policy.applicationInputBudgetTokens)
         preparationOptions.applicationInputBudgetTokens = effectiveInputBudgetTokens
         preparationOptions.onlyBuiltInTools = policy.onlyBuiltInTools
+        if (policy.includeTools !== undefined) preparationOptions.includeTools = policy.includeTools
         if (policy.excludeTools !== undefined) preparationOptions.excludeTools = policy.excludeTools
+        if (policy.allowedToolProfile !== undefined) {
+          preparationOptions.toolProfile = policy.allowedToolProfile
+        } else if (policy.readOnly === true && policy.onlyBuiltInTools === undefined) {
+          preparationOptions.toolProfile = 'read-only'
+        }
         preparationOptions.interceptors = policy.interceptors
         if (policy.autoAllowSafeCommands !== undefined) {
           preparationOptions.autoAllowSafeCommands = policy.autoAllowSafeCommands
@@ -328,7 +359,7 @@ function createTurnAdmission({
         preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
         preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
         preparationOptions.classifyPermission =
-          ownerId === 'scheduler' ? undefined : policy.classifyPermission
+          policy.allowAutoApprovalClassifier === false ? undefined : policy.classifyPermission
         if (policy.classifyPermissionTimeoutMs !== undefined) {
           preparationOptions.classifyPermissionTimeoutMs = policy.classifyPermissionTimeoutMs
         }
@@ -370,14 +401,34 @@ function createTurnAdmission({
         if (policy.appendSystemPrompt !== undefined) {
           preparationOptions.appendSystemPrompt = policy.appendSystemPrompt
         }
+        if (policy.overrideSystemPrompt !== undefined) {
+          preparationOptions.overrideSystemPrompt = policy.overrideSystemPrompt
+        }
+        if (policy.projectGuidance !== undefined) {
+          preparationOptions.projectGuidance = policy.projectGuidance
+        }
         if (policy.cacheRetention !== undefined) {
           preparationOptions.cacheRetention = policy.cacheRetention
         }
         if (policy.discoverGuidance !== undefined) {
           preparationOptions.discoverGuidance = policy.discoverGuidance
         }
+        if (policy.discoverSkills !== undefined) {
+          preparationOptions.discoverSkills = policy.discoverSkills
+        }
+        if (policy.userHome !== undefined) {
+          preparationOptions.userHome = policy.userHome
+        }
+        if (policy.enableObservations !== undefined) {
+          preparationOptions.enableObservations = policy.enableObservations
+        }
         if (policy.runtimeMeter !== undefined) preparationOptions.runtimeMeter = policy.runtimeMeter
-        if (request.permissionMode === undefined && policy.defaultPermissionMode !== undefined) {
+        if (policy.permissionModeOverride !== undefined) {
+          preparationOptions.permissionMode = policy.permissionModeOverride
+        } else if (
+          request.permissionMode === undefined &&
+          policy.defaultPermissionMode !== undefined
+        ) {
           preparationOptions.permissionMode = policy.defaultPermissionMode
         }
         if (policy.disableResearch) delete preparationOptions.researchProvider
@@ -431,8 +482,10 @@ function createTurnAdmission({
       if (sessionState?.lastReclaimedObservationTokens !== undefined) {
         pendingOptions.reclaimedObservationTokens = sessionState.lastReclaimedObservationTokens
       }
-      await compactPendingContext(pendingOptions)
-      assertCanAccept()
+      if (policy?.disableCompaction !== true) {
+        await compactPendingContext(pendingOptions)
+        assertCanAccept()
+      }
       profiles.resolveForProfile(
         profiles.toProfile(configuration, modelEntryId, effectiveThinkingEffort)
       )

@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import { summarizeAbandonedBranch, type AbandonedBranchSummary } from './branch-summary'
-import type { ChatMessage } from '../contracts/chat'
+import type { ChatMessage } from '@mico/protocol'
 import { toProviderCheckpointContext } from '../context/provider-messages'
 import {
   type BranchSummaryTreeEntry,

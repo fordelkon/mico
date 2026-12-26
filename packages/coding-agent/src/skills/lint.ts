@@ -2,7 +2,7 @@ import {
   MAX_SKILL_DESCRIPTION_LENGTH,
   type SkillCollision,
   type SkillLintWarning
-} from '../contracts/skills'
+} from '@mico/protocol'
 import { splitNegativeClauses, tokenizeDocument } from '../search/hybrid-bm25'
 import type { ParsedSkillDocument } from './document'
 

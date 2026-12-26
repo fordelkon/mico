@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
-import { type ChatMessage, ChatMessageSchema } from '../contracts/chat'
+import { type ChatMessage, ChatMessageSchema } from '@mico/protocol/schemas'
 
 interface SessionTreeHeader {
   type: 'session'

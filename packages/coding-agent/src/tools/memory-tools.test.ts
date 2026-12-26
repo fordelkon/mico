@@ -9,9 +9,9 @@ import type {
   MemoryRememberInput,
   MemorySearchInput
 } from '../memory/schema'
-import { extractSymbolSourceBlock } from '../workspace/symbol-outline'
+import { extractSymbolSourceBlock } from '../workspace/outline'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
-import { createWorkspaceTools } from './workspace-tools'
+import { createWorkspaceTools } from '../runtime/workspace-tools'
 
 describe('Memory workspace tools', () => {
   afterEach(removeTemporaryPaths)

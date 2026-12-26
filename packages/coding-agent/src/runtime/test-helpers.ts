@@ -1,8 +1,8 @@
 import type { ChatProvider } from '@mico/ai-providers'
 import { vi } from 'vitest'
-import type { ExecutionProfileSnapshot, TurnStreamEvent } from '../contracts'
+import type { ExecutionProfileSnapshot, TurnStreamEvent } from '@mico/protocol'
 import type { SessionModels } from '../models/model-profile'
-import type { TurnRunHandle } from '../session/session-store'
+import type { TurnRunHandle } from '../ports'
 import type { CodingAgent } from './coding-agent'
 
 export const TEST_PROFILE: ExecutionProfileSnapshot = {

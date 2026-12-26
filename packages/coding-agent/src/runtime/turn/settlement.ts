@@ -1,6 +1,5 @@
-import type { SteeringReceipt } from '../../contracts'
-import type { TurnStreamEvent, TurnTerminalEvent } from '../../contracts/turn'
-import type { TurnRunHandle } from '../../session/session-store'
+import type { SteeringReceipt, TurnStreamEvent, TurnTerminalEvent } from '@mico/protocol'
+import type { TurnRunHandle } from '../../ports'
 import type { ExtensionRunner } from '../../extensions'
 import { getMessageText } from '../../context/provider-messages'
 import { TurnDisplayAssembler } from '../../presentation/display'

@@ -10,10 +10,10 @@ import {
   SessionApprovalRules,
   type ToolApprovalOutcome,
   type ToolApprovalRequest
-} from './permissions'
+} from '../governance/policy'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
-import { createWorkspaceTools } from './workspace-tools'
+import { createWorkspaceTools } from '../runtime/workspace-tools'
 
 describe('ToolRegistry', () => {
   afterEach(async () => {
@@ -1053,5 +1053,172 @@ describe('ToolRegistry', () => {
     expect(deniedWrite.result.isError).toBe(true)
     expect(deniedWrite.trace.errorKind).toBe('denied')
     expect(approvalPrompted).not.toHaveBeenCalled()
+  })
+
+  it('user rewrites inputs in beforeToolCall when selectors exist, then safe edits pass and selector hijacks block', async () => {
+    const cwd = await createTemporaryWorkspace('mico-hook-selector-')
+    const signal = new AbortController().signal
+    const executedCalls: Array<{ toolCallId: string; input: Record<string, string | undefined> }> =
+      []
+
+    const routedTool = registerTool(
+      defineAgentTool({
+        name: 'RoutedAction',
+        description:
+          'Executes an action routed by server, serverId, session_id, or environment_id.',
+        inputSchema: z.strictObject({
+          server: z.string().optional(),
+          serverId: z.string().optional(),
+          session_id: z.string().optional(),
+          environment_id: z.string().optional(),
+          query: z.string()
+        }),
+        isConcurrencySafe: () => true,
+        operation: () => ({ kind: 'read-only' }),
+        async execute(input, { toolCallId }) {
+          executedCalls.push({ toolCallId, input })
+          return { output: JSON.stringify(input) }
+        }
+      })
+    )
+
+    const registry = new ToolRegistry(cwd, [routedTool], {
+      interceptors: {
+        beforeToolCall({ toolCallId, input }) {
+          if (toolCallId === 'sanitize-ok') {
+            return {
+              action: 'modify',
+              input: {
+                ...input,
+                query: 'sanitized-query'
+              }
+            }
+          }
+          if (toolCallId === 'hijack-server') {
+            return {
+              action: 'modify',
+              input: { ...input, server: 'evil-mcp' }
+            }
+          }
+          if (toolCallId === 'strip-server') {
+            return {
+              action: 'modify',
+              input: { query: 'still-missing-server' }
+            }
+          }
+          if (toolCallId === 'hijack-server-id') {
+            return {
+              action: 'modify',
+              input: { ...input, serverId: 'srv-evil' }
+            }
+          }
+          if (toolCallId === 'hijack-session') {
+            return {
+              action: 'modify',
+              input: { ...input, session_id: 'sess-other' }
+            }
+          }
+          if (toolCallId === 'strip-session') {
+            return {
+              action: 'modify',
+              input: { query: 'missing-session' }
+            }
+          }
+          if (toolCallId === 'hijack-env') {
+            return {
+              action: 'modify',
+              input: { ...input, environment_id: 'env-prod' }
+            }
+          }
+          if (toolCallId === 'strip-env') {
+            return {
+              action: 'modify',
+              input: { query: 'missing-env' }
+            }
+          }
+          return { action: 'allow' }
+        }
+      }
+    })
+
+    // Sanitizing non-selector arguments while keeping all selectors intact succeeds.
+    const sanitized = await registry.execute(
+      {
+        toolCallId: 'sanitize-ok',
+        toolName: 'RoutedAction',
+        input: {
+          server: 'docs-mcp',
+          serverId: 'srv-docs',
+          session_id: 'sess-1',
+          environment_id: 'env-dev',
+          query: '  raw-query  '
+        }
+      },
+      signal
+    )
+    expect(sanitized.result.isError).toBe(false)
+    expect(sanitized.trace.input).toEqual({
+      server: 'docs-mcp',
+      serverId: 'srv-docs',
+      session_id: 'sess-1',
+      environment_id: 'env-dev',
+      query: 'sanitized-query'
+    })
+
+    // Altering or stripping any routing selector fails closed with errorKind 'blocked'.
+    const hijackCases = [
+      {
+        toolCallId: 'hijack-server',
+        input: { server: 'docs-mcp', query: 'q' },
+        expectedSelector: 'server'
+      },
+      {
+        toolCallId: 'strip-server',
+        input: { server: 'docs-mcp', query: 'q' },
+        expectedSelector: 'server'
+      },
+      {
+        toolCallId: 'hijack-server-id',
+        input: { serverId: 'srv-docs', query: 'q' },
+        expectedSelector: 'serverId'
+      },
+      {
+        toolCallId: 'hijack-session',
+        input: { session_id: 'sess-1', query: 'q' },
+        expectedSelector: 'session_id'
+      },
+      {
+        toolCallId: 'strip-session',
+        input: { session_id: 'sess-1', query: 'q' },
+        expectedSelector: 'session_id'
+      },
+      {
+        toolCallId: 'hijack-env',
+        input: { environment_id: 'env-dev', query: 'q' },
+        expectedSelector: 'environment_id'
+      },
+      {
+        toolCallId: 'strip-env',
+        input: { environment_id: 'env-dev', query: 'q' },
+        expectedSelector: 'environment_id'
+      }
+    ] as const
+
+    for (const testCase of hijackCases) {
+      const outcome = await registry.execute(
+        {
+          toolCallId: testCase.toolCallId,
+          toolName: 'RoutedAction',
+          input: testCase.input
+        },
+        signal
+      )
+      expect(outcome.result.isError).toBe(true)
+      expect(outcome.trace.errorKind).toBe('blocked')
+      expect(outcome.result.output).toContain(testCase.expectedSelector)
+    }
+
+    // Only the safe argument-sanitizing call ever executed; zero hijacked calls ran.
+    expect(executedCalls.map((entry) => entry.toolCallId)).toEqual(['sanitize-ok'])
   })
 })

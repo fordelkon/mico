@@ -1,25 +1,24 @@
-import {
-  createFauxChatProvider,
-  fauxResponse,
-  fauxToolCall,
-  type ChatProviderMessage,
-  type JsonObject
-} from '@mico/ai-providers'
+import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createSkillSnapshot } from '../../skills/snapshot'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { SkillSourceSchema } from '../../contracts/skills'
-import { ToolTraceInputSchema, ToolTraceSourceInputSchema } from '../../contracts/tool-trace'
-import { TaskProgressSchema, type TaskProgress } from '../../contracts/task-progress'
-import type { ContextTokenBreakdown } from '../../contracts/context-measurement'
+import {
+  type ContextTokenBreakdown,
+  SkillSourceSchema,
+  type TaskProgress,
+  TaskProgressSchema,
+  ToolTraceInputSchema,
+  ToolTraceSourceInputSchema
+} from '@mico/protocol/schemas'
 import { createExtensionRunner, defineExtension } from '../../extensions'
 import type { MemoryContext, MemoryQueryOptions, MemoryRecord } from '../../memory/schema'
 import { InMemorySessionStore } from '../../session'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
-import type { TurnRunHandle } from '../../session/session-store'
+import type { TurnRunHandle } from '../../ports'
 import { CodingAgent } from '../coding-agent'
 import { createSessionTurnState, SessionRuntime } from '../session-runtime'
 import { createMockTurnHandle, createTestModels, runAgentTurn } from '../test-helpers'

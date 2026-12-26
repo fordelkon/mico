@@ -4,9 +4,9 @@ import {
   type ModelReasoningCapabilities,
   resolveThinkingSelection
 } from '@mico/ai-providers'
-import { resolveModelInputLimit, type ExecutionProfileSnapshot } from '../contracts'
+import { type ExecutionProfileSnapshot, resolveModelInputLimit } from '@mico/protocol'
 import { ModelSelectionError, type ModelSelection } from './model-selection'
-import type { SessionProfileStore } from '../session/session-store'
+import type { SessionProfileStore } from '../ports'
 
 interface SessionModels {
   resolveForSession(profile: ExecutionProfileSnapshot | null): ModelSelection

@@ -1,13 +1,11 @@
 import { TextGeneration, type TelemetrySpanEnd, type TelemetrySpanStart } from '@mico/agent-core'
+import { ProviderError, type ChatProviderMessage, type ChatProviderTool } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
   fauxError,
   fauxResponse,
-  fauxToolCall,
-  ProviderError,
-  type ChatProviderMessage,
-  type ChatProviderTool
-} from '@mico/ai-providers'
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from '../context-estimator'
 import { generateCompactionSummary, validateCompactionSummary } from './summarizer'

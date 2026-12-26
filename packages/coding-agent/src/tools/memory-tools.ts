@@ -40,10 +40,10 @@ import {
   extractSymbolOutline,
   extractSymbolSourceBlock,
   isOutlineSourceExtension
-} from '../workspace/symbol-outline'
+} from '../workspace/outline'
 
 import { type AgentTool, defineAgentTool, type ToolExecutionResult } from './contract'
-import { resolveWorkspacePath } from './path-policy'
+import { resolveWorkspacePath } from '../workspace/fs/path-policy'
 
 const NO_PROJECT_WORKSPACE = '(no project workspace)'
 const MAX_EVIDENCE_SYMBOL_LENGTH = 128

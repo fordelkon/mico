@@ -4,7 +4,7 @@ import * as z from 'zod'
 
 import { defineAgentTool, emitToolOutputDelta, type AgentTool } from '../contract'
 import { defaultEditOperations, type EditOperations } from '../operations'
-import { resolveWorkspacePath } from '../path-policy'
+import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import { detectLineEnding, generateWindowedDiff, splitBom } from './edit-diff'
 import { assertEditSize } from './edit-size'
 import { withFileMutationQueue } from './file-mutation-queue'

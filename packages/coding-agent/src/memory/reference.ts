@@ -1,5 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { ChatMessage } from '../contracts'
+import type { ChatMessage } from '@mico/protocol'
 import {
   type MemoryContext,
   type MemoryQueryOptions,

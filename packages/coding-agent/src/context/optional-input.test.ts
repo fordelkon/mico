@@ -1,6 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { computeYoungDalyOptimalInterval as evalComputeYoungDaly } from '../eval/statistics'
 import { estimatePreparedContextTokens } from './context-estimator'
 import { appendRuntimeMeter } from './optional-input'
 import { computeYoungDalyOptimalInterval } from './young-daly'
@@ -121,7 +120,6 @@ describe('appendRuntimeMeter', () => {
   })
 
   it('user approaches cost budget or Young-Daly verify interval when appending meter, then cost and cadence cues appear', () => {
-    expect(computeYoungDalyOptimalInterval).toBe(evalComputeYoungDaly)
     const interval = computeYoungDalyOptimalInterval(1, 0.1)
     expect(interval).not.toBeNull()
     expect(interval!).toBeGreaterThan(2)

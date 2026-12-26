@@ -1,6 +1,6 @@
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
-import { MAX_SKILL_DESCRIPTION_LENGTH } from '../contracts/skills'
+import { MAX_SKILL_DESCRIPTION_LENGTH } from '@mico/protocol'
 
 // Compatibility with agents that allow dots, underscores, and leading digits in
 // skill names; the pattern still bounds the name to 1-64 lowercase characters.

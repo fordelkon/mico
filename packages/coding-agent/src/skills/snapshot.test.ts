@@ -17,7 +17,7 @@ import { promisify } from 'node:util'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SkillCatalogSchema } from '../contracts'
+import { SkillCatalogSchema } from '@mico/protocol/schemas'
 import {
   clearSkillSnapshotCache,
   createSkillSnapshot,

@@ -1,7 +1,7 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 
-import { MAX_SELECT_REGEX_CHARS, type ToolProgramSelect } from '../contracts/tool-program'
+import { MAX_SELECT_REGEX_CHARS, type ToolProgramSelect } from '@mico/protocol'
 
 const MAX_JSON_TRAVERSAL_DEPTH = 32
 const MAX_REGEX_LINE_CHARS = 4_096

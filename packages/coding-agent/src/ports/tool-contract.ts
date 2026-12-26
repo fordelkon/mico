@@ -1,0 +1,32 @@
+import type { JsonObject } from '@mico/ai-providers'
+import type { ToolPermissionData } from '@mico/protocol'
+
+type ActiveBashSandbox = 'none' | 'seatbelt' | 'bwrap'
+
+type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'dangerous'
+
+type BashCommandClassification = {
+  intent: BashCommandIntent
+  riskNotice?: string
+  matchedRule?: string
+}
+
+type ToolInput = JsonObject
+
+/** Effects derived from schema-validated input, independent of provider tool names. */
+type ToolOperation =
+  | { kind: 'read-only' }
+  | { kind: 'file-read'; path: string }
+  | { kind: 'file-write'; path: string; allowMissing: boolean }
+  | { kind: 'command'; intent?: BashCommandIntent; riskNotice?: string }
+  | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']> }
+  | { kind: 'memory-write'; scope: 'user' | 'project' }
+  | { kind: 'unknown' }
+
+export type {
+  ActiveBashSandbox,
+  BashCommandClassification,
+  BashCommandIntent,
+  ToolInput,
+  ToolOperation
+}

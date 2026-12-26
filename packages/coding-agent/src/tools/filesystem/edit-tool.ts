@@ -2,9 +2,9 @@ import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
   prepareEditArguments,
-  SingleEditHunkSchema,
-  type SingleEditHunk
-} from '../../contracts/edit-arguments'
+  type SingleEditHunk,
+  SingleEditHunkSchema
+} from '@mico/protocol/schemas'
 
 import {
   defineAgentTool,
@@ -32,7 +32,7 @@ import {
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
 import { defaultEditOperations, type EditOperations } from '../operations'
-import { resolveWorkspacePath } from '../path-policy'
+import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import { checkWrittenFileSyntax } from './syntax-check'
 
 const EXPECTED_HASH_SCHEMA = z

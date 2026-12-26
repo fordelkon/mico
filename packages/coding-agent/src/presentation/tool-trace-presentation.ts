@@ -1,43 +1,23 @@
-import * as z from 'zod'
-
+import type { ToolExecutionTrace } from '@mico/agent-core'
 import {
+  type ChatToolTraceInput,
+  ChatToolTraceInputSchema,
+  type ChatToolTracePart,
   getToolTracePresentation,
   getWriteOperation,
-  ToolTraceSourceInputSchema
-} from '../contracts/tool-trace'
-import { parseResearchResults, toolLabel } from '../contracts'
-import { McpCallInputSchema } from '../contracts/mcp'
-import {
-  ChatToolTraceInputSchema,
-  ChatToolTracePresentationSchema,
-  type ChatToolTraceInput,
-  type ChatToolTracePresentation,
-  type ChatToolTracePart
-} from '../contracts/chat'
-import type { ToolErrorKind, ToolExecutionTrace } from '@mico/agent-core'
+  McpCallInputSchema,
+  parseResearchResults,
+  type StoredToolTrace,
+  StoredToolTraceSchema,
+  TOOL_TRACE_PRESENTATION_MAX_BYTES,
+  ToolErrorKindSchema,
+  ToolTraceSourceInputSchema,
+  toolLabel
+} from '@mico/protocol/schemas'
+import * as z from 'zod'
 
-type StoredToolTrace = {
-  toolCallId: string
-  toolName: string
-  input: ChatToolTraceInput
-  presentation?: ChatToolTracePresentation
-  status: 'completed' | 'failed'
-  summary: string
-  startedAt: number
-  finishedAt: number
-  errorKind?: ToolErrorKind
-  durationMs?: number
-}
 type TruncatedToolPresentationText = { isTruncated: boolean; text: string }
 
-const ToolErrorKindSchema: z.ZodType<ToolErrorKind> = z.enum([
-  'validation',
-  'denied',
-  'blocked',
-  'aborted',
-  'not_found',
-  'execution'
-])
 const WriteOperationDetailsSchema = z.object({
   operation: z.enum(['created', 'replaced'])
 })
@@ -51,20 +31,7 @@ const EditDetailsSchema = z.object({
   replacements: z.number().int().positive()
 })
 
-const StoredToolTraceSchema: z.ZodType<StoredToolTrace> = z.object({
-  toolCallId: z.string().trim().min(1).max(200),
-  toolName: z.string().trim().min(1).max(64),
-  input: ChatToolTraceInputSchema,
-  presentation: ChatToolTracePresentationSchema.optional(),
-  status: z.enum(['completed', 'failed']),
-  summary: z.string().trim().min(1).max(500),
-  startedAt: z.number().int().nonnegative(),
-  finishedAt: z.number().int().nonnegative(),
-  errorKind: ToolErrorKindSchema.optional(),
-  durationMs: z.number().int().nonnegative().optional()
-})
 const ToolTracePayloadSchema = z.object({ trace: StoredToolTraceSchema })
-const TOOL_TRACE_PRESENTATION_MAX_BYTES = 64 * 1024
 
 function toStoredToolTrace(trace: ToolExecutionTrace): StoredToolTrace {
   const toolName = trace.toolName.trim().slice(0, 64) || 'tool'

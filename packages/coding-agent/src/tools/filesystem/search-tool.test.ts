@@ -6,7 +6,7 @@ import { registerTool } from '../contract'
 import { ToolRegistry } from '../registry'
 import { createGlobTool, createGrepTool } from './search-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { createWorkspaceTools } from '../workspace-tools'
+import { createWorkspaceTools } from '../../runtime/workspace-tools'
 
 describe('workspace search tools', () => {
   afterEach(() => removeTemporaryPaths())

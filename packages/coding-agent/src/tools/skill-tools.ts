@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { SkillTrustGradeSchema, type SkillTrustGrade } from '../contracts/skills'
+import { type SkillTrustGrade, SkillTrustGradeSchema } from '@mico/protocol/schemas'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { MAX_SKILL_DOCUMENT_BYTES } from '../skills/files'
 import type { SkillMetadata, SkillSnapshot } from '../skills/snapshot'

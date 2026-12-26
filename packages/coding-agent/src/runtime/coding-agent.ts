@@ -6,13 +6,23 @@ import type {
   TurnStartRequest,
   TurnSteerRequest,
   TurnStreamEvent
-} from '../contracts'
+} from '@mico/protocol'
 import { createLazyExtensionRunner } from '../extensions/runner'
-import type { SessionStore } from '../session/session-store'
+import type { SessionStore } from '../ports'
 import { SessionModelProfile, type SessionModels } from '../models/model-profile'
-import { TurnExecutor, type TurnExecutorOptions } from './turn/executor'
+import type {
+  McpAnnotationGate,
+  McpToolAnnotationLookup,
+  SetActiveToolsOptions,
+  ToolCallPredicate
+} from '../tools/active-tools'
+import { TurnExecutor, type TurnExecutionHooks, type TurnExecutorOptions } from './turn/executor'
 import { SessionRuntime } from './session-runtime'
-import { SessionCompactor, type SessionCompactionOutcome } from './compaction/compactor'
+import {
+  SessionCompactor,
+  type CompactionOptions,
+  type SessionCompactionOutcome
+} from './compaction/compactor'
 import type { SessionTitleUpdate } from './title-generator'
 import type { ModelSelection } from '../models/model-selection'
 
@@ -56,6 +66,7 @@ class CodingAgent {
       maxSummaryChars,
       getExtensionRunner,
       createTelemetry: (sessionId, profile, runId) => {
+        if (options.telemetry) return options.telemetry
         if (!options.createTelemetrySink) return undefined
         const traceId = crypto.randomUUID()
         const sink = options.createTelemetrySink({
@@ -84,10 +95,51 @@ class CodingAgent {
     this.sessionStates.delete(sessionId)
   }
 
+  invalidateWorkspaceState(sessionId: string): void {
+    this.sessionStates.invalidateWorkspaceState(sessionId)
+  }
+
+  resetSessionState(sessionId: string): void {
+    this.sessionStates.resetForNewSession(sessionId)
+  }
+
+  setActiveTools(
+    sessionId: string,
+    names: readonly string[],
+    options?: SetActiveToolsOptions
+  ): void {
+    this.sessionStates.forTurn(sessionId).activeTools.setActiveTools(names, options)
+  }
+
+  getActiveTools(sessionId: string, fallbackAvailable?: readonly string[]): string[] {
+    return this.sessionStates.forTurn(sessionId).activeTools.getActiveTools(fallbackAvailable)
+  }
+
+  setToolCallPredicate(
+    sessionId: string,
+    predicate: ToolCallPredicate | null,
+    notice?: string
+  ): void {
+    this.sessionStates.forTurn(sessionId).activeTools.setToolCallPredicate(predicate, notice)
+  }
+
+  setMcpAnnotationGate(
+    sessionId: string,
+    gate: McpAnnotationGate | null,
+    lookup?: McpToolAnnotationLookup
+  ): void {
+    this.sessionStates.forTurn(sessionId).activeTools.setMcpAnnotationGate(gate, lookup)
+  }
+
+  getMcpAnnotationGate(sessionId: string): McpAnnotationGate | null {
+    return this.sessionStates.forTurn(sessionId).activeTools.getMcpAnnotationGate()
+  }
+
   startTurn(
     input: { ownerId: string; request: TurnStartRequest },
     emit: (event: TurnStreamEvent) => void,
-    onTitleUpdated?: (update: SessionTitleUpdate) => void
+    onTitleUpdated?: (update: SessionTitleUpdate) => void,
+    hooks?: TurnExecutionHooks
   ): void {
     if (
       this.compactor.isCompacting(input.request.sessionId) &&
@@ -96,7 +148,7 @@ class CodingAgent {
       throw new Error(
         'A summary is running for this session. Wait for it to settle before sending.'
       )
-    this.executor.startTurn(input, emit, onTitleUpdated)
+    this.executor.startTurn(input, emit, onTitleUpdated, hooks)
   }
 
   abortTurn(input: { ownerId: string; requestId: string }): Promise<void> {
@@ -111,10 +163,10 @@ class CodingAgent {
     this.executor.abortAllTurns(ownerId)
   }
 
-  async compact(sessionId: string): Promise<SessionCompactionOutcome> {
+  async compact(sessionId: string, options?: CompactionOptions): Promise<SessionCompactionOutcome> {
     if (this.isSessionActive(sessionId))
       throw new Error('Session has an active request. Wait for it to settle before continuing.')
-    return this.compactor.compact(sessionId)
+    return this.compactor.compact(sessionId, options)
   }
 
   isSessionActive(sessionId: string): boolean {

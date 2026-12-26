@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../contracts'
+import type { ChatMessage } from '@mico/protocol'
 import type { UIMessageChunk } from 'ai'
 import {
   toDisplayToolTrace,

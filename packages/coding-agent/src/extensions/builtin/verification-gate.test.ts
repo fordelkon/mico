@@ -1,4 +1,4 @@
-import { fauxResponse, fauxToolCall } from '@mico/ai-providers'
+import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { verifyVerdictReceipt } from '../../verification/receipt'
@@ -8,7 +8,7 @@ import {
   findBrokenFileLineCitations
 } from './index'
 import { scanAddedAntiCheatViolations, type RuntimeVerdictReceipt } from './verification-gate'
-import { createTestHarness } from '../../harness/test'
+import { createTestAgentSession } from '../../__tests__/session-test-helper'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -20,7 +20,7 @@ const CALC_FILES = {
 
 describe('verification-gate', () => {
   it('user finishes after editing when VerificationGate is enabled, then gate forces tests and one bounded spec audit', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [
         createVerificationGateExtension({ maxUnverifiedNudges: 2, requireSpecAudit: true })
@@ -58,7 +58,7 @@ describe('verification-gate', () => {
   })
 
   it('user verifies after editing when VerificationGate uses default settings, then no extra audit turn runs', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [createVerificationGateExtension()],
       responses: [
@@ -85,7 +85,7 @@ describe('verification-gate', () => {
   })
 
   it('user runs tests with quoted pipe or true filters when VerificationGate checks exit masking, then verification passes cleanly', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a - b\n',
         'test/calc.test.mjs': [
@@ -159,7 +159,7 @@ describe('verification-gate', () => {
   })
 
   it('user toggles modified files back to a prior failing state when error outputs differ, then VerificationGate emits one oscillation notice', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         'src/a.mjs': 'export const a = 0\n',
         'src/b.mjs': 'export const b = 0\n',
@@ -258,7 +258,7 @@ describe('verification-gate', () => {
   })
 
   it('user repeats read-only calls without editing when threshold is reached, then VerificationGate emits one notice and resets on Edit', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: { 'src/a.ts': 'export const value = 1\n' },
       extensions: [
         createVerificationGateExtension({ readDriftThreshold: 4, maxUnverifiedNudges: 0 })
@@ -308,7 +308,7 @@ describe('verification-gate', () => {
   })
 
   it('user reads many distinct files consecutively when reaching streak ceiling, then VerificationGate emits one exploration notice', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         'src/f1.ts': 'export const f1 = 1\n',
         'src/f2.ts': 'export const f2 = 2\n',
@@ -352,7 +352,7 @@ describe('verification-gate', () => {
   })
 
   it('user runs masked or no-op verification commands when VerificationGate is active, then dirty state stays until real tests pass', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 3 })],
       responses: [
@@ -421,7 +421,7 @@ describe('verification-gate', () => {
   })
 
   it('user runs a direct node test file after editing when VerificationGate is active, then verification clears without nudges', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
       responses: [
@@ -541,7 +541,7 @@ describe('verification-gate', () => {
   })
 
   it('user introduces skipped tests and as any when finishing, then VerificationGate blocks with structured JSON until fixed', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         'src/calc.ts': [
           'export const legacy = (value: string) => value as any',
@@ -646,7 +646,7 @@ describe('verification-gate', () => {
       'edit-feedback-and-breaker',
       'pre-completion-verification-gate'
     ])
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {},
       extensions: createFrontierHarnessExtensions({
         localContext: false,
@@ -684,7 +684,7 @@ describe('verification-gate', () => {
   })
 
   it('user edits a protected path when VerificationGate captures baselines, then protected files are skipped without pre-read', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         '.agents/helper.ts': 'export const ok = 1\n'
       },
@@ -732,7 +732,7 @@ describe('verification-gate', () => {
       await removeTemporaryPaths()
     }
 
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         'src/shrink.ts': ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', ''].join('\n')
       },
@@ -770,7 +770,7 @@ describe('verification-gate', () => {
   })
 
   it('user edits source files via Bash when finishing without tests, then VerificationGate catches changes and blocks until tests pass', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
       responses: [
@@ -808,7 +808,7 @@ describe('verification-gate', () => {
   })
 
   it('user mutates files via failing or compound Bash after tests when finishing, then verifiedTreeSha invalidates and blocks completion', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 2 })],
       responses: [
@@ -867,7 +867,7 @@ describe('verification-gate', () => {
   })
 
   it('user introduces anti-cheat violations via Bash file writes when finishing, then gate catches them using pre-turn baselines', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a + b\n',
         'test/calc.test.mjs': CALC_FILES['test/calc.test.mjs']
@@ -1008,7 +1008,7 @@ describe('verification-gate', () => {
   })
 
   it('user repeats identical anti-cheat violations when blocked twice, then gate emits strategy switch notice and yields at cap', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {},
       extensions: [
         createVerificationGateExtension({ maxAntiCheatBlocks: 2, maxUnverifiedNudges: 0 })
@@ -1073,7 +1073,7 @@ describe('verification-gate', () => {
   })
 
   it('user hits time budget warning when urgencyMode is numeric or default, then gate emits one numeric countdown notice', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: { 'src/a.ts': 'export const a = 1\n' },
       extensions: [
         createVerificationGateExtension({
@@ -1106,7 +1106,7 @@ describe('verification-gate', () => {
   })
 
   it('user hits time budget warning when urgencyMode is qualitative, then gate emits qualitative urgency cue without raw seconds', async () => {
-    const triggeredHarness = await createTestHarness({
+    const triggeredHarness = await createTestAgentSession({
       files: { 'src/a.ts': 'export const a = 1\n' },
       extensions: [
         createVerificationGateExtension({
@@ -1138,7 +1138,7 @@ describe('verification-gate', () => {
       await triggeredHarness.cleanup()
     }
 
-    const belowThresholdHarness = await createTestHarness({
+    const belowThresholdHarness = await createTestAgentSession({
       files: { 'src/a.ts': 'export const a = 1\n' },
       extensions: [
         createVerificationGateExtension({
@@ -1277,7 +1277,7 @@ describe('verification-gate', () => {
   })
 
   it('user leaves unverified edits in turn one when starting turn two, then gate persists dirty state and respects idle user edits', async () => {
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [createVerificationGateExtension({ maxUnverifiedNudges: 1 })],
       responses: [
@@ -1327,7 +1327,7 @@ describe('verification-gate', () => {
 
   it('user configures expectedChecks and onReceipt when running checks, then all checks must pass on one tree for a sealed receipt', async () => {
     const receipts: RuntimeVerdictReceipt[] = []
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: {
         ...CALC_FILES,
         'scripts/lint.mjs': 'console.log("lint ok")\n',
@@ -1401,7 +1401,7 @@ describe('verification-gate', () => {
 
   it('user modifies a locked test file when lockedTestGlobs is active, then gate blocks even if tests exit zero until restored', async () => {
     const receipts: RuntimeVerdictReceipt[] = []
-    const testHarness = await createTestHarness({
+    const testHarness = await createTestAgentSession({
       files: CALC_FILES,
       extensions: [
         createVerificationGateExtension({

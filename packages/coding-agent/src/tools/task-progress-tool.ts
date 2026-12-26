@@ -6,15 +6,15 @@ import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
   RECORD_TASK_PROGRESS,
-  TaskDependencySchema,
-  TaskMemoryDependencySchema,
-  TaskProgressSchema,
   type TaskDependency,
+  TaskDependencySchema,
   type TaskMemoryDependency,
-  type TaskProgress
-} from '../contracts/task-progress'
+  TaskMemoryDependencySchema,
+  type TaskProgress,
+  TaskProgressSchema
+} from '@mico/protocol/schemas'
 import type { MemoryContext } from '../memory/schema'
-import { extractSymbolSourceBlock } from '../workspace/symbol-outline'
+import { extractSymbolSourceBlock } from '../workspace/outline'
 import { type AgentTool, defineAgentTool } from './contract'
 
 const MAX_DEPENDENCY_HASH_BYTES = 1024 * 1024

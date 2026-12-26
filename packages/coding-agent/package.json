@@ -6,9 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./auto-classifier": "./src/tools/auto-classifier.ts",
-    "./contracts": "./src/contracts/index.ts",
-    "./eval": "./src/eval/index.ts"
+    "./auto-classifier": "./src/governance/policy/auto-classifier/index.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -19,6 +17,7 @@
     "@ai-sdk/provider": "catalog:",
     "@mico/agent-core": "workspace:*",
     "@mico/ai-providers": "workspace:*",
+    "@mico/protocol": "workspace:*",
     "@vscode/ripgrep": "catalog:",
     "quickjs-emscripten": "^0.32.0",
     "yaml": "^2.9.1",

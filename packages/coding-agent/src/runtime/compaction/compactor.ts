@@ -1,12 +1,7 @@
-import { TextGeneration, TextGenerationRejected, type TelemetryContext } from '@mico/agent-core'
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import { type TelemetryContext, TextGeneration, TextGenerationRejected } from '@mico/agent-core'
+import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
+import type { ExecutionProfileSnapshot } from '@mico/protocol'
 import * as z from 'zod'
-import {
-  DEFAULT_MAX_SUMMARY_CHARS,
-  generateCompactionSummary,
-  type HotCacheCompactionContext
-} from '../../context/compaction/summarizer'
-import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import {
   extractTypedConstraints,
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
@@ -16,17 +11,18 @@ import {
   parseVerifiedDeadEndsSection,
   type SerializedFileOperations
 } from '../../context/compaction/cut-point'
+import {
+  DEFAULT_MAX_SUMMARY_CHARS,
+  generateCompactionSummary,
+  type HotCacheCompactionContext
+} from '../../context/compaction/summarizer'
+import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import { ProviderInputLimitExceeded } from '../../context/provider-input'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
-import type { ExecutionProfileSnapshot } from '../../contracts'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
 import type { ModelSelection } from '../../models/model-selection'
-import type {
-  CompactionNoticeReason,
-  SessionCompactionStore,
-  SessionStore
-} from '../../session/session-store'
+import type { CompactionNoticeReason, SessionCompactionStore, SessionStore } from '../../ports'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
@@ -38,6 +34,20 @@ const CHECKPOINT_CONTEXT_PREFIX = (() => {
   const part = sample.parts[0]
   return part?.type === 'text' ? part.text.slice(0, -2) : ''
 })()
+
+function resolveCompactionThinkingEffort(
+  sessionEffort: ThinkingSelection | undefined
+): ThinkingSelection {
+  if (
+    !sessionEffort ||
+    sessionEffort === 'none' ||
+    sessionEffort === 'default' ||
+    sessionEffort === 'auto'
+  ) {
+    return 'none'
+  }
+  return sessionEffort === 'minimal' ? 'minimal' : 'low'
+}
 
 async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
   const cancelled = Promise.withResolvers<never>()
@@ -154,6 +164,7 @@ export interface MidTurnCompactionOptions {
   readonly runId?: string
   readonly messagesToSummarize: readonly ChatProviderMessage[]
   readonly signal?: AbortSignal
+  readonly thinkingEffort?: ThinkingSelection
   /**
    * When true, the session has ingested untrusted external output; compaction preserves
    * previously recorded clean constraints without promoting new `session_constraints`.
@@ -194,15 +205,29 @@ type SessionCompactorDependencies = {
   onCompacted?: (sessionId: string, details?: CompactionRetentionDetails) => void
 }
 
+export interface CompactionAcceptedDetails {
+  readonly checkpointEventId: string
+  readonly summary: string
+  readonly tokensBefore: number
+  readonly readFiles: string[]
+  readonly modifiedFiles: string[]
+  readonly pinnedConstraints: string[]
+}
+
 export interface CompactionOptions {
   trigger?: 'manual' | 'auto'
   signal?: AbortSignal
+  customInstructions?: string
+  keepRecentTokens?: number
+  thinkingEffort?: ThinkingSelection
   canRetainTail?: (tail: ChatProviderMessage[], maxSummaryChars: number) => boolean
   /**
    * When true, the session has ingested untrusted external output; compaction preserves
    * previously recorded clean constraints without promoting new `session_constraints`.
    */
   untrustedExternalIngested?: boolean
+  /** Optional post-commit observer receiving rich summary and file-operation metadata. */
+  onAccepted?: (details: CompactionAcceptedDetails) => void
 }
 
 type CompactionOperation = {
@@ -392,13 +417,20 @@ class SessionCompactor {
         latest.throughSequence <= this.dependencies.runtime.getLatestCheckpointCoverage(sessionId)
       )
         throw new CompactionRefused('No new completed turns are available since the last summary.')
-      const source = this.selectSource(sessionId, latest, options.canRetainTail)
+      const source = this.selectSource(
+        sessionId,
+        latest,
+        options.canRetainTail,
+        options.keepRecentTokens
+      )
+      const tokensBefore = estimatePreparedContextTokens(source.messages).estimatedInputTokens
       const capturedProfile = this.dependencies.runtime.getDefaultProfile(sessionId)
       let committed:
         | {
             checkpointEventId: string
             summary: string
             fileOps: SerializedFileOperations
+            pinnedConstraints: string[]
             retainedObservationHandles: string[] | undefined
             extensionRunner: ExtensionRunner | undefined
           }
@@ -410,17 +442,14 @@ class SessionCompactor {
           : undefined
         signal.throwIfAborted()
 
-        let customInstructions: string | undefined
+        let extensionCustomInstructions: string | undefined
         if (extensionRunner) {
-          const estimatedTokens = estimatePreparedContextTokens(
-            source.messages
-          ).estimatedInputTokens
           const beforeCompact = await waitForSetup(
             signal,
             extensionRunner.runBeforeCompact({
               sessionId,
               messageCount: source.messages.length,
-              estimatedTokens
+              estimatedTokens: tokensBefore
             })
           )
           signal.throwIfAborted()
@@ -433,8 +462,15 @@ class SessionCompactor {
             )
             return { status: 'cancelled' }
           }
-          customInstructions = beforeCompact.customInstructions
+          extensionCustomInstructions = beforeCompact.customInstructions
         }
+        const combinedInstructions = [
+          options.customInstructions?.trim(),
+          extensionCustomInstructions?.trim()
+        ]
+          .filter((entry): entry is string => Boolean(entry))
+          .join('\n\n')
+        const customInstructions = combinedInstructions || undefined
 
         const override = this.dependencies.resolveCompactionModel?.()
         const selection = override ?? this.dependencies.modelProfile.resolveForSession(sessionId)
@@ -474,26 +510,31 @@ class SessionCompactor {
           : extractTypedConstraints(source.messages, {
               prior: mergedPriorConstraints
             })
-        const { summary, fileOps, retainedObservationHandles } = await generateCompactionSummary({
-          telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile),
-          textGeneration: this.textGeneration,
-          provider: selection.provider,
-          modelInputBudget: modelInputBudget(selection.configuration),
-          messages: source.messages,
-          signal,
-          maxSummaryChars: this.maxSummaryChars,
-          priorFileOps: extractPriorFileOperations(source.messages),
-          priorPinnedConstraints: mergedPriorConstraints,
-          priorEvictionLandmarks: extractPriorEvictionLandmarks(source.messages),
-          priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(source.messages),
-          customInstructions,
-          hotCacheContext,
-          onBeforeBatch: (batchIndex) => {
-            // An earlier batch or overflow can yield long enough for the user to
-            // switch providers. Do not send any more evidence to the old selection.
-            if (batchIndex > 0) checkProfile()
-          }
-        })
+        const compactionThinkingEffort = resolveCompactionThinkingEffort(
+          options.thinkingEffort ?? capturedProfile?.thinkingEffort
+        )
+        const { summary, fileOps, pinnedConstraints, retainedObservationHandles } =
+          await generateCompactionSummary({
+            telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile),
+            textGeneration: this.textGeneration,
+            provider: selection.provider,
+            modelInputBudget: modelInputBudget(selection.configuration),
+            messages: source.messages,
+            signal,
+            maxSummaryChars: this.maxSummaryChars,
+            priorFileOps: extractPriorFileOperations(source.messages),
+            priorPinnedConstraints: mergedPriorConstraints,
+            priorEvictionLandmarks: extractPriorEvictionLandmarks(source.messages),
+            priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(source.messages),
+            customInstructions,
+            thinkingEffort: compactionThinkingEffort,
+            hotCacheContext,
+            onBeforeBatch: (batchIndex) => {
+              // An earlier batch or overflow can yield long enough for the user to
+              // switch providers. Do not send any more evidence to the old selection.
+              if (batchIndex > 0) checkProfile()
+            }
+          })
         signal.throwIfAborted()
         this.assertSourceUnchanged(sessionId, latest)
         checkProfile()
@@ -534,6 +575,7 @@ class SessionCompactor {
           checkpointEventId,
           summary,
           fileOps,
+          pinnedConstraints,
           retainedObservationHandles,
           extensionRunner
         }
@@ -551,6 +593,18 @@ class SessionCompactor {
       }
       // Once the checkpoint is committed, post-commit observers must not settle a failure notice.
       this.consecutiveAutoFailures.delete(sessionId)
+      try {
+        options.onAccepted?.({
+          checkpointEventId: committed.checkpointEventId,
+          summary: committed.summary,
+          tokensBefore,
+          readFiles: committed.fileOps.readFiles,
+          modifiedFiles: committed.fileOps.modifiedFiles,
+          pinnedConstraints: committed.pinnedConstraints
+        })
+      } catch {
+        // Ignore post-commit observer errors so the accepted checkpoint remains authoritative.
+      }
       try {
         this.dependencies.onCompacted?.(sessionId, {
           retainedHandles: committed.retainedObservationHandles ?? [],
@@ -628,6 +682,9 @@ class SessionCompactor {
               prior: mergedPriorConstraints
             })
 
+        const compactionThinkingEffort = resolveCompactionThinkingEffort(
+          options.thinkingEffort ?? capturedProfile?.thinkingEffort
+        )
         const { summary, retainedObservationHandles } = await generateCompactionSummary({
           telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile, options.runId),
           textGeneration: this.textGeneration,
@@ -640,6 +697,7 @@ class SessionCompactor {
           priorPinnedConstraints: mergedPriorConstraints,
           priorEvictionLandmarks: extractPriorEvictionLandmarks(options.messagesToSummarize),
           priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(options.messagesToSummarize),
+          thinkingEffort: compactionThinkingEffort,
           hotCacheContext,
           onBeforeBatch: (batchIndex) => {
             if (batchIndex > 0) checkProfile()
@@ -786,8 +844,10 @@ class SessionCompactor {
   selectSource(
     sessionId: string,
     latest: CompactionSource,
-    canRetainTail: CompactionOptions['canRetainTail']
+    canRetainTail: CompactionOptions['canRetainTail'],
+    keepRecentTokens?: number
   ): CompactionSource {
+    if (keepRecentTokens === 0) return latest
     const previous = this.dependencies.runtime.getCompactionSource(sessionId, {
       beforeSequence: latest.throughSequence
     })
@@ -799,9 +859,13 @@ class SessionCompactor {
       return latest
     // Boundaries come from completed turns, so the retained suffix includes whole
     // API rounds, signed reasoning and paired calls/results. Never split a round.
+    const maxRetainedTokens =
+      keepRecentTokens !== undefined && Number.isFinite(keepRecentTokens) && keepRecentTokens > 0
+        ? keepRecentTokens
+        : MAX_RETAINED_TURN_TOKENS
     const tail = latest.messages.slice(previous.messages.length)
     return tail.length &&
-      estimatePreparedContextTokens(tail).estimatedInputTokens <= MAX_RETAINED_TURN_TOKENS &&
+      estimatePreparedContextTokens(tail).estimatedInputTokens <= maxRetainedTokens &&
       (!canRetainTail || canRetainTail(tail, this.maxSummaryChars))
       ? previous
       : latest
@@ -928,4 +992,9 @@ function toCompactionFailure(error: Error): CompactionFailure {
   }
 }
 
-export { CompactionPersistenceFailed, MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES, SessionCompactor }
+export {
+  CompactionPersistenceFailed,
+  CompactionRefused,
+  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
+  SessionCompactor
+}

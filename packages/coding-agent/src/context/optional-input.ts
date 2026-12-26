@@ -1,5 +1,5 @@
 import type { ChatProviderMessage, ChatProviderStreamInput } from '@mico/ai-providers'
-import type { ContextMeasurement, ContextTokenBreakdown } from '../contracts'
+import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
 import { addContextMeasurementBucket, estimatePreparedContextTokens } from './context-estimator'
 
 const RUNTIME_METER_STEP_RATIO = 0.6

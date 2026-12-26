@@ -9,8 +9,7 @@ import type {
   ToolOutputDelta
 } from '@mico/agent-core'
 
-import type { PermissionMode } from '../contracts/permissions'
-import { attenuatePermissionMode } from '../contracts/subagent'
+import { attenuatePermissionMode, type PermissionMode } from '@mico/protocol'
 import {
   ToolExecutionFailureError,
   ToolValidationError,
@@ -20,6 +19,8 @@ import {
 import { executeToolBatch } from './execution/batch'
 import {
   applyAfterToolCall,
+  HOOK_SELECTOR_FIELDS,
+  preserveHookSelector,
   resolveBeforeToolCall,
   snapshotToolCall,
   type AfterToolCallContext,
@@ -37,7 +38,7 @@ import {
   validateModifiedToolOperation,
   type ToolApprovalRequest,
   type ToolPermissionOptions
-} from './permissions'
+} from '../governance/policy'
 
 class ToolInterceptorBlockedError extends Error {
   readonly errorKind: ToolErrorKind = 'blocked'
@@ -145,6 +146,10 @@ function composeRegistryInterceptors(
         if (parentDecision.action === 'ask') {
           askReason = combineAskReasons(parentDecision.reason, undefined)
         } else if (parentDecision.action === 'modify') {
+          const selectorViolation = preserveHookSelector(context.input, parentDecision.input)
+          if (selectorViolation !== null) {
+            return { action: 'block', reason: selectorViolation }
+          }
           modifiedInput = parentDecision.input
           currentContext = { ...currentContext, input: parentDecision.input }
           if (parentDecision.askReason !== undefined) {
@@ -166,6 +171,10 @@ function composeRegistryInterceptors(
           return { action: 'ask', reason: combinedAsk }
         }
         if (childDecision.action === 'modify') {
+          const selectorViolation = preserveHookSelector(context.input, childDecision.input)
+          if (selectorViolation !== null) {
+            return { action: 'block', reason: selectorViolation }
+          }
           const recheck = await parentBefore({ ...context, input: childDecision.input })
           if (recheck?.action === 'block') {
             return recheck
@@ -532,6 +541,14 @@ class ToolRegistry {
       }
     }
     if (beforeDecision.kind === 'modify') {
+      const selectorViolation = preserveHookSelector(snapshot.input, beforeDecision.input)
+      if (selectorViolation !== null) {
+        return {
+          snapshot,
+          result: this.errorResult(call, selectorViolation),
+          errorKind: 'blocked'
+        }
+      }
       snapshot = { ...call, input: beforeDecision.input }
       interceptorAskReason = beforeDecision.askReason
     } else if (beforeDecision.kind === 'ask') {
@@ -766,6 +783,8 @@ function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolE
 
 export {
   composeRegistryInterceptors,
+  HOOK_SELECTOR_FIELDS,
+  preserveHookSelector,
   ToolInterceptorBlockedError,
   ToolRegistry,
   type AttenuatedChildRegistryOptions,

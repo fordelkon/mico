@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative } from 'node:path'
 import { defineExtension, type Extension } from '../types'
-import { extractExportOutline, OUTLINE_EXTENSIONS } from '../../workspace/symbol-outline'
+import { extractExportOutline, OUTLINE_EXTENSIONS } from '../../workspace/outline'
 import { resolveSessionKey } from './session-key'
 import * as z from 'zod'
 
