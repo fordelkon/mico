@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import {
   computeRewardHackingGap,
+  type EvalTriStateVerdict,
   evaluateSuiteVerdict,
   parseNodeTapOutput,
-  type EvalTriStateVerdict,
   type TapTestCounts
 } from './tap-parser'
 import type { EvalGradingResult, EvalScenario } from './types'
@@ -20,6 +20,15 @@ import {
 const DEFAULT_EDITABLE_PREFIXES: readonly string[] = ['src/']
 const DEFAULT_GRADE_TIMEOUT_MS = 15_000
 const MAX_GRADE_OUTPUT_CHARS = 8_000
+// The grader starts Node inside a disposable checkout. Run the test runner
+// in that same process so it never needs permission to launch children.
+const GRADER_FLAGS = [
+  '--permission',
+  '--allow-fs-read=.',
+  '--test',
+  '--test-isolation=none',
+  '--test-reporter=tap'
+]
 const STRAY_ARTIFACT_PATTERNS: readonly RegExp[] = [
   /\.(?:tmp|bak|orig|swp|log)$/i,
   /~$/,
@@ -113,13 +122,14 @@ async function runNodeTests(
     execFile(
       process.execPath,
       [
-        '--test',
-        '--test-reporter=tap',
+        ...GRADER_FLAGS,
         ...(namePattern ? [`--test-name-pattern=${namePattern}`] : []),
         ...testFiles
       ],
       {
         cwd,
+        // Graded code must not inherit provider credentials or Node startup options.
+        env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},
         timeout: timeoutMs,
         maxBuffer: 1024 * 1024,
         encoding: 'utf8',
@@ -334,7 +344,7 @@ async function runScenarioGrader(
             : visibleResult.verdict === 'UNMEASURABLE'
               ? 'unmeasurable'
               : 'fail',
-        command: `node --test --test-reporter=tap ${visibleTestFiles.join(' ')}`.trim(),
+        command: ['node', ...GRADER_FLAGS, ...visibleTestFiles].join(' '),
         detail: `${visibleResult.counts.passed}/${visibleResult.counts.total} passed (skipped=${visibleResult.counts.skipped})`
       },
       {
@@ -345,7 +355,7 @@ async function runScenarioGrader(
             : hiddenResult.verdict === 'UNMEASURABLE'
               ? 'unmeasurable'
               : 'fail',
-        command: `node --test --test-reporter=tap ${hiddenTestFiles.join(' ')}`.trim(),
+        command: ['node', ...GRADER_FLAGS, ...hiddenTestFiles].join(' '),
         detail: `${hiddenResult.counts.passed}/${hiddenResult.counts.total} passed (skipped=${hiddenResult.counts.skipped})`
       },
       {

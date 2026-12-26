@@ -4,10 +4,12 @@ import { dirname, resolve } from 'node:path'
 import { createServer } from 'vite'
 import { runCodeModeOffline } from './code-mode-offline.mjs'
 import { runContextLive } from './context-live.mjs'
+import { planContextMatrix, runContextMatrix } from './context-matrix.mjs'
 import { runContextOffline } from './context-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
 import { buildPairedArms, PAIRED_SUITES } from './paired-arms.mjs'
+import { createObservedProvider } from './request-evidence.mjs'
 import { runSkillsOffline } from './skills-offline.mjs'
 
 const VALID_ABLATIONS = new Set([
@@ -53,7 +55,7 @@ function parseCliArgs(argv) {
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
-    const next = argv[index + 1]
+    const next = argv[index + 1]?.startsWith('--') ? undefined : argv[index + 1]
     if (token === '--spec-critic') {
       args.specCritic = true
     } else if (token === '--reasoning-sandwich') {
@@ -66,7 +68,7 @@ function parseCliArgs(argv) {
       args.redactHidden = true
     } else if (token === '--deny-network') {
       args.denyNetwork = true
-    } else if (token === '--diff' && next && argv[index + 2]) {
+    } else if (token === '--diff' && next && argv[index + 2] && !argv[index + 2].startsWith('--')) {
       args.diffBase = next
       args.diffCandidate = argv[index + 2]
       index += 2
@@ -115,20 +117,19 @@ function parseCliArgs(argv) {
     } else if (token === '--pricing' && next) {
       args.pricing = next
       index += 1
-    } else if (token === '--scenarios' && next) {
-      args.scenarios = next
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean)
+    } else if (token === '--dry-run') {
+      args.dryRun = true
+    } else if (['--scenarios', '--models', '--efforts'].includes(token) && next) {
+      args[token.slice(2)] = next.split(',').map((item) => item.trim())
       index += 1
     } else if (token === '--repeats' && next) {
-      args.repeats = Number.parseInt(next, 10)
+      args.repeats = Number(next)
       index += 1
     } else if (token === '--max-steps' && next) {
-      args.maxSteps = Number.parseInt(next, 10)
+      args.maxSteps = Number(next)
       index += 1
     } else if (token === '--timeout-ms' && next) {
-      args.timeoutMs = Number.parseInt(next, 10)
+      args.timeoutMs = Number(next)
       index += 1
     } else if (token === '--thinking' && next) {
       args.thinkingEffort = next
@@ -136,7 +137,36 @@ function parseCliArgs(argv) {
     } else if (token === '--out-dir' && next) {
       args.outDir = next
       index += 1
+    } else {
+      throw new Error('Unknown eval option or missing value: ' + token)
     }
+  }
+  if (args.suite !== 'context-matrix' && (args.models || args.efforts || args.dryRun)) {
+    throw new Error('--models, --efforts and --dry-run require --suite context-matrix.')
+  }
+  if (args.suite === 'context-matrix') {
+    const flags = new Set([
+      '--suite',
+      '--protocol',
+      '--models',
+      '--efforts',
+      '--scenarios',
+      '--repeats',
+      '--max-steps',
+      '--timeout-ms',
+      '--out-dir',
+      '--dry-run'
+    ])
+    for (const option of argv.filter((token) => token.startsWith('--'))) {
+      if (!flags.delete(option))
+        throw new Error('Unsupported or duplicate matrix option: ' + option)
+    }
+    if (!args.dryRun && !args.outDir) throw new Error('Set --out-dir for live matrix runs.')
+  }
+  if (
+    ![args.maxSteps, args.repeats, args.timeoutMs].every((n) => Number.isSafeInteger(n) && n > 0)
+  ) {
+    throw new Error('Use positive integers for --max-steps, --repeats and --timeout-ms.')
   }
   if (args.ablate !== undefined && !VALID_ABLATIONS.has(args.ablate)) {
     throw new Error(
@@ -151,7 +181,7 @@ function parseCliArgs(argv) {
   return args
 }
 
-function resolveTargets(protocol) {
+function resolveTargets(protocol, modelOverride) {
   const apiKey = process.env.MICO_E2E_API_KEY
   if (!apiKey) {
     throw new Error('MICO_E2E_API_KEY is missing in environment or .env file.')
@@ -159,7 +189,7 @@ function resolveTargets(protocol) {
   const targets = []
   if (protocol === 'anthropic' || protocol === 'both') {
     const baseUrl = process.env.MICO_E2E_ANTHROPIC_BASE_URL
-    const modelId = process.env.MICO_E2E_ANTHROPIC_MODEL
+    const modelId = modelOverride ?? process.env.MICO_E2E_ANTHROPIC_MODEL
     if (!baseUrl || !modelId) {
       throw new Error(
         'MICO_E2E_ANTHROPIC_BASE_URL and MICO_E2E_ANTHROPIC_MODEL are required for anthropic protocol.'
@@ -172,7 +202,7 @@ function resolveTargets(protocol) {
   }
   if (protocol === 'openai' || protocol === 'both') {
     const baseUrl = process.env.MICO_E2E_OPENAI_BASE_URL
-    const modelId = process.env.MICO_E2E_OPENAI_MODEL
+    const modelId = modelOverride ?? process.env.MICO_E2E_OPENAI_MODEL
     if (!baseUrl || !modelId) {
       throw new Error(
         'MICO_E2E_OPENAI_BASE_URL and MICO_E2E_OPENAI_MODEL are required for openai protocol.'
@@ -280,6 +310,9 @@ function selectSuiteScenarios(evalMod, suite, requestedIds) {
   if (suite === 'code-mode') {
     return evalMod.selectEvalScenarios(requestedIds, evalMod.CODE_MODE_EVAL_SCENARIOS)
   }
+  if (suite === 'ptc') {
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.PTC_EVAL_SCENARIOS)
+  }
   return evalMod.selectEvalScenarios(requestedIds)
 }
 
@@ -299,6 +332,9 @@ async function main() {
 
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
+    if (!providersMod.THINKING_SELECTIONS.includes(args.thinkingEffort)) {
+      throw new Error('Choose --thinking from ' + providersMod.THINKING_SELECTIONS.join(', ') + '.')
+    }
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
     const evalMod = await server.ssrLoadModule('/packages/eval/src/index.ts')
     if (args.diffBase && args.diffCandidate) {
@@ -373,13 +409,21 @@ async function main() {
       if (report.errorCount > 0) process.exitCode = 1
       return
     }
-    if (args.suite === 'context-live') {
+    if (args.suite === 'context-live' || args.suite === 'context-matrix') {
+      const plan =
+        args.suite === 'context-matrix'
+          ? planContextMatrix(args, providersMod.THINKING_SELECTIONS)
+          : undefined
+      if (args.dryRun) {
+        console.log(JSON.stringify(plan, null, 2))
+        return
+      }
       const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
       const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
       const mcp = await server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
       const skills = await server.ssrLoadModule('/packages/coding-agent/src/tools/save-skill.ts')
-      for (const target of resolveTargets(args.protocol)) {
-        const report = await runContextLive({
+      for (const target of resolveTargets(args.protocol, args.models?.[0])) {
+        const runtime = {
           args,
           coding: codingMod,
           core,
@@ -388,8 +432,24 @@ async function main() {
           skills,
           protocol: target.label,
           model: target.config.modelId,
-          provider: () => providersMod.createChatProvider(target.config)
-        })
+          provider: (attempts, modelId = target.config.modelId) =>
+            createObservedProvider(
+              providersMod.createChatProvider,
+              { ...target.config, modelId },
+              attempts
+            )
+        }
+        if (plan) {
+          const passed = await runContextMatrix(
+            plan,
+            runtime,
+            evalMod.captureHostEnvironmentFingerprint(),
+            redactSecret
+          )
+          if (!passed) process.exitCode = 1
+          return
+        }
+        const report = await runContextLive(runtime)
         if (args.outDir) {
           await mkdir(resolve(args.outDir), { recursive: true })
           await writeFile(
@@ -534,17 +594,25 @@ async function main() {
       return
     }
 
+    if (args.sandboxPolicy && !['auto', 'none', 'fail-closed'].includes(args.sandboxPolicy)) {
+      throw new Error('Use --sandbox-policy auto, none or fail-closed.')
+    }
+    const sandboxFailClosed = args.sandboxPolicy === 'fail-closed'
+    const sandboxOverride = sandboxFailClosed ? 'auto' : args.sandboxPolicy
     const targets = resolveTargets(args.protocol)
 
     for (const target of targets) {
-      if (args.suite === 'baseline-diagnostic') {
+      if (['baseline-diagnostic', 'multi-agent', 'code-mode'].includes(args.suite)) {
+        const baseline = args.suite === 'baseline-diagnostic'
+        const prefix = baseline ? 'baseline' : args.suite
         console.log(
-          `\n=== Live Baseline Diagnostic · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios) ===`
+          `\n=== Live ${args.suite} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
         const arm = {
-          id: 'baseline',
-          label: 'Phase A Baseline (standard, no cache/middleware)',
-          toolProfile: 'standard',
+          id: prefix,
+          label: baseline ? 'Phase A Baseline (standard, no cache/middleware)' : args.suite,
+          toolProfile: baseline ? 'standard' : 'full',
+          sandbox: sandboxOverride,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
           cacheRetention: 'none',
@@ -562,29 +630,54 @@ async function main() {
           if (!control.failedAsExpected) {
             throw new Error(`Negative control failed on ${scenario.id}`)
           }
-          const provider = providersMod.createChatProvider(target.config)
-          const trial = await evalMod.runSingleEvalTrial({
-            scenario,
-            arm,
-            repeatIndex: 0,
-            executionOrder: 'first',
-            provider,
-            trialTimeoutMs: args.timeoutMs,
-            defaultMaxSteps: args.maxSteps,
-            pricing
-          })
-          results.push(trial)
-          const u = trial.metrics.usage
-          console.log(
-            `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)}${formatExtraCacheTags(trial.metrics)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
-          )
-          if (!trial.passed) {
-            const detail =
-              trial.errorMessage ??
-              (trial.trajectoryCheck && !trial.trajectoryCheck.passed
-                ? trial.trajectoryCheck.violations.join(' | ')
-                : trial.grading.hiddenOutput || trial.grading.visibleOutput)
-            console.log(`   -> ${redactSecret(detail.split('\n').slice(0, 6).join(' | '))}`)
+        }
+        for (let repeatIndex = 0; repeatIndex < args.repeats; repeatIndex++) {
+          for (const scenario of scenarios) {
+            const attempts = []
+            const provider = createObservedProvider(
+              providersMod.createChatProvider,
+              target.config,
+              attempts
+            )
+            const trial = await evalMod.runSingleEvalTrial({
+              scenario,
+              arm,
+              repeatIndex,
+              executionOrder: 'first',
+              provider,
+              denyNetwork: args.denyNetwork,
+              sandboxFailClosed,
+              trialTimeoutMs: args.timeoutMs,
+              defaultMaxSteps: args.maxSteps,
+              pricing
+            })
+            results.push({
+              ...trial,
+              model: target.config.modelId,
+              thinking: args.thinkingEffort,
+              attempts
+            })
+            if (trial.collaboration) {
+              const c = trial.collaboration
+              console.log(
+                `[delegation] ${c.route} reports=${c.completed} grounded=${c.grounded} peak=${c.peakGrounded} verifiedSuccess=${c.verifiedSuccess ?? 'n/a'}`
+              )
+              if (scenario.collaboration?.requiredParallelWorkers && !c.verifiedSuccess)
+                process.exitCode = 1
+            }
+            const u = trial.metrics.usage
+            console.log(
+              `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)}${formatExtraCacheTags(trial.metrics)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
+            )
+            if (!trial.passed) {
+              process.exitCode = 1
+              const detail =
+                trial.errorMessage ??
+                (trial.trajectoryCheck && !trial.trajectoryCheck.passed
+                  ? trial.trajectoryCheck.violations.join(' | ')
+                  : trial.grading.hiddenOutput || trial.grading.visibleOutput)
+              console.log(`   -> ${redactSecret(detail.split('\n').slice(0, 6).join(' | '))}`)
+            }
           }
         }
         const passed = results.filter((r) => r.passed).length
@@ -592,7 +685,7 @@ async function main() {
           `\nSummary (${target.label}): ${passed}/${results.length} passed (${((passed / results.length) * 100).toFixed(1)}%)`
         )
         if (args.outDir) {
-          const outPath = resolve(args.outDir, `baseline-${target.label}.json`)
+          const outPath = resolve(args.outDir, `${prefix}-${target.label}.json`)
           await mkdir(dirname(outPath), { recursive: true })
           await writeFile(outPath, redactSecret(JSON.stringify(results, null, 2)), 'utf8')
         }
@@ -618,13 +711,7 @@ async function main() {
         console.log(
           `\n=== ${suiteHeading} · ${target.label} · ${target.config.modelId} (${scenarios.length} scenarios × ${args.repeats}) ===`
         )
-        const sandboxOverride =
-          args.sandboxPolicy === 'fail-closed' || args.sandboxPolicy === 'auto'
-            ? 'auto'
-            : args.sandboxPolicy === 'none'
-              ? 'none'
-              : undefined
-        const sandboxFailClosed = args.sandboxPolicy === 'fail-closed'
+        const requestEvidence = []
         const secrets = process.env.MICO_E2E_API_KEY ? [process.env.MICO_E2E_API_KEY] : []
         const report = await evalMod.runPairedEvalSuite({
           mode: 'live',
@@ -656,7 +743,11 @@ async function main() {
           ),
           episodeBundleDir: args.episodesDir ? resolve(args.episodesDir) : undefined,
           redactSecrets: secrets,
-          createProvider: () => providersMod.createChatProvider(target.config),
+          createProvider: (context) => {
+            const attempts = []
+            requestEvidence.push({ ...context, attempts })
+            return createObservedProvider(providersMod.createChatProvider, target.config, attempts)
+          },
           onTrialComplete: (trial) => {
             const u = trial.metrics.usage
             console.log(
@@ -674,7 +765,11 @@ async function main() {
           const jsonPath = resolve(args.outDir, `${filePrefix}-${target.label}.json`)
           await mkdir(dirname(mdPath), { recursive: true })
           await writeFile(mdPath, redactSecret(markdown), 'utf8')
-          await writeFile(jsonPath, redactSecret(JSON.stringify(report, null, 2)), 'utf8')
+          await writeFile(
+            jsonPath,
+            redactSecret(JSON.stringify({ ...report, requestEvidence }, null, 2)),
+            'utf8'
+          )
           if (args.exportFolded) {
             const folded = evalMod.exportFoldedFlamegraph(report)
             await writeFile(

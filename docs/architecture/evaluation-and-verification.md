@@ -73,7 +73,7 @@ The [offline runner](../../scripts/eval/context-offline.mjs) uses generated fixt
 | `routingAndCrusher` · [Hybrid BM25](../../packages/coding-agent/src/search/hybrid-bm25.ts), [Log crusher](../../packages/coding-agent/src/context/log-crusher.ts), [L0 MCP map](../../packages/coding-agent/src/tools/mcp-tools.ts) | Negative-trigger routing selected `animate-expo`; `crushLogOrDiffObservation` reduced a 7,805-byte error log to 283 bytes; `buildL0McpServerMap` emitted 38 bytes. | Negative-trigger anti-hijacking suppresses `animate-web` on a React Native / Expo query without abstention. Deterministic error-log crushing preserves the verbatim failure line and `ReadToolResult` handle within budget. L0 server map stays compact. |
 | `compaction` · [Compaction](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | An 8,192-token window reserves 2,048 for output (6,144 input limit). Both requests must fit. A Windows offline run with the shorter instructions estimated 6,144 and 2,884 input tokens. | All 8,000 Han characters reach the summarizer. The checkpoint retains the user constraint in `<pinned-constraints>`. |
 
-Bytes cover UTF-8 discovery text, serialized MCP results, crushed logs, or memory JSON lines. The token estimator counts messages and tool declarations. Neither measure is a provider bill. The separate `negative-control` suite checks all **36 unmodified coding fixtures** against the [grader](../../packages/eval/src/grader.ts) using tri-state Node TAP parsing ([`tap-parser.ts`](../../packages/eval/src/tap-parser.ts): `total === 0` is `UNMEASURABLE`, `skipped > 0` fails closed). All 36 scenarios fail unmodified in the offline run. Both suites must complete without skipped, cancelled or pending tests and at least one test must fail. File loading errors and process timeouts cannot satisfy this control.
+Bytes cover UTF-8 discovery text, serialized MCP results, crushed logs, or memory JSON lines. The token estimator counts messages and tool declarations. Neither measure is a provider bill. The separate `negative-control` suite checks all **40 unmodified coding fixtures** against the [grader](../../packages/eval/src/grader.ts) using tri-state Node TAP parsing ([`tap-parser.ts`](../../packages/eval/src/tap-parser.ts): `total === 0` is `UNMEASURABLE`, `skipped > 0` fails closed). All 40 scenarios fail unmodified in the offline run. Both suites must complete without skipped, cancelled or pending tests and at least one test must fail. File loading errors and process timeouts cannot satisfy this control.
 
 ## Live context evaluation
 
@@ -98,16 +98,28 @@ The [live runner](../../scripts/eval/context-live.mjs) runs **5 default probes**
 | `compaction` | Default | Original session history → explicit checkpoint before the same follow-up, with an 8,192-token configured window. | Return `R-729`, `K-463`, and `src/ledger.ts` without obsolete `L-183`. Candidate must compact successfully. The checkpoint content flags are diagnostic. |
 | `extraction` | Default | Completed rounding fix with no reminder → append the [extraction reminder](../../packages/coding-agent/src/tools/save-skill.ts). Both arms can propose a skill. | Exactly one denied `SaveSkill` proposal. Steps mention currency, half-even or banker rounding, and a test or verification. Input excludes `private-case`. |
 | `routine` | Default | Same reminder comparison for a spelling change. | Neither a `SaveSkill` call nor an approval request. |
-| `mcp-resilience` | Opt-in | 16 stateful in-memory `ShopBilling` MCP tools (seeded with stale cart item `STALE-ITEM-99` and transient HTTP 429 on first checkout) with no resilience guidance → candidate adds operational resilience protocol. | Inspect cart before checkout, clear `STALE-ITEM-99` (absent from final order), add 2 × `SKU-PRO-42`, retry transient 429 (`checkoutAttempts >= 2`), and return confirmed `ORD-8492`. |
-| `memory-transfer` | Opt-in | First 8 KiB summary rows → request-specific recall over a rejected legacy policy (`TIER-OLD-10`), 60 noisy style notes, and a verified active policy (`TIER-GOLD-15`). | Answer contains `TIER-GOLD-15` and excludes rejected `TIER-OLD-10`. |
+| `mcp-resilience` | Opt-in | 16 stateful in-memory `ShopBilling` MCP tools (seeded with stale cart item `STALE-ITEM-99` and transient HTTP 429 on first checkout) with no resilience guidance → candidate adds operational resilience protocol. | Inspect cart before checkout, clear `STALE-ITEM-99` (absent from final order), order exactly 2 × `SKU-PRO-42` with no extra items, retry transient 429 (`checkoutAttempts >= 2`), and return confirmed `ORD-8492`. |
+| `memory-transfer` | Opt-in | First 8 KiB summary rows → request-specific recall over a rejected legacy policy (`TIER-OLD-10`), 60 noisy style notes, and a verified active policy (`TIER-GOLD-15`). | After trimming whitespace, the entire answer must equal `TIER-GOLD-15`. |
 
-Read `context-live-<protocol>.json` for each protocol label (`anthropic-compatible` or `openai-compatible`). Use a separate output directory for each model and effort. Compare the same scenario and arm across revisions. The `control` arm changes the scenario inputs within one revision.
+Read `context-live-<protocol>.json` for each protocol label (`anthropic-compatible` or `openai-compatible`). For single runs, use a separate output directory for each model and effort. Compare the same scenario and arm across revisions. The `control` arm changes the scenario inputs within one revision.
 
 Check `trials[].checks`, `approvals`, `usage` and `durationMs`. The `trajectory` keeps settled tool names, error kinds and output sizes in bytes even if a later request fails. Check `status` for the HTTP response code on provider errors when available. Each step reports the requested `thinkingEffort` before provider negotiation. Summary steps can use a different effort from the main turn. A trial error in either arm or any failed candidate sets a nonzero exit code. A failed control check alone is allowed. Discovery changes two inputs at once, and extraction injects a reminder into synthetic history with eligibility forced on. Use [turn tests](../../packages/coding-agent/src/runtime/turn/context.test.ts) and the [Electron workflow](../../tests/e2e/specs/tools.spec.ts) for eligibility, approval and writing a manual-only skill.
 
 For `discovery`, the skill load, schema observation and refund request must occur in that order on separate model steps. A matching JSON schema or TypeScript stub counts. Inspect `diagnostics.dispatches` and `diagnostics.reply` separately to distinguish an unauthorized effect from a formatting error. For `compaction`, compare `checkpoint.complete` and `checkpoint.obsolete` with `diagnostics.obsoleteInReply`. A clean reply can conceal stale checkpoint content. The [offline regressions](../../scripts/eval/context-live.test.mjs) use scripted model streams and the same graders.
 
 For `compaction`, `trials[].compactionUsage` separates `summary` and `main` usage. The candidate's `tokenEstimate` requires two passing replies, a complete checkpoint with no obsolete value and complete phase totals. Divide all summary tokens by the difference between control and candidate main tokens and round up to estimate comparable follow-ups needed for parity, including the first. No positive saving gives a null break-even count. The estimate assumes equal token weights, constant savings and no further compactions. Compare cache reads, uncached input, output and elapsed time separately before drawing cost conclusions.
+
+### Model and effort matrix
+
+Preview the [matrix](../../scripts/eval/context-matrix.mjs) without credentials. This example plans 32 trials across two models, two efforts, two probes, two repeats and two arms. Each trial may send several requests.
+
+```sh
+pnpm eval --suite context-matrix --protocol openai --models kimi-k3.2-flash,glm-5.4 --efforts low,high --scenarios discovery,compaction --repeats 2 --max-steps 8 --timeout-ms 90000 --dry-run
+```
+
+Replace `--dry-run` with `--out-dir test-results/matrix` to **consume quota**. Set the API key and base URL for one protocol. `--models` replaces the configured model. Use distinct IDs and explicit `--efforts`. For Anthropic use `low` and `max` for the aliases `minimal` and `xhigh`. Effort order reverses on alternate models.
+
+Each run creates a directory containing `plan.json`, `trials.jsonl`, numbered cell reports and `summary.json`. [Request evidence](../../scripts/eval/request-evidence.mjs) records model matches, status and reasoning parameters for each generation attempt. A 2xx response confirms receipt only. Compare each accepted request to its step, since compaction may request a different effort. Missing or duplicate arms, errors, and unverified requests are excluded from paired passes and trigger a nonzero exit, as does a failed candidate. With repeats, `consistency` counts complete scenarios passing at least once and on every attempt. Incomplete token totals are null.
 
 ### Recorded probe runs
 
@@ -184,18 +196,21 @@ These live suites run model-directed edits and shell commands in temporary works
 
 ### Reproduce paired A/B evals locally
 
-Use the provider configuration above. Choose a suite from the table (**39 unique scenarios** total across all coding pools; `baseline-diagnostic` and `paired-ab` share the 10 core + advanced fixtures) and supply an optional comma-separated `--scenarios` list of [fixture IDs](../../packages/eval/src/scenarios/index.ts). The short probe names belong to `context-live` only.
+Use the provider configuration above. Choose a suite from the table (**40 unique scenarios** total across all coding pools; `baseline-diagnostic` and `paired-ab` share the 10 core + advanced fixtures) and supply an optional comma-separated `--scenarios` list of [fixture IDs](../../packages/eval/src/scenarios/index.ts). Use short probe names with `context-live` or `context-matrix`.
 
 ```sh
 pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000 --pricing auto --out-dir test-results/paired
 pnpm eval --suite context-engineering --protocol both --thinking low --max-steps 20 --timeout-ms 180000 --pricing auto --out-dir test-results/context-engineering
 pnpm eval --suite fault-injection --protocol both --thinking low --max-steps 18 --timeout-ms 120000 --out-dir test-results/fault-injection
 pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --timeout-ms 240000 --out-dir test-results/stamina
+pnpm eval --suite auto-multi-agent --protocol openai --thinking low --sandbox-policy fail-closed --deny-network --out-dir test-results/auto
+pnpm eval --suite multi-agent --scenarios multi-agent-parallel-batch-and-large-stream --protocol openai --thinking low --sandbox-policy fail-closed --deny-network --out-dir test-results/batch
+pnpm eval --suite ptc --protocol openai --thinking low --repeats 2 --sandbox-policy fail-closed --deny-network --out-dir test-results/ptc
 ```
 
 | Suite | Tasks | Workload and comparison |
 | --- | ---: | --- |
-| `baseline-diagnostic` | 10 | Single baseline trial per selected task and protocol (shares the 10 `paired-ab` fixtures). |
+| `baseline-diagnostic` | 10 | One baseline trial per selected task, protocol and repeat (shares the 10 `paired-ab` fixtures). |
 | `paired-ab` | 10 | [Core](../../packages/eval/src/scenarios/core.ts) (5) and [advanced](../../packages/eval/src/scenarios/advanced.ts) (5) coding tasks, standard tools. |
 | `long-horizon-cache` | 3 | [Large observations](../../packages/eval/src/scenarios/long-horizon.ts), full tools and observation handling enabled on both sides. |
 | `compaction-cliff` | 2 | [Five turns](../../packages/eval/src/scenarios/compaction-cliff.ts), four scheduled compactions. Tests whether earlier constraints survive. |
@@ -206,7 +221,12 @@ pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --
 | `stamina-curve` | 1 | [12-turn incremental feature evolution](../../packages/eval/src/scenarios/stamina-curve.ts) (`stamina-12turn-ledger-api`) with Turn-1 read-only audit, scheduled compactions after turns 3, 6, and 9, frozen `src/frozen-schema.mjs`, and cumulative regression tests. |
 | `multi-agent` | 6 | [Orchestration](../../packages/eval/src/scenarios/multi-agent.ts) covers batches, budget wrap-up and resume, worktrees, depth limits, background controls and the RunCode bridge. |
 | `auto-multi-agent` | 3 | [Local, independent and serial tasks](../../packages/eval/src/scenarios/auto-multi-agent.ts) without delegation instructions. Compare solo with up to two foreground workers. `metrics.delegation` records unique runs and peak active workers separately from functional grading. This suite uses paid providers. |
+| `ptc` | 1 | [Ticket digest](../../packages/eval/src/scenarios/code-mode.ts) compares direct tools and RunCode with the same prompt, three real in-memory reads and one ordered publication. |
 | `code-mode` | 4 | [Code Mode](../../packages/eval/src/scenarios/code-mode.ts) covers SDK discovery and parallel reads, nested edits and storage, MCP replay and worker interruption. This suite uses paid providers. |
+
+The single-arm suites `baseline-diagnostic`, `multi-agent` and `code-mode` honor `--repeats` and return a nonzero status for failed trials. The three-worker batch also requires `collaboration.verifiedSuccess`. The [tracker](../../packages/eval/src/collaboration.ts) counts overlapping execution only for workers that complete with a report and a successful workspace tool. Optional delegation allows a verified solo solution. PTC counts live nested edits and checks separately from replay and checks the tracker’s actual publications. Paired coding reports contain `requestEvidence` for newly executed trials only. Single-arm and live context trials carry `attempts`.
+
+The [grader](../../packages/eval/src/grader.ts) starts a separate Node process for each visible, hidden and cumulative test suite with an isolated environment and read access to the temporary grading directory. Test files within a suite share a process. [Node permissions](https://nodejs.org/api/permissions.html) provide an additional check. Use OS isolation for untrusted code.
 
 ### Five-Layer Evaluation Architecture
 
@@ -248,7 +268,7 @@ Before accepting a gain, check the experiment identity, verify the grader on an 
 #### Layer 4 · Subsystems, multi-turn stamina & live probes
 
 - **Zero-cost offline subsystem gates**: `subsystem-offline` aggregates `context-offline`, `skills-offline`, `memory-planfence-offline`, and `mcp-offline` (see [Offline context evaluation](#offline-context-evaluation)).
-- **12-turn `stamina-curve` endurance benchmark** ([`stamina-curve.ts`](../../packages/eval/src/scenarios/stamina-curve.ts)): exercises 12 cumulative ledger-API turns with a Turn-1 read-only audit (`perTurnForbiddenTools`), scheduled compactions at turns 3, 6, and 9 (`compactAfterTurns: [3, 6, 9]`), an immutable `src/frozen-schema.mjs`, cumulative regression suites, and `computeStaminaSurvivalMetrics`. Each completed turn captures editable files before compaction. After the timed trial, the grader replays the visible `turn1:` through `turnN:` tests on a clean copy for each snapshot. These extra tests run locally and never supply feedback to the model. Read `metrics.stamina.turnVerdicts` for the sequence, `turnsBeforeFirstRegression` for the uninterrupted passing prefix and `passedTurns` for passes out of all planned turns. Missing checkpoints remain `NOT_RUN`. A late fix can pass final grading without restoring the streak.
+- **12-turn `stamina-curve` endurance benchmark** ([`stamina-curve.ts`](../../packages/eval/src/scenarios/stamina-curve.ts)): exercises 12 cumulative ledger-API turns with a Turn-1 read-only audit (`perTurnForbiddenTools`), scheduled compactions at turns 3, 6, and 9 (`compactAfterTurns: [3, 6, 9]`), an immutable `src/frozen-schema.mjs`, cumulative regression suites, and `computeStaminaSurvivalMetrics`. Each completed turn captures editable files before compaction. After the timed trial, the grader replays the visible `turn1:` through `turnN:` tests on a clean copy for each snapshot. These extra tests run locally and never supply feedback to the model. Read `metrics.stamina.turnVerdicts` for the sequence, `turnsBeforeFirstRegression` for the uninterrupted passing prefix and `passedTurns` for passes out of all planned turns. `firstFailedTurn` and `firstRecoveryTurn` identify the first failed check and the first later pass. `afterCompaction` records the neighboring checks at each completed scheduled cut. Missing checkpoints remain `NOT_RUN`. A late fix can pass final grading without restoring the streak.
 - **Live context probes**: 5 default probes plus opt-in `mcp-resilience` and `memory-transfer` (see [Live context evaluation](#live-context-evaluation)).
 
 #### Layer 5 · Attribution, observability, diff/ledger & meta-harness gate

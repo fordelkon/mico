@@ -17,6 +17,7 @@ import {
   type CodeModeLoadout,
   createAgentSession,
   createLocalBashOperations,
+  type Extension,
   isActiveSubagentState,
   isVerificationInput,
   parseEvictionLandmarksSection,
@@ -26,8 +27,9 @@ import {
   type WorkspaceOperations,
   WorktreePool
 } from '@mico/coding-agent'
-import type { ContextMeasurement } from '@mico/protocol'
+import type { CodeModeExecutionEvent, ContextMeasurement } from '@mico/protocol'
 import * as z from 'zod'
+import { createCollaborationTracker } from './collaboration'
 import { createFaultProbe, type FaultProbe, type FaultProbeReport } from './fault-probe'
 import { captureEditableFilesSnapshot } from './grader'
 import { type EvalContextBucketSummary, summarizeContextWaterfall } from './profiler'
@@ -83,6 +85,8 @@ function trajectoryStep(
   }
 }
 
+type ToolObservation = Pick<ToolExecutionTrace, 'toolName' | 'input' | 'isError'>
+
 function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector) {
   let readCalls = 0
   let redundantReadCalls = 0
@@ -92,13 +96,12 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
   let bashCalls = 0
   let verificationRuns = 0
   let nonVerificationToolFailures = 0
-  let hasEdited = false
   let verifiedAfterLastEdit = false
   let currentTurn = 1
   let currentStep = 0
   const trajectory: EvalTrajectoryStep[] = []
 
-  function recordRead(trace: ToolExecutionTrace): void {
+  function recordRead(trace: ToolObservation): void {
     readCalls += 1
     if (trace.isError) return
     const read = ReadToolInputSchema.safeParse(trace.input).data
@@ -111,29 +114,29 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     readKeysByPath.set(path, windows)
   }
 
-  function recordEdit(trace: ToolExecutionTrace): void {
+  function recordEdit(trace: ToolObservation): void {
     editCalls += 1
     if (trace.isError) {
       editFailures += 1
       return
     }
-    // A successful edit invalidates the previous verdict and this file's read windows.
-    hasEdited = true
+    // An applied multi-file plan has no single target path in the tool input.
     verifiedAfterLastEdit = false
     const target = FilePathInputSchema.safeParse(trace.input).data
     if (target) readKeysByPath.delete(resolve(workspaceDir, target.file_path))
+    else if (trace.toolName === 'ApplyEditPlan') readKeysByPath.clear()
   }
 
-  function record(event: AgentEvent): void {
-    if (event.type === 'retry') collector.recordRetry()
-    if (event.type === 'step_start') currentStep = event.step
-    if (event.type !== 'tool_execution_end') return
-    const { trace } = event.execution
+  function recordMetrics(trace: ToolObservation): boolean {
     const isVerification = trace.toolName === 'Bash' && isVerificationInput(trace.input)
-    trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep, isVerification))
-
     if (trace.toolName === 'Read') recordRead(trace)
-    if (trace.toolName === 'Edit' || trace.toolName === 'Write') recordEdit(trace)
+    if (
+      trace.toolName === 'Edit' ||
+      trace.toolName === 'Write' ||
+      trace.toolName === 'ApplyEditPlan'
+    ) {
+      recordEdit(trace)
+    }
     if (trace.toolName === 'Bash') bashCalls += 1
     if (isVerification) {
       verificationRuns += 1
@@ -141,10 +144,47 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     } else if (trace.isError) {
       nonVerificationToolFailures += 1
     }
+    return isVerification
+  }
+
+  function record(event: AgentEvent): void {
+    if (event.type === 'retry') collector.recordRetry()
+    if (event.type === 'step_start') currentStep = event.step
+    if (event.type !== 'tool_execution_end') return
+    const { trace } = event.execution
+    const isVerification = recordMetrics(trace)
+    trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep, isVerification))
+  }
+
+  // Join the effective input to the live RPC's terminal event. Replays never start a new RPC.
+  // Only outer calls enter the trajectory, so a nested MCP dispatch cannot look like a bypass.
+  const liveInputs = new Map<string, ToolObservation['input']>()
+  const nestedResults: Extension = {
+    name: 'eval-nested-results',
+    setup(api) {
+      api.onToolResult(({ toolCallId, input }) => {
+        if (liveInputs.has(toolCallId)) liveInputs.set(toolCallId, input)
+      })
+    }
+  }
+  function onCodeModeEvent(event: CodeModeExecutionEvent): void {
+    if (event.type !== 'inner_call') return
+    const { toolCallId, toolName, status } = event.call
+    if (status === 'running') {
+      liveInputs.set(toolCallId, {})
+      return
+    }
+    if (status === 'replayed' || status === 'paused_approval') return
+    const input = liveInputs.get(toolCallId)
+    if (!input) return
+    liveInputs.delete(toolCallId)
+    recordMetrics({ toolName, input, isError: status !== 'completed' })
   }
 
   return {
     record,
+    nestedResults,
+    onCodeModeEvent,
     startTurn(turn: number) {
       currentTurn = turn
       currentStep = 0
@@ -159,7 +199,7 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
         bashCalls,
         verificationRuns,
         nonVerificationToolFailures,
-        verifiedAfterLastEdit: hasEdited ? verifiedAfterLastEdit : verificationRuns > 0
+        verifiedAfterLastEdit
       }
     }
   }
@@ -170,6 +210,7 @@ function trialSessionOptions(
   workspaceDir: string,
   sessionId: string,
   telemetry: TelemetryContext,
+  recorder: ReturnType<typeof createTrialRecorder>,
   onStepContextMeasurement: (measurement: ContextMeasurement) => void,
   worktreePool?: WorktreePool
 ) {
@@ -194,8 +235,6 @@ function trialSessionOptions(
   if (faultProbe) {
     baseExtensions.push(faultProbe.createExtension())
   }
-  const extensions = baseExtensions.length > 0 ? baseExtensions : undefined
-
   const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
   const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
   const approval = arm.approval ?? scenario.approval ?? 'auto-approve'
@@ -217,6 +256,8 @@ function trialSessionOptions(
     codeMode !== undefined || subagentConfig !== undefined
       ? 'full'
       : (arm.toolProfile ?? 'standard')
+  const observePrograms = effectiveToolProfile === 'full' && codeMode !== 'off'
+  if (observePrograms) baseExtensions.push(recorder.nestedResults)
 
   const sessionOptions: AgentSessionOptions = {
     provider,
@@ -238,14 +279,15 @@ function trialSessionOptions(
     autoCompaction: arm.autoCompaction,
     appendSystemPrompt: arm.appendSystemPrompt,
     extensionHookTimeoutMs: arm.extensionHookTimeoutMs,
-    extensions,
+    extensions: baseExtensions.length > 0 ? baseExtensions : undefined,
+    codeMode: observePrograms
+      ? { loadout: codeMode, onCodeModeEvent: recorder.onCodeModeEvent }
+      : codeMode,
     telemetry,
     onStepContextMeasurement: (measurement) => onStepContextMeasurement(measurement)
   }
-  if (codeMode !== undefined) {
-    sessionOptions.codeMode = codeMode
-  }
   const delegation = { runs: 0, peakActive: 0 }
+  const collaboration = scenario.collaboration && createCollaborationTracker()
   if (subagentConfig !== undefined) {
     const runs = new Set<string>()
     const active = new Set<string>()
@@ -253,6 +295,7 @@ function trialSessionOptions(
       ...subagentConfig,
       eventSink: {
         emit(event) {
+          collaboration?.observe(event)
           if (event.type !== 'run_snapshot') return
           const { runId, state } = event.run
           runs.add(runId)
@@ -281,6 +324,7 @@ function trialSessionOptions(
     activeSandbox,
     networkIsolated,
     faultProbe,
+    collaboration,
     delegation
   }
 }
@@ -319,12 +363,14 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     activeSandbox,
     networkIsolated,
     faultProbe,
+    collaboration,
     delegation
   } = trialSessionOptions(
     input,
     workspaceDir,
     sessionId,
     collector.context,
+    recorder,
     (measurement) => {
       stepContextMeasurements.push(measurement)
     },
@@ -335,7 +381,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
   let finalAssistantText = ''
   let maxStepsInTurn = 0
   let checkpoint: ReturnType<typeof checkpointMetrics> | undefined
-  let manualCompactionCount = 0
+  const compactedAfterTurns: number[] = []
   const turnSnapshots: Record<string, string>[] = []
 
   // Duration includes session startup and disposal. Only prompts and compactions share the timeout.
@@ -359,6 +405,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
       const result = await session.prompt(prompt, { signal: controller.signal })
       finalAssistantText = result.text
       maxStepsInTurn = Math.max(maxStepsInTurn, result.steps.length)
+      if (result.aborted) throw controller.signal.reason ?? new Error('Eval turn aborted.')
       // Defer grading until after the timed trial. Never feed checkpoint results to the agent.
       if (scenario.cumulativeTurnTests) {
         turnSnapshots.push(await captureEditableFilesSnapshot(scenario, workspaceDir))
@@ -366,7 +413,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
       if (!compactTurns.has(turn)) continue
       const compacted = await session.compact({ signal: controller.signal })
       if (compacted.compacted) {
-        manualCompactionCount += 1
+        compactedAfterTurns.push(turn)
         checkpoint = checkpointMetrics(compacted)
       }
     }
@@ -377,7 +424,8 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
       .getBranch()
       .filter((entry) => entry.type === 'compaction')
     const latest = entries.at(-1)
-    if (latest && entries.length > manualCompactionCount) checkpoint = checkpointMetrics(latest)
+    if (latest && entries.length > compactedAfterTurns.length)
+      checkpoint = checkpointMetrics(latest)
   } catch (caught) {
     if (session === undefined) {
       throw caught
@@ -409,10 +457,12 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     effectiveMaxSteps,
     maxStepsInTurn,
     turnSnapshots,
+    compactedAfterTurns,
     checkpoint,
     activeSandbox,
     networkIsolated,
     contextBuckets,
+    ...(collaboration && { workerEvidence: collaboration.snapshot() }),
     ...(subagentConfig !== undefined && { delegation }),
     ...(faultProbeReport !== undefined && { faultProbeReport }),
     ...recorder.snapshot()

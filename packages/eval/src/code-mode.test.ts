@@ -12,11 +12,51 @@ import { verifyScenarioNegativeControl } from './grader'
 import { runSingleEvalTrial } from './runner'
 import {
   CODE_MODE_EVAL_SCENARIOS,
+  CODE_MODE_TRACKER_SERVER_ID,
   type CodeModeMcpTrackerRecorder,
   createCodeModeMcpLoopScenario
 } from './scenarios/code-mode'
 import { selectEvalScenarios } from './scenarios'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
+
+const digestFile = {
+  file_path: 'src/ticket-sync.mjs',
+  content: [
+    'export function getSyncedDigest() {',
+    '  return {',
+    '    digestId: "DIG-2026",',
+    '    titles: ["Fix cache eviction", "Harden parser boundary", "Audit replay digest"]',
+    '  }',
+    '}',
+    ''
+  ].join('\n')
+}
+
+const readTickets = 'for (const id of [101, 102, 103]) await mcp.tracker.get_ticket({ id });'
+const publishDigest = 'await mcp.tracker.publish_digest({ ticketIds: [101, 102, 103] });'
+const nativeTrackerCalls = [
+  ...[101, 102, 103].map((id) => ({ tool: 'get_ticket', arguments: { id } })),
+  { tool: 'publish_digest', arguments: { ticketIds: [101, 102, 103] } }
+].map((input) =>
+  fauxResponse([fauxToolCall('CallMcpTool', { serverId: CODE_MODE_TRACKER_SERVER_ID, ...input })])
+)
+
+function runTrackerTrial(
+  scenarioId: string,
+  codeMode: 'off' | 'code-only' | 'hybrid',
+  responses: ReturnType<typeof fauxResponse>[]
+) {
+  const [scenario] = selectEvalScenarios([scenarioId])
+  return runSingleEvalTrial({
+    scenario,
+    arm: { id: codeMode, label: codeMode, codeMode },
+    repeatIndex: 0,
+    executionOrder: 'first',
+    provider: createFauxChatProvider({ responses: [...responses, fauxResponse('Done.')] }),
+    trialTimeoutMs: 20_000,
+    defaultMaxSteps: 10
+  })
+}
 
 const RunCodeTraceDetailsSchema = z.object({
   epochsRun: z.number().int(),
@@ -408,6 +448,12 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     })
 
     expect(trial.passed).toBe(true)
+    expect(trial.metrics).toMatchObject({
+      editCalls: 2,
+      editFailures: 0,
+      verificationRuns: 1,
+      verifiedAfterLastEdit: true
+    })
     const commitParsed = z
       .object({
         leaked: z.null(),
@@ -508,28 +554,7 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
               }
             }
           }
-          return fauxResponse([
-            fauxToolCall(
-              'Write',
-              {
-                file_path: 'src/ticket-sync.mjs',
-                content: [
-                  'export function getSyncedDigest() {',
-                  '  return {',
-                  '    digestId: "DIG-2026",',
-                  '    titles: [',
-                  '      "Fix cache eviction",',
-                  '      "Harden parser boundary",',
-                  '      "Audit replay digest"',
-                  '    ]',
-                  '  }',
-                  '}',
-                  ''
-                ].join('\n')
-              },
-              'write-sync'
-            )
-          ])
+          return fauxResponse([fauxToolCall('Write', digestFile, 'write-sync')])
         },
         fauxResponse([
           fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'verify-sync')
@@ -566,6 +591,126 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     expect(JSON.parse(runCodeOutput)).toEqual({
       titles: ['Fix cache eviction', 'Harden parser boundary', 'Audit replay digest'],
       digestId: 'DIG-2026'
+    })
+  })
+
+  it.each([
+    ['missing', 'return true;'],
+    ['premature', publishDigest + readTickets],
+    [
+      'duplicate read before',
+      readTickets + 'await mcp.tracker.get_ticket({ id: 101 });' + publishDigest
+    ],
+    ['duplicated', readTickets + publishDigest + publishDigest],
+    [
+      'misordered',
+      readTickets + 'await mcp.tracker.publish_digest({ ticketIds: [102, 101, 103] });'
+    ]
+  ])(
+    'user submits a correct file when publication is %s, then the trial fails',
+    async (_, code) => {
+      const trial = await runTrackerTrial('code-mode-mcp-loop-and-replay', 'hybrid', [
+        fauxResponse([fauxToolCall('RunCode', { code })]),
+        fauxResponse([fauxToolCall('Write', digestFile)])
+      ])
+      expect(trial).toMatchObject({
+        passed: false,
+        failureCategory: 'output_validation_failed',
+        grading: { passed: true },
+        trajectoryCheck: { passed: true }
+      })
+    }
+  )
+
+  it('user syncs outside RunCode when a program is required, then a dummy RunCode cannot earn a pass', async () => {
+    const trial = await runTrackerTrial('code-mode-mcp-loop-and-replay', 'hybrid', [
+      fauxResponse([fauxToolCall('RunCode', { code: 'return true;' })]),
+      ...nativeTrackerCalls,
+      fauxResponse([fauxToolCall('Write', digestFile)])
+    ])
+    expect(trial).toMatchObject({
+      passed: false,
+      failureCategory: 'trajectory_assertion_failed',
+      grading: { passed: true }
+    })
+  })
+
+  it('user syncs tickets when comparing interfaces, then each arm must publish its own digest', async () => {
+    const native = await runTrackerTrial('ptc-ticket-digest', 'off', [
+      ...nativeTrackerCalls,
+      fauxResponse([fauxToolCall('Write', digestFile)])
+    ])
+    const write = 'await tools.write(' + JSON.stringify(digestFile) + ');'
+    const run = (code: string) =>
+      runTrackerTrial('ptc-ticket-digest', 'code-only', [
+        fauxResponse([fauxToolCall('RunCode', { code })])
+      ])
+    const missing = await run(write)
+    const synced = await run(
+      'await tools.read({ file_path: "src/context.txt" });' +
+        readTickets +
+        publishDigest +
+        write +
+        'await tools.bash({ command: "node --test test/visible.test.mjs" });'
+    )
+    expect(native.passed).toBe(true)
+    expect(missing).toMatchObject({
+      passed: false,
+      grading: { passed: true },
+      failureCategory: 'output_validation_failed'
+    })
+    expect(synced).toMatchObject({
+      passed: true,
+      metrics: {
+        readCalls: 1,
+        editCalls: 1,
+        editFailures: 0,
+        bashCalls: 1,
+        verificationRuns: 1,
+        verifiedAfterLastEdit: true
+      }
+    })
+    expect(synced.trajectory.map((entry) => entry.toolName)).toEqual(['RunCode'])
+  })
+
+  it('user runs a nested check when no edit has landed, then the result stays unverified', async () => {
+    const trial = await runTrackerTrial('ptc-ticket-digest', 'code-only', [
+      fauxResponse([
+        fauxToolCall('RunCode', {
+          code: 'await tools.bash({ command: "node --test test/visible.test.mjs" });'
+        })
+      ])
+    ])
+    expect(trial.metrics).toMatchObject({
+      verificationRuns: 1,
+      verifiedAfterLastEdit: false
+    })
+  })
+
+  it('user edits when a nested check has passed, then a version query cannot restore verification', async () => {
+    const trial = await runTrackerTrial('ptc-ticket-digest', 'code-only', [
+      fauxResponse([
+        fauxToolCall('RunCode', {
+          code: `
+            const file = ${JSON.stringify(digestFile)};
+            await tools.write(file);
+            await tools.bash({ command: "node --test test/visible.test.mjs" });
+            await tools.read({ file_path: file.file_path });
+            try {
+              await tools.edit({ file_path: file.file_path, old_string: "missing", new_string: "bad" });
+            } catch {}
+            await tools.write({ ...file, content: file.content + "// another edit" });
+            await tools.bash({ command: "node --version" });
+          `
+        })
+      ])
+    ])
+    expect(trial.metrics).toMatchObject({
+      editCalls: 3,
+      editFailures: 1,
+      bashCalls: 2,
+      verificationRuns: 1,
+      verifiedAfterLastEdit: false
     })
   })
 

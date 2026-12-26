@@ -9,6 +9,7 @@ import {
 import { ProviderError } from '@mico/ai-providers'
 import { hasMaskedExitCode, isVerificationSuiteCommand } from '@mico/coding-agent'
 import { summarizeAttribution } from './attribution'
+import { scoreCollaboration } from './collaboration'
 import {
   appendCheckpointTrial,
   classifyEpisodeTerminalLabel,
@@ -554,8 +555,19 @@ async function scoreTrial(
   const turnVerdicts = scenario.cumulativeTurnTests
     ? await gradeCumulativeTurns(scenario, run.turnSnapshots)
     : undefined
+  const firstFailure = turnVerdicts?.indexOf('FAIL') ?? -1
+  const recovery = firstFailure < 0 ? -1 : (turnVerdicts?.indexOf('PASS', firstFailure + 1) ?? -1)
   const stamina = turnVerdicts && {
     turnVerdicts,
+    firstFailedTurn: firstFailure < 0 ? null : firstFailure + 1,
+    firstRecoveryTurn: recovery < 0 ? null : recovery + 1,
+    afterCompaction: run.compactedAfterTurns
+      .filter((cut) => cut < turnVerdicts.length)
+      .map((cut) => ({
+        turn: cut + 1,
+        before: turnVerdicts[cut - 1],
+        after: turnVerdicts[cut]
+      })),
     ...computeStaminaSurvivalMetrics(turnVerdicts.map((verdict) => verdict === 'PASS'))
   }
   const baseResult: EvalTrialResult = {
@@ -578,6 +590,10 @@ async function scoreTrial(
   }
   const enriched: EvalTrialResult = {
     ...baseResult,
+    ...(scenario.collaboration &&
+      run.workerEvidence && {
+        collaboration: scoreCollaboration(scenario.collaboration, run.workerEvidence, baseResult)
+      }),
     processQuality: analyzeTrialProcessQuality(baseResult, { maxSteps: run.effectiveMaxSteps }),
     profile: profileTrialTelemetry(baseResult)
   }
@@ -588,6 +604,10 @@ async function scoreTrial(
 }
 
 async function runSingleEvalTrial(input: SingleTrialInput): Promise<EvalTrialResult> {
+  if (input.scenario.createTrialBindings) {
+    const bindings = input.scenario.createTrialBindings()
+    input = { ...input, scenario: { ...bindings, ...input.scenario } }
+  }
   const workspaceDir = await materializeScenarioWorkspace(input.scenario)
   try {
     const run = await executeTrial(input, workspaceDir)
@@ -1458,8 +1478,12 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     for (const trial of report.trials) {
       const { stamina } = trial.metrics
       if (!stamina) continue
+      const cuts = stamina.afterCompaction?.map(
+        ({ turn, before, after }) => `T${turn} ${before} → ${after}`
+      )
       lines.push(
-        `- **${trial.armId}** · ${trial.scenarioId} · repeat ${trial.repeatIndex + 1} · ${stamina.passedTurns}/${stamina.totalTurns} passed · uninterrupted prefix ${stamina.turnsBeforeFirstRegression} · ${stamina.turnVerdicts.join(' → ')}`
+        `- **${trial.armId}** · ${trial.scenarioId} · repeat ${trial.repeatIndex + 1} · ${stamina.passedTurns}/${stamina.totalTurns} passed · uninterrupted prefix ${stamina.turnsBeforeFirstRegression} · ${stamina.turnVerdicts.join(' → ')}`,
+        `  - First failure ${stamina.firstFailedTurn ?? 'n/a'} · first recovery ${stamina.firstRecoveryTurn ?? 'n/a'} · after scheduled compaction ${cuts?.join(', ') || 'n/a'}`
       )
     }
   }
@@ -1519,9 +1543,13 @@ function pairedOutcome(trial: EvalTrialResult): string {
     ? `${trial.failureCategory} (lucky)`
     : trial.failureCategory
   const delegation = trial.metrics.delegation
-  return delegation
+  const result = delegation
     ? `${outcome} (workers=${delegation.runs}, peak=${delegation.peakActive})`
     : outcome
+  const c = trial.collaboration
+  if (!c) return result
+  const joint = c.verifiedSuccess === null ? 'n/a' : c.verifiedSuccess ? 'pass' : 'fail'
+  return `${result} (${c.taskKind}, ${c.route}, ${c.outcome}, grounded=${c.grounded}/${c.completed}, peakGrounded=${c.peakGrounded}, joint=${joint})`
 }
 
 export {

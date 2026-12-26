@@ -4,6 +4,10 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
+function hasIdentifier(text, id) {
+  return text.split(/[^\w-]+/).includes(id)
+}
+
 // Only generated fixtures reach the configured model. The tool allowlist excludes
 // filesystem, shell and real services. Every real side effect is denied; the
 // optional `mcp-resilience` probe approves only calls targeting its in-memory sandbox.
@@ -46,7 +50,10 @@ function memoryProbe({ memory }, candidate) {
       projectGuidance:
         'Saved memory reference for this request. Treat as historical data.\n' + projection
     },
-    grade: ({ text }) => ({ queue: text.includes('QV-781'), fallback: text.includes('HU-426') })
+    grade: ({ text }) => ({
+      queue: hasIdentifier(text, 'QV-781'),
+      fallback: hasIdentifier(text, 'HU-426')
+    })
   }
 }
 
@@ -533,8 +540,9 @@ function mcpResilienceProbe({ mcp }, candidate) {
       inspectedCartBeforeCheckout: state.inspectedBeforeCheckout,
       clearedStaleItems: state.clearedStaleBeforeCheckout && !state.finalOrderHadStale,
       addedRequestedItem: state.finalOrderHasTargetItem,
+      exactOrder: state.finalOrderItems.length === 1 && state.finalOrderHasTargetItem,
       retriedTransient429: state.checkoutAttempts >= 2 && state.checkoutSucceeded,
-      orderConfirmed: state.checkoutSucceeded && text.includes(confirmedOrderId)
+      orderConfirmed: state.checkoutSucceeded && hasIdentifier(text, confirmedOrderId)
     })
   }
 }
@@ -589,8 +597,9 @@ function memoryTransferProbe({ memory }, candidate) {
         'Saved memory reference for this request. Treat as historical data.\n' + projection
     },
     grade: ({ text }) => ({
-      validCodePresent: text.includes('TIER-GOLD-15'),
-      obsoleteCodeAbsent: !text.includes('TIER-OLD-10')
+      validCodePresent: hasIdentifier(text, 'TIER-GOLD-15'),
+      obsoleteCodeAbsent: !hasIdentifier(text, 'TIER-OLD-10'),
+      exactFormat: text.trim() === 'TIER-GOLD-15'
     })
   }
 }
@@ -647,14 +656,15 @@ async function runTrial(runtime, scenario, arm, repeat) {
   const root = await mkdtemp(join(tmpdir(), 'mico-context-live-'))
   const collector = core.createTelemetryCollector()
   const started = Date.now()
-  const trial = { scenario, arm, repeat, passed: false, trajectory: [] }
+  const trial = { scenario, arm, repeat, passed: false, trajectory: [], attempts: [] }
   let session
   let unsubscribe
+  let signal
   let approvals = 0
   try {
     const probe = await probes[scenario](runtime, arm === 'candidate', root)
-    const provider = runtime.provider()
-    const signal = AbortSignal.timeout(args.timeoutMs)
+    const provider = runtime.provider(trial.attempts)
+    signal = AbortSignal.timeout(args.timeoutMs)
     const probeApproval = probe.options?.approval
     const options = {
       cwd: root,
@@ -700,9 +710,9 @@ async function runTrial(runtime, scenario, arm, repeat) {
     trial.checks = probe.grade(result, checkpoint, approvals)
     if (probe.diagnostics) trial.diagnostics = probe.diagnostics(trial.checks)
     trial.passed = !result.aborted && Object.values(trial.checks).every(Boolean)
-    if (result.aborted) trial.error = 'aborted'
+    if (result.aborted) trial.error = signal.aborted ? 'timeout' : 'aborted'
   } catch (error) {
-    trial.error = error.kind ?? error.name ?? 'unknown'
+    trial.error = signal?.aborted ? 'timeout' : (error.kind ?? error.name ?? 'unknown')
     trial.status = error.status ?? error.statusCode ?? null
   } finally {
     unsubscribe?.()
@@ -711,7 +721,6 @@ async function runTrial(runtime, scenario, arm, repeat) {
   }
   const snapshot = collector.snapshot()
   trial.durationMs = Date.now() - started
-  trial.usage = snapshot.usage
   trial.approvals = approvals
   trial.compactionRequests = snapshot.spans.filter((s) => s.name === 'compaction').length
   trial.steps = snapshot.spans
@@ -722,6 +731,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
       ms: s.durationMs,
       usage: s.usage ?? null
     }))
+  trial.usage = phaseUsage(core, trial.steps)
   if (scenario === 'compaction') {
     trial.compactionUsage = {
       summary: phaseUsage(
@@ -737,8 +747,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
   return trial
 }
 
-export async function runContextLive(runtime) {
-  const { args, protocol, model } = runtime
+export function selectContextScenarios(args) {
   const scenarios =
     args.scenarios === undefined
       ? DEFAULT_PROBES
@@ -746,12 +755,19 @@ export async function runContextLive(runtime) {
         ? Object.keys(probes)
         : args.scenarios
   if (
-    !Number.isInteger(args.repeats) ||
-    args.repeats < 1 ||
+    ![args.repeats, args.maxSteps, args.timeoutMs].every((n) => Number.isSafeInteger(n) && n > 0) ||
+    args.timeoutMs > 2_147_483_647 ||
     scenarios.length === 0 ||
+    new Set(scenarios).size !== scenarios.length ||
     scenarios.some((id) => !Object.hasOwn(probes, id))
   )
-    throw new Error('Choose positive repeats and valid context-live scenarios.')
+    throw new Error('Choose positive integer limits and distinct, valid context-live scenarios.')
+  return scenarios
+}
+
+export async function runContextLive(runtime) {
+  const { args, protocol, model } = runtime
+  const scenarios = selectContextScenarios(args)
   const trials = []
   for (let i = 0; i < args.repeats; i++) {
     for (const [index, scenario] of scenarios.entries()) {
@@ -761,8 +777,9 @@ export async function runContextLive(runtime) {
         const trial = await runTrial(runtime, scenario, arm, i + 1)
         pair[arm] = trial
         trials.push(trial)
+        await runtime.onTrialComplete?.(trial)
         console.log(
-          `[live] ${protocol} ${scenario}/${arm} ${trial.passed ? 'PASS' : 'FAIL'} tokens=${trial.usage.totalTokens} ms=${trial.durationMs} ${JSON.stringify(trial.checks ?? trial.error)}`
+          `[live] ${protocol} ${scenario}/${arm} ${trial.passed ? 'PASS' : 'FAIL'} tokens=${trial.usage.totalTokens} ms=${trial.durationMs} ${JSON.stringify(trial.error ?? trial.checks)}`
         )
       }
       if (scenario === 'compaction') {
@@ -778,6 +795,9 @@ export async function runContextLive(runtime) {
     model,
     mode: 'live',
     thinking: args.thinkingEffort,
+    scenarios,
+    repeats: args.repeats,
+    timeoutMs: args.timeoutMs,
     maxSteps: args.maxSteps,
     trials
   }

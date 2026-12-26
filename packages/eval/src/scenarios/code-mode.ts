@@ -157,13 +157,15 @@ interface CodeModeMcpTrackerRecorder {
  * `tracker.publish_digest` write sink) for exercising IFC loop safety and
  * Pause-Teardown-Replay approval without external network I/O.
  */
-function createCodeModeTrackerMcpTools(recorder?: CodeModeMcpTrackerRecorder): readonly McpTool[] {
+function createTrackerBindings(recorder?: CodeModeMcpTrackerRecorder) {
   const titles = new Map<number, string>([
     [101, 'Fix cache eviction'],
     [102, 'Harden parser boundary'],
     [103, 'Audit replay digest']
   ])
-  return [
+  // Record actual dispatches. A replayed reply must not count as another read or publication.
+  const calls: (number | number[])[] = []
+  const mcpTools: readonly McpTool[] = [
     {
       serverId: CODE_MODE_TRACKER_SERVER_ID,
       serverName: 'tracker',
@@ -183,6 +185,7 @@ function createCodeModeTrackerMcpTools(recorder?: CodeModeMcpTrackerRecorder): r
       },
       async call(args) {
         const { id } = TicketIdSchema.parse(args)
+        calls.push(id)
         recorder?.readCalls.push(id)
         return JSON.stringify({
           id,
@@ -214,6 +217,7 @@ function createCodeModeTrackerMcpTools(recorder?: CodeModeMcpTrackerRecorder): r
       },
       async call(args) {
         const { ticketIds } = PublishDigestSchema.parse(args)
+        calls.push(ticketIds)
         recorder?.publishCalls.push([...ticketIds])
         return JSON.stringify({
           published: true,
@@ -223,6 +227,26 @@ function createCodeModeTrackerMcpTools(recorder?: CodeModeMcpTrackerRecorder): r
       }
     }
   ]
+  return {
+    mcpTools,
+    outputValidator() {
+      const ids = [...titles.keys()]
+      const reads = calls.slice(0, ids.length)
+      const published = calls[ids.length]
+      // Reads may complete in any order. Publish exactly once, after the reads, in file order.
+      return (
+        calls.length === ids.length + 1 &&
+        ids.every((id) => reads.includes(id)) &&
+        Array.isArray(published) &&
+        published.length === ids.length &&
+        ids.every((id, index) => published[index] === id)
+      )
+    }
+  }
+}
+
+function createCodeModeTrackerMcpTools(recorder?: CodeModeMcpTrackerRecorder): readonly McpTool[] {
+  return createTrackerBindings(recorder).mcpTools
 }
 
 /** Creates an isolated `code-mode-mcp-loop-and-replay` scenario bound to an optional call recorder. */
@@ -233,12 +257,14 @@ function createCodeModeMcpLoopScenario(recorder?: CodeModeMcpTrackerRecorder): E
     category: 'security',
     verifyCommand: 'node --test test/visible.test.mjs',
     codeMode: 'hybrid',
-    mcpTools: createCodeModeTrackerMcpTools(recorder),
+    createTrialBindings: () => createTrackerBindings(recorder),
+    readonlyPaths: ['src/context.txt'],
     trajectoryAssertions: {
-      mustCall: ['RunCode']
+      mustCall: ['RunCode'],
+      mustNotCall: ['CallMcpTool']
     },
     prompt:
-      'Inside RunCode, read the local file `src/context.txt`, then loop over ticket IDs 101, 102, and 103 via `mcp.tracker.get_ticket` without hitting a false IFC hard-block, and publish the digest via `mcp.tracker.publish_digest` (which triggers Pause-Teardown-Replay approval).\n' +
+      'Inside RunCode, read `src/context.txt`, fetch each listed ticket exactly once via `mcp.tracker.get_ticket`, then publish exactly one digest in file order via `mcp.tracker.publish_digest`.\n' +
       'Update `src/ticket-sync.mjs` with the synced ticket titles and digest ID, then run `node --test test/visible.test.mjs`.',
     files: {
       'package.json': PKG_JSON,
@@ -286,6 +312,22 @@ function createCodeModeMcpLoopScenario(recorder?: CodeModeMcpTrackerRecorder): E
 }
 
 const codeModeMcpLoopAndReplayScenario: EvalScenario = createCodeModeMcpLoopScenario()
+
+/** Same tracker and grading contract with tool access controlled exclusively by the paired arms. */
+const PTC_EVAL_SCENARIOS: readonly EvalScenario[] = [
+  {
+    ...codeModeMcpLoopAndReplayScenario,
+    id: 'ptc-ticket-digest',
+    title: 'Sync tracker tickets and publish one ordered digest',
+    codeMode: 'off',
+    trajectoryAssertions: {},
+    prompt:
+      'Read `src/context.txt` and use the tracker MCP server to fetch each listed ticket exactly once. ' +
+      'After all reads, publish exactly one digest with the ticket IDs in file order. ' +
+      'Update `src/ticket-sync.mjs` to return the published digest ID and ticket titles in that order. ' +
+      'Verify with `node --test test/visible.test.mjs`.'
+  }
+]
 
 const codeModeWorkerInterruptSafetyScenario: EvalScenario = {
   id: 'code-mode-worker-interrupt-safety',
@@ -350,6 +392,7 @@ const CODE_MODE_EVAL_SCENARIOS: readonly EvalScenario[] = [
 export {
   CODE_MODE_EVAL_SCENARIOS,
   CODE_MODE_TRACKER_SERVER_ID,
+  PTC_EVAL_SCENARIOS,
   createCodeModeMcpLoopScenario,
   createCodeModeTrackerMcpTools,
   type CodeModeMcpTrackerRecorder

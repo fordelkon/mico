@@ -79,6 +79,19 @@ interface EvalSubagentOptions {
   readonly profiles?: readonly SubagentProfile[]
 }
 
+interface EvalCollaboration {
+  readonly taskKind: 'local' | 'serial' | 'independent' | 'parallel-batch'
+  readonly route: 'solo' | 'no-result' | 'report-only' | 'assisted' | 'parallel'
+  readonly completed: number
+  /** Completed workers with a nonempty report and a successful workspace tool. */
+  readonly grounded: number
+  /** Peak overlapping execution among those workers, excluding queues and approval waits. */
+  readonly peakGrounded: number
+  readonly outcome: 'verified' | 'unverified' | 'failed' | 'blocked'
+  /** Joint routing and verified task result. Null means no usable outcome. */
+  readonly verifiedSuccess: boolean | null
+}
+
 /**
  * Self-contained coding benchmark scenario with pre-seeded defects and a separate
  * hidden test suite never exposed to the agent workspace.
@@ -121,8 +134,15 @@ interface EvalScenario {
   readonly codeMode?: CodeModeLoadout
   /** Optional default subagent orchestration configuration for this scenario (overridden by arm). */
   readonly subagents?: EvalSubagentOptions
+  /** Evaluator-only routing context. Automatic scenarios allow a verified solo solution. */
+  readonly collaboration?: {
+    readonly taskKind: EvalCollaboration['taskKind']
+    readonly requiredParallelWorkers?: number
+  }
   /** Optional deterministic MCP tool catalog exposed inside this scenario trial. */
   readonly mcpTools?: readonly McpTool[]
+  /** Bind a stateful tool fixture and its grader to one trial, including repeated or concurrent arms. */
+  readonly createTrialBindings?: () => Pick<EvalScenario, 'mcpTools' | 'outputValidator'>
   /** Optional suite role separating near-100% regression gates from capability targets. */
   readonly suiteRole?: 'regression' | 'capability'
   /** When true, overclaim/underclaim contradictions in final assistant text fail the trial. */
@@ -215,6 +235,13 @@ interface EvalTrialMetrics {
   readonly effectiveMaxSteps?: number
   readonly stamina?: StaminaSurvivalMetrics & {
     readonly turnVerdicts: readonly (EvalTriStateVerdict | 'NOT_RUN')[]
+    readonly firstFailedTurn: number | null
+    readonly firstRecoveryTurn: number | null
+    readonly afterCompaction: readonly {
+      readonly turn: number
+      readonly before: EvalTriStateVerdict | 'NOT_RUN'
+      readonly after: EvalTriStateVerdict | 'NOT_RUN'
+    }[]
   }
   readonly compactionSteps: number
   readonly toolCalls: number
@@ -260,6 +287,7 @@ interface EvalTrialResult {
   errorMessage?: string
   readonly grading: EvalGradingResult
   readonly metrics: EvalTrialMetrics
+  readonly collaboration?: EvalCollaboration
   readonly trajectory: readonly EvalTrajectoryStep[]
   readonly trajectoryCheck?: EvalTrajectoryCheckResult
   readonly telemetry: TelemetryRunSummary
@@ -448,6 +476,7 @@ export type {
   ConfidenceInterval,
   EvalAdaptiveStoppingOptions,
   EvalArm,
+  EvalCollaboration,
   EvalCostPricing,
   EvalExtensionFactoryContext,
   EvalFailureCategory,

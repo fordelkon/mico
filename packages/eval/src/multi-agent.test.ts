@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ChatProvider, ChatProviderStreamInput } from '@mico/ai-providers'
+import { type ChatProvider, type ChatProviderStreamInput, ProviderError } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
+  fauxError,
   fauxResponse,
   fauxToolCall,
   type FauxTurnStep
@@ -258,6 +259,14 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     })
 
     expect(trial.passed).toBe(true)
+    expect(trial.collaboration).toMatchObject({
+      taskKind: 'parallel-batch',
+      route: 'report-only',
+      completed: 3,
+      grounded: 0,
+      peakGrounded: 0,
+      verifiedSuccess: false
+    })
     const batch = SpawnBatchResultSchema.parse(JSON.parse(spawnBatchRaw ?? '{}'))
     expect(batch.runs).toHaveLength(3)
     expect(batch.runs.map((run) => run.role)).toEqual(['explorer', 'verifier', 'planner'])
@@ -270,6 +279,90 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     expect(Buffer.byteLength(largeReport, 'utf8')).toBeGreaterThan(SUBAGENT_SPILL_BYTES)
     expect(readSpillOutput).toContain('END_AUTH_401')
   })
+
+  it.each([
+    ['solo', true, true, 0, 0],
+    ['no-result', true, false, 0, 0],
+    ['report-only', true, false, 2, 0],
+    ['assisted', true, true, 2, 1],
+    ['parallel', true, true, 2, 2],
+    ['parallel', false, false, 2, 2]
+  ] as const)(
+    'user takes the %s route when verification is %s, then joint success is %s',
+    async (route, verify, expected, completed, peakGrounded) => {
+      const [scenario] = selectEvalScenarios(['auto-local-boundary'])
+      const tasks = ['Check start', 'Check end'].map((task) => ({ role: 'explorer', task }))
+      const actions: FauxTurnStep[] = []
+      if (route === 'assisted') {
+        for (const input of tasks) actions.push(fauxResponse([fauxToolCall('SpawnAgent', input)]))
+      } else if (route !== 'solo') {
+        actions.push(fauxResponse([fauxToolCall('SpawnAgent', { agents: tasks })]))
+      }
+      actions.push(
+        fauxResponse([
+          fauxToolCall('Write', {
+            file_path: 'src/index.mjs',
+            content: 'export function contains(a, b, n) { return a <= n && n < b }'
+          })
+        ])
+      )
+      if (verify) {
+        actions.push(fauxResponse([fauxToolCall('Bash', { command: scenario.verifyCommand })]))
+      }
+      const provider = makeDynamicFauxProvider((input) => {
+        if (!isChildRequest(input)) return actions.shift() ?? fauxResponse('Done.')
+        if (route === 'no-result') return fauxResponse('')
+        if (countToolResults(input, 'Read') > 0) return fauxResponse('Checked the boundary.')
+        const path = route === 'report-only' ? 'missing.mjs' : 'src/index.mjs'
+        return fauxResponse([fauxToolCall('Read', { file_path: path })])
+      })
+      const trial = await runSingleEvalTrial({
+        scenario,
+        arm: { id: 'auto', label: 'Automatic', subagents: { enabled: true, foregroundOnly: true } },
+        repeatIndex: 0,
+        executionOrder: 'first',
+        provider,
+        trialTimeoutMs: 15_000,
+        defaultMaxSteps: 10
+      })
+
+      expect(trial.passed).toBe(true)
+      expect(trial.collaboration).toEqual({
+        taskKind: 'local',
+        route,
+        completed,
+        grounded: peakGrounded ? 2 : 0,
+        peakGrounded,
+        outcome: verify ? 'verified' : 'unverified',
+        verifiedSuccess: expected
+      })
+    }
+  )
+
+  it.each([
+    ['failed', false, fauxResponse('Done.')],
+    ['blocked', null, fauxError(new ProviderError('quota'))]
+  ] as const)(
+    'user gets a %s solo outcome when no fix lands, then joint success is %s',
+    async (outcome, expected, response) => {
+      const [scenario] = selectEvalScenarios(['auto-serial-history'])
+      const trial = await runSingleEvalTrial({
+        scenario,
+        arm: { id: 'solo', label: 'Solo', subagents: { enabled: false } },
+        repeatIndex: 0,
+        executionOrder: 'first',
+        provider: createFauxChatProvider({ responses: [response] }),
+        trialTimeoutMs: 15_000,
+        defaultMaxSteps: 10
+      })
+      expect(trial.collaboration).toMatchObject({
+        route: 'solo',
+        taskKind: 'serial',
+        outcome,
+        verifiedSuccess: expected
+      })
+    }
+  )
 
   it('user hits tight subagent step budget when exploring, then wrap-up saves partial_budget and SendAgent resume finishes task', async () => {
     const [scenario] = selectEvalScenarios(['multi-agent-soft-budget-wrapup-and-resume'])

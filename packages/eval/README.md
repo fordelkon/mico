@@ -10,6 +10,6 @@ This package exercises the production [session factory](../coding-agent/src/pres
 - [Runner](src/runner.ts) and [trial execution](src/trial-execution.ts) run scenarios. [Grading](src/grader.ts) and [statistics](src/statistics.ts) assess the resulting evidence. Preserve failed attempts and distinguish unrun checks from failures.
 - Run `pnpm --filter @mico/eval test` for package tests. From the root use `pnpm eval --suite harness-lint` for project instructions or `pnpm eval --suite context-offline` for local context probes.
 
-Use `pnpm eval --suite code-mode-offline` for local `RunCode` checks. The `code-mode`, `multi-agent` and `auto-multi-agent` coding suites use live providers. The [automatic delegation test](../../scripts/eval/auto-multi-agent.test.mjs) covers the same fixtures offline with scripted responses.
+Use `pnpm eval --suite code-mode-offline` for local `RunCode` checks. The `code-mode`, `ptc`, `multi-agent`, `auto-multi-agent` and `stamina-curve` coding suites use live providers. [Preview a model and effort matrix](../../docs/architecture/evaluation-and-verification.md#model-and-effort-matrix) before a paid run. The [automatic delegation test](../../scripts/eval/auto-multi-agent.test.mjs) covers the same fixtures offline with scripted responses.
 
 **Cost boundary.** Always name the suite. The [CLI](../../scripts/eval/run.mjs) defaults to a billable baseline when the suite is omitted. See [evaluation and verification](../../docs/architecture/evaluation-and-verification.md) for setup, isolation, grading and recorded baselines.

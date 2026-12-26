@@ -1,4 +1,9 @@
 const labels = {
+  ptc: {
+    heading: 'Programmatic Tool Calling Eval',
+    baseline: 'Direct tools',
+    frontier: 'RunCode only'
+  },
   'auto-multi-agent': {
     heading: 'Automatic Delegation Eval',
     baseline: 'Solo',
@@ -114,6 +119,15 @@ export function buildPairedArms(codingMod, evalMod, args) {
     sandbox: security ? 'auto' : undefined,
     extensionHookTimeoutMs: specCritic ? 30_000 : undefined,
     ...extensions()
+  }
+  if (suite === 'ptc') {
+    if (ablate) throw new Error('The ptc suite already isolates tool access. Omit --ablate.')
+    const matched = { ...armB, toolProfile: 'full' }
+    return {
+      armA: { ...matched, id: 'native', label: baseline, codeMode: 'off' },
+      armB: { ...matched, id: 'ptc', label: frontier, codeMode: 'code-only' },
+      suiteHeading: heading
+    }
   }
   if (suite === 'auto-multi-agent') {
     if (ablate)

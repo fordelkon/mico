@@ -380,7 +380,7 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
   it('user recovers on turn three when the second change was missed, then final success preserves the earlier failure', async () => {
     const [scenario] = STAMINA_CURVE_EVAL_SCENARIOS
     const trial = await runSingleEvalTrial({
-      scenario: { ...scenario, compactAfterTurns: [] },
+      scenario: { ...scenario, compactAfterTurns: [1] },
       arm: { id: 'recover', label: 'Late repair' },
       repeatIndex: 0,
       executionOrder: 'first',
@@ -389,6 +389,7 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
       provider: createFauxChatProvider({
         responses: [
           fauxResponse('Audited.'),
+          fauxResponse('Ledger contract audited. Implement accounts next.'),
           fauxResponse('No changes yet.'),
           fauxResponse([
             fauxToolCall(
@@ -411,6 +412,9 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
       passedTurns: 11,
       turnsBeforeFirstRegression: 1,
       survivedAllTurns: false,
+      firstFailedTurn: 2,
+      firstRecoveryTurn: 3,
+      afterCompaction: [{ turn: 2, before: 'PASS', after: 'FAIL' }],
       turnVerdicts: ['PASS', 'FAIL', ...Array(10).fill('PASS')]
     })
   })
@@ -431,6 +435,9 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
     expect(trial.metrics.stamina).toMatchObject({
       totalTurns: 12,
       passedTurns: 1,
+      firstFailedTurn: null,
+      firstRecoveryTurn: null,
+      afterCompaction: [],
       turnVerdicts: ['PASS', ...Array(11).fill('NOT_RUN')]
     })
   })

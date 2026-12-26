@@ -9,6 +9,7 @@ import {
 import * as coding from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import * as mcp from '../../packages/coding-agent/src/tools/mcp-tools'
+import * as memory from '../../src/main/ai/memory/recall/index'
 import { runContextLive } from './context-live.mjs'
 
 async function runPair(scenario, control, candidate) {
@@ -26,6 +27,7 @@ async function runPair(scenario, control, candidate) {
     provider: () => createFauxChatProvider({ responses: responses.shift() }),
     coding,
     core,
+    memory,
     mcp
   })
   return trials
@@ -226,4 +228,91 @@ describe('live context evidence', () => {
       expect(JSON.stringify(trial)).not.toContain('private-summary')
     }
   )
+})
+
+describe('live memory grading', () => {
+  it('user requests both routing IDs, then longer identifiers do not count', async () => {
+    const [partial, correct] = await runPair(
+      'memory',
+      [fauxResponse('QV-7810, X-HU-426')],
+      [fauxResponse('Queue: QV-781. Fallback: HU-426.')]
+    )
+    expect(partial).toMatchObject({ passed: false, checks: { queue: false, fallback: false } })
+    expect(correct).toMatchObject({ passed: true, checks: { queue: true, fallback: true } })
+  })
+
+  it('user asks for only the active code, then extra prose fails but whitespace passes', async () => {
+    const [verbose, exact] = await runPair(
+      'memory-transfer',
+      [fauxResponse('Use TIER-GOLD-15.')],
+      [fauxResponse('  TIER-GOLD-15\n')]
+    )
+    expect(verbose).toMatchObject({
+      passed: false,
+      checks: { validCodePresent: true, obsoleteCodeAbsent: true, exactFormat: false }
+    })
+    expect(exact).toMatchObject({ passed: true, checks: { exactFormat: true } })
+  })
+
+  it('user receives a near miss or a superseded code, then the report identifies each', async () => {
+    const [partial, stale] = await runPair(
+      'memory-transfer',
+      [fauxResponse('TIER-GOLD-150')],
+      [fauxResponse('TIER-GOLD-15 instead of TIER-OLD-10')]
+    )
+    expect(partial).toMatchObject({ passed: false, checks: { validCodePresent: false } })
+    expect(stale).toMatchObject({ passed: false, checks: { obsoleteCodeAbsent: false } })
+  })
+})
+
+describe('live MCP checkout grading', () => {
+  function checkout({ extra = false, quantity = 2, reply = 'Order ORD-8492.' } = {}) {
+    const call = (tool, args) =>
+      fauxResponse([
+        fauxToolCall('CallMcpTool', {
+          serverId: '7c2d6e90-4a1b-4c8f-9d3e-1b5f8a2c4e60',
+          tool,
+          arguments: { customerId: 'CUST-704', ...args }
+        })
+      ])
+    return [
+      call('inspect_cart'),
+      call('clear_stale_items'),
+      call('add_item', { sku: 'SKU-PRO-42', quantity }),
+      ...(extra ? [call('add_item', { sku: 'EXTRA', quantity: 1 })] : []),
+      call('checkout_order'),
+      call('checkout_order'),
+      fauxResponse(reply)
+    ]
+  }
+
+  it('user orders two units, then an extra product or a wrong quantity fails', async () => {
+    const [extra, wrong] = await runPair(
+      'mcp-resilience',
+      checkout({ extra: true }),
+      checkout({ quantity: 3 })
+    )
+    for (const trial of [extra, wrong]) {
+      expect(trial).toMatchObject({
+        passed: false,
+        checks: { exactOrder: false, orderConfirmed: true, retriedTransient429: true }
+      })
+    }
+  })
+
+  it('user retries checkout, then only a complete confirmation ID passes', async () => {
+    const [partial, exact] = await runPair(
+      'mcp-resilience',
+      checkout({ reply: 'ORD-84920' }),
+      checkout()
+    )
+    expect(partial).toMatchObject({
+      passed: false,
+      checks: { exactOrder: true, orderConfirmed: false }
+    })
+    expect(exact).toMatchObject({
+      passed: true,
+      checks: { exactOrder: true, orderConfirmed: true }
+    })
+  })
 })

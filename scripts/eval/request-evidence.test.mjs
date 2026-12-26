@@ -1,0 +1,100 @@
+import { createChatProvider } from '@mico/ai-providers'
+import { describe, expect, it } from 'vitest'
+import { createObservedProvider } from './request-evidence.mjs'
+
+const config = {
+  provider: 'openai-compatible',
+  baseUrl: 'https://gateway.invalid/v1',
+  modelId: 'model',
+  apiKey: 'private-key'
+}
+const anthropic = { ...config, provider: 'anthropic-compatible' }
+const omitted = {
+  model: 'model',
+  status: 200,
+  effort: null,
+  thinkingType: null,
+  budgetTokens: null
+}
+
+async function generate(provider, thinkingEffort) {
+  const stream = await provider.stream({
+    messages: [{ role: 'user', parts: [{ type: 'text', text: 'private-message' }] }],
+    thinkingEffort,
+    signal: new AbortController().signal
+  })
+  return Array.fromAsync(stream)
+}
+
+describe('eval request evidence', () => {
+  it('user requests high when rejected, then sees retries and later omissions', async () => {
+    const attempts = []
+    const provider = createObservedProvider(createChatProvider, config, attempts, (_, init) => {
+      if (JSON.parse(init.body).reasoning_effort) {
+        return new Response('unsupported', { status: 422 })
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      )
+    })
+
+    await generate(provider, 'high')
+    await generate(provider, 'high')
+    expect(attempts).toEqual([{ ...omitted, status: 422, effort: 'high' }, omitted, omitted])
+  })
+
+  it('user disables thinking when unsupported, then sees the omitted retry', async () => {
+    const attempts = []
+    const provider = createObservedProvider(createChatProvider, anthropic, attempts, (_, init) =>
+      JSON.parse(init.body).thinking
+        ? new Response('unsupported', { status: 400 })
+        : new Response('event: message_stop\ndata: {}\n\n')
+    )
+
+    await generate(provider, 'none')
+    expect(attempts).toEqual([{ ...omitted, status: 400, thinkingType: 'disabled' }, omitted])
+  })
+
+  it('user selects xhigh when adaptive effort fails, then sees the accepted budget', async () => {
+    const attempts = []
+    const provider = createObservedProvider(createChatProvider, anthropic, attempts, (_, init) =>
+      JSON.parse(init.body).thinking?.type === 'adaptive'
+        ? new Response('unsupported', { status: 400 })
+        : new Response('event: message_stop\ndata: {}\n\n')
+    )
+
+    await generate(provider, 'xhigh')
+    expect(attempts).toEqual([
+      { ...omitted, status: 400, thinkingType: 'adaptive', effort: 'max' },
+      { ...omitted, status: 400, thinkingType: 'adaptive', effort: 'high' },
+      { ...omitted, thinkingType: 'enabled', budgetTokens: expect.any(Number) }
+    ])
+  })
+
+  it('user loses connectivity when generating, then sees only safe request fields', async () => {
+    const attempts = []
+    const provider = createObservedProvider(createChatProvider, config, attempts, () => {
+      throw new TypeError('private-error')
+    })
+
+    await expect(generate(provider, 'none')).rejects.toMatchObject({ kind: 'transport' })
+    expect(attempts).toEqual([{ ...omitted, status: null, effort: 'none' }])
+  })
+
+  it('user adds custom settings when generating, then private values stay out', async () => {
+    const attempts = []
+    const extraBody = {
+      thinking: { type: 'private-mode', budget_tokens: 'private-budget' },
+      output_config: { effort: 'private-effort' }
+    }
+    const provider = createObservedProvider(
+      createChatProvider,
+      { ...anthropic, parameters: { extraBody } },
+      attempts,
+      () => new Response('event: message_stop\ndata: {}\n\n')
+    )
+
+    await generate(provider, 'high')
+    expect(attempts).toEqual([omitted])
+  })
+})

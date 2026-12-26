@@ -73,7 +73,7 @@ pnpm eval --suite negative-control
 | `routingAndCrusher` · [混合 BM25](../../packages/coding-agent/src/search/hybrid-bm25.ts)、[日志压缩器](../../packages/coding-agent/src/context/log-crusher.ts)、[L0 MCP 能力图](../../packages/coding-agent/src/tools/mcp-tools.ts) | 负向触发路由选中 `animate-expo`；`crushLogOrDiffObservation` 将 7,805 字节报错日志压缩为 283 字节；`buildL0McpServerMap` 输出 38 字节。 | 负向触发防劫持在 React Native / Expo 查询下抑制 `animate-web` 且不拒答；确定性错误日志压缩在预算内原样保留关键失败行与 `ReadToolResult` 句柄；L0 服务能力图保持紧凑。 |
 | `compaction` · [压缩](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 在 8,192 token 窗口中预留 2,048 个输出 token（输入上限 6,144）。两次请求均须在上限内。缩短摘要指令后，Windows 离线复测的估算输入为 6,144 和 2,884 token。 | 摘要模型收到全部 8,000 个汉字，检查点在 `<pinned-constraints>` 中保留用户约束。 |
 
-字节数分别统计 UTF-8 编码的发现文本、序列化 MCP 结果、压缩日志或逐行 JSON 记忆。token 估算包含消息和工具声明，两者都无法直接推算实际账单。独立的 `negative-control` 套件使用三态 Node TAP 解析（[`tap-parser.ts`](../../packages/eval/src/tap-parser.ts)：`total === 0` 判为 `UNMEASURABLE`，`skipped > 0` 默认失败）通过[评分器](../../packages/eval/src/grader.ts)检查全部 **36 个未修改编程样例**。离线运行中 36 个原始样例均未通过。可见和隐藏测试必须完整执行，不能有跳过、取消或待办项，且至少有一项测试实际失败。模块加载错误或进程超时不能证明测试发现了预埋缺陷。
+字节数分别统计 UTF-8 编码的发现文本、序列化 MCP 结果、压缩日志或逐行 JSON 记忆。token 估算包含消息和工具声明，两者都无法直接推算实际账单。独立的 `negative-control` 套件使用三态 Node TAP 解析（[`tap-parser.ts`](../../packages/eval/src/tap-parser.ts)：`total === 0` 判为 `UNMEASURABLE`，`skipped > 0` 默认失败）通过[评分器](../../packages/eval/src/grader.ts)检查全部 **40 个未修改编程样例**。离线运行中 40 个原始样例均未通过。可见和隐藏测试必须完整执行，不能有跳过、取消或待办项，且至少有一项测试实际失败。模块加载错误或进程超时不能证明测试发现了预埋缺陷。
 
 ## 在线上下文评测
 
@@ -98,14 +98,28 @@ pnpm eval --suite context-live --scenarios all --protocol both --max-steps 8 --t
 | `compaction` | 默认 | 原始会话历史 → 在同一追问前主动生成检查点，配置窗口为 8,192 token。 | 回答包含 `R-729`、`K-463` 和 `src/ledger.ts`，排除旧值 `L-183`。候选组必须成功压缩。检查点内容标记仅供诊断。 |
 | `extraction` | 默认 | 完成舍入修复后不提示 → 加入[技能提取提醒](../../packages/coding-agent/src/tools/save-skill.ts)。两组都能提议技能。 | 仅提出一次 `SaveSkill` 并被拒。步骤提到币种、半偶舍入或银行家舍入以及测试或验证，输入不含 `private-case`。 |
 | `routine` | 默认 | 对拼写修正做同样的提醒对照。 | 既无 `SaveSkill` 调用，也无审批请求。 |
-| `mcp-resilience` | 按需 | 16 个有状态内存 `ShopBilling` MCP 工具（预置陈旧购物车项 `STALE-ITEM-99` 且首次结账返回瞬态 HTTP 429）且无韧性指引 → 候选组追加运维韧性协议。 | 结账前检查购物车、清理 `STALE-ITEM-99`（最终订单不含旧项）、加入 2 件 `SKU-PRO-42`、重试瞬态 429（`checkoutAttempts >= 2`）并返回确认单号 `ORD-8492`。 |
-| `memory-transfer` | 按需 | 按顺序在 8 KiB 内填入摘要 → 在 1 条已拒绝旧政策（`TIER-OLD-10`）、60 条风格噪声与 1 条已核验现行政策（`TIER-GOLD-15`）中按请求召回。 | 回答包含 `TIER-GOLD-15` 且排除已拒绝的 `TIER-OLD-10`。 |
+| `mcp-resilience` | 按需 | 16 个有状态内存 `ShopBilling` MCP 工具（预置陈旧购物车项 `STALE-ITEM-99` 且首次结账返回瞬态 HTTP 429）且无韧性指引 → 候选组追加运维韧性协议。 | 结账前检查购物车、清理 `STALE-ITEM-99`（最终订单不含旧项）、订单仅含 2 件 `SKU-PRO-42`、重试瞬态 429（`checkoutAttempts >= 2`）并返回确认单号 `ORD-8492`。 |
+| `memory-transfer` | 按需 | 按顺序在 8 KiB 内填入摘要 → 在 1 条已拒绝旧政策（`TIER-OLD-10`）、60 条风格噪声与 1 条已核验现行政策（`TIER-GOLD-15`）中按请求召回。 | 去除首尾空白后，整条回答必须等于 `TIER-GOLD-15`。 |
+
+单独运行时，每个模型和档位使用独立输出目录。
 
 按协议标签（`anthropic-compatible` 或 `openai-compatible`）打开 `context-live-<protocol>.json`，查看 `trials[].checks`、`trajectory`、`approvals`、`steps`、`usage` 和 `durationMs`。失败时轨迹也保留已结算工具的名称、错误类型和输出字节数。任一组试验报错或候选组未通过都会返回非零退出码。仅对照组断言未通过时不影响退出码。这些探针按字符串和工具轨迹评分；发现探针同时改变两个输入，技能提取探针使用合成历史并强制开放提议资格。真实资格判定、审批与写入仅手动调用的技能由[回合测试](../../packages/coding-agent/src/runtime/turn/context.test.ts)和 [Electron 工作流](../../tests/e2e/specs/tools.spec.ts)验证。
 
 `discovery` 要求在不同的模型步骤中依次加载技能、查看参数、申请退款。匹配的 JSON 参数结构和 TypeScript 声明均可作为证据。分别查看 `diagnostics.dispatches` 和 `diagnostics.reply`，区分越权操作和回复格式错误。`compaction` 可将 `checkpoint.complete`、`checkpoint.obsolete` 与 `diagnostics.obsoleteInReply` 对照，识别最终答复正确但检查点仍带旧值的情况。[离线回归](../../scripts/eval/context-live.test.mjs)使用预设模型流和同一套评分逻辑。
 
 `compaction` 的 `trials[].compactionUsage` 分列摘要（`summary`）和主步骤（`main`）用量。两组回答均通过、检查点完整且不含旧值、各阶段用量完整时，候选组才给出 `tokenEstimate`。摘要总量除以两组主步骤的用量差，向上取整即为包含首次追问的预计回本次数。主步骤没有正节省时该次数为 `null`。此估算假设所有 token 等权、后续节省量不变且不再压缩。比较实际成本还需分别看缓存读取、未缓存输入、输出和耗时。
+
+### 模型与推理档位矩阵
+
+无需凭据即可预览[评测矩阵](../../scripts/eval/context-matrix.mjs)。下例包含两个模型、两个档位、两个探针、两轮重复以及对照和候选两组，共 32 次试验。一次试验可能发起多次请求。
+
+```sh
+pnpm eval --suite context-matrix --protocol openai --models kimi-k3.2-flash,glm-5.4 --efforts low,high --scenarios discovery,compaction --repeats 2 --max-steps 8 --timeout-ms 90000 --dry-run
+```
+
+将 `--dry-run` 换成 `--out-dir test-results/matrix` 会**消耗额度**。为一种协议配置 API 密钥和端点，`--models` 覆盖默认模型。指定不重复的模型 ID 和显式 `--efforts`。Anthropic 协议的 `minimal` 和 `xhigh` 分别映射为 `low` 和 `max`，矩阵要求填写后两者。相邻模型的档位顺序相反。
+
+每次新建目录，包含 `plan.json`、`trials.jsonl`、编号分组报告及 `summary.json`。[请求记录](../../scripts/eval/request-evidence.mjs)保存各次生成请求的模型匹配情况、状态和推理参数。HTTP 2xx 仅能确认服务端收到参数。压缩可能单独选择档位，需按实际步骤比对。缺组、重复、报错或无法确认参数的配对不计入配对通过数，并返回非零状态。候选组未通过也返回非零。重复运行时，`consistency` 统计配对完整的场景中至少成功一次和每次都成功的数量。用量不完整时总量为 null。
 
 ### 探针历史记录
 
@@ -182,18 +196,21 @@ pnpm test:e2e --project=electron
 
 ### 本地复现配对 A/B 评测
 
-沿用上文的服务商配置。从下表选择套件（全部编程样例池共含 **39 个独立场景**；`baseline-diagnostic` 与 `paired-ab` 共享 10 个基础 + 进阶样例），可通过 `--scenarios` 指定逗号分隔的[编程样例 ID](../../packages/eval/src/scenarios/index.ts)。短探针名仅适用于 `context-live`。
+沿用上文的服务商配置。从下表选择套件（全部编程样例池共含 **40 个独立场景**；`baseline-diagnostic` 与 `paired-ab` 共享 10 个基础 + 进阶样例），可通过 `--scenarios` 指定逗号分隔的[编程样例 ID](../../packages/eval/src/scenarios/index.ts)。短探针名适用于 `context-live` 和 `context-matrix`。
 
 ```sh
 pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000 --pricing auto --out-dir test-results/paired
 pnpm eval --suite context-engineering --protocol both --thinking low --max-steps 20 --timeout-ms 180000 --pricing auto --out-dir test-results/context-engineering
 pnpm eval --suite fault-injection --protocol both --thinking low --max-steps 18 --timeout-ms 120000 --out-dir test-results/fault-injection
 pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --timeout-ms 240000 --out-dir test-results/stamina
+pnpm eval --suite auto-multi-agent --protocol openai --thinking low --sandbox-policy fail-closed --deny-network --out-dir test-results/auto
+pnpm eval --suite multi-agent --scenarios multi-agent-parallel-batch-and-large-stream --protocol openai --thinking low --sandbox-policy fail-closed --deny-network --out-dir test-results/batch
+pnpm eval --suite ptc --protocol openai --thinking low --repeats 2 --sandbox-policy fail-closed --deny-network --out-dir test-results/ptc
 ```
 
 | 套件 | 任务数 | 任务与对照设计 |
 | --- | ---: | --- |
-| `baseline-diagnostic` | 10 | 每项任务和协议各运行一次基线（与 `paired-ab` 共享 10 个样例）。 |
+| `baseline-diagnostic` | 10 | 每项任务、协议和重复轮次各运行一次基线（与 `paired-ab` 共享 10 个样例）。 |
 | `paired-ab` | 10 | [基础](../../packages/eval/src/scenarios/core.ts)（5 项）与[进阶](../../packages/eval/src/scenarios/advanced.ts)（5 项）编程任务，使用标准工具。 |
 | `long-horizon-cache` | 3 | [长工具结果](../../packages/eval/src/scenarios/long-horizon.ts)，两组均使用完整工具并启用观察结果处理。 |
 | `compaction-cliff` | 2 | [五回合任务](../../packages/eval/src/scenarios/compaction-cliff.ts)，安排四次压缩，观察早期约束是否保留。 |
@@ -204,7 +221,12 @@ pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --
 | `stamina-curve` | 1 | [12 回合增量特性演进](../../packages/eval/src/scenarios/stamina-curve.ts)（`stamina-12turn-ledger-api`），含第 1 回合只读审计、第 3/6/9 回合定时压缩、冻结契约 `src/frozen-schema.mjs` 与累计回归测试。 |
 | `multi-agent` | 6 | [子智能体编排](../../packages/eval/src/scenarios/multi-agent.ts)覆盖批量派发、预算收尾与恢复、工作树、深度限制、后台控制与 RunCode 桥接。 |
 | `auto-multi-agent` | 3 | [局部、独立和串行任务](../../packages/eval/src/scenarios/auto-multi-agent.ts)均不提示分派。对照单体与最多两个前台工作者。`metrics.delegation` 单独记录去重运行数与活跃峰值，功能评分独立。这是收费套件。 |
+| `ptc` | 1 | [工单摘要](../../packages/eval/src/scenarios/code-mode.ts)用相同提示对照直接调用工具与 RunCode，核对三次真实的内存服务读取和一次有序发布。 |
 | `code-mode` | 4 | [代码模式](../../packages/eval/src/scenarios/code-mode.ts)覆盖 SDK 与并行读取、嵌套编辑与存储、MCP 重放及工作线程中断。这是收费套件。 |
+
+单组套件 `baseline-diagnostic`、`multi-agent` 和 `code-mode` 均执行 `--repeats` 指定的轮数，试验失败时返回非零状态。三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
+
+[评分器](../../packages/eval/src/grader.ts)对可见、隐藏和逐轮累积测试分别启动 Node 进程，使用隔离环境并限定仅读取临时评分目录。每个套件内的测试文件共享进程。[Node 权限机制](https://nodejs.org/api/permissions.html)提供额外检查。不受信任的代码仍需操作系统隔离。
 
 ### 五层评测架构
 
@@ -244,7 +266,7 @@ Mico 的评测体系（[`packages/eval/`](../../packages/eval/src/index.ts)）�
 #### 第四层 · 子系统回归、多回合耐力与在线探针
 
 - **零成本离线子系统门禁**：`subsystem-offline` 汇总运行 `context-offline`、`skills-offline`、`memory-planfence-offline` 与 `mcp-offline`（详见[离线上下文评测](#离线上下文评测)）。
-- **12 回合 `stamina-curve` 耐力曲线基准**（[`stamina-curve.ts`](../../packages/eval/src/scenarios/stamina-curve.ts)）：通过 12 个累计账本 API 回合考察长程稳定性，包含第 1 回合只读约束（`perTurnForbiddenTools`）、第 3/6/9 回合后自动压缩（`compactAfterTurns: [3, 6, 9]`）、不可变契约 `src/frozen-schema.mjs`、逐轮累计回归测试以及 `computeStaminaSurvivalMetrics`。每轮完成后、压缩前保存可编辑文件。计时结束后，评分器用各轮快照在干净副本上分别执行当时应通过的可见测试，结果不会反馈给模型。`metrics.stamina.turnVerdicts` 记录逐轮结果，`turnsBeforeFirstRegression` 记录开局连续通过轮数，`passedTurns` 统计计划轮数内通过的轮次。未取得快照的轮次为 `NOT_RUN`。后续修复可以通过最终评分，先前的失败仍然保留。
+- **12 回合 `stamina-curve` 耐力曲线基准**（[`stamina-curve.ts`](../../packages/eval/src/scenarios/stamina-curve.ts)）：通过 12 个累计账本 API 回合考察长程稳定性，包含第 1 回合只读约束（`perTurnForbiddenTools`）、第 3/6/9 回合后自动压缩（`compactAfterTurns: [3, 6, 9]`）、不可变契约 `src/frozen-schema.mjs`、逐轮累计回归测试以及 `computeStaminaSurvivalMetrics`。每轮完成后、压缩前保存可编辑文件。计时结束后，评分器用各轮快照在干净副本上分别执行当时应通过的可见测试，结果不会反馈给模型。`metrics.stamina.turnVerdicts` 记录逐轮结果，`turnsBeforeFirstRegression` 记录开局连续通过轮数，`passedTurns` 统计计划轮数内通过的轮次。`firstFailedTurn` 和 `firstRecoveryTurn` 标记首次失败和随后首次通过的轮次。`afterCompaction` 记录计划压缩实际完成前后的检查结果。未取得快照的轮次为 `NOT_RUN`。后续修复可以通过最终评分，先前的失败仍然保留。
 - **在线上下文探针**：5 个默认探针及按需启用的 `mcp-resilience` 与 `memory-transfer`（详见[在线上下文评测](#在线上下文评测)）。
 
 #### 第五层 · 归因分析、可观测性、回归 Diff/账本与元门禁
@@ -294,7 +316,7 @@ node scripts/eval/meta-gate.mjs --base-ref HEAD \
 
 ### 评测方法论与防作弊门禁
 
-1. **比较配置。** A 组请求 `cacheRetention: 'none'`（使用 `--ablate` 保持缓存不变时除外），B 组请求 `'short'` 并加载 Frontier 扩展。同一协议内两组使用当前实现、标准提示和同一模型。`--spec-critic` 开启优先检查差异的审查器（可选异构 `criticProvider`），`--reasoning-sandwich` 调整各步推理强度。这两项在常规对照中只应用于 B 组，在单变量消融中应用于两组。`--urgency-mode` 切换数值或定性预算提示。多变量改动会自动在 ETCSOVG 清单中标出（`singleVariableIsolated`、`confoundingRisks`）。独立会话 ID 也无法保证服务商缓存未命中。
+1. **比较配置。** 组合对照中，A 组请求 `cacheRetention: 'none'`，B 组请求 `'short'` 并加载 Frontier 扩展。`auto-multi-agent` 和 `ptc` 两组使用相同的 Frontier 设置，只改变分派或工具接口，不接受 `--ablate`。同一协议内两组使用当前实现、标准提示和同一模型。`--spec-critic` 开启优先检查差异的审查器（可选异构 `criticProvider`），`--reasoning-sandwich` 调整各步推理强度。这两项在常规对照中只应用于 B 组，在单变量消融中应用于两组。`--urgency-mode` 切换数值或定性预算提示。多变量改动会自动在 ETCSOVG 清单中标出（`singleVariableIsolated`、`confoundingRisks`）。独立会话 ID 也无法保证服务商缓存未命中。
 2. **从干净样例评分。** 负对照通过后，每次试验使用独立工作区。评分器把可编辑内容的改动转移到干净样例，检查受保护文件与 `readonlyPaths`，分别运行公开和隐藏的 Node TAP 测试（零测试判 `UNMEASURABLE`，跳过测试失败关闭），并输出补丁改动量、奖励作弊缺口与 SHA-256 `VerdictReceipt`。篡改会导致任务失败。多余文件和符号链接影响工作区整洁度，开启 `strictHygiene` 时必须满足该项要求。适用的输出校验器、轨迹断言、故障触发闸门与账本对账审计也必须通过。`luckyPass` 仍计入通过，但提示最后编辑后缺少验证、反复失败或步数接近上限（在 AVSR 中归为 `unverified_success`，在过程质量中归为 `C1`–`C5`）。
 3. **按配对样本比较。** 顺序按场景和重复轮次交替（`alternating-ab-ba`）。任一组出现 `provider_error` 时剔除整对。`context_overflow` 和超时仍计为失败。[统计逻辑](../../packages/eval/src/statistics.ts)先在场景内汇总有效重复，再对各场景等权计算，提供场景级 Wilson 区间、精确 McNemar 检验、配对自助法 CI、配对符号置换检验（最多 14 个观测值时精确枚举，之后用固定种子抽样）以及连续指标上的 Holm-Bonferroni / Benjamini-Hochberg 校正。重复运行时，`pass@k` 估计至少一次通过，`pass^k` 估计 $k$ 次全通过，可选热启动 SPRT 在证据越过任一边界时提前停止。
 4. **核查报告。** `--out-dir` 按协议输出配对 JSON 和 Markdown，单组诊断仅输出 JSON。命令成功退出时也要查看失败、被剔除及 `UNMEASURABLE` 的试验。比较 token 前先核对用量数据完整度。提示缓存命中率（PCHR）依赖服务商上报，应分别查看压缩、第 2 步起及跨回合首步的数据。`--pricing auto` 选择参考价格（`anthropic-5m`、`anthropic-1h` 或 `openai`），估算结果可能与实际账单不同。

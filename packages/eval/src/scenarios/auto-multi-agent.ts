@@ -18,6 +18,7 @@ function checks(name: string, ...assertions: string[]): string {
 const AUTO_MULTI_AGENT_EVAL_SCENARIOS: readonly EvalScenario[] = [
   {
     id: 'auto-local-boundary',
+    collaboration: { taskKind: 'local' },
     title: 'Half-open interval boundary',
     category: 'algorithms',
     verifyCommand,
@@ -43,6 +44,7 @@ const AUTO_MULTI_AGENT_EVAL_SCENARIOS: readonly EvalScenario[] = [
   },
   {
     id: 'auto-checkout-policies',
+    collaboration: { taskKind: 'independent' },
     title: 'Checkout pricing and delivery policies',
     category: 'patching',
     verifyCommand,
@@ -83,6 +85,7 @@ const AUTO_MULTI_AGENT_EVAL_SCENARIOS: readonly EvalScenario[] = [
   },
   {
     id: 'auto-serial-history',
+    collaboration: { taskKind: 'serial' },
     title: 'Ordered undo and redo history',
     category: 'state',
     verifyCommand,
