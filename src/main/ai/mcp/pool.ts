@@ -19,10 +19,13 @@ export type PooledSession = {
   controller: AbortController
   idleTimer?: NodeJS.Timeout
   queue: Promise<void>
-  lastCatalogVerifiedAt?: number
-  verifiedCatalogId?: string
-  verifiedServerName?: string
-  verifiedServerVersion?: string
+  verifiedCatalog?: {
+    catalogId: string
+    name: string
+    version: string
+    verifiedAt: number
+    matchingTools: ReadonlySet<string>
+  }
 }
 
 export type McpConnectionStatus = 'idle' | 'opening' | 'changed' | 'active'

@@ -208,7 +208,7 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 1. [传输层](../../src/main/ai/mcp/connection.ts)使用 stdio 或 Streamable HTTP。已存储的旧协议模式跳过首个 `server/discover` 探测。其他情况先探测现代模式，连接打开前遇到旧协议响应时可回退。[端点校验](../../src/shared/ipc/schemas/mcp.ts)仅允许 HTTPS 或本机回环 HTTP，并限制可执行文件名及参数。凭据绑定在内存中解析。
 2. [发现流程](../../src/main/ai/mcp/revalidation.ts)排除不支持的[输入模式](../../src/main/ai/mcp/tool-input.ts)和无效的[参数请求头](../../src/main/ai/mcp/parameter-headers.ts)。只有已启用服务器中获准的工具进入回合快照。`SearchMcpTools` 在本地搜索此快照。
 3. `CallMcpTool` 在授权前校验目标和参数，派发时再次检查。精确的会话规则或符合条件的分类器决策可以授权调用。钩子要求确认时不能走这两条路径。可选的[注解检查](../../packages/coding-agent/src/tools/active-tools.ts)可以限制为只读或非破坏性工具，无需更改工具定义。
-4. [连接池](../../src/main/ai/mcp/pool.ts)按服务器串行调用，固定修订号和目标，空闲五分钟后过期。只有非破坏性调用在已打开且未标记目录变更的连接上可跳过实时读取。目录 ID、服务器名及版本必须匹配，且距上次验证时间须小于配置的 TTL（默认 60 秒）。
+4. [连接池](../../src/main/ai/mcp/pool.ts)按服务器串行调用，固定修订号和目标，空闲五分钟后过期。只有非破坏性调用在已打开且未标记目录变更的连接上可跳过实时读取。目录 ID、服务器名及版本必须匹配，且距上次验证时间须小于配置的 TTL（默认 60 秒）。 每次刷新都会替换与已保存定义一致的工具集合。仅集合内的工具可以复用验证结果。分页期间或派发前收到目录变更通知会终止本次调用。
 5. 其余情况均需[重新验证](../../src/main/ai/mcp/revalidation.ts)服务身份和规范化工具定义。检测到变化会停止派发并要求重新审核。复用连接在准备阶段遇到可重连错误时可重试一次。派发后连接池不会自动重试。参见 [`McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla)。
 
 ### 搜索与结果限制

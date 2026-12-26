@@ -1,6 +1,6 @@
 ---- MODULE McpCallRevalidation ----
-\* Maps to: src/main/ai/mcp/servers.ts (McpServers.#withPooledConnection, #evictPooled,
-\*          discover, save, remove, snapshot, close, warm TTL & catalogDirty revalidation),
+\* Maps to: src/main/ai/mcp/{servers,pool,revalidation}.ts (discovery, pooled dispatch,
+\*          per-tool matching, warm TTL and invalidation during listing),
 \*          packages/coding-agent/src/tools/mcp-tools.ts (createMcpTools),
 \*          packages/coding-agent/src/tools/registry.ts (ToolRegistry.executeCall)
 EXTENDS Integers, FiniteSets, TLC
@@ -10,7 +10,12 @@ CONSTANT MaxCallers, MaxRevisions, MaxEpochs, MaxEvictions
 Callers == 1..MaxCallers
 Epochs == 1..MaxEpochs
 Targets == {1, 2}
-CallerPhases == {"init", "approved", "queued", "preparing", "dispatching", "done"}
+CallerPhases == {"init", "approved", "queued", "preparing", "listing", "dispatching", "done"}
+
+\* One distinct reviewed tool per caller. Membership in liveCatalog means that
+\* tool still matches the saved version. poolVerified holds the matching names
+\* from the most recent complete read, never a server-wide boolean.
+Tools == Callers
 
 \* Caller 1 exercises destructive tools (always force full readCatalog);
 \* callers 2..MaxCallers exercise non-destructive tools (eligible for warm TTL fast-path
@@ -45,7 +50,7 @@ IsEpochOpen(e) == poolOpen /\ e = poolEpoch
 ClosePoolState ==
   /\ poolOpen' = FALSE
   /\ poolWarm' = FALSE
-  /\ poolVerified' = FALSE
+  /\ poolVerified' = {}
   /\ poolCatalogDirty' = FALSE
   /\ poolTtlExpired' = FALSE
   /\ poolRev' = 0
@@ -76,13 +81,13 @@ Init ==
   /\ currentRevision = 1
   /\ serverTarget = 1
   /\ savedCatalog = 1
-  /\ liveCatalog = 1
+  /\ liveCatalog = Tools
   /\ testedTarget = 0
   /\ testedCatalog = 0
   /\ poolEpoch = 0
   /\ poolOpen = FALSE
   /\ poolWarm = FALSE
-  /\ poolVerified = FALSE
+  /\ poolVerified = {}
   /\ poolCatalogDirty = FALSE
   /\ poolTtlExpired = FALSE
   /\ poolRev = 0
@@ -127,7 +132,7 @@ SaveServer(t) ==
        /\ serverPresent' = TRUE
        /\ serverTarget' = t
        /\ savedCatalog' = nextCatalog
-       /\ liveCatalog' = nextCatalog
+       /\ liveCatalog' = Tools
        /\ currentRevision' = currentRevision + 1
        /\ testedTarget' = 0
        /\ testedCatalog' = 0
@@ -156,10 +161,10 @@ RemoveServer ==
 RemoteCatalogDrift ==
   /\ ~shutdown
   /\ \E c \in Callers : cPhase[c] = "preparing" /\ IsEpochOpen(cEpoch[c])
-  /\ liveCatalog = savedCatalog
-  /\ liveCatalog' = IF liveCatalog = 1 THEN 2 ELSE 1
+  /\ liveCatalog = Tools
+  /\ \E tool \in Tools : liveCatalog' = Tools \ {tool}
   /\ poolCatalogDirty' =
-       IF poolOpen /\ poolWarm /\ poolVerified /\ ~poolTtlExpired
+       IF poolOpen /\ poolWarm /\ poolVerified # {} /\ ~poolTtlExpired
           /\ ~(\E c \in Callers : cPhase[c] = "preparing" /\ IsEpochOpen(cEpoch[c]) /\ IsDestructive(c))
        THEN TRUE
        ELSE poolCatalogDirty
@@ -169,13 +174,14 @@ RemoteCatalogDrift ==
                  cApproved, cEpoch, cPrev, cSelfReleased, cWasWarm, cDispatched, cRetried,
                  cSideEffects>>
 
-(* Warm pool receives notifications/tools/list_changed, invalidating cached catalog verification. *)
+(* A notification can also arrive between pages, including on a cold connection. *)
 CatalogDirty ==
   /\ ~shutdown
   /\ poolOpen
-  /\ poolWarm
   /\ ~poolCatalogDirty
-  /\ \E c \in Callers : cPhase[c] \in {"approved", "queued", "preparing"}
+  /\ \E c \in Callers :
+       \/ (poolWarm /\ cPhase[c] \in {"approved", "queued", "preparing"})
+       \/ (cPhase[c] = "listing" /\ IsEpochOpen(cEpoch[c]))
   /\ poolCatalogDirty' = TRUE
   /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
                  liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
@@ -188,7 +194,7 @@ TtlExpired ==
   /\ ~shutdown
   /\ poolOpen
   /\ poolWarm
-  /\ poolVerified
+  /\ poolVerified # {}
   /\ ~poolTtlExpired
   /\ \E c \in Callers : cPhase[c] \in {"approved", "queued", "preparing"}
   /\ poolTtlExpired' = TRUE
@@ -260,7 +266,7 @@ EnqueueOnPool(c) ==
          /\ poolEpoch' = nextEpoch
          /\ poolOpen' = TRUE
          /\ poolWarm' = FALSE
-         /\ poolVerified' = FALSE
+         /\ poolVerified' = {}
          /\ poolCatalogDirty' = FALSE
          /\ poolTtlExpired' = FALSE
          /\ poolRev' = cSnapRev[c]
@@ -322,32 +328,43 @@ AcquireAndPrepare(c) ==
                       cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased, cRetried,
                       cSideEffects>>
 
-(* Prepare either takes the warm TTL fast-path (non-destructive, warm, verified, !dirty, !ttlExpired)
-   or forces full readCatalog (cold, dirty, ttlExpired, or destructiveHint = TRUE). *)
-PrepareComplete(c) ==
+NeedsRead(c) ==
+  \/ ~cWasWarm[c]
+  \/ poolVerified = {}
+  \/ poolCatalogDirty
+  \/ poolTtlExpired
+  \/ IsDestructive(c)
+
+(* Clear only notifications preceding the first page. A new one invalidates this read. *)
+BeginListing(c) ==
   /\ cPhase[c] = "preparing"
-  /\ LET needsFullRead ==
-           \/ ~cWasWarm[c]
-           \/ ~poolVerified
-           \/ poolCatalogDirty
-           \/ poolTtlExpired
-           \/ IsDestructive(c)
+  /\ IsEpochOpen(cEpoch[c])
+  /\ NeedsRead(c)
+  /\ cPhase' = [cPhase EXCEPT ![c] = "listing"]
+  /\ poolCatalogDirty' = FALSE
+  /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
+                 liveCatalog, testedTarget, testedCatalog, poolEpoch, poolOpen, poolWarm,
+                 poolVerified, poolTtlExpired, poolRev, poolTail, evictions,
+                 cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
+                 cWasWarm, cDispatched, cRetried, cSideEffects>>
+
+PrepareComplete(c) ==
+  /\ cPhase[c] \in {"preparing", "listing"}
+  /\ cPhase[c] = "listing" \/ ~IsEpochOpen(cEpoch[c]) \/ ~NeedsRead(c)
+  /\ LET listed == cPhase[c] = "listing"
          localValid ==
            /\ ~shutdown
            /\ serverPresent
            /\ currentRevision = cSnapRev[c]
            /\ IsEpochOpen(cEpoch[c])
            /\ cApproved[c]
-         valid ==
-           IF needsFullRead
-           THEN localValid /\ liveCatalog = cSnapCat[c]
-           ELSE localValid
-     IN IF valid
+         matches == IF listed THEN liveCatalog ELSE poolVerified
+     IN IF localValid /\ ~poolCatalogDirty /\ c \in matches
         THEN
           /\ poolWarm' = TRUE
-          /\ poolVerified' = TRUE
-          /\ poolCatalogDirty' = IF needsFullRead THEN FALSE ELSE poolCatalogDirty
-          /\ poolTtlExpired' = IF needsFullRead THEN FALSE ELSE poolTtlExpired
+          /\ poolVerified' = matches
+          /\ poolCatalogDirty' = FALSE
+          /\ poolTtlExpired' = FALSE
           /\ cPhase' = [cPhase EXCEPT ![c] = "dispatching"]
           /\ cDispatched' = [cDispatched EXCEPT ![c] = TRUE]
           /\ cSideEffects' = [cSideEffects EXCEPT ![c] = @ + 1]
@@ -360,7 +377,7 @@ PrepareComplete(c) ==
           /\ IF IsEpochOpen(cEpoch[c])
              THEN ClosePoolState
              ELSE UNCHANGED <<poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail>>
-          /\ liveCatalog' = savedCatalog
+          /\ liveCatalog' = liveCatalog
           /\ cPhase' = [cPhase EXCEPT ![c] = "done"]
           /\ ClearDoneCaller(c)
           /\ UNCHANGED <<shutdown, serverPresent, currentRevision, serverTarget, savedCatalog,
@@ -369,7 +386,7 @@ PrepareComplete(c) ==
 
 (* Pre-call transport failure: evicts pool; reconnects at most once ONLY when wasWarm /\ ~dispatched. *)
 PrepareTransportError(c) ==
-  /\ cPhase[c] = "preparing"
+  /\ cPhase[c] \in {"preparing", "listing"}
   /\ LET canReconnect ==
            /\ cWasWarm[c]
            /\ ~cRetried[c]
@@ -381,7 +398,7 @@ PrepareTransportError(c) ==
        /\ IF IsEpochOpen(cEpoch[c])
           THEN ClosePoolState
           ELSE UNCHANGED <<poolOpen, poolWarm, poolVerified, poolCatalogDirty, poolTtlExpired, poolRev, poolTail>>
-       /\ liveCatalog' = savedCatalog
+       /\ liveCatalog' = liveCatalog
        /\ IF canReconnect
           THEN
             /\ cRetried' = [cRetried EXCEPT ![c] = TRUE]
@@ -426,7 +443,7 @@ CloseServers ==
   /\ testedTarget' = 0
   /\ testedCatalog' = 0
   /\ ClosePoolState
-  /\ liveCatalog' = savedCatalog
+  /\ liveCatalog' = Tools
   /\ UNCHANGED <<serverPresent, currentRevision, serverTarget, savedCatalog,
                  poolEpoch, evictions,
                  cPhase, cSnapRev, cSnapCat, cApproved, cEpoch, cPrev, cSelfReleased,
@@ -436,6 +453,7 @@ CallerProgress ==
   \E c \in Callers :
     \/ EnqueueOnPool(c)
     \/ AcquireAndPrepare(c)
+    \/ BeginListing(c)
     \/ PrepareComplete(c)
     \/ PrepareTransportError(c)
     \/ DispatchFinish(c)
@@ -471,13 +489,13 @@ TypeInvariant ==
   /\ currentRevision \in 1..MaxRevisions
   /\ serverTarget \in Targets
   /\ savedCatalog \in Targets
-  /\ liveCatalog \in Targets
+  /\ liveCatalog \subseteq Tools
   /\ testedTarget \in Targets \cup {0}
   /\ testedCatalog \in Targets \cup {0}
   /\ poolEpoch \in 0..MaxEpochs
   /\ poolOpen \in BOOLEAN
   /\ poolWarm \in BOOLEAN
-  /\ poolVerified \in BOOLEAN
+  /\ poolVerified \subseteq Tools
   /\ poolCatalogDirty \in BOOLEAN
   /\ poolTtlExpired \in BOOLEAN
   /\ poolRev \in 0..MaxRevisions
@@ -489,7 +507,7 @@ TypeInvariant ==
 
 SingleFlightTransport ==
   \A e \in Epochs :
-    Cardinality({c \in Callers : cEpoch[c] = e /\ cPhase[c] \in {"preparing", "dispatching"}}) <= 1
+    Cardinality({c \in Callers : cEpoch[c] = e /\ cPhase[c] \in {"preparing", "listing", "dispatching"}}) <= 1
 
 AtMostOnceSideEffect ==
   \A c \in Callers : cSideEffects[c] <= 1
@@ -515,18 +533,22 @@ NoStaleDispatch ==
         /\ cApproved[c]
         /\ serverPresent
         /\ currentRevision = cSnapRev[c]
-        /\ liveCatalog = cSnapCat[c]
+        /\ savedCatalog = cSnapCat[c]
+        /\ c \in liveCatalog
+        /\ ~poolCatalogDirty
         /\ ~shutdown
         /\ IsEpochOpen(cEpoch[c])]_vars
 
 NoWarmBypassWhenDirtyOrExpired ==
   [][\A c \in Callers :
-      (cPhase[c] # "dispatching" /\ cPhase'[c] = "dispatching" /\ (poolCatalogDirty \/ poolTtlExpired)) =>
-        (~poolCatalogDirty' /\ ~poolTtlExpired' /\ poolVerified')]_vars
+      (cPhase[c] # "dispatching" /\ cPhase'[c] = "dispatching") =>
+        /\ c \in poolVerified'
+        /\ (cPhase[c] = "listing" \/
+              (poolWarm /\ ~poolCatalogDirty /\ ~poolTtlExpired /\ ~IsDestructive(c) /\ c \in poolVerified))]_vars
 
 NoRetryAfterDispatch ==
   [][\A c \in Callers :
-      cDispatched[c] => (cPhase'[c] # "approved" /\ cPhase'[c] # "preparing")]_vars
+      cDispatched[c] => cPhase'[c] \notin {"approved", "preparing", "listing"}]_vars
 
 ReconnectOnlyWhenWarmAndUndispatched ==
   [][\A c \in Callers :

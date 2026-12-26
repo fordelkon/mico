@@ -75,6 +75,21 @@ export function computeMcpToolSchemaDigest(tool: McpToolSchemaDigestInput): stri
   return createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex')
 }
 
+function catalogDrift(): McpFailure {
+  return new McpFailure(
+    'MCP server or tool changed. Test it again and review the tool before retrying.',
+    {
+      envelope: {
+        errorClass: 'schema_drift',
+        retryable: false,
+        suggestedAction:
+          'Rediscover and re-approve the updated MCP tool definition before calling it.',
+        detail: 'MCP server or tool definition changed since approval.'
+      }
+    }
+  )
+}
+
 export async function readCatalog(
   connection: Connection,
   operationSignal?: AbortSignal
@@ -87,6 +102,8 @@ export async function readCatalog(
   let excluded = 0
   do {
     const page = await connection.list(cursor, operationSignal)
+    // A notification during pagination invalidates even the pages already read.
+    if (connection.catalogDirty) throw catalogDrift()
     if (page.tools.length + tools.length + excluded > MAX_MCP_CATALOG_TOOLS)
       throw new McpFailure(
         `MCP catalog exceeded ${MAX_MCP_CATALOG_TOOLS} tools. Limit the tools exposed by the server.`
@@ -157,7 +174,6 @@ export interface RevalidateToolCatalogParams {
   session: PooledSession
   catalog: Catalog
   toolName: string
-  normalizedExpected: CatalogTool
   isDestructive: boolean
   catalogTtlMs: number
   now: () => number
@@ -170,54 +186,56 @@ export async function revalidateToolCatalog(params: RevalidateToolCatalogParams)
     session,
     catalog,
     toolName,
-    normalizedExpected,
     isDestructive,
     catalogTtlMs,
     now
   } = params
 
+  const cached = session.verifiedCatalog
   const canSkipFullRead =
     !isDestructive &&
     connection.isOpened &&
     !connection.isClosed &&
     !connection.catalogDirty &&
-    session.lastCatalogVerifiedAt !== undefined &&
-    session.verifiedCatalogId === catalog.catalogId &&
-    session.verifiedServerName === catalog.name &&
-    session.verifiedServerVersion === catalog.version &&
+    cached?.catalogId === catalog.catalogId &&
+    cached.name === catalog.name &&
+    cached.version === catalog.version &&
     connection.serverInfo?.name === catalog.name &&
     connection.serverInfo?.version === catalog.version &&
-    now() - session.lastCatalogVerifiedAt < catalogTtlMs
+    now() - cached.verifiedAt < catalogTtlMs
 
   if (canSkipFullRead) {
+    if (!cached.matchingTools.has(toolName)) throw catalogDrift()
     return
   }
 
   const fresh = await readCatalog(connection, operationSignal)
-  const freshCandidate = fresh.tools.find((candidate) => candidate.name === toolName)
-  if (
-    fresh.name !== catalog.name ||
-    fresh.version !== catalog.version ||
-    !freshCandidate ||
-    !isDeepStrictEqual(normalizedExpected, canonicalCatalogToolForComparison(freshCandidate))
-  ) {
-    throw new McpFailure(
-      'MCP server or tool changed. Test it again and review the tool before retrying.',
-      {
-        envelope: {
-          errorClass: 'schema_drift',
-          retryable: false,
-          suggestedAction:
-            'Rediscover and re-approve the updated MCP tool definition before calling it.',
-          detail: 'MCP server or tool definition changed since approval.'
-        }
-      }
-    )
+  if (fresh.name !== catalog.name || fresh.version !== catalog.version) throw catalogDrift()
+
+  // Replace the entire match set on every refresh. A verified sibling cannot
+  // authorize a tool that changed or disappeared from this listing.
+  const byName = new Map(fresh.tools.map((tool) => [tool.name, tool]))
+  const matchingTools = new Set<string>()
+  for (const expected of catalog.tools) {
+    const actual = byName.get(expected.name)
+    if (
+      actual &&
+      isDeepStrictEqual(
+        canonicalCatalogToolForComparison(expected),
+        canonicalCatalogToolForComparison(actual)
+      )
+    ) {
+      matchingTools.add(expected.name)
+    }
   }
-  session.lastCatalogVerifiedAt = now()
-  session.verifiedCatalogId = catalog.catalogId
-  session.verifiedServerName = fresh.name
-  session.verifiedServerVersion = fresh.version
+  if (!matchingTools.has(toolName)) throw catalogDrift()
+  session.verifiedCatalog = {
+    catalogId: catalog.catalogId,
+    name: fresh.name,
+    version: fresh.version,
+    verifiedAt: now(),
+    matchingTools
+  }
 }
 
 export interface BuildServerSnapshotToolsParams {
@@ -238,7 +256,6 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
   return catalog.tools
     .filter((tool) => server.allowedTools.includes(tool.name))
     .map((tool): McpTool => {
-      const normalizedExpected = canonicalCatalogToolForComparison(tool)
       const annotations = normalizeMcpToolAnnotations(tool.annotations, tool.title)
       const isDestructive = annotations.destructiveHint !== false
       const schemaBytes = Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8')
@@ -267,13 +284,15 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
                 session,
                 catalog,
                 toolName: tool.name,
-                normalizedExpected,
                 isDestructive,
                 catalogTtlMs: getCatalogTtlMs(),
                 now
               }),
-            dispatch: (connection, operationSignal) =>
-              connection.call(tool.name, args, tool.inputSchema, operationSignal)
+            dispatch: (connection, operationSignal) => {
+              // Preparation awaits the listing before the pool resumes dispatch.
+              if (connection.catalogDirty) throw catalogDrift()
+              return connection.call(tool.name, args, tool.inputSchema, operationSignal)
+            }
           }
         )
       }
