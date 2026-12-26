@@ -12,6 +12,17 @@ interface SessionRecoveryDeps {
   readonly onResponseSettled: (conversationId: string) => void
 }
 
+function stopFailedResponse(conversationId: string): ChatResponseUpdate {
+  return {
+    status: 'error',
+    conversationId,
+    canRetry: false,
+    stopFailed: true,
+    message:
+      'Could not confirm that the response stopped. Retry stop before sending or deleting this conversation.'
+  }
+}
+
 async function reconcileSessionRecovery(
   conversationId: string,
   deps: SessionRecoveryDeps,
@@ -21,21 +32,31 @@ async function reconcileSessionRecovery(
   if (!instance) return
   const cancellationRevision = instance.recoveryRevision
   if (instance.cancellationFailed) {
+    const pending: ChatResponseUpdate = { status: 'settling', conversationId }
+    deps.onResponseState(pending)
     try {
       await instance.transport.retryCancellation()
-      if (
-        deps.sessionsMap.get(conversationId) !== instance ||
-        instance.recoveryRevision !== cancellationRevision ||
-        !instance.cancellationFailed
-      )
-        return
-      instance.stopping = undefined
-      instance.cancellationFailed = false
-      instance.queue.reconcile()
-      deps.onResponseSettled(conversationId)
     } catch {
+      if (
+        deps.sessionsMap.get(conversationId) === instance &&
+        deps.getResponse(conversationId) === pending
+      )
+        deps.onResponseState(stopFailedResponse(conversationId))
       return
     }
+    if (
+      deps.sessionsMap.get(conversationId) !== instance ||
+      instance.recoveryRevision !== cancellationRevision ||
+      !instance.cancellationFailed
+    )
+      return
+    instance.stopping = undefined
+    instance.cancellationFailed = false
+    instance.steering.reconcile()
+    instance.queue.reconcile()
+    // A confirmed stop still needs the saved transcript to determine whether
+    // the optimistic user message should return to the draft.
+    if (deps.getResponse(conversationId) !== pending) deps.onResponseState(pending)
   }
   const currentResponse = deps.getResponse(conversationId)
   const reconcilingStop = currentResponse?.status === 'settling' && !instance.stopping
@@ -103,4 +124,4 @@ async function reconcileSessionRecovery(
   }
 }
 
-export { reconcileSessionRecovery }
+export { reconcileSessionRecovery, stopFailedResponse }

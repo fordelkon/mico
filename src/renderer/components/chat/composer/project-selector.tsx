@@ -175,15 +175,17 @@ function ProjectSelector({
                       return (
                         <Button
                           {...getItemProps(index)}
-                          aria-label={project.name}
+                          aria-label={
+                            project.available ? project.name : `${project.name}, unavailable`
+                          }
                           aria-selected={project.id === projectId}
                           className="relative z-10 h-auto min-h-8 w-full justify-start gap-2 px-2 py-1.5 text-left hover:bg-transparent focus-visible:ring-inset"
                           ink={false}
                           key={project.id}
-                          disabled={disabled}
+                          disabled={disabled || !project.available}
                           title={project.rootPath}
                           onClick={() => {
-                            if (disabled) return
+                            if (disabled || !project.available) return
                             onProjectSelected(project)
                             close()
                           }}
@@ -201,6 +203,9 @@ function ProjectSelector({
                                 {compactParentDir(project.rootPath)}
                               </span>
                             ) : null}
+                            {!project.available && (
+                              <span className="block text-xs text-text-secondary">Unavailable</span>
+                            )}
                           </span>
                         </Button>
                       )

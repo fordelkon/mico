@@ -9,6 +9,7 @@ import { desktopApi } from '@renderer/api'
 import {
   clearSessionModes,
   getSessionModes,
+  getWorkspaceCatalogSnapshot,
   hydrateSessionModes,
   refreshWorkspaces,
   setWorkspaceCatalog,
@@ -38,6 +39,7 @@ function useActiveSession(options: {
 }): Omit<ChatActiveSessionSlice, 'activeConversation'> & {
   createNewSession: () => Promise<Conversation>
   isLoadingProjects: boolean
+  isCurrentSelection: () => boolean
   reloadIfActive: (conversationId: string) => void
   closeSessionIfActive: (conversationId: string) => void
 } {
@@ -47,7 +49,7 @@ function useActiveSession(options: {
   const { value: agentPrefs } = usePreferences('agents')
   const workspaceCatalog = useWorkspaceCatalog()
   const projects = React.useMemo(() => [...workspaceCatalog.projects], [workspaceCatalog.projects])
-  const isLoadingProjects = workspaceCatalog.isLoading
+  const isLoadingProjects = workspaceCatalog.isLoading && workspaceCatalog.status !== 'loaded'
   const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
   const lastThinkingEffort = desktopPrefs?.lastThinkingEffort ?? 'default'
   const defaultSandboxMode: SandboxMode = agentPrefs?.defaultSandboxMode ?? 'workspace-write'
@@ -76,6 +78,12 @@ function useActiveSession(options: {
   const [selection, setSelection] = React.useState<SessionSelection>({ activeSession: null })
   const { activeSession } = selection
   const activeConversationId = activeSession?.conversationId ?? null
+  const [pendingConversationId, setPendingConversationId] = React.useState<string | null>(null)
+  // Also guard callbacks captured before the render that replaces the composer.
+  const isCurrentSelection = React.useCallback(
+    () => !pendingConversationId && activationRef.current.conversationId === activeConversationId,
+    [activeConversationId, pendingConversationId]
+  )
   const activeFallbackModes = React.useMemo<SessionExecutionModes>(
     () => ({
       sandboxMode: selection.sandboxMode ?? defaultSandboxMode,
@@ -94,7 +102,12 @@ function useActiveSession(options: {
     React.useState<ModelReasoningCapabilities | null>(null)
   const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>(initialDepth)
   const [selectedModelOverride, setSelectedModelEntryId] = React.useState<string | null>(null)
-  const [activationError, setActivationError] = React.useState<string | null>(null)
+  const [failure, setActivationError] = React.useState<{
+    message: string
+    retryConversationId?: string
+  } | null>(null)
+  const activationError = failure?.message ?? null
+  const failedConversationId = failure?.retryConversationId ?? null
   const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
   const projectsRef = React.useRef<readonly WorkspaceProject[]>(projects)
   const [composerFocusKey, setComposerFocusKey] = React.useState(1)
@@ -186,7 +199,9 @@ function useActiveSession(options: {
             current.activeSession?.conversationId === id ? { ...current, ...reverted } : current
           )
           if (activationRef.current.conversationId === id) {
-            setActivationError('Could not save the execution modes. Try changing the mode again.')
+            setActivationError({
+              message: 'Could not save the execution modes. Try changing the mode again.'
+            })
           }
         })
     },
@@ -289,9 +304,9 @@ function useActiveSession(options: {
             if (activationRef.current.conversationId !== id) return
             thinkingEffortRef.current = previous
             setThinkingEffortState(previous)
-            setActivationError(
-              'Could not save the thinking effort. Check the selected model and try again.'
-            )
+            setActivationError({
+              message: 'Could not save the thinking effort. Check the selected model and try again.'
+            })
           })
       } else {
         void patchDesktop({ lastThinkingEffort: next })
@@ -330,6 +345,7 @@ function useActiveSession(options: {
       }
       activationRef.current = { revision: activationRef.current.revision + 1, conversationId: null }
       if (!activeSession) void refreshCapabilities().catch(() => undefined)
+      setPendingConversationId(null)
       setActivationError(null)
       applySelectedModel(null)
       setSelection({ activeSession: null })
@@ -354,6 +370,7 @@ function useActiveSession(options: {
       setActivationError(null)
       const existing = getSession(targetConversationId)
       if (existing) {
+        setPendingConversationId(null)
         refreshRecoveryIfStale(targetConversationId)
         applySelectedModel(existing.requestConfig.modelEntryId)
         const liveModes = getSessionModes(targetConversationId, {
@@ -371,14 +388,14 @@ function useActiveSession(options: {
         return
       }
 
+      setPendingConversationId(targetConversationId)
       void desktopApi.sessions
         .load(targetConversationId)
-        .then(async (persisted) => {
+        .then((persisted) => {
           if (activationRef.current !== activation) return
-          const availableProjects = await refreshWorkspaces()
-          if (activationRef.current !== activation) return
+          const catalog = getWorkspaceCatalogSnapshot()
           const project = resolvePersistedProject(
-            availableProjects.length > 0 ? availableProjects : projectsRef.current,
+            catalog.projects,
             persisted.projectId,
             persisted.cwd
           )
@@ -414,18 +431,31 @@ function useActiveSession(options: {
             persisted.steering
           )
           setSelection(selectSession(instance))
+          setPendingConversationId(null)
           applySelectedModel(instance.requestConfig.modelEntryId)
           thinkingEffortRef.current = instance.requestConfig.thinkingEffort ?? 'default'
           setThinkingEffortState(thinkingEffortRef.current)
           if (focus) focusComposer()
+          // The saved history is readable while the host checks the workspace folders.
+          if (persisted.projectId && !catalog.isLoading) void refreshWorkspaces()
         })
         .catch(() => {
-          if (activationRef.current === activation)
-            setActivationError('Could not open this conversation. Select it again to retry.')
+          if (activationRef.current !== activation) return
+          activationRef.current = {
+            revision: activation.revision + 1,
+            conversationId:
+              activeConversationId && getSession(activeConversationId) ? activeConversationId : null
+          }
+          setPendingConversationId(null)
+          setActivationError({
+            message: 'Could not open this conversation. Select it again to retry.',
+            retryConversationId: targetConversationId
+          })
         })
     },
     [
       addConversation,
+      activeConversationId,
       applySelectedModel,
       createSession,
       focusComposer,
@@ -491,12 +521,17 @@ function useActiveSession(options: {
   const closeSessionIfActive = React.useCallback(
     (targetConversationId: string): void => {
       clearSessionModes(targetConversationId)
+      setActivationError((current) =>
+        current?.retryConversationId === targetConversationId ? null : current
+      )
       if (activationRef.current.conversationId === targetConversationId) {
+        const previous = activeConversationId !== targetConversationId ? activeConversationId : null
         activationRef.current = {
           revision: activationRef.current.revision + 1,
-          conversationId: null
+          conversationId: previous
         }
-        applySelectedModel(null)
+        setPendingConversationId(null)
+        if (!previous) applySelectedModel(null)
       }
       setSelection((current) =>
         current.activeSession?.conversationId === targetConversationId
@@ -504,7 +539,7 @@ function useActiveSession(options: {
           : current
       )
     },
-    [applySelectedModel]
+    [activeConversationId, applySelectedModel]
   )
 
   const pendingProject = React.useMemo(
@@ -518,13 +553,21 @@ function useActiveSession(options: {
     const registeredProject = projects.find(({ id }) => id === boundProject.id)
     // Display current catalog metadata without changing the conversation's bound folder.
     return registeredProject
-      ? { ...boundProject, name: registeredProject.name, isDefault: registeredProject.isDefault }
+      ? {
+          ...boundProject,
+          name: registeredProject.name,
+          isDefault: registeredProject.isDefault,
+          available: registeredProject.available
+        }
       : boundProject
   }, [activeSession, pendingProject, projects])
 
   return React.useMemo(
     () => ({
       activeSession,
+      pendingConversationId,
+      failedConversationId,
+      isCurrentSelection,
       transcript: activeSession?.transcript ?? null,
       sandboxMode,
       approvalMode,
@@ -552,6 +595,9 @@ function useActiveSession(options: {
     }),
     [
       activeSession,
+      pendingConversationId,
+      failedConversationId,
+      isCurrentSelection,
       sandboxMode,
       approvalMode,
       setExecutionModes,

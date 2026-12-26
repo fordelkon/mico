@@ -19,7 +19,7 @@ import {
   type SessionRequestConfig,
   toSessionView
 } from './chat-session-factory'
-import { reconcileSessionRecovery } from './chat-session-recovery'
+import { reconcileSessionRecovery, stopFailedResponse } from './chat-session-recovery'
 import type { FollowUpQueue, FollowUpQueueView } from './follow-up-queue'
 import type { PendingApprovalStore } from './pending-approvals'
 import { useChatActivity } from './use-chat-activity'
@@ -291,16 +291,20 @@ function useChatSessions(): ChatSessionsStore {
 
   const stopResponse = React.useCallback(
     (conversationId: string): void => {
-      if (!getResponse(conversationId)) return
+      const response = getResponse(conversationId)
+      if (!response || response.status === 'settling') return
       const instance = sessionsRef.current.get(conversationId)
       if (!instance) {
         onResponseSettled(conversationId)
         return
       }
+      if (instance.stopping) {
+        if (instance.cancellationFailed && !instance.deleting) void refreshRecovery(conversationId)
+        return
+      }
       instance.recoveryRevision = (instance.recoveryRevision ?? 0) + 1
       const wasRetrying = instance.retryInProgress
       instance.retryInProgress = false
-      if (instance.stopping) return
       instance.queue.pause()
       onResponseState({ status: 'settling', conversationId })
       instance.stopping = (async () => {
@@ -332,13 +336,7 @@ function useChatSessions(): ChatSessionsStore {
         () => {
           instance.cancellationFailed = true
           instance.recoveryNeedsRefresh = true
-          onResponseState({
-            status: 'error',
-            conversationId,
-            canRetry: false,
-            message:
-              'Could not confirm that the response stopped. Reopen this conversation before sending or deleting it.'
-          })
+          onResponseState(stopFailedResponse(conversationId))
         }
       )
     },

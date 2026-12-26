@@ -663,6 +663,44 @@ describe('useChatWorkspaceState', () => {
     })
   })
 
+  it('user retries stop when the first confirmation fails, then an unsaved prompt returns before sending resumes', async () => {
+    const restoreDraft = vi.fn<(id: string) => void>()
+    const confirmation = Promise.withResolvers<void>()
+    const { api, result } = renderWorkspaceState((api) => {
+      api.abortTurn = async (requestId) => {
+        api.abortedRequestIds.push(requestId)
+        if (api.abortedRequestIds.length === 1) throw new Error('IPC unavailable')
+        await confirmation.promise
+      }
+      const load = api.sessions.load
+      api.sessions.load = async (id) => ({ ...(await load(id)), id, messages: [], recovery: null })
+    })
+    await act(async () => {
+      await result.current.responses.sendMessage({
+        text: 'Unrecorded',
+        documents: [],
+        restoreDraft
+      })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    const requestId = api.startedRequests[0].requestId
+    act(() => result.current.responses.stopResponse())
+    await waitFor(() => expect(result.current.responses.response.status).toBe('error'))
+    expect(result.current.responses.composerMode).toBe('disabled')
+    act(() => {
+      result.current.responses.stopResponse()
+      result.current.responses.stopResponse()
+    })
+    expect(result.current.responses.response.status).toBe('settling')
+    expect(api.abortedRequestIds).toEqual([requestId, requestId])
+    expect(restoreDraft).not.toHaveBeenCalled()
+    await act(async () => confirmation.resolve())
+    await waitFor(() => expect(result.current.responses.composerMode).toBe('send'))
+    expect(restoreDraft).toHaveBeenCalledExactlyOnceWith('session-new')
+    expect(api.startedRequests).toHaveLength(1)
+    expect(result.current.transcriptMessages).toHaveLength(0)
+  })
+
   it('user reopens after failed cancellation acknowledgement when confirmation succeeds, then sending is unlocked', async () => {
     let aborts = 0
     const { api, result } = renderWorkspaceState((api) => {
@@ -1094,6 +1132,80 @@ describe('useChatWorkspaceState', () => {
     })
     expect(result.current.session.activeSession?.conversationId).toBe('second')
     expect(api.startedRequests).toEqual([])
+  })
+
+  it('user sends when another chat is opening, then the old chat receives nothing', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<SessionsAPI['load']>>>()
+    const { api, result } = renderWorkspaceState()
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() => expect(result.current.session.activeConversation?.id).toBe('session-1'))
+    const send = result.current.responses.sendMessage
+    const load = api.sessions.load
+    api.sessions.load = (id) => (id === 'next' ? pending.promise : load(id))
+    act(() => result.current.session.selectConversation('next'))
+    expect(result.current.session.pendingConversationId).toBe('next')
+    expect(result.current.responses.composerMode).toBe('disabled')
+    expect(await send({ text: 'Only for next', documents: [] })).toBe(false)
+    expect(api.startedRequests).toEqual([])
+    await act(async () => {
+      pending.reject(new Error('Unavailable'))
+    })
+    expect(result.current.session.pendingConversationId).toBeNull()
+    expect(result.current.session.failedConversationId).toBe('next')
+    expect(result.current.session.activeConversation?.id).toBe('session-1')
+    api.sessions.load = async (id) => ({ ...(await load(id)), branchId: 'updated' })
+    act(() => result.current.reloadConversation('session-1'))
+    await waitFor(() => expect(result.current.session.activeConversation?.branchId).toBe('updated'))
+  })
+
+  it('user changes modes when a load failed, then the new error cannot retry navigation', async () => {
+    const { api, result } = renderWorkspaceState()
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() => expect(result.current.session.activeConversation?.id).toBe('session-1'))
+    api.sessions.load = async () => {
+      throw new Error('Unavailable')
+    }
+    await act(async () => result.current.session.selectConversation('missing'))
+    expect(result.current.session.failedConversationId).toBe('missing')
+    api.setExecutionModes.mockRejectedValueOnce(new Error('Offline'))
+    await act(async () => result.current.session.setExecutionModes({ sandboxMode: 'read-only' }))
+    await waitFor(() =>
+      expect(result.current.session.activationError).toMatch(/save.*execution modes/i)
+    )
+    expect(result.current.session.failedConversationId).toBeNull()
+  })
+
+  it('user opens history when workspaces load slowly, then messages appear first', async () => {
+    const catalog = Promise.withResolvers<WorkspaceProject[]>()
+    const api = new FakeWorkspaceChatAPI()
+    const load = api.sessions.load
+    api.sessions.load = async (id) => ({
+      ...(await load(id)),
+      projectId: 'p',
+      cwd: '/project'
+    })
+    const list = vi
+      .fn<WorkspacesAPI['list']>()
+      .mockResolvedValueOnce([])
+      .mockReturnValue(catalog.promise)
+    stubWindowApi({
+      chat: api,
+      preferences: api.preferences,
+      sessions: api.sessions,
+      workspaces: { list }
+    })
+    const { result } = renderHook(() => useChatWorkspaceState())
+    await waitFor(() => expect(result.current.isLoadingConversations).toBe(false))
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() => expect(result.current.session.activeConversation?.id).toBe('session-1'))
+    expect(result.current.session.activeProject?.rootPath).toBe('/project')
+    expect(result.current.isLoadingConversations).toBe(false)
+    await act(async () => {
+      catalog.resolve([
+        { id: 'p', rootPath: '/project', isDefault: false, name: 'Project', available: true }
+      ])
+    })
+    expect(result.current.session.activeProject).toMatchObject({ name: 'Project', available: true })
   })
 
   it('user starts a new chat when a saved conversation is loading, then its late load cannot reopen it', async () => {

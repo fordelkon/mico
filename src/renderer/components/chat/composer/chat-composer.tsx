@@ -8,10 +8,11 @@ import {
   type SessionExecutionModes,
   type ThinkingSelection
 } from '@mico/protocol'
-import { Paper } from '@mico/ui'
+import { Alert, Button, Paper } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useSessionResearch } from '../conversation/session-research'
 import { ComposerApprovalContext } from './composer-approval-context'
 import { ComposerAttachmentList } from './composer-attachments'
 import { readLocalCommand } from './composer-commands'
@@ -46,6 +47,8 @@ type ChatComposerProps = {
   canAddProject?: boolean
   focusKey: number
   mode: ChatComposerMode
+  stopState?: 'stopping' | 'failed'
+  onConfigureProvider?: () => void
   onModelSelected: () => Promise<void>
   onAddProject?: () => Promise<void>
   onProjectSelected?: (project: WorkspaceProject) => void
@@ -53,6 +56,7 @@ type ChatComposerProps = {
   projectId?: string | null
   projectLabel?: string | null
   projectPath?: string | null
+  projectUnavailable?: boolean
   projects?: WorkspaceProject[]
   selectedModelEntryId?: string | null
   selectSessionModel?: (modelEntryId: string) => Promise<void>
@@ -88,7 +92,9 @@ function ChatComposer({
   onExecutionModesChange,
   canAddProject = false,
   focusKey,
-  mode,
+  mode: responseMode,
+  stopState,
+  onConfigureProvider,
   onModelSelected,
   onAddProject,
   onProjectSelected,
@@ -96,6 +102,7 @@ function ChatComposer({
   projectId,
   projectLabel,
   projectPath,
+  projectUnavailable = false,
   projects = [],
   selectedModelEntryId,
   selectSessionModel,
@@ -114,6 +121,8 @@ function ChatComposer({
   // Drafts live in the renderer-owned store, so switching conversations keeps
   // each draft separate and leaving for Settings keeps the draft alive.
   const draftKey = composerDraftKey(draftConversationId, draftBranchId)
+  const research = useSessionResearch(draftConversationId)
+  const mode = research ? 'disabled' : responseMode
   const { currentModelId, hasSelectedModel, isSelecting, library, selectionError, selectModel } =
     useComposerModelSelection({
       draftKey,
@@ -136,7 +145,8 @@ function ChatComposer({
     [draft, skills.knownSkillNames]
   )
   const canSubmitDraft =
-    Boolean(projection.localCommand) || (hasSelectedModel && projection.hasContent)
+    Boolean(projection.localCommand) ||
+    (!projectUnavailable && hasSelectedModel && projection.hasContent)
   const contextDuringReply = mode === 'stop' && projection.localCommand === '/context'
   const showFollowUps =
     mode === 'stop' &&
@@ -185,7 +195,7 @@ function ChatComposer({
   // underline stay visible; the keydown guard keeps awaiting confirmation.
   const [isComposing, setIsComposing] = React.useState(false)
 
-  const isDisabled = mode === 'disabled' || draft.isSending
+  const isDisabled = (mode === 'disabled' && !stopState && !research) || draft.isSending
   const configurationDisabled = mode !== 'send' || draft.isSending || isSelecting
   const showCompletions =
     skills.isOpen &&
@@ -208,7 +218,10 @@ function ChatComposer({
 
   const submit = (): void => {
     void draftActions.submit({
-      canSend: mode === 'send' && !isSelecting,
+      canSend:
+        mode === 'send' &&
+        !isSelecting &&
+        (!projectUnavailable || Boolean(projection.localCommand)),
       hasSelectedModel,
       onSend,
       onCompact,
@@ -219,7 +232,8 @@ function ChatComposer({
 
   const submitFollowUp = (intent: 'queue' | 'steer'): void => {
     const deliver = intent === 'queue' ? onQueue : onSteer
-    if (!showFollowUps || !deliver || isComposing) return
+    if (!showFollowUps || !deliver || isComposing || followUpDisabledReason || draft.isSending)
+      return
     followUpFocus.current = draftKey
     const acknowledge = draftActions.captureAcknowledge()
     void draftActions.submit({
@@ -303,7 +317,7 @@ function ChatComposer({
         // contract to footer controls and their portalled menus.
         if (
           event.key === 'Enter' &&
-          event.target !== textareaRef.current &&
+          !(event.target instanceof HTMLTextAreaElement) &&
           (event.shiftKey ||
             event.altKey ||
             event.ctrlKey ||
@@ -340,6 +354,12 @@ function ChatComposer({
           projectPath={projectPath}
           projects={projects}
         />
+        {projectUnavailable && (
+          <Alert className="mb-2 block border-0 px-3 py-2 text-xs" ink={false} variant="warning">
+            This workspace is unavailable. Choose another workspace or restore the folder and reopen
+            the menu.
+          </Alert>
+        )}
         <Paper
           ref={surfaceRef}
           stock="paper"
@@ -425,6 +445,28 @@ function ChatComposer({
             isSending={draft.isSending}
             onSwitchDraft={draftActions.switchDraft}
           />
+          {research && (
+            <p role="status" className="px-2 text-xs text-text-secondary">
+              Research in progress. Open Session controls to stop it.
+            </p>
+          )}
+          {stopState === 'stopping' && (
+            <p role="status" className="px-2 text-xs text-text-secondary">
+              Stopping response… You can keep typing.
+            </p>
+          )}
+          {stopState === 'failed' && (
+            <Alert
+              className="flex items-center gap-2 border-0 px-2.5 py-1.5 text-xs"
+              ink={false}
+              variant="destructive"
+            >
+              <span className="min-w-0 flex-1">Could not confirm that the response stopped.</span>
+              <Button type="button" size="xs" variant="outline" ink={false} onClick={onStop}>
+                Retry stop
+              </Button>
+            </Alert>
+          )}
           <ComposerFooterToolbar
             canQueue={Boolean(onQueue)}
             canSteer={Boolean(onSteer)}
@@ -442,6 +484,7 @@ function ChatComposer({
             library={library}
             localCommand={projection.localCommand}
             mode={mode}
+            onConfigureProvider={onConfigureProvider}
             onAttachmentErrorChange={handleAttachmentError}
             onDismissSkills={skills.dismiss}
             onDocumentsChange={draftActions.setDocuments}
@@ -454,6 +497,7 @@ function ChatComposer({
             approvalMode={approvalMode}
             sandboxMode={sandboxMode}
             projectPath={projectPath}
+            projectUnavailable={projectUnavailable}
             reasoningCapabilities={reasoningCapabilities}
             showFollowUps={showFollowUps}
             thinkingEffort={thinkingEffort}

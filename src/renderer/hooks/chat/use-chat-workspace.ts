@@ -82,8 +82,13 @@ function useChatWorkspaceState(): ChatWorkspace {
   } = conversationList
   const { getSession, updateConversationTitle } = sessions.actions
   const activeSessionSlice = useActiveSession({ sessions: sessions.actions, addConversation })
-  const { activeSession, createNewSession, closeSessionIfActive, isLoadingProjects } =
-    activeSessionSlice
+  const {
+    activeSession,
+    createNewSession,
+    closeSessionIfActive,
+    isLoadingProjects,
+    isCurrentSelection
+  } = activeSessionSlice
 
   const isLoadingConversations = isLoadingConversationList || isLoadingProjects
   const activeConversation = React.useMemo(
@@ -97,6 +102,7 @@ function useChatWorkspaceState(): ChatWorkspace {
     const {
       createNewSession: _createNewSession,
       isLoadingProjects: _isLoadingProjects,
+      isCurrentSelection: _isCurrentSelection,
       reloadIfActive: _reloadIfActive,
       closeSessionIfActive: _closeSessionIfActive,
       ...publicSessionSlice
@@ -129,7 +135,7 @@ function useChatWorkspaceState(): ChatWorkspace {
 
   const sendMessage = React.useCallback(
     async ({ text, documents, skillInvocation, restoreDraft }: ChatSendInput): Promise<boolean> => {
-      if (!text.trim() && !documents.length) return false
+      if (!isCurrentSelection() || (!text.trim() && !documents.length)) return false
 
       const existingSession = activeSession ? getSession(activeSession.conversationId) : undefined
       if (activeSession && !existingSession) return false
@@ -158,6 +164,7 @@ function useChatWorkspaceState(): ChatWorkspace {
     },
     [
       createNewSession,
+      isCurrentSelection,
       activeSession,
       addConversation,
       sendSessionMessage,
@@ -168,12 +175,12 @@ function useChatWorkspaceState(): ChatWorkspace {
   )
 
   const stopResponse = React.useCallback((): void => {
-    if (activeSession) stopSessionResponse(activeSession.conversationId)
-  }, [activeSession, stopSessionResponse])
+    if (activeSession && isCurrentSelection()) stopSessionResponse(activeSession.conversationId)
+  }, [activeSession, isCurrentSelection, stopSessionResponse])
 
   const retryResponse = React.useCallback((): void => {
-    if (activeSession) retrySessionResponse(activeSession.conversationId)
-  }, [activeSession, retrySessionResponse])
+    if (activeSession && isCurrentSelection()) retrySessionResponse(activeSession.conversationId)
+  }, [activeSession, isCurrentSelection, retrySessionResponse])
 
   const renameConversation = React.useCallback(
     async (conversationId: string, title: string): Promise<void> => {
@@ -217,7 +224,9 @@ function useChatWorkspaceState(): ChatWorkspace {
     ? sessions.compactions.states.get(activeConversation.id)
     : undefined
   const composerMode: ChatResponseSlice['composerMode'] =
-    compactionState?.status === 'pending'
+    session.pendingConversationId ||
+    compactionState?.status === 'pending' ||
+    (response.status === 'error' && response.stopFailed)
       ? 'disabled'
       : !isActiveChatResponse(response)
         ? 'send'
@@ -225,7 +234,9 @@ function useChatWorkspaceState(): ChatWorkspace {
           ? 'stop'
           : 'disabled'
   const errorMessage =
-    response.status === 'error' && isForActiveConversation ? response.message : undefined
+    response.status === 'error' && isForActiveConversation && !response.stopFailed
+      ? response.message
+      : undefined
   const failureCode =
     response.status === 'error' && isForActiveConversation ? response.failureCode : undefined
   const retry = response.status === 'retrying' && isForActiveConversation ? response : undefined

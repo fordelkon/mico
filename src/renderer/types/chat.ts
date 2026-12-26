@@ -59,6 +59,7 @@ type ChatResponseState =
       conversationId: string
       message: string
       canRetry?: boolean
+      stopFailed?: boolean
       needsToolReview?: boolean
       failureCode?: TurnFailureCode
     }

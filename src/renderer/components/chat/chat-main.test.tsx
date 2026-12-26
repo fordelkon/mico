@@ -67,6 +67,8 @@ function createSessionSlice(): ChatActiveSessionSlice {
     reasoningCapabilities: null,
     refreshCapabilities: vi.fn<ChatActiveSessionSlice['refreshCapabilities']>(),
     activationError: null,
+    pendingConversationId: null,
+    failedConversationId: null,
     selectedModelEntryId: null,
     setSessionModelEntry: vi.fn<(modelEntryId: string) => Promise<void>>(),
     projects: [],
@@ -407,6 +409,26 @@ describe('ChatMain', () => {
           .mockReturnValue(() => undefined)
       }
     })
+  })
+
+  it('user retries when a chat fails to open, then the original target is requested', async () => {
+    const user = userEvent.setup()
+    const session = createSessionSlice()
+    const { rerenderChatMain } = renderChatMain({
+      session: { ...session, pendingConversationId: 'other' },
+      responses: idleResponses()
+    })
+    expect(screen.getByText('Opening conversation…')).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    rerenderChatMain({
+      session: {
+        ...session,
+        activationError: 'Unable to open chat.',
+        failedConversationId: 'other'
+      }
+    })
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(session.selectConversation).toHaveBeenCalledExactlyOnceWith('other')
   })
 
   it('user cancels an inline summary when pending, then sending waits for its outcome', async () => {

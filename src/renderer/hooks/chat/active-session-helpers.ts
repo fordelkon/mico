@@ -37,6 +37,8 @@ function selectSession(session: ChatSessionView): SessionSelection {
 type ChatActiveSessionSlice = {
   /** The conversation record of the active session, looked up from the workspace list. */
   activeConversation: Conversation | null
+  pendingConversationId: string | null
+  failedConversationId: string | null
   activeSession: ActiveChatSession | null
   transcript: ConversationTranscriptSource | null
   sandboxMode: SandboxMode

@@ -176,6 +176,7 @@ type ComposerFooterToolbarProps = {
   sandboxMode: SandboxMode
   approvalMode: ApprovalMode
   projectPath?: string | null
+  projectUnavailable: boolean
   canSubmitDraft: boolean
   effectiveHasActiveApproval: boolean
   localCommand?: LocalCommandDraft['token']
@@ -187,6 +188,7 @@ type ComposerFooterToolbarProps = {
   onDocumentsChange: (documents: ChatDocumentPart[]) => void
   onAttachmentErrorChange: (error: string | null) => void
   onSelectModel: (modelId: string) => Promise<void>
+  onConfigureProvider?: () => void
   onThinkingEffortChange: (selection: ThinkingSelection) => void
   onExecutionModesChange?: (patch: Partial<SessionExecutionModes>) => void
   onQueue: () => void
@@ -210,6 +212,7 @@ function ComposerFooterToolbar({
   sandboxMode,
   approvalMode,
   projectPath,
+  projectUnavailable,
   canSubmitDraft,
   effectiveHasActiveApproval,
   localCommand,
@@ -221,6 +224,7 @@ function ComposerFooterToolbar({
   onDocumentsChange,
   onAttachmentErrorChange,
   onSelectModel,
+  onConfigureProvider,
   onThinkingEffortChange,
   onExecutionModesChange,
   onQueue,
@@ -245,6 +249,7 @@ function ComposerFooterToolbar({
           <ChatModelSelector
             disabled={configurationDisabled}
             library={library}
+            onConfigureProvider={onConfigureProvider}
             onSelect={onSelectModel}
             selectedModelId={currentModelId ?? null}
           />
@@ -276,6 +281,7 @@ function ComposerFooterToolbar({
           isSending={isSending}
           localCommand={localCommand}
           mode={isSelecting && mode === 'send' ? 'disabled' : mode}
+          projectUnavailable={projectUnavailable}
           showFollowUps={showFollowUps}
           onQueue={onQueue}
           onSteer={onSteer}

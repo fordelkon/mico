@@ -14,6 +14,7 @@ type ComposerActionGroupProps = {
   canSubmitDraft: boolean
   hasActiveApproval?: boolean
   hasSelectedModel: boolean
+  projectUnavailable: boolean
   localCommand?: LocalCommandDraft['token']
   showFollowUps: boolean
   canQueue: boolean
@@ -109,6 +110,7 @@ function ComposerActionGroup({
   canSubmitDraft,
   hasActiveApproval = false,
   hasSelectedModel,
+  projectUnavailable,
   localCommand,
   showFollowUps,
   canQueue,
@@ -156,25 +158,19 @@ function ComposerActionGroup({
       ? 'Wait for the current operation to finish.'
       : isSending && mode !== 'stop'
         ? 'Sending message…'
-        : !hasSelectedModel && !localCommand
-          ? 'Select a model to send messages.'
-          : !canSubmitDraft
-            ? 'Type a message or attach a file.'
-            : undefined
+        : projectUnavailable && !localCommand
+          ? 'Choose an available workspace to send messages.'
+          : !hasSelectedModel && !localCommand
+            ? 'Select a model to send messages.'
+            : !canSubmitDraft
+              ? 'Type a message or attach a file.'
+              : undefined
 
   const showContext = mode === 'stop' && localCommand === '/context'
   const hasSecondaryAction = showContext || showFollowUps
   const demoteStop = mode === 'stop' && hasActiveApproval
-  const primaryFollowUp: 'queue' | 'steer' | null =
-    followUp === 'queue' && canQueue
-      ? 'queue'
-      : followUp === 'steer' && canSteer
-        ? 'steer'
-        : canQueue
-          ? 'queue'
-          : canSteer
-            ? 'steer'
-            : null
+  // Never advertise a fallback shortcut that could send in the wrong turn.
+  const primaryFollowUp = followUpDisabled ? null : followUp
   const compactFollowUpShortcut = (
     <Kbd
       aria-hidden="true"
@@ -219,11 +215,11 @@ function ComposerActionGroup({
                 primaryFollowUp === 'queue' ? primaryFollowUpClass : secondaryFollowUpClass
               }
               label="Queue message"
-              ariaKeyshortcuts={followUp === 'queue' ? modifiedShortcut : undefined}
+              ariaKeyshortcuts={primaryFollowUp === 'queue' ? modifiedShortcut : undefined}
               tooltip={
                 <span className="inline-flex items-center gap-1.5">
                   <span>Send after this reply</span>
-                  {followUp === 'queue' && followUpKeys}
+                  {primaryFollowUp === 'queue' && followUpKeys}
                 </span>
               }
               disabled={followUpDisabled}
@@ -244,11 +240,11 @@ function ComposerActionGroup({
                 primaryFollowUp === 'steer' ? primaryFollowUpClass : secondaryFollowUpClass
               }
               label="Steer current reply"
-              ariaKeyshortcuts={followUp === 'steer' ? modifiedShortcut : undefined}
+              ariaKeyshortcuts={primaryFollowUp === 'steer' ? modifiedShortcut : undefined}
               tooltip={
                 <span className="inline-flex items-center gap-1.5">
                   <span>Guide the current reply</span>
-                  {followUp === 'steer' && followUpKeys}
+                  {primaryFollowUp === 'steer' && followUpKeys}
                 </span>
               }
               disabled={followUpDisabled}

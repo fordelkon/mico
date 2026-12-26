@@ -20,6 +20,7 @@ type EligibleModel = ModelEntry & {
 type ChatModelSelectorProps = {
   disabled?: boolean
   library: ProviderCatalog | null
+  onConfigureProvider?: () => void
   onSelect: (modelId: string) => void
   selectedModelId?: string | null
   triggerVariant?: 'ghost' | 'outline'
@@ -82,6 +83,7 @@ function getEligibleModels(library: ProviderCatalog | null): EligibleModel[] {
 function ChatModelSelector({
   disabled = false,
   library,
+  onConfigureProvider,
   onSelect,
   selectedModelId,
   triggerVariant = 'ghost'
@@ -96,6 +98,22 @@ function ChatModelSelector({
     [currentModelId, eligibleModels]
   )
   const isOutline = triggerVariant === 'outline'
+
+  if (library && !eligibleModels.length && onConfigureProvider) {
+    return (
+      <Button
+        className="h-7 min-w-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-brand-ink"
+        disabled={disabled}
+        ink={false}
+        type="button"
+        variant="ghost"
+        onClick={onConfigureProvider}
+      >
+        <BoxesIcon aria-hidden="true" className="size-4 shrink-0" />
+        <span className="truncate">Configure provider</span>
+      </Button>
+    )
+  }
 
   const triggerButton = (
     <Button

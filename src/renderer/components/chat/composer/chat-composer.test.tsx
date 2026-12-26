@@ -4,10 +4,12 @@ import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/wind
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { ChatAPI, ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useReadingEditor } from '../../settings/appearances/reading-preferences'
+import { ToolPermissionCard } from '../conversation/tools/tool-permission-card'
 import { stubBrowserEditCommands } from './__tests__/test-helpers/browser-edit-commands'
 import { ChatComposer } from './chat-composer'
 import { chatComposerDrafts, composerDraftKey } from './draft/composer-drafts'
@@ -201,6 +203,139 @@ function renderWorkspaceComposer(
 }
 
 describe('ChatComposer', () => {
+  it('user starts without models when setup is available, then configuring a provider preserves the draft', async () => {
+    const user = userEvent.setup()
+    const configure = vi.fn<() => void>()
+    stubComposerApi(async () => createProviderLibraryFixture({ models: [], selectedModelId: null }))
+    renderWithLibrary(<ChatComposer {...props} onConfigureProvider={configure} />)
+    await user.type(screen.getByRole('textbox'), 'Keep this draft')
+    await user.click(await screen.findByRole('button', { name: 'Configure provider' }))
+    expect(configure).toHaveBeenCalledOnce()
+    expect(screen.getByRole('textbox')).toHaveValue('Keep this draft')
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+  })
+
+  it('user starts a chat when the folder is offline, then the picker flags it before sending', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn<typeof props.onSend>().mockResolvedValue(true)
+    renderWorkspaceComposer({
+      projectUnavailable: true,
+      projectLabel: 'Offline folder',
+      projects: [
+        {
+          id: 'project-1',
+          name: 'Offline folder',
+          rootPath: '/offline',
+          available: false,
+          isDefault: true
+        }
+      ],
+      onSend
+    })
+    await waitForModelButton('Qwen 3 8B')
+    expect(screen.getByRole('alert')).toHaveTextContent(/workspace is unavailable/i)
+    await user.type(screen.getByRole('textbox'), 'Keep this draft{Enter}')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Workspace: Offline folder' }))
+    const folder = screen.getByRole('option', { name: /Offline folder/ })
+    expect(folder).toBeDisabled()
+    expect(folder).toHaveTextContent('Unavailable')
+  })
+
+  it('user edits a command when approval is in the composer, then Ctrl+Enter only approves the edited command once', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const onQueue = vi.fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onQueue']>>()
+    const approvalId = '00000000-0000-4000-8000-000000000001'
+    renderWithLibrary(
+      <ChatComposer
+        {...props}
+        mode="stop"
+        onQueue={onQueue}
+        approval={
+          <ToolPermissionCard
+            isActive
+            onRespond={respond}
+            permission={{
+              approvalId,
+              toolCallId: 'bash-1',
+              toolName: 'Bash',
+              cwd: '/workspace',
+              input: { command: 'echo original' },
+              reason: 'Review command.',
+              state: 'pending'
+            }}
+          />
+        }
+      />
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Follow up')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const editor = screen.getByLabelText('Edit command')
+    await user.clear(editor)
+    await user.type(editor, 'echo revised')
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true, keyCode: 229 })
+    expect(respond).not.toHaveBeenCalled()
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true, repeat: true })
+    expect(respond).toHaveBeenCalledExactlyOnceWith({
+      approvalId,
+      decision: 'modify_and_allow',
+      modifiedInput: { command: 'echo revised' }
+    })
+    expect(onQueue).not.toHaveBeenCalled()
+  })
+
+  it('user prefers steering when a reply is starting, then Queue never claims the steering shortcut', async () => {
+    const user = userEvent.setup()
+    const { result } = renderHook(useReadingEditor)
+    const original = result.current.preferences.followUp
+    const onQueue = vi.fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onQueue']>>()
+    const onSteer = vi
+      .fn<NonNullable<React.ComponentProps<typeof ChatComposer>['onSteer']>>()
+      .mockResolvedValue(true)
+    act(() => result.current.save({ followUp: 'steer' }))
+    try {
+      const { rerender } = renderWithLibrary(
+        <ChatComposer {...props} mode="stop" onQueue={onQueue} />
+      )
+      await user.type(screen.getByRole('textbox'), 'Correct the reply')
+      expect(screen.getByRole('button', { name: 'Queue message' })).not.toHaveTextContent('↵')
+      await user.keyboard('{Control>}{Enter}{/Control}')
+      expect(onQueue).not.toHaveBeenCalled()
+      rerenderWithLibrary(
+        rerender,
+        <ChatComposer {...props} mode="stop" onQueue={onQueue} onSteer={onSteer} />
+      )
+      expect(screen.getByRole('button', { name: 'Steer current reply' })).toHaveTextContent('↵')
+      fireEvent.keyDown(screen.getByRole('textbox'), { ctrlKey: true, key: 'Enter', repeat: true })
+      expect(onSteer).not.toHaveBeenCalled()
+      await user.keyboard('{Control>}{Enter}{/Control}')
+      expect(onSteer).toHaveBeenCalledOnce()
+      expect(onQueue).not.toHaveBeenCalled()
+    } finally {
+      act(() => result.current.save({ followUp: original }))
+    }
+  })
+
+  it('user keeps typing when stopping fails, then retrying the stop preserves the next draft', async () => {
+    const user = userEvent.setup()
+    const onStop = vi.fn<() => void>()
+    const onSend = vi.fn<typeof props.onSend>().mockResolvedValue(true)
+    const blocked = { ...props, mode: 'disabled' as const, onStop, onSend }
+    const { rerender } = renderWithLibrary(<ChatComposer {...blocked} stopState="stopping" />)
+    expect(screen.getByRole('status')).toHaveTextContent(/stopp/i)
+    await user.type(screen.getByRole('textbox'), 'Keep this draft')
+    rerenderWithLibrary(rerender, <ChatComposer {...blocked} stopState="failed" />)
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm/i)
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Retry stop' }))
+    expect(onStop).toHaveBeenCalledOnce()
+    expect(screen.getByRole('textbox')).toHaveValue('Keep this draft')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('user switches models when capability refresh fails, then sending waits for selection and the error identifies the refresh', async () => {
     const user = userEvent.setup()
     const selected = Promise.withResolvers<void>()

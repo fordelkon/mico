@@ -1,4 +1,4 @@
-import { Alert } from '@mico/ui'
+import { Alert, Button } from '@mico/ui'
 import {
   type ChatActiveSessionSlice,
   type ChatCompactionState,
@@ -35,6 +35,8 @@ const SubscribedChatMessageList = React.lazy(async () => {
 })
 
 type ChatMainProps = {
+  onConfigureProvider?: () => void
+  loadingTitle?: string
   reloadConversation?: (id: string) => void
   session: ChatActiveSessionSlice
   responses: ChatResponseSlice
@@ -42,6 +44,8 @@ type ChatMainProps = {
 }
 
 function ChatMain({
+  onConfigureProvider,
+  loadingTitle,
   session,
   responses,
   compactions,
@@ -68,7 +72,9 @@ function ChatMain({
   const draftBranchId = session.activeConversation?.branchId
   const branchKey = JSON.stringify([conversationId, draftBranchId])
   const activeProjectId = session.activeProject?.id ?? null
-  const hasWorkspaceDock = Boolean(conversationId || activeProjectId)
+  const switching =
+    !!session.pendingConversationId && session.pendingConversationId !== conversationId
+  const hasWorkspaceDock = !switching && Boolean(conversationId || activeProjectId)
   const pendingApprovals = usePendingApprovals(
     isActiveResponse && conversationId ? session.transcript : null
   )
@@ -213,6 +219,15 @@ function ChatMain({
         ) : undefined
       }
       canAddProject={!session.activeConversation}
+      onConfigureProvider={onConfigureProvider}
+      projectUnavailable={!session.activeConversation && session.activeProject?.available === false}
+      stopState={
+        responses.response.status === 'settling'
+          ? 'stopping'
+          : responses.response.status === 'error' && responses.response.stopFailed
+            ? 'failed'
+            : undefined
+      }
       draftBranchId={draftBranchId}
       draftConversationId={conversationId}
       focusKey={session.composerFocusKey + focusAfterClose}
@@ -252,6 +267,24 @@ function ChatMain({
     openWorkspaceDock('context')
   }, [openWorkspaceDock])
 
+  if (switching) {
+    return (
+      <div
+        ref={chatPaperRef}
+        className="chat-paper paper-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <div
+          className="workspace-header-safe flex h-12 shrink-0 items-center px-5 text-[13px] font-medium"
+          role="status"
+        >
+          <span className="truncate">{loadingTitle ?? 'Opening conversation…'}</span>
+        </div>
+        <TranscriptSkeleton />
+      </div>
+    )
+  }
+
+  const failedId = session.failedConversationId
   return (
     <div
       ref={chatPaperRef}
@@ -285,6 +318,17 @@ function ChatMain({
                 <CircleAlertIcon className="size-3.5" />
               </span>
               <p className="min-w-0 flex-1 leading-snug">{session.activationError}</p>
+              {failedId && (
+                <Button
+                  ink={false}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                  onClick={() => session.selectConversation(failedId)}
+                >
+                  Retry
+                </Button>
+              )}
             </Alert>
           </div>
         )}

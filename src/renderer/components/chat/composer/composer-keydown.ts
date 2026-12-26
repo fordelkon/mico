@@ -133,7 +133,7 @@ function handleComposerKeyDown(
     (context.followUp === 'queue' ? context.canQueue : context.canSteer)
   ) {
     event.preventDefault()
-    context.onSubmitFollowUp(context.followUp)
+    if (!event.repeat) context.onSubmitFollowUp(context.followUp)
     return
   }
 
@@ -147,7 +147,7 @@ function handleComposerKeyDown(
     context.canSubmitDraft
   ) {
     event.preventDefault()
-    context.onSubmit()
+    if (!event.repeat) context.onSubmit()
   }
 }
 
