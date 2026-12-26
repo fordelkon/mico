@@ -406,6 +406,59 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     ).toBe(false)
   })
 
+  it('user sets worker options on a batch when spawning, then errors identify which fields belong inside agents', () => {
+    const limits = {
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask',
+      maxSteps: 5,
+      timeoutMs: 60_000,
+      background: true
+    }
+    const options = {
+      role: 'coder',
+      title: 'Update parser',
+      premises: [{ kind: 'checked', source: 'parser.ts', claim: 'The parser is exported.' }],
+      contextMode: 'isolated',
+      isolationMode: 'worktree',
+      mergePolicy: 'manual',
+      outputFormat: 'json',
+      ownedPaths: ['parser.ts'],
+      verifyCommand: 'pnpm test'
+    }
+    const task = 'Handle missing values'
+    const rejected = SpawnAgentInputSchema.safeParse({ ...limits, ...options, agents: [{ task }] })
+    const issue = rejected.error?.issues[0]
+    expect(issue?.path).toEqual(['agents'])
+    for (const key of Object.keys(options)) expect(issue?.message).toContain(key)
+
+    const batch = { ...limits, agents: [{ task, ...options }, { task: 'Review parser tests' }] }
+    expect(SpawnAgentInputSchema.parse(batch)).toEqual(batch)
+    const single = { ...limits, task, ...options }
+    expect(SpawnAgentInputSchema.parse(single)).toEqual(single)
+  })
+
+  it('user inspects an uncapped worker when it reports progress, then only its snapshot accepts zero limits', () => {
+    const budget = {
+      stepsUsed: 37,
+      maxSteps: 0,
+      toolCallsUsed: 73,
+      maxToolCalls: 0,
+      inputTokensUsed: 500,
+      maxInputTokens: 64_000,
+      elapsedMs: 75_000,
+      timeoutMs: 600_000
+    }
+    expect(SubagentBudgetSnapshotSchema.parse(budget)).toEqual(budget)
+    for (const key of ['maxSteps', 'maxToolCalls']) {
+      expect(SubagentBudgetSnapshotSchema.safeParse({ ...budget, [key]: -1 }).success).toBe(false)
+      const profile = { ...DEFAULT_SUBAGENT_PROFILES.coder, [key]: 0 }
+      expect(SubagentProfileSchema.safeParse(profile).success).toBe(false)
+    }
+    const assignment = { task: 'Update the parser', maxSteps: 0 }
+    expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(false)
+    expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(false)
+  })
+
   it('user imports pure types from root and schemas from subpath when compiling, then inferred schema types match exactly', () => {
     expectTypeOf<z.infer<typeof SerializedIpcErrorSchema>>().toEqualTypeOf<SerializedIpcError>()
     expectTypeOf<z.infer<typeof AgentHostCommandSchema>>().toEqualTypeOf<AgentHostCommand>()

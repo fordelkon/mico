@@ -5,6 +5,8 @@ import type { ApprovalMode, SandboxMode } from './permissions'
 
 /** Hard cap matching the Microsoft multi-agent handoff cliff (>4 handoffs degrades reliability). */
 const MAX_DELEGATION_DEPTH = 4
+/** Concurrent workers per session, independent of the optional per-turn start limit. */
+const DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS = 8
 /** Bounded per-session LRU capacity for resumable subagent worker snapshots. */
 const MAX_RESUMABLE_WORKERS = 8
 /** Upper bounds for a single assignment, including overrides requested by the model. */
@@ -140,8 +142,10 @@ type SubagentUsage = {
 
 type SubagentBudgetSnapshot = {
   stepsUsed: number
+  /** Zero means the worker has no step limit. */
   maxSteps: number
   toolCallsUsed: number
+  /** Zero means the worker has no tool call limit. */
   maxToolCalls: number
   inputTokensUsed: number
   maxInputTokens: number
@@ -572,6 +576,7 @@ export {
   BUILTIN_SUBAGENT_PROFILES,
   BUILTIN_SUBAGENT_ROLES,
   canDelegateAtDepth,
+  DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
   DEFAULT_SUBAGENT_PROFILES,
   formatSubagentProgress,
   hasMutatingSubagentTool,

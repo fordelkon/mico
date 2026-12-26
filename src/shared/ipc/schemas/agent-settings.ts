@@ -238,13 +238,16 @@ const role = z.strictObject({
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(2000)
 })
+const workerStarts = z.int().min(1).max(500)
 const workerSteps = z.int().min(2).max(MAX_SUBAGENT_STEPS)
 const workerSeconds = z.int().min(5).max(MAX_SUBAGENT_TIMEOUT_SECONDS)
 const AgentResearchSchema = z.strictObject({
   workerTokens: z.int().min(0).max(2000000).default(0),
   consecutiveFailures: z.int().min(0).max(6).default(0),
   enabled: z.boolean().default(true),
-  tasks: z.int().min(1).max(6).default(6),
+  limitWorkerStarts: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitWorkerStarts),
+  tasks: workerStarts.default(DEFAULT_AGENT_SETTINGS.research.tasks),
+  limitCoderSteps: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitCoderSteps),
   steps: workerSteps.default(DEFAULT_AGENT_SETTINGS.research.steps),
   timeout: workerSeconds.default(DEFAULT_AGENT_SETTINGS.research.timeout),
   allowFork: z.boolean().default(true),
@@ -256,7 +259,9 @@ const AgentResearchPatchSchema = z.strictObject({
   workerTokens: z.int().min(0).max(2000000).optional(),
   consecutiveFailures: z.int().min(0).max(6).optional(),
   enabled: z.boolean().optional(),
-  tasks: z.int().min(1).max(6).optional(),
+  limitWorkerStarts: z.boolean().optional(),
+  tasks: workerStarts.optional(),
+  limitCoderSteps: z.boolean().optional(),
   steps: workerSteps.optional(),
   timeout: workerSeconds.optional(),
   allowFork: z.boolean().optional(),

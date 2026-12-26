@@ -17,14 +17,31 @@ import { AgentSettingsPatchSchema } from './preferences'
 import { SystemSettingsResultSchema } from './system-settings'
 
 describe('AgentSettingsSchema safe defaults', () => {
+  it('user loads earlier worker settings when upgrading, then both caps stay off until explicitly enabled', () => {
+    const legacy = { tasks: 3, steps: 5, timeout: 120 }
+    const { research } = AgentSettingsSchema.parse({ research: legacy })
+    expect(research).toMatchObject({
+      ...legacy,
+      limitWorkerStarts: false,
+      limitCoderSteps: false
+    })
+    const enabled = { limitWorkerStarts: true, limitCoderSteps: true }
+    const patch = AgentSettingsPatchSchema.parse({ research: enabled })
+    const saved = AgentSettingsSchema.parse({ research: { ...research, ...patch.research } })
+    expect(saved.research).toMatchObject({ ...legacy, ...enabled })
+    const update = AgentSettingsPatchSchema.parse({ research: { limitCoderSteps: false } })
+    expect(update.research).toEqual({ limitCoderSteps: false })
+  })
+
   it('user saves longer worker limits when editing settings, then both paths enforce the caps', () => {
     const defaults = AgentSettingsSchema.parse({})
     expect(defaults.research).toMatchObject({ steps: 24, timeout: 600 })
-    const research = { steps: 64, timeout: 1_800 }
+    const research = { limitWorkerStarts: true, tasks: 12, steps: 64, timeout: 1_800 }
     const patch = AgentSettingsPatchSchema.parse({ research })
     expect(AgentSettingsSchema.parse(patch).research).toMatchObject(research)
     for (const schema of [AgentSettingsSchema, AgentSettingsPatchSchema]) {
       expect(schema.safeParse({ research: { steps: 65 } }).success).toBe(false)
+      expect(schema.safeParse({ research: { tasks: 501 } }).success).toBe(false)
       expect(schema.safeParse({ research: { timeout: 1_801 } }).success).toBe(false)
       expect(schema.parse({ research: { steps: 5, timeout: 120 } }).research).toMatchObject({
         steps: 5,

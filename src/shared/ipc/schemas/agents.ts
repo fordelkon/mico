@@ -45,7 +45,8 @@ const AgentsGetRunDetailResponseSchema = z.strictObject({
   run: SubagentRunRecordSchema,
   events: z.array(SubagentEventRecordSchema),
   transcript: z.array(SubagentTranscriptPartSchema).max(200).optional(),
-  hasHistory: z.boolean()
+  hasHistory: z.boolean(),
+  resumeUnavailableReason: z.string().trim().min(1).max(MAX_AGENT_REASON_CHARS).optional()
 })
 
 const AgentsSteerRequestSchema = SendAgentInputSchema.extend({ sessionId: SessionIdSchema })

@@ -188,9 +188,9 @@ const SubagentUsageSchema = z.strictObject({
 
 const SubagentBudgetSnapshotSchema = z.strictObject({
   stepsUsed: z.number().int().nonnegative(),
-  maxSteps: z.number().int().positive(),
+  maxSteps: z.number().int().nonnegative(),
   toolCallsUsed: z.number().int().nonnegative(),
-  maxToolCalls: z.number().int().positive(),
+  maxToolCalls: z.number().int().nonnegative(),
   inputTokensUsed: z.number().int().nonnegative(),
   maxInputTokens: z.number().int().positive(),
   elapsedMs: z.number().int().nonnegative(),
@@ -314,41 +314,52 @@ const SubagentControlCommandSchema = z.discriminatedUnion('action', [
   })
 ]) satisfies z.ZodType<SubagentControlCommand>
 
-const SpawnAgentSpecSchema = z.strictObject({
-  role: SubagentRoleIdSchema.optional(),
+const workerTask = z.string().trim().min(1).max(4_096)
+const workerOptions = {
+  role: SubagentRoleIdSchema.optional().describe('Available worker role. Defaults to explorer.'),
   title: z.string().trim().min(1).max(160).optional(),
-  task: z.string().trim().min(1).max(4_096),
   premises: z.array(SubagentPremiseSchema).max(16).optional(),
   contextMode: SubagentContextModeSchema.optional(),
   isolationMode: SubagentIsolationModeSchema.optional(),
-  sandboxMode: SandboxModeSchema.optional(),
-  approvalMode: ApprovalModeSchema.optional(),
   mergePolicy: SubagentMergeModeSchema.optional(),
   outputFormat: SubagentOutputFormatSchema.optional(),
-  ownedPaths: z.array(SubagentOwnedPathSchema).min(1).max(MAX_OWNED_PATHS).optional(),
-  verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
+  ownedPaths: z
+    .array(SubagentOwnedPathSchema)
+    .min(1)
+    .max(MAX_OWNED_PATHS)
+    .optional()
+    .describe('Exclusive workspace-relative paths required for a writable worker.'),
+  verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional()
+}
+
+// These restrictions can also be shared across a batch. The tighter limit wins.
+const workerLimits = {
+  sandboxMode: SandboxModeSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
   maxSteps: workerSteps.optional(),
   timeoutMs: workerTimeoutMs.optional()
+}
+
+const SpawnAgentSpecSchema = z.strictObject({
+  task: workerTask,
+  ...workerOptions,
+  ...workerLimits
 }) satisfies z.ZodType<SpawnAgentSpec>
 
 const SpawnAgentInputSchema = z
   .strictObject({
-    role: SubagentRoleIdSchema.optional(),
-    title: z.string().trim().min(1).max(160).optional(),
-    task: z.string().trim().min(1).max(4_096).optional(),
-    premises: z.array(SubagentPremiseSchema).max(16).optional(),
-    contextMode: SubagentContextModeSchema.optional(),
-    isolationMode: SubagentIsolationModeSchema.optional(),
-    sandboxMode: SandboxModeSchema.optional(),
-    approvalMode: ApprovalModeSchema.optional(),
-    mergePolicy: SubagentMergeModeSchema.optional(),
-    outputFormat: SubagentOutputFormatSchema.optional(),
-    ownedPaths: z.array(SubagentOwnedPathSchema).min(1).max(MAX_OWNED_PATHS).optional(),
-    verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
-    maxSteps: workerSteps.optional(),
-    timeoutMs: workerTimeoutMs.optional(),
-    agents: z.array(SpawnAgentSpecSchema).min(1).max(8).optional(),
-    background: z.boolean().optional()
+    task: workerTask.optional().describe('Assignment for one worker. Omit when using agents.'),
+    ...workerOptions,
+    ...workerLimits,
+    agents: z
+      .array(SpawnAgentSpecSchema)
+      .min(1)
+      .max(8)
+      .optional()
+      .describe(
+        'For a batch, put each task and its worker options inside agents. Only background, sandboxMode, approvalMode, maxSteps and timeoutMs can apply to the whole batch.'
+      ),
+    background: z.boolean().optional().describe('Request background execution when available.')
   })
   .superRefine((value, ctx) => {
     const hasSingleTask = value.task !== undefined
@@ -367,13 +378,30 @@ const SpawnAgentInputSchema = z
         message: 'Provide either task or agents, not both.'
       })
     }
+    if (hasBatch) {
+      // Group all misplaced fields so callers can repair the batch in one retry.
+      const misplaced = Object.entries(value)
+        .filter(([key, field]) => field !== undefined && Object.hasOwn(workerOptions, key))
+        .map(([key]) => key)
+      if (misplaced.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['agents'],
+          message: `Move ${misplaced.join(', ')} into the corresponding entries in agents.`
+        })
+      }
+    }
   }) satisfies z.ZodType<SpawnAgentInput>
 
 const SendAgentInputSchema = z.strictObject({
   runId: SubagentRunIdSchema,
   message: z.string().trim().min(1).max(4_096),
   wait: z.boolean().optional(),
-  timeoutMs: workerTimeoutMs.optional()
+  timeoutMs: workerTimeoutMs
+    .optional()
+    .describe(
+      'Limit how long to wait for the reply in milliseconds. The worker keeps its execution budget.'
+    )
 }) satisfies z.ZodType<SendAgentInput>
 
 const WaitAgentsInputSchema = z.strictObject({

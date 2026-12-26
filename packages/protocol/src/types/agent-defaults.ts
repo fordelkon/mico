@@ -152,7 +152,11 @@ type AgentResearchDefaults = {
   workerTokens: number
   consecutiveFailures: number
   enabled: boolean
+  /** Apply the saved tasks limit to worker starts and resumes in a turn. */
+  limitWorkerStarts: boolean
   tasks: number
+  /** Apply the saved step budget to coding workers as well as research workers. */
+  limitCoderSteps: boolean
   steps: number
   timeout: number
   allowFork: boolean
@@ -269,7 +273,9 @@ const DEFAULT_AGENT_SETTINGS: AgentSettingsDefaults = {
     workerTokens: 0,
     consecutiveFailures: 0,
     enabled: true,
+    limitWorkerStarts: false,
     tasks: 6,
+    limitCoderSteps: false,
     steps: 24,
     timeout: 600,
     allowFork: true,
