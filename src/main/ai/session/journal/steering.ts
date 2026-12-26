@@ -3,7 +3,7 @@ import {
   type SteeringReceipt,
   type TurnSteerRequest,
   TurnSteerRequestSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { canonicalJson } from '@main/data/canonical-json'
 import { visibleRuns } from '@main/data/sessions/branch-history'

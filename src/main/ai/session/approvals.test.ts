@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { type ToolPermissionData, ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
+import { type ToolPermissionData, ToolPermissionDataSchema } from '@mico/protocol/schemas'
 import { ToolApprovals } from './approvals'
 import { DurableApprovalStore } from './durable-approvals'
 import {
@@ -8,7 +8,7 @@ import {
   openSessionDatabase,
   removeTemporaryPaths,
   TEST_PROFILE
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const request = {
   ownerId: 'owner-1',

@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -77,5 +78,47 @@ describe('ProviderDatabase migrations', () => {
       capabilities: null,
       pricing: null
     })
+  })
+
+  it('user opens the provider database when the path is :memory:, then defaults seed with busy timeout and no disk files', async () => {
+    const database = new ProviderDatabase({ getUserDataPath: () => ':memory:' })
+    openDatabases.push(database)
+
+    await database.initialize()
+
+    expect(database.connection.pragma('busy_timeout', { simple: true })).toBe(5000)
+    expect(database.connection.prepare('SELECT id, kind, enabled FROM providers').all()).toEqual([
+      { id: 'ollama', kind: 'builtin', enabled: 0 }
+    ])
+    expect(
+      database.connection
+        .prepare('SELECT id, selected_model_id, selected_provider_id FROM provider_library_state')
+        .all()
+    ).toEqual([{ id: 1, selected_model_id: null, selected_provider_id: null }])
+    expect(existsSync(':memory:')).toBe(false)
+    expect(existsSync(join(':memory:', 'providers.db'))).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'user opens the provider database on POSIX when persisting to disk, then providers.db has 0o600 permissions and busy timeout',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'mico-provider-db-perms-'))
+      tempDirs.push(dir)
+      const database = new ProviderDatabase({ getUserDataPath: () => dir })
+      openDatabases.push(database)
+
+      await database.initialize()
+
+      expect(database.connection.pragma('busy_timeout', { simple: true })).toBe(5000)
+      const dbStat = await stat(join(dir, 'providers.db'))
+      expect(dbStat.mode & 0o777).toBe(0o600)
+    }
+  )
+
+  it('user initializes the provider database when no path provider is supplied, then initialization rejects explicitly', async () => {
+    const database = new ProviderDatabase()
+    await expect(database.initialize()).rejects.toThrow(
+      'Provider database requires getUserDataPath to be supplied.'
+    )
   })
 })

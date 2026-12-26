@@ -9,7 +9,7 @@ import {
   type MemoryRememberInput,
   type ToolApprovalRequest
 } from '@mico/coding-agent'
-import type { PermissionMode } from '@mico/coding-agent/contracts'
+import type { PermissionMode } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { Memories } from './index'

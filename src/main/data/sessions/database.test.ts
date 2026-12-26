@@ -22,4 +22,11 @@ describe('SessionDatabase', () => {
     expect(existsSync(':memory:')).toBe(false)
     expect(existsSync(join(':memory:', 'sessions.db'))).toBe(false)
   })
+
+  it('user initializes the session database when no path provider is supplied, then initialization rejects explicitly', async () => {
+    database = new SessionDatabase()
+    await expect(database.initialize()).rejects.toThrow(
+      'Session database requires getUserDataPath to be supplied.'
+    )
+  })
 })

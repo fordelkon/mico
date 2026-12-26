@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 
 import Database from 'better-sqlite3'
-import { app } from 'electron'
 
 import { SqliteDatabase } from '../sqlite-database'
 import { catalogMigrations } from './migrations'
@@ -12,7 +11,9 @@ type CatalogDatabaseDependencies = {
 }
 
 const defaultDependencies: Required<CatalogDatabaseDependencies> = {
-  getUserDataPath: () => app.getPath('userData'),
+  getUserDataPath: () => {
+    throw new Error('Catalog database requires getUserDataPath to be supplied.')
+  },
   openDatabase: (path) => new Database(path)
 }
 
@@ -42,7 +43,6 @@ class CatalogDatabase {
       migrations: catalogMigrations,
       migrationTable: 'catalog_schema_migrations',
       label: 'Catalog',
-      extraPragmas: ['busy_timeout = 5000', 'mmap_size = 0'],
       open: this.dependencies.openDatabase
     })
   }
@@ -58,5 +58,5 @@ class CatalogDatabase {
   }
 }
 
-export { CatalogDatabase }
 export type { CatalogDatabaseDependencies }
+export { CatalogDatabase }

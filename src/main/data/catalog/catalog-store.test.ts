@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-
-import { CatalogDatabase } from './database'
 import { CatalogStore } from './catalog-store'
+import { CatalogDatabase } from './database'
 
 let db: CatalogDatabase
 let store: CatalogStore
@@ -192,5 +191,12 @@ describe('CatalogStore SQLite MVCC + FTS5', () => {
     expect(store.listMcpServers()).toEqual([])
     expect(store.listMcpTools()).toEqual([])
     expect(store.searchMcpToolsFts('issue')).toEqual([])
+  })
+
+  it('user initializes the catalog database when no path provider is supplied, then initialization rejects explicitly', async () => {
+    const unconfigured = new CatalogDatabase()
+    await expect(unconfigured.initialize()).rejects.toThrow(
+      'Catalog database requires getUserDataPath to be supplied.'
+    )
   })
 })

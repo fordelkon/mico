@@ -5,7 +5,7 @@ import type { SessionDatabase } from '@main/data/sessions/database'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { AuthorizationLedger } from './authorization-ledger'
-import { openSessionDatabase, removeTemporaryPaths } from './test-helpers'
+import { openSessionDatabase, removeTemporaryPaths } from './__tests__/test-helpers'
 
 function insertSessionRow(database: SessionDatabase, sessionId: string): void {
   database.connection

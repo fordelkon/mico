@@ -11,7 +11,7 @@ import {
   type AutoPermissionClassifier,
   createAutoPermissionClassifier
 } from '@mico/coding-agent/auto-classifier'
-import type { PermissionResponse } from '@mico/coding-agent/contracts'
+import type { PermissionResponse } from '@mico/protocol'
 import {
   type AgentSettings,
   AgentSettingsSchema,
@@ -60,6 +60,7 @@ interface SessionHostOptions
 type DesktopSessions = Pick<
   SqliteSessionStore,
   | 'activeBranchId'
+  | 'countSessions'
   | 'createSession'
   | 'listSessions'
   | 'loadSession'
@@ -199,6 +200,9 @@ class SessionHost {
           const reads = ['Read', 'Grep', 'Glob', 'ReadToolResult', 'SearchMemory']
           return {
             ...base,
+            allowAutoApprovalClassifier: false,
+            readOnly: true,
+            permissionModeOverride: 'default',
             defaultPermissionMode: 'default',
             onlyBuiltInTools: reads.filter(
               (name) => !base.onlyBuiltInTools || base.onlyBuiltInTools.includes(name)
@@ -243,7 +247,12 @@ class SessionHost {
       runtime,
       requestApproval: (request, signal, emit) => {
         // Fail closed for unattended non-window runs (e.g. scheduled read-only tasks).
-        if (request.ownerId === 'scheduler') return Promise.resolve(false)
+        if (
+          this.scheduledReadonlySessions.has(request.sessionId) ||
+          request.ownerId === 'scheduler'
+        ) {
+          return Promise.resolve(false)
+        }
         return permissions.requestOutcome(request, signal, emit)
       }
     })

@@ -4,7 +4,7 @@ import { canonicalJson } from '@main/data/canonical-json'
 import { beginTx } from '@main/data/mvcc'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import type { PermissionResponse } from '@mico/coding-agent/contracts'
+import type { PermissionResponse } from '@mico/protocol'
 import * as z from 'zod'
 
 type PermissionSessionRule = NonNullable<PermissionResponse['sessionRule']>

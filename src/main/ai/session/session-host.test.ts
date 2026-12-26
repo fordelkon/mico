@@ -1,17 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import {
-  createFauxChatProvider,
-  fauxResponse,
-  fauxToolCall,
-  providerFinish
+  providerFinish,
+  type ChatProviderStreamInput,
+  type ProviderStreamPart
 } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import {
   ToolPermissionDataSchema,
   type TurnStartRequest,
   TurnStreamEventSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readUsage, SessionHost, type SessionHostOptions } from './index'
@@ -25,7 +24,7 @@ import {
   removeTemporaryPaths,
   runTurn,
   textReply
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 function createHost(options: SessionHostOptions): SessionHost {
   return new SessionHost({

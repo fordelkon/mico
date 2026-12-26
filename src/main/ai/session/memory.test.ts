@@ -4,7 +4,7 @@ import {
   ToolPermissionDataSchema,
   type TurnStartRequest,
   type TurnStreamEvent
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from '../memory'
 import { SessionHost } from './session-host'
@@ -17,7 +17,7 @@ import {
   removeTemporaryPaths,
   runTurn,
   textReply
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 async function* remember(): AsyncIterable<ProviderStreamPart> {
   yield {

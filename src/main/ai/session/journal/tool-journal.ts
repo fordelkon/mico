@@ -1,21 +1,17 @@
-import { createHash } from 'node:crypto'
-
-import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
-import * as z from 'zod'
+import { canonicalJson } from '@main/data/canonical-json'
+import { computeArtifactHandle } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type {
   ModelStepAccepted,
-  ToolExecutionStarted,
-  ToolExecutionSettled
+  ToolExecutionSettled,
+  ToolExecutionStarted
 } from '@mico/agent-core'
-import { canonicalJson } from '@main/data/canonical-json'
-import { computeArtifactHandle } from '@main/data/cas-blob-store'
-import { beginTx } from '@main/data/mvcc'
+import type { ChatProviderMessage } from '@mico/ai-providers'
+import { RECORD_TASK_PROGRESS, TaskProgressSchema, toStoredToolTrace } from '@mico/coding-agent'
+import * as z from 'zod'
 import {
   assertDigestMatches,
-  buildAgentStepDigestPayload,
   buildModelStepDigestPayload,
-  buildSteeringDigestPayload,
   buildToolLedgerDigestPayload,
   digest,
   normalizeUsage,
@@ -23,130 +19,19 @@ import {
   reconstructUsageFromRow
 } from './event-integrity'
 import type { RunRow, SessionEventLog } from './event-log'
-import { stripToolTracePresentation, toReplayAssistant } from './transcript'
+import { reconcileToolLedgerEntry } from './tool-journal-reconcile'
+import { replayToolJournalRun, verifyTurnSettlementDigests } from './tool-journal-replay'
 import {
-  RECORD_TASK_PROGRESS,
-  replayToolResults,
-  TaskProgressSchema,
-  toStoredToolTrace
-} from '@mico/coding-agent'
-
-type ReconcileToolOutcome = 'completed' | 'failed' | 'not_executed'
-
-type ReconcileToolExecutionInput = {
-  sessionId: string
-  runId: string
-  stepIndex: number
-  toolCallId: string
-  outcome: ReconcileToolOutcome
-  output?: string
-  note?: string
-  actor?: string
-}
-
-type ReconciledToolExecution = {
-  runId: string
-  stepIndex: number
-  toolCallId: string
-  toolName: string
-  state: 'reconciled_completed' | 'reconciled_failed' | 'reconciled_not_executed'
-  isError: boolean
-  outputBlobDigest: string | null
-  artifactHandle: string | null
-  reconcileNote: string | null
-  reconciledAt: number
-  reconciledBy: string
-}
-
-type ModelStepRow = {
-  step_index: number
-  source_kind: 'model_step' | 'agent_step'
-  session_sequence: number
-  assistant_blob_digest: string
-  input_tokens: number | null
-  output_tokens: number | null
-  reasoning_tokens: number | null
-  cached_input_tokens: number | null
-  cache_write_tokens: number | null
-  total_tokens: number | null
-  continuation_prompt: string | null
-  payload_digest: string
-}
-
-type ToolLedgerRow = {
-  step_index: number
-  tool_call_id: string
-  call_ordinal: number
-  tool_name: string
-  state:
-    | 'accepted'
-    | 'started'
-    | 'settled'
-    | 'recorded'
-    | 'unknown_pending_reconcile'
-    | 'reconciled_completed'
-    | 'reconciled_failed'
-    | 'reconciled_not_executed'
-  is_error: number | null
-  result_blob_digest: string | null
-  result_handle: string | null
-  trace_meta_json: string | null
-  reconciliation_evidence_json: string | null
-  payload_digest: string | null
-  started_seq: number | null
-  started_at: number | null
-}
-
-type AppliedSteeringRow = {
-  session_id: string
-  id: string
-  request_id: string
-  text: string
-  applied_seq: number
-  payload_digest: string
-}
-
-/**
- * Normalized per-step provider usage. Every field is optional because providers
- * report what their protocol exposes; absent fields stay absent instead of
- * becoming zero.
- */
-const ModelStepUsageSchema = z.object({
-  cachedInputTokens: z.number().finite().nonnegative().optional(),
-  cacheWriteTokens: z.number().finite().nonnegative().optional(),
-  inputTokens: z.number().finite().nonnegative().optional(),
-  outputTokens: z.number().finite().nonnegative().optional(),
-  reasoningTokens: z.number().finite().nonnegative().optional(),
-  totalTokens: z.number().finite().nonnegative().optional()
-})
-
-const ReconciliationEvidenceSchema = z.object({
-  note: z.string().nullable().optional(),
-  actor: z.string().optional(),
-  outcome: z.enum(['completed', 'failed', 'not_executed']).optional()
-})
-
-function sha256Utf8(value: string): string {
-  return createHash('sha256').update(Buffer.from(value, 'utf8')).digest('hex')
-}
-
-function isPermissionDeniedResult(
-  toolName: string,
-  output: string,
-  errorKind: string | undefined
-): boolean {
-  if (errorKind === 'denied') return true
-  return (
-    output ===
-    `Permission denied by the user for ${toolName}. The operation was not executed. Do not repeat this operation during this turn.`
-  )
-}
-
-function parseReconcileNote(evidenceJson: string | null): string | null {
-  if (!evidenceJson) return null
-  const parsed = ReconciliationEvidenceSchema.safeParse(JSON.parse(evidenceJson))
-  return parsed.success ? (parsed.data.note ?? null) : null
-}
+  isPermissionDeniedResult,
+  type ModelStepRow,
+  ModelStepUsageSchema,
+  type ReconciledToolExecution,
+  type ReconcileToolExecutionInput,
+  type ReconcileToolOutcome,
+  sha256Utf8,
+  type ToolLedgerRow
+} from './tool-journal-types'
+import { stripToolTracePresentation } from './transcript'
 
 class SessionToolJournal {
   constructor(
@@ -537,423 +422,15 @@ class SessionToolJournal {
 
   /** Verifies ADR-002 payload digests on settled tool ledger rows for a failed/interrupted turn during recovery inspection. */
   verifyTurnSettlementDigests(turnId: string): void {
-    const rows = this.database.connection
-      .prepare<[string], ToolLedgerRow>(
-        `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
-                result_blob_digest, result_handle, trace_meta_json,
-                reconciliation_evidence_json, payload_digest, started_seq, started_at
-         FROM tool_ledger
-         WHERE turn_id = ? AND state = 'settled'`
-      )
-      .all(turnId)
-    const blobs = this.log.blobs
-    for (const row of rows) {
-      if (!row.payload_digest)
-        throw new Error('Runtime event payload digest does not match its stored value.')
-      assertDigestMatches(
-        buildToolLedgerDigestPayload({
-          stepIndex: row.step_index,
-          toolCallId: row.tool_call_id,
-          toolName: row.tool_name,
-          isError: row.is_error === 1,
-          resultBlobDigest: row.result_blob_digest,
-          resultHandle: row.result_handle,
-          traceMetaJson: row.trace_meta_json
-        }),
-        row.payload_digest
-      )
-      if (row.result_blob_digest) {
-        readVerifiedBlob(blobs, row.result_blob_digest)
-      }
-    }
+    verifyTurnSettlementDigests(this.database, this.log.blobs, turnId)
   }
 
   reconcile(input: ReconcileToolExecutionInput): ReconciledToolExecution {
-    const db = this.database.connection
-    const row = db
-      .prepare<
-        [string, string, number, string],
-        {
-          run_id: string
-          step_index: number
-          tool_call_id: string
-          session_id: string
-          turn_id: string
-          tool_name: string
-          state: string
-        }
-      >(
-        `SELECT run_id, step_index, tool_call_id, session_id, turn_id, tool_name, state
-         FROM tool_ledger
-         WHERE session_id = ? AND run_id = ? AND step_index = ? AND tool_call_id = ?`
-      )
-      .get(input.sessionId, input.runId, input.stepIndex, input.toolCallId)
-    if (!row) throw new Error('Tool execution record does not exist.')
-    if (row.state !== 'unknown_pending_reconcile' && row.state !== 'started') {
-      throw new Error('Tool execution does not require reconciliation.')
-    }
-
-    const now = this.log.now()
-    const actor = input.actor ?? 'user'
-    const txId = beginTx(db, {
-      sessionId: input.sessionId,
-      actor,
-      op: 'reconcile_tool_execution',
-      now
-    })
-    const nextState: ReconciledToolExecution['state'] =
-      input.outcome === 'completed'
-        ? 'reconciled_completed'
-        : input.outcome === 'failed'
-          ? 'reconciled_failed'
-          : 'reconciled_not_executed'
-    const isError = input.outcome !== 'completed'
-
-    let outputBlobDigest: string | null = null
-    let artifactHandle: string | null = null
-    if (input.output !== undefined) {
-      const outputBlob = this.log.blobs.putText(input.output, {
-        encoding: 'utf-8',
-        txId,
-        now
-      })
-      outputBlobDigest = outputBlob.digest
-      artifactHandle = computeArtifactHandle(input.output)
-      this.log.artifacts.put(input.sessionId, artifactHandle, input.output, {
-        runId: input.runId,
-        toolCallId: input.toolCallId,
-        toolName: row.tool_name,
-        kind: isError ? 'tool_error' : 'tool_output',
-        txId,
-        now
-      })
-    }
-
-    const evidenceJson = canonicalJson({
-      note: input.note ?? null,
-      actor,
-      outcome: input.outcome
-    })
-    const reconcileDigest = digest(
-      canonicalJson({
-        runId: input.runId,
-        stepIndex: input.stepIndex,
-        toolCallId: input.toolCallId,
-        state: nextState,
-        note: input.note ?? null,
-        outputBlobDigest
-      })
-    )
-
-    db.prepare(
-      `UPDATE tool_ledger
-       SET state = ?,
-           is_error = ?,
-           result_blob_digest = COALESCE(?, result_blob_digest),
-           result_handle = COALESCE(?, result_handle),
-           reconciliation_evidence_json = ?,
-           payload_digest = ?,
-           reconciled_at = ?,
-           reconciled_by = ?,
-           updated_tx = ?
-       WHERE run_id = ? AND step_index = ? AND tool_call_id = ?`
-    ).run(
-      nextState,
-      isError ? 1 : 0,
-      outputBlobDigest,
-      artifactHandle,
-      evidenceJson,
-      reconcileDigest,
-      now,
-      actor,
-      txId,
-      input.runId,
-      input.stepIndex,
-      input.toolCallId
-    )
-
-    const appended = this.log.appendNode({
-      sessionId: input.sessionId,
-      runId: input.runId,
-      turnId: row.turn_id,
-      kind: 'tool_execution_reconciled',
-      payloadDigest: reconcileDigest,
-      blobDigest: outputBlobDigest,
-      actor,
-      txId,
-      createdAt: now
-    })
-    db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, input.sessionId)
-
-    this.log.recordAudit({
-      txId,
-      sessionId: input.sessionId,
-      branchId: appended.branchId,
-      runId: input.runId,
-      actor,
-      action: 'tool_execution_reconciled',
-      targetKind: 'tool_call',
-      targetId: input.toolCallId,
-      details: {
-        stepIndex: input.stepIndex,
-        state: nextState,
-        note: input.note ?? null
-      },
-      now
-    })
-
-    return {
-      runId: input.runId,
-      stepIndex: input.stepIndex,
-      toolCallId: input.toolCallId,
-      toolName: row.tool_name,
-      state: nextState,
-      isError,
-      outputBlobDigest,
-      artifactHandle,
-      reconcileNote: input.note ?? null,
-      reconciledAt: now,
-      reconciledBy: actor
-    }
+    return reconcileToolLedgerEntry(this.database, this.log, input)
   }
 
   replay(runId: string): ChatProviderMessage[] {
-    const db = this.database.connection
-    const blobs = this.log.blobs
-    const stepRows = db
-      .prepare<[string], ModelStepRow>(
-        `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
-                input_tokens, output_tokens, reasoning_tokens,
-                cached_input_tokens, cache_write_tokens, total_tokens,
-                continuation_prompt, payload_digest
-         FROM model_steps
-         WHERE run_id = ?
-         ORDER BY session_sequence ASC`
-      )
-      .all(runId)
-
-    const hasAccepted = stepRows.some((row) => row.source_kind === 'model_step')
-    if (!hasAccepted) {
-      return this.log.getRunReplaySteps(runId)
-    }
-
-    const ledgerRows = db
-      .prepare<[string], ToolLedgerRow>(
-        `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
-                result_blob_digest, result_handle, trace_meta_json,
-                reconciliation_evidence_json, payload_digest, started_seq, started_at
-         FROM tool_ledger
-         WHERE run_id = ?
-         ORDER BY step_index ASC, call_ordinal ASC`
-      )
-      .all(runId)
-
-    const settledByKey = new Map<string, ChatProviderToolResultPart>()
-    const startedKeys = new Set<string>()
-    const recordedByStep = new Map<number, ChatProviderToolResultPart[]>()
-
-    for (const row of ledgerRows) {
-      const key = `${row.step_index}:${row.tool_call_id}`
-      if (
-        row.started_seq !== null ||
-        row.state === 'started' ||
-        row.state === 'unknown_pending_reconcile'
-      ) {
-        startedKeys.add(key)
-      }
-      if (row.state === 'settled') {
-        if (!row.payload_digest || !row.result_blob_digest)
-          throw new Error('Runtime event payload digest does not match its stored value.')
-        assertDigestMatches(
-          buildToolLedgerDigestPayload({
-            stepIndex: row.step_index,
-            toolCallId: row.tool_call_id,
-            toolName: row.tool_name,
-            isError: row.is_error === 1,
-            resultBlobDigest: row.result_blob_digest,
-            resultHandle: row.result_handle,
-            traceMetaJson: row.trace_meta_json
-          }),
-          row.payload_digest
-        )
-        const output = readVerifiedBlob(blobs, row.result_blob_digest)
-        if (!settledByKey.has(key)) {
-          settledByKey.set(key, {
-            type: 'tool-result',
-            toolCallId: row.tool_call_id,
-            toolName: row.tool_name,
-            output,
-            isError: row.is_error === 1
-          })
-        }
-      } else if (row.state === 'recorded') {
-        if (!row.payload_digest || !row.result_blob_digest)
-          throw new Error('Runtime event payload digest does not match its stored value.')
-        assertDigestMatches(
-          buildToolLedgerDigestPayload({
-            stepIndex: row.step_index,
-            toolCallId: row.tool_call_id,
-            toolName: row.tool_name,
-            isError: row.is_error === 1,
-            resultBlobDigest: row.result_blob_digest,
-            resultHandle: row.result_handle,
-            traceMetaJson: row.trace_meta_json
-          }),
-          row.payload_digest
-        )
-        const output = readVerifiedBlob(blobs, row.result_blob_digest)
-        const list = recordedByStep.get(row.step_index) ?? []
-        list.push({
-          type: 'tool-result',
-          toolCallId: row.tool_call_id,
-          toolName: row.tool_name,
-          output,
-          isError: row.is_error === 1
-        })
-        recordedByStep.set(row.step_index, list)
-      } else if (
-        row.state === 'reconciled_completed' ||
-        row.state === 'reconciled_failed' ||
-        row.state === 'reconciled_not_executed'
-      ) {
-        if (settledByKey.has(key)) continue
-        const hydratedOutput = row.result_blob_digest
-          ? readVerifiedBlob(blobs, row.result_blob_digest)
-          : undefined
-        const reconcileNote = parseReconcileNote(row.reconciliation_evidence_json)
-        const fallbackOutput =
-          reconcileNote ??
-          (row.state === 'reconciled_completed'
-            ? 'Tool execution was reconciled as completed.'
-            : row.state === 'reconciled_failed'
-              ? 'Tool execution was reconciled as failed.'
-              : 'Tool execution was reconciled as not executed.')
-        settledByKey.set(key, {
-          type: 'tool-result',
-          toolCallId: row.tool_call_id,
-          toolName: row.tool_name,
-          output: hydratedOutput ?? fallbackOutput,
-          isError: row.is_error === 1 || row.state !== 'reconciled_completed'
-        })
-      }
-    }
-
-    const steeringRows = db
-      .prepare<[string], AppliedSteeringRow>(
-        `SELECT session_id, id, request_id, text, applied_seq, payload_digest
-         FROM turn_steering
-         WHERE run_id = ? AND status = 'applied' AND applied_seq IS NOT NULL
-         ORDER BY applied_seq ASC`
-      )
-      .all(runId)
-
-    type TimelineEntry =
-      | {
-          seq: number
-          kind: 'model_step'
-          stepIndex: number
-          assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
-          continuationPrompt: string | null
-        }
-      | {
-          seq: number
-          kind: 'agent_step'
-          stepIndex: number
-          assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
-          continuationPrompt: string | null
-        }
-      | {
-          seq: number
-          kind: 'steering_applied'
-          text: string
-        }
-
-    const timeline: TimelineEntry[] = []
-    for (const row of stepRows) {
-      const assistantJson = readVerifiedBlob(blobs, row.assistant_blob_digest)
-      if (row.source_kind === 'model_step') {
-        assertDigestMatches(
-          buildModelStepDigestPayload({
-            stepIndex: row.step_index,
-            assistantJson,
-            usage: reconstructUsageFromRow(row)
-          }),
-          row.payload_digest
-        )
-        // SAFETY: assistant_blob_digest stores a validated assistant ChatProviderMessage.
-        const assistant = JSON.parse(assistantJson) as Extract<
-          ChatProviderMessage,
-          { role: 'assistant' }
-        >
-        timeline.push({
-          seq: row.session_sequence,
-          kind: 'model_step',
-          stepIndex: row.step_index,
-          assistant,
-          continuationPrompt: row.continuation_prompt
-        })
-      } else {
-        assertDigestMatches(
-          buildAgentStepDigestPayload({
-            stepIndex: row.step_index,
-            assistantJson,
-            continuationPrompt: row.continuation_prompt
-          }),
-          row.payload_digest
-        )
-        // SAFETY: assistant_blob_digest stores a validated assistant ChatProviderMessage.
-        const assistant = JSON.parse(assistantJson) as Extract<
-          ChatProviderMessage,
-          { role: 'assistant' }
-        >
-        timeline.push({
-          seq: row.session_sequence,
-          kind: 'agent_step',
-          stepIndex: row.step_index,
-          assistant,
-          continuationPrompt: row.continuation_prompt
-        })
-      }
-    }
-
-    for (const item of steeringRows) {
-      assertDigestMatches(
-        buildSteeringDigestPayload({
-          sessionId: item.session_id,
-          requestId: item.request_id,
-          id: item.id,
-          text: item.text
-        }),
-        item.payload_digest
-      )
-      timeline.push({
-        seq: item.applied_seq,
-        kind: 'steering_applied',
-        text: item.text
-      })
-    }
-
-    timeline.sort((left, right) => left.seq - right.seq)
-
-    const messages: ChatProviderMessage[] = []
-    for (const entry of timeline) {
-      if (entry.kind === 'steering_applied') {
-        messages.push({ role: 'user', parts: [{ type: 'text', text: entry.text }] })
-        continue
-      }
-      messages.push(toReplayAssistant(entry.assistant))
-      const results: ChatProviderToolResultPart[] =
-        entry.kind === 'agent_step'
-          ? (recordedByStep.get(entry.stepIndex) ?? [])
-          : replayToolResults(entry.assistant, (id) => {
-              const key = `${entry.stepIndex}:${id}`
-              return { started: startedKeys.has(key), result: settledByKey.get(key) }
-            })
-      if (results.length) messages.push({ role: 'tool', parts: results })
-      if (entry.continuationPrompt)
-        messages.push({ role: 'user', parts: [{ type: 'text', text: entry.continuationPrompt }] })
-    }
-    return messages
+    return replayToolJournalRun(this.database, this.log, runId)
   }
 
   private assertCall(runId: string, index: number, callId: string) {
@@ -992,9 +469,9 @@ class SessionToolJournal {
 
 export type {
   ModelStepAccepted,
+  ReconciledToolExecution,
   ReconcileToolExecutionInput,
   ReconcileToolOutcome,
-  ReconciledToolExecution,
   ToolExecutionSettled,
   ToolExecutionStarted
 }

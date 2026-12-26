@@ -15,7 +15,7 @@ import {
   testChatProvider
 } from '@mico/ai-providers'
 import { ModelSelectionError, type ModelSelection } from '@mico/coding-agent'
-import type { ExecutionProfileSnapshot } from '@mico/coding-agent/contracts'
+import type { ExecutionProfileSnapshot } from '@mico/protocol'
 import type {
   ModelEntry,
   ProviderConfiguration,
@@ -48,6 +48,7 @@ type ResolvedEntry = {
 type ModelsDependencies = {
   createId?: () => string
   database?: ProviderDatabase
+  getUserDataPath?: () => string
   discoverModels?: (configuration: ProviderConfiguration) => Promise<DiscoveredModel[]>
   testModel?: (
     configuration: ChatProviderConfiguration,
@@ -196,7 +197,11 @@ class Models {
 
   constructor(dependencies: ModelsDependencies = {}) {
     this.#createId = dependencies.createId ?? (() => crypto.randomUUID())
-    this.#database = dependencies.database ?? new ProviderDatabase()
+    this.#database =
+      dependencies.database ??
+      new ProviderDatabase(
+        dependencies.getUserDataPath ? { getUserDataPath: dependencies.getUserDataPath } : undefined
+      )
     this.#discoverModels = dependencies.discoverModels ?? discoverModels
     const createProvider = dependencies.createChatProvider ?? createChatProvider
     this.#providers = new ProviderCache(createProvider)
@@ -221,11 +226,11 @@ class Models {
   }
 
   getSecretConsumers(secretId: string): SecretConsumer[] {
-    return listProviderSecretConsumers(this.#database.db, secretId)
+    return listProviderSecretConsumers(this.#database.connection, secretId)
   }
 
   getLibrary(): ProviderLibrary {
-    return readLibrary(this.#database.db, this.#secretCodec)
+    return readLibrary(this.#database.connection, this.#secretCodec)
   }
 
   async saveLibrary(library: ProviderLibrary): Promise<ProviderLibrary> {
@@ -250,7 +255,7 @@ class Models {
   }
 
   async addModel(model: AddModelRequest): Promise<ModelEntry> {
-    return addProviderModel(this.#database.db, model, this.#createId)
+    return addProviderModel(this.#database.connection, model, this.#createId)
   }
 
   async testModel({
@@ -368,7 +373,7 @@ class Models {
   }
 
   #lookupModelEntry(modelEntryId: string | null): ResolvedEntry | null {
-    const entry = findEnabledModel(this.#database.db, modelEntryId, this.#secretCodec)
+    const entry = findEnabledModel(this.#database.connection, modelEntryId, this.#secretCodec)
     if (!entry) return null
     const { resolved } = resolveConfigurationSecrets(
       entry.configuration,

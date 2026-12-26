@@ -10,58 +10,33 @@
  */
 
 import type { MemoryContext, MemoryRecord, MemoryScope } from '@mico/coding-agent'
+import {
+  type MemoryCategory,
+  MemoryCategorySchema as MemoryCategoryEnumSchema,
+  type MemoryDriftState,
+  MemoryDriftStateSchema as MemoryDriftStateEnumSchema,
+  type MemoryEnforcement,
+  MemoryEnforcementSchema as MemoryEnforcementEnumSchema,
+  type MemoryKnowledgeClass,
+  MemoryKnowledgeClassSchema as MemoryKnowledgeClassEnumSchema,
+  type MemoryTaintLevel,
+  MemoryTaintLevelSchema as MemoryTaintLevelEnumSchema,
+  type MemoryTaskPhase
+} from '@mico/protocol/schemas'
 import { MAX_MEMORY_RECORDS } from '@shared/ipc/schemas/memory'
-import * as z from 'zod'
 
 const MAX_MEMORY_TOMBSTONES = 1_000
 const MAX_MEMORY_PREFERENCES_BYTES = 8 * 1024
 const MAX_SLOT0_GUARDRAIL_BYTES = 2_560
 const MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE = 10_000
 
-type MemoryCategory = MemoryRecord['category']
-type MemoryKnowledgeClass = NonNullable<MemoryRecord['knowledgeClass']>
-type MemoryEnforcement = NonNullable<MemoryRecord['enforcement']>
-type MemoryDriftState = NonNullable<MemoryRecord['driftState']>
-type MemoryTaintLevel = NonNullable<MemoryRecord['taintLevel']>
 type MemoryEvidence = NonNullable<MemoryRecord['evidence']>[number]
 type MemoryProvenance = NonNullable<MemoryRecord['provenance']>
 type MemoryQueryOptions = NonNullable<Parameters<MemoryContext['preferences']>[1]>
-type MemoryTaskPhase = NonNullable<MemoryQueryOptions['taskPhase']>
 type MemoryRevisionDependency = Parameters<NonNullable<MemoryContext['checkRevisions']>>[0][number]
 type MemoryRevisionCheckResult = Awaited<
   ReturnType<NonNullable<MemoryContext['checkRevisions']>>
 >[number]
-
-const MemoryCategoryEnumSchema: z.ZodType<MemoryCategory> = z.enum([
-  'user',
-  'feedback',
-  'project',
-  'reference'
-])
-const MemoryKnowledgeClassEnumSchema: z.ZodType<MemoryKnowledgeClass> = z.enum([
-  'constraint',
-  'procedural',
-  'belief',
-  'preference',
-  'episodic'
-])
-const MemoryEnforcementEnumSchema: z.ZodType<MemoryEnforcement> = z.enum([
-  'hard_guardrail',
-  'default_policy',
-  'soft_style'
-])
-const MemoryDriftStateEnumSchema: z.ZodType<MemoryDriftState> = z.enum([
-  'fresh',
-  'moved',
-  'changed',
-  'unresolved',
-  'missing',
-  'unverified'
-])
-const MemoryTaintLevelEnumSchema: z.ZodType<MemoryTaintLevel> = z.enum([
-  'clean',
-  'untrusted_context'
-])
 
 const CATEGORY_DEFAULT_CLASS = {
   feedback: 'constraint',

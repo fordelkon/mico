@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProvider } from '@mico/ai-providers'
 import { CodingAgent } from '@mico/coding-agent'
-import type { TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { TurnStreamEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToolApprovals } from './approvals'
 import {
@@ -12,7 +12,7 @@ import {
   disableTitles,
   isolatedSkillPreferences,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const configuration = {
   provider: 'ollama' as const,

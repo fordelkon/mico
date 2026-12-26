@@ -12,7 +12,7 @@ import {
   SuggestedSessionRuleSchema,
   type ToolPermissionData,
   ToolPermissionDataSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 import type { DurableApprovalStore } from './durable-approvals'
 

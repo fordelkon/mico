@@ -6,7 +6,7 @@ import {
   type ToolInterceptors,
   type ToolPermissionOptions
 } from '@mico/coding-agent'
-import { READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/coding-agent/contracts'
+import { READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
 import {
   type AgentSettings,
   HookInputFieldsSchema,

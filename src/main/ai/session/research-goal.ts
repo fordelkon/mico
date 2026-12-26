@@ -1,5 +1,5 @@
 import type { CodingAgent } from '@mico/coding-agent'
-import type { TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { TurnStreamEvent } from '@mico/protocol'
 import type { GoalTurnRequest } from './goal-runner'
 import { digest } from './journal/event-integrity'
 import type { SqliteSessionStore } from './sqlite-session-store'

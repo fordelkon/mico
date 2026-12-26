@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@mico/coding-agent/contracts'
+import type { ChatMessage } from '@mico/protocol'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import {
   FOLLOW_UP_LIMIT,

@@ -19,7 +19,7 @@ import {
   createTemporaryWorkspace,
   openSessionDatabase,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read the file.' }] }
 const STEP_ONE_USAGE = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }

@@ -1,4 +1,4 @@
-import type { TaskProgress } from '@mico/coding-agent/contracts'
+import type { TaskProgress } from '@mico/protocol'
 import {
   MAX_PLAN_CONSTRAINTS,
   MAX_PLAN_FOLDS,

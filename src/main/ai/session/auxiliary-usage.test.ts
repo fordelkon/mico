@@ -1,7 +1,7 @@
 import { createTelemetryCollector, type TelemetrySpanEnd } from '@mico/agent-core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AuxiliaryUsageStore, createTelemetryUsageSink } from './auxiliary-usage'
-import { TEST_PROFILE, createSessionStore, removeTemporaryPaths } from './test-helpers'
+import { TEST_PROFILE, createSessionStore, removeTemporaryPaths } from './__tests__/test-helpers'
 
 afterEach(removeTemporaryPaths)
 

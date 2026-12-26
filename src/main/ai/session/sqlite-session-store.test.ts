@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { ChatMessage, TurnFailure } from '@mico/coding-agent/contracts'
+import type { ChatMessage, TurnFailure } from '@mico/protocol'
 import { type ChatProvider, type ChatProviderMessage, providerFinish } from '@mico/ai-providers'
 import { SessionDatabase } from '@main/data/sessions/database'
 import { computeArtifactHandle } from '@main/data/cas-blob-store'
@@ -12,7 +12,7 @@ import {
   createTemporaryWorkspace,
   openSessionDatabase,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const profile = TEST_PROFILE
 
@@ -1959,5 +1959,20 @@ describe('SqliteSessionStore', () => {
       }
     ])
     expect(service.authorizationLedger.verifyChain(session.id)).toEqual({ valid: true, count: 4 })
+  })
+
+  it('user checks session counts when creating and deleting sessions, then countSessions reflects exact stored total', async () => {
+    const { service } = await createService()
+    expect(service.countSessions()).toBe(0)
+
+    const first = service.createSession({ title: 'First', defaultProfile: profile })
+    const second = service.createSession({ title: 'Second', defaultProfile: profile })
+    expect(service.countSessions()).toBe(2)
+
+    service.deleteSession(first.id)
+    expect(service.countSessions()).toBe(1)
+
+    service.deleteSession(second.id)
+    expect(service.countSessions()).toBe(0)
   })
 })

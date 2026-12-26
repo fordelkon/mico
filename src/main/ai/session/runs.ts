@@ -6,7 +6,7 @@ import {
   type SessionRecovery,
   SessionRecoverySchema,
   type TurnFailure
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
 import { canonicalJson } from '@main/data/canonical-json'
 import * as z from 'zod'

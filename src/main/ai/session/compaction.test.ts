@@ -16,7 +16,7 @@ import {
   removeTemporaryPaths,
   streamFrom,
   textReply
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const configuration = {
   provider: 'ollama' as const,

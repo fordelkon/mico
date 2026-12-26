@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -71,16 +72,41 @@ describe('SqliteDatabase', () => {
     )
   })
 
-  it('user opens a disk database when hardened pragmas apply, then mmap is disabled with memory temp store and 16 MiB cache', async () => {
+  it('user opens a disk database when hardened pragmas apply, then mmap is disabled with memory temp store, 16 MiB cache, and busy timeout', async () => {
     const root = await mkdtemp(join(tmpdir(), 'sqlite-pragmas-'))
     directories.push(root)
     const path = join(root, 'store.db')
 
     const store = await openStore(path)
 
+    expect(store.connection.pragma('busy_timeout', { simple: true })).toBe(5000)
     expect(store.connection.pragma('mmap_size', { simple: true })).toBe(0)
     expect(store.connection.pragma('temp_store', { simple: true })).toBe(2)
     expect(store.connection.pragma('cache_size', { simple: true })).toBe(-16384)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'user opens a disk database on POSIX when initializing, then database files receive owner-only 0o600 permissions',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'sqlite-perms-'))
+      directories.push(root)
+      const path = join(root, 'store.db')
+
+      await openStore(path)
+
+      const dbStat = await stat(path)
+      expect(dbStat.mode & 0o777).toBe(0o600)
+    }
+  )
+
+  it('user opens an in-memory database when path is :memory:, then hardened pragmas apply without creating disk files', async () => {
+    const store = await openStore(':memory:')
+
+    expect(store.connection.pragma('busy_timeout', { simple: true })).toBe(5000)
+    expect(store.connection.pragma('foreign_keys', { simple: true })).toBe(1)
+    expect(store.connection.pragma('temp_store', { simple: true })).toBe(2)
+    expect(store.connection.pragma('cache_size', { simple: true })).toBe(-16384)
+    expect(existsSync(':memory:')).toBe(false)
   })
 
   it('user runs a migration when afterSql fails, then DDL and backfill roll back atomically without recording the migration', async () => {

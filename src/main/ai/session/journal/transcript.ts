@@ -1,15 +1,15 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import {
-  type ChatSkillInvocationPart,
-  ChatSkillInvocationPartSchema,
   ChatDocumentPartSchema,
   type ChatMessage,
   ChatMessageRoleSchema,
-  SteeringMarkerSchema,
   ChatReasoningPartSchema,
+  type ChatSkillInvocationPart,
+  ChatSkillInvocationPartSchema,
   type ChatToolTracePart,
-  ChatToolTracePartSchema
-} from '@mico/coding-agent/contracts'
+  ChatToolTracePartSchema,
+  SteeringMarkerSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 import type { AgentStep } from '@mico/agent-core'
 import type { CasBlobStore } from '@main/data/cas-blob-store'

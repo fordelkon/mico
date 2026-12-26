@@ -1,13 +1,13 @@
 import { join } from 'node:path'
+import type { ChatProvider } from '@mico/ai-providers'
 import {
-  type ChatProvider,
   createFauxChatProvider,
   fauxError,
   fauxResponse,
   fauxText,
   fauxThinking,
   fauxToolCall
-} from '@mico/ai-providers'
+} from '@mico/ai-providers/testing'
 import { verifyVerdictReceipt } from '@mico/coding-agent'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -22,7 +22,7 @@ import {
   removeTemporaryPaths,
   TEST_PROFILE,
   TOOL_CALL_FIXTURE
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const check = 'Result [1].'
 

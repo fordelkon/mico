@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 
 import Database from 'better-sqlite3'
-import { app } from 'electron'
 
 import { SqliteDatabase } from '../sqlite-database'
 import { sessionMigrations } from './migrations'
@@ -12,7 +11,9 @@ type SessionDatabaseDependencies = {
 }
 
 const defaultDependencies: Required<SessionDatabaseDependencies> = {
-  getUserDataPath: () => app.getPath('userData'),
+  getUserDataPath: () => {
+    throw new Error('Session database requires getUserDataPath to be supplied.')
+  },
   openDatabase: (path) => new Database(path)
 }
 
@@ -43,7 +44,6 @@ class SessionDatabase {
       migrations: sessionMigrations,
       migrationTable: 'session_schema_migrations',
       label: 'Session',
-      extraPragmas: ['busy_timeout = 5000'],
       open: this.dependencies.openDatabase
     })
   }
@@ -59,5 +59,5 @@ class SessionDatabase {
   }
 }
 
-export { SessionDatabase }
 export type { SessionDatabaseDependencies }
+export { SessionDatabase }

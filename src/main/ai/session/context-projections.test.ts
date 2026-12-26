@@ -4,10 +4,7 @@ import { join } from 'node:path'
 
 import { CasBlobStore, computeArtifactHandle } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'
-import type {
-  ContextProjectionSnapshot,
-  ExecutionProfileSnapshot
-} from '@mico/coding-agent/contracts'
+import type { ContextProjectionSnapshot, ExecutionProfileSnapshot } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MAX_ARTIFACT_PREVIEW_CHARS, MAX_STORED_PROJECTION_STEPS } from './context-projections'
 import { SqliteSessionStore } from './sqlite-session-store'

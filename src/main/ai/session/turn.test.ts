@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type ChatProvider, providerFinish } from '@mico/ai-providers'
 import { CodingAgent } from '@mico/coding-agent'
-import type { TurnStartRequest, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
 import type { UIMessageChunk } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionDatabase } from '@main/data/sessions/database'
@@ -18,7 +18,7 @@ import {
   isolatedSkillPreferences,
   removeTemporaryPaths,
   streamFrom
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 afterEach(removeTemporaryPaths)
 

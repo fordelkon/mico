@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { providerFinish, type ProviderStreamPart } from '@mico/ai-providers'
-import { ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
+import { ToolPermissionDataSchema } from '@mico/protocol/schemas'
 import { SessionCacheDiagnosticsSchema } from '@shared/ipc/schemas/diagnostics'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AuxiliaryUsageStore } from './auxiliary-usage'
@@ -16,7 +16,7 @@ import {
   isTitleStream,
   isolatedSkillPreferences,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 afterEach(removeTemporaryPaths)
 

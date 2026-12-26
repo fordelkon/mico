@@ -9,7 +9,7 @@ import {
   createTemporaryWorkspace,
   openSessionDatabase,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 afterEach(removeTemporaryPaths)
 const userMessage = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read' }] }

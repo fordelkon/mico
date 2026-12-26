@@ -1,6 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Models } from '@main/ai/models'
+import { ProviderDatabase } from '@main/data/providers/database'
+import { SessionDatabase } from '@main/data/sessions/database'
 import {
   type ChatProvider,
   type ChatProviderConfiguration,
@@ -9,12 +12,9 @@ import {
   providerFinish
 } from '@mico/ai-providers'
 import type { CodingAgent } from '@mico/coding-agent'
-import type { SkillSource, TurnStartRequest, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { SkillSource, TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
 import Database from 'better-sqlite3'
-import { ProviderDatabase } from '@main/data/providers/database'
-import { SessionDatabase } from '@main/data/sessions/database'
-import { Models } from '../models'
-import { type ExecutionProfileSnapshot, SqliteSessionStore } from './sqlite-session-store'
+import { type ExecutionProfileSnapshot, SqliteSessionStore } from '../sqlite-session-store'
 
 const temporaryPaths: string[] = []
 const connections: Database.Database[] = []

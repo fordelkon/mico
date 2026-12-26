@@ -1,4 +1,4 @@
-import type { ChatMessage, TaskProgress } from '@mico/coding-agent/contracts'
+import type { ChatMessage, TaskProgress } from '@mico/protocol'
 import {
   MAX_PLAN_CONSTRAINTS,
   MAX_PLAN_FOLDS,
@@ -13,7 +13,7 @@ import {
   openSessionDatabase,
   removeTemporaryPaths,
   TEST_PROFILE
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const userMessage: ChatMessage = {
   role: 'user',

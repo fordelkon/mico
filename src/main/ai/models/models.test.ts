@@ -39,12 +39,17 @@ type CreateModelsOptions = {
 
 async function createModels(options: CreateModelsOptions = {}): Promise<Models> {
   let nextEntryId = 0
+  const { userDataPath } = options
   const database =
     options.database ??
-    new ProviderDatabase({
-      getUserDataPath: () => options.userDataPath ?? join(tmpdir(), 'mico-models'),
-      openDatabase: () => new Database(':memory:')
-    })
+    (userDataPath
+      ? new ProviderDatabase({
+          getUserDataPath: () => userDataPath,
+          openDatabase: () => new Database(':memory:')
+        })
+      : new ProviderDatabase({
+          getUserDataPath: () => ':memory:'
+        }))
   const models = new Models({
     createChatProvider: options.createChatProvider ?? (() => createFakeProvider()),
     createId: () => `entry-${++nextEntryId}`,
@@ -97,8 +102,7 @@ describe('Models', () => {
     let locked = false
     const models = new Models({
       database: new ProviderDatabase({
-        getUserDataPath: () => join(tmpdir(), 'mico-models'),
-        openDatabase: () => new Database(':memory:')
+        getUserDataPath: () => ':memory:'
       }),
       secretCodec: {
         isEncryptionAvailable: () => !locked,

@@ -5,7 +5,7 @@ import {
   TOOL_CALL_FIXTURE,
   createSessionStore,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read the file.' }] }
 

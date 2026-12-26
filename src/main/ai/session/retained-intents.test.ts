@@ -7,7 +7,7 @@ import {
   createSessionStore,
   openSessionDatabase,
   removeTemporaryPaths
-} from './test-helpers'
+} from './__tests__/test-helpers'
 
 function insertSessionRow(database: SessionDatabase, sessionId: string): void {
   database.connection

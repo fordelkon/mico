@@ -19,7 +19,7 @@ import {
   MAX_GIT_CHANGES,
   MAX_PREVIEW_BYTES,
   readWorkspaceFilePreview
-} from './workspace-inspector'
+} from './inspector'
 
 const FAKE_ANTHROPIC_KEY = 'sk-ant-api03-1234567890abcdef1234567890'
 const FAKE_GOOGLE_KEY = 'AIzaSyD1234567890abcdefghijklmnopqrstuv'

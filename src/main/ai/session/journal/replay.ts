@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { visibleRuns } from '@main/data/sessions/branch-history'
-import type { ChatMessage } from '@mico/coding-agent/contracts'
+import type { ChatMessage } from '@mico/protocol'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { toProviderCheckpointContext, toProviderReplayContext } from '@mico/coding-agent'
 import type { ContextCheckpoint } from './checkpoints'
