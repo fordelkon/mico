@@ -270,6 +270,9 @@ describe('AuthorizationLedger', () => {
       sessionId: 'session-taint',
       privateDataRead: false,
       untrustedExternalIngested: false,
+      sensitivityTier: 'none',
+      taintedTurnId: null,
+      declassifiedAtTx: null,
       taintedAtTx: 0,
       updatedAt: 0
     })
@@ -481,5 +484,172 @@ describe('AuthorizationLedger', () => {
       valid: false,
       brokenAtId: 'dec-legacy-row'
     })
+  })
+
+  it('user appends 0007 approvalMode and grantId rows after pre-0007 rows when verifying integrity, then chain validates and detects tampering', async () => {
+    const database = await openSessionDatabase()
+    insertSessionRow(database, 'session-v7-compat')
+
+    // Insert a genuine pre-0007 (0005-0006) row whose hash includes decisionSource/rationale
+    // and omits approvalMode and grantId.
+    const pre0007Canonical = canonicalJson({
+      id: 'dec-v6',
+      txId: 1,
+      sessionId: 'session-v7-compat',
+      runId: null,
+      stepIndex: null,
+      approvalId: null,
+      toolCallId: 'call-v6',
+      toolName: 'Edit',
+      argsSha256: '1'.repeat(64),
+      decision: 'auto_approved',
+      reason: 'classifier: Safe edit.',
+      intent: null,
+      sandboxMode: 'seatbelt',
+      actor: 'classifier',
+      ruleScopeJson: null,
+      modifiedArgsSha256: null,
+      feedback: null,
+      decisionSource: 'classifier',
+      rationale: 'Safe edit.',
+      createdAt: 10_000
+    })
+    const pre0007Hash = createHash('sha256').update(pre0007Canonical).digest('hex')
+
+    database.connection
+      .prepare(
+        `INSERT INTO authorization_decisions (
+           id, tx_id, session_id, run_id, step_index, approval_id,
+           tool_call_id, tool_name, args_sha256, decision, reason,
+           intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+           modified_args_sha256, feedback, decision_source, rationale,
+           discharged_at, witness_digest, prev_hash, entry_hash, created_at
+         ) VALUES (
+           'dec-v6', 1, 'session-v7-compat', NULL, NULL, NULL,
+           'call-v6', 'Edit', ?, 'auto_approved', 'classifier: Safe edit.',
+           NULL, 'seatbelt', NULL, NULL, 'classifier', NULL,
+           NULL, NULL, 'classifier', 'Safe edit.',
+           NULL, NULL, NULL, ?, 10000
+         )`
+      )
+      .run('1'.repeat(64), pre0007Hash)
+
+    let counter = 0
+    const ledger = new AuthorizationLedger({
+      database,
+      createId: () => `dec-v7-${++counter}`,
+      now: () => 20_000 + counter
+    })
+
+    const grantBacked = ledger.recordDecision({
+      sessionId: 'session-v7-compat',
+      toolCallId: 'call-v7-1',
+      toolName: 'Bash',
+      argsSha256: '2'.repeat(64),
+      decision: 'session_rule_approved',
+      reason: 'Matched approval grant.',
+      sandboxMode: 'seatbelt',
+      approvalMode: 'ask',
+      grantId: 'grant-42',
+      actor: 'policy',
+      decisionSource: 'policy'
+    })
+
+    expect(grantBacked.prevHash).toBe(pre0007Hash)
+    expect(grantBacked.approvalMode).toBe('ask')
+    expect(grantBacked.grantId).toBe('grant-42')
+    expect(ledger.verifyChain('session-v7-compat')).toEqual({ valid: true, count: 2 })
+    expect(
+      ledger.listDecisions('session-v7-compat').map((row) => ({
+        id: row.id,
+        approvalMode: row.approvalMode,
+        grantId: row.grantId
+      }))
+    ).toEqual([
+      { id: 'dec-v6', approvalMode: null, grantId: null },
+      { id: 'dec-v7-1', approvalMode: 'ask', grantId: 'grant-42' }
+    ])
+
+    // Mutating grant_id breaks chain verification on the exact tampered row.
+    database.connection
+      .prepare('UPDATE authorization_decisions SET grant_id = ? WHERE id = ?')
+      .run('grant-forged', grantBacked.id)
+    expect(ledger.verifyChain('session-v7-compat')).toMatchObject({
+      valid: false,
+      brokenAtId: grantBacked.id
+    })
+
+    // Restoring grant_id and injecting approval_mode onto the pre-0007 row also fails verification.
+    database.connection
+      .prepare('UPDATE authorization_decisions SET grant_id = ? WHERE id = ?')
+      .run('grant-42', grantBacked.id)
+    database.connection
+      .prepare("UPDATE authorization_decisions SET approval_mode = 'auto' WHERE id = 'dec-v6'")
+      .run()
+    expect(ledger.verifyChain('session-v7-compat')).toMatchObject({
+      valid: false,
+      brokenAtId: 'dec-v6'
+    })
+  })
+
+  it('user escalates sensitivity tier and declassifies session taint when managing trifecta state, then watermarks persist monotonically', async () => {
+    const database = await openSessionDatabase()
+    insertSessionRow(database, 'session-tier')
+
+    let clock = 5_000
+    const ledger = new AuthorizationLedger({
+      database,
+      now: () => (clock += 100)
+    })
+
+    const workspaceTaint = ledger.recordSessionTaint('session-tier', {
+      privateDataRead: true,
+      sensitivityTier: 'workspace_source',
+      taintedTurnId: 'turn-1'
+    })
+    expect(workspaceTaint.privateDataRead).toBe(true)
+    expect(workspaceTaint.sensitivityTier).toBe('workspace_source')
+    expect(workspaceTaint.taintedTurnId).toBe('turn-1')
+    expect(workspaceTaint.declassifiedAtTx).toBeNull()
+
+    const secretTaint = ledger.recordSessionTaint('session-tier', {
+      sensitivityTier: 'sensitive_secret',
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-2'
+    })
+    expect(secretTaint.sensitivityTier).toBe('sensitive_secret')
+    expect(secretTaint.taintedTurnId).toBe('turn-2')
+    expect(secretTaint.taintedAtTx).toBeGreaterThan(workspaceTaint.taintedAtTx)
+
+    // recordSessionTaint never downgrades sensitivityTier.
+    const downgradedAttempt = ledger.recordSessionTaint('session-tier', {
+      sensitivityTier: 'workspace_source',
+      taintedTurnId: 'turn-3'
+    })
+    expect(downgradedAttempt.sensitivityTier).toBe('sensitive_secret')
+    expect(downgradedAttempt.taintedTurnId).toBe('turn-2')
+
+    // Explicit declassification clears active taint and records declassifiedAtTx watermark.
+    const declassified = ledger.declassifySessionTaint('session-tier', {
+      txId: secretTaint.taintedAtTx + 10
+    })
+    expect(declassified.privateDataRead).toBe(false)
+    expect(declassified.untrustedExternalIngested).toBe(false)
+    expect(declassified.sensitivityTier).toBe('none')
+    expect(declassified.taintedTurnId).toBeNull()
+    expect(declassified.declassifiedAtTx).toBe(secretTaint.taintedAtTx + 10)
+    expect(declassified.taintedAtTx).toBe(secretTaint.taintedAtTx)
+
+    // Subsequent taint after declassification records a new taintedAtTx while preserving watermark.
+    const retainted = ledger.recordSessionTaint('session-tier', {
+      privateDataRead: true,
+      sensitivityTier: 'workspace_source',
+      taintedTurnId: 'turn-4'
+    })
+    expect(retainted.privateDataRead).toBe(true)
+    expect(retainted.sensitivityTier).toBe('workspace_source')
+    expect(retainted.taintedTurnId).toBe('turn-4')
+    expect(retainted.declassifiedAtTx).toBe(secretTaint.taintedAtTx + 10)
+    expect(retainted.taintedAtTx).toBeGreaterThan(secretTaint.taintedAtTx)
   })
 })

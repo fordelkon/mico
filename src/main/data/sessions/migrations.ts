@@ -8,6 +8,9 @@ type SessionMigrationId =
   | '0005_artifact_run_links'
   | '0005_auto_classification_permission'
   | '0006_retained_intent_origins'
+  | '0007_governance_modes_and_grants'
+  | '0008_subagent_runs_and_events'
+  | '0009_code_mode_store_and_replay'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -1013,6 +1016,337 @@ const sessionMigrations: readonly SessionMigration[] = [
       ALTER TABLE retained_user_intents ADD COLUMN run_id TEXT REFERENCES runs(id) ON DELETE CASCADE;
       CREATE INDEX retained_user_intents_run ON retained_user_intents(run_id) WHERE run_id IS NOT NULL;
       CREATE INDEX retained_user_intents_branch_seq ON retained_user_intents(session_id, branch_id, seq);
+    `
+  },
+  {
+    id: '0007_governance_modes_and_grants',
+    sql: `
+      INSERT INTO kind_registry (domain, kind, introduced) VALUES
+        ('audit', 'session_modes_updated', '0007_governance_modes_and_grants'),
+        ('audit', 'approval_grant_created', '0007_governance_modes_and_grants'),
+        ('audit', 'approval_grant_revoked', '0007_governance_modes_and_grants'),
+        ('audit', 'approval_grant_expired', '0007_governance_modes_and_grants');
+
+      ALTER TABLE sessions ADD COLUMN sandbox_mode TEXT NOT NULL DEFAULT 'workspace-write'
+        CHECK(sandbox_mode IN ('read-only', 'workspace-write', 'full-access'));
+      ALTER TABLE sessions ADD COLUMN approval_mode TEXT NOT NULL DEFAULT 'ask'
+        CHECK(approval_mode IN ('plan', 'ask', 'accept-edits', 'auto', 'dont-ask'));
+
+      ALTER TABLE authorization_decisions ADD COLUMN approval_mode TEXT
+        CHECK(approval_mode IS NULL OR approval_mode IN ('plan', 'ask', 'accept-edits', 'auto', 'dont-ask'));
+      ALTER TABLE authorization_decisions ADD COLUMN grant_id TEXT;
+
+      ALTER TABLE session_taint ADD COLUMN sensitivity_tier TEXT NOT NULL DEFAULT 'none'
+        CHECK(sensitivity_tier IN ('none', 'workspace_source', 'sensitive_secret'));
+      ALTER TABLE session_taint ADD COLUMN tainted_turn_id TEXT;
+      ALTER TABLE session_taint ADD COLUMN declassified_at_tx INTEGER;
+
+      CREATE TABLE approval_grants (
+        id TEXT PRIMARY KEY NOT NULL,
+        scope TEXT NOT NULL CHECK(scope IN ('turn', 'session', 'workspace', 'global')),
+        session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT,
+        project_id TEXT,
+        matcher_kind TEXT NOT NULL CHECK(matcher_kind IN (
+          'bash_prefix',
+          'file_dir',
+          'mcp_tool',
+          'network_domain',
+          'code_mode_edit_plan'
+        )),
+        matcher_value TEXT NOT NULL,
+        canonical_cwd TEXT,
+        schema_digest TEXT NOT NULL DEFAULT '',
+        label TEXT,
+        created_by TEXT NOT NULL DEFAULT 'user',
+        created_tx INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER,
+        last_used_at INTEGER,
+        use_count INTEGER NOT NULL DEFAULT 0,
+        revoked_at INTEGER,
+        revoked_reason TEXT,
+        CHECK(
+          (scope IN ('turn', 'session') AND session_id IS NOT NULL)
+          OR (scope = 'workspace' AND project_id IS NOT NULL AND session_id IS NULL)
+          OR (scope = 'global' AND session_id IS NULL AND project_id IS NULL)
+        )
+      );
+      CREATE UNIQUE INDEX approval_grants_active_unique ON approval_grants(
+        scope,
+        COALESCE(session_id, ''),
+        COALESCE(branch_id, ''),
+        COALESCE(project_id, ''),
+        matcher_kind,
+        matcher_value,
+        COALESCE(canonical_cwd, ''),
+        schema_digest
+      ) WHERE revoked_at IS NULL;
+      CREATE INDEX approval_grants_lookup
+        ON approval_grants(matcher_kind, schema_digest, scope, session_id, project_id)
+        WHERE revoked_at IS NULL;
+      CREATE INDEX approval_grants_expires
+        ON approval_grants(expires_at)
+        WHERE revoked_at IS NULL AND expires_at IS NOT NULL;
+    `
+  },
+  {
+    id: '0008_subagent_runs_and_events',
+    sql: `
+      INSERT INTO kind_registry (domain, kind, introduced) VALUES
+        ('node', 'subagent_run_started', '0008_subagent_runs_and_events'),
+        ('node', 'subagent_run_settled', '0008_subagent_runs_and_events'),
+        ('audit', 'subagent_run_started', '0008_subagent_runs_and_events'),
+        ('audit', 'subagent_run_settled', '0008_subagent_runs_and_events'),
+        ('audit', 'subagent_worktree_merged', '0008_subagent_runs_and_events'),
+        ('audit', 'subagent_worktree_discarded', '0008_subagent_runs_and_events'),
+        ('artifact', 'subagent_report', '0008_subagent_runs_and_events');
+
+      CREATE TABLE subagent_runs (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT NOT NULL DEFAULT 'main',
+        parent_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+        parent_subagent_run_id TEXT REFERENCES subagent_runs(id) ON DELETE SET NULL,
+        parent_tool_call_id TEXT,
+        worker_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        role_name TEXT,
+        task TEXT NOT NULL,
+        premises_json TEXT,
+        state TEXT NOT NULL CHECK(state IN (
+          'queued',
+          'running',
+          'waiting_approval',
+          'wrapping_up',
+          'partial_budget',
+          'waiting_merge',
+          'completed',
+          'failed',
+          'timeout',
+          'aborted',
+          'merged',
+          'discarded'
+        )),
+        delegation_depth INTEGER NOT NULL DEFAULT 1 CHECK(delegation_depth >= 1),
+        context_mode TEXT NOT NULL CHECK(context_mode IN ('fresh', 'isolated', 'fork')),
+        effective_context_mode TEXT
+          CHECK(effective_context_mode IS NULL OR effective_context_mode IN ('fresh', 'isolated', 'fork')),
+        fork_fallback_reason TEXT
+          CHECK(fork_fallback_reason IS NULL OR fork_fallback_reason IN (
+            'heterogeneous_model',
+            'cold_cache',
+            'missing_context',
+            'fork_disabled'
+          )),
+        isolation_mode TEXT NOT NULL DEFAULT 'shared-readonly'
+          CHECK(isolation_mode IN ('shared-readonly', 'worktree')),
+        sandbox_mode TEXT NOT NULL DEFAULT 'read-only'
+          CHECK(sandbox_mode IN ('read-only', 'workspace-write', 'full-access')),
+        approval_mode TEXT NOT NULL DEFAULT 'ask'
+          CHECK(approval_mode IN ('plan', 'ask', 'accept-edits', 'auto', 'dont-ask')),
+        model_key TEXT,
+        provider_id TEXT,
+        model_id TEXT,
+        thinking_effort TEXT,
+        max_steps INTEGER NOT NULL,
+        steps_used INTEGER NOT NULL DEFAULT 0,
+        max_tool_calls INTEGER NOT NULL,
+        tool_calls_used INTEGER NOT NULL DEFAULT 0,
+        max_input_tokens INTEGER NOT NULL,
+        input_tokens_used INTEGER NOT NULL DEFAULT 0,
+        timeout_ms INTEGER NOT NULL,
+        elapsed_ms INTEGER NOT NULL DEFAULT 0,
+        approval_wait_ms INTEGER NOT NULL DEFAULT 0,
+        soft_warned_at_step INTEGER,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        steps_with_usage INTEGER NOT NULL DEFAULT 0,
+        summary_preview TEXT,
+        artifact_handle TEXT,
+        structured_output_json TEXT,
+        error TEXT,
+        worktree_state TEXT NOT NULL DEFAULT 'none' CHECK(worktree_state IN (
+          'none',
+          'active',
+          'ready_for_merge',
+          'merged',
+          'conflict',
+          'discarded'
+        )),
+        worktree_path TEXT,
+        worktree_branch TEXT,
+        base_commit_sha TEXT,
+        head_commit_sha TEXT,
+        merge_policy TEXT CHECK(merge_policy IS NULL OR merge_policy IN ('auto', 'manual')),
+        owned_paths_json TEXT,
+        touched_files_json TEXT,
+        verify_command TEXT,
+        verify_passed INTEGER CHECK(verify_passed IS NULL OR verify_passed IN (0, 1)),
+        diff_stat_json TEXT,
+        conflict_files_json TEXT,
+        history_blob_digest TEXT REFERENCES blobs(digest),
+        pending_approval_id TEXT,
+        last_event_seq INTEGER NOT NULL DEFAULT 0,
+        created_tx INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT 0,
+        started_at INTEGER,
+        updated_at INTEGER NOT NULL,
+        finished_at INTEGER
+      );
+      CREATE INDEX subagent_runs_session_branch
+        ON subagent_runs(session_id, branch_id, created_at DESC);
+      CREATE INDEX subagent_runs_parent_run
+        ON subagent_runs(parent_run_id)
+        WHERE parent_run_id IS NOT NULL;
+      CREATE INDEX subagent_runs_parent_subagent
+        ON subagent_runs(parent_subagent_run_id)
+        WHERE parent_subagent_run_id IS NOT NULL;
+      CREATE INDEX subagent_runs_worker
+        ON subagent_runs(session_id, worker_id);
+      CREATE INDEX subagent_runs_active
+        ON subagent_runs(session_id, state)
+        WHERE state IN ('queued', 'running', 'waiting_approval', 'wrapping_up', 'waiting_merge');
+
+      CREATE TRIGGER subagent_runs_ad AFTER DELETE ON subagent_runs
+        WHEN OLD.history_blob_digest IS NOT NULL BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.history_blob_digest;
+      END;
+      CREATE TRIGGER subagent_runs_au_history AFTER UPDATE OF history_blob_digest ON subagent_runs
+        WHEN OLD.history_blob_digest IS NOT NULL AND OLD.history_blob_digest IS NOT NEW.history_blob_digest BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.history_blob_digest;
+      END;
+
+      CREATE TABLE subagent_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        subagent_run_id TEXT NOT NULL REFERENCES subagent_runs(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN (
+          'spawned',
+          'state_changed',
+          'tool_call',
+          'approval_requested',
+          'approval_resolved',
+          'message_sent',
+          'progress',
+          'budget_warning',
+          'worktree_updated',
+          'completed',
+          'failed',
+          'aborted'
+        )),
+        state TEXT CHECK(state IS NULL OR state IN (
+          'queued',
+          'running',
+          'waiting_approval',
+          'wrapping_up',
+          'partial_budget',
+          'waiting_merge',
+          'completed',
+          'failed',
+          'timeout',
+          'aborted',
+          'merged',
+          'discarded'
+        )),
+        worker_id TEXT,
+        role TEXT,
+        step_index INTEGER,
+        tool_call_id TEXT,
+        tool_name TEXT,
+        approval_id TEXT,
+        summary TEXT,
+        payload_json TEXT,
+        payload_blob_digest TEXT REFERENCES blobs(digest),
+        created_at INTEGER NOT NULL,
+        UNIQUE(subagent_run_id, seq)
+      );
+      CREATE INDEX subagent_events_run_seq
+        ON subagent_events(subagent_run_id, seq ASC);
+      CREATE INDEX subagent_events_session_created
+        ON subagent_events(session_id, created_at DESC);
+
+      CREATE TRIGGER subagent_events_ad AFTER DELETE ON subagent_events
+        WHEN OLD.payload_blob_digest IS NOT NULL BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.payload_blob_digest;
+      END;
+      CREATE TRIGGER subagent_events_au_payload AFTER UPDATE OF payload_blob_digest ON subagent_events
+        WHEN OLD.payload_blob_digest IS NOT NULL AND OLD.payload_blob_digest IS NOT NEW.payload_blob_digest BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.payload_blob_digest;
+      END;
+
+      CREATE TABLE subagent_steering (
+        id TEXT PRIMARY KEY NOT NULL,
+        subagent_run_id TEXT NOT NULL REFERENCES subagent_runs(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        disable_tools INTEGER NOT NULL DEFAULT 0 CHECK(disable_tools IN (0, 1)),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'applied', 'expired')),
+        created_tx INTEGER NOT NULL,
+        applied_tx INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX subagent_steering_run_status
+        ON subagent_steering(subagent_run_id, status, created_at ASC);
+    `
+  },
+  {
+    id: '0009_code_mode_store_and_replay',
+    sql: `
+      INSERT INTO kind_registry (domain, kind, introduced) VALUES
+        ('audit', 'code_mode_store_updated', '0009_code_mode_store_and_replay'),
+        ('audit', 'code_mode_replay_committed', '0009_code_mode_store_and_replay');
+
+      CREATE TABLE code_mode_store (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT NOT NULL DEFAULT 'main',
+        key TEXT NOT NULL,
+        value_json TEXT NOT NULL,
+        value_bytes INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (session_id, branch_id, key)
+      );
+      CREATE INDEX code_mode_store_session_branch
+        ON code_mode_store(session_id, branch_id);
+
+      CREATE TABLE code_mode_replay_logs (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        branch_id TEXT NOT NULL DEFAULT 'main',
+        run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        tool_call_id TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        epoch INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK(status IN ('running', 'paused_approval', 'completed', 'failed', 'aborted')),
+        log_blob_digest TEXT REFERENCES blobs(digest),
+        created_tx INTEGER NOT NULL,
+        updated_tx INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX code_mode_replay_logs_session_branch
+        ON code_mode_replay_logs(session_id, branch_id, updated_at DESC);
+      CREATE INDEX code_mode_replay_logs_run
+        ON code_mode_replay_logs(run_id)
+        WHERE run_id IS NOT NULL;
+
+      CREATE TRIGGER code_mode_replay_logs_ad AFTER DELETE ON code_mode_replay_logs
+        WHEN OLD.log_blob_digest IS NOT NULL BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.log_blob_digest;
+      END;
+      CREATE TRIGGER code_mode_replay_logs_au_log AFTER UPDATE OF log_blob_digest ON code_mode_replay_logs
+        WHEN OLD.log_blob_digest IS NOT NULL AND OLD.log_blob_digest IS NOT NEW.log_blob_digest BEGIN
+        UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.log_blob_digest;
+      END;
     `
   }
 ]

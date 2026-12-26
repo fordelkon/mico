@@ -8,7 +8,7 @@ import type {
   PendingTurnContext,
   SessionAuthorizationAuditRecord
 } from '@mico/coding-agent'
-import type { ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
+import type { ApprovalMode, ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
 import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
 import type {
   AuthorizationDecisionSource,
@@ -131,6 +131,8 @@ type BeginTurnInput = {
 type SessionAuthorizationDecisionInput = SessionAuthorizationAuditRecord & {
   readonly sessionId: string
   readonly runId?: string | null
+  readonly approvalMode?: ApprovalMode | null
+  readonly grantId?: string | null
 }
 
 interface TurnRunHandle extends AgentTurnHandle {
@@ -175,6 +177,8 @@ class TurnHandleCoordinator {
       reason: input.reason,
       intent: input.intent ?? null,
       sandboxMode: input.sandboxMode ?? null,
+      approvalMode: input.approvalMode ?? null,
+      grantId: input.grantId ?? null,
       actor,
       ruleScope: input.ruleScope ?? null,
       modifiedArgsSha256: input.modifiedArgsSha256 ?? null,
@@ -317,7 +321,28 @@ class TurnHandleCoordinator {
       profile: started.profile,
       steering: {
         receive: (request) => this.deps.steering.receive(runId, request),
-        apply: (ids) => this.deps.steering.apply(this.deps.runs.get(runId), ids)
+        apply: (ids) => {
+          this.deps.database.transaction(() => {
+            const run = this.deps.runs.get(runId)
+            const pendingById = new Map(
+              this.deps.steering
+                .list(run.session_id, { runId: run.id })
+                .filter((item) => item.status === 'pending')
+                .map((item) => [item.id, item])
+            )
+            this.deps.steering.apply(run, ids)
+            for (const id of ids) {
+              const applied = pendingById.get(id)
+              if (!applied || applied.text.trim().length === 0) continue
+              this.deps.retainedIntents.recordSteering({
+                sessionId: run.session_id,
+                runId: run.id,
+                steeringId: applied.id,
+                content: applied.text
+              })
+            }
+          })
+        }
       },
       shouldGenerateTitle: started.shouldGenerateTitle,
       cwd,

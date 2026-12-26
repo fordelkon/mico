@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import type {
+  ChatProvider,
   ChatProviderConfiguration,
   ChatProviderMessage,
   ChatProviderModelParameters,
@@ -43,6 +44,32 @@ import { ProviderCache, type CreateProvider } from './provider-cache'
 type ResolvedEntry = {
   modelEntryId: string
   configuration: ChatProviderConfiguration
+}
+
+type FastModelCandidateRow = {
+  model_entry_id: string
+  model_id: string
+  provider_id: string
+  provider_kind: 'builtin' | 'custom'
+  provider_api_format: string | null
+  provider_base_url: string
+}
+
+type FastModelSelection = {
+  provider: ChatProvider
+  configuration: ChatProviderConfiguration
+  modelEntryId: string
+}
+
+const FAST_TIER_MODEL_RE =
+  /(?:^|[-_./:\s])(haiku|mini|flash|nano|fast|lite|small)(?:$|[-_./:\s0-9])/i
+
+function isFastTierModelId(modelId: string): boolean {
+  return FAST_TIER_MODEL_RE.test(modelId.trim())
+}
+
+function normalizeEndpointUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase()
 }
 
 type ModelsDependencies = {
@@ -292,6 +319,91 @@ class Models {
     return { ...entry, provider: this.#providers.get(entry.configuration) }
   }
 
+  /**
+   * Resolves a fast Stage-1 model for auto-classification without silently routing
+   * prompts to a different third-party provider:
+   * 1. Explicit `preferredEntryId` via `resolveBackgroundModel`.
+   * 2. Enabled fast-tier model on the exact same provider entry as `activeConfiguration`.
+   * 3. `undefined`, letting the caller fall back to the active turn provider.
+   */
+  resolveFastModel(
+    preferredEntryId: string | undefined,
+    activeConfiguration: ChatProviderConfiguration | undefined
+  ): FastModelSelection | undefined {
+    const trimmedPreferred = preferredEntryId?.trim()
+    if (trimmedPreferred) {
+      try {
+        return this.resolveBackgroundModel(trimmedPreferred)
+      } catch {
+        // Explicit preferred model is unavailable; fall through to same-provider fast heuristic.
+      }
+    }
+
+    if (!activeConfiguration) return undefined
+
+    const targetBaseUrl = normalizeEndpointUrl(activeConfiguration.baseUrl)
+    const rows = this.#database.connection
+      .prepare<[], FastModelCandidateRow>(
+        `SELECT
+           m.id AS model_entry_id,
+           m.model_id AS model_id,
+           p.id AS provider_id,
+           p.kind AS provider_kind,
+           p.api_format AS provider_api_format,
+           p.base_url AS provider_base_url
+         FROM provider_models m
+         INNER JOIN providers p ON m.provider_id = p.id
+         WHERE m.enabled = 1 AND p.enabled = 1
+         ORDER BY COALESCE(m.enabled_order, 2147483647) ASC, m.discovery_order ASC, m.id ASC`
+      )
+      .all()
+
+    const endpointMatches = rows.filter((row) => {
+      const protocol = row.provider_kind === 'builtin' ? row.provider_id : row.provider_api_format
+      return (
+        protocol === activeConfiguration.provider &&
+        normalizeEndpointUrl(row.provider_base_url) === targetBaseUrl
+      )
+    })
+    if (endpointMatches.length === 0) return undefined
+
+    const exactActiveRow = endpointMatches.find(
+      (row) => row.model_id === activeConfiguration.modelId
+    )
+    const distinctProviderIds = new Set(endpointMatches.map((row) => row.provider_id))
+    let matchedProviderId: string | undefined
+    if (exactActiveRow) {
+      matchedProviderId = exactActiveRow.provider_id
+    } else if (distinctProviderIds.size === 1) {
+      matchedProviderId = endpointMatches[0]?.provider_id
+    }
+    if (!matchedProviderId) return undefined
+
+    const sameProviderFastRows = endpointMatches.filter(
+      (row) => row.provider_id === matchedProviderId && isFastTierModelId(row.model_id)
+    )
+    if (sameProviderFastRows.length === 0) return undefined
+
+    // If the active model itself is already fast-tier, prefer it to preserve prompt cache sharing.
+    const orderedCandidates = sameProviderFastRows.sort((left, right) => {
+      const leftIsActive = left.model_id === activeConfiguration.modelId ? 0 : 1
+      const rightIsActive = right.model_id === activeConfiguration.modelId ? 0 : 1
+      return leftIsActive - rightIsActive
+    })
+
+    for (const candidate of orderedCandidates) {
+      try {
+        const entry = this.#lookupModelEntry(candidate.model_entry_id)
+        if (entry) {
+          return { ...entry, provider: this.#providers.get(entry.configuration) }
+        }
+      } catch {
+        // Try the next enabled same-provider candidate if a secret cannot be resolved.
+      }
+    }
+    return undefined
+  }
+
   getChatConfigurationForModelEntry(modelEntryId: string): ChatProviderConfiguration | null {
     return this.#lookupModelEntry(modelEntryId)?.configuration ?? null
   }
@@ -456,5 +568,5 @@ function toChatProviderConfiguration(
   return config
 }
 
-export type { ModelsDependencies }
-export { Models }
+export type { FastModelSelection, ModelsDependencies }
+export { isFastTierModelId, Models }

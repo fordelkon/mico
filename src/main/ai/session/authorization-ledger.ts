@@ -4,7 +4,8 @@ import { canonicalJson } from '@main/data/canonical-json'
 import { beginTx } from '@main/data/mvcc'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import type { PermissionResponse } from '@mico/protocol'
+import type { JsonObject } from '@mico/ai-providers'
+import type { ApprovalMode, PermissionResponse } from '@mico/protocol'
 import * as z from 'zod'
 
 type PermissionSessionRule = NonNullable<PermissionResponse['sessionRule']>
@@ -20,6 +21,21 @@ type AuthorizationLedgerDecision =
   | 'approval_cancelled'
 
 type AuthorizationDecisionSource = 'policy' | 'user' | 'classifier'
+
+type SessionSensitivityTier = 'none' | 'workspace_source' | 'sensitive_secret'
+
+const SENSITIVITY_TIER_RANK = {
+  none: 0,
+  workspace_source: 1,
+  sensitive_secret: 2
+} as const satisfies Readonly<Record<SessionSensitivityTier, number>>
+
+function maxSensitivityTier(
+  left: SessionSensitivityTier,
+  right: SessionSensitivityTier
+): SessionSensitivityTier {
+  return SENSITIVITY_TIER_RANK[right] > SENSITIVITY_TIER_RANK[left] ? right : left
+}
 
 type AuthorizationLedgerDependencies = {
   database: SessionDatabase
@@ -40,6 +56,8 @@ type RecordAuthorizationDecisionInput = {
   reason: string
   intent?: string | null
   sandboxMode?: string | null
+  approvalMode?: ApprovalMode | null
+  grantId?: string | null
   actor?: string
   ruleScope?: PermissionSessionRule | null
   modifiedArgsSha256?: string | null
@@ -63,6 +81,8 @@ type AuthorizationDecisionRecord = {
   reason: string
   intent: string | null
   sandboxMode: string | null
+  approvalMode: ApprovalMode | null
+  grantId: string | null
   actor: string
   ruleScope: PermissionSessionRule | null
   modifiedArgsSha256: string | null
@@ -87,6 +107,9 @@ type SessionTaintRecord = {
   sessionId: string
   privateDataRead: boolean
   untrustedExternalIngested: boolean
+  sensitivityTier: SessionSensitivityTier
+  taintedTurnId: string | null
+  declassifiedAtTx: number | null
   taintedAtTx: number
   updatedAt: number
 }
@@ -94,6 +117,14 @@ type SessionTaintRecord = {
 type SessionTaintUpdate = {
   privateDataRead?: boolean
   untrustedExternalIngested?: boolean
+  sensitivityTier?: SessionSensitivityTier
+  taintedTurnId?: string | null
+  actor?: string
+  now?: number
+}
+
+type DeclassifySessionTaintOptions = {
+  txId?: number
   actor?: string
   now?: number
 }
@@ -112,6 +143,8 @@ type DecisionRow = {
   reason: string
   intent: string | null
   sandbox_mode: string | null
+  approval_mode: ApprovalMode | null
+  grant_id: string | null
   actor: string
   rule_scope_json: string | null
   modified_args_sha256: string | null
@@ -129,6 +162,9 @@ type SessionTaintRow = {
   session_id: string
   private_data_read: number
   untrusted_external_ingested: number
+  sensitivity_tier: SessionSensitivityTier
+  tainted_turn_id: string | null
+  declassified_at_tx: number | null
   tainted_at_tx: number
   updated_at: number
 }
@@ -177,6 +213,8 @@ type DecisionHashPayload = {
   reason: string
   intent: string | null
   sandboxMode: string | null
+  approvalMode: ApprovalMode | null
+  grantId: string | null
   actor: string
   ruleScopeJson: string | null
   modifiedArgsSha256: string | null
@@ -187,7 +225,7 @@ type DecisionHashPayload = {
 }
 
 function computeDecisionEntryHash(prevHash: string | null, payload: DecisionHashPayload): string {
-  const basePayload = {
+  const hashPayload: JsonObject = {
     id: payload.id,
     txId: payload.txId,
     sessionId: payload.sessionId,
@@ -209,14 +247,19 @@ function computeDecisionEntryHash(prevHash: string | null, payload: DecisionHash
   }
   // Preserve byte-for-byte hash compatibility for legacy pre-0005 rows where both
   // `decisionSource` and `rationale` are null.
-  const canonical =
-    payload.decisionSource !== null || payload.rationale !== null
-      ? canonicalJson({
-          ...basePayload,
-          decisionSource: payload.decisionSource,
-          rationale: payload.rationale
-        })
-      : canonicalJson(basePayload)
+  if (payload.decisionSource !== null || payload.rationale !== null) {
+    hashPayload.decisionSource = payload.decisionSource
+    hashPayload.rationale = payload.rationale
+  }
+  // Preserve byte-for-byte hash compatibility for pre-0007 rows where `approvalMode`
+  // and `grantId` are null.
+  if (payload.approvalMode !== null) {
+    hashPayload.approvalMode = payload.approvalMode
+  }
+  if (payload.grantId !== null) {
+    hashPayload.grantId = payload.grantId
+  }
+  const canonical = canonicalJson(hashPayload)
   return createHash('sha256')
     .update(`${prevHash ?? ''}${canonical}`)
     .digest('hex')
@@ -237,6 +280,8 @@ function toDecisionRecord(row: DecisionRow): AuthorizationDecisionRecord {
     reason: row.reason,
     intent: row.intent,
     sandboxMode: row.sandbox_mode,
+    approvalMode: row.approval_mode,
+    grantId: row.grant_id,
     actor: row.actor,
     ruleScope: parseStoredRuleScope(row.rule_scope_json),
     modifiedArgsSha256: row.modified_args_sha256,
@@ -256,6 +301,9 @@ function toTaintRecord(row: SessionTaintRow): SessionTaintRecord {
     sessionId: row.session_id,
     privateDataRead: row.private_data_read === 1,
     untrustedExternalIngested: row.untrusted_external_ingested === 1,
+    sensitivityTier: row.sensitivity_tier,
+    taintedTurnId: row.tainted_turn_id,
+    declassifiedAtTx: row.declassified_at_tx,
     taintedAtTx: row.tainted_at_tx,
     updatedAt: row.updated_at
   }
@@ -303,6 +351,8 @@ class AuthorizationLedger {
       const approvalId = input.approvalId ?? null
       const intent = input.intent ?? null
       const sandboxMode = input.sandboxMode ?? null
+      const approvalMode = input.approvalMode ?? null
+      const grantId = input.grantId ?? null
       const modifiedArgsSha256 = input.modifiedArgsSha256 ?? null
       const feedback = input.feedback ?? null
       const decisionSource = input.decisionSource ?? null
@@ -322,6 +372,8 @@ class AuthorizationLedger {
         reason: input.reason,
         intent,
         sandboxMode,
+        approvalMode,
+        grantId,
         actor,
         ruleScopeJson,
         modifiedArgsSha256,
@@ -335,10 +387,10 @@ class AuthorizationLedger {
         `INSERT INTO authorization_decisions (
            id, tx_id, session_id, run_id, step_index, approval_id,
            tool_call_id, tool_name, args_sha256, decision, reason,
-           intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-           feedback, decision_source, rationale, discharged_at, witness_digest,
-           prev_hash, entry_hash, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`
+           intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+           modified_args_sha256, feedback, decision_source, rationale, discharged_at,
+           witness_digest, prev_hash, entry_hash, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`
       ).run(
         id,
         txId,
@@ -353,6 +405,8 @@ class AuthorizationLedger {
         input.reason,
         intent,
         sandboxMode,
+        approvalMode,
+        grantId,
         actor,
         ruleScopeJson,
         modifiedArgsSha256,
@@ -378,6 +432,8 @@ class AuthorizationLedger {
         reason: input.reason,
         intent,
         sandboxMode,
+        approvalMode,
+        grantId,
         actor,
         ruleScope: input.ruleScope ? { ...input.ruleScope } : null,
         modifiedArgsSha256,
@@ -412,8 +468,9 @@ class AuthorizationLedger {
         .prepare<[string], DecisionRow>(
           `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                   tool_call_id, tool_name, args_sha256, decision, reason,
-                  intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                  feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                  intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                  modified_args_sha256, feedback, decision_source, rationale,
+                  discharged_at, witness_digest, prev_hash, entry_hash, created_at
            FROM authorization_decisions
            WHERE id = ?`
         )
@@ -440,8 +497,9 @@ class AuthorizationLedger {
         .prepare<[string], DecisionRow>(
           `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                   tool_call_id, tool_name, args_sha256, decision, reason,
-                  intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                  feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                  intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                  modified_args_sha256, feedback, decision_source, rationale,
+                  discharged_at, witness_digest, prev_hash, entry_hash, created_at
            FROM authorization_decisions
            WHERE id = ?`
         )
@@ -478,8 +536,9 @@ class AuthorizationLedger {
       .prepare<[string], DecisionRow>(
         `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                 tool_call_id, tool_name, args_sha256, decision, reason,
-                intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                modified_args_sha256, feedback, decision_source, rationale,
+                discharged_at, witness_digest, prev_hash, entry_hash, created_at
          FROM authorization_decisions
          WHERE session_id = ?
          ORDER BY rowid ASC`
@@ -510,6 +569,8 @@ class AuthorizationLedger {
         reason: row.reason,
         intent: row.intent,
         sandboxMode: row.sandbox_mode,
+        approvalMode: row.approval_mode,
+        grantId: row.grant_id,
         actor: row.actor,
         ruleScopeJson: row.rule_scope_json,
         modifiedArgsSha256: row.modified_args_sha256,
@@ -571,8 +632,9 @@ class AuthorizationLedger {
         .prepare<[string, number], DecisionRow>(
           `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                   tool_call_id, tool_name, args_sha256, decision, reason,
-                  intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                  feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                  intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                  modified_args_sha256, feedback, decision_source, rationale,
+                  discharged_at, witness_digest, prev_hash, entry_hash, created_at
            FROM authorization_decisions
            WHERE session_id = ?
            ORDER BY tx_id ASC, rowid ASC
@@ -585,8 +647,9 @@ class AuthorizationLedger {
       .prepare<[string], DecisionRow>(
         `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                 tool_call_id, tool_name, args_sha256, decision, reason,
-                intent, sandbox_mode, actor, rule_scope_json, modified_args_sha256,
-                feedback, decision_source, rationale, discharged_at, witness_digest, prev_hash, entry_hash, created_at
+                intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                modified_args_sha256, feedback, decision_source, rationale,
+                discharged_at, witness_digest, prev_hash, entry_hash, created_at
          FROM authorization_decisions
          WHERE session_id = ?
          ORDER BY tx_id ASC, rowid ASC`
@@ -598,7 +661,9 @@ class AuthorizationLedger {
   readSessionTaint(sessionId: string): SessionTaintRecord {
     const row = this.#database.connection
       .prepare<[string], SessionTaintRow>(
-        `SELECT session_id, private_data_read, untrusted_external_ingested, tainted_at_tx, updated_at
+        `SELECT session_id, private_data_read, untrusted_external_ingested,
+                sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                tainted_at_tx, updated_at
          FROM session_taint
          WHERE session_id = ?`
       )
@@ -608,6 +673,9 @@ class AuthorizationLedger {
         sessionId,
         privateDataRead: false,
         untrustedExternalIngested: false,
+        sensitivityTier: 'none',
+        taintedTurnId: null,
+        declassifiedAtTx: null,
         taintedAtTx: 0,
         updatedAt: 0
       }
@@ -616,34 +684,45 @@ class AuthorizationLedger {
   }
 
   /**
-   * Monotonically records Lethal Trifecta session taint flags (`MAX(existing, next)`).
-   * Once set, taint flags never clear across turns or process restarts.
+   * Monotonically records Lethal Trifecta session taint flags and sensitivity tier.
+   * Once set, taint never downgrades via `recordSessionTaint`; only an explicit
+   * `declassifySessionTaint` call clears active taint and records `declassified_at_tx`.
    */
   recordSessionTaint(sessionId: string, update: SessionTaintUpdate): SessionTaintRecord {
-    const privateBit = update.privateDataRead ? 1 : 0
+    const requestedTier = update.sensitivityTier
+    const privateBit =
+      update.privateDataRead || (requestedTier !== undefined && requestedTier !== 'none') ? 1 : 0
     const untrustedBit = update.untrustedExternalIngested ? 1 : 0
     return this.#database.transaction(() => {
       const db = this.#database.connection
       const existing = db
         .prepare<[string], SessionTaintRow>(
-          `SELECT session_id, private_data_read, untrusted_external_ingested, tainted_at_tx, updated_at
+          `SELECT session_id, private_data_read, untrusted_external_ingested,
+                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                  tainted_at_tx, updated_at
            FROM session_taint
            WHERE session_id = ?`
         )
         .get(sessionId)
 
       const now = update.now ?? this.#now()
+      const existingTier: SessionSensitivityTier = existing?.sensitivity_tier ?? 'none'
       const nextPrivate = existing ? Math.max(existing.private_data_read, privateBit) : privateBit
       const nextUntrusted = existing
         ? Math.max(existing.untrusted_external_ingested, untrustedBit)
         : untrustedBit
+      const nextTier = requestedTier
+        ? maxSensitivityTier(existingTier, requestedTier)
+        : existingTier
+
       const newlyTainted =
         !existing ||
         nextPrivate > existing.private_data_read ||
-        nextUntrusted > existing.untrusted_external_ingested
+        nextUntrusted > existing.untrusted_external_ingested ||
+        SENSITIVITY_TIER_RANK[nextTier] > SENSITIVITY_TIER_RANK[existingTier]
 
       let taintedAtTx = existing?.tainted_at_tx ?? 0
-      if (newlyTainted && (nextPrivate === 1 || nextUntrusted === 1)) {
+      if (newlyTainted && (nextPrivate === 1 || nextUntrusted === 1 || nextTier !== 'none')) {
         taintedAtTx = beginTx(db, {
           sessionId,
           actor: update.actor ?? 'runtime',
@@ -652,25 +731,44 @@ class AuthorizationLedger {
         })
       }
 
+      const incomingTurnId = update.taintedTurnId?.trim() || null
+      const nextTaintedTurnId =
+        incomingTurnId !== null && (newlyTainted || !existing?.tainted_turn_id)
+          ? incomingTurnId
+          : (existing?.tainted_turn_id ?? null)
+      const nextDeclassifiedAtTx = existing?.declassified_at_tx ?? null
+      const nextUpdatedAt = existing ? Math.max(existing.updated_at, now) : now
+
       db.prepare(
         `INSERT INTO session_taint (
-           session_id, private_data_read, untrusted_external_ingested, tainted_at_tx, updated_at
-         ) VALUES (?, ?, ?, ?, ?)
+           session_id, private_data_read, untrusted_external_ingested,
+           sensitivity_tier, tainted_turn_id, declassified_at_tx,
+           tainted_at_tx, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
-           private_data_read = MAX(session_taint.private_data_read, excluded.private_data_read),
-           untrusted_external_ingested = MAX(session_taint.untrusted_external_ingested, excluded.untrusted_external_ingested),
-           tainted_at_tx = CASE
-             WHEN MAX(session_taint.private_data_read, excluded.private_data_read) > session_taint.private_data_read
-               OR MAX(session_taint.untrusted_external_ingested, excluded.untrusted_external_ingested) > session_taint.untrusted_external_ingested
-             THEN excluded.tainted_at_tx
-             ELSE session_taint.tainted_at_tx
-           END,
-           updated_at = MAX(session_taint.updated_at, excluded.updated_at)`
-      ).run(sessionId, privateBit, untrustedBit, taintedAtTx, now)
+           private_data_read = excluded.private_data_read,
+           untrusted_external_ingested = excluded.untrusted_external_ingested,
+           sensitivity_tier = excluded.sensitivity_tier,
+           tainted_turn_id = excluded.tainted_turn_id,
+           declassified_at_tx = excluded.declassified_at_tx,
+           tainted_at_tx = excluded.tainted_at_tx,
+           updated_at = excluded.updated_at`
+      ).run(
+        sessionId,
+        nextPrivate,
+        nextUntrusted,
+        nextTier,
+        nextTaintedTurnId,
+        nextDeclassifiedAtTx,
+        taintedAtTx,
+        nextUpdatedAt
+      )
 
       const persisted = db
         .prepare<[string], SessionTaintRow>(
-          `SELECT session_id, private_data_read, untrusted_external_ingested, tainted_at_tx, updated_at
+          `SELECT session_id, private_data_read, untrusted_external_ingested,
+                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                  tainted_at_tx, updated_at
            FROM session_taint
            WHERE session_id = ?`
         )
@@ -680,8 +778,88 @@ class AuthorizationLedger {
           sessionId,
           privateDataRead: nextPrivate === 1,
           untrustedExternalIngested: nextUntrusted === 1,
+          sensitivityTier: nextTier,
+          taintedTurnId: nextTaintedTurnId,
+          declassifiedAtTx: nextDeclassifiedAtTx,
           taintedAtTx,
-          updatedAt: now
+          updatedAt: nextUpdatedAt
+        }
+      }
+      return toTaintRecord(persisted)
+    })
+  }
+
+  /**
+   * Explicitly declassifies active session taint and records the MVCC transaction watermark
+   * (`declassified_at_tx`) while preserving the prior `tainted_at_tx` audit timestamp.
+   */
+  declassifySessionTaint(
+    sessionId: string,
+    options: DeclassifySessionTaintOptions = {}
+  ): SessionTaintRecord {
+    return this.#database.transaction(() => {
+      const db = this.#database.connection
+      const existing = db
+        .prepare<[string], SessionTaintRow>(
+          `SELECT session_id, private_data_read, untrusted_external_ingested,
+                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                  tainted_at_tx, updated_at
+           FROM session_taint
+           WHERE session_id = ?`
+        )
+        .get(sessionId)
+
+      const now = options.now ?? this.#now()
+      const txId =
+        options.txId !== undefined
+          ? Math.max(0, Math.trunc(options.txId))
+          : beginTx(db, {
+              sessionId,
+              actor: options.actor ?? 'runtime',
+              op: 'session_taint_declassified',
+              now
+            })
+      const nextDeclassifiedAtTx =
+        existing?.declassified_at_tx !== null && existing?.declassified_at_tx !== undefined
+          ? Math.max(existing.declassified_at_tx, txId)
+          : txId
+      const taintedAtTx = existing?.tainted_at_tx ?? 0
+      const nextUpdatedAt = existing ? Math.max(existing.updated_at, now) : now
+
+      db.prepare(
+        `INSERT INTO session_taint (
+           session_id, private_data_read, untrusted_external_ingested,
+           sensitivity_tier, tainted_turn_id, declassified_at_tx,
+           tainted_at_tx, updated_at
+         ) VALUES (?, 0, 0, 'none', NULL, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           private_data_read = 0,
+           untrusted_external_ingested = 0,
+           sensitivity_tier = 'none',
+           tainted_turn_id = NULL,
+           declassified_at_tx = excluded.declassified_at_tx,
+           updated_at = excluded.updated_at`
+      ).run(sessionId, nextDeclassifiedAtTx, taintedAtTx, nextUpdatedAt)
+
+      const persisted = db
+        .prepare<[string], SessionTaintRow>(
+          `SELECT session_id, private_data_read, untrusted_external_ingested,
+                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                  tainted_at_tx, updated_at
+           FROM session_taint
+           WHERE session_id = ?`
+        )
+        .get(sessionId)
+      if (!persisted) {
+        return {
+          sessionId,
+          privateDataRead: false,
+          untrustedExternalIngested: false,
+          sensitivityTier: 'none',
+          taintedTurnId: null,
+          declassifiedAtTx: nextDeclassifiedAtTx,
+          taintedAtTx,
+          updatedAt: nextUpdatedAt
         }
       }
       return toTaintRecord(persisted)
@@ -696,8 +874,10 @@ export type {
   AuthorizationDecisionSource,
   AuthorizationLedgerDecision,
   AuthorizationLedgerDependencies,
+  DeclassifySessionTaintOptions,
   DischargeDecisionForToolCallInput,
   RecordAuthorizationDecisionInput,
+  SessionSensitivityTier,
   SessionTaintRecord,
   SessionTaintUpdate
 }

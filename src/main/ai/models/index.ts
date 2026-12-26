@@ -1,3 +1,3 @@
-export { Models } from './models'
+export { isFastTierModelId, Models, type FastModelSelection } from './models'
 
 export { networkProviders } from './network'

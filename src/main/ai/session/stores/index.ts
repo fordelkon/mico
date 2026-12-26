@@ -1,9 +1,28 @@
+export {
+  ApprovalGrantsRepo,
+  tokenizeBashPrefix,
+  toProtocolApprovalGrant
+} from './approval-grants-repo'
+export type {
+  ApprovalGrantRecord,
+  ApprovalGrantsRepoDependencies,
+  CreateApprovalGrantInput,
+  FindMatchingApprovalGrantInput,
+  ListApprovalGrantsOptions,
+  RevokeAllApprovalGrantsInput
+} from './approval-grants-repo'
 export { BranchesRepo } from './branches-repo'
 export type {
   BranchesRepoDependencies,
   BranchSessionOptions,
   SessionBranchRecord
 } from './branches-repo'
+export { CodeModeReplayRepo, CodeModeStoreRepo } from './code-mode-repo'
+export type {
+  CodeModeReplayBinding,
+  CodeModeRepoDependencies,
+  CodeModeStoreBinding
+} from './code-mode-repo'
 export { CompactionRepo, DEFAULT_COMPACTION_LEASE_TTL_MS } from './compaction-repo'
 export type {
   AcceptContextCheckpointInput,
@@ -32,8 +51,20 @@ export type {
   CreateSessionInput,
   MemoryAnchorInput,
   SessionCrudRepoDependencies,
-  SessionRow
+  SessionRow,
+  UpdateExecutionModesInput
 } from './session-crud-repo'
+export { EVENT_PAYLOAD_INLINE_MAX_BYTES, SubagentRunsRepo } from './subagent-runs-repo'
+export type {
+  ListSubagentEventsOptions,
+  ListSubagentRunsFilter,
+  SubagentRunProgressUpdate,
+  SubagentRunSettlement,
+  SubagentRunsRepoDependencies,
+  SubagentSteeringEntry,
+  SubagentWorkerHistorySnapshot,
+  SubagentWorktreeStateUpdate
+} from './subagent-runs-repo'
 export {
   computeExecutionWitnessDigest,
   resolveAuthorizationAttribution,

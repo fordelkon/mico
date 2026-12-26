@@ -34,7 +34,12 @@ import {
 import { McpFailure, clampMcpTimeoutMs, withConnection, type McpProtocolMode } from './connection'
 import { McpMarketplaceService, type McpMarketplaceServiceOptions } from './marketplace'
 import { McpConnectionPool } from './pool'
-import { DEFAULT_CATALOG_TTL_MS, buildServerSnapshotTools, readCatalog } from './revalidation'
+import {
+  DEFAULT_CATALOG_TTL_MS,
+  buildServerSnapshotTools,
+  computeMcpToolSchemaDigest,
+  readCatalog
+} from './revalidation'
 
 type DiscoveryAttempt = { target: string; catalog?: Catalog; protocolMode?: McpProtocolMode }
 
@@ -340,7 +345,10 @@ class McpServers implements McpToolSource {
             throw new McpFailure('MCP settings changed. Review the server and start a new turn.')
           }
         }
-      })
+      }).map((tool) => ({
+        ...tool,
+        schemaDigest: computeMcpToolSchemaDigest(tool)
+      }))
     )
   }
 

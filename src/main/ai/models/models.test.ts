@@ -923,4 +923,117 @@ describe('Models', () => {
       pricing: { inputPerMTok: 5, outputPerMTok: 20 }
     })
   })
+
+  it('user resolves a fast Stage-1 model when configured or on the same provider, then third-party providers never leak prompts', async () => {
+    const models = await createModels()
+    await models.saveLibrary({
+      configurations: [
+        {
+          provider: 'anthropic-compatible',
+          baseUrl: 'https://api.anthropic.com',
+          apiKey: 'anth-key',
+          enabled: true
+        },
+        {
+          provider: 'openai-responses',
+          baseUrl: 'https://api.openai.com/v1',
+          apiKey: 'openai-key',
+          enabled: true
+        }
+      ],
+      customProviders: [
+        {
+          id: 'custom-gateway-a',
+          name: 'Gateway A',
+          apiFormat: 'openai-compatible',
+          baseUrl: 'https://a.example.com/v1',
+          apiKey: 'a-key',
+          enabled: true,
+          headers: {},
+          icon: 'cloud'
+        },
+        {
+          id: 'custom-gateway-b',
+          name: 'Gateway B',
+          apiFormat: 'openai-compatible',
+          baseUrl: 'https://b.example.com/v1',
+          apiKey: 'b-key',
+          enabled: true,
+          headers: {},
+          icon: 'cloud'
+        }
+      ],
+      enabledProviderIds: [
+        'anthropic-compatible',
+        'openai-responses',
+        'custom-gateway-a',
+        'custom-gateway-b'
+      ],
+      models: [
+        {
+          id: 'anth-sonnet',
+          provider: 'anthropic-compatible',
+          modelId: 'claude-sonnet-4-5',
+          displayName: 'Claude Sonnet',
+          enabled: true
+        },
+        {
+          id: 'anth-haiku',
+          provider: 'anthropic-compatible',
+          modelId: 'claude-3-5-haiku-latest',
+          displayName: 'Claude Haiku',
+          enabled: true
+        },
+        {
+          id: 'openai-pro',
+          provider: 'openai-responses',
+          modelId: 'gpt-5.2',
+          displayName: 'GPT-5.2',
+          enabled: true
+        },
+        {
+          id: 'openai-mini-disabled',
+          provider: 'openai-responses',
+          modelId: 'gpt-4o-mini',
+          displayName: 'GPT-4o Mini',
+          enabled: false
+        },
+        {
+          id: 'gw-a-large',
+          provider: 'custom-gateway-a',
+          modelId: 'frontier-large',
+          displayName: 'Gateway A Large',
+          enabled: true
+        },
+        {
+          id: 'gw-b-flash',
+          provider: 'custom-gateway-b',
+          modelId: 'gemini-2.5-flash',
+          displayName: 'Gateway B Flash',
+          enabled: true
+        }
+      ],
+      selectedModelId: 'anth-sonnet',
+      selectedProviderId: 'anthropic-compatible'
+    })
+
+    const anthActive = models.getChatConfigurationForModelEntry('anth-sonnet') ?? undefined
+    const openaiActive = models.getChatConfigurationForModelEntry('openai-pro') ?? undefined
+    const gwAActive = models.getChatConfigurationForModelEntry('gw-a-large') ?? undefined
+
+    // Priority 1: explicit preferredEntryId always resolves via resolveBackgroundModel.
+    const explicit = models.resolveFastModel('gw-b-flash', anthActive)
+    expect(explicit?.modelEntryId).toBe('gw-b-flash')
+    expect(explicit?.configuration.modelId).toBe('gemini-2.5-flash')
+
+    // Priority 2: enabled fast-tier model on the same provider is chosen automatically.
+    const sameProvider = models.resolveFastModel(undefined, anthActive)
+    expect(sameProvider?.modelEntryId).toBe('anth-haiku')
+    expect(sameProvider?.configuration.provider).toBe('anthropic-compatible')
+
+    // Priority 3: disabled fast model on same provider or fast model on ANOTHER provider returns undefined.
+    expect(models.resolveFastModel(undefined, openaiActive)).toBeUndefined()
+    expect(models.resolveFastModel(undefined, gwAActive)).toBeUndefined()
+    expect(models.resolveFastModel(undefined, undefined)).toBeUndefined()
+  })
 })

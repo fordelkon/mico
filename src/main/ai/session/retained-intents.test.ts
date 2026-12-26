@@ -305,4 +305,78 @@ describe('RetainedUserIntentStore', () => {
       .run('0'.repeat(64), hashRow.id)
     expect(store.list('session-tamper-hash').integrityValid).toBe(false)
   })
+
+  it('user applies mid-turn steering updates when compacting context, then applied updates survive while unapplied ones do not leak', async () => {
+    let clock = 40_000
+    const { runtime } = await createSessionStore({ now: () => (clock += 50) })
+    const session = runtime.createSession({
+      title: 'Steering Retention',
+      defaultProfile: TEST_PROFILE
+    })
+
+    const turn = runtime.beginTurn({
+      sessionId: session.id,
+      requestId: 'req-steer-1',
+      profile: TEST_PROFILE,
+      userMessage: {
+        role: 'user',
+        parts: [{ type: 'text', text: 'Refactor storage repositories.' }]
+      },
+      retry: false
+    })
+    turn.steering.receive({
+      sessionId: session.id,
+      requestId: 'req-steer-1',
+      id: 'steer-applied',
+      text: 'Never modify migrations 0001 through 0006.'
+    })
+    turn.steering.receive({
+      sessionId: session.id,
+      requestId: 'req-steer-1',
+      id: 'steer-unapplied',
+      text: 'Unapplied late correction.'
+    })
+    turn.steering.apply(['steer-applied'])
+    turn.complete({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Completed refactor.' }]
+    })
+
+    const source = runtime.getCompactionSource(session.id)
+    expect(source).not.toBeNull()
+    const checkpointSource = source!
+    runtime.acceptContextCheckpoint({
+      sessionId: session.id,
+      summary: 'Compacted summary dropping earlier steering wording.',
+      coverage: { throughSequence: checkpointSource.throughSequence },
+      sourceDigest: checkpointSource.sourceDigest,
+      trigger: 'auto'
+    })
+
+    const retained = runtime.retainedIntents.list(session.id)
+    expect(retained.integrityValid).toBe(true)
+    expect(retained.entries.map((entry) => ({ kind: entry.kind, content: entry.content }))).toEqual(
+      [
+        { kind: 'user_message', content: 'Refactor storage repositories.' },
+        { kind: 'user_message', content: 'Never modify migrations 0001 through 0006.' }
+      ]
+    )
+
+    // Recording the same steering update ID again is idempotent; mutating content fails closed.
+    const duplicate = runtime.retainedIntents.recordSteering({
+      sessionId: session.id,
+      runId: turn.runId,
+      steeringId: 'steer-applied',
+      content: 'Never modify migrations 0001 through 0006.'
+    })
+    expect(duplicate.seq).toBe(2)
+    expect(() =>
+      runtime.retainedIntents.recordSteering({
+        sessionId: session.id,
+        runId: turn.runId,
+        steeringId: 'steer-applied',
+        content: 'Tampered content.'
+      })
+    ).toThrow(/different content/i)
+  })
 })
