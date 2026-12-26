@@ -5,7 +5,7 @@ import * as React from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { SettingsRow } from './settings-row'
-import { SettingsAdvancedDisclosure, SettingsCardAlert } from './settings-shell'
+import { SettingsAdvancedDisclosure, SettingsAlert, SettingsCardAlert } from './settings-shell'
 
 describe('SettingsRow', () => {
   it('user clicks row whitespace, label, switch, or help tip when toggling a setting, then only valid clicks toggle once', async () => {
@@ -55,7 +55,7 @@ describe('SettingsRow', () => {
     expect(onCheckedChange).toHaveBeenCalledTimes(3)
 
     // Clicking the info help tip does not toggle the switch.
-    await user.click(screen.getByRole('button', { name: 'More information' }))
+    await user.click(screen.getByRole('button', { name: 'About Keep awake' }))
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(onCheckedChange).toHaveBeenCalledTimes(3)
   })
@@ -72,9 +72,42 @@ describe('SettingsRow', () => {
     await user.click(screen.getByText('Optional suffix.'))
     expect(screen.getByRole('textbox', { name: 'Branch prefix' })).toHaveFocus()
   })
+
+  it('user resets steps when multiple controls have defaults, then only the named control resets', async () => {
+    const user = userEvent.setup()
+    const resetSteps = vi.fn<() => void>()
+    const resetTime = vi.fn<() => void>()
+    render(
+      <>
+        <SettingsRow title="Steps" onReset={resetSteps}>
+          5
+        </SettingsRow>
+        <SettingsRow title="Seconds" onReset={resetTime}>
+          120
+        </SettingsRow>
+      </>
+    )
+    await user.click(screen.getByRole('button', { name: 'Reset Steps to default' }))
+    expect(resetSteps).toHaveBeenCalledOnce()
+    expect(resetTime).not.toHaveBeenCalled()
+  })
 })
 
 describe('SettingsAdvancedDisclosure and SettingsCardAlert', () => {
+  it('user receives feedback when a setting changes, then only errors interrupt reading', () => {
+    render(
+      <>
+        <SettingsCardAlert variant="info">Available offline</SettingsCardAlert>
+        <SettingsAlert variant="success">Changes saved</SettingsAlert>
+        <SettingsCardAlert>Could not connect</SettingsCardAlert>
+      </>
+    )
+
+    expect(screen.getByRole('note')).toHaveTextContent('Available offline')
+    expect(screen.getByRole('status')).toHaveTextContent('Changes saved')
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not connect')
+  })
+
   it('user opens and collapses advanced settings when values are default or customized, then counts show only while collapsed', async () => {
     const user = userEvent.setup()
     const onReset = vi.fn<() => void>()

@@ -12,7 +12,7 @@ import type * as React from 'react'
 import './settings-controls.css'
 
 const settingsRowListClass =
-  'flex flex-col gap-5 py-4 has-[>[data-slot=settings-advanced-footer]:first-child]:pt-0 has-[>[data-slot=settings-advanced-footer]:last-child]:pb-0 has-[>[data-slot=settings-card-alert]:first-child]:pt-0 has-[>[data-slot=settings-card-alert]:last-child]:pb-0 has-[>[data-slot=settings-card-footer]:last-child]:pb-0 [&>[data-slot=settings-advanced-footer]]:border-t [&>[data-slot=settings-advanced-footer]]:border-border-hairline'
+  'settings-rows flex flex-col gap-5 py-4 has-[>[data-slot=settings-advanced-footer]:first-child]:pt-0 has-[>[data-slot=settings-advanced-footer]:last-child]:pb-0 has-[>[data-slot=settings-card-alert]:first-child]:pt-0 has-[>[data-slot=settings-card-alert]:last-child]:pb-0 has-[>[data-slot=settings-card-footer]:last-child]:pb-0 [&>[data-slot=settings-advanced-footer]]:border-t [&>[data-slot=settings-advanced-footer]]:border-border-hairline'
 const settingsEntityListClass = 'divide-y divide-border-hairline'
 
 interface SettingsRangeSliderProps {

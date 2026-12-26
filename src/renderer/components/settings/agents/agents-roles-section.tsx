@@ -272,7 +272,7 @@ function ProfileRow({
           <span className="block text-[13px] leading-snug font-medium text-text-primary wrap-anywhere">
             {name}
           </span>
-          <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-text-tertiary">
+          <span className="mt-0.5 line-clamp-2 text-[12.5px] leading-relaxed text-text-secondary wrap-anywhere">
             {description}
           </span>
         </span>
@@ -306,7 +306,7 @@ function BuiltInRoleRow({
   coderLabel: string
 }): React.JSX.Element {
   const isWritable = hasMutatingSubagentTool(profile.allowedTools)
-  const tokenBudgetK = Math.round(profile.maxInputTokens / 1_000)
+  const tokenBudget = profile.maxInputTokens.toLocaleString('en-US')
 
   return (
     <div className="flex items-start justify-between gap-3 px-4 py-3">
@@ -315,7 +315,11 @@ function BuiltInRoleRow({
           <span className="text-[13px] leading-snug font-medium text-text-primary">
             {profile.name}
           </span>
-          <Badge ink={false} size="sm" variant={isWritable ? 'warning' : 'secondary'}>
+          <Badge
+            ink={false}
+            size="sm"
+            variant={isWritable && coderLabel !== 'Isolated worktree' ? 'warning' : 'secondary'}
+          >
             {isWritable ? (
               <>
                 <GitBranchIcon aria-hidden="true" className="size-3" />
@@ -328,16 +332,16 @@ function BuiltInRoleRow({
               </>
             )}
           </Badge>
-          <span className="text-[11px] text-text-tertiary tabular-nums">
-            {Math.min(profile.maxSteps, maxSteps)} steps · {tokenBudgetK}k tok
+          <span className="ml-auto text-xs text-text-secondary tabular-nums">
+            {Math.min(profile.maxSteps, maxSteps)} steps · {tokenBudget} input tokens
           </span>
         </div>
-        <p className="text-xs leading-relaxed text-text-tertiary">{profile.description}</p>
-        <p className="text-[11px] text-text-tertiary/90">
-          {isWritable
-            ? 'Requires a writable workspace, an available sandbox and exclusive access to the assigned files.'
-            : 'Uses read-only tools in a separate context. A warm fork can share context when enabled.'}
-        </p>
+        <p className="text-[12.5px] leading-relaxed text-text-secondary">{profile.description}</p>
+        {isWritable ? (
+          <p className="text-xs leading-relaxed text-text-secondary">
+            Coder needs exclusive access to the files it edits.
+          </p>
+        ) : null}
       </div>
     </div>
   )

@@ -13,7 +13,7 @@ const INTERACTIVE_ROW_TARGET_SELECTOR =
 
 interface SettingsRowProps {
   searchHit?: SettingsDeepHit['id']
-  title: React.ReactNode
+  title: string
   tooltip?: React.ReactNode
   tooltipLabel?: string
   description?: React.ReactNode
@@ -39,7 +39,7 @@ function SettingsRow({
   htmlFor,
   align = 'center',
   onReset,
-  resetLabel = 'Reset to default',
+  resetLabel = `Reset ${title} to default`,
   resetDisabled = false,
   className,
   children
@@ -98,10 +98,10 @@ function SettingsRow({
   return (
     <div
       className={joinClasses(
-        'flex flex-wrap justify-between gap-x-5 gap-y-2 px-4',
+        'settings-row flex flex-wrap justify-between gap-x-5 gap-y-2 px-4',
         align === 'start' ? 'items-start' : 'items-center',
         htmlFor &&
-          '-my-1.5 cursor-pointer py-1.5 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 motion-reduce:transition-none',
+          '-my-1.5 cursor-pointer py-1.5 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 has-[:focus-visible]:bg-surface-hover/60 motion-reduce:transition-none',
         className
       )}
       onClick={handleRowClick}
@@ -109,11 +109,13 @@ function SettingsRow({
       <div className="min-w-0 flex-[1_1_14rem] wrap-anywhere">
         <div className="flex flex-wrap items-center gap-1.5">
           {titleNode}
-          {tooltip ? <SettingsHelpTip content={tooltip} label={tooltipLabel} /> : null}
+          {tooltip ? (
+            <SettingsHelpTip content={tooltip} label={tooltipLabel ?? `About ${title}`} />
+          ) : null}
           {badge}
         </div>
         {descriptionNode ? (
-          <div className="mt-1 max-w-[46ch] text-[12px] leading-[1.45] text-text-tertiary">
+          <div className="mt-1 max-w-[55ch] text-[12.5px] leading-relaxed text-pretty text-text-secondary">
             {descriptionNode}
           </div>
         ) : null}
@@ -124,7 +126,7 @@ function SettingsRow({
         ) : null}
       </div>
       <div
-        className="flex min-w-0 max-w-full shrink-0 items-center gap-2"
+        className="flex min-w-0 max-w-full flex-wrap items-center gap-2"
         data-settings-hit={searchHit}
       >
         {onReset ? (

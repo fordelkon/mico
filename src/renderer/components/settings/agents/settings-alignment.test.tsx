@@ -245,6 +245,10 @@ describe('Settings alignment UI', () => {
       ).toBeVisible()
       expect(screen.getAllByText(/3 steps ·/)).toHaveLength(5)
       expect(screen.queryByText(/10 steps ·/)).not.toBeInTheDocument()
+      const limits = screen.getByRole('button', { name: /Worker limits/ })
+      await userEvent.setup().click(limits)
+      expect(limits).toHaveTextContent(/3 steps, \d+s per worker/)
+      expect(limits).toHaveTextContent('1 changed')
     }
   )
 

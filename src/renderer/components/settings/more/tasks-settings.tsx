@@ -86,7 +86,7 @@ function TasksSettings({
           ) : null}
         </>
       }
-      description="Schedule recurring reminders and read-only background checks while Mico is open."
+      description="Schedule recurring reminders and read-only checks."
       title="Scheduled tasks"
     >
       {projectsError ? (

@@ -185,13 +185,14 @@ function McpSettings(): React.JSX.Element {
                             endpoint or trusted local command to discover its tools.
                           </EmptyDescription>
                         </EmptyHeader>
-                        <EmptyContent className="flex-row flex-wrap justify-center">
+                        <EmptyContent className="max-w-full flex-row flex-wrap justify-center gap-2">
                           <Button
                             disabled={state.busy}
-                            ink={true}
+                            ink={false}
                             onClick={state.openMarketplaceTab}
                             size="sm"
                             type="button"
+                            variant="outline"
                           >
                             <StoreIcon aria-hidden="true" />
                             Browse Marketplace

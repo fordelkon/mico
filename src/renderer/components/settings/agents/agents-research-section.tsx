@@ -78,6 +78,7 @@ function ResearchLimitsDisclosure({
       onReset={handleResetDefaults}
       resetDisabled={saving}
       resetLabel="Reset worker limits"
+      summary={`${research.steps} steps, ${research.timeout}s per worker`}
       title="Worker limits"
     >
       {RESEARCH_LIMITS.map((spec) => (
@@ -113,12 +114,12 @@ function ResearchWorkersSection({
     <SettingsSectionCard
       anchorId="settings-agents-research"
       contentClassName={settingsRowListClass}
-      description="Delegate parallel read-only exploration, verification, or worktree-isolated coding tasks via the unified SpawnAgent engine."
+      description="Workers can investigate, verify results, or edit code in separate worktrees."
       padded={false}
       title="Subagent delegation"
     >
       <SettingsRow
-        help="Allow Mico to spawn specialized workers for parallel investigation, planning, verification, and isolated edits."
+        help="Let Mico assign tasks to workers. Each worker uses model tokens."
         htmlFor={delegationId}
         title="Enable delegation"
       >
@@ -135,7 +136,7 @@ function ResearchWorkersSection({
       {research.enabled ? (
         <>
           <SettingsRow
-            help="Allow warm-fork subagents to inherit conversation history and prompt cache. Turn off to force clean isolated context."
+            help="Workers can reuse chat history and cached prompts. Turn off to start each worker with a fresh context."
             htmlFor={sharedContextId}
             title="Allow shared context"
           >
@@ -149,7 +150,7 @@ function ResearchWorkersSection({
             />
           </SettingsRow>
           <SettingsRow
-            help="Let the model split independent work in chat. When off, it delegates on request. Auto in Permissions controls approvals separately. Each worker uses model tokens."
+            help="Let Mico decide when to delegate. Turn off to delegate only on request. Set approvals separately in Permissions."
             htmlFor={taskId}
             title="Automatic delegation"
           >

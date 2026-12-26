@@ -392,11 +392,11 @@ function ProviderModelsSection({
                       Install Ollama
                     </a>
                     , run{' '}
-                    <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px] text-text-primary">
+                    <code className="inline-block max-w-full rounded bg-inline-code px-1.5 py-0.5 font-mono text-xs text-text-primary">
                       ollama serve
                     </code>{' '}
                     and{' '}
-                    <code className="rounded bg-inline-code px-1.5 py-0.5 font-mono text-[11px] text-text-primary">
+                    <code className="inline-block max-w-full rounded bg-inline-code px-1.5 py-0.5 font-mono text-xs text-text-primary">
                       ollama pull llama3.2
                     </code>
                     , then fetch your local models or add one manually.

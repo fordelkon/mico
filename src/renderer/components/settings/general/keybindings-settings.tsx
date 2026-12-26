@@ -222,10 +222,7 @@ function KeybindingsSettings(): React.JSX.Element {
   }, [groups, normalizedQuery])
 
   return (
-    <SettingsPageShell
-      description="Read-only reference of built-in shortcuts across navigation, workspace dock, and composer."
-      title="Keybindings"
-    >
+    <SettingsPageShell description="Find built-in shortcuts by action or key." title="Keybindings">
       <div className="space-y-2">
         <InputGroup
           className="h-8 border-border-subtle bg-surface-primary dark:bg-surface-primary"
@@ -239,7 +236,7 @@ function KeybindingsSettings(): React.JSX.Element {
             className="[&::-webkit-search-cancel-button]:appearance-none"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && query) {
+              if (!event.nativeEvent.isComposing && event.key === 'Escape' && query) {
                 event.preventDefault()
                 event.stopPropagation()
                 setQuery('')
@@ -261,9 +258,8 @@ function KeybindingsSettings(): React.JSX.Element {
             </InputGroupAddon>
           ) : null}
         </InputGroup>
-        <p className="px-0.5 text-[12px] leading-[1.45] text-text-tertiary">
-          Shortcuts are fixed reference bindings. Send-key and follow-up behavior can be changed in
-          Chat settings.
+        <p className="px-0.5 text-[12.5px] leading-relaxed text-text-secondary">
+          Shortcuts are fixed. Change how you send messages and follow-ups in Chat settings.
         </p>
       </div>
 

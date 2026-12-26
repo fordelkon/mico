@@ -313,7 +313,7 @@ function AppearanceSettings(): React.JSX.Element {
   return (
     <SettingsPageShell
       contentClassName="h-full min-w-0"
-      description="Choose light and dark color schemes, typography, spacing, and code formatting."
+      description="Preview themes, text, spacing and code styles."
       maxWidthClassName="max-w-5xl"
       title="Appearance"
     >

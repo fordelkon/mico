@@ -67,17 +67,20 @@ function ProviderDetailPanel({
   return (
     <>
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-3">
           <ProviderIcon
             className="size-6 shrink-0 rounded-md"
             customIcon={customProvider?.icon}
             providerId={providerId}
           />
-          <h2 className="min-w-0 truncate font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary">
+          <h2
+            className="min-w-0 truncate font-serif text-xl leading-tight font-semibold tracking-heading text-text-primary"
+            title={providerLabel}
+          >
             {providerLabel}
           </h2>
         </div>
-        <div className="flex h-9 shrink-0 items-center gap-2.5">
+        <div className="flex min-h-9 max-w-full flex-wrap items-center gap-2.5">
           {customProvider ? (
             <>
               <IconTooltipButton

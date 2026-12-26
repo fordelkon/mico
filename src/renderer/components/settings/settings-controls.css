@@ -1,3 +1,18 @@
+/* Extend row targets halfway into the shared gap while keeping mixed content spaced. */
+.settings-rows > .settings-row {
+  margin-block: -0.625rem;
+  padding-block: 0.625rem;
+}
+
+.settings-rows > .settings-row + .settings-row {
+  border-block-start: 1px solid var(--border-hairline);
+}
+
+.settings-row:has(:disabled):not(:has(:enabled)) {
+  cursor: default;
+  background: transparent;
+}
+
 /* Settings-specific range slider and legacy native numeric stepper styles (used by model-dialog.tsx).
    Shared SegmentedControl and NumberField/NumberInput styles live in @mico/ui/styles/controls.css. */
 

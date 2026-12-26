@@ -64,7 +64,7 @@ function SettingsHelpTip({
         <TooltipTrigger asChild>
           <button
             className={joinClasses(
-              'inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-text-tertiary transition-colors duration-150 ease-ll-out hover:text-text-secondary focus-visible:text-text-secondary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
+              'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
               className
             )}
             type="button"
@@ -75,7 +75,7 @@ function SettingsHelpTip({
         </TooltipTrigger>
         <TooltipContent
           align={align}
-          className="max-w-64 text-left text-xs leading-relaxed font-normal"
+          className="max-w-72 text-left text-xs leading-relaxed font-normal wrap-anywhere"
           side={side}
           sideOffset={6}
         >
@@ -204,7 +204,7 @@ function SettingsAlert({
   title,
   icon,
   action,
-  role = 'alert',
+  role = feedbackRole(variant),
   ink = false,
   className,
   children
@@ -216,11 +216,18 @@ function SettingsAlert({
       <AlertDescription
         className={action ? 'flex w-full flex-wrap items-center justify-between gap-3' : undefined}
       >
-        <div className="min-w-0 flex-1">{children}</div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+        <div className="min-w-0 flex-[1_1_14rem] wrap-anywhere">{children}</div>
+        {action ? (
+          <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div>
+        ) : null}
       </AlertDescription>
     </Alert>
   )
+}
+
+function feedbackRole(variant: SettingsAlertVariant): 'alert' | 'status' | 'note' {
+  if (variant === 'destructive' || variant === 'warning') return 'alert'
+  return variant === 'success' ? 'status' : 'note'
 }
 
 const cardAlertToneClasses = {
@@ -243,7 +250,7 @@ function SettingsCardAlert({
   title,
   icon,
   action,
-  role = 'alert',
+  role = feedbackRole(variant),
   className,
   wrapperClassName,
   children
@@ -268,11 +275,13 @@ function SettingsCardAlert({
         {icon ?? defaultAlertIcon(variant)}
       </span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="min-w-0 flex-[1_1_14rem] space-y-0.5 wrap-anywhere">
           {title ? <div className="font-semibold text-current">{title}</div> : null}
           <div className="min-w-0">{children}</div>
         </div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+        {action ? (
+          <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div>
+        ) : null}
       </div>
     </div>
   )

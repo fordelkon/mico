@@ -25,20 +25,19 @@ const fields: readonly TimeoutFieldSpec[] = [
   {
     key: 'discovery',
     title: 'Model discovery',
-    tooltip: 'Maximum time to fetch available models and provider capabilities (1–3,600 seconds).',
+    tooltip: 'Time to fetch available models and provider capabilities.',
     emptyStartValue: 30
   },
   {
     key: 'firstResponse',
     title: 'First response',
-    tooltip:
-      'Time from sending a request to receiving the first part of a reply (1–3,600 seconds).',
+    tooltip: 'Time from sending a request to the start of a reply.',
     emptyStartValue: 60
   },
   {
     key: 'idle',
     title: 'Stream idle',
-    tooltip: 'Maximum gap between parts of a streaming reply (1–3,600 seconds).',
+    tooltip: 'Maximum gap between parts of a streaming reply.',
     emptyStartValue: 60
   }
 ]
@@ -73,7 +72,7 @@ function NetworkForm({
       <SettingsSectionCard
         anchorId="settings-network-timeouts"
         contentClassName={settingsRowListClass}
-        description="Leave a timeout empty to use provider and system defaults. Changes apply to new requests."
+        description="Set each timeout to 1–3,600 seconds or leave it blank for the default. Changes apply to new requests."
         padded={false}
         title="Provider timeouts & retries"
       >

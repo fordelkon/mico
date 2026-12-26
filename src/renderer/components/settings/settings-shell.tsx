@@ -54,20 +54,22 @@ function SettingsPageShell({
       <header className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4">
         <div
           className={joinClasses(
-            'flex flex-wrap items-start justify-between gap-x-6 gap-y-3 sm:flex-nowrap',
+            'flex flex-wrap items-center justify-between gap-x-6 gap-y-2',
             layout === 'scroll' && joinClasses('mx-auto w-full', maxWidthClassName)
           )}
         >
-          <div className="min-w-0 flex-1">
-            <h1 className="font-serif text-[1.25rem] leading-tight font-semibold tracking-heading text-text-primary">
+          <div className="min-w-0 flex-[1_1_16rem] wrap-anywhere">
+            <h1 className="font-serif text-[1.375rem] leading-tight font-semibold tracking-heading text-text-primary">
               {title}
             </h1>
             {description ? (
-              <p className="mt-1 text-[13px] leading-relaxed text-text-tertiary">{description}</p>
+              <p className="mt-1 max-w-[65ch] text-[13px] leading-relaxed text-pretty text-text-secondary">
+                {description}
+              </p>
             ) : null}
           </div>
           {actions ? (
-            <div className="flex shrink-0 items-center gap-2 self-center">{actions}</div>
+            <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>
           ) : null}
         </div>
       </header>
@@ -79,7 +81,7 @@ function SettingsPageShell({
           {children}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
+        <div className="min-h-0 flex-1 scroll-py-5 overflow-y-auto px-6 pt-5 pb-10 sm:px-8">
           <div
             className={joinClasses(
               'mx-auto flex w-full flex-col gap-7',
@@ -100,7 +102,7 @@ type SettingsSectionCardProps = {
   anchorId?: string
   headingId?: string
   headingLevel?: 'h2' | 'h3'
-  title?: React.ReactNode
+  title?: string | React.ReactElement
   tooltip?: React.ReactNode
   tooltipLabel?: string
   description?: React.ReactNode
@@ -158,23 +160,34 @@ function SettingsSectionCard({
             headerClassName
           )}
         >
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_14rem] wrap-anywhere">
             {title ? (
               <div className="flex items-center gap-1.5">
                 <HeadingTag
-                  className="text-sm leading-snug font-semibold tracking-[-0.01em] text-text-primary"
+                  className="text-[15px] leading-snug font-semibold tracking-heading text-text-primary"
                   id={resolvedHeadingId}
                 >
                   {title}
                 </HeadingTag>
-                {tooltip ? <SettingsHelpTip content={tooltip} label={tooltipLabel} /> : null}
+                {tooltip ? (
+                  <SettingsHelpTip
+                    content={tooltip}
+                    label={
+                      tooltipLabel ?? (React.isValidElement(title) ? undefined : `About ${title}`)
+                    }
+                  />
+                ) : null}
               </div>
             ) : null}
             {description ? (
-              <p className="mt-1 text-[12px] leading-[1.45] text-text-tertiary">{description}</p>
+              <p className="mt-1 max-w-[68ch] text-[13px] leading-relaxed text-pretty text-text-secondary">
+                {description}
+              </p>
             ) : null}
           </div>
-          {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+          {action ? (
+            <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div>
+          ) : null}
         </div>
       ) : null}
       {surface === 'plain' ? (
@@ -209,7 +222,7 @@ function SettingsDetails({
 }): React.JSX.Element {
   return (
     <details className="group/details min-w-0">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-1.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
         <ChevronRightIcon
           aria-hidden="true"
           className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-open/details:rotate-90 group-hover/details:text-text-secondary motion-reduce:transition-none"
@@ -267,15 +280,17 @@ function SettingsAdvancedDisclosure({
     onOpenChange?.(next)
   }
 
-  const statusIndicator = !isOpen ? (
-    customizedCount > 0 ? (
-      <span className="ml-auto shrink-0 text-xs font-normal text-text-tertiary tabular-nums">
-        {customizedCount} changed
+  const statusIndicator =
+    !isOpen && (summary || customizedCount > 0) ? (
+      <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right text-xs font-normal text-text-secondary tabular-nums">
+        {summary ? <span className="wrap-anywhere">{summary}</span> : null}
+        {customizedCount > 0 ? (
+          <span className="rounded-md bg-surface-well px-1.5 py-0.5">
+            {customizedCount} changed
+          </span>
+        ) : null}
       </span>
-    ) : summary ? (
-      <span className="ml-auto truncate text-xs font-normal text-text-tertiary">{summary}</span>
     ) : null
-  ) : null
 
   if (placement === 'dialog') {
     return (
