@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { createServer } from 'vite'
 import { runCodeModeOffline } from './code-mode-offline.mjs'
 import { runContextLive } from './context-live.mjs'
-import { planContextMatrix, runContextMatrix } from './context-matrix.mjs'
+import { planContextMatrix, planContextRetries, runContextMatrix } from './context-matrix.mjs'
 import { runContextOffline } from './context-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
@@ -119,6 +119,9 @@ function parseCliArgs(argv) {
       index += 1
     } else if (token === '--dry-run') {
       args.dryRun = true
+    } else if (token === '--retry-plan' && next) {
+      args.retryPlan = next
+      index += 1
     } else if (['--scenarios', '--models', '--efforts'].includes(token) && next) {
       args[token.slice(2)] = next.split(',').map((item) => item.trim())
       index += 1
@@ -141,27 +144,37 @@ function parseCliArgs(argv) {
       throw new Error('Unknown eval option or missing value: ' + token)
     }
   }
-  if (args.suite !== 'context-matrix' && (args.models || args.efforts || args.dryRun)) {
-    throw new Error('--models, --efforts and --dry-run require --suite context-matrix.')
+  if (
+    args.suite !== 'context-matrix' &&
+    (args.models || args.efforts || args.dryRun || args.retryPlan)
+  ) {
+    throw new Error(
+      '--models, --efforts, --dry-run and --retry-plan require --suite context-matrix.'
+    )
   }
   if (args.suite === 'context-matrix') {
-    const flags = new Set([
-      '--suite',
-      '--protocol',
-      '--models',
-      '--efforts',
-      '--scenarios',
-      '--repeats',
-      '--max-steps',
-      '--timeout-ms',
-      '--out-dir',
-      '--dry-run'
-    ])
+    const flags = new Set(
+      args.retryPlan
+        ? ['--suite', '--retry-plan', '--dry-run']
+        : [
+            '--suite',
+            '--protocol',
+            '--models',
+            '--efforts',
+            '--scenarios',
+            '--repeats',
+            '--max-steps',
+            '--timeout-ms',
+            '--out-dir',
+            '--dry-run'
+          ]
+    )
     for (const option of argv.filter((token) => token.startsWith('--'))) {
       if (!flags.delete(option))
         throw new Error('Unsupported or duplicate matrix option: ' + option)
     }
-    if (!args.dryRun && !args.outDir) throw new Error('Set --out-dir for live matrix runs.')
+    if (!args.retryPlan && !args.dryRun && !args.outDir)
+      throw new Error('Set --out-dir for live matrix runs.')
   }
   if (
     ![args.maxSteps, args.repeats, args.timeoutMs].every((n) => Number.isSafeInteger(n) && n > 0)
@@ -332,6 +345,19 @@ async function main() {
 
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
+    if (args.retryPlan) {
+      const preview = await planContextRetries(args.retryPlan, providersMod.THINKING_SELECTIONS)
+      console.log(JSON.stringify(preview, null, 2))
+      return
+    }
+    const plan =
+      args.suite === 'context-matrix'
+        ? planContextMatrix(args, providersMod.THINKING_SELECTIONS)
+        : undefined
+    if (args.dryRun) {
+      console.log(JSON.stringify(plan, null, 2))
+      return
+    }
     if (!providersMod.THINKING_SELECTIONS.includes(args.thinkingEffort)) {
       throw new Error('Choose --thinking from ' + providersMod.THINKING_SELECTIONS.join(', ') + '.')
     }
@@ -410,14 +436,6 @@ async function main() {
       return
     }
     if (args.suite === 'context-live' || args.suite === 'context-matrix') {
-      const plan =
-        args.suite === 'context-matrix'
-          ? planContextMatrix(args, providersMod.THINKING_SELECTIONS)
-          : undefined
-      if (args.dryRun) {
-        console.log(JSON.stringify(plan, null, 2))
-        return
-      }
       const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
       const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
       const mcp = await server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')

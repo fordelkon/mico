@@ -1,5 +1,6 @@
-import { appendFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { z } from 'zod'
 import { runContextLive, selectContextScenarios } from './context-live.mjs'
 
 export function planContextMatrix(args, selections) {
@@ -51,7 +52,91 @@ function matchesRequests(trial, report) {
   })
 }
 
-export function summarizeContextCell(report) {
+const savedCell = z.object({
+  mode: z.literal('live'),
+  model: z
+    .string()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
+    .refine((id) => !id.includes('://')),
+  protocol: z.enum(['openai-compatible', 'anthropic-compatible']),
+  thinking: z.string(),
+  scenarios: z.array(z.string().refine((id) => id !== 'all')),
+  repeats: z.number(),
+  maxSteps: z.number(),
+  timeoutMs: z.number(),
+  trials: z.array(
+    z.object({
+      scenario: z.string(),
+      repeat: z.number().int().positive(),
+      arm: z.enum(['control', 'candidate']),
+      error: z.string().optional(),
+      passed: z.boolean(),
+      durationMs: z.number(),
+      usage: z.object({ totalTokens: z.number().nullable() }),
+      attempts: z.array(
+        z.object({
+          status: z.number().nullable(),
+          model: z.string().nullish(),
+          effort: z.string().nullish(),
+          thinkingType: z.string().nullish()
+        })
+      ),
+      steps: z.array(z.object({ kind: z.string(), thinkingEffort: z.string().nullable() }))
+    })
+  )
+})
+
+// A preview always describes new, independent pairs. Never substitute retries for old scores.
+export async function planContextRetries(file, selections) {
+  const raw = await readFile(file, 'utf8')
+  let report
+  try {
+    report = savedCell.parse(JSON.parse(raw))
+  } catch {
+    throw new Error('Expected a saved live context matrix cell with a valid model and scenarios.')
+  }
+  const { model, thinking, scenarios, repeats, maxSteps, timeoutMs } = report
+  const protocol = report.protocol.replace('-compatible', '')
+  planContextMatrix(
+    { protocol, models: [model], efforts: [thinking], scenarios, repeats, maxSteps, timeoutMs },
+    selections
+  )
+  const pairs = []
+  summarizeContextCell(report, (scenario, repeat, reason) => {
+    // A single-scenario, single-repeat run starts with the control arm.
+    const orderChanged = (scenarios.indexOf(scenario) + repeat - 1) % 2 === 1
+    pairs.push({
+      scenario,
+      repeat,
+      reason,
+      originalFirst: orderChanged ? 'candidate' : 'control',
+      retryFirst: 'control',
+      orderChanged,
+      argv: [
+        '--suite',
+        'context-matrix',
+        '--protocol',
+        protocol,
+        '--models',
+        model,
+        '--efforts',
+        thinking,
+        '--scenarios',
+        scenario,
+        '--repeats',
+        '1',
+        '--max-steps',
+        String(maxSteps),
+        '--timeout-ms',
+        String(timeoutMs),
+        '--dry-run'
+      ]
+    })
+  })
+  return { mode: 'retry-preview', plannedTrials: pairs.length * 2, pairs }
+}
+
+export function summarizeContextCell(report, onExcluded) {
   const { trials, scenarios, repeats } = report
   const pairs = Map.groupBy(trials, (trial) => trial.scenario + '/' + trial.repeat)
   let comparablePairs = 0
@@ -68,10 +153,16 @@ export function summarizeContextCell(report) {
       const pair = pairs.get(scenario + '/' + repeat)
       const control = pair?.find((trial) => trial.arm === 'control')
       const candidate = pair?.find((trial) => trial.arm === 'candidate')
-      if (pair?.length !== 2 || !control || !candidate) missingPairs++
-      else if (control.error || candidate.error) errorPairs++
-      else if (!pair.every((trial) => matchesRequests(trial, report))) unverifiedPairs++
-      else {
+      if (pair?.length !== 2 || !control || !candidate) {
+        missingPairs++
+        onExcluded?.(scenario, repeat, 'missing')
+      } else if (control.error || candidate.error) {
+        errorPairs++
+        onExcluded?.(scenario, repeat, 'error')
+      } else if (!pair.every((trial) => matchesRequests(trial, report))) {
+        unverifiedPairs++
+        onExcluded?.(scenario, repeat, 'unverified')
+      } else {
         matched++
         if (control.passed) passes.control++
         if (candidate.passed) passes.candidate++

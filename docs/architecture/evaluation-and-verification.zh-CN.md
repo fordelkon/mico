@@ -121,6 +121,8 @@ pnpm eval --suite context-matrix --protocol openai --models kimi-k3.2-flash,glm-
 
 每次新建目录，包含 `plan.json`、`trials.jsonl`、编号分组报告及 `summary.json`。[请求记录](../../scripts/eval/request-evidence.mjs)保存各次生成请求的模型匹配情况、状态和推理参数。HTTP 2xx 仅能确认服务端收到参数。压缩可能单独选择档位，需按实际步骤比对。缺组、重复、报错或无法确认参数的配对不计入配对通过数，并返回非零状态。候选组未通过也返回非零。重复运行时，`consistency` 统计配对完整的场景中至少成功一次和每次都成功的数量。用量不完整时总量为 null。
 
+对已保存的分组文件运行 `pnpm eval --suite context-matrix --retry-plan <cell-N.json>`，离线查看缺组、重复、报错或参数证据不足的配对。每项 `argv` 数组均包含 `--dry-run`，保留原模型、档位、探针和限制。单独重测时默认对照组先执行，请核对 `orderChanged`。只有另行发起新的在线矩阵才会消耗额度。保留原始评分，单列复测结果。
+
 ### 探针历史记录
 
 2026 年 12 月 22 至 23 日的本地报告使用 `glm-5-3-flash-260828`、`--thinking none` 和 `--max-steps 8`。下表按组列出通过数。各批次场景组合不同，期间可能调整过执行或评分逻辑，应分别解读。

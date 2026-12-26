@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as core from '@mico/agent-core'
@@ -8,7 +8,12 @@ import * as coding from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import * as memory from '../../src/main/ai/memory/recall/index'
 import { runContextLive } from './context-live.mjs'
-import { planContextMatrix, runContextMatrix, summarizeContextCell } from './context-matrix.mjs'
+import {
+  planContextMatrix,
+  planContextRetries,
+  runContextMatrix,
+  summarizeContextCell
+} from './context-matrix.mjs'
 import { createObservedProvider } from './request-evidence.mjs'
 
 const settings = {
@@ -154,6 +159,9 @@ describe('context matrix', () => {
           control: { passedOnce: 0, passedAll: 0 }
         }
       })
+      // A scored failure is evidence, not an invitation to reroll the task.
+      const preview = await planContextRetries(join(outDir, folder, cell.file), THINKING_SELECTIONS)
+      expect(preview).toMatchObject({ plannedTrials: 0, pairs: [] })
       const log = await read('trials.jsonl')
       expect(log).not.toContain('private-key')
       expect(
@@ -167,7 +175,7 @@ describe('context matrix', () => {
     }
   })
 
-  it('user compares pairs when requests fail or retry, then only matched pairs score', () => {
+  it('user compares pairs when requests fail or retry, then only excluded pairs get previews', async () => {
     const accepted = { status: 200, model: 'example', effort: 'high' }
     function trial(repeat, arm, attempts, error) {
       return {
@@ -206,5 +214,59 @@ describe('context matrix', () => {
       missingPairs: 1,
       candidatePassed: null
     })
+    const dir = await mkdtemp(join(tmpdir(), 'mico-retry-'))
+    const file = join(dir, 'cell-1.json')
+    try {
+      const source = {
+        ...report,
+        repeats: 4,
+        mode: 'live',
+        protocol: 'openai-compatible',
+        maxSteps: 8,
+        timeoutMs: 90000,
+        apiKey: 'private-key',
+        baseUrl: 'https://private.invalid'
+      }
+      const raw = JSON.stringify(source)
+      await writeFile(file, raw)
+      const preview = await planContextRetries(file, THINKING_SELECTIONS)
+      expect(await readFile(file, 'utf8')).toBe(raw)
+      expect(JSON.stringify(preview)).not.toContain('private')
+      expect(preview).toMatchObject({
+        plannedTrials: 6,
+        pairs: [
+          { repeat: 2, reason: 'unverified', originalFirst: 'candidate', orderChanged: true },
+          { repeat: 3, reason: 'error', retryFirst: 'control', orderChanged: false },
+          { repeat: 4, reason: 'missing', orderChanged: true }
+        ]
+      })
+      for (const { argv } of preview.pairs) {
+        expect(argv).toEqual([
+          '--suite',
+          'context-matrix',
+          '--protocol',
+          'openai',
+          '--models',
+          'example',
+          '--efforts',
+          'high',
+          '--scenarios',
+          'memory',
+          '--repeats',
+          '1',
+          '--max-steps',
+          '8',
+          '--timeout-ms',
+          '90000',
+          '--dry-run'
+        ])
+      }
+      for (const model of ['--out-dir', 'two,models', 'model;echo']) {
+        await writeFile(file, JSON.stringify({ ...source, model }))
+        await expect(planContextRetries(file, THINKING_SELECTIONS)).rejects.toThrow(/valid model/)
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

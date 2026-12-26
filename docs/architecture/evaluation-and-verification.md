@@ -121,6 +121,8 @@ Replace `--dry-run` with `--out-dir test-results/matrix` to **consume quota**. S
 
 Each run creates a directory containing `plan.json`, `trials.jsonl`, numbered cell reports and `summary.json`. [Request evidence](../../scripts/eval/request-evidence.mjs) records model matches, status and reasoning parameters for each generation attempt. A 2xx response confirms receipt only. Compare each accepted request to its step, since compaction may request a different effort. Missing or duplicate arms, errors, and unverified requests are excluded from paired passes and trigger a nonzero exit, as does a failed candidate. With repeats, `consistency` counts complete scenarios passing at least once and on every attempt. Incomplete token totals are null.
 
+To see what needs a fresh pair, run `pnpm eval --suite context-matrix --retry-plan <cell-N.json>` with a saved cell path. This offline preview lists only missing, duplicate, errored or unverified pairs. Each `argv` array includes `--dry-run` and retains the original model, effort, probe and limits. Check `orderChanged` because a new single pair starts with the control. Run a fresh matrix separately to spend quota. Keep the original scores and report retests separately.
+
 ### Recorded probe runs
 
 Local reports from December 22–23, 2026 used `glm-5-3-flash-260828`, `--thinking none`, and `--max-steps 8`. Each cell shows passed probes per arm. These batches differ in composition and may span changes to the harness or grading. Keep them separate.
