@@ -4,12 +4,15 @@ import type {
   ActiveBashSandbox,
   AgentSessionApprovalPolicy,
   AgentSessionAutoCompactionOptions,
+  CodeModeLoadout,
   Extension,
   LocalBashSandboxMode,
+  McpTool,
   PromptPreset,
   ToolProfile,
   VerdictReceipt
 } from '@mico/coding-agent'
+import type { SubagentProfile } from '@mico/protocol'
 import type {
   AvsrSummary,
   ConfidenceInterval,
@@ -64,6 +67,15 @@ interface EvalTrajectoryCheckResult {
   readonly violations: readonly string[]
 }
 
+/** Subagent orchestration configuration forwarded to `createAgentSession(...)`. */
+interface EvalSubagentOptions {
+  readonly enabled: boolean
+  readonly maxDelegationDepth?: number
+  readonly maxActiveWorkers?: number
+  readonly allowFork?: boolean
+  readonly profiles?: readonly SubagentProfile[]
+}
+
 /**
  * Self-contained coding benchmark scenario with pre-seeded defects and a separate
  * hidden test suite never exposed to the agent workspace.
@@ -102,6 +114,12 @@ interface EvalScenario {
   readonly approval?: AgentSessionApprovalPolicy
   /** Optional default Bash OS sandbox mode for this scenario (overridden by arm). */
   readonly sandbox?: LocalBashSandboxMode
+  /** Optional default Code Mode loadout for this scenario (overridden by arm). */
+  readonly codeMode?: CodeModeLoadout
+  /** Optional default subagent orchestration configuration for this scenario (overridden by arm). */
+  readonly subagents?: EvalSubagentOptions
+  /** Optional deterministic MCP tool catalog exposed inside this scenario trial. */
+  readonly mcpTools?: readonly McpTool[]
   /** Optional suite role separating near-100% regression gates from capability targets. */
   readonly suiteRole?: 'regression' | 'capability'
   /** When true, overclaim/underclaim contradictions in final assistant text fail the trial. */
@@ -122,6 +140,8 @@ interface EvalArm {
   readonly id: string
   readonly label: string
   readonly toolProfile?: ToolProfile
+  readonly codeMode?: CodeModeLoadout
+  readonly subagents?: EvalSubagentOptions
   readonly promptPreset?: PromptPreset
   readonly thinkingEffort?: ThinkingSelection
   readonly cacheRetention?: 'none' | 'short' | 'long'
@@ -429,6 +449,7 @@ export type {
   EvalGradingResult,
   EvalPricingPreset,
   EvalScenario,
+  EvalSubagentOptions,
   EvalTrajectoryAssertions,
   EvalTrajectoryCheckResult,
   EvalTrajectoryOrderRule,

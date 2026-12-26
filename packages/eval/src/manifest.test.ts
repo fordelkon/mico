@@ -478,4 +478,42 @@ describe('ETCSOVG eval disclosure manifest', () => {
     expect(markdown).toContain('netIso=true')
     expect(markdown).toContain('netIso=false')
   })
+
+  it('user configures codeMode or subagents on an arm when building a manifest, then toolProfile promotes to full and changes isolate to tool', () => {
+    const manifest = buildEvalDisclosureManifest({
+      armA: makeBaseArm({ id: 'base', toolProfile: 'standard' }),
+      armB: makeBaseArm({
+        id: 'agentic',
+        toolProfile: 'standard',
+        codeMode: 'hybrid',
+        subagents: {
+          enabled: true,
+          maxDelegationDepth: 2,
+          maxActiveWorkers: 4,
+          allowFork: true
+        }
+      }),
+      protocolLabel: 'anthropic-compatible',
+      modelId: 'claude-sonnet-4',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+
+    expect(manifest.changedLayers).toEqual(['tool'])
+    expect(manifest.singleVariableIsolated).toBe(true)
+    expect(manifest.armA.tool.toolProfile).toBe('standard')
+    expect(manifest.armA.tool.codeMode).toBeNull()
+    expect(manifest.armA.tool.subagents).toBeNull()
+    expect(manifest.armB.tool.toolProfile).toBe('full')
+    expect(manifest.armB.tool.codeMode).toBe('hybrid')
+    expect(manifest.armB.tool.subagents).toEqual({
+      enabled: true,
+      maxDelegationDepth: 2,
+      maxActiveWorkers: 4,
+      allowFork: true
+    })
+
+    const markdown = formatEvalManifestMarkdown(manifest)
+    expect(markdown).toContain('codeMode=hybrid')
+    expect(markdown).toContain('subagents={enabled=true,depth=2,workers=4,fork=true}')
+  })
 })

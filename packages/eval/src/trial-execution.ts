@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import {
   type AgentEvent,
   createTelemetryCollector,
@@ -12,13 +14,16 @@ import {
   type ActiveBashSandbox,
   type AgentSessionCompactionResult,
   type AgentSessionOptions,
+  type CodeModeLoadout,
   createAgentSession,
   createLocalBashOperations,
   isVerificationInput,
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection,
   resolveActiveBashSandbox,
-  type WorkspaceOperations
+  type ToolProfile,
+  type WorkspaceOperations,
+  WorktreePool
 } from '@mico/coding-agent'
 import type { ContextMeasurement } from '@mico/protocol'
 import * as z from 'zod'
@@ -164,7 +169,8 @@ function trialSessionOptions(
   workspaceDir: string,
   sessionId: string,
   telemetry: TelemetryContext,
-  onStepContextMeasurement: (measurement: ContextMeasurement) => void
+  onStepContextMeasurement: (measurement: ContextMeasurement) => void,
+  worktreePool?: WorktreePool
 ) {
   const { scenario, arm, provider, trialTimeoutMs, defaultMaxSteps } = input
   const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
@@ -204,11 +210,18 @@ function trialSessionOptions(
       : undefined
   const operations = faultProbe ? faultProbe.wrapOperations(baseOperations ?? {}) : baseOperations
 
+  const codeMode: CodeModeLoadout | undefined = arm.codeMode ?? scenario.codeMode
+  const subagentConfig = arm.subagents ?? scenario.subagents
+  const effectiveToolProfile: ToolProfile =
+    codeMode !== undefined || subagentConfig !== undefined
+      ? 'full'
+      : (arm.toolProfile ?? 'standard')
+
   const sessionOptions: AgentSessionOptions = {
     provider,
     cwd: workspaceDir,
     sessionId,
-    toolProfile: arm.toolProfile ?? 'standard',
+    toolProfile: effectiveToolProfile,
     promptPreset: arm.promptPreset ?? 'standard',
     thinkingEffort: arm.thinkingEffort ?? 'none',
     approval,
@@ -227,6 +240,33 @@ function trialSessionOptions(
     extensions,
     telemetry,
     onStepContextMeasurement: (measurement) => onStepContextMeasurement(measurement)
+  }
+  if (codeMode !== undefined) {
+    sessionOptions.codeMode = codeMode
+  }
+  if (subagentConfig !== undefined) {
+    sessionOptions.subagents = {
+      enabled: subagentConfig.enabled,
+      ...(subagentConfig.maxDelegationDepth !== undefined && {
+        maxDelegationDepth: subagentConfig.maxDelegationDepth
+      }),
+      ...(subagentConfig.maxActiveWorkers !== undefined && {
+        maxActiveWorkers: subagentConfig.maxActiveWorkers
+      }),
+      ...(subagentConfig.allowFork !== undefined && {
+        allowFork: subagentConfig.allowFork
+      }),
+      ...(subagentConfig.profiles !== undefined && {
+        profiles: subagentConfig.profiles
+      }),
+      ...(worktreePool !== undefined && {
+        worktreePool
+      })
+    }
+  }
+  if (scenario.mcpTools !== undefined && scenario.mcpTools.length > 0) {
+    const mcpTools = scenario.mcpTools
+    sessionOptions.mcp = { snapshot: () => mcpTools }
   }
   if (operations !== undefined) {
     sessionOptions.operations = operations
@@ -256,10 +296,24 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
 
   const recorder = createTrialRecorder(workspaceDir, collector)
   const stepContextMeasurements: ContextMeasurement[] = []
+  const subagentConfig = arm.subagents ?? scenario.subagents
+  let worktreePoolRootDir: string | undefined
+  let worktreePool: WorktreePool | undefined
+  if (subagentConfig?.enabled === true) {
+    worktreePoolRootDir = await mkdtemp(join(tmpdir(), 'mico-eval-wt-'))
+    worktreePool = new WorktreePool({ mainCwd: workspaceDir, poolRootDir: worktreePoolRootDir })
+  }
   const { sessionOptions, effectiveMaxSteps, activeSandbox, networkIsolated, faultProbe } =
-    trialSessionOptions(input, workspaceDir, sessionId, collector.context, (measurement) => {
-      stepContextMeasurements.push(measurement)
-    })
+    trialSessionOptions(
+      input,
+      workspaceDir,
+      sessionId,
+      collector.context,
+      (measurement) => {
+        stepContextMeasurements.push(measurement)
+      },
+      worktreePool
+    )
   let runError: Error | null = null
   let timedOut = false
   let finalAssistantText = ''
@@ -270,8 +324,8 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
 
   // Duration includes session startup and disposal. Only prompts and compactions share the timeout.
   const startedAt = performance.now()
-  const session = await createAgentSession(sessionOptions)
-  const unsubscribe = session.subscribe(recorder.record)
+  let session: Awaited<ReturnType<typeof createAgentSession>> | undefined
+  let unsubscribe: (() => void) | undefined
   const controller = new AbortController()
   const timer = setTimeout(() => {
     timedOut = true
@@ -279,6 +333,8 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
   }, trialTimeoutMs)
 
   try {
+    session = await createAgentSession(sessionOptions)
+    unsubscribe = session.subscribe(recorder.record)
     const turns = scenario.turns?.length ? scenario.turns : [scenario.prompt]
     const compactTurns = new Set(scenario.compactAfterTurns)
     for (const [index, prompt] of turns.entries()) {
@@ -307,11 +363,20 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     const latest = entries.at(-1)
     if (latest && entries.length > manualCompactionCount) checkpoint = checkpointMetrics(latest)
   } catch (caught) {
+    if (session === undefined) {
+      throw caught
+    }
     runError = caught instanceof Error ? caught : new Error(String(caught))
   } finally {
     clearTimeout(timer)
-    unsubscribe()
-    await session.dispose()
+    unsubscribe?.()
+    await session?.dispose()
+    if (worktreePool !== undefined) {
+      await worktreePool.cleanupAll().catch(() => {})
+    }
+    if (worktreePoolRootDir !== undefined) {
+      await rm(worktreePoolRootDir, { recursive: true, force: true }).catch(() => {})
+    }
   }
 
   const contextBuckets: EvalContextBucketSummary | null =

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createServer } from 'vite'
 
 const MCP_SERVERS = [
   { name: 'billing', id: '00000000-0000-4000-8000-000000000001' },
@@ -358,12 +361,23 @@ async function runRetrievalScale(codingMod, buildL0McpServerMap, allTools, scale
     }
   }
 
-  // Also measure multi-tool browse deferral directly across 20 tools at this scale.
-  const browseDeferred = await search({ limit: 20 })
+  // Measure multi-tool browse deferral apples-to-apples at page cap (5 tools) and verify
+  // that explicit includeSchema: true without exactTool is capped at MCP_SEARCH_PAGE_SIZE (5).
+  const browseDeferred = await search({ limit: 5 })
   assert.equal(browseDeferred.isError, false)
-  assert.equal(JSON.parse(browseDeferred.output).schemaDeferred, true)
+  const browseDeferredParsed = JSON.parse(browseDeferred.output)
+  assert.equal(browseDeferredParsed.schemaDeferred, true)
+  assert.equal(browseDeferredParsed.tools.length, 5)
+
   const browseFull = await search({ limit: 20, includeSchema: true })
   assert.equal(browseFull.isError, false)
+  const browseFullParsed = JSON.parse(browseFull.output)
+  assert.equal(
+    browseFullParsed.tools.length,
+    5,
+    'Explicit includeSchema without exactTool must cap at 5 tools'
+  )
+  assert.equal(browseFullParsed.nextOffset, 5)
   const browseDeferredBytes = Buffer.byteLength(browseDeferred.output, 'utf8')
   const browseFullBytes = Buffer.byteLength(browseFull.output, 'utf8')
 
@@ -740,11 +754,108 @@ async function runPhaseGateAndApprovalChecks(codingMod) {
   }
 }
 
+async function runSmallCatalogDeferralCheck(codingMod) {
+  const serverId = MCP_SERVERS[0].id
+  // Small catalog (< 16 tools and < 12 KiB total schemas) MUST still defer schemas by default
+  // on multi-result searches while returning full schema for exactTool lookups.
+  const smallCatalog = Array.from({ length: 6 }, (_, index) => ({
+    serverId,
+    serverName: 'billing',
+    target: 'https://billing.mcp.invalid',
+    name: `invoice_op_${index}`,
+    namespace: 'billing',
+    description: `Inspect billing invoice record variant ${index}.`,
+    inputSchema: {
+      type: 'object',
+      required: ['invoiceId'],
+      properties: {
+        invoiceId: { type: 'string', description: 'Target billing invoice identifier.' },
+        includeLineItems: { type: 'boolean', description: 'Include invoice line items.' }
+      }
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true
+    },
+    call: async () => JSON.stringify({ ok: true, index })
+  }))
+
+  const totalRawSchemaBytes = smallCatalog.reduce(
+    (sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8'),
+    0
+  )
+  assert.ok(smallCatalog.length < 16, 'Small catalog must have fewer than 16 tools')
+  assert.ok(totalRawSchemaBytes < 12 * 1024, 'Small catalog schemas must be under 12 KiB')
+
+  const registry = codingMod.createWorkspaceTools(process.cwd(), {
+    mcpTools: smallCatalog,
+    permissionMode: 'acceptEdits',
+    requestApproval: async () => false
+  })
+  const search = async (input) =>
+    (
+      await registry.execute(
+        { toolName: 'SearchMcpTools', toolCallId: 'small-catalog', input },
+        new AbortController().signal
+      )
+    ).result
+
+  const browse = await search({})
+  assert.equal(browse.isError, false)
+  const browsePage = JSON.parse(browse.output)
+  assert.equal(browsePage.tools.length, 6)
+  assert.equal(
+    browsePage.schemaDeferred,
+    true,
+    'Small catalog (< 16 tools) must defer schemas by default on multi-result browse'
+  )
+  for (const entry of browsePage.tools) {
+    assert.equal(entry.schemaDeferred, true)
+    assert.deepEqual(entry.inputSchema, { deferred: true })
+  }
+
+  const query = await search({ query: 'invoice' })
+  assert.equal(query.isError, false)
+  const queryPage = JSON.parse(query.output)
+  assert.equal(queryPage.schemaDeferred, true)
+  assert.equal(queryPage.tools.length, 5)
+  assert.equal(queryPage.nextOffset, 5)
+
+  const cappedFull = await search({ includeSchema: true, limit: 10 })
+  assert.equal(cappedFull.isError, false)
+  const cappedFullPage = JSON.parse(cappedFull.output)
+  assert.equal(cappedFullPage.tools.length, 5)
+  assert.equal(cappedFullPage.nextOffset, 5)
+  assert.equal(cappedFullPage.schemaDeferred, undefined)
+  assert.equal(cappedFullPage.tools[0].inputSchema.properties.invoiceId.type, 'string')
+
+  const exact = await search({ serverId, exactTool: 'invoice_op_0' })
+  assert.equal(exact.isError, false)
+  const exactPage = JSON.parse(exact.output)
+  assert.equal(exactPage.tools.length, 1)
+  assert.equal(exactPage.schemaDeferred, undefined)
+  assert.equal(exactPage.tools[0].inputSchema.properties.invoiceId.type, 'string')
+
+  return {
+    catalogSize: smallCatalog.length,
+    totalRawSchemaBytes,
+    browseDeferredByDefault: browsePage.schemaDeferred === true,
+    queryDeferredByDefault: queryPage.schemaDeferred === true,
+    explicitIncludeSchemaCappedAt: cappedFullPage.tools.length,
+    exactToolReturnedFullSchema:
+      exactPage.tools[0].inputSchema.properties.invoiceId.type === 'string'
+  }
+}
+
 export async function runMcpOffline(codingMod, mcpToolsMod) {
   const buildL0McpServerMap = mcpToolsMod?.buildL0McpServerMap ?? codingMod.buildL0McpServerMap
   const presentMcpCallOutput = mcpToolsMod?.presentMcpCallOutput ?? codingMod.presentMcpCallOutput
   assert.ok(buildL0McpServerMap, 'buildL0McpServerMap must be exported')
   assert.ok(presentMcpCallOutput, 'presentMcpCallOutput must be exported')
+
+  const smallCatalogDeferral = await runSmallCatalogDeferralCheck(codingMod)
 
   const catalog300 = build300ToolCatalog()
   assert.equal(catalog300.length, 300)
@@ -771,6 +882,7 @@ export async function runMcpOffline(codingMod, mcpToolsMod) {
 
   return {
     suite: 'mcp-offline',
+    smallCatalogDeferral,
     retrieval: {
       32: scale32,
       100: scale100,
@@ -778,5 +890,35 @@ export async function runMcpOffline(codingMod, mcpToolsMod) {
     },
     chaosFirewall,
     gatingAndApprovals
+  }
+}
+
+const isCliEntry =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+
+if (isCliEntry) {
+  const server = await createServer({
+    resolve: {
+      alias: {
+        '@shared': resolve('src/shared'),
+        '@main': resolve('src/main')
+      }
+    },
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+    logLevel: 'error'
+  })
+  try {
+    const [codingMod, mcpToolsMod] = await Promise.all([
+      server.ssrLoadModule('/packages/coding-agent/src/index.ts'),
+      server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
+    ])
+    const report = await runMcpOffline(codingMod, mcpToolsMod)
+    console.log(JSON.stringify(report, null, 2))
+  } catch (error) {
+    console.error(error instanceof Error ? error.stack || error.message : String(error))
+    process.exitCode = 1
+  } finally {
+    await server.close()
   }
 }

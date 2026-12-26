@@ -76,7 +76,12 @@ const EXPLORE_TOOLS = new Set([
   'List',
   'Outline',
   'Search',
-  'DelegateResearch',
+  'RunCode',
+  'PlanEdits',
+  'SpawnAgent',
+  'SendAgent',
+  'WaitAgents',
+  'StopAgent',
   'ReadToolResult',
   'ReadSkillResource',
   'SearchSkills',
@@ -84,7 +89,7 @@ const EXPLORE_TOOLS = new Set([
   'SearchMemory'
 ])
 
-const IMPLEMENT_TOOLS = new Set(['Edit', 'Write'])
+const IMPLEMENT_TOOLS = new Set(['Edit', 'Write', 'ApplyEditPlan'])
 
 function createSeededRng(seed: number): () => number {
   let state = seed >>> 0

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createServer } from 'vite'
 
 // Measure the model-facing projection. No provider credentials, real home directory,
 // installed tools or third-party services participate in these trials.
@@ -143,7 +145,10 @@ async function mcpTrial({ createWorkspaceTools }) {
   const exact = await execute({ serverId, exactTool: 'refund' })
   assert.ok(JSON.parse(exact.output).tools[0].inputSchema.properties.invoiceId)
   const full = await execute({ query: 'invoiceId', includeSchema: true, limit: 32 })
-  assert.equal(JSON.parse(full.output).tools.length, 32)
+  const fullParsed = JSON.parse(full.output)
+  assert.equal(fullParsed.tools.length, 5)
+  assert.equal(fullParsed.nextOffset, 5)
+  assert.ok(fullParsed.tools[0].inputSchema.properties.invoiceId)
   const call = (args) => execute({ serverId, tool: 'refund', arguments: args }, 'CallMcpTool')
   assert.ok((await call({})).isError)
   assert.equal(approvals, 0)
@@ -334,5 +339,44 @@ export async function runContextOffline(coding, evalMod, providers, memory, esti
     memory: memoryTrial(memory),
     routingAndCrusher: routingAndCrusherTrial(coding),
     compaction: await compactionTrial(evalMod, providers, estimator)
+  }
+}
+
+const isCliEntry =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+
+if (isCliEntry) {
+  const server = await createServer({
+    resolve: {
+      alias: {
+        '@shared': resolve('src/shared'),
+        '@main': resolve('src/main')
+      }
+    },
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+    logLevel: 'error'
+  })
+  try {
+    const [codingMod, evalMod, providersTestingMod, memory, estimator] = await Promise.all([
+      server.ssrLoadModule('/packages/coding-agent/src/index.ts'),
+      server.ssrLoadModule('/packages/eval/src/index.ts'),
+      server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts'),
+      server.ssrLoadModule('/src/main/ai/memory/recall/index.ts'),
+      server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts')
+    ])
+    const report = await runContextOffline(
+      codingMod,
+      evalMod,
+      providersTestingMod,
+      memory,
+      estimator
+    )
+    console.log(JSON.stringify(report, null, 2))
+  } catch (error) {
+    console.error(error instanceof Error ? error.stack || error.message : String(error))
+    process.exitCode = 1
+  } finally {
+    await server.close()
   }
 }
