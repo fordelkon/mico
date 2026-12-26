@@ -2,6 +2,7 @@ import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 import {
   createEmptyTaskGraphSnapshot,
+  getDispatchableTaskNodes,
   getReadyTaskNodes,
   READ_TASK_GRAPH,
   type TaskGraphErrorCode,
@@ -19,6 +20,7 @@ import {
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
 } from '@mico/protocol/schemas'
+import type { SessionTaskGraphPort as TaskGraphStore } from '../ports/task-progress-store'
 import { defineAgentTool, ToolValidationError, type AgentTool } from './contract'
 
 const ReadTaskGraphInputSchema = z.strictObject({})
@@ -28,13 +30,9 @@ const TaskGraphToolOutputSchema = z.object({
   graphRevision: z.number().int(),
   nodes: z.array(TaskGraphNodeSchema),
   readyNodeIds: z.array(z.string()),
+  autoDispatchableNodeIds: z.array(z.string()),
   replannedNodeIds: z.array(z.string()).optional()
 })
-
-interface TaskGraphStore {
-  read(): TaskGraphSnapshot | Promise<TaskGraphSnapshot>
-  update(input: TaskGraphUpdateInput): TaskGraphUpdateResult | Promise<TaskGraphUpdateResult>
-}
 
 interface SyncTaskGraphStore extends TaskGraphStore {
   read(): TaskGraphSnapshot
@@ -62,7 +60,8 @@ function serializeSnapshotDetails(
       if (node.notes !== undefined) entry.notes = node.notes
       return entry
     }),
-    readyNodeIds: [...readyNodeIds]
+    readyNodeIds: [...readyNodeIds],
+    autoDispatchableNodeIds: getDispatchableTaskNodes(snapshot).map((node) => node.nodeId)
   }
   if (replannedNodeIds !== undefined) {
     details.replannedNodeIds = [...replannedNodeIds]
@@ -116,9 +115,8 @@ function createTaskGraphTools(
   const readTool = defineAgentTool({
     name: READ_TASK_GRAPH,
     description:
-      'Read the structured Task DAG for this session branch, including current graphRevision, all nodes, dependency edges, verification receipts, and readyNodeIds whose dependencies are all verified.',
-    promptSnippet:
-      'Inspect the structured Task DAG and identify ready nodes whose dependencies are verified.',
+      'Read the branch task graph and graphRevision. readyNodeIds lists planned next steps. autoDispatchableNodeIds lists pending tasks with no dependencies or with all prerequisite checks confirmed by the host. Continue other ready tasks interactively after checking the evidence.',
+    promptSnippet: 'Inspect planned next steps and eligibility for automatic dispatch.',
     inputSchema: ReadTaskGraphInputSchema,
     outputSchema: TaskGraphToolOutputSchema,
     codeMode: { namespace: 'tools', method: 'readTaskGraph', readOnly: true },
@@ -141,12 +139,12 @@ function createTaskGraphTools(
   const updateTool = defineAgentTool({
     name: UPDATE_TASK_GRAPH,
     description:
-      'Atomically update the structured Task DAG using compare-and-swap (expectedGraphRevision). Enforces DAG acyclicity, blocks marking nodes with acceptanceCheck as verified without evidenceReceiptId, and supports localized replanning of a failed node via replanFailedNodeId while freezing verified upstream nodes.',
+      'Update the branch task graph using expectedGraphRevision. Changes to checks, scope, dependencies or attempts invalidate affected evidence. Use readyNodeIds for planning. Only autoDispatchableNodeIds are candidates for unattended execution.',
     promptSnippet:
       'Update Task DAG nodes, attach verification receipts, or locally replan a failed node.',
     promptGuidelines: [
       'Always read expectedGraphRevision via ReadTaskGraph before calling UpdateTaskGraph.',
-      'Supply an evidenceReceiptId from a completed verification check before marking any node with acceptanceCheck as verified.',
+      'For a node with acceptanceCheck, supply an evidenceReceiptId from the completed check before marking it verified. A recorded ID alone cannot authorize automatic dispatch.',
       'Use replanFailedNodeId to locally reset a failed node and its unverified downstream dependents without disturbing verified upstream nodes.'
     ],
     inputSchema: TaskGraphUpdateInputSchema,

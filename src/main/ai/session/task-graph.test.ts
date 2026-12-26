@@ -139,6 +139,59 @@ describe('SessionTaskGraphStore', () => {
     ])
   })
 
+  it('user revises a check when dependent work passed, then SQLite clears only affected evidence', async () => {
+    const database = await createDatabase()
+    insertSession(database, 'session')
+    const store = new SessionTaskGraphStore({ database }).bind('session')
+    const seed = store.update({
+      expectedGraphRevision: 0,
+      upsertNodes: [
+        {
+          nodeId: 'build',
+          title: 'Build',
+          status: 'verified',
+          acceptanceCheck: 'compile',
+          evidenceReceiptId: 'old'
+        },
+        {
+          nodeId: 'test',
+          title: 'Test',
+          dependsOn: ['build'],
+          status: 'verified',
+          acceptanceCheck: 'unit',
+          evidenceReceiptId: 'unit-1'
+        },
+        { nodeId: 'release', title: 'Release', dependsOn: ['test'] },
+        {
+          nodeId: 'docs',
+          title: 'Write docs',
+          status: 'verified',
+          acceptanceCheck: 'spell',
+          evidenceReceiptId: 'spell-1'
+        }
+      ]
+    })
+    expect(seed.ok && seed.readyNodeIds).toEqual(['release'])
+    const changed = store.update({
+      expectedGraphRevision: 1,
+      upsertNodes: [
+        { nodeId: 'build', title: 'Build', acceptanceCheck: 'compile --strict' },
+        { nodeId: 'docs', title: 'Write docs', notes: 'Reviewed spelling' }
+      ]
+    })
+    expect(changed.ok && changed.readyNodeIds).toEqual(['build'])
+    const persisted = store.read()
+    const nodes = new Map(persisted.nodes.map((node) => [node.nodeId, node]))
+    expect(nodes.get('build')).toMatchObject({
+      status: 'pending',
+      acceptanceCheck: 'compile --strict'
+    })
+    expect(nodes.get('test')?.status).toBe('pending')
+    expect(nodes.get('build')?.evidenceReceiptId).toBeUndefined()
+    expect(nodes.get('test')?.evidenceReceiptId).toBeUndefined()
+    expect(nodes.get('docs')).toMatchObject({ status: 'verified', evidenceReceiptId: 'spell-1' })
+  })
+
   it('user replans a failed node in SQLite when upstream nodes are verified, then only failed subtree resets and verified upstream stays frozen', async () => {
     const database = await createDatabase()
     insertSession(database, 'sess-1')

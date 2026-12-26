@@ -110,14 +110,14 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 [编排工具](../../packages/coding-agent/src/agents/orchestration/tools.ts)需要工作区、已启用的协调器或供应商，并满足深度和工具筛选要求。桌面研究设置与[角色配置](../../packages/protocol/src/types/subagent.ts)决定可用角色。子注册表只能在父级工具和权限范围内缩小能力。桌面默认最多八个活跃子代理，最大深度为二。内置角色不能继续委派。
 
+[任务图](../../packages/protocol/src/types/task-graph.ts)用 `readyNodeIds` 展示计划就绪项，用 [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) 展示无人值守候选项。验收条件、范围、尝试或依赖变化时，相关下游旧证据失效。宿主没有可信的节点凭证验证器时，只有无前置条件的待办可进入无人值守候选。交互分派仍由主代理决定，更新任务图本身不会启动工作者。
+
 | 工具 | 可观察结果 |
 | --- | --- |
 | `SpawnAgent` | 在前台或后台启动一个或一批子代理。长时间运行的前台任务可返回后台运行 ID。 |
 | `SendAgent` | 引导运行中的子代理，或使用已保存的历史恢复已结算的子代理。 |
 | `WaitAgents` | 等待指定运行中的任意一个或全部完成。等待超时不会取消子代理。 |
 | `StopAgent` | 请求禁用工具并收尾，或直接中止。 |
-
-[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)扣除等待审批的时间，达到 80% 时警告，触及上限时可请求一次禁用工具的最终答复。`partial_budget` 保留部分结果供审核或恢复。
 
 只读角色包括 explorer、planner、verifier 和 adversary。只有工作区和沙箱支持时，桌面才会加入可写的 coder 角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)使用隔离的工作树与独占文件租约。自动合并经[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)处理，手动合并则停留在 `waiting_merge`，等待[查看差异、合并或丢弃](../../src/main/ai/session/worktree-manager.ts)。
 

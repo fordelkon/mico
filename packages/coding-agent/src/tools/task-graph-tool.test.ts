@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createEmptyTaskGraphSnapshot,
+  getDispatchableTaskNodes,
   getReadyTaskNodes,
   READ_TASK_GRAPH,
   UPDATE_TASK_GRAPH,
@@ -39,7 +40,8 @@ describe('TaskGraph tools and validator', () => {
     expect(JSON.parse(initial.result.output)).toEqual({
       graphRevision: 0,
       nodes: [],
-      readyNodeIds: []
+      readyNodeIds: [],
+      autoDispatchableNodeIds: []
     })
 
     const created = await registry.execute(
@@ -72,6 +74,7 @@ describe('TaskGraph tools and validator', () => {
     expect(parsed.graphRevision).toBe(1)
     expect(parsed.nodes.map((node: { nodeId: string }) => node.nodeId)).toEqual(['n1', 'n2'])
     expect(parsed.readyNodeIds).toEqual(['n1'])
+    expect(parsed.autoDispatchableNodeIds).toEqual(['n1'])
   })
 
   it('user submits a stale expectedGraphRevision when updating the task graph, then CAS conflict fails cleanly without mutating state', async () => {
@@ -136,7 +139,7 @@ describe('TaskGraph tools and validator', () => {
     expect(!cycle.ok ? cycle.code : null).toBe('cycle_detected')
   })
 
-  it('user marks a node verified when evidenceReceiptId is missing, then Verification Gate refuses until evidence is supplied', async () => {
+  it('user supplies an unchecked ID when updating the plan, then only planning readiness changes', async () => {
     const { registry, store } = createRegistry()
 
     await registry.execute(
@@ -178,7 +181,7 @@ describe('TaskGraph tools and validator', () => {
     expect(unverified.result.output).toContain('evidenceReceiptId')
     expect(store.read().graphRevision).toBe(1)
 
-    // Supplying a real evidenceReceiptId succeeds and unlocks n2 as ready.
+    // References in the plan alone cannot authorize automatic execution.
     const verified = await registry.execute(
       {
         toolName: UPDATE_TASK_GRAPH,
@@ -190,7 +193,7 @@ describe('TaskGraph tools and validator', () => {
               nodeId: 'n1',
               title: 'Build parser',
               status: 'verified',
-              evidenceReceiptId: 'receipt-sha256-abc123',
+              evidenceReceiptId: 'no-such-receipt',
               attemptCount: 1
             }
           ]
@@ -202,6 +205,57 @@ describe('TaskGraph tools and validator', () => {
     const snapshot = store.read()
     expect(snapshot.graphRevision).toBe(2)
     expect(getReadyTaskNodes(snapshot).map((node) => node.nodeId)).toEqual(['n2'])
+    const read = await registry.execute(
+      { toolName: READ_TASK_GRAPH, toolCallId: 'read-2', input: {} },
+      new AbortController().signal
+    )
+    for (const result of [verified.result, read.result]) {
+      expect(JSON.parse(result.output)).toMatchObject({
+        readyNodeIds: ['n2'],
+        autoDispatchableNodeIds: []
+      })
+    }
+  })
+
+  it('user revisits a plan when earlier evidence expires, then only independent work can auto-dispatch', () => {
+    const store = createInMemoryTaskGraphStore()
+    const updated = store.update({
+      expectedGraphRevision: 0,
+      upsertNodes: [
+        {
+          nodeId: 'a',
+          title: 'Design',
+          status: 'verified',
+          acceptanceCheck: 'design',
+          evidenceReceiptId: 'first'
+        },
+        {
+          nodeId: 'b',
+          title: 'Build',
+          dependsOn: ['a'],
+          status: 'verified',
+          acceptanceCheck: 'build',
+          evidenceReceiptId: 'second'
+        },
+        { nodeId: 'c', title: 'Package', dependsOn: ['b'] },
+        { nodeId: 'd', title: 'Review docs' }
+      ]
+    })
+    expect(updated.ok).toBe(true)
+    const current = new Map([
+      ['a', 'first'],
+      ['b', 'second']
+    ])
+    const dispatchable = () =>
+      getDispatchableTaskNodes(
+        store.read(),
+        (node) => current.get(node.nodeId) === node.evidenceReceiptId
+      ).map((node) => node.nodeId)
+
+    expect(dispatchable()).toEqual(['c', 'd'])
+    current.delete('a')
+    expect(dispatchable()).toEqual(['d'])
+    expect(store.read().graphRevision).toBe(1)
   })
 
   it('user replans a failed node when upstream nodes are verified, then only the failed subtree resets and verified nodes stay frozen', () => {

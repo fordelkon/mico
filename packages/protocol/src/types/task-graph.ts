@@ -50,6 +50,9 @@ type TaskGraphSnapshot = {
   nodes: TaskGraphNode[]
 }
 
+/** The host checks the receipt against its current branch, goal, inputs and tested artifact. */
+type TaskGraphEvidenceVerifier = (node: Readonly<TaskGraphNode>) => boolean
+
 type TaskGraphUpdateInput = {
   expectedGraphRevision: number
   upsertNodes: TaskGraphNodeUpsert[]
@@ -112,12 +115,9 @@ function createEmptyTaskGraphSnapshot(): TaskGraphSnapshot {
   return { graphRevision: 0, nodes: [] }
 }
 
-function sameStringArray(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false
-  for (let index = 0; index < left.length; index++) {
-    if (left[index] !== right[index]) return false
-  }
-  return true
+// Graph edges and paths are deduplicated. SQLite can return them in a different order.
+function sameReferences(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((item) => right.includes(item))
 }
 
 function nodesEqual(left: TaskGraphNode, right: TaskGraphNode): boolean {
@@ -129,8 +129,8 @@ function nodesEqual(left: TaskGraphNode, right: TaskGraphNode): boolean {
     left.acceptanceCheck === right.acceptanceCheck &&
     left.evidenceReceiptId === right.evidenceReceiptId &&
     left.notes === right.notes &&
-    sameStringArray(left.dependsOn, right.dependsOn) &&
-    sameStringArray(left.scopeFiles, right.scopeFiles)
+    sameReferences(left.dependsOn, right.dependsOn) &&
+    sameReferences(left.scopeFiles, right.scopeFiles)
   )
 }
 
@@ -169,9 +169,7 @@ function mergeUpsertNode(
   return merged
 }
 
-/**
- * Returns pending task nodes whose dependencies are all strictly `'verified'`.
- */
+/** Planning readiness reflects reported statuses only. */
 function getReadyTaskNodes(snapshot: TaskGraphSnapshot): TaskGraphNode[] {
   const byId = new Map<string, TaskGraphNode>()
   for (const node of snapshot.nodes) {
@@ -187,6 +185,58 @@ function getReadyTaskNodes(snapshot: TaskGraphSnapshot): TaskGraphNode[] {
     if (allDependenciesVerified) ready.push(cloneNode(node))
   }
   return ready
+}
+
+/** Recheck the entire dependency chain at dispatch. A plan alone cannot attest to any check. */
+function getDispatchableTaskNodes(
+  snapshot: TaskGraphSnapshot,
+  verifyEvidence?: TaskGraphEvidenceVerifier
+): TaskGraphNode[] {
+  const byId = new Map(snapshot.nodes.map((node) => [node.nodeId, node]))
+  if (byId.size !== snapshot.nodes.length) return []
+  const sorted = sortTaskGraphNodes(byId)
+  if (!sorted.ok) return []
+
+  const accepted = new Set<string>()
+  const dispatchable: TaskGraphNode[] = []
+  for (const node of sorted.ordered) {
+    if (!node.dependsOn.every((id) => accepted.has(id))) continue
+    if (node.status === 'pending') {
+      dispatchable.push(cloneNode(node))
+    } else if (
+      node.status === 'verified' &&
+      node.acceptanceCheck?.trim() &&
+      node.evidenceReceiptId?.trim() &&
+      verifyEvidence?.(node) === true
+    ) {
+      accepted.add(node.nodeId)
+    }
+  }
+  return dispatchable
+}
+
+/** Walk the new graph in dependency order so changes propagate only along affected edges. */
+function invalidateStaleEvidence(current: TaskGraphSnapshot, ordered: TaskGraphNode[]): void {
+  const prior = new Map(current.nodes.map((node) => [node.nodeId, node]))
+  const changed = new Set<string>()
+  for (const node of ordered) {
+    const base = prior.get(node.nodeId)
+    if (!base) continue
+    const changedInputs =
+      base.title !== node.title ||
+      base.attemptCount !== node.attemptCount ||
+      base.acceptanceCheck !== node.acceptanceCheck ||
+      !sameReferences(base.scopeFiles, node.scopeFiles) ||
+      !sameReferences(base.dependsOn, node.dependsOn) ||
+      node.dependsOn.some((id) => changed.has(id))
+    const reopened = base.status === 'verified' && node.status !== 'verified'
+    const replaced = base.evidenceReceiptId !== node.evidenceReceiptId
+    if (!changedInputs && !reopened && !replaced) continue
+    changed.add(node.nodeId)
+    if (replaced) continue
+    if (base.status === 'verified' && node.status === 'verified') node.status = 'pending'
+    delete node.evidenceReceiptId
+  }
 }
 
 function computeTransitiveUnverifiedDependents(
@@ -228,7 +278,7 @@ function computeTransitiveUnverifiedDependents(
   return affected
 }
 
-function topologicalSortNodes(nodeMap: ReadonlyMap<string, TaskGraphNode>):
+function sortTaskGraphNodes(nodeMap: ReadonlyMap<string, TaskGraphNode>):
   | { readonly ok: true; readonly ordered: TaskGraphNode[] }
   | {
       readonly ok: false
@@ -423,6 +473,10 @@ function validateAndApplyTaskGraphUpdate(
     }
   }
 
+  const sorted = sortTaskGraphNodes(nodeMap)
+  if (!sorted.ok) return sorted
+  invalidateStaleEvidence(current, sorted.ordered)
+
   for (const node of nodeMap.values()) {
     if (
       node.status === 'verified' &&
@@ -436,11 +490,6 @@ function validateAndApplyTaskGraphUpdate(
         message: `Task node "${node.nodeId}" declares acceptanceCheck "${node.acceptanceCheck}" and cannot be marked "verified" without a non-empty evidenceReceiptId.`
       }
     }
-  }
-
-  const sorted = topologicalSortNodes(nodeMap)
-  if (!sorted.ok) {
-    return sorted
   }
 
   const nextSnapshot: TaskGraphSnapshot = {
@@ -459,6 +508,7 @@ function validateAndApplyTaskGraphUpdate(
 
 export type {
   TaskGraphErrorCode,
+  TaskGraphEvidenceVerifier,
   TaskGraphNode,
   TaskGraphNodeStatus,
   TaskGraphNodeUpsert,
@@ -468,6 +518,7 @@ export type {
 }
 export {
   createEmptyTaskGraphSnapshot,
+  getDispatchableTaskNodes,
   getReadyTaskNodes,
   MAX_TASK_GRAPH_ACCEPTANCE_CHARS,
   MAX_TASK_GRAPH_DEPENDS_ON,
@@ -479,6 +530,7 @@ export {
   MAX_TASK_GRAPH_TITLE_CHARS,
   READ_TASK_GRAPH,
   TASK_GRAPH_NODE_STATUSES,
+  sortTaskGraphNodes,
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
 }
