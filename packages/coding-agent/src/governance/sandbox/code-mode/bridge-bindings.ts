@@ -4,6 +4,8 @@ import * as z from 'zod'
 
 import type {
   CodeModeRpcRequest,
+  CodeModeSdkBindingManifest,
+  CodeModeUnifiedRpcRequest,
   ExtractedJsonResult,
   MarshalResult,
   PristineIntrinsics
@@ -81,6 +83,22 @@ function extractRequiredStringArg(
   label: string
 ): { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: string } {
   if (handle === undefined || context.typeof(handle) !== 'string') {
+    return { ok: false, error: `${label} must be a string.` }
+  }
+  return { ok: true, value: context.getString(handle) }
+}
+
+function extractOptionalStringArg(
+  context: QuickJSContext,
+  handle: QuickJSHandle | undefined,
+  label: string
+):
+  | { readonly ok: true; readonly value: string | undefined }
+  | { readonly ok: false; readonly error: string } {
+  if (handle === undefined || context.typeof(handle) === 'undefined') {
+    return { ok: true, value: undefined }
+  }
+  if (context.typeof(handle) !== 'string') {
     return { ok: false, error: `${label} must be a string.` }
   }
   return { ok: true, value: context.getString(handle) }
@@ -307,10 +325,195 @@ function installHostBindings(
   mcpObj.dispose()
 }
 
+type SdkBindingCallbacks = {
+  readonly isFatal: () => boolean
+  readonly onConsoleLine: (stream: 'stdout' | 'stderr', line: string) => void
+  readonly dispatchRpc: (request: CodeModeUnifiedRpcRequest) => QuickJSHandle
+}
+
+/**
+ * Installs 1:1 QuickJS runtime globals directly from `CodeModeSdkBindingManifest`
+ * so every function declared in the generated `.d.ts` exists at runtime with zero drift.
+ */
+function installSdkBindings(
+  vm: QuickJSContext,
+  vmIntrinsics: PristineIntrinsics,
+  manifest: CodeModeSdkBindingManifest,
+  callbacks: SdkBindingCallbacks
+): void {
+  const { isFatal, onConsoleLine, dispatchRpc } = callbacks
+
+  const consoleObj = vm.newObject()
+  const makeLogHandler =
+    (stream: 'stdout' | 'stderr') =>
+    (...args: QuickJSHandle[]): void => {
+      if (isFatal()) return
+      const rendered = args.map((arg) => formatConsoleArg(vm, vmIntrinsics, arg)).join(' ')
+      onConsoleLine(stream, rendered)
+    }
+  attachNamespaceMethod(vm, consoleObj, 'log', makeLogHandler('stdout'))
+  attachNamespaceMethod(vm, consoleObj, 'info', makeLogHandler('stdout'))
+  attachNamespaceMethod(vm, consoleObj, 'warn', makeLogHandler('stderr'))
+  attachNamespaceMethod(vm, consoleObj, 'error', makeLogHandler('stderr'))
+  vm.setProp(vm.global, 'console', consoleObj)
+  consoleObj.dispose()
+
+  // 1. tools.<method>(args)
+  const toolsObj = vm.newObject()
+  for (const binding of manifest.tools) {
+    attachNamespaceMethod(vm, toolsObj, binding.method, (argsHandle) => {
+      const parsed = extractOptionalJsonObjectArg(
+        vm,
+        vmIntrinsics,
+        argsHandle,
+        `tools.${binding.method} args`
+      )
+      if (!parsed.ok) return createRejectedPromiseHandle(vm, parsed.error)
+      return dispatchRpc({
+        kind: 'tool',
+        toolName: binding.toolName,
+        namespace: 'tools',
+        method: binding.method,
+        args: parsed.args
+      })
+    })
+  }
+  vm.setProp(vm.global, 'tools', toolsObj)
+  toolsObj.dispose()
+
+  // 2. mcp.<serverSlug>.<toolIdent>(args)
+  const mcpObj = vm.newObject()
+  for (const server of manifest.mcpServers) {
+    const serverObj = vm.newObject()
+    for (const method of server.methods) {
+      attachNamespaceMethod(vm, serverObj, method.method, (argsHandle) => {
+        const parsed = extractOptionalJsonObjectArg(
+          vm,
+          vmIntrinsics,
+          argsHandle,
+          `mcp.${server.serverSlug}.${method.method} args`
+        )
+        if (!parsed.ok) return createRejectedPromiseHandle(vm, parsed.error)
+        return dispatchRpc({
+          kind: 'tool',
+          toolName: method.callToolName,
+          namespace: 'mcp',
+          method: `${server.serverSlug}.${method.method}`,
+          args: {
+            serverId: method.serverId,
+            tool: method.toolName,
+            arguments: parsed.args
+          }
+        })
+      })
+    }
+    vm.setProp(mcpObj, server.serverSlug, serverObj)
+    serverObj.dispose()
+  }
+  vm.setProp(vm.global, 'mcp', mcpObj)
+  mcpObj.dispose()
+
+  // 3. agents.{spawn, send, wait, stop, list}
+  if (manifest.agents.length > 0) {
+    const agentsObj = vm.newObject()
+    for (const op of manifest.agents) {
+      attachNamespaceMethod(vm, agentsObj, op, (argsHandle) => {
+        const parsed = extractOptionalJsonObjectArg(
+          vm,
+          vmIntrinsics,
+          argsHandle,
+          `agents.${op} args`
+        )
+        if (!parsed.ok) return createRejectedPromiseHandle(vm, parsed.error)
+        return dispatchRpc({ kind: 'agent', op, args: parsed.args })
+      })
+    }
+    vm.setProp(vm.global, 'agents', agentsObj)
+    agentsObj.dispose()
+  }
+
+  // 4. store.{get, set, delete, keys}
+  if (manifest.store.length > 0) {
+    const storeObj = vm.newObject()
+    for (const op of manifest.store) {
+      if (op === 'get') {
+        attachNamespaceMethod(vm, storeObj, 'get', (keyHandle) => {
+          const key = extractRequiredStringArg(vm, keyHandle, 'store.get key')
+          if (!key.ok) return createRejectedPromiseHandle(vm, key.error)
+          return dispatchRpc({ kind: 'store', op: 'get', key: key.value })
+        })
+      } else if (op === 'set') {
+        attachNamespaceMethod(vm, storeObj, 'set', (keyHandle, valueHandle) => {
+          const key = extractRequiredStringArg(vm, keyHandle, 'store.set key')
+          if (!key.ok) return createRejectedPromiseHandle(vm, key.error)
+          const value = extractJsonValue(vm, vmIntrinsics, valueHandle)
+          if (!value.ok) return createRejectedPromiseHandle(vm, `store.set value: ${value.error}`)
+          if (value.value === undefined) {
+            return createRejectedPromiseHandle(
+              vm,
+              'store.set value must be a JSON value (use store.delete(key) to remove a key).'
+            )
+          }
+          return dispatchRpc({ kind: 'store', op: 'set', key: key.value, value: value.value })
+        })
+      } else if (op === 'delete') {
+        attachNamespaceMethod(vm, storeObj, 'delete', (keyHandle) => {
+          const key = extractRequiredStringArg(vm, keyHandle, 'store.delete key')
+          if (!key.ok) return createRejectedPromiseHandle(vm, key.error)
+          return dispatchRpc({ kind: 'store', op: 'delete', key: key.value })
+        })
+      } else {
+        attachNamespaceMethod(vm, storeObj, 'keys', (prefixHandle) => {
+          const prefix = extractOptionalStringArg(vm, prefixHandle, 'store.keys prefix')
+          if (!prefix.ok) return createRejectedPromiseHandle(vm, prefix.error)
+          if (prefix.value !== undefined) {
+            return dispatchRpc({ kind: 'store', op: 'keys', prefix: prefix.value })
+          }
+          return dispatchRpc({ kind: 'store', op: 'keys' })
+        })
+      }
+    }
+    vm.setProp(vm.global, 'store', storeObj)
+    storeObj.dispose()
+  }
+
+  // 5. Discovery globals: api(), searchTools(query?, options?), describe(nameOrRef)
+  for (const op of manifest.discovery) {
+    if (op === 'api') {
+      attachNamespaceMethod(vm, vm.global, 'api', () =>
+        dispatchRpc({ kind: 'discover', op: 'api', args: {} })
+      )
+    } else if (op === 'searchTools') {
+      attachNamespaceMethod(vm, vm.global, 'searchTools', (queryHandle, optionsHandle) => {
+        const query = extractOptionalStringArg(vm, queryHandle, 'searchTools query')
+        if (!query.ok) return createRejectedPromiseHandle(vm, query.error)
+        const opts = extractOptionalJsonObjectArg(
+          vm,
+          vmIntrinsics,
+          optionsHandle,
+          'searchTools options'
+        )
+        if (!opts.ok) return createRejectedPromiseHandle(vm, opts.error)
+        const args: JsonObject = { ...opts.args }
+        if (query.value !== undefined) args.query = query.value
+        return dispatchRpc({ kind: 'discover', op: 'searchTools', args })
+      })
+    } else {
+      attachNamespaceMethod(vm, vm.global, 'describe', (nameHandle) => {
+        const name = extractRequiredStringArg(vm, nameHandle, 'describe nameOrRef')
+        if (!name.ok) return createRejectedPromiseHandle(vm, name.error)
+        return dispatchRpc({ kind: 'discover', op: 'describe', args: { name: name.value } })
+      })
+    }
+  }
+}
+
 export {
   createRejectedPromiseHandle,
   extractJsonValue,
   installHostBindings,
+  installSdkBindings,
   marshalJsonToQuickJs,
-  type HostBindingCallbacks
+  type HostBindingCallbacks,
+  type SdkBindingCallbacks
 }

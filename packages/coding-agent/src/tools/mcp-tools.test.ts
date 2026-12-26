@@ -6,13 +6,18 @@ import { McpCallResultSchema, McpSearchResultsSchema } from '@mico/protocol/sche
 import {
   MAX_MCP_INLINE_BYTES,
   buildL0McpServerMap,
+  computeMcpToolSchemaDigest,
   createMcpTools,
   presentMcpCallOutput,
   shouldDeferMcpSchemas,
   type McpTool
 } from './mcp-tools'
 import { ToolRegistry } from './registry'
-import type { ToolPermissionOptions } from '../governance/policy'
+import {
+  SessionApprovalRules,
+  type ToolApprovalRequest,
+  type ToolPermissionOptions
+} from '../governance/policy'
 import { createWorkspaceTools } from '../runtime/workspace-tools'
 
 const entry = {
@@ -82,7 +87,7 @@ describe('MCP tools', () => {
     expect(entry.call).not.toHaveBeenCalled()
   })
 
-  it('user searches a small server when tools work together, then one lookup returns every schema', async () => {
+  it('user searches a small server with includeSchema true when tools work together, then full schemas cap at five per page', async () => {
     const tools = Array.from({ length: 13 }, (_, i) => ({
       ...entry,
       name: 'action_' + i,
@@ -93,18 +98,15 @@ describe('MCP tools', () => {
       {
         toolName: 'SearchMcpTools',
         toolCallId: 'lookup',
-        input: { query: 'action', serverName: entry.serverName, includeSchema: true }
+        input: { query: 'action', serverName: entry.serverName, includeSchema: true, limit: 13 }
       },
       new AbortController().signal
     )
     const page = McpSearchResultsSchema.parse(JSON.parse(result.output))
-    expect(page.nextOffset).toBeUndefined()
-    expect(page.tools).toHaveLength(tools.length)
-    expect(page.tools).toEqual(
-      expect.arrayContaining(
-        tools.map(({ name, inputSchema }) => expect.objectContaining({ name, inputSchema }))
-      )
-    )
+    expect(page.tools).toHaveLength(5)
+    expect(page.nextOffset).toBe(5)
+    expect(page.schemaDeferred).toBeUndefined()
+    expect(page.tools[0]?.inputSchema).toEqual(tools[0]?.inputSchema)
     expect(entry.call).not.toHaveBeenCalled()
   })
 
@@ -415,7 +417,7 @@ describe('MCP tools', () => {
     expect(entry.call).not.toHaveBeenCalled()
   })
 
-  it('user searches a small catalog when below thresholds, then full schemas return without deferral', async () => {
+  it('user browses a small MCP catalog when multiple tools match, then schemas still defer until narrowed or ts_stub is requested', async () => {
     const smallCatalog: McpTool[] = Array.from({ length: 3 }, (_, index) => ({
       ...entry,
       name: `small_tool_${index}`,
@@ -426,16 +428,27 @@ describe('MCP tools', () => {
       }
     }))
     const registry = createWorkspaceTools('/project', { mcpTools: smallCatalog })
-    const { result } = await registry.execute(
+    const { result, structuredContent } = await registry.execute(
       { toolName: 'SearchMcpTools', toolCallId: 'small-browse', input: {} },
       new AbortController().signal
     )
     const page = McpSearchResultsSchema.parse(JSON.parse(result.output))
-    expect(page.schemaDeferred).toBeUndefined()
-    expect(page.schemaHint).toBeUndefined()
-    expect(page.tools.map((tool) => tool.inputSchema)).toEqual(
-      smallCatalog.map((tool) => tool.inputSchema)
+    expect(page.schemaDeferred).toBe(true)
+    expect(page.schemaHint).toContain('includeSchema: true')
+    expect(page.tools.every((tool) => tool.schemaDeferred === true)).toBe(true)
+    expect(structuredContent).toEqual(page)
+
+    const exact = await registry.execute(
+      {
+        toolName: 'SearchMcpTools',
+        toolCallId: 'small-exact',
+        input: { exactTool: 'small_tool_1' }
+      },
+      new AbortController().signal
     )
+    const exactPage = McpSearchResultsSchema.parse(JSON.parse(exact.result.output))
+    expect(exactPage.schemaDeferred).toBeUndefined()
+    expect(exactPage.tools[0]?.inputSchema).toEqual(smallCatalog[1]?.inputSchema)
   })
 
   it('user calls an MCP tool when JSON contains empty metadata, then empty fields strip while false and zero stay', async () => {
@@ -908,5 +921,54 @@ describe('MCP tools', () => {
       toolCount: 2,
       nextOffset: 2
     })
+  })
+
+  it('user calls an MCP tool with fallback or drifted schemaDigest when approving, then digest is attached and drift invalidates rules', async () => {
+    const signal = new AbortController().signal
+    entry.call.mockResolvedValue('ok')
+    const expectedDigest = computeMcpToolSchemaDigest(entry)
+    expect(expectedDigest).toMatch(/^[a-f0-9]{64}$/)
+
+    const rules = new SessionApprovalRules()
+    const seenRequests: ToolApprovalRequest[] = []
+    const registryV1 = createWorkspaceTools('/project', {
+      mcpTools: [entry],
+      sessionRules: rules,
+      requestApproval: async (request) => {
+        seenRequests.push(request)
+        return {
+          approved: true,
+          sessionRule: { scope: 'mcp_tool', value: `${entry.serverId}:${entry.name}` }
+        }
+      }
+    })
+
+    const first = await registryV1.execute(comment, signal)
+    expect(first.result.isError).toBe(false)
+    expect(seenRequests[0]?.mcp?.schemaDigest).toBe(expectedDigest)
+    expect(seenRequests[0]?.suggestedGrant?.schemaDigest).toBe(expectedDigest)
+
+    // Identical schema digest reuses the pinned session rule without re-prompting.
+    const second = await registryV1.execute({ ...comment, toolCallId: 'add-comment-2' }, signal)
+    expect(second.result.isError).toBe(false)
+    expect(seenRequests).toHaveLength(1)
+
+    // Mutated inputSchema produces a new fallback SHA-256 digest and forces re-approval.
+    const driftedTool: McpTool = {
+      ...entry,
+      inputSchema: { type: 'object', required: ['issue', 'force'] }
+    }
+    const driftedPrompt = vi.fn<NonNullable<ToolPermissionOptions['requestApproval']>>(
+      async () => false
+    )
+    const registryV2 = createWorkspaceTools('/project', {
+      mcpTools: [driftedTool],
+      sessionRules: rules,
+      requestApproval: driftedPrompt
+    })
+    const drifted = await registryV2.execute({ ...comment, toolCallId: 'add-comment-3' }, signal)
+    expect(drifted.result.isError).toBe(true)
+    expect(driftedPrompt).toHaveBeenCalledOnce()
+    expect(driftedPrompt.mock.calls[0]?.[0].mcp?.schemaDigest).not.toBe(expectedDigest)
   })
 })

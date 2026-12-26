@@ -92,6 +92,20 @@ const BashInputSchema = z.strictObject({
 type BashInput = z.infer<typeof BashInputSchema>
 
 const MAX_BASH_CAPTURE_BYTES = 512 * 1024
+const MAX_BASH_STRUCTURED_STREAM_BYTES = 1024 * 1024
+
+const BashOutputSchema = z.object({
+  exitCode: z.number().int().nullable(),
+  timedOut: z.boolean(),
+  stdout: z.string(),
+  stderr: z.string(),
+  truncated: z.boolean(),
+  structuredTruncated: z.boolean(),
+  totalBytes: z.number().int(),
+  durationMs: z.number().int(),
+  outputHandle: z.string().optional()
+})
+type BashOutput = z.infer<typeof BashOutputSchema>
 
 type BashFullOutputMeta = {
   command: string
@@ -145,6 +159,34 @@ async function executeShell(
   const captureChunks: string[] = []
   let captureBytes = 0
   let captureCapped = false
+  const structuredStdoutChunks: string[] = []
+  const structuredStderrChunks: string[] = []
+  let structuredBytes = 0
+  let structuredTruncated = false
+
+  const appendStructuredStream = (
+    stream: 'stdout' | 'stderr',
+    text: string,
+    size: number
+  ): void => {
+    if (structuredBytes >= MAX_BASH_STRUCTURED_STREAM_BYTES) {
+      structuredTruncated = true
+      return
+    }
+    const target = stream === 'stdout' ? structuredStdoutChunks : structuredStderrChunks
+    const remaining = MAX_BASH_STRUCTURED_STREAM_BYTES - structuredBytes
+    if (size <= remaining) {
+      target.push(text)
+      structuredBytes += size
+    } else {
+      const sliced = sliceUtf8Start(text, remaining)
+      if (sliced) {
+        target.push(sliced)
+        structuredBytes += Buffer.byteLength(sliced, 'utf8')
+      }
+      structuredTruncated = true
+    }
+  }
 
   const appendCapture = (text: string, size: number): void => {
     if (!onFullOutput) return
@@ -171,6 +213,7 @@ async function executeShell(
     const size = Buffer.byteLength(text, 'utf8')
     totalBytes += size
     appendCapture(text, size)
+    appendStructuredStream(stream, text, size)
 
     if (!spilled) {
       if (fullOutputBytes + size <= MAX_BASH_OUTPUT_BYTES) {
@@ -272,13 +315,28 @@ async function executeShell(
     )
   }
 
+  const structuredStdout = redactSecrets(stripAnsi(structuredStdoutChunks.join(''))).text
+  const structuredStderr = redactSecrets(stripAnsi(structuredStderrChunks.join(''))).text
+  const structuredContent: BashOutput = {
+    exitCode: execResult.exitCode,
+    timedOut: execResult.timedOut,
+    stdout: structuredStdout,
+    stderr: structuredStderr,
+    truncated,
+    structuredTruncated,
+    totalBytes,
+    durationMs
+  }
+  if (outputHandle !== undefined) structuredContent.outputHandle = outputHandle
+
   return {
     output: displayOutput,
-    details
+    details,
+    structuredContent
   }
 }
 
-function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
+function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, BashOutput> {
   const operations = options.operations ?? createLocalBashOperations()
   const onFullOutput = options.onFullOutput
   const defaultTimeoutMs =
@@ -297,6 +355,8 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput> {
     ],
     isConcurrencySafe: ({ command }) => isReadOnlyBashCommand(command),
     inputSchema: BashInputSchema,
+    outputSchema: BashOutputSchema,
+    codeMode: { namespace: 'tools', method: 'bash' },
     operation: ({ command }) => {
       const classified = classifyBashCommandIntent(command)
       return classified.riskNotice
@@ -321,6 +381,7 @@ export {
   extractBashNetworkDirection,
   isReadOnlyBashCommand,
   MAX_BASH_CAPTURE_BYTES,
+  MAX_BASH_STRUCTURED_STREAM_BYTES,
   type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,

@@ -1,16 +1,27 @@
 ---- MODULE CodeModeApprovalReplay ----
-\* Maps to: packages/coding-agent/src/sandbox/code-mode-executor.ts (QuickJsWasmCodeExecutor),
-\*          packages/coding-agent/src/tools/code-program.ts (RunCodeProgram)
+\* Maps to: packages/coding-agent/src/governance/sandbox/code-mode/worker-host.ts (WorkerQuickJsCodeExecutor),
+\*          packages/coding-agent/src/governance/sandbox/code-mode/replay-runner.ts (executeWithApprovalReplay),
+\*          packages/coding-agent/src/tools/code-mode/run-code-tool.ts (RunCode)
 \*
-\* Models stateless-per-call sandboxed Code-Mode execution with durable replay logging
-\* (`cm_log`), approval pause/resume replay across fresh QuickJS-WASM incarnations,
-\* monotonic IFC taint propagation, Lethal Trifecta blocking, and crash recovery.
+\* Models stateless-per-epoch Worker QuickJS-WASM Code Mode execution with:
+\* - Durable append-only replay logging (`cm_log`) across fresh epochs,
+\* - Sink-scoped IFC pausing on `external_read_low_risk` under dual taint (instead of coarse hard block),
+\* - Standard approval (`ApproveAndBeginReplay`) and modified-input approval (`ApproveWithModification`),
+\* - Transactional branch store buffering (`storeBuffer` -> `committedStore` ONLY on completion,
+\*   upholding `NoDirtyStoreOnPauseOrDeny`),
+\* - Monotonic IFC taint propagation and crash recovery.
 EXTENDS Integers, TLC
 
 CONSTANT MaxSteps, MaxEpochs
 
 Steps == 1..MaxSteps
-StepKinds == {"read_private", "read_external", "gated_effect"}
+StepKinds == {
+  "local_read",
+  "external_read_low_risk",
+  "external_exfil_sink",
+  "local_mutating",
+  "store_write"
+}
 Phases == {
   "idle",
   "running",
@@ -24,10 +35,18 @@ Phases == {
 TerminalPhases == {"completed", "denied", "failed", "interrupted"}
 
 VARIABLES phase, epoch, pc, cm_log, applyCount, pendingStep,
-          approvedSteps, deniedSteps, privateRead, untrustedIngested, stepKind
+          approvedSteps, modifiedSteps, deniedSteps,
+          privateRead, untrustedIngested, stepKind,
+          storeBuffer, committedStore
 
 vars == <<phase, epoch, pc, cm_log, applyCount, pendingStep,
-          approvedSteps, deniedSteps, privateRead, untrustedIngested, stepKind>>
+          approvedSteps, modifiedSteps, deniedSteps,
+          privateRead, untrustedIngested, stepKind,
+          storeBuffer, committedStore>>
+
+NeedsApprovalAt(s) ==
+  \/ stepKind[s] \in {"local_mutating", "external_exfil_sink"}
+  \/ (stepKind[s] = "external_read_low_risk" /\ privateRead /\ untrustedIngested)
 
 Init ==
   /\ phase = "idle"
@@ -37,10 +56,13 @@ Init ==
   /\ applyCount = [s \in Steps |-> 0]
   /\ pendingStep = 0
   /\ approvedSteps = {}
+  /\ modifiedSteps = {}
   /\ deniedSteps = {}
   /\ privateRead = FALSE
   /\ untrustedIngested = FALSE
   /\ stepKind \in [Steps -> StepKinds]
+  /\ storeBuffer = {}
+  /\ committedStore = {}
 
 Start ==
   /\ phase = "idle"
@@ -48,63 +70,65 @@ Start ==
   /\ phase' = "running"
   /\ epoch' = 1
   /\ pc' = 1
-  /\ UNCHANGED <<cm_log, applyCount, pendingStep, approvedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<cm_log, applyCount, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
 (* Private local read sets privateRead monotonically and commits its result to cm_log. *)
-ExecuteReadPrivate ==
+ExecuteLocalRead ==
   /\ phase = "running"
   /\ pc \in Steps
-  /\ stepKind[pc] = "read_private"
+  /\ stepKind[pc] = "local_read"
   /\ cm_log[pc] = "none"
   /\ cm_log' = [cm_log EXCEPT ![pc] = "committed"]
   /\ applyCount' = [applyCount EXCEPT ![pc] = @ + 1]
   /\ privateRead' = TRUE
   /\ pc' = pc + 1
-  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, deniedSteps,
-                 untrustedIngested, stepKind>>
+  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
+                 untrustedIngested, stepKind, storeBuffer, committedStore>>
 
-(* Open-world external read is allowed while Lethal Trifecta is not both active. *)
-ExecuteReadExternal ==
+(* Store writes are buffered transactionally per run and NEVER touch committedStore until completion. *)
+ExecuteStoreWrite ==
   /\ phase = "running"
   /\ pc \in Steps
-  /\ stepKind[pc] = "read_external"
+  /\ stepKind[pc] = "store_write"
+  /\ cm_log[pc] = "none"
+  /\ cm_log' = [cm_log EXCEPT ![pc] = "committed"]
+  /\ applyCount' = [applyCount EXCEPT ![pc] = @ + 1]
+  /\ storeBuffer' = storeBuffer \cup {pc}
+  /\ pc' = pc + 1
+  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, committedStore>>
+
+(* Open-world read-only sink runs directly when dual taint is not yet active. *)
+ExecuteExternalReadLowRisk ==
+  /\ phase = "running"
+  /\ pc \in Steps
+  /\ stepKind[pc] = "external_read_low_risk"
   /\ cm_log[pc] = "none"
   /\ ~(privateRead /\ untrustedIngested)
   /\ cm_log' = [cm_log EXCEPT ![pc] = "committed"]
   /\ applyCount' = [applyCount EXCEPT ![pc] = @ + 1]
   /\ untrustedIngested' = TRUE
   /\ pc' = pc + 1
-  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, deniedSteps,
-                 privateRead, stepKind>>
+  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, stepKind, storeBuffer, committedStore>>
 
-(* In-sandbox Lethal Trifecta hard block: private data + untrusted external data blocks open-world RPC. *)
-BlockLethalTrifecta ==
-  /\ phase = "running"
-  /\ pc \in Steps
-  /\ stepKind[pc] = "read_external"
-  /\ cm_log[pc] = "none"
-  /\ privateRead /\ untrustedIngested
-  /\ phase' = "failed"
-  /\ pendingStep' = 0
-  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind>>
-
-(* An unapproved gated step pauses execution, tears down the ephemeral VM, and records pendingStep. *)
+(* Any unapproved gated step (including dual-tainted external_read_low_risk, external_exfil_sink,
+   or local_mutating) pauses execution, tears down the ephemeral Worker VM, and records pendingStep. *)
 PauseForApproval ==
   /\ phase = "running"
   /\ pc \in Steps
-  /\ stepKind[pc] = "gated_effect"
+  /\ NeedsApprovalAt(pc)
   /\ cm_log[pc] = "none"
   /\ pc \notin approvedSteps
   /\ pc \notin deniedSteps
   /\ pendingStep = 0
   /\ phase' = "paused_approval"
   /\ pendingStep' = pc
-  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
-(* Approving pendingStep spins up a fresh stateless VM epoch and replays committed prefix from cm_log. *)
+(* Approving pendingStep as-is spins up a fresh Worker VM epoch and replays committed prefix from cm_log. *)
 ApproveAndBeginReplay ==
   /\ phase = "paused_approval"
   /\ pendingStep \in Steps
@@ -114,7 +138,22 @@ ApproveAndBeginReplay ==
   /\ epoch' = epoch + 1
   /\ pc' = 1
   /\ phase' = "replaying"
-  /\ UNCHANGED <<cm_log, applyCount, deniedSteps, privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<cm_log, applyCount, modifiedSteps, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
+
+(* Approving pendingStep with user-modified input records modification and replays prefix in fresh epoch. *)
+ApproveWithModification ==
+  /\ phase = "paused_approval"
+  /\ pendingStep \in Steps
+  /\ epoch < MaxEpochs
+  /\ approvedSteps' = approvedSteps \cup {pendingStep}
+  /\ modifiedSteps' = modifiedSteps \cup {pendingStep}
+  /\ pendingStep' = 0
+  /\ epoch' = epoch + 1
+  /\ pc' = 1
+  /\ phase' = "replaying"
+  /\ UNCHANGED <<cm_log, applyCount, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
 (* Replay serves committed prefix outputs directly from cm_log without re-executing host side effects. *)
 ReplayLoggedStep ==
@@ -122,58 +161,66 @@ ReplayLoggedStep ==
   /\ pc \in Steps
   /\ cm_log[pc] = "committed"
   /\ pc' = pc + 1
-  /\ UNCHANGED <<phase, epoch, cm_log, applyCount, pendingStep, approvedSteps,
-                 deniedSteps, privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<phase, epoch, cm_log, applyCount, pendingStep, approvedSteps, modifiedSteps,
+                 deniedSteps, privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
-(* Once replay reaches the first uncommitted step, live execution resumes in the new VM epoch. *)
+(* Once replay reaches the first uncommitted step, live execution resumes in the new Worker VM epoch. *)
 ResumeAfterReplay ==
   /\ phase = "replaying"
   /\ pc \in Steps
   /\ cm_log[pc] = "none"
   /\ phase' = "running"
-  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, pendingStep, approvedSteps,
-                 deniedSteps, privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, pendingStep, approvedSteps, modifiedSteps,
+                 deniedSteps, privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
-(* Approved gated step executes at most once and commits to cm_log. *)
+(* Approved gated step executes at most once, latches untrusted taint for external sinks, and commits to cm_log. *)
 ExecuteApprovedEffect ==
   /\ phase = "running"
   /\ pc \in Steps
-  /\ stepKind[pc] = "gated_effect"
+  /\ NeedsApprovalAt(pc)
   /\ cm_log[pc] = "none"
   /\ pc \in approvedSteps
   /\ cm_log' = [cm_log EXCEPT ![pc] = "committed"]
   /\ applyCount' = [applyCount EXCEPT ![pc] = @ + 1]
+  /\ untrustedIngested' =
+       IF stepKind[pc] \in {"external_read_low_risk", "external_exfil_sink"}
+       THEN TRUE
+       ELSE untrustedIngested
   /\ pc' = pc + 1
-  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, stepKind, storeBuffer, committedStore>>
 
-(* Denying pendingStep clears the pending marker and terminates without applying the effect. *)
+(* Denying pendingStep discards buffered store mutations, clears pendingStep, and terminates without applying. *)
 DenyPendingApproval ==
   /\ phase = "paused_approval"
   /\ pendingStep \in Steps
   /\ deniedSteps' = deniedSteps \cup {pendingStep}
   /\ pendingStep' = 0
+  /\ storeBuffer' = {}
   /\ phase' = "denied"
-  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps,
-                 privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, modifiedSteps,
+                 privateRead, untrustedIngested, stepKind, committedStore>>
 
+(* Only successful completion atomically commits buffered store writes to committedStore. *)
 Complete ==
   /\ phase \in {"running", "replaying"}
   /\ pc = MaxSteps + 1
   /\ pendingStep = 0
+  /\ committedStore' = storeBuffer
+  /\ storeBuffer' = {}
   /\ phase' = "completed"
-  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, pendingStep, approvedSteps,
+  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, pendingStep, approvedSteps, modifiedSteps,
                  deniedSteps, privateRead, untrustedIngested, stepKind>>
 
-(* Crash recovery tears down any in-flight VM and clears pending approvals without downgrading taint. *)
+(* Crash recovery tears down any in-flight VM and clears pending approvals without committing storeBuffer. *)
 CrashRecover ==
   /\ phase \in {"running", "paused_approval", "replaying"}
   /\ phase' = "interrupted"
   /\ pendingStep' = 0
-  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
-(* Recovery may replay from durable cm_log in a fresh VM epoch without re-applying committed steps. *)
+(* Recovery replays from durable cm_log in a fresh VM epoch without re-applying committed steps. *)
 ResumeAfterCrash ==
   /\ phase = "interrupted"
   /\ epoch < MaxEpochs
@@ -181,8 +228,8 @@ ResumeAfterCrash ==
   /\ epoch' = epoch + 1
   /\ pc' = 1
   /\ phase' = "replaying"
-  /\ UNCHANGED <<cm_log, applyCount, pendingStep, approvedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind>>
+  /\ UNCHANGED <<cm_log, applyCount, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
+                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
 
 Terminated ==
   /\ phase \in TerminalPhases
@@ -190,11 +237,12 @@ Terminated ==
 
 Next ==
   \/ Start
-  \/ ExecuteReadPrivate
-  \/ ExecuteReadExternal
-  \/ BlockLethalTrifecta
+  \/ ExecuteLocalRead
+  \/ ExecuteStoreWrite
+  \/ ExecuteExternalReadLowRisk
   \/ PauseForApproval
   \/ ApproveAndBeginReplay
+  \/ ApproveWithModification
   \/ ReplayLoggedStep
   \/ ResumeAfterReplay
   \/ ExecuteApprovedEffect
@@ -214,15 +262,18 @@ TypeInvariant ==
   /\ applyCount \in [Steps -> 0..2]
   /\ pendingStep \in 0..MaxSteps
   /\ approvedSteps \subseteq Steps
+  /\ modifiedSteps \subseteq approvedSteps
   /\ deniedSteps \subseteq Steps
   /\ approvedSteps \cap deniedSteps = {}
   /\ privateRead \in BOOLEAN
   /\ untrustedIngested \in BOOLEAN
   /\ stepKind \in [Steps -> StepKinds]
+  /\ storeBuffer \subseteq Steps
+  /\ committedStore \subseteq Steps
 
 NoSideEffectBeforeApproval ==
   \A s \in Steps :
-    (stepKind[s] = "gated_effect" /\ applyCount[s] > 0) =>
+    (stepKind[s] \in {"local_mutating", "external_exfil_sink"} /\ applyCount[s] > 0) =>
       (s \in approvedSteps /\ s \notin deniedSteps)
 
 AtMostOnceReplayApply ==
@@ -235,12 +286,19 @@ CrashLeavesNoOrphanPending ==
   /\ (phase \in TerminalPhases) => (pendingStep = 0)
   /\ (phase = "paused_approval") <=> (pendingStep \in Steps)
 
+NoDirtyStoreOnPauseOrDeny ==
+  /\ (phase /= "completed") => (committedStore = {})
+  /\ (phase = "denied") => (storeBuffer = {} /\ committedStore = {})
+  /\ (phase = "completed") =>
+       (committedStore = {s \in Steps : stepKind[s] = "store_write" /\ cm_log[s] = "committed"})
+
 Invariants ==
   /\ TypeInvariant
   /\ NoSideEffectBeforeApproval
   /\ AtMostOnceReplayApply
   /\ LogMatchesApplied
   /\ CrashLeavesNoOrphanPending
+  /\ NoDirtyStoreOnPauseOrDeny
 
 NoSilentTaintDowngrade ==
   [][(privateRead => privateRead') /\ (untrustedIngested => untrustedIngested')]_vars

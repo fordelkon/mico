@@ -79,6 +79,20 @@ const EditInputSchema = z.strictObject({
 })
 type EditInput = z.infer<typeof EditInputSchema>
 
+const EditOutputSchema = z.object({
+  path: z.string(),
+  contentHash: z.string(),
+  replacements: z.number().int(),
+  matchMode: z.enum(['exact', 'fuzzy']),
+  firstChangedLine: z.number().int().nullable(),
+  addedLines: z.number().int(),
+  removedLines: z.number().int(),
+  diff: z.string(),
+  editsApplied: z.number().int().optional(),
+  syntaxError: z.string().optional()
+})
+type EditOutput = z.infer<typeof EditOutputSchema>
+
 type EditToolOptions = {
   operations?: EditOperations
   contentTracker?: FileContentTracker
@@ -129,7 +143,7 @@ function formatEditConflictMessage(
   )
 }
 
-function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
+function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput, EditOutput> {
   const operations = options.operations ?? defaultEditOperations
   const isLocalOperations = options.operations === undefined
   return defineAgentTool({
@@ -144,6 +158,8 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
     ],
     prepareArguments: prepareEditArguments,
     inputSchema: EditInputSchema,
+    outputSchema: EditOutputSchema,
+    codeMode: { namespace: 'tools', method: 'edit' },
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: false }),
     async validateInput({ old_string, new_string, additional_edits }) {
       if (old_string === new_string) {
@@ -249,7 +265,22 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput> {
             diff: summary.diff
           }
           if (hunks.length > 1) details.editsApplied = hunks.length
-          return fileMutationResult(file_path, baseOutput, details, syntaxError)
+          const structuredContent: JsonObject = {
+            path: file_path,
+            contentHash,
+            replacements: applied.totalReplacements,
+            matchMode: applied.matchMode,
+            firstChangedLine: summary.firstChangedLine,
+            addedLines: summary.addedLines,
+            removedLines: summary.removedLines,
+            diff: summary.diff
+          }
+          if (hunks.length > 1) structuredContent.editsApplied = hunks.length
+          if (syntaxError !== null) structuredContent.syntaxError = syntaxError
+          return {
+            ...fileMutationResult(file_path, baseOutput, details, syntaxError),
+            structuredContent
+          }
         },
         { canonicalPath: target.canonical }
       )

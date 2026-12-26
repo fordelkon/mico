@@ -60,6 +60,16 @@ const GlobInputSchema = z.strictObject({
 })
 type GlobInput = z.infer<typeof GlobInputSchema>
 
+const GlobOutputSchema = z.object({
+  pattern: z.string(),
+  path: z.string(),
+  files: z.array(z.string()),
+  totalMatches: z.number().int(),
+  returnedMatches: z.number().int(),
+  truncated: z.boolean()
+})
+type GlobOutput = z.infer<typeof GlobOutputSchema>
+
 const GrepInputSchema = z.strictObject({
   pattern: z
     .string()
@@ -114,6 +124,19 @@ const GrepInputSchema = z.strictObject({
     .describe('Number of output entries to skip. Defaults to zero.')
 })
 type GrepInput = z.infer<typeof GrepInputSchema>
+
+const GrepOutputSchema = z.object({
+  pattern: z.string(),
+  path: z.string(),
+  mode: z.enum(['content', 'files_with_matches', 'count']),
+  entries: z.array(z.string()),
+  totalMatches: z.number().int(),
+  returnedMatches: z.number().int(),
+  offset: z.number().int(),
+  truncated: z.boolean(),
+  totalMatchingLines: z.number().int().optional()
+})
+type GrepOutput = z.infer<typeof GrepOutputSchema>
 
 type SearchToolOptions = {
   operations?: SearchOperations
@@ -288,13 +311,17 @@ async function filterDeniedGlobFiles(
 function publishSearch(
   output: string,
   details: JsonObject,
-  context: ToolExecutionContext
+  context: ToolExecutionContext,
+  structuredContent?: JsonObject
 ): ToolExecutionResult {
   emitToolOutputDelta(context, { stream: 'preview', delta: output })
+  if (structuredContent !== undefined) {
+    return { output, details, structuredContent }
+  }
   return { output, details }
 }
 
-function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput> {
+function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput, GlobOutput> {
   const operations = options.operations ?? defaultSearchOperations
   return defineAgentTool({
     name: 'Glob',
@@ -307,6 +334,8 @@ function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput> {
       'Results are capped at 200 paths; narrow path or pattern when truncated.'
     ],
     inputSchema: GlobInputSchema,
+    outputSchema: GlobOutputSchema,
+    codeMode: { namespace: 'tools', method: 'glob' },
     isConcurrencySafe: () => true,
     operation: ({ path }) =>
       path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },
@@ -331,22 +360,22 @@ function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput> {
         .map((file) => file.split(sep).join('/').replace(/^\.\//, ''))
       const lines = [`Found ${files.length} file(s).`, ...visible]
       if (files.length > 200) lines.push('Results truncated. Narrow path or pattern.')
-      return publishSearch(
-        lines.join('\n'),
-        {
-          pattern,
-          path: target,
-          totalMatches: files.length,
-          returnedMatches: visible.length,
-          truncated: files.length > 200
-        },
-        context
-      )
+      const details: JsonObject = {
+        pattern,
+        path: target,
+        totalMatches: files.length,
+        returnedMatches: visible.length,
+        truncated: files.length > 200
+      }
+      return publishSearch(lines.join('\n'), details, context, {
+        ...details,
+        files: visible
+      })
     }
   })
 }
 
-function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
+function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput, GrepOutput> {
   const operations = options.operations ?? defaultSearchOperations
   return defineAgentTool({
     name: 'Grep',
@@ -358,6 +387,8 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
       'Start with output_mode="files_with_matches" to narrow files, then use output_mode="content" for matching lines.'
     ],
     inputSchema: GrepInputSchema,
+    outputSchema: GrepOutputSchema,
+    codeMode: { namespace: 'tools', method: 'grep' },
     isConcurrencySafe: () => true,
     operation: ({ path }) =>
       path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },
@@ -468,7 +499,10 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput> {
         truncated: offset + visible.length < lines.length
       }
       if (total !== undefined) details.totalMatchingLines = total
-      return publishSearch(outputLines.join('\n'), details, context)
+      return publishSearch(outputLines.join('\n'), details, context, {
+        ...details,
+        entries: visible
+      })
     }
   })
 }

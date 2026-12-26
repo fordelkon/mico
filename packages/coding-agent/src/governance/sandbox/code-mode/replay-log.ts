@@ -1,12 +1,22 @@
 import { createHash } from 'node:crypto'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
+import type { ApprovalGrantRequest, PermissionSessionRule } from '@mico/protocol'
 
-import type {
-  CodeModeDeterministicConfig,
-  CodeModeErrorKind,
-  CodeModeExecutionLimits,
-  CodeModeHostBridge,
-  CodeModeRpcRequest
+import {
+  type CodeModeStoreMutation,
+  type CodeModeStorePort,
+  MAX_CODE_MODE_STORE_KEY_BYTES,
+  MAX_CODE_MODE_STORE_KEYS,
+  MAX_CODE_MODE_STORE_TOTAL_BYTES
+} from '../../../ports/code-mode'
+import {
+  isUnifiedCodeModeRpcRequest,
+  type CodeModeAnyRpcRequest,
+  type CodeModeDeterministicConfig,
+  type CodeModeErrorKind,
+  type CodeModeExecutionLimits,
+  type CodeModeHostBridge,
+  type CodeModeRpcRequest
 } from './types'
 import { computeCodeModeRuntimeFingerprint, isJsonString } from './vm-runtime'
 
@@ -36,18 +46,40 @@ type CodeModeReplayTaintInput = {
   readonly untrustedIngested?: boolean
 }
 
-type CodeModeReplayEntry = {
-  readonly seq: number
+type CodeModeApprovedStepRecord = {
   readonly requestDigest: string
-  readonly request: CodeModeRpcRequest
-  readonly value: JsonValue
-  readonly isError: boolean
+  readonly modifiedInput?: JsonObject
+  readonly sessionRule?: PermissionSessionRule
+  readonly grant?: ApprovalGrantRequest
 }
 
-type CodeModePendingApprovalStep = {
+type CodeModeStepApprovalDecision =
+  | {
+      readonly approved: true
+      readonly modifiedInput?: JsonObject
+      readonly sessionRule?: PermissionSessionRule
+      readonly grant?: ApprovalGrantRequest
+    }
+  | {
+      readonly approved: false
+      readonly feedback?: string
+    }
+
+type CodeModeStepApprovalOutcome = boolean | CodeModeStepApprovalDecision
+
+type CodeModeReplayEntry<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
   readonly seq: number
   readonly requestDigest: string
-  readonly request: CodeModeRpcRequest
+  readonly request: TReq
+  readonly value: JsonValue
+  readonly isError: boolean
+  readonly modifiedInput?: JsonObject
+}
+
+type CodeModePendingApprovalStep<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
+  readonly seq: number
+  readonly requestDigest: string
+  readonly request: TReq
   readonly reason?: string
 }
 
@@ -58,18 +90,21 @@ type CodeModePendingApprovalStep = {
  * - `LogNeverShrinks`: `entries` is strictly append-only (1-indexed contiguous `seq`).
  * - `NoSilentTaintDowngrade`: `taint` latches monotonically `false -> true`.
  * - `CrashLeavesNoOrphanPending`: `pendingStep` is set iff `phase === 'paused_approval'`.
+ * - `NoDirtyStoreOnPauseOrDeny`: `storeBuffer` is committed atomically ONLY on `completed`.
  */
-type CodeModeReplayLog = {
+type CodeModeReplayLog<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
   phase: CodeModeReplayPhase
   epoch: number
   readonly maxEpochs: number
   readonly fingerprint: string
   readonly deterministic: CodeModeDeterministicConfig
-  readonly entries: CodeModeReplayEntry[]
-  pendingStep?: CodeModePendingApprovalStep
-  readonly approvedSteps: Map<number, string>
+  readonly entries: CodeModeReplayEntry<TReq>[]
+  pendingStep?: CodeModePendingApprovalStep<TReq>
+  readonly approvedSteps: Map<number, CodeModeApprovedStepRecord>
   readonly deniedSteps: Map<number, string>
   readonly taint: CodeModeReplayTaint
+  readonly storeBuffer: CodeModeStoreMutation[]
+  storeCommitted: boolean
 }
 
 type NormalizedApprovalCheck = {
@@ -79,37 +114,61 @@ type NormalizedApprovalCheck = {
 
 type CodeModeApprovalCheckResult = boolean | NormalizedApprovalCheck
 
-interface CodeModeReplayBridge extends CodeModeHostBridge {
+type CodeModeReplayInvokeContext = {
+  readonly seq: number
+  readonly requestDigest: string
+  readonly preApproved?: CodeModeApprovedStepRecord
+}
+
+interface CodeModeReplayBridge<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest>
+  extends CodeModeHostBridge<TReq> {
+  invoke(
+    request: TReq,
+    signal: AbortSignal,
+    context?: CodeModeReplayInvokeContext
+  ): Promise<JsonValue>
   /**
    * Optional pre-execution approval predicate. Returning `true` or `{ needsApproval: true, reason }`
    * pauses and tears down the ephemeral QuickJS VM BEFORE invoking `invoke()`, upholding
    * `NoSideEffectBeforeApproval`.
    */
   needsApproval?: (
-    request: CodeModeRpcRequest,
-    context: { readonly seq: number; readonly requestDigest: string }
+    request: TReq,
+    context: {
+      readonly seq: number
+      readonly requestDigest: string
+      readonly taint: Readonly<CodeModeReplayTaint>
+    }
   ) => CodeModeApprovalCheckResult | Promise<CodeModeApprovalCheckResult>
   /**
    * Optional taint classifier applied when a live RPC commits so monotonic taint
    * latches durably into `cm_log`.
    */
-  classifyTaint?: (request: CodeModeRpcRequest) => CodeModeReplayTaintInput | undefined
+  classifyTaint?: (request: TReq) => CodeModeReplayTaintInput | undefined
 }
 
-type CodeModeReplayOptions = {
+type CodeModeReplayLifecycleHooks<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
+  readonly onEpochStart?: (epoch: number, phase: CodeModeReplayPhase) => void
+  readonly onApprovalPaused?: (step: CodeModePendingApprovalStep<TReq>, epoch: number) => void
+  readonly onRpcReplayed?: (entry: CodeModeReplayEntry<TReq>, epoch: number) => void
+}
+
+type CodeModeReplayOptions<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
   readonly limits?: CodeModeExecutionLimits
   readonly signal: AbortSignal
-  readonly replayLog?: CodeModeReplayLog
+  readonly replayLog?: CodeModeReplayLog<TReq>
   readonly maxEpochs?: number
   readonly deterministic?: CodeModeDeterministicConfig
   readonly initialTaint?: CodeModeReplayTaintInput
+  readonly store?: CodeModeStorePort
+  readonly hooks?: CodeModeReplayLifecycleHooks<TReq>
   readonly requestStepApproval?: (
-    step: CodeModePendingApprovalStep,
+    step: CodeModePendingApprovalStep<TReq>,
     signal: AbortSignal
-  ) => Promise<boolean>
+  ) => Promise<CodeModeStepApprovalOutcome>
 }
 
-type CodeModeReplayResult = {
+type CodeModeReplayResult<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
   readonly ok: boolean
   readonly phase: CodeModeReplayPhase
   readonly value?: JsonValue
@@ -122,7 +181,7 @@ type CodeModeReplayResult = {
   readonly replayedRpcCalls: number
   readonly epochsRun: number
   readonly durationMs: number
-  readonly log: CodeModeReplayLog
+  readonly log: CodeModeReplayLog<TReq>
 }
 
 type CreateReplayLogOptions = {
@@ -133,12 +192,24 @@ type CreateReplayLogOptions = {
   readonly initialTaint?: CodeModeReplayTaintInput
 }
 
-class CodeModeApprovalPauseError extends Error {
-  readonly request: CodeModeRpcRequest
+function formatRpcRequestLabel(request: CodeModeAnyRpcRequest): string {
+  if (isUnifiedCodeModeRpcRequest(request)) {
+    if (request.kind === 'tool') return `tool:${request.toolName}`
+    if (request.kind === 'agent') return `agents.${request.op}`
+    if (request.kind === 'discover') return `discover.${request.op}`
+    return `store.${request.op}`
+  }
+  return `${request.namespace}.${request.method}`
+}
+
+class CodeModeApprovalPauseError<
+  TReq extends CodeModeAnyRpcRequest = CodeModeAnyRpcRequest
+> extends Error {
+  readonly request: TReq
   readonly reason?: string
 
-  constructor(request: CodeModeRpcRequest, reason?: string) {
-    super(reason ?? `Approval required before executing ${request.namespace}.${request.method}.`)
+  constructor(request: TReq, reason?: string) {
+    super(reason ?? `Approval required before executing ${formatRpcRequestLabel(request)}.`)
     this.name = 'CodeModeApprovalPauseError'
     this.request = request
     if (reason !== undefined) this.reason = reason
@@ -174,7 +245,35 @@ function canonicalizeJsonValue(value: JsonValue): string {
   return JSON.stringify(value)
 }
 
-function normalizeRequestAsJson(request: CodeModeRpcRequest): JsonObject {
+function normalizeRequestAsJson(request: CodeModeAnyRpcRequest): JsonObject {
+  if (isUnifiedCodeModeRpcRequest(request)) {
+    if (request.kind === 'tool') {
+      const normalized: JsonObject = {
+        kind: request.kind,
+        toolName: request.toolName,
+        args: request.args
+      }
+      if (request.namespace !== undefined) normalized.namespace = request.namespace
+      if (request.method !== undefined) normalized.method = request.method
+      return normalized
+    }
+    if (request.kind === 'agent' || request.kind === 'discover') {
+      return {
+        kind: request.kind,
+        op: request.op,
+        args: request.args
+      }
+    }
+    const normalized: JsonObject = {
+      kind: request.kind,
+      op: request.op
+    }
+    if (request.key !== undefined) normalized.key = request.key
+    if (request.value !== undefined) normalized.value = request.value
+    if (request.prefix !== undefined) normalized.prefix = request.prefix
+    return normalized
+  }
+
   if (request.namespace === 'ws') {
     return { namespace: request.namespace, method: request.method, args: request.args }
   }
@@ -220,15 +319,34 @@ function normalizeRequestAsJson(request: CodeModeRpcRequest): JsonObject {
 }
 
 /**
- * Computes a collision-resistant canonical SHA-256 digest of a `CodeModeRpcRequest`
+ * Computes a collision-resistant canonical SHA-256 digest of any `CodeModeAnyRpcRequest`
  * so `cm_log` replay verifies exact RPC identity and argument equality.
  */
-function computeRpcRequestDigest(request: CodeModeRpcRequest): string {
+function computeRpcRequestDigest(request: CodeModeAnyRpcRequest): string {
   const canonical = canonicalizeJsonValue(normalizeRequestAsJson(request))
   return createHash('sha256').update(canonical).digest('hex')
 }
 
-function defaultTaintForRequest(request: CodeModeRpcRequest): CodeModeReplayTaintInput | undefined {
+function defaultTaintForRequest(
+  request: CodeModeAnyRpcRequest
+): CodeModeReplayTaintInput | undefined {
+  if (isUnifiedCodeModeRpcRequest(request)) {
+    if (request.kind === 'tool') {
+      if (
+        request.toolName === 'Read' ||
+        request.toolName === 'Grep' ||
+        request.toolName === 'ReadToolResult' ||
+        request.toolName === 'SearchMemory' ||
+        request.toolName === 'PlanEdits'
+      ) {
+        return { privateRead: true }
+      }
+      if (request.toolName === 'CallMcpTool') {
+        return { untrustedIngested: true }
+      }
+    }
+    return undefined
+  }
   if (request.namespace === 'ws' && (request.method === 'read' || request.method === 'grep')) {
     return { privateRead: true }
   }
@@ -256,6 +374,14 @@ function normalizeApprovalCheck(result: CodeModeApprovalCheckResult): Normalized
   return result
 }
 
+function normalizeStepApprovalOutcome(
+  outcome: CodeModeStepApprovalOutcome
+): CodeModeStepApprovalDecision {
+  if (outcome === true) return { approved: true }
+  if (outcome === false) return { approved: false }
+  return outcome
+}
+
 function resolveDeterministicConfig(
   limits: CodeModeExecutionLimits | undefined,
   explicit: CodeModeDeterministicConfig | undefined
@@ -267,7 +393,9 @@ function resolveDeterministicConfig(
   }
 }
 
-function createCodeModeReplayLog(options: CreateReplayLogOptions = {}): CodeModeReplayLog {
+function createCodeModeReplayLog<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest>(
+  options: CreateReplayLogOptions = {}
+): CodeModeReplayLog<TReq> {
   const deterministic = resolveDeterministicConfig(options.limits, options.deterministic)
   const effectiveLimits: CodeModeExecutionLimits = {
     ...options.limits,
@@ -283,21 +411,25 @@ function createCodeModeReplayLog(options: CreateReplayLogOptions = {}): CodeMode
     fingerprint,
     deterministic,
     entries: [],
-    approvedSteps: new Map<number, string>(),
+    approvedSteps: new Map<number, CodeModeApprovedStepRecord>(),
     deniedSteps: new Map<number, string>(),
     taint: {
       privateRead: options.initialTaint?.privateRead === true,
       untrustedIngested: options.initialTaint?.untrustedIngested === true
-    }
+    },
+    storeBuffer: [],
+    storeCommitted: false
   }
 }
 
 /**
  * Models `CrashRecover` from `CodeModeApprovalReplay.tla`:
  * clears any orphan `pendingStep` and moves active phases to `'interrupted'`
- * without shrinking `cm_log` entries or downgrading monotonic taint.
+ * without shrinking `cm_log` entries, downgrading monotonic taint, or committing `storeBuffer`.
  */
-function recoverCodeModeReplayLog(log: CodeModeReplayLog): CodeModeReplayLog {
+function recoverCodeModeReplayLog<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest>(
+  log: CodeModeReplayLog<TReq>
+): CodeModeReplayLog<TReq> {
   if (log.phase === 'running' || log.phase === 'paused_approval' || log.phase === 'replaying') {
     log.phase = 'interrupted'
     log.pendingStep = undefined
@@ -305,20 +437,62 @@ function recoverCodeModeReplayLog(log: CodeModeReplayLog): CodeModeReplayLog {
   return log
 }
 
+function measureStoreValueBytes(key: string, value: JsonValue): number {
+  return Buffer.byteLength(key, 'utf8') + Buffer.byteLength(JSON.stringify(value), 'utf8')
+}
+
+function validateAndStageStoreSet(
+  workingStore: Map<string, JsonValue>,
+  key: string,
+  value: JsonValue
+): void {
+  if (key.length === 0 || key.length > 256) {
+    throw new Error('store.set key must be a non-empty string up to 256 characters.')
+  }
+  const serializedValueBytes = Buffer.byteLength(JSON.stringify(value), 'utf8')
+  if (serializedValueBytes > MAX_CODE_MODE_STORE_KEY_BYTES) {
+    throw new Error(
+      `store.set value for "${key}" exceeds the ${MAX_CODE_MODE_STORE_KEY_BYTES / 1024} KiB per-key limit.`
+    )
+  }
+  const nextCount = workingStore.has(key) ? workingStore.size : workingStore.size + 1
+  if (nextCount > MAX_CODE_MODE_STORE_KEYS) {
+    throw new Error(
+      `store.set exceeded maximum branch key limit (${MAX_CODE_MODE_STORE_KEYS} keys).`
+    )
+  }
+  let totalBytes = measureStoreValueBytes(key, value)
+  for (const [existingKey, existingValue] of workingStore.entries()) {
+    if (existingKey === key) continue
+    totalBytes += measureStoreValueBytes(existingKey, existingValue)
+  }
+  if (totalBytes > MAX_CODE_MODE_STORE_TOTAL_BYTES) {
+    throw new Error(
+      `store.set exceeded maximum branch store size (${MAX_CODE_MODE_STORE_TOTAL_BYTES / 1024} KiB).`
+    )
+  }
+  workingStore.set(key, value)
+}
+
 export {
   type CodeModeApprovalCheckResult,
   CodeModeApprovalPauseError,
+  type CodeModeApprovedStepRecord,
   type CodeModePendingApprovalStep,
   type CodeModeReplayBridge,
   CodeModeReplayDivergenceError,
   type CodeModeReplayEntry,
   type CodeModeReplayErrorKind,
+  type CodeModeReplayInvokeContext,
+  type CodeModeReplayLifecycleHooks,
   type CodeModeReplayLog,
   type CodeModeReplayOptions,
   type CodeModeReplayPhase,
   type CodeModeReplayResult,
   type CodeModeReplayTaint,
   type CodeModeReplayTaintInput,
+  type CodeModeStepApprovalDecision,
+  type CodeModeStepApprovalOutcome,
   type CreateReplayLogOptions,
   computeRpcRequestDigest,
   createCodeModeReplayLog,
@@ -326,8 +500,12 @@ export {
   DEFAULT_DETERMINISTIC_SEED,
   DEFAULT_MAX_REPLAY_EPOCHS,
   defaultTaintForRequest,
+  formatRpcRequestLabel,
   isJsonString,
   latchMonotonicTaint,
   normalizeApprovalCheck,
-  recoverCodeModeReplayLog
+  normalizeRequestAsJson,
+  normalizeStepApprovalOutcome,
+  recoverCodeModeReplayLog,
+  validateAndStageStoreSet
 }

@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto'
+
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import { McpCallInputSchema, type McpToolAnnotations } from '@mico/protocol/schemas'
-import { generateMcpToolStubs } from '../governance/sandbox/code-mode/ts-stub-generator'
+import { canonicalizeJson } from '../governance/policy/approval-format'
+import { renderMcpStubDeclarations } from '../governance/sandbox/code-mode/sdk-generator'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
 import { applyJsonFieldProjection } from './projection'
@@ -33,11 +36,61 @@ const DEFAULT_MCP_L0_MAX_BYTES = 1_536
  * untrusted external tool output bounded well below the 32 KiB envelope cap.
  */
 const MAX_MCP_INLINE_BYTES = 12 * 1024
+const MAX_MCP_STRUCTURED_DATA_BYTES = 1024 * 1024
 const MAX_JSON_TRAVERSAL_DEPTH = 32
 const HANDLE_PATTERN = /^[a-f0-9]{24}$/
 
 const JsonValueSchema = z.json()
 const RequiredParamsSchema = z.array(z.string().min(1))
+
+const SearchMcpToolsOutputSchema = z.union([
+  z.object({
+    tools: z.array(
+      z.object({
+        serverId: z.string(),
+        serverName: z.string(),
+        name: z.string(),
+        title: z.string().optional(),
+        namespace: z.string().optional(),
+        description: z.string(),
+        inputSchema: z.record(z.string(), z.json()),
+        schemaDigest: z.string().optional(),
+        schemaDeferred: z.boolean().optional(),
+        schemaBytes: z.number().int().optional(),
+        requiredParams: z.array(z.string()).optional(),
+        annotations: z.json().optional()
+      })
+    ),
+    nextOffset: z.number().int().optional(),
+    schemaDeferred: z.boolean().optional(),
+    schemaHint: z.string().optional(),
+    abstained: z.boolean().optional(),
+    corpusMissing: z.boolean().optional(),
+    unmatchedTerms: z.array(z.string()).optional(),
+    disambiguationHints: z.array(z.string()).optional()
+  }),
+  z.object({
+    format: z.literal('ts_stub'),
+    stubs: z.string(),
+    toolCount: z.number().int(),
+    nextOffset: z.number().int().optional(),
+    abstained: z.boolean().optional(),
+    corpusMissing: z.boolean().optional(),
+    unmatchedTerms: z.array(z.string()).optional(),
+    disambiguationHints: z.array(z.string()).optional()
+  })
+])
+
+const CallMcpToolOutputSchema = z.object({
+  serverName: z.string(),
+  text: z.string(),
+  isTruncated: z.boolean(),
+  redactedSecrets: z.number().int().optional(),
+  handle: z.string().optional(),
+  spillHint: z.string().optional(),
+  extractedPaths: z.array(z.string()).optional(),
+  data: z.json().optional()
+})
 
 const SearchInput = z.strictObject({
   query: z.string().trim().max(256).optional(),
@@ -64,6 +117,7 @@ interface McpTool {
   readonly namespace?: string
   readonly description: string
   readonly inputSchema: JsonObject
+  readonly schemaDigest?: string
   readonly schemaBytes?: number
   readonly annotations?: McpToolAnnotations
   readonly timeoutMs?: number
@@ -108,6 +162,7 @@ type McpSearchResultEntry = {
   namespace?: string
   description: string
   inputSchema: JsonObject
+  schemaDigest?: string
   schemaDeferred?: boolean
   schemaBytes?: number
   requiredParams?: string[]
@@ -165,6 +220,7 @@ interface McpL0ServerMap {
 
 type IndexedMcpTool = McpTool & {
   readonly computedSchemaBytes: number
+  readonly computedSchemaDigest: string
   readonly computedNamespace: string
   readonly topLevelParams: readonly string[]
 }
@@ -204,6 +260,28 @@ function inferToolNamespace(tool: Pick<McpTool, 'namespace' | 'name' | 'serverNa
   const dotted = /^([a-z0-9-]+)[./:]/i.exec(tool.name)
   if (dotted) return dotted[1].toLowerCase()
   return tool.serverName.trim().toLowerCase().replace(/\s+/g, '-')
+}
+
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/
+
+function computeMcpToolSchemaDigest(
+  tool: Pick<McpTool, 'schemaDigest' | 'inputSchema' | 'annotations'>
+): string {
+  const preSupplied = tool.schemaDigest?.trim()
+  if (preSupplied) return preSupplied
+  const ann = effectiveAnnotations(tool)
+  const annotationsPayload: JsonObject = {
+    readOnlyHint: ann.readOnlyHint,
+    destructiveHint: ann.destructiveHint,
+    idempotentHint: ann.idempotentHint,
+    openWorldHint: ann.openWorldHint
+  }
+  if (ann.title !== undefined) annotationsPayload.title = ann.title
+  const payload: JsonObject = {
+    inputSchema: tool.inputSchema,
+    annotations: annotationsPayload
+  }
+  return createHash('sha256').update(canonicalizeJson(payload)).digest('hex')
 }
 
 function computeSchemaBytes(tool: Pick<McpTool, 'schemaBytes' | 'inputSchema'>): number {
@@ -259,6 +337,7 @@ function toSearchResultEntry(tool: IndexedMcpTool, deferSchemas: boolean): McpSe
       }
   if (tool.title !== undefined) entry.title = tool.title
   if (tool.namespace !== undefined) entry.namespace = tool.namespace
+  if (SHA256_HEX_RE.test(tool.computedSchemaDigest)) entry.schemaDigest = tool.computedSchemaDigest
   if (tool.annotations !== undefined) entry.annotations = tool.annotations
   if (deferSchemas) {
     const requiredParams = extractRequiredParams(inputSchema)
@@ -274,12 +353,12 @@ type SearchEnvelopeMeta = {
   readonly disambiguationHints?: readonly string[]
 }
 
-function serializeSearchPage(
+function buildSearchPageObject(
   tools: McpSearchResultEntry[],
   deferSchemas: boolean,
   nextOffset?: number,
   meta?: SearchEnvelopeMeta
-): string {
+): McpSearchResultPage {
   const page: McpSearchResultPage = { tools }
   if (nextOffset !== undefined) page.nextOffset = nextOffset
   if (deferSchemas) {
@@ -296,7 +375,16 @@ function serializeSearchPage(
   if (meta?.disambiguationHints && meta.disambiguationHints.length > 0) {
     page.disambiguationHints = [...meta.disambiguationHints]
   }
-  return JSON.stringify(page)
+  return page
+}
+
+function serializeSearchPage(
+  tools: McpSearchResultEntry[],
+  deferSchemas: boolean,
+  nextOffset?: number,
+  meta?: SearchEnvelopeMeta
+): string {
+  return JSON.stringify(buildSearchPageObject(tools, deferSchemas, nextOffset, meta))
 }
 
 function matchesSearchFacets(
@@ -319,14 +407,14 @@ function matchesSearchFacets(
   return true
 }
 
-function serializeStubSearchPage(
+function buildStubSearchPageObject(
   tools: readonly IndexedMcpTool[],
   nextOffset?: number,
   meta?: SearchEnvelopeMeta
-): string {
+): McpStubSearchResultPage {
   const page: McpStubSearchResultPage = {
     format: 'ts_stub',
-    stubs: generateMcpToolStubs(tools),
+    stubs: renderMcpStubDeclarations(tools),
     toolCount: tools.length
   }
   if (nextOffset !== undefined) page.nextOffset = nextOffset
@@ -340,7 +428,25 @@ function serializeStubSearchPage(
   if (meta?.disambiguationHints && meta.disambiguationHints.length > 0) {
     page.disambiguationHints = [...meta.disambiguationHints]
   }
-  return JSON.stringify(page)
+  return page
+}
+
+function serializeStubSearchPage(
+  tools: readonly IndexedMcpTool[],
+  nextOffset?: number,
+  meta?: SearchEnvelopeMeta
+): string {
+  return JSON.stringify(buildStubSearchPageObject(tools, nextOffset, meta))
+}
+
+type CatalogStubPageResult = {
+  readonly output: string
+  readonly structuredContent: McpStubSearchResultPage
+}
+
+type CatalogPageResult = {
+  readonly output: string
+  readonly structuredContent: McpSearchResultPage | McpStubSearchResultPage
 }
 
 function catalogStubPage(
@@ -348,7 +454,7 @@ function catalogStubPage(
   allTools: readonly IndexedMcpTool[],
   input: z.infer<typeof SearchInput>,
   meta?: SearchEnvelopeMeta
-): string {
+): CatalogStubPageResult {
   const { query, offset = 0, limit, exactTool } = input
   const normalized = query?.trim()
   const exactKey = exactTool?.toLowerCase()
@@ -362,7 +468,8 @@ function catalogStubPage(
 
   for (const tool of remaining) {
     if (pageSize !== undefined && selected.length >= pageSize) {
-      return serializeStubSearchPage(selected, offset + selected.length, meta)
+      const pageObj = buildStubSearchPageObject(selected, offset + selected.length, meta)
+      return { output: JSON.stringify(pageObj), structuredContent: pageObj }
     }
     const candidate = [...selected, tool]
     const hasMore = offset + candidate.length < matches.length
@@ -375,15 +482,20 @@ function catalogStubPage(
       if (selected.length === 0) {
         throw new Error('This MCP stub is too large to display. Choose a different tool.')
       }
-      return serializeStubSearchPage(selected, offset + selected.length, meta)
+      const pageObj = buildStubSearchPageObject(selected, offset + selected.length, meta)
+      return { output: JSON.stringify(pageObj), structuredContent: pageObj }
     }
     selected.push(tool)
   }
 
-  return serializeStubSearchPage(selected, undefined, meta)
+  const pageObj = buildStubSearchPageObject(selected, undefined, meta)
+  return { output: JSON.stringify(pageObj), structuredContent: pageObj }
 }
 
-function catalogPage(tools: readonly IndexedMcpTool[], input: z.infer<typeof SearchInput>): string {
+function catalogPage(
+  tools: readonly IndexedMcpTool[],
+  input: z.infer<typeof SearchInput>
+): CatalogPageResult {
   const { query, offset = 0, limit, exactTool, includeSchema, format } = input
   const normalized = query?.trim()
   const exactKey = exactTool?.toLowerCase()
@@ -425,30 +537,39 @@ function catalogPage(tools: readonly IndexedMcpTool[], input: z.infer<typeof Sea
     return catalogStubPage(matches, tools, input, meta)
   }
 
-  const largeSearch = !exactKey && matches.length > 1 && shouldDeferMcpSchemas(tools)
+  // Always defer bulky inputSchema on multi-result searches regardless of catalog size.
+  // Explicit includeSchema: true without exactTool is capped at MCP_SEARCH_PAGE_SIZE (5).
+  const multiResultSearch = !exactKey && matches.length > 1
   const deferSchemas =
-    matches.length > 0 && (includeSchema === false || (includeSchema === undefined && largeSearch))
-  const pageSize =
-    limit ?? (normalized && (largeSearch || deferSchemas) ? MCP_SEARCH_PAGE_SIZE : undefined)
+    matches.length > 0 &&
+    (includeSchema === false || (includeSchema === undefined && multiResultSearch))
+  const cappedExplicitInclude = includeSchema === true && !exactKey
+  const pageSize = cappedExplicitInclude
+    ? Math.min(limit ?? MCP_SEARCH_PAGE_SIZE, MCP_SEARCH_PAGE_SIZE)
+    : (limit ??
+      (normalized && (multiResultSearch || deferSchemas) ? MCP_SEARCH_PAGE_SIZE : undefined))
   const page: McpSearchResultEntry[] = []
   // Reserve space for the serialized envelope, optional schemaHint/abstention metadata, and ,"nextOffset":<digits>.
   let bytes = Buffer.byteLength(serializeSearchPage([], deferSchemas, undefined, meta)) + 32
   const remaining = matches.slice(offset)
   for (const tool of remaining) {
     if (pageSize !== undefined && page.length >= pageSize) {
-      return serializeSearchPage(page, deferSchemas, offset + page.length, meta)
+      const pageObj = buildSearchPageObject(page, deferSchemas, offset + page.length, meta)
+      return { output: JSON.stringify(pageObj), structuredContent: pageObj }
     }
     const item = toSearchResultEntry(tool, deferSchemas)
     const itemBytes = Buffer.byteLength(JSON.stringify(item)) + (page.length > 0 ? 1 : 0)
     if (bytes + itemBytes > MAX_OUTPUT_BYTES) {
       if (!page.length)
         throw new Error('This MCP schema is too large to display. Choose a different tool.')
-      return serializeSearchPage(page, deferSchemas, offset + page.length, meta)
+      const pageObj = buildSearchPageObject(page, deferSchemas, offset + page.length, meta)
+      return { output: JSON.stringify(pageObj), structuredContent: pageObj }
     }
     bytes += itemBytes
     page.push(item)
   }
-  return serializeSearchPage(page, deferSchemas, undefined, meta)
+  const pageObj = buildSearchPageObject(page, deferSchemas, undefined, meta)
+  return { output: JSON.stringify(pageObj), structuredContent: pageObj }
 }
 
 function parseStructuredJson(text: string): JsonObject | JsonValue[] | null {
@@ -665,6 +786,11 @@ function presentMcpCallOutput(rawText: string, options?: McpPresenterOptions): M
   }
 }
 
+type McpStructuredCallResult = {
+  readonly output: string
+  readonly structuredContent: JsonObject
+}
+
 // Measure the serialized envelope, including escaping, without ever slicing JSON.
 function toolResult(
   serverName: string,
@@ -673,7 +799,7 @@ function toolResult(
   maxInlineBytes: number,
   extract?: readonly string[],
   onSpillObservation?: McpSpillObservationHook
-): string {
+): McpStructuredCallResult {
   // Always redact secrets BEFORE field projection or spilling so leaked tokens never leave the firewall.
   const preRedacted = redactMcpSecrets(rawText)
   const projected =
@@ -696,7 +822,12 @@ function toolResult(
     }
   }
 
-  const encode = (end: number): string => {
+  const redactedStructuredData =
+    Buffer.byteLength(projected.text, 'utf8') <= MAX_MCP_STRUCTURED_DATA_BYTES
+      ? parseStructuredJson(projected.text)
+      : parseStructuredJson(presented.text)
+
+  const buildEnvelope = (end: number): McpCallEnvelope => {
     // Do not leave half a supplementary character at the truncation boundary.
     const split =
       end > 0 &&
@@ -715,12 +846,31 @@ function toolResult(
       envelope.handle = spillHandle
       envelope.spillHint = MCP_SPILL_HINT
     }
-    return JSON.stringify(envelope)
+    return envelope
   }
+
+  const toStructured = (envelope: McpCallEnvelope): JsonObject => {
+    const structured: JsonObject = {
+      serverName: envelope.serverName,
+      text: envelope.text,
+      isTruncated: envelope.isTruncated
+    }
+    if (envelope.redactedSecrets !== undefined)
+      structured.redactedSecrets = envelope.redactedSecrets
+    if (envelope.handle !== undefined) structured.handle = envelope.handle
+    if (envelope.spillHint !== undefined) structured.spillHint = envelope.spillHint
+    if (envelope.extractedPaths !== undefined) structured.extractedPaths = envelope.extractedPaths
+    if (redactedStructuredData !== null) structured.data = redactedStructuredData
+    return structured
+  }
+
   let low = 0
   let high = Math.min(text.length, MAX_OUTPUT_BYTES)
-  const full = encode(high)
-  if (Buffer.byteLength(full) <= MAX_OUTPUT_BYTES) return full
+  const fullEnvelope = buildEnvelope(high)
+  const full = JSON.stringify(fullEnvelope)
+  if (Buffer.byteLength(full) <= MAX_OUTPUT_BYTES) {
+    return { output: full, structuredContent: toStructured(fullEnvelope) }
+  }
   // If envelope slicing truncated an output that wasn't already spilled, trigger spill now.
   if (!spillHandle && onSpillObservation) {
     const candidateHandle = onSpillObservation(preRedacted.text.toWellFormed(), {
@@ -733,10 +883,14 @@ function toolResult(
   }
   while (low + 1 < high) {
     const mid = Math.floor((low + high) / 2)
-    if (Buffer.byteLength(encode(mid)) <= MAX_OUTPUT_BYTES) low = mid
+    if (Buffer.byteLength(JSON.stringify(buildEnvelope(mid))) <= MAX_OUTPUT_BYTES) low = mid
     else high = mid
   }
-  return encode(low)
+  const boundedEnvelope = buildEnvelope(low)
+  return {
+    output: JSON.stringify(boundedEnvelope),
+    structuredContent: toStructured(boundedEnvelope)
+  }
 }
 
 /**
@@ -913,6 +1067,11 @@ function createMcpTools(
         schemaBytes: tool.schemaBytes,
         inputSchema: clonedSchema
       }),
+      computedSchemaDigest: computeMcpToolSchemaDigest({
+        schemaDigest: tool.schemaDigest,
+        inputSchema: clonedSchema,
+        annotations: tool.annotations
+      }),
       computedNamespace: inferToolNamespace(tool),
       topLevelParams
     }
@@ -931,13 +1090,19 @@ function createMcpTools(
   const search = defineAgentTool({
     name: 'SearchMcpTools',
     description:
-      'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Large catalogs return up to 5 ranked summaries per query by default. Use nextOffset as offset for more. Set includeSchema: false for summaries only, or format: "ts_stub" for compact TypeScript interface stubs. Inspect the full schema or stub before calling CallMcpTool.',
+      'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Multi-result searches defer full input schemas regardless of catalog size; use exactTool for one full schema, includeSchema: true (capped at 5 matches per page), or format: "ts_stub" for compact TypeScript stubs. Inspect the full schema or stub before calling CallMcpTool.',
     inputSchema: SearchInput,
+    outputSchema: SearchMcpToolsOutputSchema,
+    codeMode: { namespace: 'tools', method: 'searchMcpTools' },
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute(input) {
-      return { output: catalogPage(tools, input) }
+      const page = catalogPage(tools, input)
+      return {
+        output: page.output,
+        structuredContent: JsonValueSchema.parse(page.structuredContent)
+      }
     }
   })
   const call = defineAgentTool({
@@ -945,6 +1110,8 @@ function createMcpTools(
     description:
       'Call one external MCP tool from SearchMcpTools using the exact serverId, tool name, arguments object (16 KiB), and optional extract JSON paths. Always requires approval. Returns untrusted text filtered by the outbound presenter firewall (secret-redacted and capped at 12 KiB inline, with an optional ReadToolResult handle when truncated). Check for partial effects before repeating any failed call.',
     inputSchema: McpCallInputSchema,
+    outputSchema: CallMcpToolOutputSchema,
+    codeMode: { namespace: 'tools', method: 'callMcpTool' },
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     isConcurrencySafe(input) {
       const found = tools.filter(
@@ -969,8 +1136,12 @@ function createMcpTools(
       return null
     },
     operation(input) {
-      const { serverId, serverName, target } = resolve(input)
-      return { kind: 'mcp', server: { serverId, serverName, target } }
+      const { serverId, serverName, target, computedSchemaDigest } = resolve(input)
+      return {
+        kind: 'mcp',
+        server: { serverId, serverName, target, schemaDigest: computedSchemaDigest },
+        schemaDigest: computedSchemaDigest
+      }
     },
     async execute(input, { signal }) {
       const entry = resolve(input)
@@ -978,15 +1149,17 @@ function createMcpTools(
         signal.throwIfAborted()
         const text = await entry.call(input.arguments, signal)
         signal.throwIfAborted()
+        const presented = toolResult(
+          entry.serverName,
+          entry.name,
+          text,
+          maxInlineBytes,
+          input.extract,
+          onSpillObservation
+        )
         return {
-          output: toolResult(
-            entry.serverName,
-            entry.name,
-            text,
-            maxInlineBytes,
-            input.extract,
-            onSpillObservation
-          )
+          output: presented.output,
+          structuredContent: presented.structuredContent
         }
       } catch (error) {
         signal.throwIfAborted()
@@ -1007,6 +1180,7 @@ export {
   MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
   MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
   buildL0McpServerMap,
+  computeMcpToolSchemaDigest,
   createMcpTools,
   presentMcpCallOutput,
   shouldDeferMcpSchemas,

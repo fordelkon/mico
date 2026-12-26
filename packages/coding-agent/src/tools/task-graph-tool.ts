@@ -24,6 +24,13 @@ import { defineAgentTool, ToolValidationError, type AgentTool } from './contract
 const ReadTaskGraphInputSchema = z.strictObject({})
 type ReadTaskGraphInput = z.infer<typeof ReadTaskGraphInputSchema>
 
+const TaskGraphToolOutputSchema = z.object({
+  graphRevision: z.number().int(),
+  nodes: z.array(TaskGraphNodeSchema),
+  readyNodeIds: z.array(z.string()),
+  replannedNodeIds: z.array(z.string()).optional()
+})
+
 interface TaskGraphStore {
   read(): TaskGraphSnapshot | Promise<TaskGraphSnapshot>
   update(input: TaskGraphUpdateInput): TaskGraphUpdateResult | Promise<TaskGraphUpdateResult>
@@ -113,6 +120,8 @@ function createTaskGraphTools(
     promptSnippet:
       'Inspect the structured Task DAG and identify ready nodes whose dependencies are verified.',
     inputSchema: ReadTaskGraphInputSchema,
+    outputSchema: TaskGraphToolOutputSchema,
+    codeMode: { namespace: 'tools', method: 'readTaskGraph' },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute(_input, { signal }) {
@@ -123,7 +132,8 @@ function createTaskGraphTools(
       const details = serializeSnapshotDetails(snapshot, readyNodeIds)
       return {
         output: JSON.stringify(details),
-        details
+        details,
+        structuredContent: details
       }
     }
   })
@@ -140,6 +150,8 @@ function createTaskGraphTools(
       'Use replanFailedNodeId to locally reset a failed node and its unverified downstream dependents without disturbing verified upstream nodes.'
     ],
     inputSchema: TaskGraphUpdateInputSchema,
+    outputSchema: TaskGraphToolOutputSchema,
+    codeMode: { namespace: 'tools', method: 'updateTaskGraph' },
     // Serialized so concurrent updates cannot interleave and following reads see committed state.
     isConcurrencySafe: () => false,
     operation: () => ({ kind: 'read-only' }),
@@ -166,7 +178,8 @@ function createTaskGraphTools(
       )
       return {
         output: JSON.stringify(details),
-        details
+        details,
+        structuredContent: details
       }
     }
   })

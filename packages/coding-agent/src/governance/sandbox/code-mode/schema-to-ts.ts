@@ -3,58 +3,9 @@ import type { McpToolAnnotations } from '@mico/protocol'
 
 const DEFAULT_MAX_SCHEMA_DEPTH = 10
 const DEFAULT_MAX_SCHEMA_NODES = 256
-const MAX_DOC_SUMMARY_CHARS = 200
 const MAX_PROP_DOC_CHARS = 96
 
 const VALID_IDENT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
-const RESERVED_TS_KEYWORDS = new Set([
-  'break',
-  'case',
-  'catch',
-  'class',
-  'const',
-  'continue',
-  'debugger',
-  'default',
-  'delete',
-  'do',
-  'else',
-  'enum',
-  'export',
-  'extends',
-  'false',
-  'finally',
-  'for',
-  'function',
-  'if',
-  'import',
-  'in',
-  'instanceof',
-  'new',
-  'null',
-  'return',
-  'super',
-  'switch',
-  'this',
-  'throw',
-  'true',
-  'try',
-  'typeof',
-  'var',
-  'void',
-  'while',
-  'with',
-  'yield',
-  'let',
-  'static',
-  'implements',
-  'interface',
-  'package',
-  'private',
-  'protected',
-  'public',
-  'await'
-])
 
 type JsonSchemaToTsOptions = {
   readonly maxDepth?: number
@@ -71,12 +22,6 @@ type McpStubToolDescriptor = {
   readonly description: string
   readonly inputSchema: JsonObject
   readonly annotations?: McpToolAnnotations
-}
-
-type GenerateMcpStubsOptions = {
-  readonly maxDepth?: number
-  readonly maxNodes?: number
-  readonly includePropertyDescriptions?: boolean
 }
 
 type ConversionState = {
@@ -107,17 +52,6 @@ function sanitizeDocText(raw: string, maxChars: number): string {
 
 function formatPropertyKey(key: string): string {
   return VALID_IDENT_PATTERN.test(key) ? key : JSON.stringify(key)
-}
-
-function sanitizeFunctionIdentifier(name: string): string {
-  let candidate = name.replace(/[^A-Za-z0-9_$]/g, '_')
-  if (candidate.length === 0 || /^[0-9]/.test(candidate)) {
-    candidate = `_${candidate}`
-  }
-  if (RESERVED_TS_KEYWORDS.has(candidate)) {
-    candidate = `${candidate}_`
-  }
-  return candidate
 }
 
 function needsParensForArray(typeExpr: string): boolean {
@@ -443,75 +377,10 @@ function jsonSchemaToTypeScript(schema: JsonObject, options?: JsonSchemaToTsOpti
   return convertSchema(schema, state, 0, new Set<string>())
 }
 
-function formatAnnotationTags(annotations?: McpToolAnnotations): string {
-  const tags: string[] = []
-  if (annotations === undefined) {
-    tags.push('@openWorld', '@destructive')
-  } else {
-    if (annotations.readOnlyHint) tags.push('@readOnly')
-    if (annotations.idempotentHint) tags.push('@idempotent')
-    if (annotations.destructiveHint) tags.push('@destructive')
-    if (annotations.openWorldHint) tags.push('@openWorld')
-  }
-  return tags.join(' ')
-}
-
-/**
- * Renders concise `declare namespace mcp { ... }` `.d.ts` interface declarations
- * for on-demand MCP tool discovery with JSDoc summaries and annotation comments.
- */
-function generateMcpToolStubs(
-  tools: readonly McpStubToolDescriptor[],
-  options?: GenerateMcpStubsOptions
-): string {
-  if (tools.length === 0) return 'declare namespace mcp {}\n'
-
-  const usedIdentifiers = new Set<string>()
-  const declarations: string[] = []
-
-  for (const tool of tools) {
-    const baseIdent = sanitizeFunctionIdentifier(tool.name)
-    let ident = baseIdent
-    if (usedIdentifiers.has(ident)) {
-      const serverPrefix = sanitizeFunctionIdentifier(tool.serverName)
-      ident = `${serverPrefix}_${baseIdent}`
-    }
-    let suffix = 2
-    while (usedIdentifiers.has(ident)) {
-      ident = `${baseIdent}_${suffix}`
-      suffix += 1
-    }
-    usedIdentifiers.add(ident)
-
-    const summary = sanitizeDocText(
-      tool.description || tool.title || tool.name,
-      MAX_DOC_SUMMARY_CHARS
-    )
-    const serverLabel = sanitizeDocText(tool.serverName, 64)
-    const annotationLine = formatAnnotationTags(tool.annotations)
-    const argsType = jsonSchemaToTypeScript(tool.inputSchema, options)
-
-    const docLines = ['  /**', `   * ${summary}`, `   * @server ${serverLabel} (${tool.serverId})`]
-    if (ident !== tool.name) {
-      docLines.push(`   * @tool ${sanitizeDocText(tool.name, 128)}`)
-    }
-    if (annotationLine.length > 0) {
-      docLines.push(`   * ${annotationLine}`)
-    }
-    docLines.push('   */')
-    docLines.push(`  function ${ident}(args: ${argsType}): Promise<string>;`)
-    declarations.push(docLines.join('\n'))
-  }
-
-  return `declare namespace mcp {\n${declarations.join('\n\n')}\n}\n`
-}
-
 export {
   DEFAULT_MAX_SCHEMA_DEPTH,
   DEFAULT_MAX_SCHEMA_NODES,
-  generateMcpToolStubs,
   jsonSchemaToTypeScript,
-  type GenerateMcpStubsOptions,
   type JsonSchemaToTsOptions,
   type McpStubToolDescriptor
 }

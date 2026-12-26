@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
+import type { CodeModeNamespace } from '@mico/protocol'
 import type { QuickJSHandle } from 'quickjs-emscripten'
 
 const DEFAULT_CODE_MODE_TIMEOUT_MS = 10_000
@@ -11,6 +12,7 @@ const DEFAULT_CODE_MODE_FATAL_CONSOLE_MULTIPLIER = 16
 const MIN_CODE_MODE_FATAL_CONSOLE_BYTES = 16 * 1024
 const JOBS_PER_POLL = 50
 const RUNTIME_KIND = 'quickjs-wasm'
+const WORKER_RUNTIME_KIND = 'quickjs-wasm-worker'
 
 type CodeModeRpcRequest =
   | {
@@ -60,8 +62,96 @@ type CodeModeRpcRequest =
       readonly args: JsonObject
     }
 
-interface CodeModeHostBridge {
-  invoke(request: CodeModeRpcRequest, signal: AbortSignal): Promise<JsonValue>
+type CodeModeAgentOp = 'spawn' | 'send' | 'wait' | 'stop' | 'list'
+type CodeModeStoreOp = 'get' | 'set' | 'delete' | 'keys'
+type CodeModeDiscoverOp = 'api' | 'searchTools' | 'describe'
+
+type CodeModeUnifiedRpcRequest =
+  | {
+      readonly kind: 'tool'
+      readonly toolName: string
+      readonly args: JsonObject
+      readonly namespace?: CodeModeNamespace
+      readonly method?: string
+    }
+  | {
+      readonly kind: 'agent'
+      readonly op: CodeModeAgentOp
+      readonly args: JsonObject
+    }
+  | {
+      readonly kind: 'discover'
+      readonly op: CodeModeDiscoverOp
+      readonly args: JsonObject
+    }
+  | {
+      readonly kind: 'store'
+      readonly op: CodeModeStoreOp
+      readonly key?: string
+      readonly value?: JsonValue
+      readonly prefix?: string
+    }
+
+type CodeModeAnyRpcRequest = CodeModeRpcRequest | CodeModeUnifiedRpcRequest
+
+function isUnifiedCodeModeRpcRequest(
+  request: CodeModeAnyRpcRequest
+): request is CodeModeUnifiedRpcRequest {
+  return 'kind' in request
+}
+
+type CodeModeToolMethodBinding = {
+  readonly namespace: 'tools'
+  readonly method: string
+  readonly toolName: string
+  readonly description: string
+  readonly inputTs: string
+  readonly outputTs: string
+  readonly requiredArgs: boolean
+  readonly readOnly?: boolean
+  readonly openWorld?: boolean
+}
+
+type CodeModeMcpMethodBinding = {
+  readonly namespace: 'mcp'
+  readonly serverSlug: string
+  readonly serverId: string
+  readonly serverName: string
+  readonly method: string
+  readonly toolName: string
+  readonly callToolName: string
+  readonly description: string
+  readonly inputTs: string
+  readonly outputTs: string
+  readonly requiredArgs: boolean
+  readonly readOnly?: boolean
+  readonly destructive?: boolean
+  readonly idempotent?: boolean
+  readonly openWorld?: boolean
+}
+
+type CodeModeMcpServerBinding = {
+  readonly serverSlug: string
+  readonly serverId: string
+  readonly serverName: string
+  readonly methods: readonly CodeModeMcpMethodBinding[]
+}
+
+/**
+ * Pure JSON-serializable manifest emitted by `generateCodeModeSdk` so the QuickJS
+ * Worker installs 1:1 runtime bindings matching every `.d.ts` declaration.
+ */
+type CodeModeSdkBindingManifest = {
+  readonly version: 1
+  readonly tools: readonly CodeModeToolMethodBinding[]
+  readonly mcpServers: readonly CodeModeMcpServerBinding[]
+  readonly agents: readonly CodeModeAgentOp[]
+  readonly store: readonly CodeModeStoreOp[]
+  readonly discovery: readonly CodeModeDiscoverOp[]
+}
+
+interface CodeModeHostBridge<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> {
+  invoke(request: TReq, signal: AbortSignal): Promise<JsonValue>
 }
 
 type CodeModeDeterministicConfig = {
@@ -92,6 +182,8 @@ type CodeModeExecutionLimits = {
    * in-flight host bridge RPCs (default `true`). Caller `AbortSignal` always aborts immediately.
    */
   readonly pauseTimeoutDuringRpc?: boolean
+  /** Optional 1:1 SDK binding manifest used by Worker QuickJS executors. */
+  readonly sdkManifest?: CodeModeSdkBindingManifest
 }
 
 type NormalizedCodeModeLimits = {
@@ -119,11 +211,11 @@ type CodeModeExecutionResult = {
   readonly fingerprint?: string
 }
 
-interface CodeModeSandboxExecutor {
+interface CodeModeSandboxExecutor<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> {
   readonly runtimeKind: string
   execute(
     code: string,
-    hostBridge: CodeModeHostBridge,
+    hostBridge: CodeModeHostBridge<TReq>,
     limits: CodeModeExecutionLimits,
     signal: AbortSignal
   ): Promise<CodeModeExecutionResult>
@@ -159,17 +251,28 @@ export {
   DEFAULT_CODE_MODE_MEMORY_BYTES,
   DEFAULT_CODE_MODE_STACK_BYTES,
   DEFAULT_CODE_MODE_TIMEOUT_MS,
+  isUnifiedCodeModeRpcRequest,
   JOBS_PER_POLL,
   MAX_CODE_MODE_TIMEOUT_MS,
   MIN_CODE_MODE_FATAL_CONSOLE_BYTES,
   RUNTIME_KIND,
+  WORKER_RUNTIME_KIND,
+  type CodeModeAgentOp,
+  type CodeModeAnyRpcRequest,
   type CodeModeDeterministicConfig,
+  type CodeModeDiscoverOp,
   type CodeModeErrorKind,
   type CodeModeExecutionLimits,
   type CodeModeExecutionResult,
   type CodeModeHostBridge,
+  type CodeModeMcpMethodBinding,
+  type CodeModeMcpServerBinding,
   type CodeModeRpcRequest,
   type CodeModeSandboxExecutor,
+  type CodeModeSdkBindingManifest,
+  type CodeModeStoreOp,
+  type CodeModeToolMethodBinding,
+  type CodeModeUnifiedRpcRequest,
   type ExtractedJsonResult,
   type FatalHostError,
   type MarshalResult,

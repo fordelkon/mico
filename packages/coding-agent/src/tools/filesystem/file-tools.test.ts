@@ -220,6 +220,12 @@ describe('workspace file tools', () => {
         operation: 'created',
         bytesWritten: 2,
         contentHash: shortContentHash(computeContentHash('ok'))
+      },
+      structuredContent: {
+        path: 'nested/a.txt',
+        operation: 'created',
+        bytesWritten: 2,
+        contentHash: shortContentHash(computeContentHash('ok'))
       }
     })
 
@@ -231,6 +237,12 @@ describe('workspace file tools', () => {
       details: {
         path: 'nested/a.txt',
         subject: { path: 'nested/a.txt' },
+        operation: 'replaced',
+        bytesWritten: 7,
+        contentHash: shortContentHash(computeContentHash('updated'))
+      },
+      structuredContent: {
+        path: 'nested/a.txt',
         operation: 'replaced',
         bytesWritten: 7,
         contentHash: shortContentHash(computeContentHash('updated'))
@@ -326,6 +338,16 @@ describe('workspace file tools', () => {
         linesReturned: 2,
         hasMore: true,
         nextOffset: 3
+      },
+      structuredContent: {
+        path: 'custom.txt',
+        content: 'line1\nline2',
+        offset: 1,
+        limit: 2,
+        linesReturned: 2,
+        hasMore: true,
+        nextOffset: 3,
+        mode: 'full'
       }
     })
   })

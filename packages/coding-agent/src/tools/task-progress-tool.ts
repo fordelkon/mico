@@ -22,6 +22,24 @@ const MAX_AUTO_DEPENDENCIES = 16
 const MAX_GIT_HEAD_BYTES = 4096
 const MTIME_EPSILON_MS = 0.5
 const emptyInput = z.strictObject({})
+const JsonValueSchema = z.json()
+
+const ReadTaskProgressOutputSchema = z
+  .object({
+    goal: z.string(),
+    completed: z.array(z.string()),
+    next: z.array(z.string()),
+    blockers: z.array(z.string()),
+    dependencies: z.array(TaskDependencySchema).optional(),
+    memoryDependencies: z.array(TaskMemoryDependencySchema).optional(),
+    protectedScope: z.array(z.string()).optional(),
+    replanCount: z.number().int().optional(),
+    gitHead: z.string().optional(),
+    staleDependencies: z.array(z.string()).optional(),
+    staleMemoryDependencies: z.array(z.string()).optional(),
+    currencyWarning: z.string().optional()
+  })
+  .nullable()
 
 const REFERENCED_PATH_TOKEN_RE =
   /(?:^|[\s`'"([{])((?:[A-Za-z0-9_./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|json|md|py|rs|go|sql|css|html|yml|yaml|sh|toml|c|cpp|h|java|rb|vue|svelte))|(?:(?:[A-Za-z0-9_./-]+\/)?(?:Makefile|Dockerfile)(?:\.[A-Za-z0-9_.-]+)?))(?=$|[\s`'")\]}:,;])/g
@@ -680,11 +698,13 @@ function createTaskProgressTools(
       description:
         'Read the latest saved handoff in this conversation after a pause or compaction. Returns null before the first handoff. Check historical notes against current evidence and later user corrections before resuming.',
       inputSchema: emptyInput,
+      outputSchema: ReadTaskProgressOutputSchema,
+      codeMode: { namespace: 'tools', method: 'readTaskProgress' },
       isConcurrencySafe: () => true,
       operation: () => ({ kind: 'read-only' }),
       execute: async (_input, context) => {
         const progress = read()
-        if (progress === null) return { output: 'null' }
+        if (progress === null) return { output: 'null', structuredContent: null }
         const [staleDependencies, staleMemoryDependencies] = await Promise.all([
           context.cwd && context.cwd !== '(no project workspace)'
             ? findStaleTaskDependenciesAsync(progress, context.cwd)
@@ -692,7 +712,11 @@ function createTaskProgressTools(
           checkTaskMemoryDependencies(progress, options?.memory)
         ])
         if (staleDependencies.length === 0 && staleMemoryDependencies.length === 0) {
-          return { output: JSON.stringify(progress) }
+          const serialized = JSON.stringify(progress)
+          return {
+            output: serialized,
+            structuredContent: JsonValueSchema.parse(JSON.parse(serialized))
+          }
         }
         const warningParts: string[] = []
         if (staleDependencies.length > 0) {
@@ -719,9 +743,11 @@ function createTaskProgressTools(
           payload.staleMemoryDependencies = staleMemoryDependencies
           details.staleMemoryDependencies = staleMemoryDependencies
         }
+        const serialized = JSON.stringify(payload)
         return {
-          output: JSON.stringify(payload),
-          details
+          output: serialized,
+          details,
+          structuredContent: JsonValueSchema.parse(JSON.parse(serialized))
         }
       }
     }),
@@ -730,13 +756,19 @@ function createTaskProgressTools(
       description:
         'Replace the handoff at milestones or after a change of goal. Include the current goal, verified work with test or file references, next actions, blockers, and optional symbol/memory dependencies. Remove superseded plans. When complete, leave next and blockers empty. Keep secrets out.',
       inputSchema: TaskProgressSchema,
+      outputSchema: TaskProgressSchema,
+      codeMode: { namespace: 'tools', method: 'recordTaskProgress' },
       // The normal tool settlement is the only write. Serialize handoffs so a following
       // ReadTaskProgress in the same batch observes the acknowledged record.
       isConcurrencySafe: () => false,
       operation: () => ({ kind: 'read-only' }),
       execute: async (progress, context) => {
         const stamped = await snapshotTaskDependencies(progress, context.cwd)
-        return { output: JSON.stringify(stamped) }
+        const serialized = JSON.stringify(stamped)
+        return {
+          output: serialized,
+          structuredContent: JsonValueSchema.parse(JSON.parse(serialized))
+        }
       }
     })
   ]

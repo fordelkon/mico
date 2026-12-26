@@ -17,19 +17,25 @@ export {
   QuickJsWasmCodeExecutor
 } from './executor'
 export {
+  normalizeRequestAsJson,
   type CodeModeApprovalCheckResult,
   CodeModeApprovalPauseError,
+  type CodeModeApprovedStepRecord,
   type CodeModePendingApprovalStep,
   type CodeModeReplayBridge,
   CodeModeReplayDivergenceError,
   type CodeModeReplayEntry,
   type CodeModeReplayErrorKind,
+  type CodeModeReplayInvokeContext,
+  type CodeModeReplayLifecycleHooks,
   type CodeModeReplayLog,
   type CodeModeReplayOptions,
   type CodeModeReplayPhase,
   type CodeModeReplayResult,
   type CodeModeReplayTaint,
   type CodeModeReplayTaintInput,
+  type CodeModeStepApprovalDecision,
+  type CodeModeStepApprovalOutcome,
   type CreateReplayLogOptions,
   computeRpcRequestDigest,
   createCodeModeReplayLog,
@@ -37,14 +43,68 @@ export {
   DEFAULT_DETERMINISTIC_SEED,
   DEFAULT_MAX_REPLAY_EPOCHS,
   executeWithApprovalReplay,
+  formatRpcRequestLabel,
   recoverCodeModeReplayLog
 } from './replay-runner'
 export {
+  type GenerateCodeModeSdkOptions,
+  type GeneratedCodeModeSdk,
+  generateCodeModeSdk,
+  renderMcpStubDeclarations,
+  renderSingleToolDeclaration,
+  sanitizeIdentifier,
+  toCamelCaseMethodName,
+  toServerSlug
+} from './sdk-generator'
+export {
+  type StripCodeModeTypeScriptResult,
+  stripCodeModeTypeScript
+} from './ts-stripper'
+export {
   DEFAULT_MAX_SCHEMA_DEPTH,
   DEFAULT_MAX_SCHEMA_NODES,
-  type GenerateMcpStubsOptions,
-  generateMcpToolStubs,
   type JsonSchemaToTsOptions,
   jsonSchemaToTypeScript,
   type McpStubToolDescriptor
-} from './ts-stub-generator'
+} from './schema-to-ts'
+export {
+  isUnifiedCodeModeRpcRequest,
+  WORKER_RUNTIME_KIND,
+  type CodeModeAgentOp,
+  type CodeModeAnyRpcRequest,
+  type CodeModeDiscoverOp,
+  type CodeModeMcpMethodBinding,
+  type CodeModeMcpServerBinding,
+  type CodeModeSdkBindingManifest,
+  type CodeModeStoreOp,
+  type CodeModeToolMethodBinding,
+  type CodeModeUnifiedRpcRequest
+} from './types'
+export {
+  type CodeModeWorkerConsoleEvent,
+  DEFAULT_TERMINATE_GRACE_MS,
+  EMPTY_SDK_MANIFEST,
+  WorkerQuickJsCodeExecutor,
+  type WorkerQuickJsCodeExecutorOptions
+} from './worker-host'
+export {
+  CONTROL_SLOT_INTERRUPT,
+  CONTROL_SLOT_PAUSED_IN_RPC,
+  createWorkerControlBuffer,
+  describeInterruptReason,
+  INTERRUPT_ABORT,
+  INTERRUPT_APPROVAL_PAUSE,
+  INTERRUPT_CONSOLE_LIMIT,
+  INTERRUPT_MEMORY_LIMIT,
+  INTERRUPT_NONE,
+  INTERRUPT_TIMEOUT,
+  isWorkerPausedInRpc,
+  readWorkerInterrupt,
+  setWorkerPausedInRpc,
+  signalWorkerInterrupt,
+  WORKER_CONTROL_BUFFER_BYTES,
+  type CodeModeWorkerData,
+  type HostToWorkerMessage,
+  type WorkerInterruptReason,
+  type WorkerToHostMessage
+} from './worker-protocol'

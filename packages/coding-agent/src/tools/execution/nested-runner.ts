@@ -1,0 +1,419 @@
+import { randomUUID } from 'node:crypto'
+import {
+  createTelemetryId,
+  telemetryNowMs,
+  type TelemetryContext,
+  type TelemetrySpanEnd,
+  type TelemetrySpanStart,
+  type ToolCall,
+  type ToolExecution,
+  type ToolOutputDelta
+} from '@mico/agent-core'
+
+import type {
+  CodeModeApprovalPreflight,
+  CodeModePreApprovedDecision,
+  CodeModeToolDescriptor,
+  CodeModeToolSearchOptions,
+  NestedToolCallRequest,
+  NestedToolCallResult,
+  NestedToolCallRunner
+} from '../../ports/code-mode'
+import type { ToolInput } from '../../ports/tool-contract'
+import { searchHybridBm25 } from '../../search/hybrid-bm25'
+import { AsyncRwLock, MAX_PARALLEL_CALLS } from './batch'
+
+type NestedToolCallDispatch = {
+  readonly listDescriptors: () =>
+    | readonly CodeModeToolDescriptor[]
+    | Promise<readonly CodeModeToolDescriptor[]>
+  readonly isConcurrencySafe: (toolName: string, input: ToolInput) => boolean
+  readonly preflight: (call: ToolCall, signal: AbortSignal) => Promise<CodeModeApprovalPreflight>
+  readonly execute: (
+    call: ToolCall,
+    signal: AbortSignal,
+    onOutputDelta?: (delta: ToolOutputDelta) => void,
+    preApproved?: CodeModePreApprovedDecision
+  ) => Promise<ToolExecution>
+}
+
+type NestedToolCallRunnerOptions = {
+  readonly dispatch: NestedToolCallDispatch
+  readonly maxConcurrentReads?: number
+  readonly onOutputDelta?: (delta: ToolOutputDelta) => void
+  readonly telemetry?: TelemetryContext
+}
+
+type MutableNestedToolCallResult = {
+  toolCallId: string
+  toolName: string
+  output: string
+  structuredContent?: NestedToolCallResult['structuredContent']
+  details?: NestedToolCallResult['details']
+  isError: boolean
+  errorKind?: NestedToolCallResult['errorKind']
+  durationMs: number
+  rawBytes: number
+  effectiveInput?: NestedToolCallResult['effectiveInput']
+}
+
+interface ManagedNestedToolCallRunner extends NestedToolCallRunner {
+  getInnerRawBytes(): number
+  resetMetrics(): void
+}
+
+function safeEmitDelta(
+  sink: ((delta: ToolOutputDelta) => void) | undefined,
+  delta: ToolOutputDelta
+): void {
+  if (!sink) return
+  try {
+    sink(delta)
+  } catch {
+    // Live UI observers are best-effort and must not disrupt nested tool execution.
+  }
+}
+
+function safeEmitSpanStart(context: TelemetryContext, span: TelemetrySpanStart): void {
+  try {
+    context.sink.onSpanStart?.(span)
+  } catch {
+    // Telemetry observers must never disrupt tool execution.
+  }
+}
+
+function safeEmitSpanEnd(context: TelemetryContext, span: TelemetrySpanEnd): void {
+  try {
+    context.sink.onSpanEnd?.(span)
+  } catch {
+    // Preserve the original outcome even when a telemetry observer fails.
+  }
+}
+
+function summarizeOutput(output: string): string {
+  const singleLine = output.replace(/\s+/g, ' ').trim()
+  if (singleLine.length <= 160) return singleLine
+  return `${singleLine.slice(0, 159)}…`
+}
+
+function measureExecutionRawBytes(execution: ToolExecution): number {
+  const outputBytes = Buffer.byteLength(execution.result.output, 'utf8')
+  if (execution.structuredContent === undefined) return outputBytes
+  try {
+    const structuredBytes = Buffer.byteLength(JSON.stringify(execution.structuredContent), 'utf8')
+    return Math.max(outputBytes, structuredBytes)
+  } catch {
+    return outputBytes
+  }
+}
+
+function matchDescriptorRef(descriptor: CodeModeToolDescriptor, normalizedRef: string): boolean {
+  if (descriptor.name.toLowerCase() === normalizedRef) return true
+  if (descriptor.method.toLowerCase() === normalizedRef) return true
+  if (`${descriptor.namespace}.${descriptor.method}`.toLowerCase() === normalizedRef) return true
+  if (descriptor.mcp !== undefined) {
+    const slug = (descriptor.mcp.serverSlug ?? descriptor.mcp.serverName).toLowerCase()
+    if (`mcp.${slug}.${descriptor.method}`.toLowerCase() === normalizedRef) return true
+    if (`mcp.${slug}.${descriptor.mcp.toolName}`.toLowerCase() === normalizedRef) return true
+    if (`${slug}.${descriptor.mcp.toolName}`.toLowerCase() === normalizedRef) return true
+    if (descriptor.mcp.toolName.toLowerCase() === normalizedRef) return true
+  }
+  return false
+}
+
+/**
+ * Concurrency-bounded nested tool runner decoupled from concrete `ToolRegistry` internals.
+ *
+ * - Reuses `AsyncRwLock` from `./batch` (max 6 concurrent reads, exclusive barrier for writes).
+ * - Stamps `parentToolCallId` and `nestedCall` (`start | delta | end | paused_approval`) onto
+ *   live `ToolOutputDelta` frames so the renderer can display nested progress under `RunCode`.
+ * - Tracks cumulative `innerRawBytes` for Code Mode token-savings telemetry.
+ * - Emits content-free child `tool_execution` telemetry spans when `TelemetryContext` is supplied.
+ */
+function createNestedToolCallRunner(
+  options: NestedToolCallRunnerOptions
+): ManagedNestedToolCallRunner {
+  const rwLock = new AsyncRwLock(options.maxConcurrentReads ?? MAX_PARALLEL_CALLS)
+  let innerRawBytes = 0
+
+  const listDescriptors = async (): Promise<readonly CodeModeToolDescriptor[]> => {
+    const all = await options.dispatch.listDescriptors()
+    return all.filter((descriptor) => descriptor.hidden !== true)
+  }
+
+  return {
+    getInnerRawBytes: () => innerRawBytes,
+    resetMetrics: () => {
+      innerRawBytes = 0
+    },
+
+    listDescriptors,
+
+    async searchTools(
+      query?: string,
+      searchOptions?: CodeModeToolSearchOptions
+    ): Promise<readonly CodeModeToolDescriptor[]> {
+      const descriptors = await listDescriptors()
+      const filtered = descriptors.filter((descriptor) => {
+        if (
+          searchOptions?.namespace !== undefined &&
+          descriptor.namespace !== searchOptions.namespace
+        ) {
+          return false
+        }
+        if (searchOptions?.serverName !== undefined) {
+          const targetServer = searchOptions.serverName.trim().toLowerCase()
+          const serverName = descriptor.mcp?.serverName.toLowerCase()
+          const serverSlug = descriptor.mcp?.serverSlug?.toLowerCase()
+          if (serverName !== targetServer && serverSlug !== targetServer) return false
+        }
+        if (
+          searchOptions?.readOnly !== undefined &&
+          descriptor.readOnly !== searchOptions.readOnly
+        ) {
+          return false
+        }
+        return true
+      })
+
+      const trimmed = query?.trim()
+      let ordered: readonly CodeModeToolDescriptor[]
+      if (trimmed) {
+        const result = searchHybridBm25(
+          filtered.map((descriptor) => ({
+            item: descriptor,
+            id: `${descriptor.namespace}:${descriptor.name}`,
+            name: descriptor.name,
+            identifiers: [
+              descriptor.namespace,
+              descriptor.method,
+              descriptor.mcp?.serverName,
+              descriptor.mcp?.serverSlug,
+              descriptor.mcp?.toolName
+            ],
+            description: descriptor.description
+          })),
+          trimmed
+        )
+        ordered = result.ranked.map((hit) => hit.item)
+      } else {
+        ordered = filtered
+      }
+
+      if (searchOptions?.limit !== undefined && Number.isFinite(searchOptions.limit)) {
+        return ordered.slice(0, Math.max(1, Math.trunc(searchOptions.limit)))
+      }
+      return ordered
+    },
+
+    async describeTool(nameOrRef: string): Promise<CodeModeToolDescriptor | undefined> {
+      const normalizedRef = nameOrRef.trim().toLowerCase()
+      if (!normalizedRef) return undefined
+      const descriptors = await listDescriptors()
+      return descriptors.find((descriptor) => matchDescriptorRef(descriptor, normalizedRef))
+    },
+
+    async preflight(request: NestedToolCallRequest): Promise<CodeModeApprovalPreflight> {
+      request.signal.throwIfAborted()
+      const toolCallId = request.toolCallId ?? randomUUID()
+      const call: ToolCall = {
+        toolCallId,
+        toolName: request.toolName,
+        input: request.input
+      }
+      const decision = await options.dispatch.preflight(call, request.signal)
+      if (decision.status === 'needs_approval') {
+        const deltaSink = request.onOutputDelta ?? options.onOutputDelta
+        safeEmitDelta(deltaSink, {
+          toolCallId,
+          toolName: request.toolName,
+          stream: 'preview',
+          delta: '',
+          parentToolCallId: request.parentToolCallId,
+          nestedCall: {
+            toolCallId,
+            toolName: request.toolName,
+            phase: 'paused_approval',
+            summary: decision.reason
+          }
+        })
+      }
+      return decision
+    },
+
+    async invoke(request: NestedToolCallRequest): Promise<NestedToolCallResult> {
+      request.signal.throwIfAborted()
+      const toolCallId = request.toolCallId ?? randomUUID()
+      const call: ToolCall = {
+        toolCallId,
+        toolName: request.toolName,
+        input: request.input
+      }
+      const parallel = options.dispatch.isConcurrencySafe(request.toolName, request.input)
+      const deltaSink = request.onOutputDelta ?? options.onOutputDelta
+      const telemetry = request.telemetry ?? options.telemetry
+
+      const runLocked = async (): Promise<NestedToolCallResult> => {
+        request.signal.throwIfAborted()
+        const startedPerf = telemetryNowMs()
+        const spanId = telemetry !== undefined ? createTelemetryId('tool') : undefined
+        if (telemetry !== undefined && spanId !== undefined) {
+          const spanStart: TelemetrySpanStart = {
+            traceId: telemetry.traceId,
+            spanId,
+            kind: 'tool_execution',
+            name: request.toolName,
+            startedAtMs: startedPerf,
+            toolName: request.toolName
+          }
+          if (telemetry.parentSpanId !== undefined) {
+            spanStart.parentSpanId = telemetry.parentSpanId
+          }
+          safeEmitSpanStart(telemetry, spanStart)
+        }
+
+        safeEmitDelta(deltaSink, {
+          toolCallId,
+          toolName: request.toolName,
+          stream: 'preview',
+          delta: '',
+          parentToolCallId: request.parentToolCallId,
+          nestedCall: {
+            toolCallId,
+            toolName: request.toolName,
+            phase: 'start'
+          }
+        })
+
+        const forwardDelta = (delta: ToolOutputDelta): void => {
+          safeEmitDelta(deltaSink, {
+            ...delta,
+            parentToolCallId: request.parentToolCallId,
+            nestedCall: {
+              toolCallId,
+              toolName: request.toolName,
+              phase: 'delta'
+            }
+          })
+        }
+
+        try {
+          const execution = await options.dispatch.execute(
+            call,
+            request.signal,
+            deltaSink ? forwardDelta : undefined,
+            request.preApproved
+          )
+          const finishedPerf = telemetryNowMs()
+          const durationMs =
+            execution.trace.durationMs ?? Math.max(0, Math.round(finishedPerf - startedPerf))
+          const rawBytes = measureExecutionRawBytes(execution)
+          innerRawBytes += rawBytes
+
+          safeEmitDelta(deltaSink, {
+            toolCallId,
+            toolName: request.toolName,
+            stream: 'preview',
+            delta: '',
+            parentToolCallId: request.parentToolCallId,
+            nestedCall: {
+              toolCallId,
+              toolName: request.toolName,
+              phase: 'end',
+              isError: execution.result.isError,
+              durationMs,
+              summary: summarizeOutput(execution.result.output)
+            }
+          })
+
+          if (telemetry !== undefined && spanId !== undefined) {
+            const spanEnd: TelemetrySpanEnd = {
+              traceId: telemetry.traceId,
+              spanId,
+              kind: 'tool_execution',
+              name: request.toolName,
+              startedAtMs: startedPerf,
+              finishedAtMs: finishedPerf,
+              durationMs,
+              status: execution.result.isError ? 'error' : 'ok',
+              toolName: request.toolName
+            }
+            if (telemetry.parentSpanId !== undefined) {
+              spanEnd.parentSpanId = telemetry.parentSpanId
+            }
+            if (execution.trace.errorKind !== undefined) {
+              spanEnd.errorKind = execution.trace.errorKind
+            }
+            safeEmitSpanEnd(telemetry, spanEnd)
+          }
+
+          const nestedResult: MutableNestedToolCallResult = {
+            toolCallId,
+            toolName: request.toolName,
+            output: execution.result.output,
+            isError: execution.result.isError,
+            durationMs,
+            rawBytes,
+            effectiveInput: execution.trace.input
+          }
+          if (execution.structuredContent !== undefined) {
+            nestedResult.structuredContent = execution.structuredContent
+          }
+          if (execution.trace.details !== undefined) {
+            nestedResult.details = execution.trace.details
+          }
+          if (execution.trace.errorKind !== undefined) {
+            nestedResult.errorKind = execution.trace.errorKind
+          }
+          return nestedResult
+        } catch (error) {
+          const finishedPerf = telemetryNowMs()
+          const durationMs = Math.max(0, Math.round(finishedPerf - startedPerf))
+          if (telemetry !== undefined && spanId !== undefined) {
+            const spanEnd: TelemetrySpanEnd = {
+              traceId: telemetry.traceId,
+              spanId,
+              kind: 'tool_execution',
+              name: request.toolName,
+              startedAtMs: startedPerf,
+              finishedAtMs: finishedPerf,
+              durationMs,
+              status: request.signal.aborted ? 'aborted' : 'error',
+              toolName: request.toolName,
+              errorKind: request.signal.aborted ? 'aborted' : 'execution'
+            }
+            if (telemetry.parentSpanId !== undefined) {
+              spanEnd.parentSpanId = telemetry.parentSpanId
+            }
+            safeEmitSpanEnd(telemetry, spanEnd)
+          }
+          safeEmitDelta(deltaSink, {
+            toolCallId,
+            toolName: request.toolName,
+            stream: 'preview',
+            delta: '',
+            parentToolCallId: request.parentToolCallId,
+            nestedCall: {
+              toolCallId,
+              toolName: request.toolName,
+              phase: 'end',
+              isError: true,
+              durationMs,
+              summary: error instanceof Error ? summarizeOutput(error.message) : 'Execution failed.'
+            }
+          })
+          throw error
+        }
+      }
+
+      return parallel ? rwLock.withReadLock(runLocked) : rwLock.withWriteLock(runLocked)
+    }
+  }
+}
+
+export {
+  createNestedToolCallRunner,
+  type ManagedNestedToolCallRunner,
+  type NestedToolCallDispatch,
+  type NestedToolCallRunnerOptions
+}

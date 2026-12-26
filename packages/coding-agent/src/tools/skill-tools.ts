@@ -47,6 +47,34 @@ type SkillSearchPage = {
   disambiguationHints?: string[]
 }
 
+const SearchSkillsOutputSchema = z.object({
+  skills: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      domain: z.string().optional(),
+      trustGrade: SkillTrustGradeSchema.optional()
+    })
+  ),
+  nextOffset: z.number().int().optional(),
+  abstained: z.boolean().optional(),
+  corpusMissing: z.boolean().optional(),
+  unmatchedTerms: z.array(z.string()).optional(),
+  disambiguationHints: z.array(z.string()).optional()
+})
+
+const LoadSkillOutputSchema = z.object({
+  skillId: z.string(),
+  content: z.string()
+})
+
+const ReadSkillResourceOutputSchema = z.object({
+  skillId: z.string(),
+  relativePath: z.string(),
+  content: z.string()
+})
+
 function toSearchEntry(skill: SkillMetadata): SkillSearchEntry {
   const entry: SkillSearchEntry = {
     id: skill.id,
@@ -81,6 +109,8 @@ function createSearchSkillsTool(snapshot: SkillSnapshot) {
     description:
       'Find available skills by name, ID, description, or facets (scope, domain, trustGrade). Omit query to browse. Continue with nextOffset as offset and the same query. Use LoadSkill for instructions.',
     inputSchema: SkillSearchInput,
+    outputSchema: SearchSkillsOutputSchema,
+    codeMode: { namespace: 'tools', method: 'searchSkills' },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ query = '', offset = 0, scope, domain, trustGrade }, { signal }) {
@@ -146,12 +176,12 @@ function createSearchSkillsTool(snapshot: SkillSnapshot) {
             nextOffset: offset + skills.length,
             ...envelopeMeta
           }
-          return { output: JSON.stringify(page) }
+          return { output: JSON.stringify(page), structuredContent: page }
         }
         skills.push(entry)
       }
       const page: SkillSearchPage = { skills, ...envelopeMeta }
-      return { output: JSON.stringify(page) }
+      return { output: JSON.stringify(page), structuredContent: page }
     }
   })
 }
@@ -177,13 +207,18 @@ function createLoadSkillTool(
       'Load registered skill instructions by ID or exact name. Read the complete instructions before applying the skill.',
     maxHistoryOutputBytes: MAX_SKILL_DOCUMENT_BYTES,
     inputSchema: SkillInputSchema,
+    outputSchema: LoadSkillOutputSchema,
+    codeMode: { namespace: 'tools', method: 'loadSkill' },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ skill_id }, context) {
       context.signal.throwIfAborted()
       assertModelAccess(snapshot, skill_id, authorizedIds)
       const content = await snapshot.load(skill_id)
-      return { output: `${SKILL_APPLICABILITY_GATE_REMINDER}\n\n${content}` }
+      return {
+        output: `${SKILL_APPLICABILITY_GATE_REMINDER}\n\n${content}`,
+        structuredContent: { skillId: skill_id, content }
+      }
     }
   })
 }
@@ -198,12 +233,18 @@ function createReadSkillResourceTool(
       'Read a UTF-8 reference inside a registered skill directory using its ID or exact name and a relative path. This tool cannot run scripts or read outside that skill.',
     maxHistoryOutputBytes: MAX_SKILL_DOCUMENT_BYTES,
     inputSchema: ResourceInputSchema,
+    outputSchema: ReadSkillResourceOutputSchema,
+    codeMode: { namespace: 'tools', method: 'readSkillResource' },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ skill_id, relative_path }, context) {
       context.signal.throwIfAborted()
       assertModelAccess(snapshot, skill_id, authorizedIds)
-      return { output: await snapshot.readResource(skill_id, relative_path) }
+      const content = await snapshot.readResource(skill_id, relative_path)
+      return {
+        output: content,
+        structuredContent: { skillId: skill_id, relativePath: relative_path, content }
+      }
     }
   })
 }

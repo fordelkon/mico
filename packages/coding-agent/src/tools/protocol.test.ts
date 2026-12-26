@@ -35,12 +35,14 @@ describe('workspace tool protocol', () => {
     expect(results[2].output).toContain('after after suffix')
     expect(await readFile(file_path, 'utf8')).toBe('after after suffix')
     expect(registry.definitions.map(({ name }) => name).sort()).toEqual([
+      'ApplyEditPlan',
       'Bash',
       'Edit',
       'Glob',
       'Grep',
+      'PlanEdits',
       'Read',
-      'RunToolProgram',
+      'RunCode',
       'Write'
     ])
     expect(registry.definitions.find(({ name }) => name === 'Edit')?.inputSchema).toMatchObject({
