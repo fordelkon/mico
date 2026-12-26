@@ -5,6 +5,8 @@ import * as React from 'react'
 import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
 import { GenericToolTrace } from './generic-tool-trace'
 import { decodeToolOutputText } from './json-decode'
+import { SubagentCard } from './subagent-card'
+import { isSubagentCardTool } from './subagent-trace-decoder'
 import { ToolPermissionStatus } from './tool-permission-card'
 import { ToolInlineSummary, ToolNode, ToolSummaryLine, useElapsedSeconds } from './tool-trace-parts'
 import { ToolTracePresentationView } from './tool-trace-renderers'
@@ -30,10 +32,40 @@ import { getWorkTrace } from './work-trace'
 
 const ToolTrace = React.memo(function ToolTrace({
   part,
-  isActive = true
+  isActive = true,
+  sessionId,
+  onOpenAgent
 }: {
   part: ToolActivityPart
   isActive?: boolean
+  sessionId?: string
+  onOpenAgent?: (runId: string) => void
+}): React.JSX.Element {
+  const activityState = getToolActivityState(part, isActive)
+
+  if (isSubagentCardTool(part.toolName)) {
+    return (
+      <SubagentCard
+        activityState={activityState}
+        part={part}
+        sessionId={sessionId}
+        toolName={part.toolName}
+        onOpenAgent={onOpenAgent}
+      />
+    )
+  }
+
+  return <StandardToolTrace activityState={activityState} isActive={isActive} part={part} />
+})
+
+const StandardToolTrace = React.memo(function StandardToolTrace({
+  part,
+  isActive,
+  activityState
+}: {
+  part: ToolActivityPart
+  isActive: boolean
+  activityState: ToolActivityState
 }): React.JSX.Element {
   // Disclosure is derived with a manual override: a failed trace opens by
   // default, the user's own toggle always wins, and streaming updates never
@@ -42,7 +74,6 @@ const ToolTrace = React.memo(function ToolTrace({
   const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null)
   const [hasOpened, setHasOpened] = React.useState(false)
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
-  const activityState = getToolActivityState(part, isActive)
   const isFailed = activityState === 'failed'
   const nodeState = getToolNodeState(activityState)
   const input = React.useMemo(() => parseToolInput(part, part.input), [part])

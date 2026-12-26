@@ -9,8 +9,11 @@ import { createLocalBashOperations, defaultReadOperations } from './operations'
 import {
   SessionApprovalRules,
   type ToolApprovalOutcome,
-  type ToolApprovalRequest
+  type ToolApprovalRequest,
+  type ToolPermissionOptions
 } from '../governance/policy'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../ports/governance-store'
+import type { SandboxPosture } from '../governance/sandbox'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import { createWorkspaceTools } from '../runtime/workspace-tools'
@@ -31,7 +34,7 @@ describe('ToolRegistry', () => {
       vi.setSystemTime(clock)
     }
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: { beforeToolCall: advanceClock }
     })
     const executions = await registry.executeBatch(
@@ -389,7 +392,7 @@ describe('ToolRegistry', () => {
 
     const approvalPrompted = vi.fn<() => Promise<boolean>>(async () => false)
     const askRegistry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: approvalPrompted,
       interceptors: {
         async beforeToolCall({ toolCallId }) {
@@ -489,7 +492,7 @@ describe('ToolRegistry', () => {
     const approvalRequests: ToolApprovalRequest[] = []
 
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         approvalRequests.push(request)
         return false
@@ -538,7 +541,7 @@ describe('ToolRegistry', () => {
     let allowApproval = false
 
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         seenRequests.push(request)
         return allowApproval
@@ -878,7 +881,7 @@ describe('ToolRegistry', () => {
     const approvalCalls: ToolApprovalRequest[] = []
 
     const parent = createWorkspaceTools(cwd, {
-      permissionMode: 'default',
+      approvalMode: 'ask',
       sessionRules: parentRules,
       requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         approvalCalls.push(request)
@@ -896,21 +899,21 @@ describe('ToolRegistry', () => {
     })
 
     const childA = parent.createAttenuatedChild(['Read', 'Write', 'NonExistentTool'], {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       workerId: 'worker-a',
       role: 'coder',
       parentToolCallId: 'parent-call-1'
     })
     const childB = parent.createAttenuatedChild(['Read', 'Write'], {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       workerId: 'worker-b',
       role: 'coder',
       parentToolCallId: 'parent-call-1'
     })
 
-    // Monotonic narrowing: parent 'default' can never be widened to 'acceptEdits'.
-    expect(childA.permissionMode).toBe('default')
-    expect(childB.permissionMode).toBe('default')
+    // Monotonic narrowing: parent 'ask' can never be widened to 'auto'.
+    expect(childA.approvalMode).toBe('ask')
+    expect(childB.approvalMode).toBe('ask')
     expect(childA.definitions.map((tool) => tool.name)).toEqual(['Read', 'Write'])
 
     // Worker A grants a session rule on its first Write, auto-approving its second Write.
@@ -967,7 +970,7 @@ describe('ToolRegistry', () => {
     const approvalPrompted = vi.fn<() => Promise<boolean>>(async () => true)
 
     const parent = createWorkspaceTools(mainCwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: approvalPrompted,
       interceptors: {
         beforeToolCall({ input }) {
@@ -984,7 +987,7 @@ describe('ToolRegistry', () => {
 
     const child = parent.createAttenuatedChild(['Read', 'Write'], {
       cwd: worktreeCwd,
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       workerId: 'wt-worker',
       parentToolCallId: 'p-wt',
       interceptors: {
@@ -1037,7 +1040,7 @@ describe('ToolRegistry', () => {
     // Headless dontAsk child fails closed without invoking requestApproval.
     const headlessChild = parent.createAttenuatedChild(['Read', 'Write'], {
       cwd: worktreeCwd,
-      permissionMode: 'default',
+      approvalMode: 'ask',
       workerId: 'headless-1',
       parentToolCallId: 'p-headless',
       dontAsk: true
@@ -1220,5 +1223,268 @@ describe('ToolRegistry', () => {
 
     // Only the safe argument-sanitizing call ever executed; zero hijacked calls ran.
     expect(executedCalls.map((entry) => entry.toolCallId)).toEqual(['sanitize-ok'])
+  })
+
+  it('user waits on interactive approval during executeBatch when pauseTimer is provided, then timer pauses and trace excludes wait time', async () => {
+    vi.useFakeTimers()
+    try {
+      const cwd = await createTemporaryWorkspace('mico-reg-pause-')
+      const signal = new AbortController().signal
+      const approvalGate = Promise.withResolvers<boolean>()
+      const promptStarted = Promise.withResolvers<void>()
+      const pauseEvents: string[] = []
+      const waitStates: boolean[] = []
+
+      const registry = createWorkspaceTools(cwd, {
+        approvalMode: 'ask',
+        onApprovalWaitChange: (waiting) => waitStates.push(waiting),
+        requestApproval: async () => {
+          promptStarted.resolve()
+          return approvalGate.promise
+        }
+      })
+
+      const pendingBatch = registry.executeBatch({
+        calls: [
+          {
+            toolCallId: 'w-paused',
+            toolName: 'Write',
+            input: { file_path: 'paused.txt', content: 'done' }
+          }
+        ],
+        signal,
+        pauseTimer: (reason) => {
+          pauseEvents.push(`pause:${reason}`)
+          return () => pauseEvents.push(`resume:${reason}`)
+        }
+      })
+
+      await promptStarted.promise
+      await vi.advanceTimersByTimeAsync(5_000)
+      approvalGate.resolve(true)
+      const [execution] = await pendingBatch
+
+      expect(execution.result.isError).toBe(false)
+      expect(pauseEvents).toEqual(['pause:approval', 'resume:approval'])
+      expect(waitStates).toEqual([true, false])
+      expect(execution.trace.durationMs).toBeLessThan(1_000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user spawns an attenuated child with approval and sandbox modes when parent has grants, then modes narrow and grants stay read-only', async () => {
+    const cwd = await createTemporaryWorkspace('mico-reg-attenuate-')
+    const signal = new AbortController().signal
+    const parentRules = new SessionApprovalRules()
+    await parentRules.addRule(cwd, { scope: 'file_dir', value: '.' })
+
+    const grants: StoredApprovalGrant[] = [
+      {
+        id: 'parent-grant-1',
+        scope: 'session',
+        sessionId: 'sess-1',
+        branchId: null,
+        projectId: null,
+        matcherKind: 'file_dir',
+        matcherValue: '.',
+        canonicalCwd: null,
+        schemaDigest: '',
+        createdAt: 100,
+        expiresAt: null,
+        revokedAt: null
+      }
+    ]
+    let createCalls = 0
+    const grantStore: ApprovalGrantStorePort = {
+      findMatchingGrant(input) {
+        return grants.find((grant) => grant.matcherKind === input.matcherKind) ?? null
+      },
+      createGrant(input) {
+        createCalls += 1
+        return {
+          id: `g-${createCalls}`,
+          scope: input.scope,
+          sessionId: input.sessionId ?? null,
+          projectId: input.projectId ?? null,
+          matcherKind: input.matcherKind,
+          matcherValue: input.matcherValue,
+          schemaDigest: input.schemaDigest ?? '',
+          createdAt: 200,
+          expiresAt: null,
+          revokedAt: null
+        }
+      },
+      recordUse() {
+        return null
+      },
+      listGrants() {
+        return grants
+      },
+      revokeGrant() {
+        return false
+      },
+      revokeAllGrants() {
+        return 0
+      },
+      revokeBySchemaDrift() {
+        return 0
+      }
+    }
+
+    const posture: SandboxPosture = {
+      engine: 'seatbelt',
+      mode: 'workspace-write',
+      networkPolicy: 'deny',
+      failClosed: true,
+      allowlistDomains: [],
+      inWorktree: false
+    }
+    const parentPrompt = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => ({
+      approved: true,
+      grant: { scope: 'session', matcherKind: 'bash_prefix', matcherValue: 'echo hi' }
+    }))
+
+    const parent = createWorkspaceTools(cwd, {
+      approvalMode: 'ask',
+      sandboxPosture: posture,
+      // The grant store is under test. Do not require a macOS Seatbelt installation.
+      operations: {
+        bash: {
+          async exec() {
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      },
+      sessionRules: parentRules,
+      approvalGrants: grantStore,
+      grantContext: { sessionId: 'sess-1' },
+      requestApproval: parentPrompt
+    })
+
+    // Child cannot widen approvalMode ('ask' -> 'auto') or sandboxMode ('workspace-write' -> 'full-access').
+    const child = parent.createAttenuatedChild(['Read', 'Write', 'Bash'], {
+      approvalMode: 'auto',
+      sandboxMode: 'full-access',
+      workerId: 'w-narrow'
+    })
+    expect(child.approvalMode).toBe('ask')
+    expect(child.sandboxPosture?.mode).toBe('workspace-write')
+
+    // Child inherits parent's file_dir session rule read-only without prompting.
+    const inheritedWrite = await child.execute(
+      {
+        toolCallId: 'c-w1',
+        toolName: 'Write',
+        input: { file_path: 'inherited.txt', content: 'ok' }
+      },
+      signal
+    )
+    expect(inheritedWrite.result.isError).toBe(false)
+    expect(parentPrompt).not.toHaveBeenCalled()
+
+    // Child can narrow sandboxMode to read-only and approvalMode to plan.
+    const readOnlyChild = parent.createAttenuatedChild(['Read', 'Write'], {
+      approvalMode: 'plan',
+      sandboxMode: 'read-only',
+      workerId: 'w-ro'
+    })
+    expect(readOnlyChild.approvalMode).toBe('plan')
+    expect(readOnlyChild.sandboxPosture?.mode).toBe('read-only')
+
+    // Child approving a Bash call with `grant` cannot write back into parent's durable grant store.
+    const bashExec = await child.execute(
+      { toolCallId: 'c-b1', toolName: 'Bash', input: { command: 'echo hi' } },
+      signal
+    )
+    expect(bashExec.result.isError).toBe(false)
+    expect(parentPrompt).toHaveBeenCalledOnce()
+    expect(createCalls).toBe(0)
+
+    // A fresh registry has only the durable grant. Narrowing file access
+    // must prevent its use in both Code Mode preflight and direct dispatch.
+    const deny = vi.fn<() => Promise<boolean>>(async () => false)
+    const restricted = createWorkspaceTools(cwd, {
+      approvalMode: 'ask',
+      sandboxPosture: { ...posture, mode: 'read-only' },
+      approvalGrants: grantStore,
+      grantContext: { sessionId: 'sess-1' },
+      requestApproval: deny
+    })
+    const write = {
+      toolCallId: 'restricted-write',
+      toolName: 'Write',
+      input: { file_path: 'inherited.txt', content: 'unexpected' }
+    }
+    expect((await restricted.preflight(write, signal)).status).toBe('needs_approval')
+    expect((await restricted.execute(write, signal)).trace.errorKind).toBe('denied')
+    expect(deny).toHaveBeenCalledOnce()
+    expect(await readFile(join(cwd, 'inherited.txt'), 'utf8')).toBe('ok')
+  })
+
+  it('user runs preflight on read, blocked, and gated calls when checking policy, then no dialog pops and preApproved executes cleanly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-preflight-')
+    await writeFile(join(cwd, 'notes.txt'), 'hello preflight', 'utf8')
+    const requestApproval = vi
+      .fn<NonNullable<ToolPermissionOptions['requestApproval']>>()
+      .mockResolvedValue(true)
+
+    const registry = createWorkspaceTools(cwd, {
+      approvalMode: 'ask',
+      blockDangerousCommands: true,
+      requestApproval
+    })
+    const signal = new AbortController().signal
+
+    // 1. Read-only tool preflights to allow and exposes structuredContent on execute.
+    const readPreflight = await registry.preflight(
+      { toolCallId: 'pf-read', toolName: 'Read', input: { file_path: 'notes.txt' } },
+      signal
+    )
+    expect(readPreflight.status).toBe('allow')
+    expect(requestApproval).not.toHaveBeenCalled()
+
+    const readExec = await registry.execute(
+      { toolCallId: 'pf-read', toolName: 'Read', input: { file_path: 'notes.txt' } },
+      signal
+    )
+    expect(readExec.structuredContent).toMatchObject({
+      path: 'notes.txt',
+      content: 'hello preflight',
+      hasMore: false
+    })
+
+    // 2. Dangerous command preflights to block without prompting.
+    const dangerousPreflight = await registry.preflight(
+      { toolCallId: 'pf-danger', toolName: 'Bash', input: { command: 'rm -rf /' } },
+      signal
+    )
+    expect(dangerousPreflight.status).toBe('block')
+    expect(requestApproval).not.toHaveBeenCalled()
+
+    // 3. Mutating Write preflights to needs_approval without calling requestApproval.
+    const writeCall = {
+      toolCallId: 'pf-write',
+      toolName: 'Write',
+      input: { file_path: 'created.txt', content: 'original' }
+    }
+    const writePreflight = await registry.preflight(writeCall, signal)
+    expect(writePreflight.status).toBe('needs_approval')
+    expect(requestApproval).not.toHaveBeenCalled()
+
+    // 4. Executing with preApproved + modifiedInput applies modified input without popping a dialog.
+    const modifiedExec = await registry.execute(writeCall, signal, undefined, undefined, {
+      preApproved: {
+        approved: true,
+        modifiedInput: { file_path: 'created.txt', content: 'user-edited' }
+      }
+    })
+    expect(modifiedExec.result.isError).toBe(false)
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('user-edited')
+    expect(modifiedExec.structuredContent).toMatchObject({
+      path: 'created.txt',
+      operation: 'created'
+    })
   })
 })

@@ -1,9 +1,11 @@
 import {
+  type ApprovalMode,
   type ChatDocumentPart,
   type ChatSkillInvocationPart,
   MAX_STEERING_LENGTH,
   type ModelReasoningCapabilities,
-  type PermissionMode,
+  type SandboxMode,
+  type SessionExecutionModes,
   type ThinkingSelection
 } from '@mico/protocol'
 import { Paper } from '@mico/ui'
@@ -38,8 +40,9 @@ type FollowUpAction = (text: string, onRecovered?: () => void) => Promise<boolea
 type ChatComposerProps = {
   approval?: React.ReactNode
   hasActiveApproval?: boolean
-  permissionMode?: PermissionMode
-  onPermissionModeChange?: (mode: PermissionMode) => void
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
+  onExecutionModesChange?: (patch: Partial<SessionExecutionModes>) => void
   canAddProject?: boolean
   focusKey: number
   mode: ChatComposerMode
@@ -80,8 +83,9 @@ type ChatComposerProps = {
 function ChatComposer({
   approval,
   hasActiveApproval: externalHasActiveApproval,
-  permissionMode = 'default',
-  onPermissionModeChange,
+  sandboxMode = 'workspace-write',
+  approvalMode = 'ask',
+  onExecutionModesChange,
   canAddProject = false,
   focusKey,
   mode,
@@ -441,13 +445,14 @@ function ChatComposer({
             onAttachmentErrorChange={handleAttachmentError}
             onDismissSkills={skills.dismiss}
             onDocumentsChange={draftActions.setDocuments}
-            onPermissionModeChange={onPermissionModeChange}
+            onExecutionModesChange={onExecutionModesChange}
             onQueue={() => submitFollowUp('queue')}
             onSelectModel={selectModel}
             onSteer={() => submitFollowUp('steer')}
             onStop={onStop}
             onThinkingEffortChange={onThinkingEffortChange}
-            permissionMode={permissionMode}
+            approvalMode={approvalMode}
+            sandboxMode={sandboxMode}
             projectPath={projectPath}
             reasoningCapabilities={reasoningCapabilities}
             showFollowUps={showFollowUps}

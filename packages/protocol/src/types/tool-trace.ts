@@ -19,6 +19,7 @@ type ToolTraceSourceInput = {
   mode: 'files' | 'content' | undefined
   glob?: string
   command?: string
+  code?: string
   content?: string
   expected_hash?: string
   file_path?: string
@@ -38,6 +39,7 @@ type ToolTraceInput = {
   mode: 'files' | 'content' | undefined
   glob?: string
   command?: string
+  code?: string
   content?: string
   expected_hash?: string
   file_path?: string
@@ -85,6 +87,10 @@ const READ_PRESENTATION_TOOLS: readonly string[] = [
   'RunCodeProgram',
   'DelegateResearch',
   'DelegateTask',
+  'SpawnAgent',
+  'SendAgent',
+  'WaitAgents',
+  'StopAgent',
   'ReadTaskProgress',
   'RecordTaskProgress',
   'ReadTaskGraph',
@@ -105,6 +111,8 @@ function getToolTracePresentation(
     return { content: output, isTruncated: false, type: 'read' }
   if (toolName === 'Bash' && (input.command || output !== undefined))
     return { content: output ?? '', isTruncated: false, type: 'bash' }
+  if (toolName === 'RunCode' && (input.code || output !== undefined))
+    return { content: output ?? '', isTruncated: false, type: 'code-program' }
   if (toolName === 'Write' && input.content !== undefined)
     return {
       content: input.content,

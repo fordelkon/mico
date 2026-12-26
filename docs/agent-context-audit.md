@@ -1,5 +1,7 @@
 # Agent Context Review
 
+[简体中文](agent-context-audit.zh-CN.md)
+
 Reassess context when a model or client upgrade changes its defaults, or when instructions become costly to load. Separate source-character counts from tokens and observed client injection.
 
 ## Approval boundary

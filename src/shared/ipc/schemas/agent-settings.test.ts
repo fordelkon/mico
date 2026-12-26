@@ -1,49 +1,84 @@
+import { DEFAULT_AGENT_SETTINGS } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 
 import {
   AgentPermissionsPatchSchema,
   AgentSettingsSchema,
+  AutoClassifyRulesSchema,
+  AutoClassifySettingsPatchSchema,
   AutoClassifySettingsSchema,
+  CodeModeSettingSchema,
   HookRuleSchema,
-  matchesHook
+  matchesHook,
+  SandboxSettingsPatchSchema,
+  SandboxSettingsSchema
 } from './agent-settings'
+import { AgentSettingsPatchSchema } from './preferences'
 
 describe('AgentSettingsSchema safe defaults', () => {
-  it('user parses empty agent settings when loading defaults, then credential and danger guards enable while failClosed stays safe', () => {
+  it('user parses empty agent settings when loading defaults, then defaults match protocol DEFAULT_AGENT_SETTINGS', () => {
     const defaults = AgentSettingsSchema.parse({})
 
+    expect(defaults).toEqual(DEFAULT_AGENT_SETTINGS)
+    expect(defaults.defaultSandboxMode).toBe('workspace-write')
+    expect(defaults.defaultApprovalMode).toBe('ask')
     expect(defaults.permissions.protectSensitiveReads).toBe(true)
     expect(defaults.permissions.blockDangerousCommands).toBe(true)
-    expect(defaults.permissions.autoAllowSafeCommands).toBe(false)
-    expect(defaults.codeMode).toBe(false)
+    expect(defaults.permissions.autoAllowSafeCommands).toBe(true)
+    expect(defaults.codeMode).toBe('hybrid')
     expect(defaults.delegateTask).toBe(false)
     expect(defaults.sandbox.mode).toBe('auto')
     expect(defaults.sandbox.failClosed).toBe(false)
     expect(defaults.sandbox.denyNetwork).toBe(false)
+    expect(defaults.sandbox.networkPolicy).toBe('deny')
+    expect(defaults.sandbox.allowedDomains).toEqual([])
     expect(defaults.sandbox.deniedReadPaths).toEqual([])
   })
 
-  it('user overrides default agent safety guards when configuring preferences, then explicit booleans and hook matching are preserved', () => {
+  it('user overrides default agent safety guards when configuring preferences, then explicit modes, domains, and hooks persist', () => {
     const custom = AgentSettingsSchema.parse({
+      defaultSandboxMode: 'read-only',
+      defaultApprovalMode: 'auto',
       permissions: {
         protectSensitiveReads: false,
         blockDangerousCommands: false,
-        autoAllowSafeCommands: true
+        autoAllowSafeCommands: false
       },
       sandbox: {
         mode: 'auto',
         failClosed: true,
         denyNetwork: true,
+        networkPolicy: 'allowlist-proxy',
+        allowedDomains: ['  registry.npmjs.org  ', 'github.com'],
         deniedReadPaths: ['~/.aws']
       }
     })
 
+    expect(custom.defaultSandboxMode).toBe('read-only')
+    expect(custom.defaultApprovalMode).toBe('auto')
     expect(custom.permissions.protectSensitiveReads).toBe(false)
     expect(custom.permissions.blockDangerousCommands).toBe(false)
-    expect(custom.permissions.autoAllowSafeCommands).toBe(true)
+    expect(custom.permissions.autoAllowSafeCommands).toBe(false)
     expect(custom.sandbox.failClosed).toBe(true)
     expect(custom.sandbox.denyNetwork).toBe(true)
+    expect(custom.sandbox.networkPolicy).toBe('allowlist-proxy')
+    expect(custom.sandbox.allowedDomains).toEqual(['registry.npmjs.org', 'github.com'])
     expect(custom.sandbox.deniedReadPaths).toEqual(['~/.aws'])
+
+    const sandboxPatch = SandboxSettingsPatchSchema.parse({
+      networkPolicy: 'unrestricted',
+      allowedDomains: ['api.github.com']
+    })
+    expect(sandboxPatch).toEqual({
+      networkPolicy: 'unrestricted',
+      allowedDomains: ['api.github.com']
+    })
+    expect(SandboxSettingsSchema.safeParse({ allowedDomains: ['   '] }).success).toBe(false)
+    expect(
+      SandboxSettingsSchema.safeParse({
+        allowedDomains: Array.from({ length: 65 }, (_, i) => `host-${i}.example.com`)
+      }).success
+    ).toBe(false)
 
     const rule = HookRuleSchema.parse({
       id: '00000000-0000-4000-8000-000000000001',
@@ -60,39 +95,64 @@ describe('AgentSettingsSchema safe defaults', () => {
     expect(matchesHook(rule, 'Read', { file_path: 'README.md' }, 'proj-1')).toBe(false)
   })
 
-  it('user parses autoClassify defaults and bounds when configuring agent permissions, then enabled defaults false and limits validate', () => {
+  it('user parses autoClassify defaults, stage1Model, and policy rules when configuring permissions, then bounds validate', () => {
     const defaults = AgentSettingsSchema.parse({})
     expect(defaults.permissions.autoClassify).toEqual({
-      enabled: false,
       timeoutMs: 15_000,
       maxConsecutiveDenials: 3,
-      maxWindowDenials: 10
+      maxWindowDenials: 10,
+      rules: {
+        environment: [],
+        allow: [],
+        softDeny: [],
+        hardDeny: []
+      }
     })
     expect(defaults.permissions.autoClassify.model).toBeUndefined()
+    expect(defaults.permissions.autoClassify.stage1Model).toBeUndefined()
 
     const custom = AgentSettingsSchema.parse({
       permissions: {
         autoClassify: {
-          enabled: true,
-          model: '  anthropic:claude-haiku  ',
+          model: '  anthropic:claude-sonnet  ',
+          stage1Model: '  anthropic:claude-haiku  ',
           timeoutMs: 12_000,
           maxConsecutiveDenials: 5,
-          maxWindowDenials: 20
+          maxWindowDenials: 20,
+          rules: {
+            environment: ['  Local dev container  '],
+            allow: ['Allow unit tests'],
+            softDeny: ['Escalate deploys'],
+            hardDeny: ['Never push to main']
+          }
         }
       }
     })
     expect(custom.permissions.autoClassify).toEqual({
-      enabled: true,
-      model: 'anthropic:claude-haiku',
+      model: 'anthropic:claude-sonnet',
+      stage1Model: 'anthropic:claude-haiku',
       timeoutMs: 12_000,
       maxConsecutiveDenials: 5,
-      maxWindowDenials: 20
+      maxWindowDenials: 20,
+      rules: {
+        environment: ['Local dev container'],
+        allow: ['Allow unit tests'],
+        softDeny: ['Escalate deploys'],
+        hardDeny: ['Never push to main']
+      }
     })
 
     const patch = AgentPermissionsPatchSchema.parse({
       autoClassify: custom.permissions.autoClassify
     })
     expect(patch.autoClassify).toEqual(custom.permissions.autoClassify)
+
+    const patchWithoutRules = AutoClassifySettingsPatchSchema.parse({
+      timeoutMs: 15_000,
+      maxConsecutiveDenials: 3,
+      maxWindowDenials: 10
+    })
+    expect(patchWithoutRules.rules).toBeUndefined()
 
     expect(AutoClassifySettingsSchema.safeParse({ timeoutMs: 2_999 }).success).toBe(false)
     expect(AutoClassifySettingsSchema.safeParse({ timeoutMs: 60_001 }).success).toBe(false)
@@ -101,5 +161,29 @@ describe('AgentSettingsSchema safe defaults', () => {
     expect(AutoClassifySettingsSchema.safeParse({ maxWindowDenials: 0 }).success).toBe(false)
     expect(AutoClassifySettingsSchema.safeParse({ maxWindowDenials: 51 }).success).toBe(false)
     expect(AutoClassifySettingsSchema.safeParse({ model: '   ' }).success).toBe(false)
+    expect(AutoClassifySettingsSchema.safeParse({ stage1Model: '   ' }).success).toBe(false)
+    expect(AutoClassifyRulesSchema.safeParse({ allow: ['   '] }).success).toBe(false)
+    expect(
+      AutoClassifyRulesSchema.safeParse({
+        hardDeny: Array.from({ length: 33 }, (_, i) => `rule-${i}`)
+      }).success
+    ).toBe(false)
+  })
+
+  it('user parses codeMode loadouts and legacy boolean settings when migrating preferences, then off hybrid and code-only validate', () => {
+    expect(AgentSettingsSchema.parse({}).codeMode).toBe('hybrid')
+    expect(AgentSettingsSchema.parse({ codeMode: 'off' }).codeMode).toBe('off')
+    expect(AgentSettingsSchema.parse({ codeMode: 'hybrid' }).codeMode).toBe('hybrid')
+    expect(AgentSettingsSchema.parse({ codeMode: 'code-only' }).codeMode).toBe('code-only')
+    expect(AgentSettingsSchema.parse({ codeMode: true }).codeMode).toBe('hybrid')
+    expect(AgentSettingsSchema.parse({ codeMode: false }).codeMode).toBe('off')
+    expect(AgentSettingsSchema.safeParse({ codeMode: 'invalid' }).success).toBe(false)
+
+    expect(AgentSettingsPatchSchema.parse({ codeMode: 'code-only' })).toEqual({
+      codeMode: 'code-only'
+    })
+    expect(AgentSettingsPatchSchema.parse({ codeMode: true })).toEqual({ codeMode: 'hybrid' })
+    expect(AgentSettingsPatchSchema.parse({ codeMode: false })).toEqual({ codeMode: 'off' })
+    expect(CodeModeSettingSchema.safeParse(42).success).toBe(false)
   })
 })

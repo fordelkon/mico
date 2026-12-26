@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { JsonObject } from '@mico/ai-providers'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 
 export const READ_ONLY_TOOLS = new Set([
@@ -8,11 +8,27 @@ export const READ_ONLY_TOOLS = new Set([
   'Glob',
   'Grep',
   'ReadToolResult',
-  'RunToolProgram',
+  'RunCode',
   'SearchSkills',
   'SearchMcpTools',
   'SearchMemory'
 ])
+
+const MutatedWorkspaceSchema = z.object({
+  mutatedWorkspace: z.literal(true)
+})
+
+export function isReadOnlyExplorationTool(toolName: string, details?: JsonValue): boolean {
+  if (!READ_ONLY_TOOLS.has(toolName)) return false
+  if (
+    toolName === 'RunCode' &&
+    details !== undefined &&
+    MutatedWorkspaceSchema.safeParse(details).success
+  ) {
+    return false
+  }
+  return true
+}
 
 const ReadTargetInputSchema = z.object({
   file_path: z.string().optional(),
@@ -165,8 +181,13 @@ export function recordReadOnlyExploration(
   toolName: string,
   input: JsonObject,
   cwd: string,
-  threshold: number
+  threshold: number,
+  details?: JsonValue
 ): string | null {
+  if (!isReadOnlyExplorationTool(toolName, details)) {
+    resetReadDriftTracker(state)
+    return null
+  }
   const sig = buildReadTargetSignature(toolName, input, cwd)
   const isNovel = !state.seenReadTargets.has(sig)
   state.seenReadTargets.add(sig)

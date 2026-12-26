@@ -1,0 +1,450 @@
+import type { SubagentEventRecord, SubagentRunRecord, ToolPermissionData } from '@mico/protocol'
+import {
+  applySubagentEvent,
+  resetSubagentStoreForTests,
+  selectSubagent,
+  syncBubbledSubagentApprovals
+} from '@renderer/stores'
+import { stubWindowApi } from '@renderer/test/window-api'
+import type { AgentsAPI, ChatAPI, SessionsAPI } from '@shared/ipc/contracts'
+import type { AgentsWorktreeDiffResponse } from '@shared/ipc/schemas/agents'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentsTab } from './agents-tab'
+
+function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): SubagentRunRecord {
+  const { runId, ...rest } = overrides
+  return {
+    runId,
+    sessionId: 'session-1',
+    workerId: `worker-${runId}`,
+    role: 'explorer',
+    title: `Title ${runId}`,
+    task: `Inspect module for ${runId}`,
+    state: 'running',
+    contextMode: 'isolated',
+    isolationMode: 'shared-readonly',
+    sandboxMode: 'read-only',
+    approvalMode: 'ask',
+    delegationDepth: 1,
+    budget: {
+      stepsUsed: 2,
+      maxSteps: 6,
+      toolCallsUsed: 4,
+      maxToolCalls: 16,
+      inputTokensUsed: 3_200,
+      maxInputTokens: 48_000,
+      elapsedMs: 4_000,
+      timeoutMs: 120_000
+    },
+    usage: {
+      inputTokens: 3_200,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 600,
+      reasoningTokens: 0,
+      totalTokens: 3_800,
+      stepsWithUsage: 2
+    },
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    ...rest
+  }
+}
+
+function createEvent(
+  overrides: Partial<SubagentEventRecord> & { id: string; runId: string }
+): SubagentEventRecord {
+  const { id, runId, ...rest } = overrides
+  return {
+    id,
+    runId,
+    sessionId: 'session-1',
+    workerId: `worker-${runId}`,
+    role: 'explorer',
+    kind: 'tool_call',
+    toolName: 'Read',
+    message: 'Read src/index.ts',
+    timestamp: 2_200,
+    ...rest
+  }
+}
+
+describe('AgentsTab', () => {
+  beforeEach(() => {
+    resetSubagentStoreForTests()
+  })
+
+  afterEach(() => {
+    cleanup()
+    resetSubagentStoreForTests()
+  })
+
+  it('user opens Agents tab when dock is wide versus narrow, then adaptive Split View and Push Mode navigation work', async () => {
+    const user = userEvent.setup()
+    const explorerRun = createRun({ runId: 'run-1', title: 'Audit router', state: 'running' })
+    const plannerRun = createRun({
+      runId: 'run-2',
+      role: 'planner',
+      title: 'Draft plan',
+      state: 'completed',
+      summary: 'Plan ready.'
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([explorerRun, plannerRun]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>(async ({ runId }) => ({
+          run: runId === 'run-1' ? explorerRun : plannerRun,
+          events: [createEvent({ id: `ev-${runId}`, runId })],
+          hasHistory: true
+        }))
+      }
+    })
+
+    const { container, rerender } = render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+
+    const rootSplit = container.querySelector('[data-layout="split"]')
+    expect(rootSplit).not.toBeNull()
+    expect(await screen.findByRole('tree', { name: 'Subagents' })).toBeVisible()
+    // Split view auto-selects the top attention/active worker and renders the right inspector pane.
+    expect(await screen.findByText('Inspect module for run-1')).toBeVisible()
+
+    // Switch to narrow Push Mode (< 600px): shows list when selection is cleared, then pushes detail with Back button.
+    act(() => {
+      selectSubagent('session-1', null)
+    })
+    rerender(<AgentsTab dockWidth={420} sessionId="session-1" />)
+    expect(container.querySelector('[data-layout="push"]')).not.toBeNull()
+    expect(screen.getByRole('tree', { name: 'Subagents' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: /Draft plan/ }))
+    expect(await screen.findByText('Plan ready.')).toBeVisible()
+    const backButton = screen.getByRole('button', { name: 'Back to agents list' })
+    expect(backButton).toBeVisible()
+    await user.click(backButton)
+    expect(screen.getByRole('tree', { name: 'Subagents' })).toBeVisible()
+  })
+
+  it('user filters attention items and cycles siblings when depth-2 workers exist, then ordering and [ / ] shortcuts switch selection', async () => {
+    const user = userEvent.setup()
+    const parentRun = createRun({
+      runId: 'parent-1',
+      role: 'planner',
+      title: 'Coordinate edits',
+      state: 'running',
+      updatedAt: 3_000
+    })
+    const childApproval = createRun({
+      runId: 'child-1',
+      parentRunId: 'parent-1',
+      delegationDepth: 2,
+      role: 'coder',
+      title: 'Apply patch',
+      state: 'waiting_approval',
+      updatedAt: 2_500
+    })
+    const completedRun = createRun({
+      runId: 'done-1',
+      role: 'verifier',
+      title: 'Verify build',
+      state: 'completed',
+      updatedAt: 5_000
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi
+          .fn<AgentsAPI['listRuns']>()
+          .mockResolvedValue([completedRun, parentRun, childApproval]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>(async ({ runId }) => ({
+          run:
+            runId === 'parent-1' ? parentRun : runId === 'child-1' ? childApproval : completedRun,
+          events: [],
+          hasHistory: true
+        }))
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+
+    const tree = await screen.findByRole('tree', { name: 'Subagents' })
+    const items = within(tree).getAllByRole('treeitem')
+    // Parent with waiting_approval depth-2 child bubbles ahead of completed run.
+    expect(items[0]).toHaveTextContent('Coordinate edits')
+    expect(items[1]).toHaveTextContent('Apply patch')
+    expect(items[1]).toHaveAttribute('aria-level', '2')
+    expect(items[2]).toHaveTextContent('Verify build')
+
+    // Press `]` to move selection from parent-1 to child-1, then verify parent breadcrumb jumps back.
+    fireEvent.keyDown(window, { key: ']' })
+    expect(await screen.findByText('Inspect module for child-1')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Parent: Coordinate edits/ }))
+    expect(await screen.findByText('Inspect module for parent-1')).toBeVisible()
+
+    // Filter to "Needs attention" shows only child-1.
+    await user.click(screen.getByRole('button', { name: /Needs attention/ }))
+    const attentionItems = within(screen.getByRole('tree', { name: 'Subagents' })).getAllByRole(
+      'treeitem'
+    )
+    expect(attentionItems).toHaveLength(1)
+    expect(attentionItems[0]).toHaveTextContent('Apply patch')
+  })
+
+  it('user inspects a running worker when deltas stream, then live output, artifact preview, steer, wrap-up, and cancel work', async () => {
+    const user = userEvent.setup()
+    const runningWorker = createRun({
+      runId: 'run-live',
+      title: 'Inspect API',
+      state: 'running',
+      artifactHandle: '0123456789abcdef01234567'
+    })
+    const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
+      runId: 'run-live',
+      workerId: runningWorker.workerId,
+      role: 'explorer',
+      delivery: 'steered',
+      state: 'running'
+    })
+    const wrapUp = vi.fn<AgentsAPI['wrapUp']>().mockResolvedValue({
+      runId: 'run-live',
+      workerId: runningWorker.workerId,
+      mode: 'wrap_up',
+      state: 'wrapping_up'
+    })
+    const abort = vi.fn<AgentsAPI['abort']>().mockResolvedValue({
+      runId: 'run-live',
+      workerId: runningWorker.workerId,
+      mode: 'abort',
+      state: 'aborted'
+    })
+    const readArtifactPreview = vi.fn<SessionsAPI['readArtifactPreview']>().mockResolvedValue({
+      handle: '0123456789abcdef01234567',
+      text: 'Full spilled report body from CAS.',
+      rawBytes: 12_000,
+      truncated: false,
+      redactedSecretsCount: 0
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([runningWorker]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run: runningWorker,
+          events: [
+            createEvent({ id: 'ev-live-1', runId: 'run-live', message: 'Opened contracts' })
+          ],
+          hasHistory: true
+        }),
+        steer,
+        wrapUp,
+        abort
+      },
+      sessions: {
+        readArtifactPreview
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    expect(await screen.findByText('Opened contracts')).toBeVisible()
+
+    // Stream live deltas onto the hydrated worker.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'run-live',
+        stream: 'text',
+        step: 3,
+        delta: 'Streaming live findings now.',
+        timestamp: 2_800
+      })
+    })
+    expect(await screen.findByText('Streaming live findings now.')).toBeVisible()
+
+    // Load spilled CAS artifact preview.
+    await user.click(screen.getByRole('button', { name: 'Load full output' }))
+    expect(await screen.findByText('Full spilled report body from CAS.')).toBeVisible()
+    expect(readArtifactPreview).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      handle: '0123456789abcdef01234567'
+    })
+
+    // Steer the running worker.
+    await user.type(screen.getByRole('textbox', { name: 'Steer agent' }), 'Check edge cases')
+    await user.click(screen.getByRole('button', { name: 'Steer' }))
+    expect(steer).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      runId: 'run-live',
+      message: 'Check edge cases'
+    })
+
+    // Trigger Force Wrap-Up and Cancel.
+    await user.click(screen.getByRole('button', { name: 'Force Wrap-Up' }))
+    expect(wrapUp).toHaveBeenCalledWith({ sessionId: 'session-1', runId: 'run-live' })
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(abort).toHaveBeenCalledWith({ sessionId: 'session-1', runId: 'run-live' })
+  })
+
+  it('user resumes a settled worker and manages worktree diffs when changes are ready, then merge and 2-step discard work', async () => {
+    const user = userEvent.setup()
+    const coderRun = createRun({
+      runId: 'coder-1',
+      role: 'coder',
+      title: 'Refactor auth',
+      state: 'waiting_merge',
+      isolationMode: 'worktree',
+      summary: 'Updated auth middleware.',
+      worktree: {
+        state: 'ready_for_merge',
+        branchName: 'mico/coder-1',
+        ownedPaths: ['src/auth.ts'],
+        diffStat: { filesChanged: 1, insertions: 2, deletions: 1, paths: ['src/auth.ts'] },
+        mergePolicy: 'manual'
+      }
+    })
+    const diffPayload: AgentsWorktreeDiffResponse = {
+      runId: 'coder-1',
+      workerId: coderRun.workerId,
+      files: [
+        { path: 'src/auth.ts', status: 'modified', insertions: 2, deletions: 1, binary: false }
+      ],
+      diffStat: { filesChanged: 1, insertions: 2, deletions: 1, paths: ['src/auth.ts'] },
+      diffText:
+        'diff --git a/src/auth.ts b/src/auth.ts\n--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,2 @@\n-const ok = false\n+const ok = true\n+export { ok }\n'
+    }
+    const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: coderRun.workerId,
+      role: 'coder',
+      delivery: 'resumed',
+      state: 'waiting_merge',
+      run: coderRun
+    })
+    const mergeWorktree = vi.fn<AgentsAPI['mergeWorktree']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: coderRun.workerId,
+      committed: true,
+      rolledBack: false,
+      stage: 'committed',
+      appliedFiles: ['src/auth.ts'],
+      run: {
+        ...coderRun,
+        state: 'merged',
+        worktree: { ...coderRun.worktree!, state: 'merged' }
+      }
+    })
+    const discardWorktree = vi.fn<AgentsAPI['discardWorktree']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: coderRun.workerId,
+      discarded: true,
+      run: {
+        ...coderRun,
+        state: 'discarded',
+        worktree: { ...coderRun.worktree!, state: 'discarded' }
+      }
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([coderRun]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run: coderRun,
+          events: [],
+          hasHistory: true
+        }),
+        resume,
+        worktreeDiff: vi.fn<AgentsAPI['worktreeDiff']>().mockResolvedValue(diffPayload),
+        mergeWorktree,
+        discardWorktree
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    expect(await screen.findByText('Updated auth middleware.')).toBeVisible()
+
+    // Send a follow-up resume message.
+    await user.type(
+      screen.getByRole('textbox', { name: 'Resume agent with follow-up' }),
+      'Add unit tests'
+    )
+    const submitButtons = screen.getAllByRole('button', { name: 'Resume' })
+    await user.click(submitButtons[submitButtons.length - 1])
+    expect(resume).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      runId: 'coder-1',
+      message: 'Add unit tests'
+    })
+
+    // Switch to Changes sub-tab and inspect diff + ownedPaths + 2-step discard cancel + merge.
+    await user.click(screen.getByRole('tab', { name: /Changes/ }))
+    expect(await screen.findByText('src/auth.ts')).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Git diff for src/auth.ts' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByRole('button', { name: 'Confirm discard' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(discardWorktree).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Merge worktree' }))
+    await waitFor(() =>
+      expect(mergeWorktree).toHaveBeenCalledWith({ sessionId: 'session-1', runId: 'coder-1' })
+    )
+    expect(await screen.findByText('Verified & merged')).toBeVisible()
+  })
+
+  it('user approves a bubbled subagent permission when inspecting a waiting worker, then ToolPermissionCard responds cleanly', async () => {
+    const user = userEvent.setup()
+    const waitingRun = createRun({
+      runId: 'coder-approval',
+      role: 'coder',
+      title: 'Run migration',
+      state: 'waiting_approval',
+      pendingApprovalId: '00000000-0000-4000-8000-000000000099'
+    })
+    const pendingPermission: ToolPermissionData = {
+      approvalId: '00000000-0000-4000-8000-000000000099',
+      toolCallId: 'tc-sub-1',
+      toolName: 'Bash',
+      cwd: '/workspace',
+      reason: 'Run migration check',
+      input: { command: 'pnpm db:check' },
+      sourceSubagent: {
+        subagentRunId: 'coder-approval',
+        workerId: waitingRun.workerId,
+        role: 'coder'
+      },
+      state: 'pending'
+    }
+    const onRespond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue(undefined)
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([waitingRun]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run: waitingRun,
+          events: [],
+          hasHistory: true
+        })
+      }
+    })
+
+    act(() => {
+      syncBubbledSubagentApprovals('session-1', [pendingPermission])
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" onRespondApproval={onRespond} />)
+
+    const approvalGroup = await screen.findByRole('group', {
+      name: 'Pending subagent tool approval'
+    })
+    expect(within(approvalGroup).getByText('Run migration')).toBeVisible()
+    await user.click(within(approvalGroup).getByRole('button', { name: 'Allow once' }))
+    expect(onRespond).toHaveBeenCalledWith({
+      approvalId: '00000000-0000-4000-8000-000000000099',
+      decision: 'allow'
+    })
+  })
+})

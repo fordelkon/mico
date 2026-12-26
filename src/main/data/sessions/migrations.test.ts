@@ -18,6 +18,7 @@ afterEach(async () => {
 })
 
 const EXPECTED_SCHEMA_TABLES = [
+  'approval_grants',
   'artifact_chunks',
   'artifact_chunks_fts',
   'artifact_handles',
@@ -26,6 +27,8 @@ const EXPECTED_SCHEMA_TABLES = [
   'authorization_decisions',
   'auxiliary_model_steps',
   'blobs',
+  'code_mode_replay_logs',
+  'code_mode_store',
   'compaction_notices',
   'context_checkpoints',
   'context_folds',
@@ -48,6 +51,9 @@ const EXPECTED_SCHEMA_TABLES = [
   'session_schema_migrations',
   'session_taint',
   'sessions',
+  'subagent_events',
+  'subagent_runs',
+  'subagent_steering',
   'tool_ledger',
   'tool_traces',
   'turn_steering',
@@ -58,6 +64,51 @@ const EXPECTED_SCHEMA_TABLES = [
 ] as const
 
 describe('Session migrations', () => {
+  it('user upgrades when Turbo becomes available, then previous decisions and worker limits are preserved', () => {
+    const db = new Database(':memory:')
+    try {
+      db.pragma('foreign_keys = ON')
+      for (const migration of sessionMigrations) {
+        if (migration.id === '0010_turbo_approval') break
+        db.exec(migration.sql)
+      }
+      db.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at, approval_mode)
+          VALUES ('s', 'Existing session', 1, 1, 1, 'auto'), ('retired', 'Retired mode', 1, 1, 1, 'accept-edits');
+        INSERT INTO authorization_decisions (
+          id, tx_id, session_id, tool_call_id, tool_name, args_sha256,
+          decision, reason, actor, entry_hash, created_at, approval_mode
+        ) VALUES ('d', 1, 's', 'call', 'Read', hex(zeroblob(32)),
+          'auto_approved', 'Read', 'policy', hex(zeroblob(32)), 1, 'accept-edits');
+        INSERT INTO subagent_runs (
+          id, session_id, branch_id, worker_id, role, task, state, context_mode,
+          max_steps, max_tool_calls, max_input_tokens, timeout_ms, worktree_state,
+          created_tx, updated_tx, created_at, updated_at, approval_mode
+        ) VALUES ('w', 's', 'main', 'worker', 'explorer', 'Inspect', 'completed', 'isolated',
+          8, 24, 48000, 120000, 'none', 1, 1, 10, 10, 'dont-ask');
+      `)
+      const upgrade = sessionMigrations.find((migration) => migration.id === '0010_turbo_approval')
+      if (!upgrade) throw new Error('Missing Turbo migration')
+      db.exec(upgrade.sql)
+      expect(
+        db.prepare("SELECT approval_mode FROM sessions WHERE id = 'retired'").pluck().get()
+      ).toBe('ask')
+      db.exec("DELETE FROM sessions WHERE id = 'retired'")
+      for (const [table, mode] of [
+        ['sessions', 'auto'],
+        ['authorization_decisions', 'accept-edits'],
+        ['subagent_runs', 'dont-ask']
+      ]) {
+        expect(db.prepare(`SELECT approval_mode FROM ${table}`).pluck().get()).toBe(mode)
+        expect(db.prepare(`UPDATE ${table} SET approval_mode = 'turbo'`).run().changes).toBe(1)
+        expect(() => db.exec(`UPDATE ${table} SET approval_mode = 'invalid'`)).toThrow(/CHECK/i)
+      }
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+
   it('user initializes a fresh session database when opening v1, then only normalized MVCC and CAS tables exist without json_extract indexes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mico-v1-schema-'))
     paths.push(directory)
@@ -72,7 +123,11 @@ describe('Session migrations', () => {
       '0004_projection_cas_blocks',
       '0005_artifact_run_links',
       '0005_auto_classification_permission',
-      '0006_retained_intent_origins'
+      '0006_retained_intent_origins',
+      '0007_governance_modes_and_grants',
+      '0008_subagent_runs_and_events',
+      '0009_code_mode_store_and_replay',
+      '0010_turbo_approval'
     ])
     expect(
       database.connection
@@ -86,7 +141,11 @@ describe('Session migrations', () => {
       '0004_projection_cas_blocks',
       '0005_artifact_run_links',
       '0005_auto_classification_permission',
-      '0006_retained_intent_origins'
+      '0006_retained_intent_origins',
+      '0007_governance_modes_and_grants',
+      '0008_subagent_runs_and_events',
+      '0009_code_mode_store_and_replay',
+      '0010_turbo_approval'
     ])
 
     const tables = database.connection
@@ -114,9 +173,9 @@ describe('Session migrations', () => {
       )
       .all()
     expect(domains).toEqual([
-      { domain: 'artifact', count: 4 },
-      { domain: 'audit', count: 19 },
-      { domain: 'node', count: 25 },
+      { domain: 'artifact', count: 5 },
+      { domain: 'audit', count: 29 },
+      { domain: 'node', count: 27 },
       { domain: 'projection', count: 3 }
     ])
 
@@ -144,7 +203,21 @@ describe('Session migrations', () => {
         'model_step_projections_session',
         'model_step_projections_session_run',
         'projection_blob_refs_digest',
-        'retained_user_intents_session_seq'
+        'retained_user_intents_session_seq',
+        'approval_grants_active_unique',
+        'approval_grants_lookup',
+        'approval_grants_expires',
+        'subagent_runs_session_branch',
+        'subagent_runs_parent_run',
+        'subagent_runs_parent_subagent',
+        'subagent_runs_worker',
+        'subagent_runs_active',
+        'subagent_events_run_seq',
+        'subagent_events_session_created',
+        'subagent_steering_run_status',
+        'code_mode_store_session_branch',
+        'code_mode_replay_logs_session_branch',
+        'code_mode_replay_logs_run'
       ])
     )
 
@@ -152,7 +225,23 @@ describe('Session migrations', () => {
       .prepare<[], { name: string }>('PRAGMA table_info(authorization_decisions)')
       .all()
       .map((row) => row.name)
-    expect(authColumns).toEqual(expect.arrayContaining(['decision_source', 'rationale']))
+    expect(authColumns).toEqual(
+      expect.arrayContaining(['decision_source', 'rationale', 'approval_mode', 'grant_id'])
+    )
+
+    const sessionColumns = database.connection
+      .prepare<[], { name: string }>('PRAGMA table_info(sessions)')
+      .all()
+      .map((row) => row.name)
+    expect(sessionColumns).toEqual(expect.arrayContaining(['sandbox_mode', 'approval_mode']))
+
+    const taintColumns = database.connection
+      .prepare<[], { name: string }>('PRAGMA table_info(session_taint)')
+      .all()
+      .map((row) => row.name)
+    expect(taintColumns).toEqual(
+      expect.arrayContaining(['sensitivity_tier', 'tainted_turn_id', 'declassified_at_tx'])
+    )
 
     const projectionColumns = database.connection
       .prepare<[], { name: string }>('PRAGMA table_info(model_step_projections)')
@@ -615,5 +704,368 @@ describe('Session migrations', () => {
     db.prepare('DELETE FROM sessions WHERE id = ?').run('session-v4')
     expect(db.prepare('SELECT COUNT(*) FROM retained_user_intents').pluck().get()).toBe(0)
     expect(db.prepare('SELECT COUNT(*) FROM auxiliary_model_steps').pluck().get()).toBe(0)
+  })
+
+  it('user upgrades a 0006 database when 0007 applies, then sessions default modes and approval grants enforce scope and cascade', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v7-upgrade-'))
+    paths.push(directory)
+
+    const preUpgrade = new Database(join(directory, 'sessions.db'))
+    try {
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 7)) {
+        preUpgrade.exec(migration.sql)
+        preUpgrade
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(migration.id, 1)
+      }
+      preUpgrade
+        .prepare(
+          'INSERT INTO sessions (id, title, project_id, cwd, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, 1, 1, 1)'
+        )
+        .run('session-v6', 'Pre-0007', 'proj-v6', '/tmp/proj-v6')
+      preUpgrade
+        .prepare(
+          `INSERT INTO authorization_decisions (
+             id, tx_id, session_id, tool_call_id, tool_name, args_sha256,
+             decision, reason, actor, entry_hash, created_at
+           ) VALUES ('dec-v6', 1, 'session-v6', 'call-1', 'Read', ?, 'auto_approved', 'Legacy', 'policy', ?, 10)`
+        )
+        .run('a'.repeat(64), 'b'.repeat(64))
+      preUpgrade
+        .prepare(
+          `INSERT INTO session_taint (session_id, private_data_read, untrusted_external_ingested, tainted_at_tx, updated_at)
+           VALUES ('session-v6', 1, 0, 2, 20)`
+        )
+        .run()
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+
+    const db = upgraded.connection
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    const migratedSession = db
+      .prepare<[], { sandbox_mode: string; approval_mode: string }>(
+        "SELECT sandbox_mode, approval_mode FROM sessions WHERE id = 'session-v6'"
+      )
+      .get()
+    expect(migratedSession).toEqual({
+      sandbox_mode: 'workspace-write',
+      approval_mode: 'ask'
+    })
+
+    const migratedDecision = db
+      .prepare<[], { approval_mode: string | null; grant_id: string | null }>(
+        "SELECT approval_mode, grant_id FROM authorization_decisions WHERE id = 'dec-v6'"
+      )
+      .get()
+    expect(migratedDecision).toEqual({
+      approval_mode: null,
+      grant_id: null
+    })
+
+    const migratedTaint = db
+      .prepare<
+        [],
+        {
+          sensitivity_tier: string
+          tainted_turn_id: string | null
+          declassified_at_tx: number | null
+        }
+      >(
+        "SELECT sensitivity_tier, tainted_turn_id, declassified_at_tx FROM session_taint WHERE session_id = 'session-v6'"
+      )
+      .get()
+    expect(migratedTaint).toEqual({
+      sensitivity_tier: 'none',
+      tainted_turn_id: null,
+      declassified_at_tx: null
+    })
+
+    // Scope CHECK rejects workspace grant without project_id and global grant with session_id.
+    const insertGrant = db.prepare(
+      `INSERT INTO approval_grants (
+         id, scope, session_id, branch_id, project_id, matcher_kind, matcher_value,
+         canonical_cwd, schema_digest, created_tx, updated_tx, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 100, 100)`
+    )
+    expect(() =>
+      insertGrant.run('g-bad-ws', 'workspace', null, null, null, 'file_dir', 'src', null, '')
+    ).toThrow(/CHECK/i)
+    expect(() =>
+      insertGrant.run(
+        'g-bad-global',
+        'global',
+        'session-v6',
+        null,
+        null,
+        'mcp_tool',
+        'srv:t',
+        null,
+        ''
+      )
+    ).toThrow(/CHECK/i)
+
+    // Active unique index rejects duplicate active grant, while revoked rows do not collide.
+    insertGrant.run(
+      'g-sess-1',
+      'session',
+      'session-v6',
+      'main',
+      null,
+      'bash_prefix',
+      'pnpm test',
+      '/tmp/proj-v6',
+      ''
+    )
+    expect(() =>
+      insertGrant.run(
+        'g-sess-dup',
+        'session',
+        'session-v6',
+        'main',
+        null,
+        'bash_prefix',
+        'pnpm test',
+        '/tmp/proj-v6',
+        ''
+      )
+    ).toThrow(/UNIQUE/i)
+    insertGrant.run(
+      'g-ws-1',
+      'workspace',
+      null,
+      null,
+      'proj-v6',
+      'file_dir',
+      'src',
+      '/tmp/proj-v6',
+      ''
+    )
+
+    // Deleting the session cascades session-scoped grants while preserving workspace grants.
+    db.prepare("DELETE FROM sessions WHERE id = 'session-v6'").run()
+    expect(db.prepare('SELECT id FROM approval_grants').pluck().all()).toEqual(['g-ws-1'])
+  })
+
+  it('user upgrades a 0007 database when 0008 applies, then subagent constraints hold and session deletion prunes all CAS blobs', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v8-upgrade-'))
+    paths.push(directory)
+
+    const preUpgrade = new Database(join(directory, 'sessions.db'))
+    try {
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 8)) {
+        preUpgrade.exec(migration.sql)
+        preUpgrade
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(migration.id, 1)
+      }
+      preUpgrade
+        .prepare(
+          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+        )
+        .run('session-v7', 'Pre-0008')
+      preUpgrade
+        .prepare(
+          `INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+           VALUES ('turn-v7', 'session-v7', 'main', 1, 1, 1)`
+        )
+        .run()
+      preUpgrade
+        .prepare(
+          `INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+           VALUES ('run-v7', 'session-v7', 'main', 'turn-v7', 1, 'req-v7', 'completed', 1)`
+        )
+        .run()
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+
+    const db = upgraded.connection
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    const blobs = new CasBlobStore(db)
+    const historyV1 = blobs.putText('{"messages":[{"role":"user","parts":[]}]}', {
+      encoding: 'json',
+      txId: 1,
+      now: 10
+    })
+    const historyV2 = blobs.putText('{"messages":[{"role":"assistant","parts":[]}]}', {
+      encoding: 'json',
+      txId: 2,
+      now: 20
+    })
+    const eventBlob = blobs.putText('{"detail":"large subagent payload"}', {
+      encoding: 'json',
+      txId: 2,
+      now: 21
+    })
+
+    const insertSubagentRun = db.prepare(
+      `INSERT INTO subagent_runs (
+         id, session_id, branch_id, parent_run_id, worker_id, role, task,
+         state, context_mode, max_steps, max_tool_calls, max_input_tokens, timeout_ms,
+         worktree_state, history_blob_digest, created_tx, updated_tx, created_at, updated_at
+       ) VALUES (?, 'session-v7', 'main', 'run-v7', ?, 'coder', 'Implement feature',
+                 ?, ?, 8, 24, 48000, 120000, ?, ?, 1, 1, 10, 10)`
+    )
+
+    // CHECK constraints reject invalid state, context_mode, and worktree_state values.
+    expect(() =>
+      insertSubagentRun.run('sr-bad-state', 'w-1', 'bogus', 'isolated', 'none', historyV1.digest)
+    ).toThrow(/CHECK/i)
+    expect(() =>
+      insertSubagentRun.run('sr-bad-ctx', 'w-1', 'running', 'bogus', 'none', historyV1.digest)
+    ).toThrow(/CHECK/i)
+    expect(() =>
+      insertSubagentRun.run('sr-bad-wt', 'w-1', 'running', 'isolated', 'bogus', historyV1.digest)
+    ).toThrow(/CHECK/i)
+
+    // Valid insert + history_blob_digest UPDATE fires subagent_runs_au_history.
+    insertSubagentRun.run('sr-1', 'w-1', 'running', 'isolated', 'active', historyV1.digest)
+    db.prepare('UPDATE subagent_runs SET history_blob_digest = ? WHERE id = ?').run(
+      historyV2.digest,
+      'sr-1'
+    )
+    expect(blobs.stat(historyV1.digest)?.refCount).toBe(0)
+    expect(blobs.stat(historyV2.digest)?.refCount).toBe(1)
+
+    // subagent_events enforces UNIQUE(subagent_run_id, seq) and references blobs.
+    const insertEvent = db.prepare(
+      `INSERT INTO subagent_events (
+         id, subagent_run_id, session_id, seq, kind, payload_blob_digest, created_at
+       ) VALUES (?, 'sr-1', 'session-v7', ?, 'progress', ?, 21)`
+    )
+    insertEvent.run('se-1', 1, eventBlob.digest)
+    expect(() => insertEvent.run('se-dup', 1, null)).toThrow(/UNIQUE/i)
+
+    // subagent_steering enforces valid status CHECK.
+    const insertSteering = db.prepare(
+      `INSERT INTO subagent_steering (
+         id, subagent_run_id, session_id, text, status, created_tx, created_at
+       ) VALUES (?, 'sr-1', 'session-v7', 'Wrap up', ?, 2, 22)`
+    )
+    insertSteering.run('st-1', 'pending')
+    expect(() => insertSteering.run('st-bad', 'unknown')).toThrow(/CHECK/i)
+
+    // Deleting the session cascades subagent rows and decrements every CAS blob ref_count to 0.
+    db.prepare("DELETE FROM sessions WHERE id = 'session-v7'").run()
+    expect(db.prepare('SELECT COUNT(*) FROM subagent_runs').pluck().get()).toBe(0)
+    expect(db.prepare('SELECT COUNT(*) FROM subagent_events').pluck().get()).toBe(0)
+    expect(db.prepare('SELECT COUNT(*) FROM subagent_steering').pluck().get()).toBe(0)
+    expect(blobs.stat(historyV2.digest)?.refCount).toBe(0)
+    expect(blobs.stat(eventBlob.digest)?.refCount).toBe(0)
+    expect(blobs.pruneUnreferenced()).toBe(3)
+    expect(db.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
+  })
+
+  it('user upgrades a 0008 database when 0009 applies, then code mode tables enforce constraints and session deletion prunes replay CAS blobs', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v9-upgrade-'))
+    paths.push(directory)
+
+    const preUpgrade = new Database(join(directory, 'sessions.db'))
+    try {
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      for (const migration of sessionMigrations.slice(0, 9)) {
+        preUpgrade.exec(migration.sql)
+        preUpgrade
+          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
+          .run(migration.id, 1)
+      }
+      preUpgrade
+        .prepare(
+          'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
+        )
+        .run('session-v8', 'Pre-0009')
+      preUpgrade
+        .prepare(
+          `INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+           VALUES ('turn-v8', 'session-v8', 'main', 1, 1, 1)`
+        )
+        .run()
+      preUpgrade
+        .prepare(
+          `INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+           VALUES ('run-v8', 'session-v8', 'main', 'turn-v8', 1, 'req-v8', 'completed', 1)`
+        )
+        .run()
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+
+    const db = upgraded.connection
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    const blobs = new CasBlobStore(db)
+    const logV1 = blobs.putText('{"epoch":1,"entries":[]}', {
+      encoding: 'json',
+      txId: 1,
+      now: 10
+    })
+    const logV2 = blobs.putText('{"epoch":2,"entries":[{"seq":1}]}', {
+      encoding: 'json',
+      txId: 2,
+      now: 20
+    })
+
+    // code_mode_store isolates keys by (session_id, branch_id, key).
+    const insertStore = db.prepare(
+      `INSERT INTO code_mode_store (session_id, branch_id, key, value_json, value_bytes, updated_tx, updated_at)
+       VALUES ('session-v8', ?, ?, ?, ?, 1, 10)`
+    )
+    insertStore.run('main', 'cursor', '"v1"', 4)
+    insertStore.run('branch-a', 'cursor', '"v2"', 4)
+    expect(() => insertStore.run('main', 'cursor', '"dup"', 5)).toThrow(/UNIQUE|PRIMARY KEY/i)
+
+    // code_mode_replay_logs enforces status CHECK and fires CAS ref_count triggers on update and cascade delete.
+    const insertReplay = db.prepare(
+      `INSERT INTO code_mode_replay_logs (
+         id, session_id, branch_id, run_id, tool_call_id, code_hash, epoch, status,
+         log_blob_digest, created_tx, updated_tx, created_at, updated_at
+       ) VALUES (?, 'session-v8', 'main', 'run-v8', 'call-1', ?, 1, ?, ?, 1, 1, 10, 10)`
+    )
+    expect(() => insertReplay.run('cm-bad', 'a'.repeat(64), 'bogus', logV1.digest)).toThrow(
+      /CHECK/i
+    )
+
+    insertReplay.run('cm-1', 'a'.repeat(64), 'paused_approval', logV1.digest)
+    db.prepare(
+      `UPDATE code_mode_replay_logs
+       SET epoch = 2, status = 'completed', log_blob_digest = ?, updated_tx = 2, updated_at = 20
+       WHERE id = 'cm-1'`
+    ).run(logV2.digest)
+    expect(blobs.stat(logV1.digest)?.refCount).toBe(0)
+    expect(blobs.stat(logV2.digest)?.refCount).toBe(1)
+
+    // Deleting the session cascades both tables and decrements replay CAS blob ref_count to 0.
+    db.prepare("DELETE FROM sessions WHERE id = 'session-v8'").run()
+    expect(db.prepare('SELECT COUNT(*) FROM code_mode_store').pluck().get()).toBe(0)
+    expect(db.prepare('SELECT COUNT(*) FROM code_mode_replay_logs').pluck().get()).toBe(0)
+    expect(blobs.stat(logV2.digest)?.refCount).toBe(0)
+    expect(blobs.pruneUnreferenced()).toBe(2)
+    expect(db.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
   })
 })

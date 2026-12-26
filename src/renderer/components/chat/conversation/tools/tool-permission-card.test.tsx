@@ -119,7 +119,7 @@ describe('tool permission card', () => {
     const user = userEvent.setup()
     const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
     render(<ToolPermissionCard permission={permission} isActive onRespond={respond} />)
-    await user.click(screen.getByText('Add a reason for denying'))
+    await user.click(screen.getByText('Add denial note'))
     await user.type(
       screen.getByRole('textbox', { name: 'Reason for denying' }),
       'Use the existing build'
@@ -308,13 +308,13 @@ describe('tool permission card', () => {
     expect(screen.getByText('High risk')).toBeVisible()
   })
 
-  it('user edits a Bash command when choosing Edit & allow, then modify_and_allow sends the updated command', async () => {
+  it('user edits a Bash command when choosing Edit, then modify_and_allow sends the updated command', async () => {
     const user = userEvent.setup()
     const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
 
     render(<ToolPermissionCard permission={permission} isActive onRespond={respond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Edit & allow' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
     const editor = screen.getByLabelText('Edit command')
     await user.clear(editor)
     await user.type(editor, 'echo safe-only')
@@ -343,7 +343,7 @@ describe('tool permission card', () => {
 
     render(<ToolPermissionCard permission={writePermission} isActive onRespond={respond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Edit & allow' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
     const editor = screen.getByLabelText('Edit tool arguments')
     await user.clear(editor)
     await user.type(editor, '{{invalid json')
@@ -458,5 +458,105 @@ describe('tool permission card', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' })
     fireEvent.keyDown(textarea, { key: 'Escape' })
     expect(respond).not.toHaveBeenCalled()
+  })
+
+  it('user approves with a suggested grant when offered, then allow_grant includes scope, matcher, and schema digest', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const digest = 'a'.repeat(64)
+    const grantPermission: ToolPermissionData = {
+      ...permission,
+      suggestedGrant: {
+        scope: 'workspace',
+        matcherKind: 'mcp_tool',
+        matcherValue: 'server-1:deploy',
+        label: 'Allow "deploy" in this workspace',
+        schemaDigest: digest
+      },
+      suggestedSessionRule: {
+        scope: 'mcp_tool',
+        value: 'server-1:deploy',
+        label: 'Legacy session rule'
+      }
+    }
+
+    render(<ToolPermissionCard permission={grantPermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText('Allow "deploy" in this workspace')).toBeVisible()
+    fireEvent.keyDown(window, { key: 'a' })
+    fireEvent.keyDown(window, { key: 'Enter', repeat: true })
+    expect(respond).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Allow in workspace' }))
+
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: grantPermission.approvalId,
+      decision: 'allow_grant',
+      grant: {
+        scope: 'workspace',
+        matcherKind: 'mcp_tool',
+        matcherValue: 'server-1:deploy',
+        schemaDigest: digest
+      }
+    })
+  })
+
+  it('user reviews an Auto Mode escalated card when containment and worker origin are attached, then badges, rationale, and jump action appear', async () => {
+    const user = userEvent.setup()
+    const onJumpToWorker = vi.fn<() => void>()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const escalatedPermission: ToolPermissionData = {
+      ...permission,
+      approvalMode: 'turbo',
+      containment: {
+        backend: 'seatbelt',
+        active: true,
+        networkPolicy: 'deny'
+      },
+      classifierVerdict: {
+        decision: 'escalate',
+        rationale: 'Command touches release artifacts.'
+      }
+    }
+
+    const { rerender } = render(
+      <ToolPermissionCard
+        enableGlobalShortcuts={false}
+        isActive
+        onRespond={respond}
+        originContext={{
+          workerLabel: 'Worker 2',
+          role: 'coder',
+          onJumpToWorker
+        }}
+        permission={escalatedPermission}
+      />
+    )
+
+    expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.getByText('Turbo')).toBeVisible()
+    expect(screen.getByText('Model review')).toBeVisible()
+    expect(screen.getByRole('note')).toHaveTextContent('Command touches release artifacts.')
+    expect(screen.getByText('Worker 2')).toBeVisible()
+    expect(screen.getByText('coder')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'View worker' }))
+    expect(onJumpToWorker).toHaveBeenCalledOnce()
+
+    // Global keyboard shortcuts stay disabled when embedded in multi-card approval strips.
+    fireEvent.keyDown(window, { key: 'Enter' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(respond).not.toHaveBeenCalled()
+
+    rerender(
+      <ToolPermissionCard
+        isActive
+        onRespond={respond}
+        permission={{
+          ...escalatedPermission,
+          containment: { backend: 'none', active: false, networkPolicy: 'unrestricted' }
+        }}
+      />
+    )
+    expect(screen.getByText('Unsandboxed')).toBeVisible()
   })
 })

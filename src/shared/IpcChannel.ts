@@ -93,8 +93,42 @@ export enum IpcChannel {
   Sessions_SetThinkingEffort = 'sessions:set-thinking-effort',
   /** Persists the selected model entry for a session without changing the global selection. */
   Sessions_SetModelEntry = 'sessions:set-model-entry',
+  /** Persists orthogonal sandbox and approval execution modes for a session. */
+  Sessions_SetExecutionModes = 'sessions:set-execution-modes',
   /** Notifies the renderer that a background title generation completed. */
   Sessions_TitleUpdated = 'sessions:title-updated',
+
+  /** Lists persisted durable approval grants matching the requested scope filter. */
+  Approvals_ListGrants = 'approvals:list-grants',
+  /** Revokes one persistent approval grant by ID. */
+  Approvals_RevokeGrant = 'approvals:revoke-grant',
+  /** Bulk-revokes persistent approval grants matching the requested filter. */
+  Approvals_RevokeAllGrants = 'approvals:revoke-all-grants',
+  /** Returns live OS sandbox containment and egress network status. */
+  Approvals_GetContainmentStatus = 'approvals:get-containment-status',
+  /** Notifies subscribed renderers when persistent approval grants change. */
+  Approvals_GrantsChanged = 'approvals:grants-changed',
+
+  /** Lists live and persisted subagent runs for a session. */
+  Agents_ListRuns = 'agents:list-runs',
+  /** Returns one subagent run record, milestone events, and resumable history availability. */
+  Agents_GetRunDetail = 'agents:get-run-detail',
+  /** Steers a running subagent or sends a follow-up message. */
+  Agents_Steer = 'agents:steer',
+  /** Requests a running subagent to perform a final tool-free synthesis turn. */
+  Agents_WrapUp = 'agents:wrap-up',
+  /** Immediately aborts a running subagent, optionally discarding its worktree. */
+  Agents_Abort = 'agents:abort',
+  /** Resumes a settled subagent from its persisted full worker history. */
+  Agents_Resume = 'agents:resume',
+  /** Inspects a redacted unified diff of a subagent's isolated worktree. */
+  Agents_WorktreeDiff = 'agents:worktree-diff',
+  /** Executes a transactional merge of a subagent's worktree into the main workspace. */
+  Agents_MergeWorktree = 'agents:merge-worktree',
+  /** Discards a subagent's isolated worktree without modifying the main workspace. */
+  Agents_DiscardWorktree = 'agents:discard-worktree',
+  /** Streams coalesced subagent lifecycle, milestone, and delta events to the renderer. */
+  Agents_Event = 'agents:event',
 
   /** Opens the native directory picker and registers the chosen project. */
   Workspaces_AddFromDialog = 'workspaces:add-from-dialog',
@@ -200,6 +234,23 @@ export const ipcManifest = {
       getThemeState: IpcChannel.Appearance_GetThemeState,
       setThemePreferences: IpcChannel.Appearance_SetThemePreferences
     },
+    approvals: {
+      listGrants: IpcChannel.Approvals_ListGrants,
+      revokeGrant: IpcChannel.Approvals_RevokeGrant,
+      revokeAllGrants: IpcChannel.Approvals_RevokeAllGrants,
+      getContainmentStatus: IpcChannel.Approvals_GetContainmentStatus
+    },
+    agents: {
+      listRuns: IpcChannel.Agents_ListRuns,
+      getRunDetail: IpcChannel.Agents_GetRunDetail,
+      steer: IpcChannel.Agents_Steer,
+      wrapUp: IpcChannel.Agents_WrapUp,
+      abort: IpcChannel.Agents_Abort,
+      resume: IpcChannel.Agents_Resume,
+      worktreeDiff: IpcChannel.Agents_WorktreeDiff,
+      mergeWorktree: IpcChannel.Agents_MergeWorktree,
+      discardWorktree: IpcChannel.Agents_DiscardWorktree
+    },
     attachments: {
       pickCodeDocuments: IpcChannel.Attachments_PickCodeDocuments
     },
@@ -246,7 +297,8 @@ export const ipcManifest = {
       followUps: IpcChannel.Sessions_FollowUps,
       rename: IpcChannel.Sessions_Rename,
       setThinkingEffort: IpcChannel.Sessions_SetThinkingEffort,
-      setModelEntry: IpcChannel.Sessions_SetModelEntry
+      setModelEntry: IpcChannel.Sessions_SetModelEntry,
+      setExecutionModes: IpcChannel.Sessions_SetExecutionModes
     },
     skills: {
       list: IpcChannel.Skills_List,
@@ -301,6 +353,12 @@ export const ipcManifest = {
     },
     appearance: {
       onThemeChange: IpcChannel.Appearance_ThemeChanged
+    },
+    approvals: {
+      onGrantsChanged: IpcChannel.Approvals_GrantsChanged
+    },
+    agents: {
+      onEvent: IpcChannel.Agents_Event
     },
     chat: {
       onTurnEvent: IpcChannel.Chat_TurnEvent

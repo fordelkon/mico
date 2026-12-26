@@ -71,8 +71,8 @@ interface SurfaceFileMemoryHintsInput {
 
 /**
  * Surfaces path-bound project memories on Read (pre-edit timing) and Edit/Write fallback,
- * deduplicated per session path. Nested `RunToolProgram` calls route hints through `hintSink`
- * so `{ from_step }` values stay isolated from reminder text.
+ * deduplicated per session path. Nested `RunCode` calls route hints through `hintSink`
+ * so inner return values stay clean and hints append once on the outer output.
  */
 async function surfaceFileMemoryHints({
   toolName,
@@ -128,7 +128,7 @@ interface ProgramHintChannel {
   drain(parentToolCallId: string): string[]
 }
 
-/** Side-channel bucket isolating nested `RunToolProgram` memory hints from `{ from_step }` values. */
+/** Side-channel bucket isolating nested `RunCode` memory hints from inner structured outputs. */
 function createProgramHintChannel(): ProgramHintChannel {
   const pendingProgramHints = new Map<string, string[]>()
   return {

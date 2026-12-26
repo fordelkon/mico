@@ -115,7 +115,9 @@ function showsRefundSchema(result, serverId) {
     return (
       stub.success &&
       stub.data.stubs.includes(serverId) &&
-      /^\s*function refund\(args: \{ invoiceId: string \}\):/m.test(stub.data.stubs)
+      /declare namespace mcp \{[\s\S]*^\s*namespace [a-z0-9_]+ \{[\s\S]*^\s*function refund\(args: \{ invoiceId: string \}\): Promise<[^>]+>;/m.test(
+        stub.data.stubs
+      )
     )
   }
   return (

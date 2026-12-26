@@ -23,10 +23,13 @@ import type { SecretVault } from '@main/security/secret-vault'
 import {
   type IpcResult,
   type ModelReasoningCapabilities,
+  type SubagentRunRecord,
+  type SubagentStreamEvent,
   type TurnStreamEvent,
   unwrapIpcResult
 } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
+import type { ApprovalGrantsChangedEvent } from '@shared/ipc/schemas/approvals'
 import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
 import Database from 'better-sqlite3'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
@@ -67,6 +70,8 @@ function createHarness(
 ) {
   const rawHandlers = new Map<string, Handler>()
   const handlers = new Map<string, Handler>()
+  const grantListeners = new Set<(event: ApprovalGrantsChangedEvent) => void>()
+  const subagentListeners = new Set<(sessionId: string, event: SubagentStreamEvent) => void>()
   // SAFETY: structural subset of BrowserWindow with only the state accessors
   // the window-control handlers call directly; the full window is never used.
   const window = Object.assign(Object.create(null) as BrowserWindow, {
@@ -122,6 +127,46 @@ function createHarness(
     getMemorySource: vi.fn<SessionHost['sessions']['getMemorySource']>(),
     updateFollowUps: vi.fn<SessionHost['sessions']['updateFollowUps']>(),
     renameSession: vi.fn<SessionHost['sessions']['renameSession']>()
+  }
+  const governance = {
+    updateExecutionModes: vi.fn<SessionHost['updateExecutionModes']>(),
+    listApprovalGrants: vi.fn<SessionHost['listApprovalGrants']>(() => []),
+    revokeApprovalGrant: vi.fn<SessionHost['revokeApprovalGrant']>(() => false),
+    revokeAllApprovalGrants: vi.fn<SessionHost['revokeAllApprovalGrants']>(() => 0),
+    getContainmentStatus: vi.fn<SessionHost['getContainmentStatus']>(() => ({
+      backend: 'seatbelt',
+      active: true,
+      networkPolicy: 'deny'
+    })),
+    onApprovalGrantsChanged: vi.fn<SessionHost['onApprovalGrantsChanged']>((listener) => {
+      grantListeners.add(listener)
+      return () => {
+        grantListeners.delete(listener)
+      }
+    }),
+    emitGrantsChanged: (payload: ApprovalGrantsChangedEvent) => {
+      for (const listener of Array.from(grantListeners)) listener(payload)
+    }
+  }
+  const agents = {
+    listSubagentRuns: vi.fn<SessionHost['listSubagentRuns']>(async () => []),
+    getSubagentRunDetail: vi.fn<SessionHost['getSubagentRunDetail']>(),
+    steerSubagent: vi.fn<SessionHost['steerSubagent']>(),
+    wrapUpSubagent: vi.fn<SessionHost['wrapUpSubagent']>(),
+    abortSubagent: vi.fn<SessionHost['abortSubagent']>(),
+    resumeSubagent: vi.fn<SessionHost['resumeSubagent']>(),
+    inspectSubagentWorktreeDiff: vi.fn<SessionHost['inspectSubagentWorktreeDiff']>(),
+    mergeSubagentWorktree: vi.fn<SessionHost['mergeSubagentWorktree']>(),
+    discardSubagentWorktree: vi.fn<SessionHost['discardSubagentWorktree']>(),
+    subscribeSubagentEvents: vi.fn<SessionHost['subscribeSubagentEvents']>((listener) => {
+      subagentListeners.add(listener)
+      return () => {
+        subagentListeners.delete(listener)
+      }
+    }),
+    emitSubagentEvent: (sessionId: string, event: SubagentStreamEvent) => {
+      for (const listener of Array.from(subagentListeners)) listener(sessionId, event)
+    }
   }
   const sessionCompactor = {
     compact: vi.fn<SessionHost['agent']['compact']>(),
@@ -202,6 +247,22 @@ function createHarness(
       appearancePreferences,
       models: provider,
       sessionHost: {
+        updateExecutionModes: governance.updateExecutionModes,
+        listApprovalGrants: governance.listApprovalGrants,
+        revokeApprovalGrant: governance.revokeApprovalGrant,
+        revokeAllApprovalGrants: governance.revokeAllApprovalGrants,
+        getContainmentStatus: governance.getContainmentStatus,
+        onApprovalGrantsChanged: governance.onApprovalGrantsChanged,
+        listSubagentRuns: agents.listSubagentRuns,
+        getSubagentRunDetail: agents.getSubagentRunDetail,
+        steerSubagent: agents.steerSubagent,
+        wrapUpSubagent: agents.wrapUpSubagent,
+        abortSubagent: agents.abortSubagent,
+        resumeSubagent: agents.resumeSubagent,
+        inspectSubagentWorktreeDiff: agents.inspectSubagentWorktreeDiff,
+        mergeSubagentWorktree: agents.mergeSubagentWorktree,
+        discardSubagentWorktree: agents.discardSubagentWorktree,
+        subscribeSubagentEvents: agents.subscribeSubagentEvents,
         agent: {
           abortAllTurns: turnExecutor.abortAllTurns,
           abortTurn: turnExecutor.abortTurn,
@@ -267,6 +328,8 @@ function createHarness(
     appearancePreferences,
     provider,
     session,
+    governance,
+    agents,
     sessionCompactor,
     openPath,
     showItemInFolder,
@@ -1881,6 +1944,443 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
         type: 'finish',
         requestId: 'request-1'
       })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user updates session execution modes and starts turns with modes when calling IPC, then valid modes forward and empty patches reject', () => {
+    const { handlers, session, governance, turnExecutor, event } = createHarness()
+    const summary = {
+      id: 'session-1',
+      title: 'Auto session',
+      projectId: 'default',
+      cwd: '/workspaces/default',
+      defaultProfile: null,
+      sandboxMode: 'workspace-write' as const,
+      approvalMode: 'auto' as const,
+      createdAt: 1,
+      updatedAt: 2,
+      lastActivityAt: 2
+    }
+    session.createSession.mockReturnValue(summary)
+    governance.updateExecutionModes.mockReturnValue(summary)
+
+    expect(
+      handlers.get(IpcChannel.Sessions_Create)?.(event, {
+        title: 'Auto session',
+        sandboxMode: 'workspace-write',
+        approvalMode: 'auto'
+      })
+    ).toEqual(summary)
+    expect(session.createSession).toHaveBeenCalledWith({
+      title: 'Auto session',
+      defaultProfile: null,
+      projectId: 'default',
+      cwd: '/workspaces/default',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'auto'
+    })
+
+    expect(
+      handlers.get(IpcChannel.Sessions_SetExecutionModes)?.(event, {
+        sessionId: 'session-1',
+        approvalMode: 'auto'
+      })
+    ).toEqual(summary)
+    expect(governance.updateExecutionModes).toHaveBeenCalledWith('session-1', {
+      approvalMode: 'auto'
+    })
+
+    expect(() =>
+      handlers.get(IpcChannel.Sessions_SetExecutionModes)?.(event, { sessionId: 'session-1' })
+    ).toThrow('Invalid session execution modes')
+
+    handlers.get(IpcChannel.Chat_StartTurn)?.(event, {
+      ...startTurnRequest,
+      sandboxMode: 'read-only',
+      approvalMode: 'plan'
+    })
+    expect(turnExecutor.startTurn).toHaveBeenCalledWith(
+      {
+        ownerId: '42',
+        request: expect.objectContaining({
+          sessionId: 'session-1',
+          sandboxMode: 'read-only',
+          approvalMode: 'plan'
+        })
+      },
+      expect.any(Function),
+      expect.any(Function)
+    )
+  })
+
+  it('user lists, revokes, and observes approval grants over IPC when window navigates or closes, then push events forward and detach cleanly', () => {
+    const { handlers, governance } = createHarness()
+    const { event, sender, navigationListeners, destroyedListeners } = createEvent({ id: 108 })
+
+    const grant = {
+      id: 'grant-1',
+      scope: 'session' as const,
+      matcherKind: 'file_dir' as const,
+      matcherValue: 'src',
+      createdAt: 1000,
+      sessionId: 'session-1'
+    }
+    governance.listApprovalGrants.mockReturnValue([grant])
+    governance.revokeApprovalGrant.mockReturnValue(true)
+    governance.revokeAllApprovalGrants.mockReturnValue(2)
+
+    expect(
+      handlers.get(IpcChannel.Approvals_ListGrants)?.(event, { sessionId: 'session-1' })
+    ).toEqual([grant])
+    expect(
+      handlers.get(IpcChannel.Approvals_RevokeGrant)?.(event, {
+        grantId: 'grant-1',
+        reason: 'manual'
+      })
+    ).toEqual({ revoked: true })
+    expect(
+      handlers.get(IpcChannel.Approvals_RevokeAllGrants)?.(event, {
+        sessionId: 'session-1',
+        scope: 'session'
+      })
+    ).toEqual({ revokedCount: 2 })
+    expect(handlers.get(IpcChannel.Approvals_GetContainmentStatus)?.(event, undefined)).toEqual({
+      backend: 'seatbelt',
+      active: true,
+      networkPolicy: 'deny'
+    })
+
+    // Subscription registers lazily once per sender.
+    expect(governance.onApprovalGrantsChanged).toHaveBeenCalledTimes(1)
+
+    governance.emitGrantsChanged({
+      sessionId: 'session-1',
+      projectId: null,
+      reason: 'created'
+    })
+    expect(sender.send).toHaveBeenCalledTimes(1)
+    expect(sender.send).toHaveBeenCalledWith(IpcChannel.Approvals_GrantsChanged, {
+      sessionId: 'session-1',
+      projectId: null,
+      reason: 'created'
+    })
+
+    // Cross-document navigation detaches the per-sender push subscription.
+    for (const listener of navigationListeners) {
+      listener({ isMainFrame: true, isSameDocument: false })
+    }
+    governance.emitGrantsChanged({
+      sessionId: 'session-1',
+      projectId: null,
+      reason: 'revoked'
+    })
+    expect(sender.send).toHaveBeenCalledTimes(1)
+
+    // Re-querying re-subscribes and destroy cleans up permanently.
+    handlers.get(IpcChannel.Approvals_ListGrants)?.(event, undefined)
+    expect(governance.onApprovalGrantsChanged).toHaveBeenCalledTimes(2)
+    for (const listener of destroyedListeners) listener()
+    governance.emitGrantsChanged({
+      sessionId: 'session-1',
+      projectId: null,
+      reason: 'expired'
+    })
+    expect(sender.send).toHaveBeenCalledTimes(1)
+
+    expect(() =>
+      handlers.get(IpcChannel.Approvals_RevokeGrant)?.(event, { grantId: '   ' })
+    ).toThrow('Invalid approval grant revocation request')
+  })
+
+  it('user invokes agent lifecycle and worktree IPC channels when managing subagents, then requests validate and delegate cleanly', async () => {
+    const { handlers, agents, event } = createHarness()
+    const runRecord: SubagentRunRecord = {
+      runId: 'srun-1',
+      sessionId: 'session-1',
+      workerId: 'worker-1',
+      role: 'coder',
+      task: 'Update auth',
+      state: 'waiting_merge',
+      contextMode: 'isolated',
+      isolationMode: 'worktree',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask',
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 2,
+        maxSteps: 10,
+        toolCallsUsed: 3,
+        maxToolCalls: 32,
+        inputTokensUsed: 500,
+        maxInputTokens: 64_000,
+        elapsedMs: 1_200,
+        timeoutMs: 180_000
+      },
+      usage: {
+        inputTokens: 500,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 120,
+        reasoningTokens: 0,
+        totalTokens: 620,
+        stepsWithUsage: 2
+      },
+      worktree: {
+        state: 'ready_for_merge',
+        worktreePath: '/tmp/wt-1',
+        mergePolicy: 'manual'
+      },
+      createdAt: 1_000,
+      updatedAt: 2_000
+    }
+    const mergedRun: SubagentRunRecord = {
+      ...runRecord,
+      state: 'merged',
+      worktree: { state: 'merged', worktreePath: '/tmp/wt-1', mergePolicy: 'manual' }
+    }
+    const discardedRun: SubagentRunRecord = {
+      ...runRecord,
+      state: 'discarded',
+      worktree: { state: 'discarded', worktreePath: '/tmp/wt-1', mergePolicy: 'manual' }
+    }
+
+    agents.listSubagentRuns.mockResolvedValue([runRecord])
+    agents.getSubagentRunDetail.mockResolvedValue({
+      run: runRecord,
+      events: [],
+      hasHistory: true
+    })
+    agents.steerSubagent.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      role: 'coder',
+      delivery: 'steered',
+      state: 'running'
+    })
+    agents.wrapUpSubagent.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      mode: 'wrap_up',
+      state: 'completed'
+    })
+    agents.abortSubagent.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      mode: 'abort',
+      state: 'aborted',
+      worktreeDiscarded: true
+    })
+    agents.resumeSubagent.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      role: 'coder',
+      delivery: 'resumed',
+      state: 'completed',
+      run: runRecord
+    })
+    agents.inspectSubagentWorktreeDiff.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      files: [
+        { path: 'src/auth.ts', status: 'modified', insertions: 3, deletions: 1, binary: false }
+      ],
+      diffStat: { filesChanged: 1, insertions: 3, deletions: 1, paths: ['src/auth.ts'] },
+      diffText: 'diff --git a/src/auth.ts b/src/auth.ts'
+    })
+    agents.mergeSubagentWorktree.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      committed: true,
+      rolledBack: false,
+      stage: 'committed',
+      appliedFiles: ['src/auth.ts'],
+      run: mergedRun
+    })
+    agents.discardSubagentWorktree.mockResolvedValue({
+      runId: 'srun-1',
+      workerId: 'worker-1',
+      discarded: true,
+      run: discardedRun
+    })
+
+    await expect(
+      handlers.get(IpcChannel.Agents_ListRuns)?.(event, { sessionId: 'session-1' })
+    ).resolves.toEqual([runRecord])
+    await expect(
+      handlers.get(IpcChannel.Agents_GetRunDetail)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        eventLimit: 50
+      })
+    ).resolves.toEqual({ run: runRecord, events: [], hasHistory: true })
+    await expect(
+      handlers.get(IpcChannel.Agents_Steer)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        message: 'Focus on tests'
+      })
+    ).resolves.toMatchObject({ delivery: 'steered', state: 'running' })
+    await expect(
+      handlers.get(IpcChannel.Agents_WrapUp)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        reason: 'enough'
+      })
+    ).resolves.toMatchObject({ mode: 'wrap_up', state: 'completed' })
+    await expect(
+      handlers.get(IpcChannel.Agents_Abort)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        discardWorktree: true
+      })
+    ).resolves.toMatchObject({ mode: 'abort', worktreeDiscarded: true })
+    await expect(
+      handlers.get(IpcChannel.Agents_Resume)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        message: 'Continue'
+      })
+    ).resolves.toMatchObject({ delivery: 'resumed', state: 'completed' })
+    await expect(
+      handlers.get(IpcChannel.Agents_WorktreeDiff)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        filePath: 'src/auth.ts'
+      })
+    ).resolves.toMatchObject({
+      runId: 'srun-1',
+      files: [expect.objectContaining({ path: 'src/auth.ts' })]
+    })
+    await expect(
+      handlers.get(IpcChannel.Agents_MergeWorktree)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1'
+      })
+    ).resolves.toMatchObject({ committed: true, appliedFiles: ['src/auth.ts'] })
+    await expect(
+      handlers.get(IpcChannel.Agents_DiscardWorktree)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        reason: 'superseded'
+      })
+    ).resolves.toMatchObject({ discarded: true })
+
+    expect(() =>
+      handlers.get(IpcChannel.Agents_Steer)?.(event, {
+        sessionId: 'session-1',
+        runId: 'srun-1',
+        message: '   '
+      })
+    ).toThrow('Invalid subagent steer request')
+  })
+
+  it('user starts a chat turn before opening agents tab when subagents stream events, then Agents_Event coalesces and detaches cleanly', async () => {
+    vi.useFakeTimers()
+    try {
+      const { handlers, agents } = createHarness()
+      const { event, sender, navigationListeners, destroyedListeners } = createEvent({ id: 205 })
+
+      handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
+      expect(agents.subscribeSubagentEvents).toHaveBeenCalledTimes(1)
+
+      // Subsequent Agents_* invoke on the same sender reuses the existing subscription.
+      await handlers.get(IpcChannel.Agents_ListRuns)?.(event, { sessionId: 'session-1' })
+      expect(agents.subscribeSubagentEvents).toHaveBeenCalledTimes(1)
+
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-1',
+        workerId: 'worker-1',
+        delta: 'Part 1 ',
+        timestamp: 100
+      })
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-1',
+        workerId: 'worker-1',
+        delta: 'Part 2',
+        timestamp: 105
+      })
+      expect(sender.send).not.toHaveBeenCalledWith(IpcChannel.Agents_Event, expect.anything())
+
+      // Milestone event flushes buffered delta strictly before emitting subagent.event.
+      agents.emitSubagentEvent('session-1', {
+        type: 'event',
+        event: {
+          id: 'evt-1',
+          runId: 'srun-1',
+          sessionId: 'session-1',
+          workerId: 'worker-1',
+          role: 'explorer',
+          kind: 'progress',
+          message: 'Step done',
+          timestamp: 110
+        }
+      })
+
+      const agentFrames = sender.send.mock.calls
+        .filter(([channel]) => channel === IpcChannel.Agents_Event)
+        .map(([, payload]) => payload)
+      expect(agentFrames).toEqual([
+        {
+          type: 'subagent.delta',
+          sessionId: 'session-1',
+          subagentRunId: 'srun-1',
+          workerId: 'worker-1',
+          stream: 'output',
+          step: 0,
+          delta: 'Part 1 Part 2',
+          timestamp: 105
+        },
+        {
+          type: 'subagent.event',
+          sessionId: 'session-1',
+          event: {
+            id: 'evt-1',
+            runId: 'srun-1',
+            sessionId: 'session-1',
+            workerId: 'worker-1',
+            role: 'explorer',
+            kind: 'progress',
+            message: 'Step done',
+            timestamp: 110
+          }
+        }
+      ])
+
+      // Buffer another delta then navigate away: coalescer timer must be disposed without sending.
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-1',
+        workerId: 'worker-1',
+        delta: 'Dropped on nav',
+        timestamp: 120
+      })
+      for (const listener of navigationListeners) {
+        listener({ isMainFrame: true, isSameDocument: false })
+      }
+      vi.advanceTimersByTime(50)
+      expect(
+        sender.send.mock.calls.filter(([channel]) => channel === IpcChannel.Agents_Event)
+      ).toHaveLength(2)
+
+      // Re-attaching after navigation works, and destroy cleans up permanently.
+      await handlers.get(IpcChannel.Agents_ListRuns)?.(event, { sessionId: 'session-1' })
+      expect(agents.subscribeSubagentEvents).toHaveBeenCalledTimes(2)
+      for (const listener of destroyedListeners) listener()
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-1',
+        workerId: 'worker-1',
+        delta: 'After destroy',
+        timestamp: 200
+      })
+      vi.advanceTimersByTime(50)
+      expect(
+        sender.send.mock.calls.filter(([channel]) => channel === IpcChannel.Agents_Event)
+      ).toHaveLength(2)
     } finally {
       vi.useRealTimers()
     }

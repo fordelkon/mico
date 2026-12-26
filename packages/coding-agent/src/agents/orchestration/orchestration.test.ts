@@ -1,0 +1,718 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  providerFinish,
+  type ChatProvider,
+  type ChatProviderStreamInput,
+  type JsonObject,
+  type ProviderStreamPart
+} from '@mico/ai-providers'
+import { DEFAULT_SUBAGENT_PROFILES, type SubagentProfile } from '@mico/protocol'
+import * as z from 'zod'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TurnObservations } from '../../context/observations'
+import { defineAgentTool, registerTool } from '../../tools/contract'
+import { createEditTool } from '../../tools/filesystem/edit-tool'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
+import { createWriteTool } from '../../tools/filesystem/write-tool'
+import { createReadToolResult } from '../../tools/read-tool-result'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
+import { computeWorkspaceTreeHash, WorktreePool } from '../isolation/worktree-pool'
+import { createSubagentTools, InMemorySubagentRunStore, SubagentCoordinator } from './index'
+
+afterEach(() => {
+  vi.useRealTimers()
+  return removeTemporaryPaths()
+})
+
+function makeProvider(stream: ChatProvider['stream']): ChatProvider {
+  return { stream, getModelCapabilities: async () => null }
+}
+
+async function* streamParts(...parts: ProviderStreamPart[]): AsyncIterable<ProviderStreamPart> {
+  yield* parts
+}
+
+function textChunk(delta: string, id = 't1'): ProviderStreamPart {
+  return { type: 'text-delta', id, delta }
+}
+
+function toolCallChunk(
+  toolCallId: string,
+  toolName: string,
+  input: JsonObject
+): ProviderStreamPart {
+  return { type: 'tool-input-available', toolCallId, toolName, input }
+}
+
+function finishPart(reason: 'stop' | 'tool-calls' | 'length' = 'stop'): ProviderStreamPart {
+  return providerFinish({ reason })
+}
+
+function collectTextFromRequest(request: ChatProviderStreamInput): string {
+  const texts: string[] = []
+  for (const message of request.messages) {
+    for (const part of message.parts) {
+      if (part.type === 'text') texts.push(part.text)
+    }
+  }
+  return texts.join('\n')
+}
+
+function buildParentRegistry(
+  cwd: string,
+  includeWrites = false,
+  registryOptions: ToolRegistryOptions = {}
+) {
+  const observations = new TurnObservations()
+  const tools = [
+    registerTool(createReadTool()),
+    registerTool(createGlobTool()),
+    registerTool(createGrepTool()),
+    registerTool(createReadToolResult(observations))
+  ]
+  if (includeWrites) {
+    tools.push(registerTool(createWriteTool()), registerTool(createEditTool()))
+  }
+  return {
+    observations,
+    registry: new ToolRegistry(cwd, tools, registryOptions)
+  }
+}
+
+describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, background/promotion, steering, and worktree lifecycle', () => {
+  it('user spawns a fork batch when leader step 1 is slow, then worker 0 starts immediately and followers wait for 5s stagger', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-orch-stagger-timeout-')
+    const { registry } = buildParentRegistry(cwd)
+    const startedTasks: string[] = []
+    const releaseLeader = Promise.withResolvers<void>()
+
+    const provider = makeProvider(async (request) => {
+      const lastText = collectTextFromRequest(request)
+      const match = /TASK_(\d+)/.exec(lastText)
+      const label = match ? `TASK_${match[1]}` : 'UNKNOWN'
+      startedTasks.push(label)
+
+      if (label === 'TASK_0') {
+        await releaseLeader.promise
+      }
+      return streamParts(textChunk(`Done ${label}`), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-stagger-timeout',
+      provider,
+      parentRegistry: registry,
+      forkStaggerMs: 5_000,
+      getForkContext: () => ({
+        messages: [
+          { role: 'system', parts: [{ type: 'text', text: 'Shared parent system prefix.' }] },
+          { role: 'user', parts: [{ type: 'text', text: 'Parent turn context.' }] },
+          { role: 'assistant', parts: [{ type: 'text', text: 'Parent settled reply.' }] }
+        ],
+        sessionId: 'parent-fork-sess'
+      })
+    })
+
+    const batchPromise = coordinator.spawn({
+      agents: [
+        { role: 'explorer', task: 'Analyze TASK_0', contextMode: 'fork' },
+        { role: 'explorer', task: 'Analyze TASK_1', contextMode: 'fork' },
+        { role: 'explorer', task: 'Analyze TASK_2', contextMode: 'fork' }
+      ]
+    })
+
+    await vi.advanceTimersByTimeAsync(100)
+    expect(startedTasks).toEqual(['TASK_0'])
+
+    await vi.advanceTimersByTimeAsync(4_899)
+    expect(startedTasks).toEqual(['TASK_0'])
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(startedTasks).toEqual(['TASK_0', 'TASK_1', 'TASK_2'])
+
+    releaseLeader.resolve()
+    const result = await batchPromise
+    expect(result.runs.map((r) => r.state)).toEqual(['completed', 'completed', 'completed'])
+    expect(result.runs.map((r) => r.effectiveContextMode)).toEqual(['fork', 'fork', 'fork'])
+  })
+
+  it('user spawns a parallel fork batch when leader settles step 1 early, then followers start immediately without waiting for 5s timeout', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-orch-stagger-early-')
+    const { registry } = buildParentRegistry(cwd)
+    const startedTasks: string[] = []
+    const leaderEntered = Promise.withResolvers<void>()
+    const releaseLeader = Promise.withResolvers<void>()
+
+    const provider = makeProvider(async (request) => {
+      const lastText = collectTextFromRequest(request)
+      const match = /EARLY_(\d+)/.exec(lastText)
+      const label = match ? `EARLY_${match[1]}` : 'UNKNOWN'
+      startedTasks.push(label)
+      if (label === 'EARLY_0') {
+        leaderEntered.resolve()
+        await releaseLeader.promise
+      }
+      return streamParts(textChunk(`Done ${label}`), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-stagger-early',
+      provider,
+      parentRegistry: registry,
+      forkStaggerMs: 5_000,
+      getForkContext: () => ({
+        messages: [
+          { role: 'system', parts: [{ type: 'text', text: 'Shared system.' }] },
+          { role: 'user', parts: [{ type: 'text', text: 'Warm prefix.' }] }
+        ]
+      })
+    })
+
+    const batchPromise = coordinator.spawn({
+      agents: [
+        { role: 'explorer', task: 'Run EARLY_0', contextMode: 'fork' },
+        { role: 'explorer', task: 'Run EARLY_1', contextMode: 'fork' }
+      ]
+    })
+
+    await leaderEntered.promise
+    expect(startedTasks).toEqual(['EARLY_0'])
+
+    releaseLeader.resolve()
+    const res = await batchPromise
+    expect(startedTasks).toEqual(['EARLY_0', 'EARLY_1'])
+    expect(res.runs.every((r) => r.state === 'completed')).toBe(true)
+  })
+
+  it('user restricts a role when a spawn requests more access, then the worker cannot prompt for restricted reads', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-role-scope-')
+    await writeFile(join(cwd, 'note.txt'), 'restricted note')
+    const requestApproval = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const { registry } = buildParentRegistry(cwd, false, {
+      approvalMode: 'auto',
+      requestApproval,
+      interceptors: {
+        beforeToolCall: () => ({ action: 'ask', reason: 'Review this read.' })
+      }
+    })
+    const provider = makeProvider(async ({ messages }) => {
+      const result = messages.find((message) => message.role === 'tool')?.parts[0]
+      if (result) return streamParts(textChunk(result.output), finishPart())
+      return streamParts(
+        toolCallChunk('read-1', 'Read', { file_path: 'note.txt' }),
+        finishPart('tool-calls')
+      )
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-role-scope',
+      provider,
+      parentRegistry: registry,
+      profiles: [
+        {
+          ...DEFAULT_SUBAGENT_PROFILES.explorer,
+          id: 'restricted',
+          approvalMode: 'dont-ask',
+          sandboxMode: 'read-only'
+        }
+      ]
+    })
+    const { runs } = await coordinator.spawn({
+      role: 'restricted',
+      task: 'Read the note.',
+      approvalMode: 'auto',
+      sandboxMode: 'workspace-write'
+    })
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(runs[0].summary).toContain('dont-ask')
+    expect(await coordinator.list({})).toMatchObject([
+      { approvalMode: 'dont-ask', sandboxMode: 'read-only' }
+    ])
+  })
+
+  it('user delegates nested subagents when default maxDelegationDepth is 2, then depth-2 succeeds and depth-3 is rejected', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-depth-')
+    const { registry } = buildParentRegistry(cwd)
+
+    const delegatingProfile: SubagentProfile = {
+      ...DEFAULT_SUBAGENT_PROFILES.explorer,
+      id: 'delegator',
+      allowedTools: ['Read', 'SpawnAgent', 'WaitAgents'],
+      canDelegate: { maxDepth: 3 }
+    }
+    const advertisedTools: string[] = []
+
+    const provider = makeProvider(async (request) => {
+      const prompt = JSON.stringify(request.messages)
+      if (prompt.includes('LEVEL_1') && !prompt.includes('tool-result')) {
+        advertisedTools.push(...(request.tools ?? []).map((tool) => tool.name))
+        return streamParts(
+          toolCallChunk('tc-spawn-l2', 'SpawnAgent', { role: 'delegator', task: 'LEVEL_2' }),
+          finishPart('tool-calls')
+        )
+      }
+      if (prompt.includes('LEVEL_2') && !prompt.includes('tool-result')) {
+        return streamParts(
+          toolCallChunk('tc-spawn-l3', 'SpawnAgent', { role: 'delegator', task: 'LEVEL_3' }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(
+        textChunk(
+          prompt.includes('LEVEL_2') ? 'Depth 2 handled refusal cleanly.' : 'Depth 1 finished.'
+        ),
+        finishPart('stop')
+      )
+    })
+
+    const runStore = new InMemorySubagentRunStore()
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-depth',
+      provider,
+      parentRegistry: registry,
+      profiles: [delegatingProfile],
+      runStore
+    })
+
+    const res = await coordinator.spawn({ role: 'delegator', task: 'LEVEL_1' })
+    expect(res.runs[0].state).toBe('completed')
+    expect(advertisedTools).toEqual(['Read', 'SpawnAgent', 'WaitAgents'])
+
+    const allRuns = runStore.listRuns({ sessionId: 'sess-depth' })
+    expect(allRuns.map((r) => r.delegationDepth)).toEqual([1, 2])
+    expect(allRuns.some((r) => r.delegationDepth >= 3)).toBe(false)
+
+    // Direct depth-2 coordinator also rejects any depth-3 spawn explicitly.
+    const depth2Coord = new SubagentCoordinator({
+      sessionId: 'sess-depth-direct',
+      provider,
+      parentRegistry: registry,
+      currentDepth: 2
+    })
+    await expect(depth2Coord.spawn({ role: 'explorer', task: 'Should fail' })).rejects.toThrow(
+      /Delegation depth limit reached/
+    )
+  })
+
+  it('user hits global maxActiveWorkers cap when spawning concurrent background workers, then extra spawn rejects until a worker settles', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-cap-')
+    const { registry } = buildParentRegistry(cwd)
+    const gate1 = Promise.withResolvers<void>()
+    const gate2 = Promise.withResolvers<void>()
+    let idx = 0
+
+    const provider = makeProvider(async () => {
+      idx += 1
+      const current = idx
+      if (current === 1) await gate1.promise
+      if (current === 2) await gate2.promise
+      return streamParts(textChunk(`Worker ${current} done`), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-cap',
+      provider,
+      parentRegistry: registry,
+      maxActiveWorkers: 2
+    })
+
+    const run1 = await coordinator.spawn({ role: 'explorer', task: 'Worker 1', background: true })
+    const run2 = await coordinator.spawn({ role: 'explorer', task: 'Worker 2', background: true })
+    expect(coordinator.activeWorkerCount).toBe(2)
+
+    await expect(
+      coordinator.spawn({ role: 'explorer', task: 'Worker 3', background: true })
+    ).rejects.toThrow(/Global active subagent limit reached/)
+
+    gate1.resolve()
+    await coordinator.wait({ runIds: [run1.runs[0].runId] })
+    expect(coordinator.activeWorkerCount).toBe(1)
+
+    const run3 = await coordinator.spawn({ role: 'explorer', task: 'Worker 3' })
+    expect(run3.runs[0].state).toBe('completed')
+
+    gate2.resolve()
+    await coordinator.wait({ runIds: [run2.runs[0].runId] })
+    expect(coordinator.activeWorkerCount).toBe(0)
+  })
+
+  it('user runs a child emitting 3 Read calls in one step when parallel child dispatch is active, then all 3 execute concurrently', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-parallel-reads-')
+    const started: string[] = []
+    const allThreeEntered = Promise.withResolvers<void>()
+    const releaseReads = Promise.withResolvers<void>()
+
+    const barrierRead = defineAgentTool({
+      name: 'Read',
+      description: 'Barrier read tool proving parallel batch execution',
+      inputSchema: z.strictObject({ file_path: z.string() }),
+      isConcurrencySafe: () => true,
+      operation: () => ({ kind: 'read-only' }),
+      async execute({ file_path }) {
+        started.push(file_path)
+        if (started.length === 3) {
+          allThreeEntered.resolve()
+        }
+        await releaseReads.promise
+        return { output: `content:${file_path}` }
+      }
+    })
+    const registry = new ToolRegistry(cwd, [registerTool(barrierRead)])
+
+    let step = 0
+    const provider = makeProvider(async () => {
+      step += 1
+      if (step === 1) {
+        return streamParts(
+          toolCallChunk('r1', 'Read', { file_path: 'a.ts' }),
+          toolCallChunk('r2', 'Read', { file_path: 'b.ts' }),
+          toolCallChunk('r3', 'Read', { file_path: 'c.ts' }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('All 3 reads completed.'), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-parallel-reads',
+      provider,
+      parentRegistry: registry
+    })
+
+    const spawnPromise = coordinator.spawn({ role: 'explorer', task: 'Read a, b, c in parallel.' })
+    await allThreeEntered.promise
+    expect(started).toEqual(['a.ts', 'b.ts', 'c.ts'])
+
+    releaseReads.resolve()
+    const res = await spawnPromise
+    expect(res.runs[0].state).toBe('completed')
+  })
+
+  it('user promotes a foreground worker when promote timeout elapses, then parent gets running_in_background while worker finishes', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-orch-promote-')
+    const { registry } = buildParentRegistry(cwd)
+    const workerStarted = Promise.withResolvers<void>()
+    const finishWorker = Promise.withResolvers<void>()
+
+    const provider = makeProvider(async () => {
+      workerStarted.resolve()
+      await finishWorker.promise
+      return streamParts(textChunk('Background work finished.'), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-promote',
+      provider,
+      parentRegistry: registry,
+      foregroundPromoteAfterMs: 1_000
+    })
+
+    const parentTurnAbort = new AbortController()
+    const spawnPromise = coordinator.spawn(
+      { role: 'explorer', task: 'Long foreground task.' },
+      { signal: parentTurnAbort.signal }
+    )
+
+    await workerStarted.promise
+    await vi.advanceTimersByTimeAsync(1_000)
+    const spawnRes = await spawnPromise
+
+    expect(spawnRes.runs[0].status).toBe('running_in_background')
+    expect(spawnRes.runs[0].promotedToBackground).toBe(true)
+
+    parentTurnAbort.abort(new Error('Parent tool call finished'))
+    finishWorker.resolve()
+
+    const waited = await coordinator.wait({ runIds: [spawnRes.runs[0].runId] })
+    expect(waited.timedOut).toBe(false)
+    expect(waited.completed[0]?.state).toBe('completed')
+    expect(waited.completed[0]?.summary).toContain('Background work finished')
+  })
+
+  it('user steers a background worker and drains on shutdown when workers are active, then steering injects and drain aborts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-steer-drain-')
+    await writeFile(join(cwd, 'x.ts'), 'export const x = 1\n')
+    const { registry } = buildParentRegistry(cwd)
+
+    const step1Started = Promise.withResolvers<void>()
+    const releaseStep1 = Promise.withResolvers<void>()
+    const secondWorkerStarted = Promise.withResolvers<void>()
+    const seenStep2Messages: ChatProviderStreamInput[] = []
+
+    const provider = makeProvider(async (request) => {
+      const prompt = JSON.stringify(request.messages)
+      if (prompt.includes('FOREVER_BG')) {
+        secondWorkerStarted.resolve()
+        await new Promise<void>((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(request.signal.reason), {
+            once: true
+          })
+        })
+      }
+      if (!prompt.includes('tool-result')) {
+        step1Started.resolve()
+        await releaseStep1.promise
+        return streamParts(
+          toolCallChunk('tc-x', 'Read', { file_path: 'x.ts' }),
+          finishPart('tool-calls')
+        )
+      }
+      seenStep2Messages.push(request)
+      return streamParts(textChunk('Incorporated steering guidance.'), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-steer',
+      provider,
+      parentRegistry: registry
+    })
+
+    const bg1 = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Inspect x.ts',
+      background: true
+    })
+    await step1Started.promise
+
+    const steerRes = await coordinator.send({
+      runId: bg1.runs[0].runId,
+      message: 'Focus specifically on export x.'
+    })
+    expect(steerRes.delivery).toBe('steered')
+
+    releaseStep1.resolve()
+    const waited = await coordinator.wait({ runIds: [bg1.runs[0].runId] })
+    expect(waited.completed[0]?.state).toBe('completed')
+    expect(JSON.stringify(seenStep2Messages[0]?.messages)).toContain(
+      'Focus specifically on export x.'
+    )
+
+    // Launch a second background worker and verify drain() cleanly aborts & settles it.
+    const bg2 = await coordinator.spawn({
+      role: 'explorer',
+      task: 'FOREVER_BG',
+      background: true
+    })
+    await secondWorkerStarted.promise
+    expect(coordinator.activeWorkerCount).toBe(1)
+
+    await coordinator.drain('Host shutting down')
+    expect(coordinator.activeWorkerCount).toBe(0)
+    const runs = await coordinator.list()
+    const drainedRun = runs.find((r) => r.runId === bg2.runs[0].runId)
+    expect(drainedRun?.state).toBe('aborted')
+  })
+
+  it('user denies a mixed batch when custom roles can write, then no worker starts and all writable paths are shown', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-approval-')
+    const poolRootDir = await createTemporaryWorkspace('mico-orch-approval-pool-')
+    const { registry } = buildParentRegistry(cwd, true)
+    const provider = makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-approval',
+      parentRegistry: registry,
+      provider,
+      worktreePool: new WorktreePool({ mainCwd: cwd, poolRootDir }),
+      profiles: [{ ...DEFAULT_SUBAGENT_PROFILES.coder, id: 'writer', name: 'Writer' }]
+    })
+    const reasons: string[] = []
+    const tools = new ToolRegistry(cwd, createSubagentTools(coordinator), {
+      approvalMode: 'ask',
+      requestApproval: async ({ reason }) => {
+        reasons.push(reason)
+        return false
+      }
+    })
+    const denied = await tools.execute(
+      {
+        toolCallId: 'batch',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [
+            { role: 'explorer', task: 'Read files' },
+            { role: 'writer', task: 'Edit A', ownedPaths: ['a.ts'] },
+            { role: 'coder', task: 'Edit B', ownedPaths: ['b.ts'] }
+          ]
+        }
+      },
+      new AbortController().signal
+    )
+    expect(denied.trace.errorKind).toBe('denied')
+    expect(reasons).toEqual([expect.stringMatching(/writer.*coder.*a\.ts.*b\.ts/)])
+    expect(await coordinator.list()).toEqual([])
+  })
+
+  it('user runs coder subagents with manual mergePolicy when reviewing diff, then mainCwd changes only on explicit mergeWorktree', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-orch-wt-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-orch-wt-pool-')
+    await writeFile(join(mainCwd, 'feature.ts'), 'export const feature = "v1"\n')
+    await writeFile(join(mainCwd, 'other.ts'), 'export const other = "v1"\n')
+    const initialTreeHash = await computeWorkspaceTreeHash(mainCwd)
+
+    const { registry } = buildParentRegistry(mainCwd, true, {
+      approvalMode: 'auto'
+    })
+    const worktreePool = new WorktreePool({ mainCwd, poolRootDir })
+
+    const provider = makeProvider(async (request) => {
+      const serialized = JSON.stringify(request.messages)
+      if (!serialized.includes('tool-result')) {
+        const targetFile = serialized.includes('UPDATE_FEATURE') ? 'feature.ts' : 'other.ts'
+        const content =
+          targetFile === 'feature.ts'
+            ? 'export const feature = "v2"\n'
+            : 'export const other = "discard-me"\n'
+        return streamParts(
+          toolCallChunk(`write-${targetFile}`, 'Write', { file_path: targetFile, content }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('Implemented isolated worktree update.'), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-wt',
+      provider,
+      parentRegistry: registry,
+      worktreePool,
+      parentApprovalMode: 'auto'
+    })
+
+    // Run 1: manual merge -> waiting_merge -> inspectWorktreeDiff -> mergeWorktree.
+    const run1 = await coordinator.spawn({
+      role: 'coder',
+      task: 'UPDATE_FEATURE in feature.ts',
+      ownedPaths: ['feature.ts'],
+      mergePolicy: 'manual'
+    })
+    expect(run1.runs[0].state).toBe('waiting_merge')
+    expect(run1.runs[0].worktree?.state).toBe('ready_for_merge')
+    expect(await computeWorkspaceTreeHash(mainCwd)).toBe(initialTreeHash)
+
+    const tools = new ToolRegistry(mainCwd, createSubagentTools(coordinator), {
+      approvalMode: 'ask'
+    })
+    const resume = await tools.preflight(
+      {
+        toolCallId: 'send-writable',
+        toolName: 'SendAgent',
+        input: { runId: run1.runs[0].runId, message: 'Continue editing.' }
+      },
+      new AbortController().signal
+    )
+    expect(resume).toMatchObject({
+      status: 'needs_approval',
+      operation: { kind: 'delegate-writable', role: 'coder', ownedPaths: ['feature.ts'] }
+    })
+
+    const diff1 = await coordinator.inspectWorktreeDiff(run1.runs[0].runId)
+    expect(diff1.diffStat.paths).toEqual(['feature.ts'])
+    expect(diff1.diffText).toContain('+export const feature = "v2"')
+    expect(await computeWorkspaceTreeHash(mainCwd)).toBe(initialTreeHash)
+
+    const merged = await coordinator.mergeWorktree(run1.runs[0].runId)
+    expect(merged.committed).toBe(true)
+    expect(merged.run.state).toBe('merged')
+    expect(await readFile(join(mainCwd, 'feature.ts'), 'utf8')).toBe(
+      'export const feature = "v2"\n'
+    )
+
+    // Run 2: manual merge -> waiting_merge -> discardWorktree -> mainCwd untouched.
+    const postMergeHash = await computeWorkspaceTreeHash(mainCwd)
+    const run2 = await coordinator.spawn({
+      role: 'coder',
+      task: 'UPDATE_OTHER in other.ts',
+      ownedPaths: ['other.ts'],
+      mergePolicy: 'manual'
+    })
+    expect(run2.runs[0].state).toBe('waiting_merge')
+
+    const discarded = await coordinator.discardWorktree(run2.runs[0].runId, 'Superseded')
+    expect(discarded.discarded).toBe(true)
+    expect(discarded.run.state).toBe('discarded')
+    expect(await computeWorkspaceTreeHash(mainCwd)).toBe(postMergeHash)
+    expect(await readFile(join(mainCwd, 'other.ts'), 'utf8')).toBe('export const other = "v1"\n')
+
+    await worktreePool.cleanupAll()
+  })
+
+  it('user registers orchestration tools and recovers runs when restarting, then all 4 tools are parallel-safe and runs abort', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-tools-')
+    const { registry } = buildParentRegistry(cwd)
+    const runStore = new InMemorySubagentRunStore()
+
+    const provider = makeProvider(async () =>
+      streamParts(textChunk('Tool response ok.'), finishPart('stop'))
+    )
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-tools',
+      provider,
+      parentRegistry: registry,
+      runStore
+    })
+
+    const tools = createSubagentTools(coordinator)
+    expect(tools.map((t) => t.definition.name)).toEqual([
+      'SpawnAgent',
+      'SendAgent',
+      'WaitAgents',
+      'StopAgent'
+    ])
+    expect(tools[0].isConcurrencySafe({ task: 'hello' })).toBe(true)
+    expect(tools[1].isConcurrencySafe({ runId: 'r1', message: 'hi' })).toBe(true)
+    expect(tools[2].isConcurrencySafe({ runIds: ['r1'] })).toBe(true)
+    expect(tools[3].isConcurrencySafe({ runId: 'r1', mode: 'wrap_up' })).toBe(true)
+
+    const toolRegistry = new ToolRegistry(cwd, tools)
+    const exec = await toolRegistry.execute(
+      { toolCallId: 'call-1', toolName: 'SpawnAgent', input: { task: 'Check status' } },
+      new AbortController().signal
+    )
+    expect(exec.result.isError).toBe(false)
+    expect(exec.result.output).toContain('Tool response ok.')
+
+    runStore.createRun({
+      runId: 'run-crashed',
+      sessionId: 'sess-tools',
+      workerId: 'wrk-crashed',
+      role: 'explorer',
+      task: 'In-flight before crash',
+      state: 'running',
+      contextMode: 'isolated',
+      isolationMode: 'shared-readonly',
+      sandboxMode: 'read-only',
+      approvalMode: 'ask',
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 6,
+        toolCallsUsed: 0,
+        maxToolCalls: 16,
+        inputTokensUsed: 100,
+        maxInputTokens: 48_000,
+        elapsedMs: 500,
+        timeoutMs: 120_000
+      },
+      usage: {
+        inputTokens: 100,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 10,
+        reasoningTokens: 0,
+        totalTokens: 110,
+        stepsWithUsage: 1
+      },
+      createdAt: 1_000,
+      updatedAt: 1_500
+    })
+
+    const recovered = runStore.recoverInterrupted('sess-tools', 2_000)
+    expect(recovered.map((r) => r.runId)).toEqual(['run-crashed'])
+    expect(recovered[0]?.state).toBe('aborted')
+  })
+})

@@ -8,11 +8,14 @@ import {
   PROTECTED_SEGMENT_SEQUENCES,
   PROTECTED_SKILL_ROOTS,
   PROTECTED_SUBPATHS,
+  SAFE_ENV_TEMPLATE_SUFFIXES,
   canonicalizePath,
+  isValidTcpPort,
   resolveDefaultDeniedHostReadPaths,
-  resolveDeniedReadTargets
+  resolveDeniedReadTargets,
+  resolveEffectiveNetworkPolicy
 } from './sandbox'
-import type { SeatbeltProfileOptions } from './types'
+import type { EgressProxyEndpoint, SeatbeltProfileOptions } from './types'
 
 const MACOS_SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const MAX_REGEX_GROUP_SIZE = 10
@@ -110,10 +113,19 @@ function buildCaseInsensitivePathRegex(baseDir: string, target: string): string 
   return `^${regexBase}/${regexRel}(/.*)?$`
 }
 
+function collectAllowedProxyPorts(egressProxy?: EgressProxyEndpoint): number[] {
+  if (egressProxy === undefined) return []
+  const ports = new Set<number>()
+  if (isValidTcpPort(egressProxy.httpPort)) ports.add(egressProxy.httpPort)
+  if (isValidTcpPort(egressProxy.socksPort)) ports.add(egressProxy.socksPort)
+  return [...ports]
+}
+
 function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptions = {}): string {
   const canonicalCwd = canonicalizePath(cwd)
   const escapedCwd = escapeSbplString(canonicalCwd)
   const regexCwd = escapeSbplString(escapePosixRegex(canonicalCwd))
+  const isReadOnly = options.sandboxMode === 'read-only'
 
   const writableTempRoots = new Set<string>([
     '/tmp',
@@ -126,64 +138,96 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
     (dir) => `  (subpath "${escapeSbplString(dir)}")`
   )
 
-  const denySubpaths = [
-    ...PROTECTED_SUBPATHS,
-    ...PROTECTED_SKILL_ROOTS.filter(
-      (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+  const sections = ['(version 1)', '(allow default)', '(deny file-write*)']
+
+  if (isReadOnly) {
+    // Kernel read-only mode omits workspace write permission and explicitly denies writes
+    // under `canonicalCwd` in case the workspace itself resides under a writable temp root.
+    sections.push(
+      '(allow file-write*',
+      ...allowTempLines,
+      '  (literal "/dev/null")',
+      '  (literal "/dev/tty")',
+      '  (literal "/dev/ptmx")',
+      ')',
+      '(deny file-write*',
+      `  (subpath "${escapedCwd}")`,
+      ')'
     )
-  ].map((sub) => `  (subpath "${escapedCwd}/${escapeSbplString(sub)}")`)
+  } else {
+    const denySubpaths = [
+      ...PROTECTED_SUBPATHS,
+      ...PROTECTED_SKILL_ROOTS.filter(
+        (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+      )
+    ].map((sub) => `  (subpath "${escapedCwd}/${escapeSbplString(sub)}")`)
 
-  const denyLiterals = PROTECTED_FILES.map(
-    (file) => `  (literal "${escapedCwd}/${escapeSbplString(file)}")`
-  )
+    const denyLiterals = PROTECTED_FILES.map(
+      (file) => `  (literal "${escapedCwd}/${escapeSbplString(file)}")`
+    )
 
-  const dirPatterns = PROTECTED_SUBPATHS.map((sub) =>
-    escapeSbplString(toCaseInsensitivePosixRegex(sub))
-  )
-  const dirRegexRules = chunkItems(dirPatterns, MAX_REGEX_GROUP_SIZE).map(
-    (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})(/.*)?$")`
-  )
+    const dirPatterns = PROTECTED_SUBPATHS.map((sub) =>
+      escapeSbplString(toCaseInsensitivePosixRegex(sub))
+    )
+    const dirRegexRules = chunkItems(dirPatterns, MAX_REGEX_GROUP_SIZE).map(
+      (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})(/.*)?$")`
+    )
 
-  const rootOnlySkillPatterns = PROTECTED_SKILL_ROOTS.filter(
-    (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
-  ).map((root) => escapeSbplString(root.split('/').map(toCaseInsensitivePosixRegex).join('/')))
-  const skillRegexRules =
-    rootOnlySkillPatterns.length > 0
-      ? [`  (regex "^${regexCwd}/(${rootOnlySkillPatterns.join('|')})(/.*)?$")`]
-      : []
+    const rootOnlySkillPatterns = PROTECTED_SKILL_ROOTS.filter(
+      (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+    ).map((root) => escapeSbplString(root.split('/').map(toCaseInsensitivePosixRegex).join('/')))
+    const skillRegexRules =
+      rootOnlySkillPatterns.length > 0
+        ? [`  (regex "^${regexCwd}/(${rootOnlySkillPatterns.join('|')})(/.*)?$")`]
+        : []
 
-  const sequencePatterns = PROTECTED_SEGMENT_SEQUENCES.map((sequence) =>
-    escapeSbplString(sequence.map(toCaseInsensitivePosixRegex).join('/'))
-  )
-  const filePatterns = [
-    ...PROTECTED_FILES.map((file) => escapeSbplString(toCaseInsensitivePosixRegex(file))),
-    `${escapeSbplString(toCaseInsensitivePosixRegex('.env.'))}[^/]+`,
-    `${escapeSbplString(toCaseInsensitivePosixRegex('.yarnrc.'))}[^/]+`,
-    ...sequencePatterns
-  ]
-  const fileRegexRules = chunkItems(filePatterns, MAX_REGEX_GROUP_SIZE).map(
-    (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})$")`
-  )
+    const sequencePatterns = PROTECTED_SEGMENT_SEQUENCES.map((sequence) =>
+      escapeSbplString(sequence.map(toCaseInsensitivePosixRegex).join('/'))
+    )
+    const filePatterns = [
+      ...PROTECTED_FILES.map((file) => escapeSbplString(toCaseInsensitivePosixRegex(file))),
+      `${escapeSbplString(toCaseInsensitivePosixRegex('.env.'))}[^/]+`,
+      `${escapeSbplString(toCaseInsensitivePosixRegex('.yarnrc.'))}[^/]+`,
+      ...sequencePatterns
+    ]
+    const fileRegexRules = chunkItems(filePatterns, MAX_REGEX_GROUP_SIZE).map(
+      (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})$")`
+    )
 
-  const sections = [
-    '(version 1)',
-    '(allow default)',
-    '(deny file-write*)',
-    '(allow file-write*',
-    `  (subpath "${escapedCwd}")`,
-    ...allowTempLines,
-    '  (literal "/dev/null")',
-    '  (literal "/dev/tty")',
-    '  (literal "/dev/ptmx")',
-    ')',
-    '(deny file-write*',
-    ...denySubpaths,
-    ...denyLiterals,
-    ...dirRegexRules,
-    ...skillRegexRules,
-    ...fileRegexRules,
-    ')'
-  ]
+    const safeEnvSuffixAlternation = SAFE_ENV_TEMPLATE_SUFFIXES.map((suffix) =>
+      escapeSbplString(toCaseInsensitivePosixRegex(suffix))
+    ).join('|')
+    const safeEnvTemplateRule = `  (regex "^${regexCwd}/(.*/)?${escapeSbplString(
+      toCaseInsensitivePosixRegex('.env.')
+    )}(${safeEnvSuffixAlternation})$")`
+
+    // Seatbelt uses last-match-wins precedence:
+    // 1. Allow workspace root + temp dirs.
+    // 2. Deny Tier-0 protected files (including `.env.*`).
+    // 3. Re-allow safe non-secret `.env.{example,sample,template,dist}` templates.
+    // 4. Deny Tier-0 protected directories last so `.git/.env.example` etc. stay locked.
+    sections.push(
+      '(allow file-write*',
+      `  (subpath "${escapedCwd}")`,
+      ...allowTempLines,
+      '  (literal "/dev/null")',
+      '  (literal "/dev/tty")',
+      '  (literal "/dev/ptmx")',
+      ')',
+      '(deny file-write*',
+      ...denyLiterals,
+      ...fileRegexRules,
+      ')',
+      '(allow file-write*',
+      safeEnvTemplateRule,
+      ')',
+      '(deny file-write*',
+      ...denySubpaths,
+      ...dirRegexRules,
+      ...skillRegexRules,
+      ')'
+    )
+  }
 
   const configuredDeniedReadPaths: string[] = []
   if (options.denyHostCredentialReads !== false) {
@@ -236,8 +280,14 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
     sections.push('(deny file-write-unlink', ...moveBlockRuleLines, ')')
   }
 
-  if (options.denyNetwork === true) {
+  const effectiveNetworkPolicy = resolveEffectiveNetworkPolicy(options)
+  if (effectiveNetworkPolicy === 'deny') {
     sections.push('(deny network*)')
+  } else if (effectiveNetworkPolicy === 'allowlist-proxy') {
+    sections.push('(deny network*)')
+    for (const port of collectAllowedProxyPorts(options.egressProxy)) {
+      sections.push(`(allow network-outbound (remote ip "localhost:${port}"))`)
+    }
   }
 
   return sections.join('\n')

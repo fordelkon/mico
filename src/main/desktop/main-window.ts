@@ -6,6 +6,8 @@ import {
   BrowserWindow,
   type BrowserWindowConstructorOptions,
   type HandlerDetails,
+  type Rectangle,
+  screen,
   shell
 } from 'electron'
 import icon from '../../../build/icons/512x512.png?asset'
@@ -14,6 +16,46 @@ import { type EventSender, sendIpcEvent } from '@main/ipc/event-emitter'
 import { registerWindowClosingHandlers } from './lifecycle'
 
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:'])
+const DEFAULT_RESTORED_WIDTH = 1000
+const DEFAULT_RESTORED_HEIGHT = 800
+
+function resolveInitialWindowBounds(
+  workArea: Rectangle | undefined
+): Pick<
+  BrowserWindowConstructorOptions,
+  'x' | 'y' | 'width' | 'height' | 'minWidth' | 'minHeight'
+> {
+  if (!workArea) {
+    return {
+      width: DEFAULT_RESTORED_WIDTH,
+      height: DEFAULT_RESTORED_HEIGHT,
+      minWidth: DEFAULT_RESTORED_WIDTH,
+      minHeight: DEFAULT_RESTORED_HEIGHT
+    }
+  }
+
+  const availableWidth = Math.floor(workArea.width)
+  const availableHeight = Math.floor(workArea.height)
+  if (availableWidth <= 0 || availableHeight <= 0) {
+    return {
+      width: DEFAULT_RESTORED_WIDTH,
+      height: DEFAULT_RESTORED_HEIGHT,
+      minWidth: DEFAULT_RESTORED_WIDTH,
+      minHeight: DEFAULT_RESTORED_HEIGHT
+    }
+  }
+
+  const width = Math.min(DEFAULT_RESTORED_WIDTH, availableWidth)
+  const height = Math.min(DEFAULT_RESTORED_HEIGHT, availableHeight)
+  return {
+    x: Math.round(workArea.x) + Math.floor((availableWidth - width) / 2),
+    y: Math.round(workArea.y) + Math.floor((availableHeight - height) / 2),
+    width,
+    height,
+    minWidth: width,
+    minHeight: height
+  }
+}
 
 function parseSafeExternalUrl(rawUrl: string): string | null {
   try {
@@ -45,6 +87,7 @@ interface NativeMainWindow {
   isMinimized: () => boolean
   loadFile: (filePath: string) => Promise<void>
   loadURL: (url: string) => Promise<void>
+  maximize: () => void
   on(event: 'close', listener: (event: CloseEvent) => void): void
   on(
     event:
@@ -65,12 +108,24 @@ interface NativeMainWindow {
 
 type MainWindowDependencies = {
   createBrowserWindow: (options: BrowserWindowConstructorOptions) => NativeMainWindow
+  getDisplayWorkArea: () => Rectangle | undefined
   isPackaged: () => boolean
   openExternal: (url: string) => Promise<void>
 }
 
 const electronDependencies: MainWindowDependencies = {
   createBrowserWindow: (options) => new BrowserWindow(options),
+  getDisplayWorkArea: () => {
+    try {
+      return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    } catch {
+      try {
+        return screen.getPrimaryDisplay().workArea
+      } catch {
+        return undefined
+      }
+    }
+  },
   isPackaged: () => app.isPackaged,
   openExternal: (url) => shell.openExternal(url)
 }
@@ -138,10 +193,7 @@ class MainWindow {
 
   private createWindow(): void {
     const windowOptions: BrowserWindowConstructorOptions = {
-      width: 1000,
-      height: 800,
-      minWidth: 1000,
-      minHeight: 800,
+      ...resolveInitialWindowBounds(this.dependencies.getDisplayWorkArea()),
       backgroundColor: this.options.getInitialBackgroundColor(),
       show: false,
       autoHideMenuBar: true,
@@ -194,6 +246,7 @@ class MainWindow {
     })
 
     window.on('ready-to-show', () => {
+      window.maximize()
       window.show()
     })
 

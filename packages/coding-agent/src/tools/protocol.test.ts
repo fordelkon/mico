@@ -10,7 +10,7 @@ describe('workspace tool protocol', () => {
 
   it('user creates and edits a file when using Claude Code arguments, then replacements preserve surrounding content', async () => {
     const cwd = await createTemporaryWorkspace('mico-protocol-')
-    const registry = createWorkspaceTools(cwd, { permissionMode: 'acceptEdits' })
+    const registry = createWorkspaceTools(cwd, { approvalMode: 'auto' })
     const signal = new AbortController().signal
     const file_path = join(cwd, 'file.txt')
     const results = (
@@ -35,12 +35,14 @@ describe('workspace tool protocol', () => {
     expect(results[2].output).toContain('after after suffix')
     expect(await readFile(file_path, 'utf8')).toBe('after after suffix')
     expect(registry.definitions.map(({ name }) => name).sort()).toEqual([
+      'ApplyEditPlan',
       'Bash',
       'Edit',
       'Glob',
       'Grep',
+      'PlanEdits',
       'Read',
-      'RunToolProgram',
+      'RunCode',
       'Write'
     ])
     expect(registry.definitions.find(({ name }) => name === 'Edit')?.inputSchema).toMatchObject({

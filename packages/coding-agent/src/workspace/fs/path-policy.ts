@@ -4,6 +4,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { PROJECT_SKILL_ROOTS } from '../../skills/roots'
 import { DESIGN_GUIDANCE_FILE, INSTRUCTION_FILES } from '../project-guidance'
 
+type PathProtectionTier = 0 | 1 | 2
+
 type ResolveWorkspacePathOptions = {
   allowMissing?: boolean
   deniedReadPaths?: readonly string[]
@@ -11,6 +13,8 @@ type ResolveWorkspacePathOptions = {
 type WorkspacePath = {
   path: string
   canonical: string
+  protectionTier: PathProtectionTier
+  isHardLocked: boolean
   isProtected: boolean
   isSensitiveCredential: boolean
   isDeniedRead: boolean
@@ -18,45 +22,49 @@ type WorkspacePath = {
   revalidate: () => Promise<void>
 }
 
-const PROTECTED_DIRECTORY_NAMES = [
+const TIER0_PROTECTED_DIRECTORY_NAMES = [
   '.git',
+  '.husky',
   '.mico',
   '.claude',
-  '.vscode',
-  '.husky',
-  '.github',
+  '.agents',
   '.cursor',
   '.codex',
   '.pi',
-  '.agents',
   '.gemini',
-  '.devcontainer',
+  '.vscode',
   '.idea',
+  '.devcontainer',
   '.direnv'
 ] as const
 
-const PROTECTED_FILE_NAMES = [
-  ...INSTRUCTION_FILES,
-  DESIGN_GUIDANCE_FILE,
+const TIER1_MANIFEST_DIRECTORY_NAMES = ['.github'] as const
+
+const PROTECTED_DIRECTORY_NAMES = [
+  ...TIER0_PROTECTED_DIRECTORY_NAMES,
+  ...TIER1_MANIFEST_DIRECTORY_NAMES
+] as const
+
+const SAFE_ENV_TEMPLATE_NAMES = [
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+  '.env.dist',
+  '.env.defaults'
+] as const
+
+const TIER0_PROTECTED_FILE_NAMES = [
   '.env',
   '.npmrc',
   '.yarnrc',
   '.yarnrc.yml',
+  '.netrc',
+  '.pypirc',
   '.gitmodules',
   '.gitattributes',
   '.gitconfig',
-  '.envrc',
-  'package.json',
-  'Makefile',
-  'GNUmakefile',
-  'justfile',
-  'pyproject.toml',
-  'setup.py',
-  'setup.cfg',
-  'conftest.py',
-  'Cargo.toml',
-  'pnpm-workspace.yaml',
   '.pre-commit-config.yaml',
+  '.envrc',
   '.bashrc',
   '.bash_profile',
   '.bash_login',
@@ -70,9 +78,37 @@ const PROTECTED_FILE_NAMES = [
   'config.fish'
 ] as const
 
-const PROTECTED_DIRECTORIES = new Set<string>(PROTECTED_DIRECTORY_NAMES)
-const PROTECTED_FILES = new Set<string>(PROTECTED_FILE_NAMES.map((name) => name.toLowerCase()))
-const PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] = [['.cargo', 'config.toml']]
+const TIER1_MANIFEST_FILE_NAMES = [
+  ...INSTRUCTION_FILES,
+  DESIGN_GUIDANCE_FILE,
+  'package.json',
+  'pnpm-workspace.yaml',
+  'Cargo.toml',
+  'Makefile',
+  'GNUmakefile',
+  'justfile',
+  'pyproject.toml',
+  'setup.py',
+  'setup.cfg',
+  'conftest.py'
+] as const
+
+const PROTECTED_FILE_NAMES = [...TIER0_PROTECTED_FILE_NAMES, ...TIER1_MANIFEST_FILE_NAMES] as const
+
+const TIER0_PROTECTED_DIRECTORIES = new Set<string>(TIER0_PROTECTED_DIRECTORY_NAMES)
+const TIER1_MANIFEST_DIRECTORIES = new Set<string>(TIER1_MANIFEST_DIRECTORY_NAMES)
+const TIER0_PROTECTED_FILES = new Set<string>(
+  TIER0_PROTECTED_FILE_NAMES.map((name) => name.toLowerCase())
+)
+const TIER1_MANIFEST_FILES = new Set<string>(
+  TIER1_MANIFEST_FILE_NAMES.map((name) => name.toLowerCase())
+)
+const SAFE_ENV_TEMPLATE_SET = new Set<string>(SAFE_ENV_TEMPLATE_NAMES)
+const TIER0_PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] = [
+  ['.cargo', 'config.toml']
+]
+const PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] =
+  TIER0_PROTECTED_SEGMENT_SEQUENCES
 const PROTECTED_SKILL_ROOT_PATHS: readonly string[] = PROJECT_SKILL_ROOTS.map(({ directory }) =>
   directory.split(/[\\/]/).filter(Boolean).join('/')
 )
@@ -116,36 +152,73 @@ function containsSegmentSequence(
 }
 
 function isSensitiveCredentialName(name: string): boolean {
+  const normalized = normalizePolicySegment(name)
+  if (SAFE_ENV_TEMPLATE_SET.has(normalized)) return false
   return (
-    SENSITIVE_CREDENTIAL_FILES.has(name) || name.startsWith('.env.') || name.startsWith('.yarnrc.')
+    SENSITIVE_CREDENTIAL_FILES.has(normalized) ||
+    normalized.startsWith('.env.') ||
+    normalized.startsWith('.yarnrc.')
   )
 }
 
 function isSensitiveCredentialPath(path: string): boolean {
-  return isSensitiveCredentialName(normalizePolicySegment(basename(path)))
+  return isSensitiveCredentialName(basename(path))
+}
+
+function isTier0ProtectedFileName(fileName: string): boolean {
+  const name = normalizePolicySegment(fileName)
+  if (SAFE_ENV_TEMPLATE_SET.has(name)) return false
+  return isSensitiveCredentialName(name) || TIER0_PROTECTED_FILES.has(name)
+}
+
+function isTier1ManifestFileName(fileName: string): boolean {
+  const name = normalizePolicySegment(fileName)
+  return TIER1_MANIFEST_FILES.has(name)
 }
 
 function isProtectedWorkspaceFileName(fileName: string): boolean {
-  const name = normalizePolicySegment(fileName)
-  return (
-    name === '.env' ||
-    name.startsWith('.env.') ||
-    name.startsWith('.yarnrc.') ||
-    PROTECTED_FILES.has(name)
-  )
+  return isTier0ProtectedFileName(fileName) || isTier1ManifestFileName(fileName)
 }
 
-function isProtectedPath(cwd: string, path: string): boolean {
-  const localPath = relative(cwd, path)
-  const segments = localPath.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
-  return (
-    segments.some((segment) => PROTECTED_DIRECTORIES.has(segment)) ||
+function toNormalizedRelativeSegments(relativePath: string): string[] {
+  return relativePath
+    .split(/[\\/]/)
+    .filter((segment) => segment.length > 0 && segment !== '.')
+    .map(normalizePolicySegment)
+    .filter((segment) => segment.length > 0)
+}
+
+function getPathProtectionTier(relativePath: string): PathProtectionTier {
+  const segments = toNormalizedRelativeSegments(relativePath)
+  if (segments.length === 0) return 2
+
+  const lastSegment = segments[segments.length - 1]
+
+  if (
+    segments.some((segment) => TIER0_PROTECTED_DIRECTORIES.has(segment)) ||
     NORMALIZED_PROJECT_SKILL_ROOTS.some((rootSegments) =>
       hasSegmentPrefix(segments, rootSegments)
     ) ||
-    PROTECTED_SEGMENT_SEQUENCES.some((sequence) => containsSegmentSequence(segments, sequence)) ||
-    isProtectedWorkspaceFileName(basename(path))
-  )
+    TIER0_PROTECTED_SEGMENT_SEQUENCES.some((sequence) =>
+      containsSegmentSequence(segments, sequence)
+    ) ||
+    isTier0ProtectedFileName(lastSegment)
+  ) {
+    return 0
+  }
+
+  if (
+    segments.some((segment) => TIER1_MANIFEST_DIRECTORIES.has(segment)) ||
+    isTier1ManifestFileName(lastSegment)
+  ) {
+    return 1
+  }
+
+  return 2
+}
+
+function isTier0ProtectedRelativePath(relativePath: string): boolean {
+  return getPathProtectionTier(relativePath) === 0
 }
 
 function expandHomeDirectory(rawPath: string): string {
@@ -321,6 +394,8 @@ async function resolveTarget(
 ): Promise<{
   path: string
   canonical: string
+  protectionTier: PathProtectionTier
+  isHardLocked: boolean
   isProtected: boolean
   isSensitiveCredential: boolean
   isDeniedRead: boolean
@@ -353,11 +428,17 @@ async function resolveTarget(
     }
   }
 
+  const lexicalTier = getPathProtectionTier(relative(lexicalWorkspace, candidate))
+  const canonicalTier = getPathProtectionTier(relative(workspace, resolvedTarget))
+  const protectionTier: PathProtectionTier =
+    lexicalTier <= canonicalTier ? lexicalTier : canonicalTier
+
   return {
     path: candidate,
     canonical: resolvedTarget,
-    isProtected:
-      isProtectedPath(lexicalWorkspace, candidate) || isProtectedPath(workspace, resolvedTarget),
+    protectionTier,
+    isHardLocked: protectionTier === 0,
+    isProtected: protectionTier < 2,
     isSensitiveCredential:
       isSensitiveCredentialPath(candidate) || isSensitiveCredentialPath(resolvedTarget),
     isDeniedRead
@@ -373,6 +454,8 @@ async function resolveWorkspacePath(
   return {
     path: target.path,
     canonical: target.canonical,
+    protectionTier: target.protectionTier,
+    isHardLocked: target.isHardLocked,
     isProtected: target.isProtected,
     isSensitiveCredential: target.isSensitiveCredential,
     isDeniedRead: target.isDeniedRead,
@@ -391,12 +474,21 @@ export {
   PROTECTED_FILE_NAMES,
   PROTECTED_SEGMENT_SEQUENCES,
   PROTECTED_SKILL_ROOT_PATHS,
+  SAFE_ENV_TEMPLATE_NAMES,
   SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS,
+  TIER0_PROTECTED_DIRECTORY_NAMES,
+  TIER0_PROTECTED_FILE_NAMES,
+  TIER0_PROTECTED_SEGMENT_SEQUENCES,
+  TIER1_MANIFEST_DIRECTORY_NAMES,
+  TIER1_MANIFEST_FILE_NAMES,
+  getPathProtectionTier,
   isPathDeniedForRead,
   isProtectedWorkspaceFileName,
   isSensitiveCredentialPath,
+  isTier0ProtectedRelativePath,
   normalizePolicySegment,
   resolveWorkspacePath,
+  type PathProtectionTier,
   type ResolveWorkspacePathOptions,
   type WorkspacePath
 }

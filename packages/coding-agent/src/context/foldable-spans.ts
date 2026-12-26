@@ -1,7 +1,8 @@
 import type {
   ChatProviderMessage,
   ChatProviderToolCallPart,
-  ChatProviderToolResultPart
+  ChatProviderToolResultPart,
+  JsonValue
 } from '@mico/ai-providers'
 import * as z from 'zod'
 import { estimateTextTokens } from './context-estimator'
@@ -10,12 +11,56 @@ const FOLDABLE_EXPLORATION_TOOLS = new Set([
   'Read',
   'Glob',
   'Grep',
+  'RunCode',
   'RunToolProgram',
   'SearchSkills',
   'SearchMcpTools',
   'SearchMemory',
   'ReadToolResult'
 ])
+
+const MutatedWorkspaceDetailsSchema = z.object({
+  mutatedWorkspace: z.literal(true)
+})
+
+interface ComputeFoldableSpansOptions {
+  /** Tool call IDs whose runtime `details.mutatedWorkspace === true` (skipped from exploration folding). */
+  readonly mutatedToolCallIds?: ReadonlySet<string>
+  /** Optional per-toolCallId trace details inspected for `mutatedWorkspace === true`. */
+  readonly toolDetailsByCallId?: ReadonlyMap<string, JsonValue>
+}
+
+function isMutatedRunCodeResult(
+  part: ChatProviderToolResultPart,
+  options?: ComputeFoldableSpansOptions
+): boolean {
+  if (part.toolName !== 'RunCode') return false
+  if (options?.mutatedToolCallIds?.has(part.toolCallId)) return true
+  const details = options?.toolDetailsByCallId?.get(part.toolCallId)
+  if (details !== undefined && MutatedWorkspaceDetailsSchema.safeParse(details).success) {
+    return true
+  }
+  const trimmed = part.output.trim()
+  if (trimmed.startsWith('{') && trimmed.includes('"mutatedWorkspace"')) {
+    try {
+      if (MutatedWorkspaceDetailsSchema.safeParse(JSON.parse(trimmed)).success) {
+        return true
+      }
+    } catch {
+      // Non-JSON RunCode output.
+    }
+  }
+  return false
+}
+
+function isFoldableExplorationResult(
+  part: ChatProviderToolResultPart,
+  options?: ComputeFoldableSpansOptions
+): boolean {
+  if (!FOLDABLE_EXPLORATION_TOOLS.has(part.toolName)) return false
+  if (isMutatedRunCodeResult(part, options)) return false
+  return true
+}
 
 const MAX_SLUG_CHARS = 24
 const MAX_LABEL_ITEMS = 3
@@ -181,7 +226,8 @@ function buildSpanLabel(
  */
 function computeFoldableSpans(
   messages: readonly ChatProviderMessage[],
-  alreadyFoldedCallIds?: ReadonlySet<string>
+  alreadyFoldedCallIds?: ReadonlySet<string>,
+  options?: ComputeFoldableSpansOptions
 ): FoldableSpan[] {
   if (messages.length === 0) return []
 
@@ -244,7 +290,7 @@ function computeFoldableSpans(
       }
 
       const allExploration = batchResults.every((part) =>
-        FOLDABLE_EXPLORATION_TOOLS.has(part.toolName)
+        isFoldableExplorationResult(part, options)
       )
       const nonErrorResults = batchResults.filter((part) => !part.isError)
       if (!allExploration || nonErrorResults.length === 0) {
@@ -265,9 +311,7 @@ function computeFoldableSpans(
       flushOpenSpan()
       continue
     }
-    const allExploration = message.parts.every((part) =>
-      FOLDABLE_EXPLORATION_TOOLS.has(part.toolName)
-    )
+    const allExploration = message.parts.every((part) => isFoldableExplorationResult(part, options))
     const nonErrorResults = message.parts.filter((part) => !part.isError)
     if (!allExploration || nonErrorResults.length === 0) {
       flushOpenSpan()
@@ -317,4 +361,4 @@ function computeFoldableSpans(
 }
 
 export { FOLDABLE_EXPLORATION_TOOLS, computeFoldableSpans }
-export type { FoldableSpan }
+export type { ComputeFoldableSpansOptions, FoldableSpan }

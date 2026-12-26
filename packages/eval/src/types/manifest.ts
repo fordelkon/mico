@@ -1,5 +1,6 @@
 import type {
   ActiveBashSandbox,
+  CodeModeLoadout,
   LocalBashSandboxMode,
   PromptPreset,
   ToolProfile
@@ -37,8 +38,17 @@ type EtcsovgExecutionLayer = {
   readonly extensionNames: readonly string[]
 }
 
+type EtcsovgSubagentDisclosure = {
+  readonly enabled: boolean
+  readonly maxDelegationDepth: number | null
+  readonly maxActiveWorkers: number | null
+  readonly allowFork: boolean | null
+}
+
 type EtcsovgToolLayer = {
   readonly toolProfile: ToolProfile
+  readonly codeMode: CodeModeLoadout | null
+  readonly subagents: EtcsovgSubagentDisclosure | null
   readonly extensionNames: readonly string[]
 }
 
@@ -145,6 +155,7 @@ export type {
   EtcsovgLayerName,
   EtcsovgObservabilityLayer,
   EtcsovgSchedulingLayer,
+  EtcsovgSubagentDisclosure,
   EtcsovgToolLayer,
   EtcsovgVerificationLayer,
   EvalDisclosureManifest,

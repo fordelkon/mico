@@ -1,10 +1,72 @@
 import type { ShellWord } from './types'
 
 const BASH_SEARCH_SEGMENTS = new Set(['grep', 'rg'])
-const BASH_READ_SEGMENTS = new Set(['cat', 'head', 'tail', 'wc', 'jq', 'stat'])
-const BASH_LIST_SEGMENTS = new Set(['ls', 'du', 'df'])
-const BASH_NEUTRAL_SEGMENTS = new Set(['echo', 'printf'])
-const BASH_GIT_READ_SUBCOMMANDS = new Set(['status', 'log', 'diff', 'show', 'ls-files'])
+const BASH_READ_SEGMENTS = new Set([
+  'cat',
+  'head',
+  'tail',
+  'wc',
+  'jq',
+  'stat',
+  'file',
+  'sort',
+  'uniq',
+  'cut',
+  'tr',
+  'diff',
+  'comm',
+  'nl',
+  'shasum',
+  'sha256sum',
+  'md5',
+  'md5sum'
+])
+const BASH_LIST_SEGMENTS = new Set(['ls', 'du', 'df', 'tree'])
+const BASH_NEUTRAL_SEGMENTS = new Set([
+  'echo',
+  'printf',
+  'pwd',
+  'which',
+  'type',
+  'basename',
+  'dirname',
+  'realpath',
+  'readlink',
+  'uname',
+  'date',
+  'id',
+  'whoami'
+])
+const BASH_GIT_READ_SUBCOMMANDS = new Set([
+  'status',
+  'log',
+  'diff',
+  'show',
+  'ls-files',
+  'rev-parse',
+  'describe',
+  'merge-base',
+  'shortlog',
+  'blame',
+  'ls-tree',
+  'cat-file',
+  'rev-list',
+  'diff-tree',
+  'name-rev'
+])
+const SAFE_VERIFY_PIPE_FILTERS = new Set([
+  'head',
+  'tail',
+  'grep',
+  'rg',
+  'wc',
+  'cut',
+  'sort',
+  'uniq',
+  'tr'
+])
+const VERIFY_SCRIPT_RE =
+  /^(?:test|lint|typecheck|check|build|verify|format:check)(?:[:-][a-z0-9:_-]+)?$/
 
 const NETWORK_FETCH_PROGRAMS = new Set(['curl', 'wget', 'fetch', 'aria2c', 'http', 'xh', 'lynx'])
 const INTERPRETER_PROGRAMS = new Set([
@@ -167,7 +229,7 @@ const UNIVERSAL_CODE_LOAD_LONG_FLAGS = new Set([
   '--test-reporter'
 ])
 
-const SHORT_CODE_LOAD_RUNNERS = new Set(['node', 'vitest', 'jest', 'eslint', 'oxlint', 'pytest'])
+const SHORT_CODE_LOAD_RUNNERS = new Set(['node', 'vitest', 'jest', 'eslint', 'oxlint'])
 
 const INLINE_NETWORK_FETCH_RE =
   /\b(?:urllib(?:\.request)?\b|http\.client\b|requests\.(?:get|post|put|patch|request|Session)\b|httpx\.(?:get|post|put|request|Client)\b|aiohttp\b|fetch\s*\(|https?\.(?:get|request)\s*\(|Net::HTTP\b|open-uri\b|LWP::Simple\b|HTTP::Tiny\b|curl_exec\b)/i
@@ -451,6 +513,7 @@ export {
   normalizeProgramName,
   OPAQUE_SHELL_SCRIPT_PROGRAMS,
   PYTHON_NET_MODULES,
+  SAFE_VERIFY_PIPE_FILTERS,
   SCP_RSYNC_VALUE_FLAGS,
   SCRIPT_INTERPRETER_PROGRAMS,
   SEARCH_VALUE_FLAGS,
@@ -461,6 +524,7 @@ export {
   SHORT_CODE_LOAD_RUNNERS,
   UNIVERSAL_CODE_LOAD_LONG_FLAGS,
   UNQUOTED_GLOB_OR_TILDE_RE,
+  VERIFY_SCRIPT_RE,
   WGET_OUTBOUND_LONG_FLAGS,
   ZERO_LOCAL_READ_SEGMENTS
 }

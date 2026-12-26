@@ -1,12 +1,13 @@
-import type {
-  ChatUserMessage,
-  ContextMeasurement,
-  PermissionMode,
-  SteeringReceipt,
-  ThinkingSelection,
-  ToolPermissionData,
-  TurnStartRequest
+import {
+  type ChatUserMessage,
+  type ContextMeasurement,
+  type SessionExecutionModes,
+  type SteeringReceipt,
+  type ThinkingSelection,
+  type ToolPermissionData,
+  type TurnStartRequest
 } from '@mico/protocol'
+import { applyCodeModeEvent } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import type { ChatTransport, UIMessageChunk } from 'ai'
@@ -54,7 +55,7 @@ type ApprovalTransportEvent =
 type ElectronChatTransportOptions = {
   sessionId: string
   getThinkingEffort: () => ThinkingSelection
-  getPermissionMode?: () => PermissionMode
+  getExecutionModes?: () => SessionExecutionModes | undefined
   getRetryRunId?: () => string | undefined
   onStatusChange?: (status: TurnTransportStatus) => void
   onApproval?: (event: ApprovalTransportEvent) => void
@@ -74,7 +75,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   readonly #api: ChatAPI
   readonly #sessionId: string
   readonly #getThinkingEffort: () => ThinkingSelection
-  readonly #getPermissionMode: () => PermissionMode
+  readonly #getExecutionModes?: () => SessionExecutionModes | undefined
   readonly #getRetryRunId: () => string | undefined
   readonly #onStatusChange?: ElectronChatTransportOptions['onStatusChange']
   readonly #onApproval?: ElectronChatTransportOptions['onApproval']
@@ -89,7 +90,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     {
       sessionId,
       getThinkingEffort,
-      getPermissionMode = () => 'default',
+      getExecutionModes,
       getRetryRunId = () => undefined,
       onStatusChange,
       onApproval,
@@ -103,7 +104,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     this.#api = api
     this.#sessionId = sessionId
     this.#getThinkingEffort = getThinkingEffort
-    this.#getPermissionMode = getPermissionMode
+    this.#getExecutionModes = getExecutionModes
     this.#getRetryRunId = getRetryRunId
     this.#onStatusChange = onStatusChange
     this.#onApproval = onApproval
@@ -135,7 +136,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
         ? FOLLOW_UP_PREFIX + parseFollowUpId(options.body.followUpId)
         : crypto.randomUUID()
     const thinkingEffort = this.#getThinkingEffort()
-    const permissionMode = this.#getPermissionMode()
+    const executionModes = this.#getExecutionModes?.()
     let stop: (() => void) | undefined
 
     return new ReadableStream<UIMessageChunk>({
@@ -209,6 +210,10 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             this.#onContextMeasurement?.(event.measurement)
             return
           }
+          if (event.type === 'code-mode') {
+            applyCodeModeEvent(event.event)
+            return
+          }
           if (event.type === 'chunk') {
             this.#onStatusChange?.({ type: 'streaming' })
             if (event.chunk.type === 'data-tool-permission') {
@@ -235,6 +240,10 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             return
           }
 
+          // Worker progress is delivered separately via agents.onEvent. Keep the
+          // parent subscribed for pending approvals and subsequent tool results.
+          if (event.type !== 'finish' && event.type !== 'error' && event.type !== 'cancelled')
+            return
           // Terminal events must not discard the last batched text delta.
           flushPendingTextDelta()
           stop?.()
@@ -280,8 +289,11 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             sessionId: this.#sessionId,
             requestId,
             userMessage: toLatestUserMessage(options.messages),
-            thinkingEffort,
-            permissionMode
+            thinkingEffort
+          }
+          if (executionModes) {
+            request.sandboxMode = executionModes.sandboxMode
+            request.approvalMode = executionModes.approvalMode
           }
           if (options.trigger === 'regenerate-message') {
             const retryRunId = this.#getRetryRunId()

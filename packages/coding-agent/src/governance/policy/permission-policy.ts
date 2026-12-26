@@ -1,14 +1,64 @@
-import type { PermissionMode } from '@mico/protocol'
+import { type ApprovalMode, usesAutomaticReview } from '@mico/protocol'
 
 import type { ActiveBashSandbox, ToolOperation } from '../../ports/tool-contract'
-import type { WorkspacePath } from '../../workspace/fs/path-policy'
+import { isTier0ProtectedRelativePath, type WorkspacePath } from '../../workspace/fs/path-policy'
+import { isKernelContainedForWorkspaceBash, type SandboxPosture } from '../sandbox/sandbox-posture'
 
 type PermissionPolicyOptions = {
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
+  sandboxPosture?: SandboxPosture
   autoAllowSafeCommands?: boolean
   protectSensitiveReads?: boolean
   activeSandbox?: ActiveBashSandbox
   deniedReadPaths?: readonly string[]
+}
+
+function resolveApprovalMode(options: PermissionPolicyOptions): ApprovalMode {
+  return options.approvalMode ?? 'ask'
+}
+
+function hasTier0OwnedPath(ownedPaths: readonly string[]): boolean {
+  return ownedPaths.some((ownedPath) => isTier0ProtectedRelativePath(ownedPath))
+}
+
+// A narrower mode or a mandatory hook takes precedence over every source of
+// automatic approval, including grants issued before the mode changed.
+function requiresPerCallApproval(
+  operation: ToolOperation,
+  options: PermissionPolicyOptions,
+  hookAskReason?: string
+): boolean {
+  if (hookAskReason !== undefined || operation.kind === 'unknown') return true
+  if (options.approvalMode === 'plan') {
+    return (
+      operation.kind !== 'read-only' &&
+      operation.kind !== 'file-read' &&
+      !(operation.kind === 'command' && operation.intent === 'read_only')
+    )
+  }
+  return (
+    options.sandboxPosture?.mode === 'read-only' &&
+    (operation.kind === 'file-write' || operation.kind === 'delegate-writable')
+  )
+}
+
+function hasWorkspaceContainment(options: PermissionPolicyOptions): boolean {
+  return (
+    (options.activeSandbox === undefined ||
+      options.activeSandbox === options.sandboxPosture?.engine) &&
+    isKernelContainedForWorkspaceBash(options.sandboxPosture)
+  )
+}
+
+// Test and build commands execute project code. Preserve the legacy opt-in for
+// headless hosts that supply their own executor without reporting a posture.
+function canReviewVerification(mode: ApprovalMode, options: PermissionPolicyOptions): boolean {
+  return (
+    hasWorkspaceContainment(options) ||
+    (!usesAutomaticReview(mode) &&
+      options.sandboxPosture === undefined &&
+      options.activeSandbox === undefined)
+  )
 }
 
 function canAutoApprove(
@@ -17,31 +67,64 @@ function canAutoApprove(
   options: PermissionPolicyOptions,
   hookAskReason?: string
 ): boolean {
-  if (hookAskReason !== undefined) return false
-  if (operation.kind === 'read-only') return true
-  if (operation.kind === 'file-read') {
-    if (target?.isDeniedRead) return false
-    return !(options.protectSensitiveReads && target?.isSensitiveCredential)
+  if (requiresPerCallApproval(operation, options, hookAskReason)) return false
+  if (target?.isDeniedRead) return false
+  if (operation.kind === 'file-write' && (target?.isHardLocked || target?.isSensitiveCredential)) {
+    return false
   }
+  if (operation.kind === 'command' && operation.intent === 'dangerous') return false
   if (
-    options.permissionMode === 'acceptEdits' &&
-    operation.kind === 'file-write' &&
-    !target?.isProtected
+    operation.kind === 'file-read' &&
+    options.protectSensitiveReads &&
+    target?.isSensitiveCredential
   ) {
-    return true
+    return false
   }
-  return Boolean(
-    options.autoAllowSafeCommands &&
-      operation.kind === 'command' &&
-      (operation.intent === 'read_only' || operation.intent === 'workspace_verify')
-  )
+
+  if (operation.kind === 'read-only') return true
+  if (operation.kind === 'file-read') return true
+
+  const mode = resolveApprovalMode(options)
+
+  if (mode === 'plan') {
+    return operation.kind === 'command' && operation.intent === 'read_only'
+  }
+
+  const automatic = usesAutomaticReview(mode)
+  if (operation.kind === 'file-write') {
+    return automatic && !target?.isProtected
+  }
+  if (operation.kind === 'command') {
+    const allowSafe = automatic || options.autoAllowSafeCommands === true
+    if (operation.intent === 'read_only') return allowSafe
+    if (operation.intent === 'workspace_verify') {
+      return allowSafe && canReviewVerification(mode, options)
+    }
+    return (
+      mode === 'turbo' &&
+      operation.intent === 'standard' &&
+      options.sandboxPosture?.mode === 'workspace-write' &&
+      hasWorkspaceContainment(options)
+    )
+  }
+  if (operation.kind === 'delegate-writable') {
+    return (
+      mode === 'turbo' &&
+      options.sandboxPosture?.mode === 'workspace-write' &&
+      hasWorkspaceContainment(options) &&
+      !hasTier0OwnedPath(operation.ownedPaths)
+    )
+  }
+
+  return false
 }
 
 /**
  * Hardline Floor: determines whether an operation that was not auto-approved
  * may be evaluated by an optional permission classifier before prompting the user.
- * Never delegates hook-escalated calls, protected/sensitive writes, denied or
- * protected sensitive reads, or dangerous commands.
+ * Unblocks Tier-1 manifest writes (`package.json`, `Cargo.toml`, `Makefile`, `.github/**`,
+ * `AGENTS.md`, `DESIGN.md`) while keeping Tier-0 (`isHardLocked`), sensitive credentials,
+ * denied reads, hook-escalated calls, and dangerous commands strictly off-limits.
  */
 function canDelegateToClassifier(
   operation: ToolOperation,
@@ -49,7 +132,21 @@ function canDelegateToClassifier(
   options: PermissionPolicyOptions,
   hookAskReason?: string
 ): boolean {
-  if (hookAskReason !== undefined) return false
+  if (requiresPerCallApproval(operation, options, hookAskReason)) return false
+  const mode = resolveApprovalMode(options)
+  // Headless callers may inject an explicit reviewer without selecting a mode.
+  // An explicitly narrowed mode must take precedence over an inherited reviewer.
+  if (options.approvalMode !== undefined && !usesAutomaticReview(mode)) return false
+  if (operation.kind === 'command' && operation.intent === 'workspace_verify') {
+    return canReviewVerification(mode, options)
+  }
+  if (
+    usesAutomaticReview(mode) &&
+    (operation.kind === 'command' || operation.kind === 'delegate-writable') &&
+    !hasWorkspaceContainment(options)
+  ) {
+    return false
+  }
   if (
     operation.kind === 'file-read' &&
     Boolean(
@@ -60,11 +157,14 @@ function canDelegateToClassifier(
   }
   if (
     operation.kind === 'file-write' &&
-    Boolean(target?.isProtected || target?.isSensitiveCredential || target?.isDeniedRead)
+    Boolean(target?.isHardLocked || target?.isSensitiveCredential || target?.isDeniedRead)
   ) {
     return false
   }
   if (operation.kind === 'command' && operation.intent === 'dangerous') {
+    return false
+  }
+  if (operation.kind === 'delegate-writable' && hasTier0OwnedPath(operation.ownedPaths)) {
     return false
   }
   return true
@@ -74,50 +174,61 @@ function formatCommandApprovalReason(
   activeSandbox: ActiveBashSandbox | undefined,
   riskNotice: string | undefined
 ): string {
-  let base: string
-  if (activeSandbox === 'seatbelt') {
-    base =
-      'This command runs inside the macOS Seatbelt sandbox (writes restricted to this workspace and temporary directories).'
-  } else if (activeSandbox === 'bwrap') {
-    base =
-      'This command runs inside the Linux bubblewrap sandbox (writes restricted to this workspace and temporary directories).'
-  } else {
-    base =
-      'This command runs on your computer without a sandbox and may access files outside this workspace.'
-  }
-  return riskNotice ? `${base} Risk notice: ${riskNotice}` : base
+  const sandbox =
+    activeSandbox === 'seatbelt'
+      ? 'macOS Seatbelt'
+      : activeSandbox === 'bwrap'
+        ? 'Linux bubblewrap'
+        : undefined
+  const base = sandbox
+    ? `Runs in the ${sandbox} sandbox.`
+    : 'Runs without a sandbox and can access files outside this workspace.'
+  return riskNotice ? `${base} ${riskNotice}` : base
 }
 
 function buildApprovalReason(
   operation: ToolOperation,
   target: WorkspacePath | undefined,
   hookAskReason?: string,
-  options?: Pick<PermissionPolicyOptions, 'activeSandbox'>
+  options?: Pick<PermissionPolicyOptions, 'activeSandbox' | 'sandboxPosture'>
 ): string {
+  const hook = hookAskReason?.trim()
   if (operation.kind === 'mcp') {
-    return [
-      'This sends the arguments to an external MCP server. It may access data or make changes outside the workspace.',
-      hookAskReason?.trim()
-    ]
-      .filter(Boolean)
-      .join(' ')
+    const base =
+      'Sends arguments to an MCP server that may read or change data outside this workspace.'
+    return hook ? `${base} ${hook}` : base
   }
-
-  return (
-    (hookAskReason !== undefined
-      ? hookAskReason.trim() || 'A beforeToolCall hook requires your approval.'
-      : undefined) ??
-    (operation.kind === 'command'
-      ? formatCommandApprovalReason(options?.activeSandbox, operation.riskNotice)
-      : operation.kind === 'file-read'
-        ? 'This operation reads a sensitive credential file and requires your approval.'
-        : operation.kind === 'memory-write'
-          ? `This operation changes persistent ${operation.scope} memory and requires your approval.`
-          : target?.isProtected
-            ? 'This operation changes a protected configuration path and requires your approval.'
-            : 'This operation changes workspace files and requires your approval.')
-  )
+  if (operation.kind === 'command') {
+    const engine =
+      options?.sandboxPosture?.mode === 'full-access'
+        ? 'none'
+        : (options?.activeSandbox ?? options?.sandboxPosture?.engine)
+    const base = formatCommandApprovalReason(engine, operation.riskNotice)
+    return hook ? `${base} ${hook}` : base
+  }
+  if (hookAskReason !== undefined) return hook || 'A beforeToolCall hook requires your approval.'
+  switch (operation.kind) {
+    case 'file-read':
+      return 'Reads a sensitive credential file.'
+    case 'memory-write':
+      return `Updates persistent ${operation.scope} memory.`
+    case 'delegate-writable':
+      return `Lets the ${operation.role} agent edit ${operation.ownedPaths.join(', ') || 'workspace files'}.`
+    case 'file-write':
+      if (target?.isSensitiveCredential) return 'Changes a file that may contain credentials.'
+      return target?.isProtected ? 'Changes a protected project file.' : 'Changes workspace files.'
+    case 'read-only':
+      return 'Reads workspace data.'
+    case 'unknown':
+      return 'The effects of this tool are unknown.'
+  }
 }
 
 export type { PermissionPolicyOptions }
-export { buildApprovalReason, canAutoApprove, canDelegateToClassifier }
+export {
+  buildApprovalReason,
+  canAutoApprove,
+  canDelegateToClassifier,
+  requiresPerCallApproval,
+  resolveApprovalMode
+}

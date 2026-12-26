@@ -264,4 +264,51 @@ describe('createDesktopApi', () => {
     stopThird()
     expect(fake.listenerCount(IpcChannel.Providers_FlushDraft)).toBe(0)
   })
+
+  it('user calls preload agents invoke and event APIs when monitoring subagents, then channels forward and listeners detach cleanly', async () => {
+    const fake = createFakeTransport()
+    fake.invoke.mockResolvedValueOnce(ipcOk([])).mockResolvedValueOnce(
+      ipcOk({
+        runId: 'srun-1',
+        workerId: 'worker-1',
+        mode: 'wrap_up',
+        state: 'completed'
+      })
+    )
+    const api = createDesktopApi(fake.transport, 'darwin')
+
+    await expect(api.agents.listRuns({ sessionId: 'session-1' })).resolves.toEqual([])
+    await expect(
+      api.agents.wrapUp({ sessionId: 'session-1', runId: 'srun-1', reason: 'done' })
+    ).resolves.toMatchObject({ runId: 'srun-1', mode: 'wrap_up', state: 'completed' })
+
+    expect(fake.invoke).toHaveBeenNthCalledWith(1, IpcChannel.Agents_ListRuns, {
+      sessionId: 'session-1'
+    })
+    expect(fake.invoke).toHaveBeenNthCalledWith(2, IpcChannel.Agents_WrapUp, {
+      sessionId: 'session-1',
+      runId: 'srun-1',
+      reason: 'done'
+    })
+
+    const received: Array<IpcEventPayload<IpcChannel.Agents_Event>> = []
+    const stop = api.agents.onEvent((event) => received.push(event))
+    const frame: IpcEventPayload<IpcChannel.Agents_Event> = {
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      stream: 'output',
+      step: 1,
+      delta: 'Checking files...',
+      timestamp: 1_000
+    }
+    fake.emitEvent(IpcChannel.Agents_Event, frame)
+    expect(received).toEqual([frame])
+
+    stop()
+    fake.emitEvent(IpcChannel.Agents_Event, frame)
+    expect(received).toHaveLength(1)
+    expect(fake.listenerCount(IpcChannel.Agents_Event)).toBe(0)
+  })
 })

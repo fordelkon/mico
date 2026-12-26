@@ -1,6 +1,6 @@
 import type { ModelReasoningCapabilities } from '@mico/protocol'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import { resetWorkspaceStoreForTests } from '@renderer/stores'
+import { resetApprovalGrantsStoreForTests, resetWorkspaceStoreForTests } from '@renderer/stores'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -19,13 +19,25 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
     checkpointEventId: 'checkpoint-1'
   }))
   readonly cancelCompact = vi.fn<SessionsAPI['cancelCompact']>(async () => {})
-  readonly createSession = vi.fn<SessionsAPI['create']>(async (_input: { title: string }) => ({
+  readonly createSession = vi.fn<SessionsAPI['create']>(async (input) => ({
     id: 'session-new',
     title: 'New chat',
     defaultProfile: null,
+    sandboxMode: input.sandboxMode ?? 'workspace-write',
+    approvalMode: input.approvalMode ?? 'ask',
     createdAt: 1,
     updatedAt: 1,
     lastActivityAt: 1
+  }))
+  readonly setExecutionModes = vi.fn<SessionsAPI['setExecutionModes']>(async (input) => ({
+    id: input.sessionId,
+    title: 'Saved chat',
+    defaultProfile: null,
+    sandboxMode: input.sandboxMode ?? 'workspace-write',
+    approvalMode: input.approvalMode ?? 'ask',
+    createdAt: 1,
+    updatedAt: 4,
+    lastActivityAt: 2
   }))
   readonly addProjectFromDialog = vi.fn<WorkspacesAPI['addFromDialog']>(async () => ({
     id: 'project-1',
@@ -88,6 +100,8 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
         canRetry: true
       },
       defaultProfile: null,
+      sandboxMode: 'workspace-write' as const,
+      approvalMode: 'ask' as const,
       createdAt: 1,
       updatedAt: 2,
       lastActivityAt: 2,
@@ -110,6 +124,7 @@ class FakeWorkspaceChatAPI extends FakeChatAPI {
     }),
     setThinkingEffort: async (): Promise<void> => {},
     setModelEntry: async (): Promise<void> => {},
+    setExecutionModes: (input) => this.setExecutionModes(input),
     onTitleUpdated: (listener: (update: { sessionId: string; title: string }) => void) => {
       this.titleListeners.add(listener)
       return () => this.titleListeners.delete(listener)
@@ -164,12 +179,14 @@ function renderWorkspaceState(configure?: (api: FakeWorkspaceChatAPI) => void) {
 
 beforeEach(() => {
   resetWorkspaceStoreForTests()
+  resetApprovalGrantsStoreForTests()
 })
 
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
   resetWorkspaceStoreForTests()
+  resetApprovalGrantsStoreForTests()
 })
 
 describe('useChatWorkspaceState', () => {
@@ -834,7 +851,12 @@ describe('useChatWorkspaceState', () => {
       await result.current.responses.sendMessage({ text: 'Hello', documents: [] })
     })
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
-    expect(api.createSession).toHaveBeenCalledWith({ title: 'New chat', projectId: 'project-two' })
+    expect(api.createSession).toHaveBeenCalledWith({
+      title: 'New chat',
+      projectId: 'project-two',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask'
+    })
   })
 
   it('user leaves a conversation when its model refresh callback resumes, then the current capabilities stay selected', async () => {
@@ -874,54 +896,144 @@ describe('useChatWorkspaceState', () => {
     expect(result.current.session.thinkingEffort).toBe('none')
   })
 
-  it('user enables automatic edits when a draft is open, then only the new chat accepts edits', async () => {
+  it('user chooses Auto when a draft is open, then only the new chat accepts edits', async () => {
     const { api, result } = renderWorkspaceState()
     const agentsPrefs = renderHook(() => usePreferences('agents'))
     await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
-    expect(result.current.session.permissionMode).toBe('default')
+    expect(result.current.session.approvalMode).toBe('ask')
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
-    await waitFor(() => expect(result.current.session.permissionMode).toBe('acceptEdits'))
+    await waitFor(() => expect(result.current.session.approvalMode).toBe('auto'))
     await act(async () => {
       await result.current.responses.sendMessage({ text: 'Update the notes', documents: [] })
     })
-    await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits'))
+    await waitFor(() => expect(api.startedRequests[0]?.approvalMode).toBe('auto'))
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'default' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'ask' })
     })
-    expect(result.current.session.permissionMode).toBe('acceptEdits')
+    expect(result.current.session.approvalMode).toBe('auto')
 
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
     act(() => result.current.session.selectConversation('session-1'))
     await waitFor(() =>
       expect(result.current.session.activeSession?.conversationId).toBe('session-1')
     )
-    expect(result.current.session.permissionMode).toBe('default')
+    expect(result.current.session.approvalMode).toBe('ask')
   })
 
-  it('user chooses Ask in a draft when defaults change, then the request still asks before edits', async () => {
+  it('user chooses Request in a draft when defaults change, then the request still asks before edits', async () => {
     const { api, result } = renderWorkspaceState()
     const agentsPrefs = renderHook(() => usePreferences('agents'))
     await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
-    act(() => result.current.session.setPermissionMode('default'))
+    act(() => result.current.session.setExecutionModes({ approvalMode: 'ask' }))
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'default' })
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'ask' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
     await act(async () => {
       await result.current.responses.sendMessage({ text: 'Review the notes', documents: [] })
     })
-    await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('default'))
+    await waitFor(() => expect(api.startedRequests[0]?.approvalMode).toBe('ask'))
     act(() => result.current.session.startNewChat())
-    expect(result.current.session.permissionMode).toBe('acceptEdits')
+    expect(result.current.session.approvalMode).toBe('auto')
     act(() => result.current.session.selectConversation('session-new'))
-    expect(result.current.session.permissionMode).toBe('default')
+    expect(result.current.session.approvalMode).toBe('ask')
+  })
+
+  it('user reopens a saved chat when execution modes were persisted, then sandbox and approval modes hydrate without resetting', async () => {
+    const { api, result } = renderWorkspaceState((fake) => {
+      const load = fake.sessions.load
+      fake.sessions.load = async (id) => ({
+        ...(await load(id)),
+        recovery: null,
+        sandboxMode: 'read-only',
+        approvalMode: 'plan'
+      })
+    })
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+    )
+    expect(result.current.session.sandboxMode).toBe('read-only')
+    expect(result.current.session.approvalMode).toBe('plan')
+
+    await act(async () => {
+      result.current.session.setExecutionModes({
+        sandboxMode: 'workspace-write',
+        approvalMode: 'auto'
+      })
+    })
+    expect(api.setExecutionModes).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'auto'
+    })
+    expect(result.current.session.sandboxMode).toBe('workspace-write')
+    expect(result.current.session.approvalMode).toBe('auto')
+
+    await act(async () => {
+      await result.current.responses.sendMessage({ text: 'Check modes', documents: [] })
+    })
+    await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    expect(api.startedRequests[0]).toMatchObject({
+      sandboxMode: 'workspace-write',
+      approvalMode: 'auto'
+    })
+  })
+
+  it('user opens a legacy session without saved modes when preferences customize defaults, then preference defaults apply instead of hardcoded ask', async () => {
+    const { result } = renderWorkspaceState((fake) => {
+      const load = fake.sessions.load
+      fake.sessions.load = async (id) => {
+        const loaded = await load(id)
+        const { sandboxMode: _s, approvalMode: _a, ...legacy } = loaded
+        return { ...legacy, recovery: null }
+      }
+    })
+    const agentsPrefs = renderHook(() => usePreferences('agents'))
+    await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
+    await act(async () => {
+      await agentsPrefs.result.current.patch({
+        defaultSandboxMode: 'read-only',
+        defaultApprovalMode: 'plan'
+      })
+    })
+    await waitFor(() => {
+      expect(result.current.session.sandboxMode).toBe('read-only')
+      expect(result.current.session.approvalMode).toBe('plan')
+    })
+
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+    )
+    expect(result.current.session.sandboxMode).toBe('read-only')
+    expect(result.current.session.approvalMode).toBe('plan')
+  })
+
+  it('user changes execution modes on a saved chat when persistence fails, then modes roll back with an error message', async () => {
+    const { result } = renderWorkspaceState((fake) => {
+      fake.setExecutionModes.mockRejectedValueOnce(new Error('Disk full'))
+    })
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.session.activeSession?.conversationId).toBe('session-1')
+    )
+
+    await act(async () => {
+      result.current.session.setExecutionModes({ approvalMode: 'auto' })
+    })
+
+    await waitFor(() =>
+      expect(result.current.session.activationError).toMatch(/save.*execution modes/i)
+    )
+    expect(result.current.session.approvalMode).toBe('ask')
   })
 
   it('user changes thinking depth when a chat is open, then only new chats use the preference', async () => {
@@ -1129,7 +1241,12 @@ describe('useChatWorkspaceState', () => {
       )
     })
 
-    expect(api.createSession).toHaveBeenCalledWith({ title: 'New chat', projectId: 'project-2' })
+    expect(api.createSession).toHaveBeenCalledWith({
+      title: 'New chat',
+      projectId: 'project-2',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask'
+    })
   })
 
   it('user cannot send another turn when one is responding, then the send is declined', async () => {
@@ -1529,7 +1646,11 @@ describe('useChatWorkspaceState', () => {
 
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
     expect(api.createSession).toHaveBeenCalledOnce()
-    expect(api.createSession).toHaveBeenCalledWith({ title: 'New chat' })
+    expect(api.createSession).toHaveBeenCalledWith({
+      title: 'New chat',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask'
+    })
     expect(api.startedRequests[0]?.sessionId).toBe('session-new')
   })
 
@@ -1560,7 +1681,12 @@ describe('useChatWorkspaceState', () => {
     act(() => void result.current.responses.sendMessage({ text: 'Hello', documents: [] }))
 
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
-    expect(api.createSession).toHaveBeenCalledWith({ title: 'New chat', projectId: 'project-1' })
+    expect(api.createSession).toHaveBeenCalledWith({
+      title: 'New chat',
+      projectId: 'project-1',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask'
+    })
     expect(result.current.session.pendingProject).toMatchObject({ id: 'project-default' })
     expect(result.current.session.activeProject).toMatchObject({
       id: 'project-1',

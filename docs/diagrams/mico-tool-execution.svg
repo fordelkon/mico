@@ -1285,21 +1285,21 @@ opened. The complete license is preserved in
 
 
         <!-- Edge paths -->
-        <path data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="564,243;615.6,243" d="M 564 243 L 615.6 243" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="482,269;482,341" d="M 482 269 L 482 341" class="a-security" data-animate="edge" style="--step: 9;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="322,217;322,166;466,166;466,145" d="M 322 217 L 322 178 Q 322 166 334 166 L 460.75 166 Q 466 166 466 160.75 L 466 145" class="a-security" data-animate="edge" style="--step: 10;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="835.6,217;835.6,145" d="M 835.6 217 L 835.6 145" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="498,341;498,269" d="M 498 341 L 498 269" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="filter" data-edge-to="batch" data-edge-label="Eligible" data-edge-key="5" data-edge-id="dispatch" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="48,119;20,119;20,243;68,243" d="M 48 119 L 32 119 Q 20 119 20 131 L 20 231 Q 20 243 32 243 L 68 243" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="batch" data-edge-to="review" data-edge-key="6" data-edge-id="inspect" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="228,243;260,243" d="M 228 243 L 260 243" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="731.6,243;773.6,243" d="M 731.6 243 L 773.6 243" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="907.6,119;964,119" d="M 907.6 119 L 964 119" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="review" data-edge-to="policy" data-edge-key="9" data-edge-id="prepare" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="384,243;416,243" d="M 384 243 L 416 243" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="907.6,367;972,367" d="M 907.6 367 L 972 367" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="490,217;490,145" d="M 490 217 L 490 145" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="560,119;763.6,119" d="M 560 119 L 763.6 119" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="564,243;615.6,243" d="M 564 243 L 615.6 243" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask" data-edge-authored-index="7" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="482,269;482,341" d="M 482 269 L 482 341" class="a-security" data-animate="edge" style="--step: 9;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="322,217;322,166;466,166;466,145" d="M 322 217 L 322 178 Q 322 166 334 166 L 460.75 166 Q 466 166 466 160.75 L 466 145" class="a-security" data-animate="edge" style="--step: 10;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="835.6,217;835.6,145" d="M 835.6 217 L 835.6 145" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision" data-edge-authored-index="8" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="498,341;498,269" d="M 498 341 L 498 269" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="filter" data-edge-to="batch" data-edge-label="Eligible" data-edge-key="5" data-edge-id="dispatch" data-edge-authored-index="0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="48,119;20,119;20,243;68,243" d="M 48 119 L 32 119 Q 20 119 20 131 L 20 231 Q 20 243 32 243 L 68 243" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="batch" data-edge-to="review" data-edge-key="6" data-edge-id="inspect" data-edge-authored-index="2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="228,243;260,243" d="M 228 243 L 260 243" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="731.6,243;773.6,243" d="M 731.6 243 L 773.6 243" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered" data-edge-authored-index="12" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="907.6,119;964,119" d="M 907.6 119 L 964 119" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="review" data-edge-to="policy" data-edge-key="9" data-edge-id="prepare" data-edge-authored-index="4" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="384,243;416,243" d="M 384 243 L 416 243" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry" data-edge-authored-index="14" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="907.6,367;972,367" d="M 907.6 367 L 972 367" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="490,217;490,145" d="M 490 217 L 490 145" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="560,119;763.6,119" d="M 560 119 L 763.6 119" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="execute" data-edge-to="unknown" data-edge-label="Missing result on recovery" data-edge-key="13" data-edge-id="unresolved" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="835.6,269;835.6,341" d="M 835.6 269 L 835.6 341" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="248,112;420,112" d="M 248 112 L 420 112" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold" data-edge-authored-index="1" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="248,112;420,112" d="M 248 112 L 420 112" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
 
         <!-- Nodes -->
         <g id="node-filter" data-node-id="filter" data-node-label="Record step, filter calls" tabindex="0" role="button" aria-label="Focus Record step, filter calls, prepareToolBatch, Model loop and journal › Select and group calls" aria-pressed="false" data-node-kind="backend" data-node-sublabel="prepareToolBatch" data-node-context="Model loop and journal › Select and group calls" data-node-card="">
@@ -1443,49 +1443,49 @@ opened. The complete license is preserved in
         </g>
 
         <!-- Edge labels -->
-        <g data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow">
+        <g data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow" data-edge-authored-index="6">
           <rect x="568" y="221" width="43.6" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="589.8" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">Allowed</text>
         </g>
-        <g data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask">
+        <g data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask" data-edge-authored-index="7">
           <rect x="444" y="295" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="459" y="305" class="t-edge-security" font-size="8" text-anchor="middle">Ask</text>
         </g>
-        <g data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked">
+        <g data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked" data-edge-authored-index="3">
           <rect x="362.6" y="146" width="62.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="394" y="156" class="t-edge-security" font-size="8" text-anchor="middle">Hook blocks</text>
         </g>
-        <g data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete">
+        <g data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete" data-edge-authored-index="10">
           <rect x="843.6" y="171" width="86.8" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="887" y="181" class="t-edge-emphasis" font-size="8" text-anchor="middle">Success or error</text>
         </g>
-        <g data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision">
+        <g data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision" data-edge-authored-index="8">
           <rect x="506.00000000000006" y="295" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
           <text x="530.2" y="305" class="t-edge-dashed" font-size="8" text-anchor="middle">Decision</text>
         </g>
-        <g data-edge-from="filter" data-edge-to="batch" data-edge-label="Eligible" data-edge-key="5" data-edge-id="dispatch">
+        <g data-edge-from="filter" data-edge-to="batch" data-edge-label="Eligible" data-edge-key="5" data-edge-id="dispatch" data-edge-authored-index="0">
           <rect x="22.000000000000004" y="158.5" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="46.2" y="168.5" class="t-edge-emphasis" font-size="8" text-anchor="middle">Eligible</text>
         </g>
 
-        <g data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke">
+        <g data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="9">
           <rect x="735.6" y="221" width="34" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="752.6" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">Saved</text>
         </g>
-        <g data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered">
+        <g data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered" data-edge-authored-index="12">
           <rect x="911.5999999999999" y="97" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="935.8" y="107" class="t-edge-emphasis" font-size="8" text-anchor="middle">All done</text>
         </g>
 
-        <g data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry">
+        <g data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry" data-edge-authored-index="14">
           <rect x="920.4" y="347" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="939.8" y="357" class="t-edge-security" font-size="8" text-anchor="middle">Unsafe</text>
         </g>
-        <g data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject">
+        <g data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="5">
           <rect x="497.99999999999994" y="171" width="91.6" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="543.8" y="181" class="t-edge-security" font-size="8" text-anchor="middle">Invalid or denied</text>
         </g>
-        <g data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result">
+        <g data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result" data-edge-authored-index="11">
           <rect x="628" y="99" width="67.6" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="661.8" y="109" class="t-edge-security" font-size="8" text-anchor="middle">Error result</text>
         </g>
@@ -1493,7 +1493,7 @@ opened. The complete license is preserved in
           <rect x="768.2" y="295" width="134.8" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
           <text x="835.6" y="305" class="t-edge-dashed" font-size="8" text-anchor="middle">Missing result on recovery</text>
         </g>
-        <g data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold">
+        <g data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold" data-edge-authored-index="1">
           <rect x="257" y="92" width="154" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="334" y="102" class="t-edge-security" font-size="8" text-anchor="middle">Invalid, disabled or truncated</text>
         </g>

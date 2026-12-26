@@ -116,18 +116,21 @@ describe('permission requests', () => {
     expect(await pending).toEqual({ approved: false })
   })
 
-  it('user reviews a run when its policy withheld a session rule, then only a one-time choice is offered', async () => {
-    const approvals = new ToolApprovals()
-    const events: ToolPermissionData[] = []
-    const pending = approvals.requestOutcome(
-      { ...request, runId: 'run', input: { command: 'pnpm test' } },
-      new AbortController().signal,
-      (event) => events.push(event)
-    )
-    expect(events[0].suggestedSessionRule).toBeUndefined()
-    approvals.respond(request.ownerId, { approvalId: events[0].approvalId, decision: 'deny' })
-    expect(await pending).toEqual({ approved: false })
-  })
+  it.each([{ runId: 'run' }, { approvalMode: 'plan' }, { sandboxMode: 'read-only' }] as const)(
+    'user reviews a call when its policy withheld a session rule, then only a one-time choice is offered (%j)',
+    async (context) => {
+      const approvals = new ToolApprovals()
+      const events: ToolPermissionData[] = []
+      const pending = approvals.requestOutcome(
+        { ...request, ...context, input: { command: 'pnpm test' } },
+        new AbortController().signal,
+        (event) => events.push(event)
+      )
+      expect(events[0].suggestedSessionRule).toBeUndefined()
+      approvals.respond(request.ownerId, { approvalId: events[0].approvalId, decision: 'deny' })
+      expect(await pending).toEqual({ approved: false })
+    }
+  )
 
   it('user reviews a deep file when the rule label exceeds its limit, then one-time approval remains possible', async () => {
     const requests = new ToolApprovals()
@@ -457,5 +460,108 @@ describe('permission requests', () => {
     requests.respond('owner-1', { approvalId: expiredEvents[0].approvalId, decision: 'allow' })
     await expect(expiredPending).rejects.toThrow('expired before it could be decided')
     expect(durableStore.get(expiredEvents[0].approvalId)?.status).toBe('expired')
+  })
+
+  it('user approves with allow_grant when suggestedGrant is offered, then scope upgrades persist and mismatched or dangerous grants reject', async () => {
+    const requests = new ToolApprovals()
+    const digest = 'a'.repeat(64)
+    const events: ToolPermissionData[] = []
+
+    const pending = requests.requestOutcome(
+      {
+        ...request,
+        toolName: 'CallMcpTool',
+        input: { serverId: '00000000-0000-4000-8000-000000000001', tool: 'lookup', arguments: {} },
+        mcp: {
+          serverId: '00000000-0000-4000-8000-000000000001',
+          serverName: 'Notes',
+          target: 'https://notes.example/mcp',
+          schemaDigest: digest
+        },
+        sandboxMode: 'workspace-write',
+        approvalMode: 'ask',
+        containment: {
+          backend: 'seatbelt',
+          active: true,
+          networkPolicy: 'deny'
+        },
+        sourceSubagent: { subagentRunId: 'run-1', workerId: 'worker-1', role: 'explorer' },
+        classifierVerdict: {
+          decision: 'escalate',
+          rationale: 'External MCP write needs human review.'
+        },
+        suggestedGrant: {
+          scope: 'session',
+          matcherKind: 'mcp_tool',
+          matcherValue: '00000000-0000-4000-8000-000000000001:lookup',
+          label: 'Allow Notes.lookup',
+          schemaDigest: digest
+        }
+      },
+      new AbortController().signal,
+      (event) => events.push(event)
+    )
+
+    expect(events[0]).toMatchObject({
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask',
+      containment: { backend: 'seatbelt', active: true, networkPolicy: 'deny' },
+      sourceSubagent: { subagentRunId: 'run-1', workerId: 'worker-1', role: 'explorer' },
+      classifierVerdict: {
+        decision: 'escalate',
+        rationale: 'External MCP write needs human review.'
+      },
+      suggestedGrant: {
+        scope: 'session',
+        matcherKind: 'mcp_tool',
+        matcherValue: '00000000-0000-4000-8000-000000000001:lookup',
+        schemaDigest: digest
+      }
+    })
+
+    // Mismatched matcherValue or schemaDigest must be rejected while keeping approval pending.
+    expect(() =>
+      requests.respond('owner-1', {
+        approvalId: events[0].approvalId,
+        decision: 'allow_grant',
+        grant: {
+          scope: 'workspace',
+          matcherKind: 'mcp_tool',
+          matcherValue: '00000000-0000-4000-8000-000000000001:other'
+        }
+      })
+    ).toThrow(/does not match/i)
+    expect(() =>
+      requests.respond('owner-1', {
+        approvalId: events[0].approvalId,
+        decision: 'allow_grant',
+        grant: {
+          scope: 'workspace',
+          matcherKind: 'mcp_tool',
+          matcherValue: '00000000-0000-4000-8000-000000000001:lookup',
+          schemaDigest: 'b'.repeat(64)
+        }
+      })
+    ).toThrow(/schema digest/i)
+
+    // Scope can be chosen by the user while pinned schemaDigest is enforced.
+    requests.respond('owner-1', {
+      approvalId: events[0].approvalId,
+      decision: 'allow_grant',
+      grant: {
+        scope: 'workspace',
+        matcherKind: 'mcp_tool',
+        matcherValue: '00000000-0000-4000-8000-000000000001:lookup'
+      }
+    })
+    expect(await pending).toEqual({
+      approved: true,
+      grant: {
+        scope: 'workspace',
+        matcherKind: 'mcp_tool',
+        matcherValue: '00000000-0000-4000-8000-000000000001:lookup',
+        schemaDigest: digest
+      }
+    })
   })
 })

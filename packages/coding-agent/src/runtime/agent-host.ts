@@ -12,8 +12,9 @@ import type {
   ChatUserMessage,
   ContextMeasurement,
   ExecutionProfileSnapshot,
-  PermissionMode,
+  ApprovalMode,
   SteeringReceipt,
+  SubagentStreamEvent,
   TurnStartRequest,
   TurnStreamEvent
 } from '@mico/protocol'
@@ -28,7 +29,12 @@ import type {
   ToolCallPredicate
 } from '../tools/active-tools'
 import { type WorkspaceSnapshotRecord, WorkspaceSnapshotStore } from '../workspace/snapshot'
-import { CodingAgent, type CodingAgentOptions } from './coding-agent'
+import {
+  CodingAgent,
+  type CodingAgentOptions,
+  type SubagentControlRequest,
+  type SubagentControlResult
+} from './coding-agent'
 import {
   type CompactionAcceptedDetails,
   CompactionRefused,
@@ -47,7 +53,7 @@ type AgentHostCommand =
       readonly ownerId?: string
       readonly text?: string
       readonly userMessage?: ChatUserMessage
-      readonly permissionMode?: PermissionMode
+      readonly approvalMode?: ApprovalMode
       readonly thinkingEffort?: ThinkingSelection
       readonly validateResponse?: (text: string) => string | null
     }
@@ -104,6 +110,9 @@ type AgentHostCommand =
       readonly sessionId: string
       readonly thinkingEffort: ExecutionProfileSnapshot['thinkingEffort']
     }
+  | ({
+      readonly type: 'subagent.control'
+    } & SubagentControlRequest)
 
 type AgentHostSubmitResult =
   | { readonly type: 'turn.started'; readonly sessionId: string; readonly requestId: string }
@@ -111,6 +120,7 @@ type AgentHostSubmitResult =
   | { readonly type: 'turn.aborted'; readonly requestId: string }
   | { readonly type: 'session.compacted'; readonly outcome: SessionCompactionOutcome }
   | { readonly type: 'session.compact_cancelled'; readonly sessionId: string }
+  | { readonly type: 'subagent.controlled'; readonly outcome: SubagentControlResult }
   | { readonly type: 'ok' }
 
 type AgentHostEvent =
@@ -129,6 +139,13 @@ type AgentHostEvent =
       readonly sessionId: string
       readonly requestId: string
       readonly event: AgentEvent
+    }
+  | {
+      readonly seq: number
+      readonly timestamp: number
+      readonly type: 'subagent.event'
+      readonly sessionId: string
+      readonly event: SubagentStreamEvent
     }
   | {
       readonly seq: number
@@ -157,7 +174,7 @@ type AgentHostEvent =
 
 interface AgentSessionPromptOptions {
   signal?: AbortSignal
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
   thinkingEffort?: ThinkingSelection
   validateResponse?: (text: string) => string | null
 }
@@ -208,7 +225,7 @@ interface OpenAgentSessionOptions {
   title?: string
   tree?: SessionTree
   jsonlStore?: JsonlSessionStore
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
   thinkingEffort?: ThinkingSelection
   initialToolNames?: readonly string[]
   onStepContextMeasurement?: (measurement: ContextMeasurement, stepIndex: number) => void
@@ -372,6 +389,16 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
     })
   }
 
+  const unsubscribeSubagentEvents = agent.subscribeSubagentEvents((sessionId, event) => {
+    emitHostEvent({
+      seq: nextSeq(),
+      timestamp: now(),
+      type: 'subagent.event',
+      sessionId,
+      event
+    })
+  })
+
   const ensureMemoryStore = (): InMemorySessionStore => {
     if (!memoryStore) {
       throw new Error(
@@ -412,8 +439,8 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
             requestId,
             userMessage
           }
-          if (command.permissionMode !== undefined) {
-            request.permissionMode = command.permissionMode
+          if (command.approvalMode !== undefined) {
+            request.approvalMode = command.approvalMode
           }
           if (command.thinkingEffort !== undefined) {
             request.thinkingEffort = command.thinkingEffort
@@ -511,6 +538,12 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
           agent.setSessionThinkingEffort(command.sessionId, command.thinkingEffort)
           return { type: 'ok' }
         }
+
+        case 'subagent.control': {
+          const { type: _type, ...controlRequest } = command
+          const outcome = await agent.controlSubagent(controlRequest)
+          return { type: 'subagent.controlled', outcome }
+        }
       }
     },
 
@@ -532,7 +565,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
       const initialToolNames = sessionOptions.initialToolNames
         ? [...sessionOptions.initialToolNames]
         : []
-      const defaultPermissionMode = sessionOptions.permissionMode
+      const defaultApprovalMode = sessionOptions.approvalMode
       const defaultThinkingEffort = sessionOptions.thinkingEffort
       const ownsHost = sessionOptions.ownsHost === true
 
@@ -639,9 +672,9 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
             parts: [{ type: 'text', text }]
           }
         }
-        const permissionMode = promptOptions?.permissionMode ?? defaultPermissionMode
-        if (permissionMode !== undefined) {
-          request.permissionMode = permissionMode
+        const approvalMode = promptOptions?.approvalMode ?? defaultApprovalMode
+        if (approvalMode !== undefined) {
+          request.approvalMode = approvalMode
         }
         const thinkingEffort = promptOptions?.thinkingEffort ?? defaultThinkingEffort
         if (thinkingEffort !== undefined) {
@@ -1102,6 +1135,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
       try {
         await agent.drain()
       } finally {
+        unsubscribeSubagentEvents()
         agent.dispose()
         emitHostEvent({
           seq: nextSeq(),

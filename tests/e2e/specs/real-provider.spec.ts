@@ -35,14 +35,7 @@ test.describe('Real provider chat', () => {
               maxSteps: 4,
               maxTools: 3,
               research: { enabled: false },
-              permissions: {
-                autoClassify: {
-                  enabled: false,
-                  timeoutMs: 15000,
-                  maxConsecutiveDenials: 3,
-                  maxWindowDenials: 10
-                }
-              }
+              defaultApprovalMode: 'ask'
             },
             workspace: { discoverGuidance: false }
           })

@@ -4,9 +4,11 @@ import {
   type AgentHostCommand,
   type AgentHostEvent
 } from '../types/agent-host'
+import { CodeModeExecutionEventSchema } from './code-mode'
 import { createIpcResultSchema, SerializedIpcErrorSchema } from './ipc-result'
 import { PermissionResponseSchema, ToolPermissionDataSchema } from './permissions'
 import { SessionIdSchema, TurnRequestIdSchema, TurnSteerRequestSchema } from './session'
+import { SubagentControlCommandSchema, SubagentStreamEventSchema } from './subagent'
 import { TurnStartRequestSchema, TurnStreamEventSchema } from './turn'
 
 const AgentHostProtocolVersionSchema = z.literal(AGENT_HOST_PROTOCOL_VERSION)
@@ -40,6 +42,11 @@ const AgentHostCommandSchema = z.discriminatedUnion('type', [
     payload: PermissionResponseSchema
   }),
   z.strictObject({
+    type: z.literal('subagent.control'),
+    id: commandId,
+    payload: SubagentControlCommandSchema
+  }),
+  z.strictObject({
     type: z.literal('shutdown'),
     id: commandId,
     reason: z.string().trim().min(1).max(512).optional()
@@ -70,6 +77,16 @@ const AgentHostEventSchema: z.ZodType<AgentHostEvent> = z.discriminatedUnion('ty
     sessionId: SessionIdSchema,
     requestId: TurnRequestIdSchema,
     data: ToolPermissionDataSchema
+  }),
+  z.strictObject({
+    type: z.literal('subagent.event'),
+    sessionId: SessionIdSchema,
+    event: SubagentStreamEventSchema
+  }),
+  z.strictObject({
+    type: z.literal('code_mode.event'),
+    sessionId: SessionIdSchema,
+    event: CodeModeExecutionEventSchema
   }),
   z.strictObject({
     type: z.literal('host.error'),

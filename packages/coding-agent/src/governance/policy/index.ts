@@ -1,13 +1,62 @@
-export { computeToolInputSha256, isApprovalGranted } from './approval-format'
+export { canonicalizeJson, computeToolInputSha256, isApprovalGranted } from './approval-format'
 export * from './auto-classifier'
-export { authorizeTool, rememberDenials, validateModifiedToolOperation } from './evaluator'
+export { formatClassifierEscalation } from './classifier-gate'
+export {
+  authorizeTool,
+  buildToolApprovalRequest,
+  getMcpSchemaDigest,
+  getTurnDenials,
+  rememberDenials,
+  validateModifiedToolOperation
+} from './evaluator'
+export {
+  classifyIfcSink,
+  evaluateIfcSinkPolicy,
+  observeIfcTaintUpdate,
+  type ClassifyIfcSinkInput,
+  type EvaluateIfcSinkPolicyInput,
+  type IfcSinkClass,
+  type IfcSinkPolicyDecision,
+  type IfcTaintFlags,
+  type IfcTaintObservation
+} from './ifc-sink-policy'
+export {
+  createPausableBudgetTimer,
+  type PausableBudgetTimer,
+  type PausableBudgetTimerOptions
+} from './pausable-clock'
 export {
   buildApprovalReason,
   canAutoApprove,
   canDelegateToClassifier,
-  type PermissionPolicyOptions
+  type PermissionPolicyOptions,
+  requiresPerCallApproval,
+  resolveApprovalMode
 } from './permission-policy'
-export { extractSimpleBashTokens, SessionApprovalRules, suggestSessionRule } from './session-rules'
+export {
+  type AddSessionRuleOptions,
+  createAttenuatedSessionRules,
+  createReadOnlyGrantView,
+  extractSimpleBashTokens,
+  isReadOnlyGrantView,
+  normalizeBashPrefixGrantValue,
+  type ReadOnlyGrantViewOptions,
+  SessionApprovalRules,
+  suggestApprovalGrant,
+  suggestSessionRule
+} from './session-rules'
+export {
+  createInitialScopedTaintState,
+  type DeclassifyOnHumanBoundaryOptions,
+  declassifyOnHumanBoundary,
+  type EvaluateTaintSinkGateInput,
+  evaluateTaintSinkGate,
+  maxSensitivityTier,
+  type ObserveTaintAfterToolInput,
+  observeTaintAfterTool,
+  type ScopedTaintState,
+  type TaintSinkGateDecision
+} from './taint-gate'
 export {
   type AuthorizationAuditRecord,
   type AuthorizationDecisionKind,
@@ -18,6 +67,8 @@ export {
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolAuthorizationResult,
+  ToolClassifierBlockedError,
   ToolPermissionDeniedError,
+  type ToolPermissionGrantContext,
   type ToolPermissionOptions
 } from './types'

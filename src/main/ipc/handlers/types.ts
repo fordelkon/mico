@@ -57,6 +57,22 @@ interface IpcServices {
     >
   sessionHost: {
     manageSession?: SessionHost['manageSession']
+    updateExecutionModes?: SessionHost['updateExecutionModes']
+    listApprovalGrants?: SessionHost['listApprovalGrants']
+    revokeApprovalGrant?: SessionHost['revokeApprovalGrant']
+    revokeAllApprovalGrants?: SessionHost['revokeAllApprovalGrants']
+    getContainmentStatus?: SessionHost['getContainmentStatus']
+    onApprovalGrantsChanged?: SessionHost['onApprovalGrantsChanged']
+    listSubagentRuns?: SessionHost['listSubagentRuns']
+    getSubagentRunDetail?: SessionHost['getSubagentRunDetail']
+    steerSubagent?: SessionHost['steerSubagent']
+    wrapUpSubagent?: SessionHost['wrapUpSubagent']
+    abortSubagent?: SessionHost['abortSubagent']
+    resumeSubagent?: SessionHost['resumeSubagent']
+    inspectSubagentWorktreeDiff?: SessionHost['inspectSubagentWorktreeDiff']
+    mergeSubagentWorktree?: SessionHost['mergeSubagentWorktree']
+    discardSubagentWorktree?: SessionHost['discardSubagentWorktree']
+    subscribeSubagentEvents?: SessionHost['subscribeSubagentEvents']
     agent: Pick<
       SessionHost['agent'],
       | 'abortAllTurns'
@@ -90,6 +106,7 @@ interface IpcServices {
           | 'readArtifactPreview'
           | 'getSessionPlanState'
           | 'toolRecovery'
+          | 'updateExecutionModes'
         >
       >
     respondToPermission: SessionHost['respondToPermission']

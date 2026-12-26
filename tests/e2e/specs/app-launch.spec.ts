@@ -13,6 +13,12 @@ test.describe('App launch', () => {
     }))
     expect(capabilities).toEqual({ genericElectronBridge: false, platform: process.platform })
 
+    await expect
+      .poll(() =>
+        electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMaximized())
+      )
+      .toBe(true)
+
     const bounds = await electronApp.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0]
       return window?.getBounds()

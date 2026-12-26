@@ -109,16 +109,35 @@ class SessionActions {
         this.agent.clearSessionState(sessionId)
         break
       }
-      case 'add':
-        runtime.recordConstraint({ sessionId, content: request.content, actor: 'user' })
+      case 'add': {
+        const constraint = runtime.recordConstraint({
+          sessionId,
+          content: request.content,
+          actor: 'user'
+        })
+        runtime.retainedIntents.record({
+          id: `constraint-${constraint.id}`,
+          sessionId,
+          kind: 'explicit_restriction',
+          content: request.content
+        })
         break
+      }
       case 'replace':
       case 'revoke':
         if (!runtime.listConstraints(sessionId).some((item) => item.id === request.id))
           throw new Error('This constraint changed. Refresh the plan.')
-        if (request.action === 'replace')
-          runtime.supersedeConstraint(sessionId, request.id, { content: request.content })
-        else runtime.revokeConstraint(sessionId, request.id)
+        if (request.action === 'replace') {
+          const replaced = runtime.supersedeConstraint(sessionId, request.id, {
+            content: request.content
+          })
+          runtime.retainedIntents.record({
+            id: `constraint-${replaced.id}`,
+            sessionId,
+            kind: 'explicit_restriction',
+            content: request.content
+          })
+        } else runtime.revokeConstraint(sessionId, request.id)
         break
       case 'unfold':
         if (

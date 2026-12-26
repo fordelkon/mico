@@ -86,7 +86,7 @@ const PresentationRefSchema = z.discriminatedUnion('type', [
     operation: z.enum(['created', 'replaced', 'unknown'])
   }),
   z.object({
-    type: z.enum(['bash', 'read', 'search']),
+    type: z.enum(['bash', 'read', 'search', 'code-program']),
     contentBlobDigest: z.string(),
     isTruncated: z.boolean()
   })

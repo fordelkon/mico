@@ -5,17 +5,22 @@ import type {
   ProviderUsage,
   ThinkingSelection
 } from '@mico/ai-providers'
-import type { ContextProjectionCompactionDecision } from '@mico/protocol'
+import type { CodeModeExecutionEvent, ContextProjectionCompactionDecision } from '@mico/protocol'
 import type { SessionTurnState } from '../session-runtime'
 import type { ObservationBackingStore } from '../../context/observations'
 import type { PreparedProviderInput } from '../../context/provider-input'
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { TurnMemory } from '../../memory/reference'
 import type {
+  CodeModeReplayStorePort,
+  CodeModeStorePort,
+  DeclassifySessionTaintPortOptions,
   StoredContextFold,
   StoredSessionConstraint,
   StoredSessionTaint,
   StoredSessionTaintUpdate,
+  SubagentEventSink,
+  SubagentRunStorePort,
   TurnRunHandle
 } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
@@ -33,6 +38,7 @@ type TurnContextOptions = Omit<
   | 'memory'
   | 'mcpTools'
   | 'observations'
+  | 'getForkContext'
   | 'getResearchForkContext'
   | 'includeTools'
 > & {
@@ -68,10 +74,17 @@ type TurnContextOptions = Omit<
   /** Optional getter for the pre-turn automatic compaction ROI decision. */
   getCompactionDecision?: () => ContextProjectionCompactionDecision | undefined
   sessionId?: string
+  turnId?: string
   sessionState?: SessionTurnState
+  subagentRunStore?: SubagentRunStorePort
+  subagentEventSink?: SubagentEventSink
+  codeModeStore?: CodeModeStorePort
+  codeModeReplay?: CodeModeReplayStorePort
+  onCodeModeEvent?: (event: CodeModeExecutionEvent) => void
   observationBackingStore?: ObservationBackingStore
   readSessionTaint?: () => StoredSessionTaint | null
   recordSessionTaint?: (update: StoredSessionTaintUpdate) => void
+  declassifySessionTaint?: (options?: DeclassifySessionTaintPortOptions) => void
   listConstraints?: () => readonly StoredSessionConstraint[]
   listContextFolds?: () => readonly StoredContextFold[]
   recordContextFold?: (fold: {
@@ -121,6 +134,7 @@ type PreparedTurnContext = {
   ) => void
   recordStepUsage: (usage: ProviderUsage | undefined) => void
   enableMidTurnSnip: () => void
+  latchBackgroundSubagentNotices: (history: readonly ChatProviderMessage[]) => void
 }
 
 interface CapturedTurnContext {

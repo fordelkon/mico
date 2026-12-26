@@ -21,6 +21,7 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
     const documents = []
     if (
       relative.startsWith('.claude/hooks/') ||
+      relative === '.claude/settings.json' ||
       relative.startsWith('.agents/skills/') ||
       ['AGENTS.md', 'CLAUDE.md'].includes(relative) ||
       relative === 'docs/agent-guide.md' ||
@@ -42,20 +43,17 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
       documents.push('docs/testing.md')
     }
     if (relative.endsWith('.css')) documents.push('docs/styling.md')
-    if (relative.startsWith('packages/ui/src/')) documents.push('packages/ui/README.md')
-    if (relative.startsWith('packages/ai-providers/src/')) {
-      documents.push('packages/ai-providers/README.md')
-    }
-    if (relative.startsWith('packages/agent-core/src/')) {
-      documents.push('packages/agent-core/README.md')
-    }
-    if (relative.startsWith('packages/coding-agent/src/')) {
-      documents.push('packages/coding-agent/README.md')
-    }
+    const owner = /^packages\/(ui|ai-providers|agent-core|coding-agent|protocol|eval)\/src\//.exec(
+      relative
+    )?.[1]
+    if (owner) documents.push(`packages/${owner}/README.md`)
+    if (relative.startsWith('scripts/eval/')) documents.push('packages/eval/README.md')
     if (relative.startsWith('tests/e2e/')) documents.push('tests/e2e/README.md')
     if (
       (/^(src\/|packages\/[^/]+\/src\/)/.test(relative) && /(^|\/)index\.ts$/.test(relative)) ||
       relative.startsWith('src/shared/ipc/') ||
+      relative === 'src/shared/IpcChannel.ts' ||
+      relative.startsWith('src/renderer/api/') ||
       /^scripts\/lint\/architecture(?:\.test)?\.mjs$/.test(relative) ||
       relative === 'eslint.config.mjs'
     ) {
@@ -64,6 +62,8 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
 
     const pending = []
     for (const document of new Set(documents)) {
+      // A direct read may be partial. Skip the echo without marking the whole document as seen.
+      if (input.tool_name === 'Read' && relative === document) continue
       const content = await readFile(path.join(root, document), 'utf8')
       const digest = createHash('sha256').update(`${root}\0${document}\0${content}`).digest('hex')
       const session = input.session_id

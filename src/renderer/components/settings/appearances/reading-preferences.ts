@@ -1,9 +1,4 @@
-import {
-  PERMISSION_MODES,
-  type PermissionMode,
-  THINKING_SELECTIONS,
-  type ThinkingSelection
-} from '@mico/protocol'
+import { THINKING_SELECTIONS, type ThinkingSelection } from '@mico/protocol'
 import type { LegacyPreferencesMigration } from '@shared/ipc/schemas/preferences'
 import * as React from 'react'
 import './reading-preferences.css'
@@ -286,10 +281,6 @@ const LEGACY_THINKING_DEPTHS: readonly ('last' | ThinkingSelection)[] = [
   ...THINKING_SELECTIONS
 ]
 
-function parsePermissionMode(value: JsonValue | undefined): PermissionMode | undefined {
-  return parseEnumValue(value, PERMISSION_MODES)
-}
-
 function parseLegacyThinkingDepth(
   value: JsonValue | undefined
 ): 'last' | ThinkingSelection | undefined {
@@ -312,10 +303,6 @@ function readLegacyReadingHostMigration(): LegacyReadingHostMigration {
     const hasDepth = Object.hasOwn(raw, 'thinkingDepth')
     if (!hasPerm && !hasDepth) return { hasLegacyKeys: false, payload: {} }
     const payload: LegacyPreferencesMigration = {}
-    if (hasPerm) {
-      const parsedPerm = parsePermissionMode(raw.defaultPermissionMode)
-      if (parsedPerm !== undefined) payload.defaultPermissionMode = parsedPerm
-    }
     if (hasDepth) {
       const parsedDepth = parseLegacyThinkingDepth(raw.thinkingDepth)
       if (parsedDepth !== undefined) payload.thinkingDepth = parsedDepth

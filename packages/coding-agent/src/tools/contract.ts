@@ -1,7 +1,9 @@
 import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
 import type { ToolErrorKind } from '@mico/agent-core'
+import type { CodeModeNamespace } from '@mico/protocol'
 
 import * as z from 'zod'
+import { toToolOutputJsonSchema } from '../governance/sandbox/code-mode/schema-to-ts'
 import type {
   BashCommandClassification,
   BashCommandIntent,
@@ -35,6 +37,15 @@ type ToolExecutionContext = {
 type ToolExecutionResult = {
   output: string
   details?: JsonValue
+  structuredContent?: JsonValue
+}
+
+type CodeModeToolMetadata = {
+  readonly namespace?: CodeModeNamespace
+  readonly method?: string
+  readonly hidden?: boolean
+  /** Discovery hint for tools whose read-only status is independent of input. Never grants access. */
+  readonly readOnly?: boolean
 }
 
 class ToolValidationError extends Error {
@@ -70,7 +81,7 @@ type ToolValidationFailure = { message: string }
  * (the parsed input, not just the tool), and semantic checks are layered above
  * schema conformance.
  */
-type AgentTool<Input> = {
+type AgentTool<Input, Output = JsonValue> = {
   name: string
   description: string
   /** Concise one-line capability summary for prompt assembly. */
@@ -83,10 +94,16 @@ type AgentTool<Input> = {
   maxHistoryOutputBytes?: number
   /** Single source of truth; declare with z.strictObject so unknown keys reject. */
   inputSchema: z.ZodType<Input>
+  /** Optional typed output schema projected into Code Mode `.d.ts` declarations. */
+  outputSchema?: z.ZodType<Output>
+  /** Optional pre-built output JSON Schema (overrides `outputSchema` projection). */
+  outputJsonSchema?: JsonObject
+  /** Optional Code Mode SDK namespace/method override or visibility flag. */
+  codeMode?: CodeModeToolMetadata
   /** Per-call parallel-safety. Receive the parsed input: the same tool can be safe for some inputs and not others. */
   isConcurrencySafe: (input: Input) => boolean
   /** Per-call effects for authorization; unclassified operations require approval. */
-  operation: (input: Input) => ToolOperation
+  operation: (input: Input) => ToolOperation | Promise<ToolOperation>
   /** Semantic validation beyond schema conformance; runs after safeParse, before execute. */
   validateInput?: (
     input: Input,
@@ -95,8 +112,11 @@ type AgentTool<Input> = {
   execute: (input: Input, context: ToolExecutionContext) => Promise<ToolExecutionResult>
 }
 /** An AgentTool with the safety annotations left to the fail-closed defaults. */
-type AgentToolDefinition<Input> = Omit<AgentTool<Input>, 'isConcurrencySafe' | 'operation'> &
-  Partial<Pick<AgentTool<Input>, 'isConcurrencySafe' | 'operation'>>
+type AgentToolDefinition<Input, Output = JsonValue> = Omit<
+  AgentTool<Input, Output>,
+  'isConcurrencySafe' | 'operation'
+> &
+  Partial<Pick<AgentTool<Input, Output>, 'isConcurrencySafe' | 'operation'>>
 
 // Fail closed: an unannotated tool runs serially and requires approval.
 // A missing annotation costs performance, never safety.
@@ -105,7 +125,9 @@ const SAFE_DEFAULTS = {
   operation: (): ToolOperation => ({ kind: 'unknown' })
 }
 
-function defineAgentTool<Input>(tool: AgentToolDefinition<Input>): AgentTool<Input> {
+function defineAgentTool<Input, Output = JsonValue>(
+  tool: AgentToolDefinition<Input, Output>
+): AgentTool<Input, Output> {
   return { ...SAFE_DEFAULTS, ...tool }
 }
 
@@ -131,6 +153,8 @@ function emitToolOutputDelta(context: ToolExecutionContext, delta: ToolOutputDel
 
 type RegisteredAgentTool = {
   definition: ChatProviderTool
+  outputJsonSchema?: JsonObject
+  codeMode?: CodeModeToolMetadata
   promptSnippet?: string
   promptGuidelines?: readonly string[]
   maxHistoryOutputBytes: number
@@ -148,7 +172,9 @@ type RegisteredAgentTool = {
   }>
 }
 
-function registerTool<Input>(tool: AgentTool<Input>): RegisteredAgentTool {
+function registerTool<Input, Output = JsonValue>(
+  tool: AgentTool<Input, Output>
+): RegisteredAgentTool {
   const registered: RegisteredAgentTool = {
     maxHistoryOutputBytes: tool.maxHistoryOutputBytes ?? MAX_TOOL_RESULT_HISTORY_BYTES,
     definition: {
@@ -203,13 +229,20 @@ function registerTool<Input>(tool: AgentTool<Input>): RegisteredAgentTool {
       if (failure) throw new ToolValidationError(failure.message)
       let operation: ToolOperation = { kind: 'unknown' }
       try {
-        operation = tool.operation(parsed.data)
-      } catch {
+        operation = await tool.operation(parsed.data)
+      } catch (error) {
+        if (context.signal.aborted || error instanceof ToolValidationError) throw error
         // Unknown classifications require approval.
       }
       return { operation, execute: () => tool.execute(parsed.data, context) }
     }
   }
+  if (tool.outputJsonSchema !== undefined) {
+    registered.outputJsonSchema = tool.outputJsonSchema
+  } else if (tool.outputSchema !== undefined) {
+    registered.outputJsonSchema = toToolOutputJsonSchema(tool.outputSchema)
+  }
+  if (tool.codeMode !== undefined) registered.codeMode = tool.codeMode
   if (tool.promptSnippet !== undefined) registered.promptSnippet = tool.promptSnippet
   if (tool.promptGuidelines !== undefined) registered.promptGuidelines = tool.promptGuidelines
   return registered
@@ -226,10 +259,13 @@ export {
   defineAgentTool,
   emitToolOutputDelta,
   registerTool,
+  toProviderInputSchema,
+  toToolOutputJsonSchema,
   type AgentTool,
   type AgentToolDefinition,
   type BashCommandClassification,
   type BashCommandIntent,
+  type CodeModeToolMetadata,
   type RegisteredAgentTool,
   type ToolExecutionContext,
   type ToolExecutionFailureOptions,

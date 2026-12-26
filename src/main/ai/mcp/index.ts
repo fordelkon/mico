@@ -28,3 +28,8 @@ export {
   normalizeMcpInputSchema,
   validArguments
 } from './tool-input'
+export {
+  canonicalCatalogToolForComparison,
+  computeMcpToolSchemaDigest,
+  type McpToolSchemaDigestInput
+} from './revalidation'

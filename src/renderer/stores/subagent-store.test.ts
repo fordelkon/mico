@@ -1,0 +1,442 @@
+import type { SubagentEventRecord, SubagentRunRecord, ToolPermissionData } from '@mico/protocol'
+import { stubWindowApi } from '@renderer/test/window-api'
+import type { AgentsAPI } from '@shared/ipc/contracts'
+import type { AgentsWorktreeDiffResponse, SubagentIpcEvent } from '@shared/ipc/schemas/agents'
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  abortSubagent,
+  applySubagentEvent,
+  discardSubagentWorktree,
+  getSelectedSubagentId,
+  getSessionBubbledApprovals,
+  getSubagentDetail,
+  hydrateSubagentDetail,
+  loadSessionSubagents,
+  loadSubagentWorktreeDiff,
+  MAX_HYDRATED_DETAILS,
+  mergeSubagentWorktree,
+  resetSubagentStoreForTests,
+  resumeSubagent,
+  selectSubagent,
+  steerSubagent,
+  syncBubbledSubagentApprovals,
+  useSelectedSubagentId,
+  useSessionSubagentSummary,
+  useSessionSubagentTree,
+  useSubagentAwaitingApprovalSessionIds,
+  useSubagentByToolCall,
+  useSubagentDetail,
+  useSubagentEventSync,
+  wrapUpSubagent
+} from './subagent-store'
+
+function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): SubagentRunRecord {
+  const { runId, ...rest } = overrides
+  return {
+    runId,
+    sessionId: 'session-1',
+    workerId: `worker-${runId}`,
+    role: 'explorer',
+    title: `Task ${runId}`,
+    task: `Investigate ${runId}`,
+    state: 'running',
+    contextMode: 'isolated',
+    isolationMode: 'shared-readonly',
+    sandboxMode: 'read-only',
+    approvalMode: 'ask',
+    delegationDepth: 1,
+    budget: {
+      stepsUsed: 1,
+      maxSteps: 6,
+      toolCallsUsed: 2,
+      maxToolCalls: 16,
+      inputTokensUsed: 1_200,
+      maxInputTokens: 48_000,
+      elapsedMs: 1_500,
+      timeoutMs: 120_000
+    },
+    usage: {
+      inputTokens: 1_200,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 300,
+      reasoningTokens: 0,
+      totalTokens: 1_500,
+      stepsWithUsage: 1
+    },
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    ...rest
+  }
+}
+
+function createEventRecord(
+  overrides: Partial<SubagentEventRecord> & { id: string; runId: string }
+): SubagentEventRecord {
+  const { id, runId, ...rest } = overrides
+  return {
+    id,
+    runId,
+    sessionId: 'session-1',
+    workerId: `worker-${runId}`,
+    role: 'explorer',
+    kind: 'tool_call',
+    toolName: 'Read',
+    message: 'Read src/app.ts',
+    timestamp: 2_100,
+    ...rest
+  }
+}
+
+describe('subagent-store', () => {
+  beforeEach(() => {
+    resetSubagentStoreForTests()
+  })
+
+  afterEach(() => {
+    resetSubagentStoreForTests()
+  })
+
+  it('user streams coalesced subagent events when a worker runs, then summary avoids rerendering on text deltas', async () => {
+    let emitEvent: ((event: SubagentIpcEvent) => void) | null = null
+    const onEvent = vi.fn<AgentsAPI['onEvent']>((listener) => {
+      emitEvent = listener
+      return () => {
+        emitEvent = null
+      }
+    })
+    const getRunDetail = vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+      run: createRun({ runId: 'run-1', parentToolCallId: 'tc-1' }),
+      events: [createEventRecord({ id: 'ev-1', runId: 'run-1' })],
+      hasHistory: true
+    })
+    stubWindowApi({ agents: { onEvent, getRunDetail } })
+
+    let summaryRenders = 0
+    const { result } = renderHook(() => {
+      useSubagentEventSync()
+      summaryRenders += 1
+      const summary = useSessionSubagentSummary('session-1')
+      const byToolCall = useSubagentByToolCall('session-1', 'tc-1')
+      return { summary, byToolCall }
+    })
+    const detailHook = renderHook(() => useSubagentDetail('session-1', 'run-1'))
+
+    await act(async () => {
+      emitEvent?.({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({ runId: 'run-1', parentToolCallId: 'tc-1', state: 'running' })
+      })
+    })
+    expect(result.current.summary.runningCount).toBe(1)
+    expect(result.current.byToolCall?.runId).toBe('run-1')
+
+    await act(async () => {
+      await hydrateSubagentDetail('session-1', 'run-1')
+    })
+    const rendersBeforeDeltas = summaryRenders
+
+    await act(async () => {
+      emitEvent?.({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'run-1',
+        stream: 'text',
+        step: 2,
+        delta: 'Hello ',
+        timestamp: 2_500
+      })
+      emitEvent?.({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'run-1',
+        stream: 'text',
+        step: 2,
+        delta: 'world',
+        timestamp: 2_600
+      })
+      emitEvent?.({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'run-1',
+        stream: 'reasoning',
+        step: 2,
+        delta: 'Checking imports',
+        timestamp: 2_650
+      })
+      emitEvent?.({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEventRecord({ id: 'ev-2', runId: 'run-1', message: 'Searched files' })
+      })
+    })
+
+    expect(summaryRenders).toBe(rendersBeforeDeltas)
+    expect(detailHook.result.current?.deltas.text).toBe('Hello world')
+    expect(detailHook.result.current?.deltas.reasoning).toBe('Checking imports')
+    expect(detailHook.result.current?.events).toHaveLength(2)
+  })
+
+  it('user hydrates more than 24 subagent workers when browsing history, then LRU evicts oldest unselected details', async () => {
+    const getRunDetail = vi.fn<AgentsAPI['getRunDetail']>(async ({ runId }) => ({
+      run: createRun({ runId, state: 'completed' }),
+      events: [],
+      hasHistory: true
+    }))
+    stubWindowApi({ agents: { getRunDetail } })
+
+    // Select run-0 so LRU protects the actively inspected worker from eviction.
+    selectSubagent('session-1', 'run-0')
+    for (let index = 0; index < MAX_HYDRATED_DETAILS + 2; index += 1) {
+      await hydrateSubagentDetail('session-1', `run-${index}`)
+    }
+
+    expect(getSubagentDetail('session-1', 'run-0')).not.toBeNull()
+    expect(getSubagentDetail('session-1', 'run-1')).toBeNull()
+    expect(getSubagentDetail('session-1', 'run-2')).toBeNull()
+    expect(getSubagentDetail('session-1', `run-${MAX_HYDRATED_DETAILS + 1}`)).not.toBeNull()
+  })
+
+  it('user views subagents across lifecycle states when nested depth-2 workers exist, then tree triages by attention priority', () => {
+    const { result } = renderHook(() => ({
+      tree: useSessionSubagentTree('session-1'),
+      summary: useSessionSubagentSummary('session-1')
+    }))
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({ runId: 'completed-1', state: 'completed', updatedAt: 9_000 })
+      })
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({ runId: 'failed-1', state: 'partial_budget', updatedAt: 8_000 })
+      })
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({
+          runId: 'merge-1',
+          role: 'coder',
+          state: 'waiting_merge',
+          isolationMode: 'worktree',
+          worktree: { state: 'ready_for_merge', mergePolicy: 'manual' },
+          updatedAt: 7_000
+        })
+      })
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({ runId: 'parent-1', role: 'planner', state: 'running', updatedAt: 6_000 })
+      })
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({
+          runId: 'child-approval',
+          parentRunId: 'parent-1',
+          delegationDepth: 2,
+          role: 'coder',
+          state: 'waiting_approval',
+          pendingApprovalId: 'appr-1',
+          updatedAt: 5_000
+        })
+      })
+    })
+
+    // parent-1 bubbles to top because its depth-2 child needs approval!
+    expect(result.current.tree.map((node) => node.run.runId)).toEqual([
+      'parent-1',
+      'merge-1',
+      'failed-1',
+      'completed-1'
+    ])
+    expect(result.current.tree[0].children).toHaveLength(1)
+    expect(result.current.tree[0].children[0].run.runId).toBe('child-approval')
+    expect(result.current.tree[0].children[0].depth).toBe(1)
+
+    expect(result.current.summary).toEqual({
+      totalCount: 5,
+      runningCount: 1,
+      wrappingUpCount: 0,
+      waitingApprovalCount: 1,
+      failedOrPartialCount: 1,
+      waitingMergeCount: 1,
+      firstAttentionRunId: 'child-approval'
+    })
+  })
+
+  it('user executes steer, wrap-up, abort, resume, diff, merge, and discard actions when managing workers, then store reconciles results', async () => {
+    const baseRun = createRun({
+      runId: 'coder-1',
+      role: 'coder',
+      isolationMode: 'worktree',
+      state: 'running',
+      worktree: { state: 'active', branchName: 'mico/coder-1', mergePolicy: 'manual' }
+    })
+    const sampleDiff: AgentsWorktreeDiffResponse = {
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      files: [{ path: 'src/a.ts', status: 'modified', insertions: 2, deletions: 1, binary: false }],
+      diffStat: { filesChanged: 1, insertions: 2, deletions: 1, paths: ['src/a.ts'] },
+      diffText: 'diff --git a/src/a.ts b/src/a.ts\n@@ -1,1 +1,2 @@\n-a\n+a\n+b\n'
+    }
+
+    const listRuns = vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([baseRun])
+    const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      role: 'coder',
+      delivery: 'steered',
+      state: 'running',
+      run: { ...baseRun, updatedAt: 3_000 }
+    })
+    const wrapUp = vi.fn<AgentsAPI['wrapUp']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      mode: 'wrap_up',
+      state: 'wrapping_up'
+    })
+    const abort = vi.fn<AgentsAPI['abort']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      mode: 'abort',
+      state: 'aborted'
+    })
+    const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      role: 'coder',
+      delivery: 'resumed',
+      state: 'waiting_merge',
+      run: {
+        ...baseRun,
+        state: 'waiting_merge',
+        worktree: { state: 'ready_for_merge', branchName: 'mico/coder-1', mergePolicy: 'manual' }
+      }
+    })
+    const worktreeDiff = vi.fn<AgentsAPI['worktreeDiff']>().mockResolvedValue(sampleDiff)
+    const mergeWorktree = vi.fn<AgentsAPI['mergeWorktree']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      committed: true,
+      rolledBack: false,
+      stage: 'committed',
+      appliedFiles: ['src/a.ts'],
+      run: {
+        ...baseRun,
+        state: 'merged',
+        worktree: { state: 'merged', branchName: 'mico/coder-1', mergePolicy: 'manual' }
+      }
+    })
+    const discardWorktree = vi.fn<AgentsAPI['discardWorktree']>().mockResolvedValue({
+      runId: 'coder-1',
+      workerId: baseRun.workerId,
+      discarded: true,
+      run: {
+        ...baseRun,
+        state: 'discarded',
+        worktree: { state: 'discarded', branchName: 'mico/coder-1', mergePolicy: 'manual' }
+      }
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns,
+        steer,
+        wrapUp,
+        abort,
+        resume,
+        worktreeDiff,
+        mergeWorktree,
+        discardWorktree
+      }
+    })
+
+    const runs = await loadSessionSubagents('session-1')
+    expect(runs).toHaveLength(1)
+
+    await steerSubagent('session-1', 'coder-1', 'Focus on tests')
+    expect(steer).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      runId: 'coder-1',
+      message: 'Focus on tests'
+    })
+
+    await wrapUpSubagent('session-1', 'coder-1')
+    expect(wrapUp).toHaveBeenCalledWith({ sessionId: 'session-1', runId: 'coder-1' })
+
+    await abortSubagent('session-1', 'coder-1')
+    expect(abort).toHaveBeenCalledWith({ sessionId: 'session-1', runId: 'coder-1' })
+
+    await resumeSubagent('session-1', 'coder-1', 'Finish implementing')
+    expect(resume).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      runId: 'coder-1',
+      message: 'Finish implementing'
+    })
+
+    const loadedDiff = await loadSubagentWorktreeDiff('session-1', 'coder-1')
+    expect(loadedDiff?.files).toHaveLength(1)
+    expect(getSubagentDetail('session-1', 'coder-1')?.worktreeDiff?.files[0].path).toBe('src/a.ts')
+
+    const merged = await mergeSubagentWorktree('session-1', 'coder-1')
+    expect(merged.committed).toBe(true)
+
+    const discarded = await discardSubagentWorktree('session-1', 'coder-1', 'Superseded')
+    expect(discarded.discarded).toBe(true)
+    expect(getSubagentDetail('session-1', 'coder-1')?.worktreeDiff).toBeNull()
+  })
+
+  it('user receives background subagent approvals and removals when sessions update, then awaiting IDs and selection stay accurate', () => {
+    const approvalIdsHook = renderHook(() => useSubagentAwaitingApprovalSessionIds())
+    const selectedHook = renderHook(() => useSelectedSubagentId('bg-session'))
+
+    const pendingPermission: ToolPermissionData = {
+      approvalId: 'appr-bg-1',
+      toolCallId: 'tc-bg-1',
+      toolName: 'Bash',
+      cwd: '/workspace',
+      reason: 'Run tests',
+      input: { command: 'pnpm test' },
+      sourceSubagent: { subagentRunId: 'bg-run-1', workerId: 'worker-bg-1', role: 'coder' },
+      state: 'pending'
+    }
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'bg-session',
+        run: createRun({
+          runId: 'bg-run-1',
+          sessionId: 'bg-session',
+          state: 'waiting_approval',
+          pendingApprovalId: 'appr-bg-1'
+        })
+      })
+      syncBubbledSubagentApprovals('bg-session', [pendingPermission])
+      selectSubagent('bg-session', 'bg-run-1')
+    })
+
+    expect(approvalIdsHook.result.current.has('bg-session')).toBe(true)
+    expect(getSessionBubbledApprovals('bg-session')[0]?.permission?.approvalId).toBe('appr-bg-1')
+    expect(selectedHook.result.current).toBe('bg-run-1')
+
+    act(() => {
+      syncBubbledSubagentApprovals('bg-session', [])
+      applySubagentEvent({
+        type: 'subagent.removed',
+        sessionId: 'bg-session',
+        subagentRunId: 'bg-run-1'
+      })
+    })
+
+    expect(approvalIdsHook.result.current.has('bg-session')).toBe(false)
+    expect(getSelectedSubagentId('bg-session')).toBeNull()
+    expect(selectedHook.result.current).toBeNull()
+  })
+})

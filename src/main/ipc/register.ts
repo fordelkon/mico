@@ -4,6 +4,8 @@ import { IpcError } from '@mico/protocol'
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from 'electron'
 
 import { registerInvokeChannels } from './define-channel'
+import { createAgentHandlers } from './handlers/agents'
+import { createApprovalHandlers } from './handlers/approvals'
 import { createChatHandlers } from './handlers/chat'
 import { createDesktopHandlers } from './handlers/desktop'
 import { createMcpHandlers } from './handlers/mcp'
@@ -91,6 +93,8 @@ function registerIpc(
 
   registerInvokeChannels(dependencies.ipcMain, getCallingWindow, {
     ...createDesktopHandlers(services, dependencies),
+    ...createAgentHandlers({ ...services, senderGate }),
+    ...createApprovalHandlers({ ...services, senderGate }),
     ...createTaskHandlers(services),
     ...createMemoryHandlers(services),
     ...createMcpHandlers(services, dependencies),

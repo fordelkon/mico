@@ -1,4 +1,4 @@
-import type { AgentStep, ExecutionJournal } from '@mico/agent-core'
+import type { AgentStep, ExecutionJournal, ToolExecution } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   ChatMessage,
@@ -30,6 +30,8 @@ interface PendingTurnContext extends TurnContextSource {
 
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
+  /** Record the effect without adding an extra model step to the parent transcript. */
+  recordNestedToolExecutionSettled?(execution: ToolExecution): void
   /** Resolves the original user message on this turn, including when retrying. */
   getSourceEventSeq?: () => number | undefined
   readonly runId?: string

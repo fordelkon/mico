@@ -8,8 +8,10 @@ import {
   ENV_ASSIGNMENT_RE,
   type ParsedGitCommand,
   type ShellAssignment,
+  type ShellListOperator,
   type ShellPipeline,
   type ShellProgram,
+  type ShellRedirection,
   type ShellSimpleCommand,
   type ShellWord,
   type UnwrappedCommand
@@ -36,6 +38,8 @@ function isCommandNonEmpty(cmd: ShellSimpleCommand): boolean {
 function parseShellProgram(source: string): ShellProgram {
   const { tokens, incomplete } = tokenizeShellCommand(source)
   const pipelines: ShellPipeline[] = []
+  const listOperators: ShellListOperator[] = []
+  let pendingListOperator: ShellListOperator | null = null
   let hasControlFlowOrUnparsed = incomplete
   let hasBackground = false
   let hasTrailingOperator = false
@@ -53,9 +57,13 @@ function parseShellProgram(source: string): ShellProgram {
     }
   }
 
-  const flushPipeline = (background: boolean): void => {
+  const flushPipeline = (background: boolean): boolean => {
     flushCommand()
     if (currentCommands.length > 0) {
+      if (pipelines.length > 0 && pendingListOperator !== null) {
+        listOperators.push(pendingListOperator)
+      }
+      pendingListOperator = null
       pipelines.push({
         commands: currentCommands,
         negated: currentNegated,
@@ -63,7 +71,9 @@ function parseShellProgram(source: string): ShellProgram {
       })
       currentCommands = []
       currentNegated = false
+      return true
     }
+    return false
   }
 
   for (let index = 0; index < tokens.length; index += 1) {
@@ -84,15 +94,36 @@ function parseShellProgram(source: string): ShellProgram {
       ) {
         if (expectCommandAfterPipe) hasTrailingOperator = true
         expectCommandAfterPipe = false
-        expectCommandAfterListOp = token.value === '&&' || token.value === '||'
-        flushPipeline(false)
+        const flushed = flushPipeline(false)
+        if (token.value === '&&' || token.value === '||') {
+          expectCommandAfterListOp = true
+          if (flushed || pipelines.length > 0) {
+            pendingListOperator = token.value
+          }
+        } else if (token.value === ';') {
+          expectCommandAfterListOp = false
+          if (flushed || (pipelines.length > 0 && pendingListOperator === null)) {
+            pendingListOperator = ';'
+          }
+        } else {
+          // Newline after `&&` or `||` is a line continuation, preserving the logical operator.
+          if (
+            !expectCommandAfterListOp &&
+            (flushed || (pipelines.length > 0 && pendingListOperator === null))
+          ) {
+            pendingListOperator = '\n'
+          }
+        }
         continue
       }
       if (token.value === '&') {
         hasBackground = true
         expectCommandAfterPipe = false
         expectCommandAfterListOp = false
-        flushPipeline(true)
+        const flushed = flushPipeline(true)
+        if (flushed || pipelines.length > 0) {
+          pendingListOperator = '&'
+        }
         continue
       }
       if (token.value === '(' || token.value === ')') {
@@ -110,7 +141,7 @@ function parseShellProgram(source: string): ShellProgram {
         hasControlFlowOrUnparsed = true
       }
       if (token.inlineTarget !== undefined) {
-        currentCmd.redirections.push({
+        const redir: ShellRedirection = {
           op: token.op,
           target: {
             raw: token.inlineTarget,
@@ -119,17 +150,23 @@ function parseShellProgram(source: string): ShellProgram {
             hasExpansion: false,
             substitutions: []
           }
-        })
+        }
+        if (token.fd !== undefined) redir.fd = token.fd
+        currentCmd.redirections.push(redir)
       } else {
         const nextToken = tokens[index + 1]
         if (nextToken && nextToken.kind === 'word') {
           index += 1
-          currentCmd.redirections.push({ op: token.op, target: nextToken.word })
+          const redir: ShellRedirection = { op: token.op, target: nextToken.word }
+          if (token.fd !== undefined) redir.fd = token.fd
+          currentCmd.redirections.push(redir)
           if (nextToken.word.substitutions.length > 0) {
             currentCmd.substitutions.push(...nextToken.word.substitutions)
           }
         } else {
-          currentCmd.redirections.push({ op: token.op })
+          const redir: ShellRedirection = { op: token.op }
+          if (token.fd !== undefined) redir.fd = token.fd
+          currentCmd.redirections.push(redir)
           hasControlFlowOrUnparsed = true
         }
       }
@@ -161,7 +198,8 @@ function parseShellProgram(source: string): ShellProgram {
           name: assignMatch[1],
           value: assignMatch[2],
           raw: word.raw,
-          hasExpansion: word.hasExpansion
+          hasExpansion: word.hasExpansion,
+          substitutions: word.substitutions
         })
         continue
       }
@@ -177,6 +215,7 @@ function parseShellProgram(source: string): ShellProgram {
 
   return {
     pipelines,
+    listOperators,
     hasControlFlowOrUnparsed,
     hasBackground,
     hasTrailingOperator
@@ -204,7 +243,8 @@ function unwrapSimpleCommand(cmd: ShellSimpleCommand): UnwrappedCommand {
             name: match[1],
             value: match[2],
             raw: arg.raw,
-            hasExpansion: arg.hasExpansion
+            hasExpansion: arg.hasExpansion,
+            substitutions: arg.substitutions
           })
         }
       }
@@ -252,7 +292,8 @@ function unwrapSimpleCommand(cmd: ShellSimpleCommand): UnwrappedCommand {
             name: match[1],
             value: match[2],
             raw: words[i].raw,
-            hasExpansion: words[i].hasExpansion
+            hasExpansion: words[i].hasExpansion,
+            substitutions: words[i].substitutions
           })
           i += 1
           continue
@@ -286,7 +327,8 @@ function unwrapSimpleCommand(cmd: ShellSimpleCommand): UnwrappedCommand {
             name: match[1],
             value: match[2],
             raw: words[i].raw,
-            hasExpansion: words[i].hasExpansion
+            hasExpansion: words[i].hasExpansion,
+            substitutions: words[i].substitutions
           })
           i += 1
           continue

@@ -20,6 +20,14 @@ type RecordRetainedUserIntentInput = {
   createdAt?: number
 }
 
+type RecordSteeringRetainedIntentInput = {
+  sessionId: string
+  runId: string
+  steeringId: string
+  content: string
+  createdAt?: number
+}
+
 type RetainedUserIntentEntry = {
   id: string
   sessionId: string
@@ -61,6 +69,11 @@ function computeRetainedIntentContentHash(
   return createHash('sha256')
     .update(`${sessionId}\0${seq}\0${kind}\0${content}`, 'utf8')
     .digest('hex')
+}
+
+function computeSteeringRetainedIntentId(sessionId: string, steeringId: string): string {
+  const digest = createHash('sha256').update(`${sessionId}\0${steeringId}`, 'utf8').digest('hex')
+  return `steering-${digest.slice(0, 32)}`
 }
 
 function toEntry(row: RetainedUserIntentRow): RetainedUserIntentEntry {
@@ -152,6 +165,26 @@ class RetainedUserIntentStore {
     }
     return this.#database.transaction(() => {
       const db = this.#database.connection
+      if (input.id !== undefined) {
+        const existing = db
+          .prepare<[string], RetainedUserIntentRow>(
+            `SELECT id, session_id, seq, kind, content, content_hash, created_at
+             FROM retained_user_intents
+             WHERE id = ?`
+          )
+          .get(input.id)
+        if (existing) {
+          if (
+            existing.session_id === input.sessionId &&
+            existing.kind === input.kind &&
+            existing.content === input.content
+          ) {
+            return toEntry(existing)
+          }
+          throw new Error('Retained user intent ID already exists with different content.')
+        }
+      }
+
       const id = input.id ?? this.#createId()
       const createdAt = Math.max(0, Math.trunc(input.createdAt ?? this.#now()))
       const nextRow = db
@@ -202,6 +235,21 @@ class RetainedUserIntentStore {
         contentHash,
         createdAt
       }
+    })
+  }
+
+  /**
+   * Idempotently mirrors an applied mid-turn steering update as a verbatim
+   * `user_message` intent so user corrections survive context compaction.
+   */
+  recordSteering(input: RecordSteeringRetainedIntentInput): RetainedUserIntentEntry {
+    return this.record({
+      id: computeSteeringRetainedIntentId(input.sessionId, input.steeringId),
+      sessionId: input.sessionId,
+      runId: input.runId,
+      kind: 'user_message',
+      content: input.content,
+      createdAt: input.createdAt
     })
   }
 
@@ -266,11 +314,16 @@ class RetainedUserIntentStore {
   }
 }
 
-export { computeRetainedIntentContentHash, RetainedUserIntentStore }
+export {
+  computeRetainedIntentContentHash,
+  computeSteeringRetainedIntentId,
+  RetainedUserIntentStore
+}
 export type {
   ListRetainedUserIntentsOptions,
   ListRetainedUserIntentsResult,
   RecordRetainedUserIntentInput,
+  RecordSteeringRetainedIntentInput,
   RetainedUserIntentEntry,
   RetainedUserIntentKind,
   RetainedUserIntentStoreDependencies

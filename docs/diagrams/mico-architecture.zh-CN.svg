@@ -1406,7 +1406,7 @@ opened. The complete license is preserved in
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
           <path data-graph-role="automatic-crossover-underlay" d="M 842 620 L 722 620" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="模型目录" data-edge-key="12" data-edge-id="services-persists-providers" data-composition-points="842,620;722,620" data-composition-crossover="halo" data-composition-independent="true" d="M 842 620 L 722 620" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="设置与索引" data-edge-key="12" data-edge-id="services-persists-providers" data-composition-points="842,620;722,620" data-composition-crossover="halo" data-composition-independent="true" d="M 842 620 L 722 620" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
           <path data-graph-role="automatic-crossover-underlay" d="M 446 463 L 420 463 Q 408 463 408 475 L 408 785 Q 408 797 396 797 L 326 797" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1457,8 +1457,8 @@ opened. The complete license is preserved in
           <text x="79" y="121" class="t-frontend" font-size="10" text-anchor="start" data-card-width="241">packages/ui</text>
         </g>
 
-        <g id="node-renderer_ui" data-node-id="renderer_ui" data-node-label="React 工作区" tabindex="0" role="button" aria-label="聚焦React 工作区，App · ChatMain · AppSidebar, 渲染进程 · React" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="App · ChatMain · AppSidebar" data-node-tag="src/renderer" data-node-context="渲染进程 · React" data-node-card="">
-          <title>React 工作区 · App · ChatMain · AppSidebar · 渲染进程 · React · src/renderer</title>
+        <g id="node-renderer_ui" data-node-id="renderer_ui" data-node-label="React 工作区" tabindex="0" role="button" aria-label="聚焦React 工作区，对话 · 侧栏 · 状态库, 渲染进程 · React" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="对话 · 侧栏 · 状态库" data-node-tag="src/renderer" data-node-context="渲染进程 · React" data-node-card="">
+          <title>React 工作区 · 对话 · 侧栏 · 状态库 · 渲染进程 · React · src/renderer</title>
           <rect x="446" y="66" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="66" width="276" height="72" rx="8" class="c-frontend" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(455 96) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1468,12 +1468,12 @@ opened. The complete license is preserved in
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="475" y="90" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">React 工作区</text>
-          <text x="475" y="106.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">App · ChatMain · AppSidebar</text>
+          <text x="475" y="106.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">对话 · 侧栏 · 状态库</text>
           <text x="475" y="121" class="t-frontend" font-size="10" text-anchor="start" data-card-width="241">src/renderer</text>
         </g>
 
-        <g id="node-chat_runtime" data-node-id="chat_runtime" data-node-label="聊天会话" tabindex="0" role="button" aria-label="聚焦聊天会话，ElectronChatTransport, 渲染进程 · React" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="ElectronChatTransport" data-node-tag="hooks/chat" data-node-context="渲染进程 · React" data-node-card="">
-          <title>聊天会话 · ElectronChatTransport · 渲染进程 · React · hooks/chat</title>
+        <g id="node-chat_runtime" data-node-id="chat_runtime" data-node-label="聊天会话" tabindex="0" role="button" aria-label="聚焦聊天会话，@renderer/api · ChatAPI, 渲染进程 · React" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="@renderer/api · ChatAPI" data-node-tag="hooks/chat" data-node-context="渲染进程 · React" data-node-card="">
+          <title>聊天会话 · @renderer/api · ChatAPI · 渲染进程 · React · hooks/chat</title>
           <rect x="842" y="66" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="66" width="276" height="72" rx="8" class="c-frontend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(851 96) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1483,7 +1483,7 @@ opened. The complete license is preserved in
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="871" y="90" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">聊天会话</text>
-          <text x="871" y="106.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">ElectronChatTransport</text>
+          <text x="871" y="106.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">@renderer/api · ChatAPI</text>
           <text x="871" y="121" class="t-frontend" font-size="10" text-anchor="start" data-card-width="241">hooks/chat</text>
         </g>
 
@@ -1500,8 +1500,8 @@ opened. The complete license is preserved in
           <text x="79" y="291" class="t-security" font-size="10" text-anchor="start" data-card-width="241">scripts/lint</text>
         </g>
 
-        <g id="node-shared_contracts" data-node-id="shared_contracts" data-node-label="共享 IPC 契约" tabindex="0" role="button" aria-label="聚焦共享 IPC 契约，ipcManifest · Zod 校验, 预加载与共享契约" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="ipcManifest · Zod 校验" data-node-tag="src/shared" data-node-context="预加载与共享契约" data-node-card="">
-          <title>共享 IPC 契约 · ipcManifest · Zod 校验 · 预加载与共享契约 · src/shared</title>
+        <g id="node-shared_contracts" data-node-id="shared_contracts" data-node-label="共享 IPC 契约" tabindex="0" role="button" aria-label="聚焦共享 IPC 契约，ipcManifest · @mico/protocol, 预加载与共享契约" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="ipcManifest · @mico/protocol" data-node-tag="src/shared" data-node-context="预加载与共享契约" data-node-card="">
+          <title>共享 IPC 契约 · ipcManifest · @mico/protocol · 预加载与共享契约 · src/shared</title>
           <rect x="446" y="236" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="236" width="276" height="72" rx="8" class="c-messagebus" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(455 266) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1511,12 +1511,12 @@ opened. The complete license is preserved in
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="475" y="260" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">共享 IPC 契约</text>
-          <text x="475" y="276.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">ipcManifest · Zod 校验</text>
+          <text x="475" y="276.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">ipcManifest · @mico/protocol</text>
           <text x="475" y="291" class="t-messagebus" font-size="10" text-anchor="start" data-card-width="241">src/shared</text>
         </g>
 
-        <g id="node-preload_bridge" data-node-id="preload_bridge" data-node-label="隔离预加载" tabindex="0" role="button" aria-label="聚焦隔离预加载，createDesktopApi · contextBridge, 预加载与共享契约" aria-pressed="false" data-node-kind="security" data-node-sublabel="createDesktopApi · contextBridge" data-node-tag="src/preload" data-node-context="预加载与共享契约" data-node-card="">
-          <title>隔离预加载 · createDesktopApi · contextBridge · 预加载与共享契约 · src/preload</title>
+        <g id="node-preload_bridge" data-node-id="preload_bridge" data-node-label="隔离预加载" tabindex="0" role="button" aria-label="聚焦隔离预加载，IpcResult · window.api, 预加载与共享契约" aria-pressed="false" data-node-kind="security" data-node-sublabel="IpcResult · window.api" data-node-tag="src/preload" data-node-context="预加载与共享契约" data-node-card="">
+          <title>隔离预加载 · IpcResult · window.api · 预加载与共享契约 · src/preload</title>
           <rect x="842" y="236" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="842" y="236" width="276" height="72" rx="8" class="c-security" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(851 266) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1524,32 +1524,32 @@ opened. The complete license is preserved in
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
           <text data-node-label="" x="871" y="260" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">隔离预加载</text>
-          <text x="871" y="276.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">createDesktopApi · contextBridge</text>
+          <text x="871" y="276.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">IpcResult · window.api</text>
           <text x="871" y="291" class="t-security" font-size="10" text-anchor="start" data-card-width="241">src/preload</text>
         </g>
 
-        <g id="node-desktop_shell" data-node-id="desktop_shell" data-node-label="窗口与生命周期" tabindex="0" role="button" aria-label="聚焦窗口与生命周期，MainWindow · SystemTray, Electron 主进程" aria-pressed="false" data-node-kind="backend" data-node-sublabel="MainWindow · SystemTray" data-node-tag="src/main/desktop" data-node-context="Electron 主进程" data-node-card="">
-          <title>窗口与生命周期 · MainWindow · SystemTray · Electron 主进程 · src/main/desktop</title>
+        <g id="node-desktop_shell" data-node-id="desktop_shell" data-node-label="窗口与生命周期" tabindex="0" role="button" aria-label="聚焦窗口与生命周期，PathRegistry · LIFO, Electron 主进程" aria-pressed="false" data-node-kind="backend" data-node-sublabel="PathRegistry · LIFO" data-node-tag="src/main/desktop" data-node-context="Electron 主进程" data-node-card="">
+          <title>窗口与生命周期 · PathRegistry · LIFO · Electron 主进程 · src/main/desktop</title>
           <rect x="50" y="420" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="50" y="420" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 9; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(59 450) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="79" y="444" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">窗口与生命周期</text>
-          <text x="79" y="460.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">MainWindow · SystemTray</text>
+          <text x="79" y="460.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">PathRegistry · LIFO</text>
           <text x="79" y="475" class="t-backend" font-size="10" text-anchor="start" data-card-width="241">src/main/desktop</text>
         </g>
 
 <a class="archify-drilldown-link" data-archify-drilldown="1" href="mico-runtime-workflow.zh-CN.html" aria-label="追踪请求">
-                <g id="node-desktop_host" data-node-id="desktop_host" data-node-label="会话宿主" tabindex="0" role="button" aria-label="聚焦会话宿主，SessionHost · ToolApprovals, Electron 主进程" aria-pressed="false" data-node-kind="backend" data-node-sublabel="SessionHost · ToolApprovals" data-node-tag="src/main/ai/session" data-node-context="Electron 主进程" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-runtime-workflow.zh-CN.html&quot;,&quot;label&quot;:&quot;追踪请求&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-node-card="">
-          <title>会话宿主 · SessionHost · ToolApprovals · Electron 主进程 · src/main/ai/session</title>
+                <g id="node-desktop_host" data-node-id="desktop_host" data-node-label="会话宿主" tabindex="0" role="button" aria-label="聚焦会话宿主，SessionHost · 授权 · 子智能体, Electron 主进程" aria-pressed="false" data-node-kind="backend" data-node-sublabel="SessionHost · 授权 · 子智能体" data-node-tag="src/main/ai/session" data-node-context="Electron 主进程" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-runtime-workflow.zh-CN.html&quot;,&quot;label&quot;:&quot;追踪请求&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-node-card="">
+          <title>会话宿主 · SessionHost · 授权 · 子智能体 · Electron 主进程 · src/main/ai/session</title>
           <rect x="446" y="420" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="420" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(455 450) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="475" y="444" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">会话宿主</text>
-          <text x="475" y="460.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">SessionHost · ToolApprovals</text>
+          <text x="475" y="460.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">SessionHost · 授权 · 子智能体</text>
           <text x="475" y="475" class="t-backend" font-size="10" text-anchor="start" data-card-width="227">src/main/ai/session</text>
           <g class="archify-drilldown-mark" transform="translate(711 481)" aria-hidden="true">
           <circle r="6" class="archify-drilldown-mark-disc"/>
@@ -1589,18 +1589,24 @@ opened. The complete license is preserved in
         </g>
         </a>
 
-        <g id="node-sqlite_store" data-node-id="sqlite_store" data-node-label="独立 SQLite 数据库" tabindex="0" role="button" aria-label="聚焦独立 SQLite 数据库，SessionDatabase · ProviderDatabase, Electron 主进程" aria-pressed="false" data-node-kind="database" data-node-sublabel="SessionDatabase · ProviderDatabase" data-node-tag="src/main/data" data-node-context="Electron 主进程" data-node-card="">
-          <title>独立 SQLite 数据库 · SessionDatabase · ProviderDatabase · Electron 主进程 · src/main/data</title>
+<a class="archify-drilldown-link" data-archify-drilldown="1" href="mico-durability-recovery.zh-CN.html" aria-label="查看恢复流程">
+                <g id="node-sqlite_store" data-node-id="sqlite_store" data-node-label="四个 SQLite 数据库" tabindex="0" role="button" aria-label="聚焦四个 SQLite 数据库，会话 · 记忆 · 目录 · 模型, Electron 主进程" aria-pressed="false" data-node-kind="database" data-node-sublabel="会话 · 记忆 · 目录 · 模型" data-node-tag="src/main/data" data-node-context="Electron 主进程" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-durability-recovery.zh-CN.html&quot;,&quot;label&quot;:&quot;查看恢复流程&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-node-card="">
+          <title>四个 SQLite 数据库 · 会话 · 记忆 · 目录 · 模型 · Electron 主进程 · src/main/data</title>
           <rect x="446" y="584" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="584" width="276" height="72" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-12;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(455 614) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" x="475" y="608" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">独立 SQLite 数据库</text>
-          <text x="475" y="624.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">SessionDatabase · ProviderDatabase</text>
-          <text x="475" y="639" class="t-database" font-size="10" text-anchor="start" data-card-width="241">src/main/data</text>
+          <text data-node-label="" x="475" y="608" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">四个 SQLite 数据库</text>
+          <text x="475" y="624.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">会话 · 记忆 · 目录 · 模型</text>
+          <text x="475" y="639" class="t-database" font-size="10" text-anchor="start" data-card-width="227">src/main/data</text>
+          <g class="archify-drilldown-mark" transform="translate(711 645)" aria-hidden="true">
+          <circle r="6" class="archify-drilldown-mark-disc"/>
+          <path d="M-1.8 -1.6 L2.4 0 L-1.8 1.6" fill="none" class="archify-drilldown-mark-arrow"/>
         </g>
+        </g>
+        </a>
 
         <g id="node-host_services" data-node-id="host_services" data-node-label="桌面服务" tabindex="0" role="button" aria-label="聚焦桌面服务，Models · Workspaces · Memories · MCP, Electron 主进程" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Models · Workspaces · Memories · MCP" data-node-tag="src/main/ai" data-node-context="Electron 主进程" data-node-card="">
           <title>桌面服务 · Models · Workspaces · Memories · MCP · Electron 主进程 · src/main/ai</title>
@@ -1614,15 +1620,15 @@ opened. The complete license is preserved in
           <text x="871" y="639" class="t-backend" font-size="10" text-anchor="start" data-card-width="241">src/main/ai</text>
         </g>
 
-        <g id="node-coding_agent" data-node-id="coding_agent" data-node-label="@mico/coding-agent" tabindex="0" role="button" aria-label="聚焦@mico/coding-agent，L4 · 桌面回合持久化, 代理包 · 桌面回合在主进程执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="L4 · 桌面回合持久化" data-node-tag="packages/coding-agent" data-node-context="代理包 · 桌面回合在主进程执行" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-coding-agent.zh-CN.html&quot;,&quot;label&quot;:&quot;对比代理入口&quot;,&quot;diagram_type&quot;:&quot;architecture&quot;},{&quot;href&quot;:&quot;mico-runtime-workflow.zh-CN.html&quot;,&quot;label&quot;:&quot;追踪桌面回合&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;},{&quot;href&quot;:&quot;mico-context-assembly.zh-CN.html&quot;,&quot;label&quot;:&quot;查看上下文与 MCP 审批&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-emphasis="" data-node-card="">
-          <title>@mico/coding-agent · L4 · 桌面回合持久化 · 代理包 · 桌面回合在主进程执行 · packages/coding-agent</title>
+        <g id="node-coding_agent" data-node-id="coding_agent" data-node-label="@mico/coding-agent" tabindex="0" role="button" aria-label="聚焦@mico/coding-agent，CodingAgent · TurnExecutor, 代理包 · 桌面回合在主进程执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CodingAgent · TurnExecutor" data-node-tag="packages/coding-agent" data-node-context="代理包 · 桌面回合在主进程执行" data-node-drilldowns="[{&quot;href&quot;:&quot;mico-coding-agent.zh-CN.html&quot;,&quot;label&quot;:&quot;对比代理入口&quot;,&quot;diagram_type&quot;:&quot;architecture&quot;},{&quot;href&quot;:&quot;mico-runtime-workflow.zh-CN.html&quot;,&quot;label&quot;:&quot;追踪桌面回合&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;},{&quot;href&quot;:&quot;mico-context-assembly.zh-CN.html&quot;,&quot;label&quot;:&quot;查看上下文与 MCP 审批&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-emphasis="" data-node-card="">
+          <title>@mico/coding-agent · CodingAgent · TurnExecutor · 代理包 · 桌面回合在主进程执行 · packages/coding-agent</title>
           <rect x="50" y="768" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="50" y="768" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(59 798) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="79" y="792" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">@mico/coding-agent</text>
-          <text x="79" y="808.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">L4 · 桌面回合持久化</text>
+          <text x="79" y="808.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">CodingAgent · TurnExecutor</text>
           <text x="79" y="823" class="t-backend" font-size="10" text-anchor="start" data-card-width="227">packages/coding-agent</text>
           <g class="archify-drilldown-mark" transform="translate(315 829)" aria-hidden="true">
           <circle r="6" class="archify-drilldown-mark-disc"/>
@@ -1630,15 +1636,15 @@ opened. The complete license is preserved in
         </g>
         </g>
 
-        <g id="node-agent_core" data-node-id="agent_core" data-node-label="@mico/agent-core" tabindex="0" role="button" aria-label="聚焦@mico/agent-core，L1 · 模型循环与控制器, 代理包 · 桌面回合在主进程执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="L1 · 模型循环与控制器" data-node-tag="packages/agent-core" data-node-context="代理包 · 桌面回合在主进程执行" data-node-card="">
-          <title>@mico/agent-core · L1 · 模型循环与控制器 · 代理包 · 桌面回合在主进程执行 · packages/agent-core</title>
+        <g id="node-agent_core" data-node-id="agent_core" data-node-label="@mico/agent-core" tabindex="0" role="button" aria-label="聚焦@mico/agent-core，L1 · 模型循环与重试, 代理包 · 桌面回合在主进程执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="L1 · 模型循环与重试" data-node-tag="packages/agent-core" data-node-context="代理包 · 桌面回合在主进程执行" data-node-card="">
+          <title>@mico/agent-core · L1 · 模型循环与重试 · 代理包 · 桌面回合在主进程执行 · packages/agent-core</title>
           <rect x="446" y="768" width="276" height="72" rx="8" class="c-mask"/>
           <rect x="446" y="768" width="276" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(455 798) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="475" y="792" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="241">@mico/agent-core</text>
-          <text x="475" y="808.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">L1 · 模型循环与控制器</text>
+          <text x="475" y="808.5" class="t-muted" font-size="10.5" text-anchor="start" data-card-width="241">L1 · 模型循环与重试</text>
           <text x="475" y="823" class="t-backend" font-size="10" text-anchor="start" data-card-width="241">packages/agent-core</text>
         </g>
 
@@ -1709,9 +1715,9 @@ opened. The complete license is preserved in
           <rect x="331.8" y="637" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
           <text x="356" y="647" class="t-edge-default" font-size="10" font-weight="500" text-anchor="middle">运行事件</text>
         </g>
-        <g data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="模型目录" data-edge-key="12" data-edge-id="services-persists-providers">
-          <rect x="757.8" y="600" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
-          <text x="782" y="610" class="t-edge-default" font-size="10" font-weight="500" text-anchor="middle">模型目录</text>
+        <g data-edge-from="host_services" data-edge-to="sqlite_store" data-edge-label="设置与索引" data-edge-key="12" data-edge-id="services-persists-providers">
+          <rect x="753" y="600" width="58" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+          <text x="782" y="610" class="t-edge-default" font-size="9.8" font-weight="500" text-anchor="middle">设置与索引</text>
         </g>
         <g data-edge-from="desktop_host" data-edge-to="coding_agent" data-edge-label="startTurn" data-edge-key="13" data-edge-id="host-drives-coding-agent">
           <rect x="414" y="539.5" width="53.199999999999996" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>

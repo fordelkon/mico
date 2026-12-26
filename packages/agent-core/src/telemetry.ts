@@ -32,6 +32,7 @@ interface TelemetrySpanEnd {
   startedAtMs: number
   finishedAtMs: number
   durationMs: number
+  pausedMs?: number
   status: TelemetrySpanStatus
   step?: number
   toolName?: string

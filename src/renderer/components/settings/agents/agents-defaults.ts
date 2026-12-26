@@ -1,9 +1,5 @@
-import type { ThinkingSelection } from '@mico/protocol'
-import {
-  type AgentSettings,
-  AgentSettingsSchema,
-  type PromptPresetSetting
-} from '@shared/ipc/schemas/agent-settings'
+import { DEFAULT_AGENT_SETTINGS, type ThinkingSelection } from '@mico/protocol'
+import type { AgentSettings, PromptPresetSetting } from '@shared/ipc/schemas/agent-settings'
 
 import type { SegmentedOption } from '../settings-controls'
 
@@ -23,7 +19,7 @@ interface LimitSpec<K extends string> {
   unit: string
 }
 
-const DEFAULT_AGENTS: AgentSettings = AgentSettingsSchema.parse({})
+const DEFAULT_AGENTS: AgentSettings = DEFAULT_AGENT_SETTINGS
 
 const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
   {
@@ -188,7 +184,7 @@ export {
   PROFILES_VISIBLE_CAP,
   PROMPT_PRESET_OPTIONS,
   RESEARCH_LIMITS,
+  REVIEWER_EFFORT_OPTIONS,
   type ResearchLimitKey,
-  type ResearchSettings,
-  REVIEWER_EFFORT_OPTIONS
+  type ResearchSettings
 }

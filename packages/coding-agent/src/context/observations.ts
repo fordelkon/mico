@@ -11,7 +11,7 @@ import { crushStructuredJsonObservation } from './smart-crusher'
 // Only local workspace observations (and explicitly spilled MCP outputs) already
 // available to this session can be addressed. Never restore deleted memories or
 // a different session's history.
-const LOCAL_OBSERVATIONS = new Set(['Read', 'Glob', 'Grep', 'Bash', 'RunToolProgram'])
+const LOCAL_OBSERVATIONS = new Set(['Read', 'Glob', 'Grep', 'Bash', 'RunCode', 'RunToolProgram'])
 const INDEXABLE_OBSERVATIONS = new Set([...LOCAL_OBSERVATIONS, 'CallMcpTool'])
 const writeTarget = z.object({ file_path: z.string().min(1) })
 type Observation = ChatProviderToolCallPart | ChatProviderToolResultPart

@@ -137,12 +137,12 @@
   }
 }
 
-/* Keep the model selector chevron and compact thinking tier badge readable even
-   in cramped panes; Auto-edit stays labeled so elevated autonomy stays visible. */
+/* Keep the approval mode and non-default access visible in narrow panes. */
 @container (max-width: 30rem) {
   .chat-thinking-selector__trigger .chat-composer-footer__label,
   .chat-thinking-selector__trigger .chat-composer-footer__chevron,
-  .chat-permission-selector__trigger[data-permission-mode="default"] .chat-composer-footer__label {
+  .chat-permission-selector__trigger[data-sandbox-mode="workspace-write"]
+    .chat-permission-selector__scope {
     display: none;
   }
 

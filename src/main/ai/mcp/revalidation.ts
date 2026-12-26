@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { canonicalJson } from '@main/data/canonical-json'
 import type { JsonObject } from '@mico/ai-providers'
 import type { McpTool } from '@mico/coding-agent'
 import { MAX_MCP_CATALOG_TOOLS } from '@shared/ipc/schemas/mcp'
@@ -26,7 +27,15 @@ export const DEFAULT_CATALOG_TTL_MS = 60_000
 const MAX_CATALOG_PAGES = 64
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024
 
-export function canonicalCatalogToolForComparison(tool: CatalogTool): CatalogTool {
+export type McpToolSchemaDigestInput = {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: JsonObject
+  readonly annotations?: CatalogTool['annotations']
+  readonly title?: string
+}
+
+export function canonicalCatalogToolForComparison(tool: McpToolSchemaDigestInput): CatalogTool {
   const normalized: CatalogTool = {
     name: tool.name,
     description: tool.description,
@@ -36,6 +45,34 @@ export function canonicalCatalogToolForComparison(tool: CatalogTool): CatalogToo
   const title = tool.title?.trim().slice(0, 256)
   if (title) normalized.title = title
   return normalized
+}
+
+/**
+ * Computes a deterministic 64-hex SHA-256 digest over the canonicalized MCP tool
+ * definition used by revalidation so approval grants fail closed on schema drift.
+ */
+export function computeMcpToolSchemaDigest(tool: McpToolSchemaDigestInput): string {
+  const canonical = canonicalCatalogToolForComparison(tool)
+  const annotations = normalizeMcpToolAnnotations(canonical.annotations, canonical.title)
+  const canonicalAnnotations: JsonObject = {
+    readOnlyHint: annotations.readOnlyHint,
+    destructiveHint: annotations.destructiveHint,
+    idempotentHint: annotations.idempotentHint,
+    openWorldHint: annotations.openWorldHint
+  }
+  if (annotations.title !== undefined) {
+    canonicalAnnotations.title = annotations.title
+  }
+  const payload: JsonObject = {
+    name: canonical.name,
+    description: canonical.description,
+    inputSchema: canonical.inputSchema,
+    annotations: canonicalAnnotations
+  }
+  if (canonical.title !== undefined) {
+    payload.title = canonical.title
+  }
+  return createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex')
 }
 
 export async function readCatalog(
@@ -213,6 +250,34 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
         assertMcpToolArguments(tool, args, assertCurrent)
       }
 
+      const callWithData: NonNullable<McpTool['callWithData']> = async (args, signal) => {
+        assertCallable(args)
+        return pool.withConnection(
+          server,
+          revision,
+          protocolMode,
+          effectiveServerTimeout,
+          signal,
+          assertCurrent,
+          {
+            prepare: (connection, operationSignal, session) =>
+              revalidateToolCatalog({
+                connection,
+                operationSignal,
+                session,
+                catalog,
+                toolName: tool.name,
+                normalizedExpected,
+                isDestructive,
+                catalogTtlMs: getCatalogTtlMs(),
+                now
+              }),
+            dispatch: (connection, operationSignal) =>
+              connection.call(tool.name, args, tool.inputSchema, operationSignal)
+          }
+        )
+      }
+
       return {
         ...structuredClone(tool),
         serverId: server.id,
@@ -223,33 +288,8 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
         timeoutMs: effectiveServerTimeout,
         target: displayServerTarget(server),
         assertCallable,
-        call: async (args, signal) => {
-          assertCallable(args)
-          return pool.withConnection(
-            server,
-            revision,
-            protocolMode,
-            effectiveServerTimeout,
-            signal,
-            assertCurrent,
-            {
-              prepare: (connection, operationSignal, session) =>
-                revalidateToolCatalog({
-                  connection,
-                  operationSignal,
-                  session,
-                  catalog,
-                  toolName: tool.name,
-                  normalizedExpected,
-                  isDestructive,
-                  catalogTtlMs: getCatalogTtlMs(),
-                  now
-                }),
-              dispatch: (connection, operationSignal) =>
-                connection.call(tool.name, args, tool.inputSchema, operationSignal)
-            }
-          )
-        }
+        callWithData,
+        call: async (args, signal) => (await callWithData(args, signal)).text
       }
     })
 }

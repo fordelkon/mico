@@ -1,12 +1,16 @@
 import type { ToolCall, ToolErrorKind } from '@mico/agent-core'
 import type {
+  ApprovalGrantRequest,
+  ApprovalMode,
   CommandIntent,
-  PermissionMode,
   PermissionSessionRule,
   ToolPermissionData
 } from '@mico/protocol'
 
+import type { ApprovalGrantStorePort } from '../../ports/governance-store'
 import type { ActiveBashSandbox, ToolInput, ToolOperation } from '../../ports/tool-contract'
+import type { PathProtectionTier } from '../../workspace/fs/path-policy'
+import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import type { SessionApprovalRules } from './session-rules'
 
 class ToolPermissionDeniedError extends Error {
@@ -18,8 +22,35 @@ class ToolPermissionDeniedError extends Error {
   }
 }
 
+class ToolClassifierBlockedError extends Error {
+  readonly errorKind: ToolErrorKind = 'blocked'
+  readonly classifierBlocked = true
+  readonly rationale?: string
+
+  constructor(message: string, rationale?: string) {
+    super(message)
+    this.name = 'ToolClassifierBlockedError'
+    if (rationale !== undefined) this.rationale = rationale
+  }
+}
+
 type ToolApprovalRequest = Readonly<ToolCall> &
-  Pick<ToolPermissionData, 'mcp' | 'intent' | 'suggestedSessionRule' | 'allowEditInput'> & {
+  Pick<
+    ToolPermissionData,
+    | 'mcp'
+    | 'intent'
+    | 'suggestedSessionRule'
+    | 'suggestedGrant'
+    | 'allowEditInput'
+    | 'sandboxMode'
+    | 'approvalMode'
+    | 'containment'
+    | 'classifierVerdict'
+    | 'sourceSubagent'
+  > & {
+    /** Resolved by the host before review. Never derive policy from the display reason. */
+    isProtected?: boolean
+    isSensitiveCredential?: boolean
     cwd: string
     reason: string
   }
@@ -28,6 +59,7 @@ type ToolApprovalDecision =
   | {
       approved: true
       sessionRule?: PermissionSessionRule
+      grant?: ApprovalGrantRequest
       modifiedInput?: ToolInput
     }
   | {
@@ -55,6 +87,8 @@ type AuthorizationAuditRecord = {
   reason: string
   intent?: CommandIntent
   sandboxMode?: ActiveBashSandbox
+  approvalMode?: ApprovalMode
+  grantId?: string
   ruleScope?: PermissionSessionRule
   modifiedArgsSha256?: string
   feedback?: string
@@ -64,6 +98,13 @@ type ToolAuthorizationResult = {
   decision: AuthorizationDecisionKind
   modifiedInput?: ToolInput
   sessionRule?: PermissionSessionRule
+  grantId?: string
+}
+
+type ToolPermissionGrantContext = {
+  readonly sessionId: string
+  readonly branchId?: string
+  readonly projectId?: string
 }
 
 type MutablePermissionClassificationRequest = ToolCall & {
@@ -72,10 +113,13 @@ type MutablePermissionClassificationRequest = ToolCall & {
   reason: string
   signal: AbortSignal
   targetPath?: string
+  protectionTier?: PathProtectionTier
   isProtected?: boolean
   isSensitiveCredential?: boolean
   intent?: CommandIntent
   activeSandbox?: ActiveBashSandbox
+  sandboxPosture?: SandboxPosture
+  approvalMode?: ApprovalMode
   mcp?: ToolPermissionData['mcp']
 }
 
@@ -91,7 +135,10 @@ type ClassifyPermissionFn = (
 ) => Promise<PermissionClassificationVerdict | null>
 
 type ToolPermissionOptions = {
-  permissionMode?: PermissionMode
+  /** Controls how unresolved tool requests are reviewed. Defaults to `ask`. */
+  approvalMode?: ApprovalMode
+  /** Active kernel sandbox posture used for containment-first fast paths and taint gating. */
+  sandboxPosture?: SandboxPosture
   requestApproval?: (
     request: ToolApprovalRequest,
     signal: AbortSignal
@@ -106,8 +153,8 @@ type ToolPermissionOptions = {
   /** Optional deadline in ms for `classifyPermission` (defaults to 15_000 ms). */
   classifyPermissionTimeoutMs?: number
   /**
-   * When true, strictly validated `read_only` and `workspace_verify` Bash commands run
-   * without prompting. Dangerous commands always require explicit approval (or block).
+   * Allows read-only commands and contained workspace checks without prompting.
+   * Dangerous commands always require explicit approval (or block).
    */
   autoAllowSafeCommands?: boolean
   /**
@@ -132,6 +179,16 @@ type ToolPermissionOptions = {
   deniedReadPaths?: readonly string[]
   /** Optional session-scoped approval rules (`bash_prefix`, `file_dir`, `mcp_tool`). */
   sessionRules?: SessionApprovalRules
+  /** Optional durable approval grant store queried alongside `sessionRules` and persisted on `allow_grant`. */
+  approvalGrants?: ApprovalGrantStorePort
+  /** Scope identifiers binding durable approval grant lookups and writes. */
+  grantContext?: ToolPermissionGrantContext
+  /** Invoked whenever the human explicitly approves or modifies a pending tool call. */
+  onHumanApprovalConfirmed?: () => void
+  /** Invoked around interactive approval waits (`true` before waiting, `false` in `finally`). */
+  onApprovalWaitChange?: (waiting: boolean) => void
+  /** Optional ref-counted execution timer pause hook invoked around interactive approval waits. */
+  pauseTimer?: (reason: string) => () => void
   /** Optional audit callback invoked for every authorization decision. */
   onAuthorizationDecision?: (record: AuthorizationAuditRecord) => void
 }
@@ -147,6 +204,8 @@ export {
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolAuthorizationResult,
+  ToolClassifierBlockedError,
   ToolPermissionDeniedError,
+  type ToolPermissionGrantContext,
   type ToolPermissionOptions
 }

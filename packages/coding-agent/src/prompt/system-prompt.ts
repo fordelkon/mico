@@ -1,12 +1,15 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { CodeModeLoadout } from '@mico/protocol'
 import {
   ASSISTANT_FALLBACK_POLICY,
+  buildCodeModePolicy,
   EVIDENCE_POLICY,
   formatMcpServerMapContext,
   MCP_POLICY,
   MEMORY_POLICY,
   RECOVERY_POLICY,
   SKILLS_POLICY,
+  SUBAGENT_POLICY,
   WORKING_METHOD_POLICY
 } from './agent-instructions'
 
@@ -26,10 +29,17 @@ type ToolPromptInfo = {
   promptGuidelines?: readonly string[]
 }
 
+type SystemPromptCodeModeContext = {
+  readonly hasMcp?: boolean
+  readonly hasAgents?: boolean
+  readonly loadout?: CodeModeLoadout
+}
+
 type BuildSystemPromptOptions = {
   preset?: PromptPreset
   cwd?: string | null
   tools?: readonly ToolPromptInfo[]
+  codeMode?: SystemPromptCodeModeContext
   customSections?: readonly PromptSection[]
   appendText?: string
   overrideSystemPrompt?: string
@@ -50,12 +60,34 @@ const KNOWN_TOOL_SNIPPETS: ReadonlyMap<string, string> = new Map([
   ['Edit', 'Apply exact old_string -> new_string replacements in an existing file.'],
   ['Bash', 'Run foreground shell commands in the workspace (timeout in ms).'],
   ['Glob', 'Find workspace file paths by glob pattern.'],
-  ['Grep', 'Search workspace file contents with ripgrep regex.']
+  ['Grep', 'Search workspace file contents with ripgrep regex.'],
+  [
+    'SpawnAgent',
+    'Spawn one or a parallel batch of subagents via typed agents: [{ role, task, ... }] (foreground or background).'
+  ],
+  [
+    'SendAgent',
+    'Steer a live subagent mid-run or resume a settled subagent with its full persisted history.'
+  ],
+  [
+    'WaitAgents',
+    'Await completion of all or any background subagent runIds with an optional timeout.'
+  ],
+  [
+    'StopAgent',
+    "Stop a running subagent immediately (mode: 'abort') or trigger one tool-free wrap-up synthesis turn (mode: 'wrap_up')."
+  ],
+  [
+    'RunCode',
+    'Execute TypeScript/JavaScript in an isolated QuickJS-WASM worker over typed tools/store SDKs with api(), searchTools(), and describe().'
+  ]
 ])
 
 const MCP_TOOL_NAMES = new Set(['SearchMcpTools', 'CallMcpTool'])
 const SKILL_TOOL_NAMES = new Set(['LoadSkill', 'SearchSkills', 'ReadSkillResource'])
 const MEMORY_TOOL_NAMES = new Set(['SearchMemory', 'RememberMemory', 'ForgetMemory'])
+const SUBAGENT_TOOL_NAMES = new Set(['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'])
+const CODE_MODE_TOOL_NAMES = new Set(['RunCode'])
 
 const CORE_MINIMAL_GUIDELINES: readonly string[] = [
   'Inspect targets before modifying them and verify outcomes with tests, lint, or diff after changes.',
@@ -139,9 +171,23 @@ function collectDeduplicatedGuidelines(
   return result
 }
 
+function codeModeGuidance(
+  tools: readonly ToolPromptInfo[],
+  context: SystemPromptCodeModeContext | undefined,
+  compact: boolean
+): string {
+  return buildCodeModePolicy({
+    hasMcp: context?.hasMcp ?? hasAnyTool(tools, MCP_TOOL_NAMES),
+    hasAgents: context?.hasAgents ?? hasAnyTool(tools, SUBAGENT_TOOL_NAMES),
+    codeOnly: context?.loadout === 'code-only',
+    compact
+  })
+}
+
 function buildMinimalBaseSections(
   cwd: string | null,
-  tools: readonly ToolPromptInfo[]
+  tools: readonly ToolPromptInfo[],
+  codeMode?: SystemPromptCodeModeContext
 ): PromptSection[] {
   const sections: PromptSection[] = [
     {
@@ -162,6 +208,9 @@ function buildMinimalBaseSections(
   }
 
   const guidelines = collectDeduplicatedGuidelines(tools, true)
+  if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
+    guidelines.push(codeModeGuidance(tools, codeMode, true))
+  }
   if (guidelines.length > 0) {
     sections.push({
       id: 'guidelines',
@@ -175,7 +224,8 @@ function buildMinimalBaseSections(
 
 function buildFrontierBaseSections(
   cwd: string | null,
-  tools: readonly ToolPromptInfo[]
+  tools: readonly ToolPromptInfo[],
+  codeMode?: SystemPromptCodeModeContext
 ): PromptSection[] {
   const sections: PromptSection[] = [
     {
@@ -222,6 +272,14 @@ function buildFrontierBaseSections(
         '- Memory: read full records via SearchMemory and verify changeable claims against current files.'
       )
     }
+    if (hasAnyTool(tools, SUBAGENT_TOOL_NAMES)) {
+      toolLines.push(
+        '- Subagents: spawn single or parallel agents: [...] via SpawnAgent, steer/resume via SendAgent, await via WaitAgents, and abort/wrap up via StopAgent.'
+      )
+    }
+    if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
+      toolLines.push(`- ${codeModeGuidance(tools, codeMode, true)}`)
+    }
     sections.push({
       id: 'tools',
       heading: 'Declared tools',
@@ -258,7 +316,8 @@ function buildStandardToolsContent(tools: readonly ToolPromptInfo[]): string {
 
 function buildStandardBaseSections(
   cwd: string | null,
-  tools: readonly ToolPromptInfo[]
+  tools: readonly ToolPromptInfo[],
+  codeMode?: SystemPromptCodeModeContext
 ): PromptSection[] {
   const sections: PromptSection[] = []
 
@@ -329,6 +388,22 @@ function buildStandardBaseSections(
     })
   }
 
+  if (hasAnyTool(tools, SUBAGENT_TOOL_NAMES)) {
+    sections.push({
+      id: 'subagents',
+      heading: 'Subagent orchestration',
+      content: SUBAGENT_POLICY
+    })
+  }
+
+  if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
+    sections.push({
+      id: 'code_mode',
+      heading: 'Code Mode (RunCode)',
+      content: codeModeGuidance(tools, codeMode, false)
+    })
+  }
+
   return sections
 }
 
@@ -378,10 +453,10 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): Prom
   const sections: PromptSection[] = overrideText
     ? [{ id: 'override', content: overrideText }]
     : preset === 'minimal'
-      ? buildMinimalBaseSections(cwd, tools)
+      ? buildMinimalBaseSections(cwd, tools, options.codeMode)
       : preset === 'frontier'
-        ? buildFrontierBaseSections(cwd, tools)
-        : buildStandardBaseSections(cwd, tools)
+        ? buildFrontierBaseSections(cwd, tools, options.codeMode)
+        : buildStandardBaseSections(cwd, tools, options.codeMode)
 
   if (customSections.length > 0) {
     sections.push(...customSections)
@@ -440,5 +515,6 @@ export {
   buildSystemPromptSections,
   type PromptPreset,
   type PromptSection,
+  type SystemPromptCodeModeContext,
   type ToolPromptInfo
 }

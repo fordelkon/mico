@@ -404,4 +404,111 @@ describe('buildSystemPrompt', () => {
     expect(instructions).toContain('episodic:')
     expect(instructions).toContain('6000')
   })
+
+  it('user enables subagent orchestration tools when building prompts, then SpawnAgent batch and lifecycle guidance appear across presets', () => {
+    const subagentTools: readonly ToolPromptInfo[] = [
+      ...CORE_FOUR_TOOLS,
+      { name: 'SpawnAgent' },
+      { name: 'SendAgent' },
+      { name: 'WaitAgents' },
+      { name: 'StopAgent' }
+    ]
+
+    const standardSections = buildSystemPromptSections({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: subagentTools
+    })
+    const standardPrompt = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: subagentTools
+    })
+    const frontierPrompt = buildSystemPrompt({
+      preset: 'frontier',
+      cwd: '/repo',
+      tools: subagentTools
+    })
+    const minimalPrompt = buildSystemPrompt({
+      preset: 'minimal',
+      cwd: '/repo',
+      tools: subagentTools
+    })
+
+    expect(standardSections.map((section) => section.id)).toContain('subagents')
+    expect(standardPrompt).toContain('agents: [{ role, task')
+    expect(standardPrompt).toContain('SendAgent')
+    expect(standardPrompt).toContain('WaitAgents')
+    expect(standardPrompt).toContain('StopAgent')
+    expect(standardPrompt).not.toContain('DelegateResearch')
+    expect(frontierPrompt).toContain('SpawnAgent')
+    expect(frontierPrompt).toContain('agents: [...]')
+    expect(minimalPrompt).toContain('- SpawnAgent:')
+    expect(minimalPrompt).toContain('- SendAgent:')
+    expect(minimalPrompt).toContain('- WaitAgents:')
+    expect(minimalPrompt).toContain('- StopAgent:')
+  })
+
+  it.each(['minimal', 'frontier', 'standard'] as const)(
+    'user sees the %s prompt when switching modes, then routing matches visible tools',
+    (preset) => {
+      const hybrid = buildSystemPrompt({
+        preset,
+        cwd: '/repo',
+        tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
+        codeMode: { loadout: 'hybrid' }
+      })
+      const codeOnly = buildSystemPrompt({
+        preset,
+        cwd: '/repo',
+        tools: [{ name: 'RunCode' }],
+        codeMode: { loadout: 'code-only', hasMcp: true }
+      })
+      expect(hybrid).toContain('direct tool for a single small result')
+      expect(hybrid).toContain('filter a large result')
+      expect(codeOnly).not.toContain('direct tool for a single small result')
+      expect(codeOnly).toContain('Code-only loadout')
+      expect(codeOnly).toContain('page: true')
+      expect(codeOnly).toContain('describe(')
+      expect(codeOnly).toContain('.data')
+      expect(codeOnly).not.toContain('FoldContext directly')
+    }
+  )
+
+  it('user enables RunCode with and without MCP tools when building prompts, then RunCode guidance adapts and omits mcp when absent', () => {
+    const withoutMcp = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
+      codeMode: { hasMcp: false, hasAgents: false, loadout: 'hybrid' }
+    })
+    expect(withoutMcp).toContain('RunCode')
+    expect(withoutMcp).toContain('tools.*')
+    expect(withoutMcp).toContain('store.*')
+    expect(withoutMcp).toContain('api()')
+    expect(withoutMcp).toContain('searchTools(')
+    expect(withoutMcp).toContain('describe(')
+    expect(withoutMcp).not.toContain('mcp.<server>')
+    expect(withoutMcp).not.toContain('RunToolProgram')
+
+    const withMcpAndAgents = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [{ name: 'RunCode' }, { name: 'ReadToolResult' }],
+      codeMode: { hasMcp: true, hasAgents: true, loadout: 'code-only' }
+    })
+    expect(withMcpAndAgents).toContain('mcp.<server>.*')
+    expect(withMcpAndAgents).toContain('agents.*')
+    expect(withMcpAndAgents).toContain('Code-only loadout')
+    expect(withMcpAndAgents).not.toContain('RunToolProgram')
+
+    const frontierNoMcp = buildSystemPrompt({
+      preset: 'frontier',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
+      codeMode: { hasMcp: false, hasAgents: false }
+    })
+    expect(frontierNoMcp).toContain('RunCode')
+    expect(frontierNoMcp).not.toContain('mcp.<server>')
+  })
 })

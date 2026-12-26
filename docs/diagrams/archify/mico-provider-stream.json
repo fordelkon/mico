@@ -8,8 +8,8 @@
     "output": "docs/diagrams/mico-provider-stream.html",
     "parentHref": "mico-ai-providers.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "entries": {
@@ -100,13 +100,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 346,
-          "end_line": 381
-        },
-        {
-          "path": "packages/ai-providers/src/transport/provider-error.ts",
-          "line": 274,
-          "end_line": 307
+          "line": 392,
+          "end_line": 406
         }
       ]
     },
@@ -121,10 +116,14 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 394,
-          "end_line": 401
+          "line": 420,
+          "end_line": 427
         },
-        { "path": "packages/ai-providers/src/streaming/sequencer.ts", "line": 17, "end_line": 30 }
+        {
+          "path": "packages/ai-providers/src/streaming/sequencer.ts",
+          "line": 17,
+          "end_line": 30
+        }
       ]
     },
     {
@@ -138,8 +137,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 402,
-          "end_line": 426
+          "line": 428,
+          "end_line": 451
         }
       ]
     },
@@ -154,15 +153,14 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 408,
-          "end_line": 425
+          "line": 437,
+          "end_line": 449
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
           "line": 110,
           "end_line": 121
-        },
-        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 205, "end_line": 222 }
+        }
       ]
     },
     {
@@ -177,13 +175,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 377,
-          "end_line": 393
+          "line": 404,
+          "end_line": 418
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 427,
-          "end_line": 441
+          "line": 453,
+          "end_line": 464
         }
       ]
     },
@@ -199,13 +197,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 381,
-          "end_line": 393
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 434,
-          "end_line": 449
+          "line": 460,
+          "end_line": 464
         }
       ]
     },
@@ -221,8 +214,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 427,
-          "end_line": 433
+          "line": 453,
+          "end_line": 459
         }
       ]
     },
@@ -235,7 +228,11 @@
       "sublabel": "JSON object?",
       "explanation": "If JSON parsing throws, the assembler tries once more after repairing control characters and invalid escapes inside strings. A valid JSON array or scalar still fails the object check.",
       "sources": [
-        { "path": "packages/ai-providers/src/streaming/tool-calls.ts", "line": 10, "end_line": 84 },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 70,
+          "end_line": 86
+        },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
           "line": 122,
@@ -257,7 +254,11 @@
           "line": 122,
           "end_line": 128
         },
-        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 184, "end_line": 204 }
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 184,
+          "end_line": 204
+        }
       ]
     },
     {
@@ -275,7 +276,11 @@
           "line": 122,
           "end_line": 128
         },
-        { "path": "packages/agent-core/src/loop/assistant-stream.ts", "line": 205, "end_line": 223 }
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 205,
+          "end_line": 223
+        }
       ]
     },
     {
@@ -289,8 +294,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 363,
-          "end_line": 381
+          "line": 392,
+          "end_line": 402
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 466,
+          "end_line": 475
         }
       ]
     },
@@ -306,13 +316,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 366,
-          "end_line": 383
+          "line": 466,
+          "end_line": 467
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 427,
-          "end_line": 441
+          "line": 407,
+          "end_line": 419
         }
       ]
     },
@@ -328,10 +338,14 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 427,
-          "end_line": 441
+          "line": 454,
+          "end_line": 467
         },
-        { "path": "packages/ai-providers/src/create-provider.ts", "line": 54, "end_line": 67 }
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 94,
+          "end_line": 107
+        }
       ]
     },
     {
@@ -345,8 +359,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 442,
-          "end_line": 449
+          "line": 468,
+          "end_line": 475
         }
       ]
     },
@@ -364,7 +378,11 @@
           "line": 119,
           "end_line": 144
         },
-        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 52, "end_line": 89 }
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 71,
+          "end_line": 103
+        }
       ],
       "drilldowns": [
         {
@@ -381,48 +399,132 @@
       "from": "events",
       "to": "text",
       "label": "content",
-      "role": "branch"
+      "role": "branch",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 392,
+          "end_line": 406
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 420,
+          "end_line": 427
+        }
+      ]
     },
     {
       "id": "read-tools",
       "from": "events",
       "to": "buffer",
       "label": "calls",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 392,
+          "end_line": 406
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 428,
+          "end_line": 451
+        }
+      ]
     },
     {
       "id": "show-input",
       "from": "buffer",
       "to": "preview",
       "label": "ID + name",
-      "role": "branch"
+      "role": "branch",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 428,
+          "end_line": 451
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 437,
+          "end_line": 449
+        }
+      ]
     },
     {
       "id": "await-reason",
       "from": "buffer",
       "to": "reason",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 428,
+          "end_line": 451
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 404,
+          "end_line": 418
+        }
+      ]
     },
     {
       "id": "hit-limit",
       "from": "reason",
       "to": "limit",
       "label": "length",
-      "role": "branch"
+      "role": "branch",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 404,
+          "end_line": 418
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 460,
+          "end_line": 464
+        }
+      ]
     },
     {
       "id": "finish-tools",
       "from": "reason",
       "to": "identity",
       "label": "tool_calls",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 404,
+          "end_line": 418
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 453,
+          "end_line": 459
+        }
+      ]
     },
     {
       "id": "identify",
       "from": "identity",
       "to": "parse",
       "label": "yes",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 453,
+          "end_line": 459
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 70,
+          "end_line": 86
+        }
+      ]
     },
     {
       "id": "missing-id",
@@ -430,14 +532,38 @@
       "to": "incomplete",
       "label": "no",
       "variant": "security",
-      "role": "error"
+      "role": "error",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 453,
+          "end_line": 459
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 454,
+          "end_line": 467
+        }
+      ]
     },
     {
       "id": "parsed",
       "from": "parse",
       "to": "available",
       "label": "valid",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 70,
+          "end_line": 86
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 122,
+          "end_line": 128
+        }
+      ]
     },
     {
       "id": "malformed",
@@ -445,18 +571,54 @@
       "to": "invalid",
       "label": "invalid",
       "variant": "security",
-      "role": "branch"
+      "role": "branch",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 70,
+          "end_line": 86
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 122,
+          "end_line": 128
+        }
+      ]
     },
     {
       "id": "stream-end",
       "from": "events",
       "to": "end",
-      "label": "end of stream"
+      "label": "end of stream",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 392,
+          "end_line": 406
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 392,
+          "end_line": 402
+        }
+      ]
     },
     {
       "id": "verify",
       "from": "end",
-      "to": "guard"
+      "to": "guard",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 392,
+          "end_line": 402
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 466,
+          "end_line": 467
+        }
+      ]
     },
     {
       "id": "reject",
@@ -464,20 +626,56 @@
       "to": "incomplete",
       "label": "no",
       "variant": "security",
-      "role": "error"
+      "role": "error",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 466,
+          "end_line": 467
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 454,
+          "end_line": 467
+        }
+      ]
     },
     {
       "id": "accept",
       "from": "guard",
       "to": "finish",
       "label": "yes",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 466,
+          "end_line": 467
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 468,
+          "end_line": 475
+        }
+      ]
     },
     {
       "id": "deliver",
       "from": "finish",
       "to": "core",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 468,
+          "end_line": 475
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 119,
+          "end_line": 144
+        }
+      ]
     }
   ],
   "cards": [

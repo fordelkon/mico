@@ -4,10 +4,13 @@ import * as z from 'zod'
 import type {
   AgentEvent,
   ExecutionJournal,
+  ToolBatchRequest,
   ToolCall,
   ToolExecution,
+  ToolExecutionCallbacks,
   ToolExecutionPort,
-  ToolExecutionTrace
+  ToolExecutionTrace,
+  ToolOutputDelta
 } from '../contracts'
 import {
   createTelemetryId,
@@ -24,15 +27,30 @@ import type { AssistantResponse, InvalidToolEntry } from './assistant-stream'
 const TRUNCATED_TOOL_CALL_MESSAGE =
   'This tool call was truncated by the model output token limit and was not executed. Retry with concise arguments.'
 
-const ToolOutputDeltaSchema = z.object({
+const NestedToolCallSchema = z.object({
   toolCallId: z.string().trim().min(1).max(200),
   toolName: z.string().trim().min(1).max(100),
-  stream: z.enum(['preview', 'stderr', 'stdout']),
-  delta: z
+  phase: z.enum(['start', 'delta', 'end', 'paused_approval']),
+  isError: z.boolean().optional(),
+  durationMs: z.number().finite().nonnegative().optional(),
+  summary: z
     .string()
-    .min(1)
-    .max(64 * 1024)
+    .max(4 * 1024)
+    .optional()
 })
+
+const ToolOutputDeltaSchema = z
+  .object({
+    toolCallId: z.string().trim().min(1).max(200),
+    toolName: z.string().trim().min(1).max(100),
+    stream: z.enum(['preview', 'stderr', 'stdout']),
+    delta: z.string().max(64 * 1024),
+    parentToolCallId: z.string().trim().min(1).max(200).optional(),
+    nestedCall: NestedToolCallSchema.optional()
+  })
+  .refine((value) => value.delta.length > 0 || value.nestedCall !== undefined, {
+    message: 'Tool output delta must be non-empty unless nestedCall is provided.'
+  })
 
 interface BatchContext {
   step: number
@@ -41,6 +59,7 @@ interface BatchContext {
   onToolResult?: (trace: ToolExecutionTrace) => void
   onEvent?: (event: AgentEvent) => void
   emit: (chunk: UIMessageChunk) => void
+  pauseTimer?: (reason: string) => () => void
 }
 
 interface ToolBatch {
@@ -143,7 +162,7 @@ function recordToolSpan(
 
 /** Publish each fact as soon as known. Only replay waits for assistant submission order. */
 async function executeToolBatch(
-  { step, signal, journal, onToolResult, onEvent, emit }: BatchContext,
+  { step, signal, journal, onToolResult, onEvent, emit, pauseTimer }: BatchContext,
   { assistant, toolTelemetry: telemetry }: AssistantResponse,
   calls: ToolCall[],
   invalid: InvalidToolEntry[],
@@ -190,24 +209,25 @@ async function executeToolBatch(
   let executions: ToolExecution[] = []
   if (registry && calls.length) {
     try {
-      executions = await registry.executeBatch({
-        calls,
-        signal,
-        onOutputDelta: (delta) => {
-          const parsed = ToolOutputDeltaSchema.safeParse(delta)
-          if (!parsed.success) return
-          emit({ type: 'data-tool-output-delta', data: parsed.data })
-          onEvent?.({ type: 'tool_execution_update', step, delta: parsed.data })
-        },
-        callbacks: {
-          onExecutionStarted: start,
-          onExecutionSettled: (execution) => {
-            settle(execution)
-            const id = execution.result.toolCallId
-            settled.set(id, (settled.get(id) ?? 0) + 1)
-          }
+      const onOutputDelta = (delta: ToolOutputDelta): void => {
+        const parsed = ToolOutputDeltaSchema.safeParse(delta)
+        if (!parsed.success) return
+        emit({ type: 'data-tool-output-delta', data: parsed.data })
+        onEvent?.({ type: 'tool_execution_update', step, delta: parsed.data })
+      }
+      const callbacks: ToolExecutionCallbacks = {
+        onExecutionStarted: start,
+        onExecutionSettled: (execution) => {
+          settle(execution)
+          const id = execution.result.toolCallId
+          settled.set(id, (settled.get(id) ?? 0) + 1)
         }
-      })
+      }
+      const batchRequest: ToolBatchRequest =
+        pauseTimer !== undefined
+          ? { calls, signal, onOutputDelta, callbacks, pauseTimer }
+          : { calls, signal, onOutputDelta, callbacks }
+      executions = await registry.executeBatch(batchRequest)
     } catch (error) {
       // Close outstanding spans without fabricating results for unknown outcomes.
       if (telemetry && started.size) {

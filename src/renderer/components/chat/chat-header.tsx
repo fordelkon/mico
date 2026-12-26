@@ -14,8 +14,9 @@ import {
   type ConversationTranscriptSource,
   useConversationTranscript
 } from '@renderer/hooks/chat'
+import { useSessionSubagentSummary } from '@renderer/stores'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { FileDiffIcon, FolderTreeIcon, ListChecksIcon, TerminalIcon } from 'lucide-react'
+import { BotIcon, FileDiffIcon, FolderTreeIcon, ListChecksIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 import { ProjectSelector } from './composer/project-selector'
 import { SessionControls } from './conversation/session-controls'
@@ -77,6 +78,7 @@ function ContextMicroRing({ budgetPct }: { readonly budgetPct: number | null }):
 }
 
 interface ConversationWorkspaceControlsProps {
+  readonly sessionId: string
   readonly source: ConversationTranscriptSource | null
   readonly activeProject: WorkspaceProject | null
   readonly externalApps: WorkspaceExternalAppsController
@@ -90,6 +92,7 @@ interface ConversationWorkspaceControlsProps {
 }
 
 function ConversationWorkspaceControls({
+  sessionId,
   source,
   activeProject,
   externalApps,
@@ -102,6 +105,7 @@ function ConversationWorkspaceControls({
   onRegisterTrigger
 }: ConversationWorkspaceControlsProps): React.JSX.Element {
   const { messages } = useConversationTranscript(source, { throttleMs: 250 })
+  const subagentSummary = useSessionSubagentSummary(sessionId)
   const hasMessages = messages.length > 0
   const fileActivity = React.useMemo(
     () => extractChatFileActivity(messages, activeProject?.rootPath ?? null),
@@ -128,6 +132,17 @@ function ConversationWorkspaceControls({
 
   const showContextControl = hasMessages || Boolean(contextMeasurement)
   const showPlanControl = hasMessages || blockerCount > 0
+  const agentsActiveCount = subagentSummary.runningCount + subagentSummary.wrappingUpCount
+  const agentsShortcut = isMacPlatform() ? '⌘⌥A' : 'Ctrl+Alt+A'
+  const agentsLabel =
+    subagentSummary.waitingApprovalCount > 0
+      ? `Agents (${subagentSummary.waitingApprovalCount} waiting approval)`
+      : agentsActiveCount > 0
+        ? `Agents (${agentsActiveCount} active)`
+        : subagentSummary.totalCount > 0
+          ? `Agents (${subagentSummary.totalCount})`
+          : 'Agents'
+  const agentsTooltip = `${agentsLabel} (${agentsShortcut})`
   const terminalTooltip = isMacPlatform() ? 'Terminal (⌘⌥T)' : 'Terminal (Ctrl+Alt+T)'
   const changesTooltip = editedCount > 0 ? `Changes (${editedCount})` : 'Changes'
   const contextLabel = budgetPct !== null ? `Context ${budgetPct}%` : 'Context'
@@ -223,6 +238,40 @@ function ConversationWorkspaceControls({
                   onClick={() => onOpenTab('terminal')}
                 />
               )}
+
+              <IconTooltipButton
+                ref={(node) => onRegisterTrigger('agents', node)}
+                aria-pressed={dockOpen && activeTab === 'agents'}
+                className={HEADER_ICON_BUTTON_CLASS}
+                icon={
+                  <>
+                    <BotIcon aria-hidden="true" className="size-3.5" />
+                    {(subagentSummary.waitingApprovalCount > 0 ||
+                      agentsActiveCount > 0 ||
+                      subagentSummary.waitingMergeCount > 0 ||
+                      subagentSummary.failedOrPartialCount > 0) && (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'absolute top-1 right-1 size-1.5 rounded-full',
+                          subagentSummary.waitingApprovalCount > 0
+                            ? 'bg-warning'
+                            : agentsActiveCount > 0 || subagentSummary.waitingMergeCount > 0
+                              ? 'bg-brand'
+                              : 'bg-destructive'
+                        )}
+                      />
+                    )}
+                  </>
+                }
+                ink={false}
+                label={agentsLabel}
+                size="icon-sm"
+                tooltip={agentsTooltip}
+                tooltipSide="bottom"
+                type="button"
+                onClick={() => onOpenTab('agents')}
+              />
 
               {showPlanControl && (
                 <IconTooltipButton
@@ -366,6 +415,7 @@ function ChatHeader({
           contextMeasurement={contextMeasurement}
           dockOpen={dockOpen}
           externalApps={externalApps}
+          sessionId={session.activeConversation.id}
           showDesktopDock={showDesktopDock}
           source={session.transcript}
           terminalRunningCount={terminalRunningCount}

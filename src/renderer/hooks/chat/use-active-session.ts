@@ -1,6 +1,21 @@
-import type { ModelReasoningCapabilities, PermissionMode, ThinkingSelection } from '@mico/protocol'
+import {
+  type ApprovalMode,
+  type ModelReasoningCapabilities,
+  type SandboxMode,
+  type SessionExecutionModes,
+  type ThinkingSelection
+} from '@mico/protocol'
 import { desktopApi } from '@renderer/api'
-import { refreshWorkspaces, setWorkspaceCatalog, useWorkspaceCatalog } from '@renderer/stores'
+import {
+  clearSessionModes,
+  getSessionModes,
+  hydrateSessionModes,
+  refreshWorkspaces,
+  setWorkspaceCatalog,
+  updateSessionModes,
+  useSessionModes,
+  useWorkspaceCatalog
+} from '@renderer/stores'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
@@ -35,7 +50,18 @@ function useActiveSession(options: {
   const isLoadingProjects = workspaceCatalog.isLoading
   const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
   const lastThinkingEffort = desktopPrefs?.lastThinkingEffort ?? 'default'
-  const defaultPermissionMode = agentPrefs?.defaultPermissionMode ?? 'default'
+  const defaultSandboxMode: SandboxMode = agentPrefs?.defaultSandboxMode ?? 'workspace-write'
+  const defaultApprovalMode: ApprovalMode = agentPrefs?.defaultApprovalMode ?? 'ask'
+  const defaultModesRef = React.useRef<SessionExecutionModes>({
+    sandboxMode: defaultSandboxMode,
+    approvalMode: defaultApprovalMode
+  })
+  React.useEffect(() => {
+    defaultModesRef.current = {
+      sandboxMode: defaultSandboxMode,
+      approvalMode: defaultApprovalMode
+    }
+  }, [defaultApprovalMode, defaultSandboxMode])
   const initialDepth = thinkingDepth === 'last' ? lastThinkingEffort : thinkingDepth
   const thinkingEffortRef = React.useRef<ThinkingSelection>(initialDepth)
   const draftDepthOverridden = React.useRef(false)
@@ -48,7 +74,22 @@ function useActiveSession(options: {
   const selectedModelEntryIdRef = React.useRef<string | null>(null)
   const modelUpdatesRef = React.useRef(new Map<string, number>())
   const [selection, setSelection] = React.useState<SessionSelection>({ activeSession: null })
-  const { activeSession, permissionMode = defaultPermissionMode } = selection
+  const { activeSession } = selection
+  const activeConversationId = activeSession?.conversationId ?? null
+  const activeFallbackModes = React.useMemo<SessionExecutionModes>(
+    () => ({
+      sandboxMode: selection.sandboxMode ?? defaultSandboxMode,
+      approvalMode: selection.approvalMode ?? defaultApprovalMode
+    }),
+    [defaultApprovalMode, defaultSandboxMode, selection.approvalMode, selection.sandboxMode]
+  )
+  const storedSessionModes = useSessionModes(activeConversationId, activeFallbackModes)
+  const sandboxMode = activeConversationId
+    ? storedSessionModes.sandboxMode
+    : (selection.sandboxMode ?? defaultSandboxMode)
+  const approvalMode = activeConversationId
+    ? storedSessionModes.approvalMode
+    : (selection.approvalMode ?? defaultApprovalMode)
   const [reasoningCapabilities, setReasoningCapabilities] =
     React.useState<ModelReasoningCapabilities | null>(null)
   const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>(initialDepth)
@@ -102,12 +143,54 @@ function useActiveSession(options: {
     [activeSession, applySelectedModel, setRequestConfig]
   )
 
-  const setPermissionMode = React.useCallback(
-    (mode: PermissionMode): void => {
-      setSelection((current) => ({ ...current, permissionMode: mode }))
-      if (activeSession) setRequestConfig(activeSession.conversationId, { permissionMode: mode })
+  const setExecutionModes = React.useCallback(
+    (patch: Partial<SessionExecutionModes>): void => {
+      if (patch.sandboxMode === undefined && patch.approvalMode === undefined) return
+      if (!activeSession) {
+        setSelection((current) => {
+          if (current.activeSession !== null) return current
+          const next: SessionSelection = { ...current }
+          if (patch.sandboxMode !== undefined) next.sandboxMode = patch.sandboxMode
+          if (patch.approvalMode !== undefined) next.approvalMode = patch.approvalMode
+          return next
+        })
+        return
+      }
+
+      const id = activeSession.conversationId
+      const currentFallback: SessionExecutionModes = { sandboxMode, approvalMode }
+      const optimisticModes: SessionExecutionModes = {
+        sandboxMode: patch.sandboxMode ?? sandboxMode,
+        approvalMode: patch.approvalMode ?? approvalMode
+      }
+      setActivationError(null)
+      setRequestConfig(id, optimisticModes)
+      setSelection((current) =>
+        current.activeSession?.conversationId === id ? { ...current, ...optimisticModes } : current
+      )
+      void updateSessionModes(id, patch, currentFallback)
+        .then((summary) => {
+          const reconciled: SessionExecutionModes = {
+            sandboxMode: summary.sandboxMode ?? optimisticModes.sandboxMode,
+            approvalMode: summary.approvalMode ?? optimisticModes.approvalMode
+          }
+          setRequestConfig(id, reconciled)
+          setSelection((current) =>
+            current.activeSession?.conversationId === id ? { ...current, ...reconciled } : current
+          )
+        })
+        .catch(() => {
+          const reverted = getSessionModes(id, currentFallback)
+          setRequestConfig(id, reverted)
+          setSelection((current) =>
+            current.activeSession?.conversationId === id ? { ...current, ...reverted } : current
+          )
+          if (activationRef.current.conversationId === id) {
+            setActivationError('Could not save the execution modes. Try changing the mode again.')
+          }
+        })
     },
-    [activeSession, setRequestConfig]
+    [activeSession, approvalMode, sandboxMode, setRequestConfig]
   )
 
   const conversationId = activeSession?.conversationId
@@ -273,7 +356,15 @@ function useActiveSession(options: {
       if (existing) {
         refreshRecoveryIfStale(targetConversationId)
         applySelectedModel(existing.requestConfig.modelEntryId)
-        setSelection(selectSession(existing))
+        const liveModes = getSessionModes(targetConversationId, {
+          sandboxMode: existing.requestConfig.sandboxMode,
+          approvalMode: existing.requestConfig.approvalMode
+        })
+        setSelection({
+          ...selectSession(existing),
+          sandboxMode: liveModes.sandboxMode,
+          approvalMode: liveModes.approvalMode
+        })
         thinkingEffortRef.current = existing.requestConfig.thinkingEffort ?? 'default'
         setThinkingEffortState(thinkingEffortRef.current)
         if (focus) focusComposer()
@@ -292,6 +383,12 @@ function useActiveSession(options: {
             persisted.cwd
           )
           const { id, title, projectId, cwd, lastActivityAt, branchId } = persisted
+          const defaults = defaultModesRef.current
+          const loadedModes: SessionExecutionModes = {
+            sandboxMode: persisted.sandboxMode ?? defaults.sandboxMode,
+            approvalMode: persisted.approvalMode ?? defaults.approvalMode
+          }
+          hydrateSessionModes(id, loadedModes)
           const summary = {
             id,
             title,
@@ -308,7 +405,8 @@ function useActiveSession(options: {
             {
               modelEntryId: persisted.defaultProfile?.modelEntryId ?? null,
               thinkingEffort: persisted.defaultProfile?.thinkingEffort ?? null,
-              permissionMode: 'default'
+              sandboxMode: loadedModes.sandboxMode,
+              approvalMode: loadedModes.approvalMode
             },
             project,
             persisted.recovery,
@@ -354,8 +452,15 @@ function useActiveSession(options: {
     }
     const effort = thinkingEffortRef.current
     const summary = await desktopApi.sessions.create(
-      project ? { title: 'New chat', projectId: project.id } : { title: 'New chat' }
+      project
+        ? { title: 'New chat', projectId: project.id, sandboxMode, approvalMode }
+        : { title: 'New chat', sandboxMode, approvalMode }
     )
+    const createdModes: SessionExecutionModes = {
+      sandboxMode: summary.sandboxMode ?? sandboxMode,
+      approvalMode: summary.approvalMode ?? approvalMode
+    }
+    hydrateSessionModes(summary.id, createdModes)
     const conversation = {
       id: summary.id,
       title: summary.title,
@@ -369,7 +474,8 @@ function useActiveSession(options: {
       {
         modelEntryId: summary.defaultProfile?.modelEntryId ?? null,
         thinkingEffort: effort,
-        permissionMode
+        sandboxMode: createdModes.sandboxMode,
+        approvalMode: createdModes.approvalMode
       },
       project
     )
@@ -380,10 +486,11 @@ function useActiveSession(options: {
     setSelection(selectSession(instance))
     setSelectedProjectId(null)
     return conversation
-  }, [applySelectedModel, createSession, permissionMode, projects, selectedProjectId])
+  }, [applySelectedModel, approvalMode, createSession, projects, sandboxMode, selectedProjectId])
 
   const closeSessionIfActive = React.useCallback(
     (targetConversationId: string): void => {
+      clearSessionModes(targetConversationId)
       if (activationRef.current.conversationId === targetConversationId) {
         activationRef.current = {
           revision: activationRef.current.revision + 1,
@@ -419,8 +526,9 @@ function useActiveSession(options: {
     () => ({
       activeSession,
       transcript: activeSession?.transcript ?? null,
-      permissionMode,
-      setPermissionMode,
+      sandboxMode,
+      approvalMode,
+      setExecutionModes,
       thinkingEffort,
       setThinkingEffort,
       reasoningCapabilities,
@@ -444,8 +552,9 @@ function useActiveSession(options: {
     }),
     [
       activeSession,
-      permissionMode,
-      setPermissionMode,
+      sandboxMode,
+      approvalMode,
+      setExecutionModes,
       thinkingEffort,
       setThinkingEffort,
       reasoningCapabilities,

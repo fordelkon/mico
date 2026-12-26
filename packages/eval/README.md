@@ -1,0 +1,15 @@
+# @mico/eval
+
+[简体中文](README.zh-CN.md)
+
+This package exercises the production [session factory](../coding-agent/src/presets/create-agent-session.ts). Keep fixtures, grading, fault injection and report comparison here. Product code must run without the evaluator. Import helpers through the [public entry](src/index.ts).
+
+## Choose a check
+
+- [Test harness](src/test-harness.ts) creates a temporary workspace and a scripted provider from `@mico/ai-providers/testing`. It defaults to automatic approval in this isolated fixture. Production sessions default to denying approval requests. Call `await harness.cleanup()` when finished.
+- [Runner](src/runner.ts) and [trial execution](src/trial-execution.ts) run scenarios. [Grading](src/grader.ts) and [statistics](src/statistics.ts) assess the resulting evidence. Preserve failed attempts and distinguish unrun checks from failures.
+- Run `pnpm --filter @mico/eval test` for package tests. From the root use `pnpm eval --suite harness-lint` for project instructions or `pnpm eval --suite context-offline` for local context probes.
+
+Use `pnpm eval --suite code-mode-offline` for local `RunCode` checks. The `code-mode` and `multi-agent` coding suites use live providers.
+
+**Cost boundary.** Always name the suite. The [CLI](../../scripts/eval/run.mjs) defaults to a billable baseline when the suite is omitted. See [evaluation and verification](../../docs/architecture/evaluation-and-verification.md) for setup, isolation, grading and recorded baselines.

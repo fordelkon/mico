@@ -11,6 +11,7 @@ import {
   type TurnSteerRequest
 } from '../types/session'
 import { ChatMessageSchema, ThinkingSelectionSchema } from './chat'
+import { ApprovalModeSchema, SandboxModeSchema } from './permissions'
 import { TurnFailureSchema } from './turn-failure'
 
 const ModelEntryIdSchema = z.string().trim().min(1)
@@ -48,6 +49,8 @@ const SessionSummarySchema = z.object({
   projectId: ProjectIdSchema.nullable().optional(),
   cwd: z.string().trim().min(1).nullable().optional(),
   defaultProfile: ExecutionProfileSnapshotSchema.nullable(),
+  sandboxMode: SandboxModeSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   lastActivityAt: z.number().int().nonnegative()

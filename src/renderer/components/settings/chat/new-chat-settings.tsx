@@ -13,7 +13,6 @@ import {
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import * as React from 'react'
 
-import { DefaultPermissionSetting } from '../general/default-permission'
 import { settingsRowListClass } from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
@@ -171,7 +170,19 @@ function NewChatSettings(): React.JSX.Element {
       ) : selectedModelId ? (
         <ThinkingDepthSetting key={selectedModelId} />
       ) : null}
-      <DefaultPermissionSetting />
+      {navigate ? (
+        <SettingsRow title="Tool access" help="Choose the approval mode and sandbox for new chats.">
+          <Button
+            ink={false}
+            onClick={() => navigate('permissions')}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Manage permissions
+          </Button>
+        </SettingsRow>
+      ) : null}
     </SettingsSectionCard>
   )
 }

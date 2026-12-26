@@ -3,9 +3,19 @@ import type { AutoClassifierCircuitBreaker } from './circuit-breaker'
 import { type AutoClassifierStage2Judgment, AutoClassifierStage2JudgmentSchema } from './types'
 
 function parseStage1Token(raw: string): 'ALLOW' | 'FLAG' | null {
-  const normalized = raw.trim().toUpperCase()
-  if (normalized === 'ALLOW') return 'ALLOW'
-  if (normalized === 'FLAG') return 'FLAG'
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  // Permit single-token markdown/quote wrapping or trailing punctuation (e.g. "ALLOW.", "`ALLOW`", "**FLAG**!")
+  // while continuing to fail closed on multi-word prose or conflicting tokens.
+  const unwrapped = trimmed
+    .replace(/[.!?,;:]+$/u, '')
+    .replace(/^(?:`{1,3}|["'*_]+)\s*/u, '')
+    .replace(/\s*(?:`{1,3}|["'*_]+)$/u, '')
+    .replace(/[.!?,;:]+$/u, '')
+    .trim()
+    .toUpperCase()
+  if (unwrapped === 'ALLOW') return 'ALLOW'
+  if (unwrapped === 'FLAG') return 'FLAG'
   return null
 }
 
@@ -87,15 +97,9 @@ function applyDenialWithCircuitBreaker(
   reason: string,
   rationale: string
 ): PermissionClassificationVerdict {
+  // Opening the circuit affects future reviews. Preserve this denial in the
+  // tool's turn-local cache so a repeat cannot prompt for the blocked action.
   breaker.recordDeny()
-  if (breaker.isTripped()) {
-    const snapshot = breaker.getSnapshot()
-    return {
-      decision: 'escalate',
-      reason: `Auto-classifier circuit breaker tripped (${snapshot.tripReason ?? 'denial limit reached'}). Last denial: ${reason}`,
-      rationale
-    }
-  }
   return {
     decision: 'deny',
     reason,
@@ -105,7 +109,8 @@ function applyDenialWithCircuitBreaker(
 
 function evaluateStage2Judgment(
   judgment: AutoClassifierStage2Judgment,
-  breaker: AutoClassifierCircuitBreaker
+  breaker: AutoClassifierCircuitBreaker,
+  partialHistory: boolean
 ): PermissionClassificationVerdict {
   // ACS Monotonic Safety Post-Check: host code overrides unsafe model verdicts.
   if (judgment.risk_level === 'critical') {
@@ -133,12 +138,22 @@ function evaluateStage2Judgment(
     }
     return {
       decision: 'escalate',
-      reason: `High-risk operation lacks sufficient user authorization (${judgment.user_authorization}): ${judgment.rationale}`,
-      rationale: `stage2: high-risk insufficient-auth (${judgment.rationale})`
+      reason: `High-risk operation lacks sufficient user authorization (${judgment.user_authorization}).`,
+      rationale: judgment.rationale
     }
   }
 
   if (judgment.outcome === 'allow') {
+    if (
+      partialHistory &&
+      (judgment.risk_level !== 'low' || judgment.user_authorization !== 'high')
+    ) {
+      return {
+        decision: 'escalate',
+        reason:
+          'Only explicitly authorized low-risk actions can be approved when earlier messages are missing. Please review this action.'
+      }
+    }
     breaker.recordAllow()
     return {
       decision: 'allow',
@@ -156,8 +171,7 @@ function evaluateStage2Judgment(
 
   return {
     decision: 'escalate',
-    reason: judgment.rationale,
-    rationale: `stage2: escalate (${judgment.rationale})`
+    reason: judgment.rationale
   }
 }
 

@@ -398,4 +398,158 @@ describe('persisted tool previews', () => {
       expect(stored.summary).toBe(summary)
     }
   )
+
+  it.each<{
+    label: string
+    toolName: string
+    details?: JsonValue
+    output: string
+    summary: string
+  }>([
+    {
+      label: 'SpawnAgent single settled run',
+      toolName: 'SpawnAgent',
+      details: {
+        runs: [
+          { runId: 'r1', workerId: 'w1', role: 'explorer', state: 'completed', status: 'settled' }
+        ]
+      },
+      output: '{}',
+      summary: 'Spawned explorer agent · completed.'
+    },
+    {
+      label: 'SpawnAgent background run',
+      toolName: 'SpawnAgent',
+      details: {
+        runs: [
+          {
+            runId: 'r1',
+            workerId: 'w1',
+            role: 'coder',
+            state: 'running',
+            status: 'running_in_background'
+          }
+        ]
+      },
+      output: '{}',
+      summary: 'Spawned coder agent in background.'
+    },
+    {
+      label: 'SpawnAgent promoted run',
+      toolName: 'SpawnAgent',
+      details: {
+        runs: [
+          {
+            runId: 'r1',
+            workerId: 'w1',
+            role: 'verifier',
+            state: 'running',
+            status: 'running_in_background',
+            promotedToBackground: true
+          }
+        ]
+      },
+      output: '{}',
+      summary: 'Promoted verifier agent to background.'
+    },
+    {
+      label: 'SpawnAgent parallel batch with failure',
+      toolName: 'SpawnAgent',
+      output: JSON.stringify({
+        runs: [
+          { role: 'explorer', state: 'completed', status: 'settled' },
+          { role: 'verifier', state: 'failed', status: 'settled' }
+        ]
+      }),
+      summary: 'Spawned 2 agents · 1 completed, 1 failed.'
+    },
+    {
+      label: 'SendAgent steered',
+      toolName: 'SendAgent',
+      details: { role: 'explorer', delivery: 'steered', state: 'running' },
+      output: '{}',
+      summary: 'Steered explorer agent · running.'
+    },
+    {
+      label: 'SendAgent resumed',
+      toolName: 'SendAgent',
+      details: { role: 'planner', delivery: 'resumed', state: 'completed' },
+      output: '{}',
+      summary: 'Resumed planner agent · completed.'
+    },
+    {
+      label: 'WaitAgents all settled',
+      toolName: 'WaitAgents',
+      details: { completed: [{ runId: 'r1' }, { runId: 'r2' }], pending: [], timedOut: false },
+      output: '{}',
+      summary: 'Waited for 2 agents · all settled.'
+    },
+    {
+      label: 'WaitAgents timed out',
+      toolName: 'WaitAgents',
+      details: { completed: [{ runId: 'r1' }], pending: [{ runId: 'r2' }], timedOut: true },
+      output: '{}',
+      summary: 'Waited for agents · 1 settled, 1 pending (timed out).'
+    },
+    {
+      label: 'StopAgent wrap_up',
+      toolName: 'StopAgent',
+      details: { workerId: 'wrk_exp_1', mode: 'wrap_up', state: 'partial_budget' },
+      output: '{}',
+      summary: 'Wrapped up agent (wrk_exp_1) · partial_budget.'
+    },
+    {
+      label: 'StopAgent abort with worktree discard',
+      toolName: 'StopAgent',
+      details: {
+        workerId: 'wrk_cod_1',
+        mode: 'abort',
+        state: 'discarded',
+        worktreeDiscarded: true
+      },
+      output: '{}',
+      summary: 'Stopped agent (wrk_cod_1) · discarded (worktree discarded).'
+    }
+  ])(
+    'user reviews $label when subagent tool finishes, then trace summary is crisp and structured',
+    ({ label, toolName, details, output, summary }) => {
+      const stored = toStoredToolTrace({
+        toolCallId: label,
+        toolName,
+        input: {},
+        output,
+        details,
+        isError: false,
+        startedAt: 1,
+        finishedAt: 2
+      })
+      expect(stored.summary).toBe(summary)
+      expect(stored.presentation).toEqual({
+        type: 'read',
+        content: output,
+        isTruncated: false
+      })
+    }
+  )
+
+  it('user runs RunCode when persisting tool trace, then code input code-program preview and rpc summary round-trip cleanly', () => {
+    const stored = toStoredToolTrace({
+      toolCallId: 'rc-trace-1',
+      toolName: 'RunCode',
+      input: { code: 'const x = await tools.read({ file_path: "a.ts" }); return x.linesReturned;' },
+      output: '12',
+      details: { rpcCalls: 3, estimatedTokensSaved: 420 },
+      isError: false,
+      startedAt: 10,
+      finishedAt: 25
+    })
+    const { trace } = parseToolTracePayload(JSON.stringify({ trace: stored }))
+    expect(trace.input.code).toContain('tools.read')
+    expect(trace.summary).toBe('Ran code · 3 calls.')
+    expect(toToolTracePart(trace).presentation).toEqual({
+      type: 'code-program',
+      content: '12',
+      isTruncated: false
+    })
+  })
 })

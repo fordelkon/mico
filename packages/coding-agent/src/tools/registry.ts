@@ -1,25 +1,38 @@
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, relative, resolve } from 'node:path'
+
 import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
-import type {
-  ToolCall,
-  ToolBatchRequest,
-  ToolErrorKind,
-  ToolExecution,
-  ToolExecutionCallbacks,
-  ToolExecutionTrace,
-  ToolOutputDelta
+import {
+  toolRequestKey,
+  type ToolCall,
+  type ToolBatchRequest,
+  type ToolErrorKind,
+  type ToolExecution,
+  type ToolExecutionCallbacks,
+  type ToolExecutionTrace,
+  type ToolOutputDelta
 } from '@mico/agent-core'
 
-import { attenuatePermissionMode, type PermissionMode } from '@mico/protocol'
+import {
+  type ApprovalGrantMatcherKind,
+  type ApprovalMode,
+  attenuateApprovalMode,
+  attenuateSandboxMode,
+  type SandboxMode
+} from '@mico/protocol'
+import * as z from 'zod'
 import {
   ToolExecutionFailureError,
   ToolValidationError,
   type RegisteredAgentTool,
-  type ToolInput
+  type ToolInput,
+  type ToolOperation
 } from './contract'
 import { executeToolBatch } from './execution/batch'
 import {
   applyAfterToolCall,
   HOOK_SELECTOR_FIELDS,
+  jsonValuesEqual,
   preserveHookSelector,
   resolveBeforeToolCall,
   snapshotToolCall,
@@ -32,13 +45,38 @@ import {
 } from './execution/interceptors'
 import {
   authorizeTool,
+  buildApprovalReason,
+  canAutoApprove,
+  canDelegateToClassifier,
+  createAttenuatedSessionRules,
+  createReadOnlyGrantView,
+  formatClassifierEscalation,
+  getTurnDenials,
+  normalizeBashPrefixGrantValue,
   rememberDenials,
+  requiresPerCallApproval,
+  resolveApprovalMode,
   SessionApprovalRules,
+  buildToolApprovalRequest,
+  getMcpSchemaDigest,
+  ToolClassifierBlockedError,
   ToolPermissionDeniedError,
   validateModifiedToolOperation,
+  type AuthorizationDecisionKind,
+  type PermissionClassificationRequest,
+  type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
 } from '../governance/policy'
+import type { SandboxPosture } from '../governance/sandbox'
+import { toCamelCaseMethodName } from '../governance/sandbox/code-mode/sdk-generator'
+import { classifyBashCommandIntent, isDestructiveBashCommand } from '../governance/shell'
+import type {
+  CodeModePreApprovedDecision,
+  CodeModeToolDescriptor,
+  FindApprovalGrantPortInput
+} from '../ports'
+import { resolveWorkspacePath, type WorkspacePath } from '../workspace/fs/path-policy'
 
 class ToolInterceptorBlockedError extends Error {
   readonly errorKind: ToolErrorKind = 'blocked'
@@ -65,6 +103,9 @@ type MutableToolPromptDescriptor = {
 
 type ToolRegistryOptions = ToolPermissionOptions &
   ToolHookOptions & {
+    /** Nested calls do not enter the outer model loop's execution journal. */
+    onNestedExecutionSettled?: ToolExecutionCallbacks['onExecutionSettled']
+    nestedApprovalId?: (toolCallId: string) => string
     /**
      * Optional unwrapped approval callback preserved alongside a parent's `rememberDenials(...)`
      * wrapper so `createAttenuatedChild()` wraps each child worker with its own isolated denial cache.
@@ -75,8 +116,14 @@ type ToolRegistryOptions = ToolPermissionOptions &
 type AttenuatedChildRegistryOptions = {
   /** Optional per-worker working directory (e.g., an isolated git worktree). Defaults to parent's cwd. */
   readonly cwd?: string
-  /** Requested child permission mode; monotonically attenuated against parent's permissionMode (never widened). */
-  readonly permissionMode?: PermissionMode
+  /** Requested child approval mode; monotonically attenuated against parent's approvalMode (never widened). */
+  readonly approvalMode?: ApprovalMode
+  /** Requested child sandbox mode; monotonically attenuated against parent's sandboxPosture.mode (never widened). */
+  readonly sandboxMode?: SandboxMode
+  /** Optional MCP gate restricting which inherited `mcp_tool` grants are visible to this child. */
+  readonly mcpGate?: (serverId: string, toolName: string) => boolean
+  /** Orchestrator identity for routing approval events to the requesting worker. */
+  readonly subagentRunId?: string
   /** Distinct worker identifier stamped onto approval requests and denial/rule isolation boundaries. */
   readonly workerId?: string
   /** Optional worker role name included in approval reason attribution. */
@@ -85,7 +132,7 @@ type AttenuatedChildRegistryOptions = {
   readonly parentToolCallId?: string
   /** Additional child interceptors composed with parent interceptors so parent blocks/asks are never dropped. */
   readonly interceptors?: ToolInterceptors
-  /** Optional child-scoped session approval rules; defaults to a fresh isolated `new SessionApprovalRules()`. */
+  /** Optional child-scoped session approval rules; defaults to a read-only attenuated view over parent rules. */
   readonly sessionRules?: SessionApprovalRules
   /**
    * Optional replacement tool implementations applied ONLY to tool names already present in
@@ -303,7 +350,145 @@ type ToolPreparation = {
 type ToolExecutionOutcome = {
   result: ChatProviderToolResultPart
   details?: JsonValue
+  structuredContent?: JsonValue
   errorKind?: ToolErrorKind
+}
+
+type PreparedToolCallHandle = Awaited<ReturnType<RegisteredAgentTool['prepare']>>
+
+type ToolRegistryPreflightResult =
+  | {
+      readonly status: 'allow'
+      readonly snapshot: ToolCall
+      readonly operation: ToolOperation
+      readonly prepared: PreparedToolCallHandle
+      readonly decision: AuthorizationDecisionKind
+    }
+  | {
+      readonly status: 'block'
+      readonly snapshot: ToolCall
+      readonly reason: string
+      readonly errorKind: ToolErrorKind
+    }
+  | {
+      readonly status: 'needs_approval'
+      readonly snapshot: ToolCall
+      readonly operation: ToolOperation
+      readonly prepared: PreparedToolCallHandle
+      readonly request: ToolApprovalRequest
+      readonly reason: string
+    }
+
+type MutableCodeModeToolDescriptor = {
+  name: string
+  namespace: CodeModeToolDescriptor['namespace']
+  method: string
+  description: string
+  inputSchema: CodeModeToolDescriptor['inputSchema']
+  outputSchema?: CodeModeToolDescriptor['outputSchema']
+  hidden?: boolean
+  readOnly?: boolean
+}
+
+type MutablePreflightClassificationRequest = {
+  toolCallId: string
+  toolName: string
+  input: ToolCall['input']
+  cwd: string
+  operation: ToolOperation
+  reason: string
+  signal: AbortSignal
+  targetPath?: PermissionClassificationRequest['targetPath']
+  protectionTier?: PermissionClassificationRequest['protectionTier']
+  isProtected?: boolean
+  isSensitiveCredential?: boolean
+  intent?: PermissionClassificationRequest['intent']
+  activeSandbox?: PermissionClassificationRequest['activeSandbox']
+  sandboxPosture?: PermissionClassificationRequest['sandboxPosture']
+  approvalMode?: PermissionClassificationRequest['approvalMode']
+  mcp?: PermissionClassificationRequest['mcp']
+}
+
+type ToolRegistryExecuteOptions = {
+  readonly preApproved?: CodeModePreApprovedDecision
+  readonly pauseTimer?: (reason: string) => () => void
+}
+
+const NonEmptyStringSchema = z.string().min(1)
+
+async function resolveCanonicalCwdForPreflight(cwd: string): Promise<string> {
+  const resolved = resolve(cwd)
+  try {
+    return await realpath(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+async function hasMatchingDurableGrantReadOnly(
+  call: ToolCall,
+  cwd: string,
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: ToolPermissionOptions
+): Promise<boolean> {
+  const store = options.approvalGrants
+  if (!store) return false
+
+  let matcherKind: ApprovalGrantMatcherKind
+  let matcherValue: string
+  let canonicalCwd: string | null = null
+  let schemaDigest = ''
+
+  if (operation.kind === 'command') {
+    if (operation.intent === 'dangerous') return false
+    const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
+    if (!parsedCommand.success) return false
+    if (
+      classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous' ||
+      isDestructiveBashCommand(parsedCommand.data)
+    ) {
+      return false
+    }
+    const normalizedPrefix = normalizeBashPrefixGrantValue(parsedCommand.data)
+    if (!normalizedPrefix) return false
+    matcherKind = 'bash_prefix'
+    matcherValue = normalizedPrefix
+    canonicalCwd = await resolveCanonicalCwdForPreflight(cwd)
+  } else if (operation.kind === 'file-write') {
+    if (!target || target.isProtected || target.isSensitiveCredential || target.isDeniedRead) {
+      return false
+    }
+    canonicalCwd = await resolveCanonicalCwdForPreflight(cwd)
+    const relTarget = relative(canonicalCwd, target.canonical).replaceAll('\\', '/')
+    if (!relTarget || relTarget.startsWith('..') || isAbsolute(relTarget)) return false
+    matcherKind = 'file_dir'
+    matcherValue = relTarget
+  } else if (operation.kind === 'mcp') {
+    const parsedTool = NonEmptyStringSchema.safeParse(call.input.tool)
+    const mcpToolName = parsedTool.success ? parsedTool.data : call.toolName
+    matcherKind = 'mcp_tool'
+    matcherValue = `${operation.server.serverId}:${mcpToolName}`
+    schemaDigest = getMcpSchemaDigest(operation) ?? ''
+  } else {
+    return false
+  }
+
+  const lookup: FindApprovalGrantPortInput = {
+    sessionId: options.grantContext?.sessionId ?? null,
+    branchId: options.grantContext?.branchId ?? null,
+    projectId: options.grantContext?.projectId ?? null,
+    matcherKind,
+    matcherValue,
+    canonicalCwd,
+    schemaDigest
+  }
+  const matched = await store.findMatchingGrant(lookup)
+  if (!matched) return false
+  if (matcherKind === 'mcp_tool' && schemaDigest && matched.schemaDigest !== schemaDigest) {
+    return false
+  }
+  return true
 }
 
 // A UTF-16 slice may encode to up to four bytes per code unit. Keep each IPC
@@ -333,8 +518,12 @@ class ToolRegistry {
     return this.#cwd
   }
 
-  get permissionMode(): PermissionMode {
-    return this.#options.permissionMode ?? 'default'
+  get approvalMode(): ApprovalMode {
+    return resolveApprovalMode(this.#options)
+  }
+
+  get sandboxPosture(): SandboxPosture | undefined {
+    return this.#options.sandboxPosture
   }
 
   get historyBudgets(): ReadonlyMap<string, number> {
@@ -343,6 +532,321 @@ class ToolRegistry {
 
   get definitions(): readonly ChatProviderTool[] {
     return [...this.#tools.values()].map((tool) => tool.definition)
+  }
+
+  /**
+   * Projects registered tools onto single-source-of-truth `CodeModeToolDescriptor` entries
+   * carrying both input and output JSON Schemas for 1:1 Code Mode SDK generation.
+   */
+  get codeModeDescriptors(): readonly CodeModeToolDescriptor[] {
+    return [...this.#tools.values()].map((tool) => {
+      const descriptor: MutableCodeModeToolDescriptor = {
+        name: tool.definition.name,
+        namespace: tool.codeMode?.namespace ?? 'tools',
+        method: tool.codeMode?.method ?? toCamelCaseMethodName(tool.definition.name),
+        description: tool.definition.description,
+        inputSchema: tool.definition.inputSchema
+      }
+      if (tool.outputJsonSchema !== undefined) {
+        descriptor.outputSchema = tool.outputJsonSchema
+      }
+      if (tool.codeMode?.hidden !== undefined) {
+        descriptor.hidden = tool.codeMode.hidden
+      }
+      if (tool.codeMode?.readOnly !== undefined) descriptor.readOnly = tool.codeMode.readOnly
+      return descriptor
+    })
+  }
+
+  isConcurrencySafe(call: Pick<ToolCall, 'toolName' | 'input'>): boolean {
+    return this.#tools.get(call.toolName)?.isConcurrencySafe(call.input) ?? false
+  }
+
+  /**
+   * Prompts the configured interactive approval callback outside of `execute()` (used by
+   * Code Mode after tearing down the ephemeral QuickJS Worker). Returns `null` when no
+   * approval interface is configured or when approval mode is `dont-ask`.
+   */
+  async promptApproval(
+    request: ToolApprovalRequest,
+    signal: AbortSignal
+  ): Promise<ToolApprovalOutcome | null> {
+    if (resolveApprovalMode(this.#options) === 'dont-ask' || !this.#options.requestApproval) {
+      return null
+    }
+    this.#options.onApprovalWaitChange?.(true)
+    try {
+      return await this.#options.requestApproval(request, signal)
+    } finally {
+      this.#options.onApprovalWaitChange?.(false)
+    }
+  }
+
+  /**
+   * Check a nested call without prompting, executing or granting permissions.
+   * Denials are remembered across preflight and direct calls in the same scope.
+   */
+  async preflight(call: ToolCall, signal: AbortSignal): Promise<ToolRegistryPreflightResult> {
+    signal.throwIfAborted()
+    let snapshot = snapshotToolCall(call)
+    const tool = this.#tools.get(snapshot.toolName)
+    if (!tool) {
+      return {
+        status: 'block',
+        snapshot,
+        reason: `Tool "${snapshot.toolName}" is unavailable.`,
+        errorKind: 'not_found'
+      }
+    }
+
+    const beforeDecision = await resolveBeforeToolCall(snapshot, this.#cwd, signal, this.#options)
+    let interceptorAskReason: string | undefined
+    if (beforeDecision.kind === 'block') {
+      return {
+        status: 'block',
+        snapshot,
+        reason: beforeDecision.reason,
+        errorKind: 'blocked'
+      }
+    }
+    if (beforeDecision.kind === 'modify') {
+      const selectorViolation = preserveHookSelector(snapshot.input, beforeDecision.input)
+      if (selectorViolation !== null) {
+        return {
+          status: 'block',
+          snapshot,
+          reason: selectorViolation,
+          errorKind: 'blocked'
+        }
+      }
+      snapshot = { ...snapshot, input: beforeDecision.input }
+      interceptorAskReason = beforeDecision.askReason
+    } else if (beforeDecision.kind === 'ask') {
+      interceptorAskReason = beforeDecision.reason
+    }
+
+    let prepared: PreparedToolCallHandle
+    try {
+      prepared = await tool.prepare(snapshot.input, {
+        toolCallId: snapshot.toolCallId,
+        cwd: this.#cwd,
+        signal
+      })
+    } catch (error) {
+      if (signal.aborted) throw error
+      return {
+        status: 'block',
+        snapshot,
+        reason: error instanceof Error ? error.message : 'Tool validation failed.',
+        errorKind: classifyError(error instanceof Error ? error : undefined, 'validation')
+      }
+    }
+
+    const { operation } = prepared
+    const fileOperation =
+      operation.kind === 'file-read' || operation.kind === 'file-write' ? operation : undefined
+    const allowMissing = operation.kind === 'file-write' && operation.allowMissing
+    let target: WorkspacePath | undefined
+    if (fileOperation) {
+      try {
+        target = await resolveWorkspacePath(this.#cwd, fileOperation.path, {
+          allowMissing,
+          deniedReadPaths:
+            operation.kind === 'file-read' ? this.#options.deniedReadPaths : undefined
+        })
+      } catch (error) {
+        if (signal.aborted) throw error
+        return {
+          status: 'block',
+          snapshot,
+          reason:
+            error instanceof Error ? error.message : `Blocked target path in ${snapshot.toolName}.`,
+          errorKind: 'denied'
+        }
+      }
+    }
+
+    if (operation.kind === 'file-read' && target?.isDeniedRead) {
+      return {
+        status: 'block',
+        snapshot,
+        reason: `Blocked read of denied path in ${snapshot.toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`,
+        errorKind: 'denied'
+      }
+    }
+
+    if (
+      operation.kind === 'command' &&
+      operation.intent === 'dangerous' &&
+      this.#options.blockDangerousCommands
+    ) {
+      const notice = operation.riskNotice ? ` Risk notice: ${operation.riskNotice}` : ''
+      return {
+        status: 'block',
+        snapshot,
+        reason: `Blocked dangerous command in ${snapshot.toolName}.${notice} The operation was not executed.`,
+        errorKind: 'denied'
+      }
+    }
+
+    if (canAutoApprove(operation, target, this.#options, interceptorAskReason)) {
+      return {
+        status: 'allow',
+        snapshot,
+        operation,
+        prepared,
+        decision: 'auto_approved'
+      }
+    }
+
+    const canReuse = !requiresPerCallApproval(operation, this.#options, interceptorAskReason)
+    if (canReuse && this.#options.sessionRules) {
+      const matchedRule = await this.#options.sessionRules.matches(
+        snapshot,
+        this.#cwd,
+        operation,
+        target
+      )
+      if (matchedRule) {
+        return {
+          status: 'allow',
+          snapshot,
+          operation,
+          prepared,
+          decision: 'session_rule_approved'
+        }
+      }
+    }
+
+    if (canReuse && this.#options.approvalGrants) {
+      const matchedGrant = await hasMatchingDurableGrantReadOnly(
+        snapshot,
+        this.#cwd,
+        operation,
+        target,
+        this.#options
+      )
+      if (matchedGrant) {
+        return {
+          status: 'allow',
+          snapshot,
+          operation,
+          prepared,
+          decision: 'session_rule_approved'
+        }
+      }
+    }
+
+    const effectiveApprovalMode = resolveApprovalMode(this.#options)
+    const requestKey = toolRequestKey(snapshot.toolName, snapshot.input)
+    const denials = getTurnDenials(this.#options.requestApproval)
+    const classifierDenials = denials?.classifierDenied ?? this.#classifierDenials
+    const cachedClassifierDenial = classifierDenials.get(requestKey)
+    if (cachedClassifierDenial !== undefined) {
+      return {
+        status: 'block',
+        snapshot,
+        reason: `Auto Mode blocked this action: ${cachedClassifierDenial}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`,
+        errorKind: 'blocked'
+      }
+    }
+
+    let reason = buildApprovalReason(operation, target, interceptorAskReason, this.#options)
+    let classifierVerdict: ToolApprovalRequest['classifierVerdict']
+
+    if (
+      this.#options.classifyPermission &&
+      !denials?.userDenied.has(requestKey) &&
+      canDelegateToClassifier(operation, target, this.#options, interceptorAskReason)
+    ) {
+      const classificationRequest: MutablePreflightClassificationRequest = {
+        ...snapshot,
+        cwd: this.#cwd,
+        operation,
+        reason,
+        signal,
+        approvalMode: effectiveApprovalMode
+      }
+      if (target) {
+        classificationRequest.targetPath = target.canonical
+        classificationRequest.protectionTier = target.protectionTier
+        classificationRequest.isProtected = target.isProtected
+        classificationRequest.isSensitiveCredential = target.isSensitiveCredential
+      }
+      if (operation.kind === 'command' && operation.intent !== undefined) {
+        classificationRequest.intent = operation.intent
+      }
+      const effectiveSandbox = this.#options.activeSandbox ?? this.#options.sandboxPosture?.engine
+      if (effectiveSandbox !== undefined) {
+        classificationRequest.activeSandbox = effectiveSandbox
+      }
+      if (this.#options.sandboxPosture !== undefined) {
+        classificationRequest.sandboxPosture = this.#options.sandboxPosture
+      }
+      if (operation.kind === 'mcp') {
+        classificationRequest.mcp = operation.server
+      }
+      try {
+        const verdict = await this.#options.classifyPermission(classificationRequest)
+        signal.throwIfAborted()
+        if (verdict?.decision === 'allow') {
+          return {
+            status: 'allow',
+            snapshot,
+            operation,
+            prepared,
+            decision: 'auto_approved'
+          }
+        }
+        if (verdict?.decision === 'deny') {
+          const denyReason = verdict.reason.trim()
+          classifierDenials.set(requestKey, denyReason)
+          return {
+            status: 'block',
+            snapshot,
+            reason: `Auto Mode blocked this action: ${denyReason}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`,
+            errorKind: 'blocked'
+          }
+        }
+        if (verdict?.decision === 'escalate') {
+          const escalation = formatClassifierEscalation(reason, verdict, this.#options)
+          reason = escalation.reason
+          classifierVerdict = escalation.classifierVerdict
+        }
+      } catch (error) {
+        if (signal.aborted) throw error
+        // Fail closed: classifier errors escalate to interactive approval.
+      }
+    }
+
+    if (effectiveApprovalMode === 'dont-ask') {
+      return {
+        status: 'block',
+        snapshot,
+        reason: `Permission required for ${snapshot.toolName}. Approval mode is dont-ask; the operation was not executed.`,
+        errorKind: 'denied'
+      }
+    }
+
+    const request = buildToolApprovalRequest({
+      call: snapshot,
+      cwd: this.#cwd,
+      operation,
+      target,
+      options: this.#options,
+      reason,
+      classifierVerdict,
+      canReuse
+    })
+
+    return {
+      status: 'needs_approval',
+      snapshot,
+      operation,
+      prepared,
+      request,
+      reason
+    }
   }
 
   get toolPromptDescriptors(): readonly ToolPromptDescriptor[] {
@@ -361,16 +865,31 @@ class ToolRegistry {
    * Returns a narrowed registry keeping only tools whose names appear in `names`,
    * preserving original registration order for prompt-cache stability.
    */
-  withActiveTools(names: readonly string[]): ToolRegistry {
-    const active = new Set(names)
-    const filtered = [...this.#tools.values()].filter((tool) => active.has(tool.definition.name))
+  withActiveTools(
+    names: readonly string[],
+    toolOverrides?: readonly RegisteredAgentTool[]
+  ): ToolRegistry {
+    const filtered = this.selectTools(names, toolOverrides)
     return new ToolRegistry(this.#cwd, filtered, this.#options, this.#classifierDenials)
+  }
+
+  private selectTools(
+    names: readonly string[],
+    toolOverrides?: readonly RegisteredAgentTool[]
+  ): RegisteredAgentTool[] {
+    const active = new Set(names)
+    const replacements = toolOverrides?.length
+      ? new Map(toolOverrides.map((tool) => [tool.definition.name, tool]))
+      : undefined
+    return [...this.#tools.values()]
+      .filter((tool) => active.has(tool.definition.name))
+      .map((tool) => replacements?.get(tool.definition.name) ?? tool)
   }
 
   /**
    * Derives a monotonically attenuated child `ToolRegistry` for a subagent worker:
    * - Intersects tools strictly with `activeToolNames` (preserving parent order).
-   * - Attenuates `permissionMode` via `attenuatePermissionMode` (never widens `'default'`).
+   * - Attenuates approval and sandbox modes independently.
    * - Isolates `SessionApprovalRules` and `rememberDenials(...)` per worker so worker approvals
    *   and denials never pollute the parent or sibling workers.
    * - Stamps worker-distinct attribution onto approval requests (`toolCallId` + reason prefix).
@@ -381,14 +900,7 @@ class ToolRegistry {
     activeToolNames: readonly string[],
     overrides: AttenuatedChildRegistryOptions = {}
   ): ToolRegistry {
-    const active = new Set(activeToolNames)
-    const overrideMap =
-      overrides.toolOverrides && overrides.toolOverrides.length > 0
-        ? new Map(overrides.toolOverrides.map((tool) => [tool.definition.name, tool]))
-        : undefined
-    const filtered = [...this.#tools.values()]
-      .filter((tool) => active.has(tool.definition.name))
-      .map((tool) => overrideMap?.get(tool.definition.name) ?? tool)
+    const filtered = this.selectTools(activeToolNames, overrides.toolOverrides)
     return this.buildChildRegistry(filtered, overrides, true)
   }
 
@@ -409,11 +921,17 @@ class ToolRegistry {
     overrides: AttenuatedChildRegistryOptions,
     enforceChildIsolation: boolean
   ): ToolRegistry {
-    const parentMode: PermissionMode = this.#options.permissionMode ?? 'default'
-    const childMode: PermissionMode =
-      enforceChildIsolation || overrides.permissionMode !== undefined
-        ? attenuatePermissionMode(parentMode, overrides.permissionMode)
-        : parentMode
+    const childApprovalMode = attenuateApprovalMode(
+      this.approvalMode,
+      overrides.dontAsk === true ? 'dont-ask' : overrides.approvalMode
+    )
+    const childSandboxPosture: SandboxPosture | undefined =
+      this.#options.sandboxPosture !== undefined
+        ? {
+            ...this.#options.sandboxPosture,
+            mode: attenuateSandboxMode(this.#options.sandboxPosture.mode, overrides.sandboxMode)
+          }
+        : undefined
 
     const childCwd = overrides.cwd ?? this.#cwd
     const composedInterceptors = composeRegistryInterceptors(
@@ -423,7 +941,14 @@ class ToolRegistry {
 
     const childOptions: ToolRegistryOptions = {
       ...this.#options,
-      permissionMode: childMode
+      approvalMode: childApprovalMode
+    }
+    if (overrides.workerId || overrides.parentToolCallId) {
+      childOptions.nestedApprovalId = (id) =>
+        formatChildApprovalToolCallId(id, overrides.parentToolCallId, overrides.workerId)
+    }
+    if (childSandboxPosture !== undefined) {
+      childOptions.sandboxPosture = childSandboxPosture
     }
     if (composedInterceptors !== undefined) {
       childOptions.interceptors = composedInterceptors
@@ -431,10 +956,26 @@ class ToolRegistry {
       delete childOptions.interceptors
     }
 
+    const activeToolNames = new Set(tools.map((tool) => tool.definition.name))
     if (overrides.sessionRules !== undefined) {
       childOptions.sessionRules = overrides.sessionRules
     } else if (enforceChildIsolation) {
-      childOptions.sessionRules = new SessionApprovalRules()
+      childOptions.sessionRules =
+        this.#options.sessionRules !== undefined
+          ? createAttenuatedSessionRules(this.#options.sessionRules, {
+              allowedTools: activeToolNames,
+              cwdConstraint: childCwd,
+              mcpGate: overrides.mcpGate
+            })
+          : new SessionApprovalRules()
+    }
+
+    if (this.#options.approvalGrants !== undefined && enforceChildIsolation) {
+      childOptions.approvalGrants = createReadOnlyGrantView(this.#options.approvalGrants, {
+        allowedTools: activeToolNames,
+        cwdConstraint: childCwd,
+        mcpGate: overrides.mcpGate
+      })
     }
 
     if (overrides.disableAutoClassifier === true || overrides.dontAsk === true) {
@@ -460,12 +1001,20 @@ class ToolRegistry {
         ) => {
           const attributedRequest: ToolApprovalRequest = {
             ...request,
-            toolCallId: formatChildApprovalToolCallId(
-              request.toolCallId,
-              overrides.parentToolCallId,
-              overrides.workerId
-            ),
-            reason: formatChildApprovalReason(request.reason, overrides.workerId, overrides.role)
+            toolCallId: childOptions.nestedApprovalId?.(request.toolCallId) ?? request.toolCallId
+          }
+          if (overrides.subagentRunId && overrides.workerId && overrides.role) {
+            attributedRequest.sourceSubagent = {
+              subagentRunId: overrides.subagentRunId,
+              workerId: overrides.workerId,
+              role: overrides.role
+            }
+          } else {
+            attributedRequest.reason = formatChildApprovalReason(
+              request.reason,
+              overrides.workerId,
+              overrides.role
+            )
           }
           return baseApprover(attributedRequest, signal)
         }
@@ -487,9 +1036,18 @@ class ToolRegistry {
     call: ToolCall,
     signal: AbortSignal,
     onOutputDelta?: (delta: ToolOutputDelta) => void,
-    callbacks?: ToolExecutionCallbacks
+    callbacks?: ToolExecutionCallbacks,
+    executionOptions?: ToolRegistryExecuteOptions
   ): Promise<ToolExecution> {
-    return this.executeCall(snapshotToolCall(call), signal, onOutputDelta, callbacks)
+    return this.executeCall(
+      snapshotToolCall(call),
+      signal,
+      onOutputDelta,
+      callbacks,
+      undefined,
+      executionOptions?.pauseTimer,
+      executionOptions?.preApproved
+    )
   }
 
   private async executeCall(
@@ -497,28 +1055,77 @@ class ToolRegistry {
     signal: AbortSignal,
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     callbacks?: ToolExecutionCallbacks,
-    preResolvedBefore?: ResolvedBeforeToolCall
+    preResolvedBefore?: ResolvedBeforeToolCall,
+    pauseTimer?: (reason: string) => () => void,
+    preApproved?: CodeModePreApprovedDecision
   ): Promise<ToolExecution> {
     const startedAt = Date.now()
     const startedPerf = performance.now()
+    let approvalWaitMs = 0
+    let approvalWaitStartedPerf: number | undefined
+    const callOptions: ToolPermissionOptions = {
+      ...this.#options,
+      onApprovalWaitChange: (waiting) => {
+        if (waiting) {
+          approvalWaitStartedPerf = performance.now()
+        } else if (approvalWaitStartedPerf !== undefined) {
+          approvalWaitMs += Math.max(0, performance.now() - approvalWaitStartedPerf)
+          approvalWaitStartedPerf = undefined
+        }
+        this.#options.onApprovalWaitChange?.(waiting)
+      }
+    }
+    const nestedId = this.#options.nestedApprovalId?.(call.toolCallId)
+    const audit = this.#options.onAuthorizationDecision
+    if (nestedId && audit) {
+      callOptions.onAuthorizationDecision = (record) => audit({ ...record, toolCallId: nestedId })
+    }
+    if (pauseTimer !== undefined) {
+      callOptions.pauseTimer = pauseTimer
+    }
+    if (preApproved !== undefined) {
+      // Replay after Worker teardown: fulfill interactive approval synchronously while
+      // preserving all policy blocks, hooks, TOCTOU checks, modified-input validation, and audits.
+      delete callOptions.classifyPermission
+      callOptions.requestApproval = async () => preApproved
+    }
     signal.throwIfAborted()
-    const preparation = await this.prepareToolCall(call, signal, onOutputDelta, preResolvedBefore)
+    const preparation = await this.prepareToolCall(
+      call,
+      signal,
+      onOutputDelta,
+      preResolvedBefore,
+      callOptions,
+      pauseTimer,
+      preApproved?.expectedInput
+    )
     const outcome = await this.executePrepared(call, preparation, signal, callbacks)
-    return this.settleExecution(
+    const execution = await this.settleExecution(
       preparation.snapshot,
       outcome,
       signal,
       callbacks,
       startedAt,
-      startedPerf
+      startedPerf,
+      approvalWaitMs
     )
+    if (nestedId && this.#options.onNestedExecutionSettled) {
+      this.#options.onNestedExecutionSettled({
+        result: { ...execution.result, toolCallId: nestedId },
+        trace: { ...execution.trace, toolCallId: nestedId }
+      })
+    }
+    return execution
   }
 
   private async prepareToolCall(
     call: ToolCall,
     signal: AbortSignal,
     onOutputDelta?: (delta: ToolOutputDelta) => void,
-    preResolvedBefore?: ResolvedBeforeToolCall
+    preResolvedBefore?: ResolvedBeforeToolCall,
+    permissionOptions: ToolPermissionOptions = this.#options,
+    pauseTimer?: (reason: string) => () => void,
+    approvedInput?: ToolInput
   ): Promise<ToolPreparation> {
     let snapshot: ToolCall = { ...call }
     const tool = this.#tools.get(call.toolName)
@@ -555,6 +1162,17 @@ class ToolRegistry {
       interceptorAskReason = beforeDecision.reason
     }
 
+    if (approvedInput !== undefined && !jsonValuesEqual(snapshot.input, approvedInput)) {
+      return {
+        snapshot,
+        result: this.errorResult(
+          call,
+          'The tool input changed after approval. The operation was not executed.'
+        ),
+        errorKind: 'blocked'
+      }
+    }
+
     const prepareContext = {
       toolCallId: snapshot.toolCallId,
       cwd: this.#cwd,
@@ -578,9 +1196,10 @@ class ToolRegistry {
           this.#cwd,
           signal,
           prepared.operation,
-          this.#options,
+          permissionOptions,
           interceptorAskReason,
-          this.#classifierDenials
+          this.#classifierDenials,
+          pauseTimer
         )
         signal.throwIfAborted()
         if (auth.modifiedInput !== undefined) {
@@ -605,7 +1224,7 @@ class ToolRegistry {
             modifiedSnapshot,
             this.#cwd,
             rePrepared.operation,
-            this.#options
+            permissionOptions
           )
           signal.throwIfAborted()
           return { snapshot: modifiedSnapshot, prepared: rePrepared, interceptorAskReason }
@@ -655,7 +1274,7 @@ class ToolRegistry {
     callbacks?.onExecutionStarted?.(preparation.snapshot, Date.now())
     try {
       const output = await preparation.prepared.execute()
-      return {
+      const outcome: ToolExecutionOutcome = {
         result: {
           type: 'tool-result',
           toolCallId: call.toolCallId,
@@ -665,6 +1284,10 @@ class ToolRegistry {
         },
         details: output.details
       }
+      if (output.structuredContent !== undefined) {
+        outcome.structuredContent = output.structuredContent
+      }
+      return outcome
     } catch (error) {
       // An interrupted side effect has no known result; leave its durable start unsettled.
       if (signal.aborted) throw error
@@ -685,7 +1308,8 @@ class ToolRegistry {
     signal: AbortSignal,
     callbacks: ToolExecutionCallbacks | undefined,
     startedAt: number,
-    startedPerf: number
+    startedPerf: number,
+    approvalWaitMs = 0
   ): Promise<ToolExecution> {
     let { result, details, errorKind } = outcome
     const interceptors = this.#options.interceptors
@@ -711,11 +1335,14 @@ class ToolRegistry {
       isError: result.isError,
       startedAt,
       finishedAt: Date.now(),
-      durationMs: Math.max(0, Math.round(performance.now() - startedPerf))
+      durationMs: Math.max(0, Math.round(performance.now() - startedPerf - approvalWaitMs))
     }
     if (details !== undefined) trace.details = details
     if (errorKind !== undefined) trace.errorKind = errorKind
-    const execution: ToolExecution = { result, trace }
+    const execution: ToolExecution =
+      outcome.structuredContent !== undefined
+        ? { result, trace, structuredContent: outcome.structuredContent }
+        : { result, trace }
     // Durability failures escape without becoming fabricated tool observations.
     callbacks?.onExecutionSettled?.(execution)
     return execution
@@ -749,7 +1376,8 @@ class ToolRegistry {
       calls,
       signal: requestSignal,
       onOutputDelta: requestOutputDelta,
-      callbacks: requestCallbacks
+      callbacks: requestCallbacks,
+      pauseTimer: requestPauseTimer
     } = request
     return executeToolBatch(calls, requestSignal, {
       isConcurrencySafe: (call) =>
@@ -758,7 +1386,14 @@ class ToolRegistry {
         ? (call) => resolveBeforeToolCall(call, this.#cwd, requestSignal, this.#options)
         : undefined,
       execute: (call, decision) =>
-        this.executeCall(call, requestSignal, requestOutputDelta, requestCallbacks, decision)
+        this.executeCall(
+          call,
+          requestSignal,
+          requestOutputDelta,
+          requestCallbacks,
+          decision,
+          requestPauseTimer
+        )
     })
   }
 
@@ -776,6 +1411,7 @@ class ToolRegistry {
 function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolErrorKind {
   if (error instanceof ToolValidationError) return error.errorKind
   if (error instanceof ToolPermissionDeniedError) return error.errorKind
+  if (error instanceof ToolClassifierBlockedError) return error.errorKind
   if (error instanceof ToolInterceptorBlockedError) return error.errorKind
   if (error instanceof ToolExecutionFailureError) return error.errorKind
   return fallback
@@ -788,8 +1424,11 @@ export {
   ToolInterceptorBlockedError,
   ToolRegistry,
   type AttenuatedChildRegistryOptions,
+  type PreparedToolCallHandle,
   type ToolPromptDescriptor,
-  type ToolRegistryOptions
+  type ToolRegistryExecuteOptions,
+  type ToolRegistryOptions,
+  type ToolRegistryPreflightResult
 }
 export type {
   AfterToolCallContext,

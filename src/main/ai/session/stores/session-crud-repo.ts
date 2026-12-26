@@ -3,13 +3,40 @@ import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import { visibleNodes } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { redactSecrets } from '@mico/coding-agent'
-import type { ExecutionProfileSnapshot, PersistedSession, SessionSummary } from '@mico/protocol'
+import {
+  APPROVAL_MODES,
+  SANDBOX_MODES,
+  type ApprovalMode,
+  type ExecutionProfileSnapshot,
+  type PersistedSession,
+  type SandboxMode,
+  type SessionSummary
+} from '@mico/protocol'
 import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
 import type { MemorySource } from '@shared/ipc/schemas/memory'
 import type { SessionFollowUps } from '../follow-ups'
 import type { SessionEventLog } from '../journal/event-log'
 import type { SessionSteering } from '../journal/steering'
 import type { SessionRuns } from '../runs'
+
+const DEFAULT_SANDBOX_MODE: SandboxMode = 'workspace-write'
+const DEFAULT_APPROVAL_MODE: ApprovalMode = 'ask'
+const VALID_SANDBOX_MODES = new Set<string>(SANDBOX_MODES)
+const VALID_APPROVAL_MODES = new Set<string>(APPROVAL_MODES)
+
+function assertValidSandboxMode(mode: SandboxMode): SandboxMode {
+  if (!VALID_SANDBOX_MODES.has(mode)) {
+    throw new Error(`Unsupported sandbox mode "${mode}".`)
+  }
+  return mode
+}
+
+function assertValidApprovalMode(mode: ApprovalMode): ApprovalMode {
+  if (!VALID_APPROVAL_MODES.has(mode)) {
+    throw new Error(`Unsupported approval mode "${mode}".`)
+  }
+  return mode
+}
 
 /** Complete `sessions` table row selected by `findSession` and session-list queries. */
 type SessionRow = {
@@ -18,6 +45,8 @@ type SessionRow = {
   project_id: string | null
   cwd: string | null
   default_execution_profile_json: string | null
+  sandbox_mode: SandboxMode
+  approval_mode: ApprovalMode
   active_branch_id: string
   head_tx_id: number
   created_at: number
@@ -36,6 +65,8 @@ function toSessionSummary(row: SessionRow): SessionSummary {
       ? // SAFETY: schema-owned event writers and fixed SQL columns establish this stored row shape.
         (JSON.parse(row.default_execution_profile_json) as ExecutionProfileSnapshot)
       : null,
+    sandboxMode: row.sandbox_mode,
+    approvalMode: row.approval_mode,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastActivityAt: row.last_activity_at
@@ -49,6 +80,14 @@ type CreateSessionInput = {
   defaultProfile: ExecutionProfileSnapshot | null
   projectId?: string | null
   cwd?: string | null
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
+}
+
+type UpdateExecutionModesInput = {
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
+  actor?: string
 }
 
 type MemoryAnchorInput = {
@@ -91,10 +130,14 @@ class SessionCrudRepo {
     title,
     defaultProfile,
     projectId = null,
-    cwd = null
+    cwd = null,
+    sandboxMode = DEFAULT_SANDBOX_MODE,
+    approvalMode = DEFAULT_APPROVAL_MODE
   }: CreateSessionInput): SessionSummary {
     if ((projectId === null) !== (cwd === null))
       throw new Error('Project sessions require a current working directory.')
+    const validSandboxMode = assertValidSandboxMode(sandboxMode)
+    const validApprovalMode = assertValidApprovalMode(approvalMode)
     const id = this.deps.createId()
     const now = this.deps.now()
     this.deps.database.transaction(() => {
@@ -108,14 +151,17 @@ class SessionCrudRepo {
       db.prepare(
         `INSERT INTO sessions (
            id, title, project_id, cwd, default_execution_profile_json,
-           active_branch_id, head_tx_id, created_at, updated_at, last_activity_at
-         ) VALUES (?, ?, ?, ?, ?, 'main', ?, ?, ?, ?)`
+           sandbox_mode, approval_mode, active_branch_id, head_tx_id,
+           created_at, updated_at, last_activity_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'main', ?, ?, ?, ?)`
       ).run(
         id,
         title,
         projectId,
         cwd,
         defaultProfile ? canonicalJson(defaultProfile) : null,
+        validSandboxMode,
+        validApprovalMode,
         txId,
         now,
         now,
@@ -143,6 +189,8 @@ class SessionCrudRepo {
       projectId,
       cwd,
       defaultProfile,
+      sandboxMode: validSandboxMode,
+      approvalMode: validApprovalMode,
       createdAt: now,
       updatedAt: now,
       lastActivityAt: now
@@ -221,6 +269,53 @@ class SessionCrudRepo {
       if (canonicalJson(this.getDefaultProfile(sessionId)) !== canonicalJson(expected)) return false
       this.updateDefaultProfile(sessionId, profile)
       return true
+    })
+  }
+
+  updateExecutionModes(sessionId: string, modes: UpdateExecutionModesInput): SessionSummary {
+    if (modes.sandboxMode !== undefined) assertValidSandboxMode(modes.sandboxMode)
+    if (modes.approvalMode !== undefined) assertValidApprovalMode(modes.approvalMode)
+    return this.deps.database.transaction(() => {
+      const existing = this.findSession(sessionId)
+      const nextSandboxMode = modes.sandboxMode ?? existing.sandbox_mode
+      const nextApprovalMode = modes.approvalMode ?? existing.approval_mode
+      if (
+        nextSandboxMode === existing.sandbox_mode &&
+        nextApprovalMode === existing.approval_mode
+      ) {
+        return toSessionSummary(existing)
+      }
+      const db = this.deps.database.connection
+      const now = this.deps.now()
+      const actor = modes.actor ?? this.deps.ownerId
+      const txId = beginTx(db, {
+        sessionId,
+        actor,
+        op: 'session_modes_updated',
+        now
+      })
+      db.prepare(
+        `UPDATE sessions
+         SET sandbox_mode = ?, approval_mode = ?, head_tx_id = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(nextSandboxMode, nextApprovalMode, txId, now, sessionId)
+      this.deps.eventLog.recordAudit({
+        txId,
+        sessionId,
+        branchId: existing.active_branch_id,
+        actor,
+        action: 'session_modes_updated',
+        targetKind: 'session',
+        targetId: sessionId,
+        details: {
+          previousSandboxMode: existing.sandbox_mode,
+          sandboxMode: nextSandboxMode,
+          previousApprovalMode: existing.approval_mode,
+          approvalMode: nextApprovalMode
+        },
+        now
+      })
+      return toSessionSummary(this.findSession(sessionId))
     })
   }
 
@@ -320,5 +415,11 @@ class SessionCrudRepo {
   }
 }
 
-export type { CreateSessionInput, MemoryAnchorInput, SessionCrudRepoDependencies, SessionRow }
+export type {
+  CreateSessionInput,
+  MemoryAnchorInput,
+  SessionCrudRepoDependencies,
+  SessionRow,
+  UpdateExecutionModesInput
+}
 export { SessionCrudRepo, toSessionSummary }

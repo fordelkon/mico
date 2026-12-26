@@ -1,0 +1,373 @@
+import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import type {
+  SubagentEventRecord,
+  SubagentMergeMode,
+  SubagentProfile,
+  SubagentRunRecord,
+  SubagentRunState,
+  SubagentWorktreeInfo
+} from '@mico/protocol'
+import type { SubagentEventSink } from '../../ports/subagent-events'
+import type {
+  SubagentRunStorePort,
+  SubagentWorkerHistorySnapshot
+} from '../../ports/subagent-run-store'
+import { createBashTool } from '../../tools/bash-tool'
+import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
+import type { ToolInterceptors } from '../../tools/execution/interceptors'
+import { composeRegistryInterceptors } from '../../tools/registry'
+import { getPathProtectionTier } from '../../workspace/fs/path-policy'
+import { createFileLeaseInterceptor, type FileLeaseRegistry } from '../isolation/file-leases'
+import type { PatchTransactionResult } from '../isolation/patch-transaction/types'
+import {
+  createBulkheadGuardInterceptor,
+  createWorktreeWorkerBashOperations,
+  inspectWorktreeDiff,
+  type WorktreeLease,
+  type WorktreePool,
+  type WorktreeWorkerBashOperationsOptions
+} from '../isolation/worktree-pool'
+import type {
+  SubagentPatchOptions,
+  SubagentRunOutcome,
+  Tier1AuthorizationContext,
+  Tier1AuthorizationDecision
+} from './types'
+
+interface RunWritableSubagentInput {
+  readonly runId: string
+  readonly sessionId: string
+  readonly workerId: string
+  readonly profile: SubagentProfile
+  readonly mainCwd: string
+  readonly allowedTools: readonly string[]
+  readonly ownedPaths: readonly string[]
+  readonly mergeMode: SubagentMergeMode
+  readonly verifyCommand?: string
+  readonly worktreePool: WorktreePool
+  readonly fileLeases: FileLeaseRegistry
+  readonly worktreeBash?: WorktreeWorkerBashOperationsOptions
+  readonly patchOptions?: SubagentPatchOptions
+  readonly authorizeTier1Manifests?: (
+    context: Tier1AuthorizationContext
+  ) => Promise<Tier1AuthorizationDecision> | Tier1AuthorizationDecision
+  readonly runStore: SubagentRunStorePort
+  readonly eventSink?: SubagentEventSink
+  readonly signal: AbortSignal
+  readonly onRecordUpdated?: (record: SubagentRunRecord) => void
+  readonly now?: () => number
+  readonly runInsideWorktree: (context: {
+    readonly worktreeLease: WorktreeLease
+    readonly worktreeInfo: SubagentWorktreeInfo
+    readonly writableInterceptors: ToolInterceptors
+    readonly toolOverrides: readonly RegisteredAgentTool[]
+  }) => Promise<SubagentRunOutcome>
+  readonly buildHistorySnapshot: (
+    outcome: SubagentRunOutcome,
+    timestamp: number
+  ) => SubagentWorkerHistorySnapshot
+}
+
+function emitSink(
+  sink: SubagentEventSink | undefined,
+  event: Parameters<SubagentEventSink['emit']>[0]
+): void {
+  if (!sink) return
+  try {
+    sink.emit(event)
+  } catch {
+    // Best-effort live observer.
+  }
+}
+
+/**
+ * Isolated writable subagent execution wrapper:
+ * 1. Acquires exclusive `FileLeaseRegistry` leases + `WorktreePool` sandbox + `worktreeBash`.
+ * 2. Runs the unified `SubagentRunner` strictly inside the isolated worktree.
+ * 3. Runs Tier-1 manifest exit authorization check when modified files touch Tier-1 paths.
+ * 4. Either auto-commits (`mergeMode: 'auto'` via `executePatchTransaction`) OR transitions
+ *    to `'waiting_merge'` (`mergeMode: 'manual'`, retaining worktree + leases for explicit
+ *    `inspectWorktreeDiff` / `mergeWorktree` / `discardWorktree`).
+ */
+async function runWritableSubagent(input: RunWritableSubagentInput): Promise<SubagentRunOutcome> {
+  const now = input.now ?? (() => Date.now())
+  const { workerId, runId, sessionId, profile, ownedPaths, mergeMode } = input
+
+  const emitWorktreeEvent = (
+    kind: SubagentEventRecord['kind'],
+    state: SubagentRunState,
+    message: string
+  ): void => {
+    const event: SubagentEventRecord = {
+      id: `evt_${randomUUID().slice(0, 12)}`,
+      runId,
+      sessionId,
+      workerId,
+      role: profile.id,
+      kind,
+      state,
+      message,
+      timestamp: now()
+    }
+    void Promise.resolve(input.runStore.appendEvent(event)).catch(() => {})
+    emitSink(input.eventSink, { type: 'event', event })
+  }
+
+  let acquiredLeases = false
+  let worktreeLease: WorktreeLease | undefined
+  let retainWorktreeAndLeases = false
+  let preserveWorktreeOnFailure = false
+
+  try {
+    // Re-use an existing worktree/lease if resuming a waiting_merge worker, else acquire fresh.
+    const existingLease = input.worktreePool.get(workerId)
+    if (existingLease !== undefined) {
+      worktreeLease = existingLease
+      if (input.fileLeases.getLeases(workerId).length === 0) {
+        const leaseResult = input.fileLeases.tryAcquire(workerId, ownedPaths)
+        if (!leaseResult.acquired) {
+          throw new Error(leaseResult.reason)
+        }
+        acquiredLeases = true
+      } else {
+        acquiredLeases = true
+      }
+    } else {
+      const leaseResult = input.fileLeases.tryAcquire(workerId, ownedPaths)
+      if (!leaseResult.acquired) {
+        throw new Error(leaseResult.reason)
+      }
+      acquiredLeases = true
+
+      worktreeLease = await input.worktreePool.acquire(workerId, {
+        keepAliveOnComplete: mergeMode === 'manual',
+        ownedPaths
+      })
+    }
+
+    if (resolve(worktreeLease.worktreePath) === resolve(worktreeLease.mainCwd)) {
+      throw new Error(
+        `Refusing to execute writable subagent "${profile.id}" because acquired worktree path matches main workspace.`
+      )
+    }
+
+    input.signal.throwIfAborted()
+
+    const activeWorktreeInfo: SubagentWorktreeInfo = {
+      state: 'active',
+      worktreePath: worktreeLease.worktreePath,
+      baseCommit: worktreeLease.headSha ?? undefined,
+      ownedPaths: [...ownedPaths],
+      mergePolicy: mergeMode
+    }
+    const progressRecord = await input.runStore.updateWorktreeState(runId, {
+      worktree: activeWorktreeInfo,
+      updatedAt: now()
+    })
+    if (progressRecord) {
+      input.onRecordUpdated?.(progressRecord)
+      emitSink(input.eventSink, { type: 'run_snapshot', run: progressRecord })
+    }
+    emitWorktreeEvent(
+      'worktree_updated',
+      'running',
+      `Acquired isolated worktree at ${worktreeLease.worktreePath}.`
+    )
+
+    const writableInterceptors = composeRegistryInterceptors(
+      createFileLeaseInterceptor(input.fileLeases, workerId, worktreeLease.worktreePath),
+      createBulkheadGuardInterceptor()
+    )
+    if (!writableInterceptors) {
+      throw new Error('Failed to compose writable worktree interceptors.')
+    }
+
+    const toolOverrides: RegisteredAgentTool[] = []
+    if (input.allowedTools.includes('Bash')) {
+      const workerBashOps = createWorktreeWorkerBashOperations(
+        worktreeLease.worktreePath,
+        input.worktreeBash
+      )
+      toolOverrides.push(registerTool(createBashTool({ operations: workerBashOps })))
+    }
+
+    const runnerOutcome = await input.runInsideWorktree({
+      worktreeLease,
+      worktreeInfo: activeWorktreeInfo,
+      writableInterceptors,
+      toolOverrides
+    })
+
+    // Non-mutating diff summary for worktree metadata and Tier-1 exit authorization.
+    const diff = await inspectWorktreeDiff(worktreeLease)
+    const tier1Touched = diff.files
+      .map((entry) => entry.path)
+      .filter((relPath) => getPathProtectionTier(relPath) === 1)
+
+    let finalState: SubagentRunState = runnerOutcome.state
+    let finalSummary = runnerOutcome.summary
+    let finalError = runnerOutcome.error
+    let finalWorktreeInfo: SubagentWorktreeInfo = {
+      ...activeWorktreeInfo,
+      diffStat: diff.diffStat
+    }
+    let appliedFiles: readonly string[] | undefined
+    let patchCommitted: boolean | undefined
+    let patchRolledBack: boolean | undefined
+
+    if (runnerOutcome.state === 'completed') {
+      // Optional Tier-1 manifest exit authorization gate before commit or ready_for_merge.
+      if (tier1Touched.length > 0 && input.authorizeTier1Manifests) {
+        const decision = await input.authorizeTier1Manifests({
+          runId,
+          workerId,
+          role: profile.id,
+          tier1Paths: tier1Touched,
+          ownedPaths,
+          signal: input.signal
+        })
+        if (!decision.allowed) {
+          finalState = 'failed'
+          finalError =
+            decision.reason ??
+            `Tier-1 manifest authorization denied for: ${tier1Touched.join(', ')}.`
+          finalSummary = finalError
+          finalWorktreeInfo = {
+            ...finalWorktreeInfo,
+            state: 'discarded'
+          }
+          patchCommitted = false
+          patchRolledBack = false
+        }
+      }
+
+      if (finalState === 'completed' && mergeMode === 'manual') {
+        input.worktreePool.markReadyForMerge(workerId)
+        retainWorktreeAndLeases = true
+        finalState = 'waiting_merge'
+        finalWorktreeInfo = {
+          ...finalWorktreeInfo,
+          state: 'ready_for_merge'
+        }
+        emitWorktreeEvent(
+          'worktree_updated',
+          'waiting_merge',
+          `Worktree ready for manual review (${diff.diffStat.filesChanged} file(s) changed).`
+        )
+      } else if (finalState === 'completed' && mergeMode === 'auto') {
+        const patchResult: PatchTransactionResult = await input.worktreePool.merge(workerId, {
+          ownedPaths,
+          verifyCommand: input.verifyCommand,
+          verifyTimeoutMs: input.patchOptions?.verifyTimeoutMs,
+          verifySandboxMode: input.patchOptions?.verifySandboxMode,
+          verifySandboxFailClosed: input.patchOptions?.verifySandboxFailClosed,
+          verifyDenyNetwork: input.patchOptions?.verifyDenyNetwork,
+          gitExecutable: input.patchOptions?.gitExecutable,
+          runVerifyCommand: input.patchOptions?.runVerifyCommand,
+          scenarioId: `subagent:${profile.id}:${workerId}`,
+          cleanupOnCommit: false
+        })
+
+        if (patchResult.committed) {
+          appliedFiles = [...patchResult.appliedFiles]
+          patchCommitted = true
+          patchRolledBack = false
+          finalWorktreeInfo = {
+            ...finalWorktreeInfo,
+            state: 'merged'
+          }
+          emitWorktreeEvent(
+            'worktree_updated',
+            'completed',
+            `Committed ${patchResult.appliedFiles.length} file(s) into main workspace.`
+          )
+        } else {
+          patchCommitted = false
+          patchRolledBack = patchResult.rolledBack
+          finalState = 'failed'
+          finalError = patchResult.reason
+          finalSummary = patchResult.reason
+          finalWorktreeInfo = {
+            ...finalWorktreeInfo,
+            state: patchResult.stage === 'base_currency_check' ? 'conflict' : 'ready_for_merge',
+            conflictFiles: patchResult.conflicts ? [...patchResult.conflicts] : undefined
+          }
+          if (input.patchOptions?.preserveWorktreeOnPatchFailure === true) {
+            preserveWorktreeOnFailure = true
+          }
+          emitWorktreeEvent('worktree_updated', 'failed', patchResult.reason)
+        }
+      }
+    } else if (runnerOutcome.state === 'partial_budget' && mergeMode === 'manual') {
+      // Keep the worktree alive on manual merge mode if partial progress was made so the
+      // worker can be resumed via SendAgent or inspected/discarded cleanly.
+      input.worktreePool.markReadyForMerge(workerId)
+      retainWorktreeAndLeases = true
+      finalWorktreeInfo = {
+        ...finalWorktreeInfo,
+        state: 'ready_for_merge'
+      }
+    } else {
+      finalWorktreeInfo = {
+        ...finalWorktreeInfo,
+        state: 'discarded'
+      }
+    }
+
+    const finishedAt = now()
+    const finalOutcome: SubagentRunOutcome = {
+      ...runnerOutcome,
+      state: finalState,
+      summary: finalSummary,
+      error: finalError,
+      worktree: finalWorktreeInfo,
+      appliedFiles,
+      patchCommitted,
+      patchRolledBack
+    }
+
+    const settledRecord = await input.runStore.settleRun(runId, {
+      state: finalState,
+      effectiveContextMode: finalOutcome.effectiveContextMode,
+      forkFallbackReason: finalOutcome.forkFallbackReason,
+      budget: finalOutcome.budget,
+      usage: finalOutcome.usage,
+      worktree: finalWorktreeInfo,
+      summary: finalOutcome.summary,
+      artifactHandle: finalOutcome.artifactHandle,
+      structuredOutput: finalOutcome.structuredOutput,
+      error: finalOutcome.error,
+      finishedAt,
+      updatedAt: finishedAt,
+      history: input.buildHistorySnapshot(finalOutcome, finishedAt)
+    })
+    if (settledRecord) {
+      input.onRecordUpdated?.(settledRecord)
+      emitSink(input.eventSink, { type: 'run_snapshot', run: settledRecord })
+    }
+
+    const terminalKind: SubagentEventRecord['kind'] =
+      finalState === 'completed' ||
+      finalState === 'waiting_merge' ||
+      finalState === 'partial_budget'
+        ? 'completed'
+        : finalState === 'aborted'
+          ? 'aborted'
+          : 'failed'
+    emitWorktreeEvent(terminalKind, finalState, finalError ?? finalSummary.slice(0, 512))
+
+    return finalOutcome
+  } finally {
+    if (!retainWorktreeAndLeases) {
+      if (acquiredLeases) {
+        input.fileLeases.release(workerId)
+      }
+      if (worktreeLease && (!preserveWorktreeOnFailure || input.signal.aborted)) {
+        await input.worktreePool.cleanup(workerId).catch(() => {})
+      }
+    }
+  }
+}
+
+export { runWritableSubagent, type RunWritableSubagentInput }

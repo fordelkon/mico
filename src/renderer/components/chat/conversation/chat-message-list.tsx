@@ -47,6 +47,7 @@ type ChatMessageListProps = {
   messages: readonly MicoUIMessage[]
   isResponding: boolean
   onInspectContext?: () => void
+  onOpenAgent?: (runId: string) => void
   onRetry?: () => void
   retry?: ChatRetryState
   status?: React.ReactNode
@@ -209,6 +210,7 @@ function ChatMessageList({
   messages,
   isResponding,
   onInspectContext,
+  onOpenAgent,
   onRetry,
   retry,
   status
@@ -287,9 +289,11 @@ function ChatMessageList({
                   >
                     <ChatMessage
                       message={message}
+                      sessionId={conversationId}
                       showActions={isLatestAssistant}
                       feedback={isLatestAssistant ? feedback : null}
                       onInspectContext={message.role === 'assistant' ? onInspectContext : undefined}
+                      onOpenAgent={message.role === 'assistant' ? onOpenAgent : undefined}
                       pendingLabel={pendingLabel}
                       isStreaming={isMessageStreaming}
                     />

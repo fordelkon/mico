@@ -238,7 +238,15 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     redactText: redactSecrets
   }
 
-  return buildContextProjectionSnapshot(projectionInput)
+  const snapshot = buildContextProjectionSnapshot(projectionInput)
+  const cm = turn.sessionState?.codeModeMetrics
+  if (cm && cm.invocations > 0) {
+    const note = `Code Mode ran ${cm.invocations} time(s) with ${cm.liveRpcCalls} live RPCs, ${cm.replayedRpcCalls} replays and ${cm.blockedRpcCalls} blocked calls. Results measured ${cm.rawResultBytes} bytes before selection and ${cm.selectedResultBytes} bytes inline.`
+    snapshot.pipeline.wireNotes = snapshot.pipeline.wireNotes
+      ? [...snapshot.pipeline.wireNotes, note]
+      : [note]
+  }
+  return snapshot
 }
 
 export { recordStepProjectionSnapshot }

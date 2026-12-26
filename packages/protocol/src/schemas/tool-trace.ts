@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { MAX_CODE_PROGRAM_CHARS } from '../types/code-mode'
 import {
   type StoredToolTrace,
   TOOL_ERROR_KINDS,
@@ -31,6 +32,7 @@ const SourceInputSchema = z.object({
   mode: z.enum(['files', 'content', 'isolated', 'fork']).optional(),
   glob: z.string().optional(),
   command: z.string().optional(),
+  code: z.string().optional(),
   content: z.string().optional(),
   expected_hash: z.string().optional(),
   file_path: z.string().optional(),
@@ -50,6 +52,7 @@ const ExtendedTraceInputSchema = SourceInputSchema.extend({
     .string()
     .max(64 * 1024)
     .optional(),
+  code: z.string().max(MAX_CODE_PROGRAM_CHARS).optional(),
   path: z.string().max(4_096).optional(),
   __micoPresentation: ChatToolTracePresentationSchema.optional()
 })

@@ -69,6 +69,7 @@ type ChatReasoningPart = {
 type ChatToolTraceInput = Partial<McpCallInput> & {
   steps?: ToolProgramStep[]
   command?: string
+  code?: string
   editCount?: number
   path?: string
   query?: string
@@ -76,7 +77,7 @@ type ChatToolTraceInput = Partial<McpCallInput> & {
   glob?: string
 }
 type ChatToolTracePresentation =
-  | { content: string; isTruncated: boolean; type: 'bash' | 'read' | 'search' }
+  | { content: string; isTruncated: boolean; type: 'bash' | 'read' | 'search' | 'code-program' }
   | {
       content: string
       isTruncated: boolean

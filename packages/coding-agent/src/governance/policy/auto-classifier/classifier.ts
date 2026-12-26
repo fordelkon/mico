@@ -1,6 +1,7 @@
 import { TextGeneration, type TextGenerationRequest } from '@mico/agent-core'
 import type {
   CacheRetention,
+  ChatProvider,
   ChatProviderStreamInput,
   ProviderUsage,
   ThinkingSelection
@@ -13,12 +14,14 @@ import type {
 } from '../types'
 import { AutoClassifierCircuitBreaker } from './circuit-breaker'
 import {
-  buildClassifierSharedPrefix,
+  prepareClassifierPrompt,
   STAGE1_USER_INSTRUCTION,
   STAGE2_USER_INSTRUCTION
 } from './prompt-builder'
 import { evaluateStage2Judgment, parseStage1Token, parseStage2Judgment } from './response-parser'
 import {
+  type AutoClassifierContext,
+  type AutoClassifierPolicyRules,
   type AutoPermissionClassifier,
   type AutoPermissionClassifierOptions,
   DEFAULT_AUTO_CLASSIFIER_TIMEOUT_MS
@@ -26,6 +29,42 @@ import {
 
 const STAGE1_MAX_OUTPUT_CHARS = 64
 const STAGE2_MAX_OUTPUT_CHARS = 1_024
+
+function mergeRuleList(
+  base: readonly string[] | undefined,
+  extra: readonly string[] | undefined
+): readonly string[] | undefined {
+  if (!base?.length && !extra?.length) return undefined
+  if (!base?.length) return extra
+  if (!extra?.length) return base
+  return [...base, ...extra]
+}
+
+type MutableAutoClassifierPolicyRules = {
+  environment?: readonly string[]
+  allow?: readonly string[]
+  softDeny?: readonly string[]
+  hardDeny?: readonly string[]
+}
+
+function mergePolicyRules(
+  base: AutoClassifierPolicyRules | undefined,
+  extra: AutoClassifierPolicyRules | undefined
+): AutoClassifierPolicyRules | undefined {
+  if (!base) return extra
+  if (!extra) return base
+  const environment = mergeRuleList(base.environment, extra.environment)
+  const allow = mergeRuleList(base.allow, extra.allow)
+  const softDeny = mergeRuleList(base.softDeny, extra.softDeny)
+  const hardDeny = mergeRuleList(base.hardDeny, extra.hardDeny)
+  if (!environment && !allow && !softDeny && !hardDeny) return undefined
+  const merged: MutableAutoClassifierPolicyRules = {}
+  if (environment) merged.environment = environment
+  if (allow) merged.allow = allow
+  if (softDeny) merged.softDeny = softDeny
+  if (hardDeny) merged.hardDeny = hardDeny
+  return merged
+}
 
 function resolveTimeoutMs(timeoutMs: number | undefined): number {
   if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
@@ -147,9 +186,17 @@ function createAutoPermissionClassifier(
         }
       }
 
+      const mergedRules = mergePolicyRules(options.policyRules, context.policyRules)
+      const effectiveContext: AutoClassifierContext =
+        mergedRules !== undefined ? { ...context, policyRules: mergedRules } : context
+      const { prefix, manualReviewReason, partialHistory } = prepareClassifierPrompt(
+        request,
+        effectiveContext
+      )
+      if (manualReviewReason) return { decision: 'escalate', reason: manualReviewReason }
+
       const stage2Provider = options.resolveProvider ? options.resolveProvider() : options.provider
-      const stage1Provider = options.stage1Provider ?? stage2Provider
-      if (!stage1Provider || !stage2Provider) {
+      if (!stage2Provider) {
         return {
           decision: 'escalate',
           reason: 'Auto-classifier model provider is unavailable.'
@@ -157,68 +204,47 @@ function createAutoPermissionClassifier(
       }
 
       const telemetry = options.getTelemetry ? options.getTelemetry() : options.telemetry
-      const sharedPrefix = buildClassifierSharedPrefix(request, context)
-
-      // Stage 1: Fast Gate (single-token ALLOW or FLAG, thinking disabled, short prompt cache)
-      const stage1GenRequest: TextGenerationRequest = {
-        provider: stage1Provider,
-        request: buildStageStreamInput(
-          sharedPrefix,
-          STAGE1_USER_INSTRUCTION,
-          'none',
-          controller.signal
-        ),
-        maxOutputChars: STAGE1_MAX_OUTPUT_CHARS,
-        telemetrySpanName: 'auto_classifier_stage1'
-      }
-      if (telemetry !== undefined) {
-        stage1GenRequest.telemetry = telemetry
-      }
-      if (options.onUsage !== undefined) {
+      const generate = (stage: 'stage1' | 'stage2', provider: ChatProvider): Promise<string> => {
+        const fast = stage === 'stage1'
+        const generation: TextGenerationRequest = {
+          provider,
+          request: buildStageStreamInput(
+            prefix,
+            fast ? STAGE1_USER_INSTRUCTION : STAGE2_USER_INSTRUCTION,
+            fast ? 'none' : stage2ThinkingEffort,
+            controller.signal
+          ),
+          maxOutputChars: fast ? STAGE1_MAX_OUTPUT_CHARS : STAGE2_MAX_OUTPUT_CHARS,
+          telemetrySpanName: `auto_classifier_${stage}`
+        }
+        if (telemetry !== undefined) generation.telemetry = telemetry
         const onUsage = options.onUsage
-        stage1GenRequest.onUsage = (usage: ProviderUsage) => onUsage(usage, 'stage1')
-      }
-      const stage1Output = await raceWithSignal(controller.signal, () =>
-        textGeneration.generate(stage1GenRequest)
-      )
-      const stage1Token = parseStage1Token(stage1Output)
-      if (stage1Token === null) {
-        return {
-          decision: 'escalate',
-          reason: 'Auto-classifier Stage 1 returned an unrecognized verdict token.'
+        if (onUsage !== undefined) {
+          generation.onUsage = (usage: ProviderUsage) => onUsage(usage, stage)
         }
-      }
-      if (stage1Token === 'ALLOW') {
-        breaker.recordAllow()
-        return {
-          decision: 'allow',
-          rationale: 'stage1: fast-allow'
-        }
+        return raceWithSignal(controller.signal, () => textGeneration.generate(generation))
       }
 
-      // Stage 2: Deep CoT Judgment reusing the byte-identical sharedPrefix for KV cache hits
-      const stage2GenRequest: TextGenerationRequest = {
-        provider: stage2Provider,
-        request: buildStageStreamInput(
-          sharedPrefix,
-          STAGE2_USER_INSTRUCTION,
-          stage2ThinkingEffort,
-          controller.signal
-        ),
-        maxOutputChars: STAGE2_MAX_OUTPUT_CHARS,
-        telemetrySpanName: 'auto_classifier_stage2'
+      // A single ALLOW token carries no risk or authorization evidence.
+      if (!partialHistory) {
+        const stage1Provider =
+          (options.resolveStage1Provider
+            ? options.resolveStage1Provider()
+            : options.stage1Provider) ?? stage2Provider
+        const stage1Token = parseStage1Token(await generate('stage1', stage1Provider))
+        if (stage1Token === null) {
+          return {
+            decision: 'escalate',
+            reason: 'Auto-classifier Stage 1 returned an unrecognized verdict token.'
+          }
+        }
+        if (stage1Token === 'ALLOW') {
+          breaker.recordAllow()
+          return { decision: 'allow', rationale: 'stage1: fast-allow' }
+        }
       }
-      if (telemetry !== undefined) {
-        stage2GenRequest.telemetry = telemetry
-      }
-      if (options.onUsage !== undefined) {
-        const onUsage = options.onUsage
-        stage2GenRequest.onUsage = (usage: ProviderUsage) => onUsage(usage, 'stage2')
-      }
-      const stage2Output = await raceWithSignal(controller.signal, () =>
-        textGeneration.generate(stage2GenRequest)
-      )
-      const stage2Judgment = parseStage2Judgment(stage2Output)
+
+      const stage2Judgment = parseStage2Judgment(await generate('stage2', stage2Provider))
       if (stage2Judgment === null) {
         return {
           decision: 'escalate',
@@ -226,7 +252,7 @@ function createAutoPermissionClassifier(
         }
       }
 
-      return evaluateStage2Judgment(stage2Judgment, breaker)
+      return evaluateStage2Judgment(stage2Judgment, breaker, partialHistory)
     } catch (error) {
       if (timedOut) {
         return {

@@ -4,11 +4,14 @@ import type { SessionDatabase } from '@main/data/sessions/database'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
+  CodeModeReplayStorePort,
+  CodeModeStorePort,
   PendingTurnContext,
   SessionStore,
   SessionTaskGraphPort,
   StoredSessionTaint,
   StoredSessionTaintUpdate,
+  SubagentRunStorePort,
   TaskProgress
 } from '@mico/coding-agent'
 import type {
@@ -62,16 +65,23 @@ import {
 } from './runs'
 import {
   type AcceptContextCheckpointInput,
+  type ApprovalGrantRecord,
+  ApprovalGrantsRepo,
   type BeginTurnInput,
   type BranchSessionOptions,
   BranchesRepo,
+  CodeModeReplayRepo,
+  CodeModeStoreRepo,
   CompactionRepo,
   ConstraintsRepo,
   type ContextFoldRecord,
   type ContextFoldStatus,
+  type CreateApprovalGrantInput,
   type CreateSessionInput,
   DEFAULT_COMPACTION_LEASE_TTL_MS,
+  type FindMatchingApprovalGrantInput,
   FoldsRepo,
+  type ListApprovalGrantsOptions,
   type ListContextFoldsOptions,
   type ListSessionConstraintsOptions,
   type MemoryAnchorInput,
@@ -79,13 +89,16 @@ import {
   type RecordContextFoldInput,
   type RecordSessionConstraintInput,
   type ReplaceSessionConstraintInput,
+  type RevokeAllApprovalGrantsInput,
   type SessionAuthorizationDecisionInput,
   type SessionBranchRecord,
   type SessionConstraintRecord,
   type SessionConstraintStatus,
   SessionCrudRepo,
+  SubagentRunsRepo,
   TurnHandleCoordinator,
-  type TurnRunHandle
+  type TurnRunHandle,
+  type UpdateExecutionModesInput
 } from './stores'
 import { SessionTaskGraphStore } from './task-graph'
 import { manageToolRecovery } from './tool-recovery'
@@ -108,6 +121,10 @@ class SqliteSessionStore implements SessionStore {
   readonly durableApprovals: DurableApprovalStore
   readonly goalRunner: GoalRunner
   readonly #retainedIntents: RetainedUserIntentStore
+  readonly #approvalGrants: ApprovalGrantsRepo
+  readonly #subagentRuns: SubagentRunsRepo
+  readonly #codeModeStore: CodeModeStoreRepo
+  readonly #codeModeReplay: CodeModeReplayRepo
   private readonly database: SessionDatabase
   private readonly ownerId: string
   private readonly eventLog: SessionEventLog
@@ -141,6 +158,8 @@ class SqliteSessionStore implements SessionStore {
     this.goalRunner = new GoalRunner({ database, createId, now })
     this.#retainedIntents = new RetainedUserIntentStore({ database, createId, now })
     this.eventLog = new SessionEventLog(base)
+    this.#approvalGrants = new ApprovalGrantsRepo({ ...base, eventLog: this.eventLog })
+    this.#subagentRuns = new SubagentRunsRepo({ ...base, eventLog: this.eventLog })
     this.journal = new SessionToolJournal(database, this.eventLog)
     this.followUps = new SessionFollowUps(database, this.eventLog)
     this.steering = new SessionSteering(database, this.eventLog)
@@ -148,6 +167,8 @@ class SqliteSessionStore implements SessionStore {
 
     const findSession = (sessionId: string) => this.sessionsRepo.findSession(sessionId)
     const repoBase = { ...base, eventLog: this.eventLog, findSession }
+    this.#codeModeStore = new CodeModeStoreRepo(repoBase)
+    this.#codeModeReplay = new CodeModeReplayRepo(repoBase)
 
     this.compactionRepo = new CompactionRepo({
       ...repoBase,
@@ -188,6 +209,41 @@ class SqliteSessionStore implements SessionStore {
     return this.#retainedIntents
   }
 
+  get approvalGrants(): ApprovalGrantsRepo {
+    return this.#approvalGrants
+  }
+
+  get subagentRuns(): SubagentRunStorePort {
+    return this.#subagentRuns
+  }
+
+  get codeModeStore(): CodeModeStoreRepo {
+    return this.#codeModeStore
+  }
+
+  get codeModeReplay(): CodeModeReplayRepo {
+    return this.#codeModeReplay
+  }
+
+  getCodeModeStore(sessionId: string, branchId?: string): CodeModeStorePort {
+    const session = this.sessionsRepo.findSession(sessionId)
+    return this.#codeModeStore.bind(sessionId, branchId ?? session.active_branch_id)
+  }
+
+  getCodeModeReplayStore(
+    sessionId: string,
+    options?: {
+      readonly branchId?: string
+      readonly getRunId?: () => string | null | undefined
+    }
+  ): CodeModeReplayStorePort {
+    const session = this.sessionsRepo.findSession(sessionId)
+    return this.#codeModeReplay.bind(sessionId, {
+      ...options,
+      branchId: options?.branchId ?? session.active_branch_id
+    })
+  }
+
   createSession(input: CreateSessionInput): SessionSummary {
     return this.sessionsRepo.createSession(input)
   }
@@ -218,6 +274,10 @@ class SqliteSessionStore implements SessionStore {
     profile: ExecutionProfileSnapshot
   ): boolean {
     return this.sessionsRepo.updateDefaultProfileIfCurrent(id, expected, profile)
+  }
+
+  updateExecutionModes(sessionId: string, modes: UpdateExecutionModesInput): SessionSummary {
+    return this.sessionsRepo.updateExecutionModes(sessionId, modes)
   }
 
   renameSessionIfCurrentTitle(id: string, current: string, title: string): SessionSummary | null {
@@ -489,15 +549,21 @@ class SqliteSessionStore implements SessionStore {
   }
 
   recoverInterruptedRuns(): number {
-    return this.runs.recoverInterruptedRuns()
+    const recoveredRuns = this.runs.recoverInterruptedRuns()
+    this.#subagentRuns.recoverInterrupted()
+    return recoveredRuns
   }
 }
 
 export type {
+  ApprovalGrantRecord,
   BranchSessionOptions,
   ContextFoldRecord,
   ContextFoldStatus,
+  CreateApprovalGrantInput,
   ExecutionProfileSnapshot,
+  FindMatchingApprovalGrantInput,
+  ListApprovalGrantsOptions,
   ListContextFoldsOptions,
   ListSessionConstraintsOptions,
   PersistedSession,
@@ -506,12 +572,14 @@ export type {
   ReconciledToolExecution,
   ReconcileToolExecutionInput,
   ReplaceSessionConstraintInput,
+  RevokeAllApprovalGrantsInput,
   SessionBranchRecord,
   SessionConstraintRecord,
   SessionConstraintStatus,
   SessionSummary,
   SqliteSessionStoreDependencies,
   StartedRun,
-  TurnRunHandle
+  TurnRunHandle,
+  UpdateExecutionModesInput
 }
 export { SqliteSessionStore }

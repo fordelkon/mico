@@ -7,6 +7,7 @@ const MAX_LINE_SPAN = 400
 const MAX_REGEX_MATCHES = 50
 const MAX_SEARCH_LIMIT = 20
 const MAX_REGEX_OUTPUT_CHARS = 16_384
+const JsonValueSchema = z.json()
 
 const pageInput = z.strictObject({
   handle: z
@@ -52,12 +53,43 @@ function safeTruncateUtf16(text: string, maxChars: number): TruncatedUtf16Result
   return { text: text.slice(0, end), truncated: true }
 }
 
+const ReadToolResultOutputSchema = z.union([
+  z.object({
+    query: z.string(),
+    handle: z.string().nullable(),
+    hits: z.array(z.json())
+  }),
+  z.object({
+    handle: z.string(),
+    regex: z.string(),
+    matchCount: z.number().int(),
+    matches: z.array(z.object({ line: z.number().int(), text: z.string() })),
+    truncated: z.boolean().optional()
+  }),
+  z.object({
+    handle: z.string(),
+    startLine: z.number().int(),
+    endLine: z.number().int(),
+    totalLines: z.number().int(),
+    text: z.string(),
+    hasMore: z.boolean(),
+    truncated: z.boolean().optional()
+  }),
+  z.object({
+    offset: z.number().int(),
+    text: z.string(),
+    nextOffset: z.number().int().nullable()
+  })
+])
+
 function createReadToolResult(observations: TurnObservations) {
   return defineAgentTool({
     name: 'ReadToolResult',
     description:
       'Recover content from a shortened workspace result, archived edit arguments, or durable session observation without repeating the action. Pass handle to page by UTF-16 offset/limit/find, slice by 1-based lineStart/lineEnd, or filter lines by regex. Pass query (with optional handle) to search across session observations via FTS5.',
     inputSchema: pageInput,
+    outputSchema: ReadToolResultOutputSchema,
+    codeMode: { namespace: 'tools', method: 'readToolResult', readOnly: true },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async validateInput(input) {
@@ -100,12 +132,15 @@ function createReadToolResult(observations: TurnObservations) {
         const searchOptions =
           handle !== undefined ? { handle, limit: searchLimit } : { limit: searchLimit }
         const hits = observations.search(query, searchOptions)
+        const payload = {
+          query,
+          handle: handle ?? null,
+          hits
+        }
+        const serialized = JSON.stringify(payload)
         return {
-          output: JSON.stringify({
-            query,
-            handle: handle ?? null,
-            hits
-          })
+          output: serialized,
+          structuredContent: JsonValueSchema.parse(JSON.parse(serialized))
         }
       }
 
@@ -138,7 +173,7 @@ function createReadToolResult(observations: TurnObservations) {
           matches: boundedMatches
         }
         if (truncated) payload.truncated = true
-        return { output: JSON.stringify(payload) }
+        return { output: JSON.stringify(payload), structuredContent: { ...payload } }
       }
 
       if (lineStart !== undefined || lineEnd !== undefined) {
@@ -159,7 +194,7 @@ function createReadToolResult(observations: TurnObservations) {
           hasMore: slice.endLine < slice.totalLines || bounded.truncated
         }
         if (bounded.truncated) payload.truncated = true
-        return { output: JSON.stringify(payload) }
+        return { output: JSON.stringify(payload), structuredContent: { ...payload } }
       }
 
       const output = observations.get(handle)
@@ -172,12 +207,14 @@ function createReadToolResult(observations: TurnObservations) {
         throw new Error('No matching text in this observation. Change find or offset.')
       let end = Math.min(start + limit, output.length)
       if (splitsPair(output, end)) end--
+      const pagePayload = {
+        offset: start,
+        text: output.slice(start, end),
+        nextOffset: end < output.length ? end : null
+      }
       return {
-        output: JSON.stringify({
-          offset: start,
-          text: output.slice(start, end),
-          nextOffset: end < output.length ? end : null
-        })
+        output: JSON.stringify(pagePayload),
+        structuredContent: pagePayload
       }
     }
   })

@@ -3,6 +3,13 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
+import type { FileLeaseRegistry } from '../file-leases'
+import { executePatchTransaction } from '../patch-transaction/transaction'
+import type {
+  ExecutePatchTransactionInput,
+  PatchTransactionResult
+} from '../patch-transaction/types'
+import { inspectWorktreeDiff, type WorktreeDiffResult } from './diff'
 import {
   computeWorkspaceFileHashes,
   copyWorkspaceEntry,
@@ -14,11 +21,14 @@ import {
   DEFAULT_MAX_ACTIVE_WORKTREES,
   META_FILE_SUFFIX,
   WorktreeMetadataSchema,
+  type WorktreeAcquireOptions,
   type WorktreeLease,
+  type WorktreeMergeOptions,
   type WorktreeMetadata,
   type WorktreePoolOptions,
   type WorktreePruneReport
 } from './types'
+import { applyWorktreeInclude } from './worktree-include'
 
 interface PorcelainDirtyPaths {
   readonly syncPaths: readonly string[]
@@ -164,14 +174,17 @@ async function removeWorktreeOnDisk(
 
 /**
  * Isolated writable worker sandbox pool backed by hardened `git worktree add --detach`
- * (with dirty working-tree sync and automatic temp-directory copy fallback for non-Git workspaces)
- * plus a stale/orphan worktree janitor.
+ * (with dirty working-tree sync, `.worktreeinclude` copy, non-mutating diff inspection,
+ * manual merge/discard lifecycle, and automatic temp-directory copy fallback for non-Git
+ * workspaces) plus a stale/orphan worktree janitor.
  */
 class WorktreePool {
   readonly #mainCwd: string
   readonly #poolRootDir: string
   readonly #gitExecutable: string
   readonly #maxActiveWorktrees: number
+  readonly #deniedReadPaths: readonly string[]
+  readonly #fileLeases?: FileLeaseRegistry
   readonly #now: () => number
   readonly #active = new Map<string, WorktreeLease>()
 
@@ -185,6 +198,8 @@ class WorktreePool {
       1,
       Math.floor(options.maxActiveWorktrees ?? DEFAULT_MAX_ACTIVE_WORKTREES)
     )
+    this.#deniedReadPaths = options.deniedReadPaths ?? []
+    this.#fileLeases = options.fileLeases
     this.#now = options.now ?? (() => Date.now())
   }
 
@@ -194,9 +209,10 @@ class WorktreePool {
 
   /**
    * Acquires a fresh isolated writable worktree for `workerId`, syncing any dirty files
-   * from `mainCwd` and recording `baseFileHashes` for Stage-2 PlanFence verification.
+   * and `.worktreeinclude` matches from `mainCwd` and recording `baseFileHashes` for
+   * Stage-2 PlanFence verification.
    */
-  async acquire(workerId: string): Promise<WorktreeLease> {
+  async acquire(workerId: string, options: WorktreeAcquireOptions = {}): Promise<WorktreeLease> {
     const trimmedWorkerId = workerId.trim()
     if (!trimmedWorkerId) {
       throw new Error('Worktree acquisition requires a non-empty workerId.')
@@ -214,7 +230,6 @@ class WorktreePool {
     const entryId = `${sanitizeSegment(trimmedWorkerId)}-${randomUUID().slice(0, 8)}`
     const worktreeRoot = join(this.#poolRootDir, entryId)
     const createdAt = Math.max(0, Math.floor(this.#now()))
-    const baseFileHashes = await computeWorkspaceFileHashes(this.#mainCwd)
 
     const gitInfo = await detectGitRepo(this.#gitExecutable, this.#mainCwd)
     let backend: 'git-worktree' | 'copy' = 'copy'
@@ -251,6 +266,24 @@ class WorktreePool {
       await copyWorkspaceTree(this.#mainCwd, worktreeRoot)
     }
 
+    const deniedReadPaths = options.deniedReadPaths
+      ? [...this.#deniedReadPaths, ...options.deniedReadPaths]
+      : this.#deniedReadPaths
+    const includeResult = await applyWorktreeInclude({
+      mainCwd: this.#mainCwd,
+      worktreePath,
+      backend,
+      repoRoot,
+      gitExecutable: this.#gitExecutable,
+      deniedReadPaths
+    })
+
+    // Snapshot baseFileHashes from the freshly initialized worktree so gitignored files
+    // absent from the worktree do not appear as phantom deletions in diffs or PlanFence,
+    // while every file present in the worktree (tracked, dirty, and .worktreeinclude) has
+    // its exact initial hash recorded.
+    const baseFileHashes = await computeWorkspaceFileHashes(worktreePath)
+
     const metadata: WorktreeMetadata = {
       entryId,
       workerId: trimmedWorkerId,
@@ -278,7 +311,11 @@ class WorktreePool {
       worktreePath,
       headSha,
       createdAt,
-      baseFileHashes
+      baseFileHashes,
+      keepAliveOnComplete: options.keepAliveOnComplete === true,
+      state: 'active',
+      ownedPaths: options.ownedPaths !== undefined ? [...options.ownedPaths] : undefined,
+      includedPaths: includeResult.copiedPaths.length > 0 ? includeResult.copiedPaths : undefined
     }
     this.#active.set(trimmedWorkerId, lease)
     return lease
@@ -290,6 +327,80 @@ class WorktreePool {
 
   listActive(): readonly WorktreeLease[] {
     return [...this.#active.values()]
+  }
+
+  /**
+   * Transitions an active worktree to `ready_for_merge` (keeping the worktree and leases alive
+   * for manual review, diff inspection, explicit merge, or discard).
+   */
+  markReadyForMerge(workerId: string): WorktreeLease | undefined {
+    const trimmedWorkerId = workerId.trim()
+    const existing = this.#active.get(trimmedWorkerId)
+    if (!existing) return undefined
+    const updated: WorktreeLease = {
+      ...existing,
+      keepAliveOnComplete: true,
+      state: 'ready_for_merge'
+    }
+    this.#active.set(trimmedWorkerId, updated)
+    return updated
+  }
+
+  /**
+   * Non-mutating diff inspection against the worktree's `baseFileHashes` without touching `mainCwd`.
+   */
+  async diff(workerId: string, filePath?: string): Promise<WorktreeDiffResult> {
+    const trimmedWorkerId = workerId.trim()
+    const lease = this.#active.get(trimmedWorkerId)
+    if (!lease) {
+      throw new Error(`No active worktree found for worker "${trimmedWorkerId}".`)
+    }
+    return inspectWorktreeDiff(lease, filePath !== undefined ? { filePath } : undefined)
+  }
+
+  /**
+   * Merges a worker's isolated worktree changes into `mainCwd` via `executePatchTransaction`.
+   * Releases leases and cleans up the worktree on commit (unless `cleanupOnCommit === false`).
+   * Preserves the worktree on rejection/rollback for post-mortem inspection or discard.
+   */
+  async merge(
+    workerId: string,
+    patchOptions: WorktreeMergeOptions = {}
+  ): Promise<PatchTransactionResult> {
+    const trimmedWorkerId = workerId.trim()
+    const lease = this.#active.get(trimmedWorkerId)
+    if (!lease) {
+      throw new Error(`No active worktree found for worker "${trimmedWorkerId}".`)
+    }
+    const { cleanupOnCommit = true, releaseLeases, ...txOptions } = patchOptions
+    const ownedPaths = txOptions.ownedPaths ?? lease.ownedPaths
+    const txInput: ExecutePatchTransactionInput = {
+      ...txOptions,
+      mainCwd: lease.mainCwd,
+      worktreePath: lease.worktreePath,
+      baseFileHashes: lease.baseFileHashes,
+      ownedPaths
+    }
+    const result = await executePatchTransaction(txInput)
+    if (result.committed) {
+      releaseLeases?.()
+      this.#fileLeases?.release(trimmedWorkerId)
+      if (cleanupOnCommit) {
+        await this.cleanup(trimmedWorkerId)
+      }
+    }
+    return result
+  }
+
+  /**
+   * Explicitly discards a worker's worktree without modifying `mainCwd`, releasing held leases
+   * and removing the worktree from disk.
+   */
+  async discard(workerId: string, releaseLeases?: () => void): Promise<boolean> {
+    const trimmedWorkerId = workerId.trim()
+    releaseLeases?.()
+    this.#fileLeases?.release(trimmedWorkerId)
+    return this.cleanup(trimmedWorkerId)
   }
 
   /** Cleans up and unregisters the worktree belonging to `workerId`. */

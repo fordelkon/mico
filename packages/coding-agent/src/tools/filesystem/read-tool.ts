@@ -88,6 +88,21 @@ const ReadInputSchema = z.strictObject({
 })
 type ReadInput = z.infer<typeof ReadInputSchema>
 
+const ReadOutputSchema = z.object({
+  path: z.string(),
+  content: z.string(),
+  offset: z.number().int(),
+  limit: z.number().int(),
+  linesReturned: z.number().int(),
+  hasMore: z.boolean(),
+  nextOffset: z.number().int().optional(),
+  mode: z.enum(['full', 'outline', 'lockfile-guard']).optional(),
+  totalLines: z.number().int().optional(),
+  symbolCount: z.number().int().optional(),
+  lockfile: z.string().optional()
+})
+type ReadOutput = z.infer<typeof ReadOutputSchema>
+
 type ReadToolOptions = {
   operations?: ReadOperations
   contentTracker?: FileContentTracker
@@ -233,7 +248,7 @@ function tryBuildAutoOutlineView(
   }
 }
 
-function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
+function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput, ReadOutput> {
   const operations = options.operations ?? defaultReadOperations
   const isLocalOperations = options.operations === undefined
   return defineAgentTool({
@@ -250,6 +265,8 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
     isConcurrencySafe: () => true,
     operation: ({ file_path }) => ({ kind: 'file-read', path: file_path }),
     inputSchema: ReadInputSchema,
+    outputSchema: ReadOutputSchema,
+    codeMode: { namespace: 'tools', method: 'read', readOnly: true },
     async execute(input, context) {
       context.signal.throwIfAborted()
       const { file_path } = input
@@ -280,7 +297,14 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
           mode: 'lockfile-guard',
           lockfile: lockfile.canonical
         }
-        return { output, details }
+        return {
+          output,
+          details,
+          structuredContent: {
+            ...details,
+            content: output
+          }
+        }
       }
 
       const window = await operations.readWindow(
@@ -316,7 +340,14 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
             symbolCount: outline.symbolCount
           }
           if (window.nextOffset !== undefined) details.nextOffset = window.nextOffset
-          return { output: outline.output, details }
+          return {
+            output: outline.output,
+            details,
+            structuredContent: {
+              ...details,
+              content: outline.output
+            }
+          }
         }
       }
 
@@ -333,7 +364,15 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput> {
         hasMore: window.hasMore
       }
       if (window.nextOffset !== undefined) details.nextOffset = window.nextOffset
-      return { output, details }
+      return {
+        output,
+        details,
+        structuredContent: {
+          ...details,
+          content: window.text,
+          mode: 'full'
+        }
+      }
     }
   })
 }

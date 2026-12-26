@@ -451,10 +451,10 @@
       "code": "shouldTriggerCompaction / ROI",
       "sources": [
         "packages/coding-agent/src/context/compaction/cut-point.ts",
-        "packages/coding-agent/src/harness/compaction.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/contracts/context-budget.ts"
+        "packages/protocol/src/context-budget.ts"
       ],
       "symbols": [
         "shouldTriggerCompaction",
@@ -535,9 +535,8 @@
       "sources": [
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/context/compaction/cut-point.ts",
-        "packages/coding-agent/src/harness/compaction.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/context/compaction/summary-input.ts"
       ],
       "symbols": [
@@ -584,9 +583,8 @@
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/types.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/harness/compaction.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/runtime/coding-agent.ts",
         "src/main/data/sessions/migrations.ts",
         "src/main/data/cas-blob-store.ts"
@@ -600,13 +598,9 @@
       ],
       "invariants": {
         "en": [
-          "Both L3 WorkspaceHarness and L4 SessionCompactor invoke onBeforeCompact/onAfterCompact and persist session_constraints, context_folds & file inventories.",
-          "L4 writes context_checkpoints (sourceDigest + throughSequence) in sessions.db and pins up to 16 retained CAS handles in artifact_handles."
+          "Desktop checkpoints record the source digest and covered sequence. Keep tool calls and outcomes together when selecting a cut."
         ],
-        "zh": [
-          "L3 与 L4 均贯通可取消 onBeforeCompact/onAfterCompact，并在压缩条目中同步持久化 session_constraints、context_folds 与文件清单。",
-          "L4 在 sessions.db 写入 context_checkpoints（校验 sourceDigest 与 throughSequence），并在 artifact_handles 钉住最多 16 个 CAS 句柄。"
-        ]
+        "zh": ["桌面检查点记录来源摘要和覆盖序列。选取切点时保持工具调用与结果完整配对。"]
       },
       "x": 944,
       "y": 668,
@@ -723,9 +717,8 @@
       "code": "parseOps / landmarks(16) / deadEnds",
       "sources": [
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/harness/compaction.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/workspace/sources.ts",
         "packages/coding-agent/src/context/compaction/cut-point.ts",
         "src/main/data/cas-blob-store.ts"
       ],

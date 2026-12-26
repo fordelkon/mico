@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1294" width="1240" height="1294" role="img" aria-labelledby="title-01-architecture-spectrum desc-01-architecture-spectrum">
   <title id="title-01-architecture-spectrum">Mico · Coding agent architecture (L0–L5)</title>
-  <desc id="desc-01-architecture-spectrum">Desktop and headless sessions share the model loop. Each host chooses its own storage, permissions and recovery policy.</desc>
+  <desc id="desc-01-architecture-spectrum">Desktop and headless sessions share CodingAgent. Hosts supply storage and approval policy.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,25 +160,25 @@
     <rect x="36" y="18" width="133" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">ARCHITECTURE · 01</text>
     <text x="181" y="34" class="title">Mico · Coding agent architecture (L0–L5)</text>
-    <text x="36" y="58" class="subtitle">Desktop and headless sessions share the model loop. Each host chooses its own storage, permissions and recovery policy.</text>
+    <text x="36" y="58" class="subtitle">Desktop and headless sessions share CodingAgent. Hosts supply storage and approval policy.</text>
     <rect x="36" y="74" width="142" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">L0 Provider Substrate</text>
     <rect x="186" y="74" width="133" height="20" rx="10" fill="var(--tone-teal-group)" stroke="var(--tone-teal-border)" stroke-width="1"/>
     <circle cx="196" cy="84" r="3.5" fill="var(--tone-teal-stroke)"/>
     <text x="204" y="87.5" class="legend-label">L1 Policy-Free Core</text>
-    <rect x="327" y="74" width="129" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <rect x="327" y="74" width="128" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="337" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
-    <text x="345" y="87.5" class="legend-label">L2 Minimal Harness</text>
-    <rect x="464" y="74" width="146" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
-    <circle cx="474" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
-    <text x="482" y="87.5" class="legend-label">L3 Workspace Harness</text>
-    <rect x="618" y="74" width="130" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
-    <circle cx="628" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
-    <text x="636" y="87.5" class="legend-label">L4 Desktop Runtime</text>
-    <rect x="756" y="74" width="154" height="20" rx="10" fill="var(--tone-rose-group)" stroke="var(--tone-rose-border)" stroke-width="1"/>
-    <circle cx="766" cy="84" r="3.5" fill="var(--tone-rose-stroke)"/>
-    <text x="774" y="87.5" class="legend-label">L5 Verification &amp; Seams</text>
+    <text x="345" y="87.5" class="legend-label">L2 Minimal session</text>
+    <rect x="463" y="74" width="143" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="473" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="481" y="87.5" class="legend-label">L3 Workspace options</text>
+    <rect x="614" y="74" width="130" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
+    <circle cx="624" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
+    <text x="632" y="87.5" class="legend-label">L4 Desktop Runtime</text>
+    <rect x="752" y="74" width="154" height="20" rx="10" fill="var(--tone-rose-group)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+    <circle cx="762" cy="84" r="3.5" fill="var(--tone-rose-stroke)"/>
+    <text x="770" y="87.5" class="legend-label">L5 Verification &amp; Seams</text>
     <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
   </g>
   <g id="diagram-groups">
@@ -235,17 +235,16 @@
       <rect x="66" y="487.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="499.7" class="node-code">runModelLoop / ModelStepRetry</text>
     </g>
-    <g id="n-agent-controller">
+    <g id="n-assistant-stream">
       <rect x="332" y="398" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="333" y="406" width="3.5" height="126" rx="1.75" fill="var(--tone-teal-stroke)"/>
-      <rect x="346" y="408" width="82" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
-      <text x="354" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · Stateful</text>
-      <text x="346" y="444.5" class="node-title">Policy-Free AgentController</text>
-      <text x="346" y="463.5" class="node-subtitle">AgentHistoryPort, steering &amp; follow-up</text>
-      <text x="346" y="478.0" class="node-subtitle">queues, abort &amp; AgentEvent bus.</text>
-      <rect x="346" y="487.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="499.7" class="node-code">createAgentController /</text>
-      <text x="352" y="512.7" class="node-code">AgentHistoryPort</text>
+      <rect x="346" y="408" width="74" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
+      <text x="354" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · Stream</text>
+      <text x="346" y="444.5" class="node-title">Assistant stream</text>
+      <text x="346" y="463.5" class="node-subtitle">Collect text, reasoning and tool inputs.</text>
+      <text x="346" y="478.0" class="node-subtitle">Check the finish reason.</text>
+      <rect x="346" y="487.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="499.7" class="node-code">readAssistantStream</text>
     </g>
     <g id="n-core-ports">
       <rect x="612" y="398" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -259,16 +258,16 @@
       <text x="632" y="499.7" class="node-code">ToolExecutionPort /</text>
       <text x="632" y="512.7" class="node-code">ExecutionJournal</text>
     </g>
-    <g id="n-minimal-harness">
+    <g id="n-session-defaults">
       <rect x="52" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="636" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="638" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · Minimal</text>
-      <text x="66" y="674.5" class="node-title">createMinimalHarness</text>
-      <text x="66" y="693.5" class="node-subtitle">Four tools, in-memory history and</text>
-      <text x="66" y="708.0" class="node-subtitle">host-defined approval.</text>
+      <rect x="66" y="638" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · Defaults</text>
+      <text x="66" y="674.5" class="node-title">createAgentSession</text>
+      <text x="66" y="693.5" class="node-subtitle">Minimal tools and prompt. Deny approval</text>
+      <text x="66" y="708.0" class="node-subtitle">requests by default.</text>
       <rect x="66" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="729.7" class="node-code">createMinimalHarness</text>
+      <text x="72" y="729.7" class="node-code">minimal · deny-all</text>
     </g>
     <g id="n-tool-sdk">
       <rect x="332" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -293,17 +292,16 @@
       <text x="632" y="729.7" class="node-code">buildSystemPrompt /</text>
       <text x="632" y="742.7" class="node-code">buildAttributedContextMessages</text>
     </g>
-    <g id="n-workspace-harness">
+    <g id="n-workspace-options">
       <rect x="52" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="66" y="868" width="99" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · Workspace</text>
-      <text x="66" y="904.5" class="node-title">createWorkspaceHarness</text>
-      <text x="66" y="923.5" class="node-subtitle">Project guidance, skill discovery and</text>
-      <text x="66" y="938.0" class="node-subtitle">optional JSONL sessions.</text>
-      <rect x="66" y="947.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="959.7" class="node-code">createWorkspaceHarness /</text>
-      <text x="72" y="972.7" class="node-code">generateCompactionSummary</text>
+      <text x="66" y="904.5" class="node-title">Workspace options</text>
+      <text x="66" y="923.5" class="node-subtitle">Opt into guidance, skills and JSONL history</text>
+      <text x="66" y="938.0" class="node-subtitle">independently.</text>
+      <rect x="66" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="959.7" class="node-code">AgentSessionOptions</text>
     </g>
     <g id="n-session-tree">
       <rect x="332" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -334,8 +332,8 @@
       <rect x="66" y="1098" width="107" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · Orchestrator</text>
       <text x="66" y="1134.5" class="node-title">CodingAgent &amp; TurnExecutor</text>
-      <text x="66" y="1153.5" class="node-subtitle">Context, approvals, MCP, memory and</text>
-      <text x="66" y="1168.0" class="node-subtitle">read-only research.</text>
+      <text x="66" y="1153.5" class="node-subtitle">Context, approvals, RunCode and child</text>
+      <text x="66" y="1168.0" class="node-subtitle">agents.</text>
       <rect x="66" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="1189.7" class="node-code">CodingAgent / SessionCompactor</text>
     </g>
@@ -399,25 +397,24 @@
     <g id="n-test-harness">
       <rect x="960" y="858" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="961" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
-      <rect x="974" y="868" width="91" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
-      <text x="982" y="880.2" class="node-badge" fill="var(--tone-rose-badge-fg)">L5 · Eval Rail</text>
-      <text x="974" y="904.5" class="node-title">TestHarness, Eval &amp; TLA+</text>
-      <text x="974" y="923.5" class="node-subtitle">12 TLA+ models, 5-trial offline eval &amp;</text>
-      <text x="974" y="938.0" class="node-subtitle">live probes.</text>
+      <rect x="974" y="868" width="81" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="982" y="880.2" class="node-badge" fill="var(--tone-rose-badge-fg)">L5 · Checks</text>
+      <text x="974" y="904.5" class="node-title">@mico/eval</text>
+      <text x="974" y="923.5" class="node-subtitle">Isolated sessions, offline probes and</text>
+      <text x="974" y="938.0" class="node-subtitle">separate TLA+ checks.</text>
       <rect x="974" y="947.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="959.7" class="node-code">createTestHarness / 12 TLA+</text>
+      <text x="980" y="959.7" class="node-code">createTestHarness</text>
     </g>
     <g id="n-contract-boundary">
       <rect x="960" y="1088" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="961" y="1096" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
-      <rect x="974" y="1098" width="79" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
-      <text x="982" y="1110.2" class="node-badge" fill="var(--tone-rose-badge-fg)">Seam · Pure</text>
-      <text x="974" y="1134.5" class="node-title">Contracts &amp; Diagnostics</text>
-      <text x="974" y="1153.5" class="node-subtitle">Zod-only shared schemas + SQLite</text>
-      <text x="974" y="1168.0" class="node-subtitle">lazy-metadata diagnostics.</text>
-      <rect x="974" y="1177.5" width="202" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="1189.7" class="node-code">contracts/index.ts /</text>
-      <text x="980" y="1202.7" class="node-code">diagnostics.ts</text>
+      <rect x="974" y="1098" width="106" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="982" y="1110.2" class="node-badge" fill="var(--tone-rose-badge-fg)">Types · Schemas</text>
+      <text x="974" y="1134.5" class="node-title">@mico/protocol</text>
+      <text x="974" y="1153.5" class="node-subtitle">Neutral types and helpers. Runtime</text>
+      <text x="974" y="1168.0" class="node-subtitle">schemas live under /schemas.</text>
+      <rect x="974" y="1177.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="980" y="1189.7" class="node-code">IpcResult</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -455,16 +452,16 @@
       <text x="604" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">ToolExecutionPort</text>
     </g>
     <g id="e-l2-l3-runtime-label">
-      <rect x="118" y="789" width="133" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-      <text x="184" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">createHarnessRuntime</text>
+      <rect x="133" y="789" width="102" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="184" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">Session options</text>
     </g>
     <g id="e-l2-l3-ext-label">
       <rect x="550" y="789" width="108" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
       <text x="604" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">ToolInterceptors</text>
     </g>
     <g id="e-l3-l4-agent-label">
-      <rect x="117" y="1019" width="135" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-violet-border)" stroke-width="1"/>
-      <text x="184" y="1032.5" text-anchor="middle" class="edge-label" fill="var(--tone-violet-badge-fg)">Extensions / CutPoint</text>
+      <rect x="137" y="1019" width="94" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+      <text x="184" y="1032.5" text-anchor="middle" class="edge-label" fill="var(--tone-violet-badge-fg)">Shared runtime</text>
     </g>
     <g id="e-l3-l4-replay-label">
       <rect x="420" y="1019" width="89" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-violet-border)" stroke-width="1"/>
@@ -485,12 +482,12 @@
     <g id="grp-l2-header">
       <rect x="48" y="594" width="32" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
       <text x="57" y="607.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
-      <text x="89" y="608" class="group-label">@mico/coding-agent — L2 Minimal Harness, Tool SDK &amp; Prompt Engine</text>
+      <text x="89" y="608" class="group-label">@mico/coding-agent · Session defaults, tools and prompts</text>
     </g>
     <g id="grp-l3-header">
       <rect x="48" y="824" width="32" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="837.5" class="group-badge" fill="var(--tone-violet-badge-fg)">L3</text>
-      <text x="89" y="838" class="group-label">@mico/coding-agent — L3 Extensible Workspace Harness</text>
+      <text x="89" y="838" class="group-label">@mico/coding-agent · Workspace options, history and extensions</text>
     </g>
     <g id="grp-l4-header">
       <rect x="48" y="1054" width="32" height="20" rx="6" fill="var(--tone-amber-badge-bg)"/>
@@ -506,6 +503,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 135 verified source files</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 components · 114 verified source files</text>
   </g>
 </svg>

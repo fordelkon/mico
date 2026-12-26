@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import type { ToolExecutionTrace } from '@mico/agent-core'
-import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
+import type { ToolExecution, ToolExecutionTrace } from '@mico/agent-core'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   TurnRunHandle as AgentTurnHandle,
   PendingTurnContext,
   SessionAuthorizationAuditRecord
 } from '@mico/coding-agent'
-import type { ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
+import type { ApprovalMode, ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
 import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
 import type {
   AuthorizationDecisionSource,
@@ -92,20 +92,15 @@ function resolveAuthorizationAttribution(input: {
   }
 }
 
-function computeExecutionWitnessDigest(
-  runId: string,
-  execution: {
-    readonly index: number
-    readonly result: ChatProviderToolResultPart
-    readonly trace: ToolExecutionTrace
-  }
-): string {
+type WitnessExecution = ToolExecution & { readonly index?: number }
+
+function computeExecutionWitnessDigest(runId: string, execution: WitnessExecution): string {
   const outputSha256 = createHash('sha256').update(execution.result.output, 'utf8').digest('hex')
   return createHash('sha256')
     .update(
       canonicalJson({
         runId,
-        stepIndex: execution.index,
+        stepIndex: execution.index ?? null,
         toolCallId: execution.result.toolCallId,
         toolName: execution.result.toolName,
         isError: execution.result.isError,
@@ -131,6 +126,8 @@ type BeginTurnInput = {
 type SessionAuthorizationDecisionInput = SessionAuthorizationAuditRecord & {
   readonly sessionId: string
   readonly runId?: string | null
+  readonly approvalMode?: ApprovalMode | null
+  readonly grantId?: string | null
 }
 
 interface TurnRunHandle extends AgentTurnHandle {
@@ -175,6 +172,8 @@ class TurnHandleCoordinator {
       reason: input.reason,
       intent: input.intent ?? null,
       sandboxMode: input.sandboxMode ?? null,
+      approvalMode: input.approvalMode ?? null,
+      grantId: input.grantId ?? null,
       actor,
       ruleScope: input.ruleScope ?? null,
       modifiedArgsSha256: input.modifiedArgsSha256 ?? null,
@@ -317,7 +316,28 @@ class TurnHandleCoordinator {
       profile: started.profile,
       steering: {
         receive: (request) => this.deps.steering.receive(runId, request),
-        apply: (ids) => this.deps.steering.apply(this.deps.runs.get(runId), ids)
+        apply: (ids) => {
+          this.deps.database.transaction(() => {
+            const run = this.deps.runs.get(runId)
+            const pendingById = new Map(
+              this.deps.steering
+                .list(run.session_id, { runId: run.id })
+                .filter((item) => item.status === 'pending')
+                .map((item) => [item.id, item])
+            )
+            this.deps.steering.apply(run, ids)
+            for (const id of ids) {
+              const applied = pendingById.get(id)
+              if (!applied || applied.text.trim().length === 0) continue
+              this.deps.retainedIntents.recordSteering({
+                sessionId: run.session_id,
+                runId: run.id,
+                steeringId: applied.id,
+                content: applied.text
+              })
+            }
+          })
+        }
       },
       shouldGenerateTitle: started.shouldGenerateTitle,
       cwd,
@@ -335,6 +355,10 @@ class TurnHandleCoordinator {
       recordToolExecutionStarted: (execution) =>
         this.deps.database.transaction(() =>
           this.deps.journal.recordStarted(this.deps.runs.get(runId), execution)
+        ),
+      recordNestedToolExecutionSettled: (execution) =>
+        this.deps.database.transaction(() =>
+          this.settleAuthorizationRecord(input.sessionId, runId, execution)
         ),
       recordToolExecutionSettled: (execution) =>
         this.deps.database.transaction(() => {
@@ -378,11 +402,7 @@ class TurnHandleCoordinator {
   private settleAuthorizationRecord(
     sessionId: string,
     runId: string,
-    execution: {
-      readonly index: number
-      readonly result: ChatProviderToolResultPart
-      readonly trace: ToolExecutionTrace
-    }
+    execution: WitnessExecution
   ): void {
     const didExecute =
       !execution.result.isError ||

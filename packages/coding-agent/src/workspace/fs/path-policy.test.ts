@@ -6,7 +6,17 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { defaultEditOperations, defaultWriteOperations } from '../../tools/operations'
-import { isPathDeniedForRead, resolveWorkspacePath } from './path-policy'
+import {
+  getPathProtectionTier,
+  isPathDeniedForRead,
+  isSensitiveCredentialPath,
+  isTier0ProtectedRelativePath,
+  resolveWorkspacePath,
+  SAFE_ENV_TEMPLATE_NAMES,
+  type PathProtectionTier
+} from './path-policy'
+import { captureLockedTestBaselines } from '../../verification/locked-tests'
+import { captureWorkspaceSnapshot } from '../../verification/workspace-hash'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 
 describe('resolveWorkspacePath', () => {
@@ -291,4 +301,139 @@ describe('resolveWorkspacePath', () => {
       expect(await readFile(outsideFile, 'utf8')).toBe('outside-original')
     }
   )
+
+  it.each<[string, PathProtectionTier, boolean]>([
+    ['.git/config', 0, false],
+    ['.husky/pre-commit', 0, false],
+    ['.mico/state.json', 0, false],
+    ['.claude/settings.json', 0, false],
+    ['.agents/helper.ts', 0, false],
+    ['.cursor/rules.md', 0, false],
+    ['.codex/config.toml', 0, false],
+    ['.pi/settings.json', 0, false],
+    ['.gemini/config.json', 0, false],
+    ['.vscode/settings.json', 0, false],
+    ['.idea/workspace.xml', 0, false],
+    ['.devcontainer/devcontainer.json', 0, false],
+    ['.direnv/env', 0, false],
+    ['skills/demo/SKILL.md', 0, false],
+    ['.github/skills/demo/SKILL.md', 0, false],
+    ['crates/app/.cargo/config.toml', 0, false],
+    ['.gitmodules', 0, false],
+    ['.gitattributes', 0, false],
+    ['.gitconfig', 0, false],
+    ['.pre-commit-config.yaml', 0, false],
+    ['.envrc', 0, false],
+    ['.bashrc', 0, false],
+    ['.zshrc', 0, false],
+    ['.profile', 0, false],
+    ['config.fish', 0, false],
+    ['.env', 0, true],
+    ['.env.local', 0, true],
+    ['.env.production', 0, true],
+    ['.npmrc', 0, true],
+    ['.yarnrc', 0, true],
+    ['.yarnrc.yml', 0, true],
+    ['.netrc', 0, true],
+    ['.pypirc', 0, true],
+    ['package.json', 1, false],
+    ['packages/app/package.json', 1, false],
+    ['pnpm-workspace.yaml', 1, false],
+    ['Cargo.toml', 1, false],
+    ['Makefile', 1, false],
+    ['GNUmakefile', 1, false],
+    ['justfile', 1, false],
+    ['pyproject.toml', 1, false],
+    ['setup.py', 1, false],
+    ['setup.cfg', 1, false],
+    ['conftest.py', 1, false],
+    ['.github/workflows/ci.yml', 1, false],
+    ['AGENTS.md', 1, false],
+    ['AGENTS.override.md', 1, false],
+    ['CLAUDE.md', 1, false],
+    ['DESIGN.md', 1, false],
+    ['src/index.ts', 2, false],
+    ['.env.example', 2, false],
+    ['.env.sample', 2, false],
+    ['.env.template', 2, false],
+    ['.env.dist', 2, false],
+    ['.env.defaults', 2, false],
+    ['config/.env.example', 2, false],
+    ['.ENV.EXAMPLE:$DATA', 2, false]
+  ])(
+    'user resolves %s when inspecting 3-tier path protection, then tier is %s and sensitive is %s',
+    async (relativePath, expectedTier, expectedSensitive) => {
+      const workspace = await createWorkspace()
+      expect(getPathProtectionTier(relativePath)).toBe(expectedTier)
+      expect(isTier0ProtectedRelativePath(relativePath)).toBe(expectedTier === 0)
+      expect(isSensitiveCredentialPath(relativePath)).toBe(expectedSensitive)
+
+      const resolved = await resolveWorkspacePath(workspace, relativePath, { allowMissing: true })
+      expect(resolved.protectionTier).toBe(expectedTier)
+      expect(resolved.isHardLocked).toBe(expectedTier === 0)
+      expect(resolved.isProtected).toBe(expectedTier < 2)
+      expect(resolved.isSensitiveCredential).toBe(expectedSensitive)
+    }
+  )
+
+  it('user points an env template symlink at a real credential when resolving paths, then canonical target enforces Tier 0', async () => {
+    const workspace = await createWorkspace()
+    await writeFile(join(workspace, '.env'), 'SECRET=1\n')
+    await writeFile(join(workspace, 'package.json'), '{"name":"demo"}\n')
+    await symlink(join(workspace, '.env'), join(workspace, '.env.example'))
+    await symlink(join(workspace, 'package.json'), join(workspace, 'manifest-alias.txt'))
+
+    expect(SAFE_ENV_TEMPLATE_NAMES).toContain('.env.example')
+
+    const disguisedSecret = await resolveWorkspacePath(workspace, '.env.example')
+    expect(disguisedSecret.protectionTier).toBe(0)
+    expect(disguisedSecret.isHardLocked).toBe(true)
+    expect(disguisedSecret.isProtected).toBe(true)
+    expect(disguisedSecret.isSensitiveCredential).toBe(true)
+
+    const disguisedManifest = await resolveWorkspacePath(workspace, 'manifest-alias.txt')
+    expect(disguisedManifest.protectionTier).toBe(1)
+    expect(disguisedManifest.isHardLocked).toBe(false)
+    expect(disguisedManifest.isProtected).toBe(true)
+    expect(disguisedManifest.isSensitiveCredential).toBe(false)
+  })
+
+  it('user snapshots workspace and locks tests when Tier 1 manifests and Tier 0 secrets coexist, then manifests track and Tier 0 skips', async () => {
+    const workspace = await createWorkspace()
+    await mkdir(join(workspace, '.github', 'workflows'), { recursive: true })
+    await mkdir(join(workspace, '.github', 'skills', 'demo'), { recursive: true })
+    await mkdir(join(workspace, '.agents'), { recursive: true })
+    await writeFile(join(workspace, 'package.json'), '{"name":"demo"}\n')
+    await writeFile(join(workspace, 'Cargo.toml'), '[package]\nname = "demo"\n')
+    await writeFile(join(workspace, 'Makefile'), 'test:\n\techo ok\n')
+    await writeFile(join(workspace, 'conftest.py'), 'import pytest\n')
+    await writeFile(join(workspace, '.env.example'), 'PORT=3000\n')
+    await writeFile(join(workspace, '.env'), 'API_KEY=secret\n')
+    await writeFile(join(workspace, '.agents', 'helper.ts'), 'export const x = 1\n')
+    await writeFile(join(workspace, '.github', 'workflows', 'ci.yml'), 'name: ci\n')
+    await writeFile(join(workspace, '.github', 'skills', 'demo', 'SKILL.md'), '# skill\n')
+
+    const snapshot = await captureWorkspaceSnapshot(workspace, resolveWorkspacePath)
+    expect(snapshot.entries.has('package.json')).toBe(true)
+    expect(snapshot.entries.has('Cargo.toml')).toBe(true)
+    expect(snapshot.entries.has('Makefile')).toBe(true)
+    expect(snapshot.entries.has('conftest.py')).toBe(true)
+    expect(snapshot.entries.has('.env.example')).toBe(true)
+    expect(snapshot.entries.has('.github/workflows/ci.yml')).toBe(true)
+    expect(snapshot.entries.has('.env')).toBe(false)
+    expect(snapshot.entries.has('.agents/helper.ts')).toBe(false)
+    expect(snapshot.entries.has('.github/skills/demo/SKILL.md')).toBe(false)
+
+    const locked = new Map<string, { readonly fullPath: string; readonly sha256: string }>()
+    await captureLockedTestBaselines(
+      workspace,
+      ['conftest.py', 'package.json', '.env', '.agents/helper.ts'],
+      locked,
+      resolveWorkspacePath
+    )
+    expect(locked.has('conftest.py')).toBe(true)
+    expect(locked.has('package.json')).toBe(true)
+    expect(locked.has('.env')).toBe(false)
+    expect(locked.has('.agents/helper.ts')).toBe(false)
+  })
 })

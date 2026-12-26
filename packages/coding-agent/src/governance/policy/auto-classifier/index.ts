@@ -6,8 +6,10 @@ export {
 } from './circuit-breaker'
 export { createAutoPermissionClassifier } from './classifier'
 export { buildClassifierSharedPrefix } from './prompt-builder'
+export { parseStage1Token } from './response-parser'
 export {
   type AutoClassifierContext,
+  type AutoClassifierPolicyRules,
   type AutoClassifierRiskLevel,
   AutoClassifierRiskLevelSchema,
   type AutoClassifierSandboxContext,

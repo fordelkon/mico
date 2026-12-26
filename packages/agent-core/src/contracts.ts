@@ -25,16 +25,28 @@ interface ToolExecutionTrace extends ToolCall {
   durationMs?: number
 }
 
+interface ToolOutputNestedCall {
+  toolCallId: string
+  toolName: string
+  phase: 'start' | 'delta' | 'end' | 'paused_approval'
+  isError?: boolean
+  durationMs?: number
+  summary?: string
+}
+
 interface ToolOutputDelta {
   toolCallId: string
   toolName: string
   stream: 'preview' | 'stderr' | 'stdout'
   delta: string
+  parentToolCallId?: string
+  nestedCall?: ToolOutputNestedCall
 }
 
 interface ToolExecution {
   result: ChatProviderToolResultPart
   trace: ToolExecutionTrace
+  readonly structuredContent?: JsonValue
 }
 
 interface ToolExecutionCallbacks {
@@ -47,6 +59,7 @@ interface ToolBatchRequest {
   signal: AbortSignal
   onOutputDelta?: (delta: ToolOutputDelta) => void
   callbacks?: ToolExecutionCallbacks
+  readonly pauseTimer?: (reason: string) => () => void
 }
 
 /** Execution only needs dispatch; tool registration and request budgets belong to callers. */
@@ -110,6 +123,8 @@ type AgentEvent =
   | { type: 'tool_execution_start'; step: number; call: ToolCall; startedAt: number }
   | { type: 'tool_execution_update'; step: number; delta: ToolOutputDelta }
   | { type: 'tool_execution_end'; step: number; execution: ToolExecution }
+  | { type: 'loop_paused'; step: number; reason: string }
+  | { type: 'loop_resumed'; step: number; reason: string; pausedMs: number }
   | { type: 'steering_applied'; step: number; texts: readonly string[] }
   | { type: 'continuation_injected'; step: number; text: string }
   | ({ type: 'retry' } & RetryEvent)
@@ -183,5 +198,6 @@ export type {
   ToolExecutionSettled,
   ToolExecutionStarted,
   ToolExecutionTrace,
-  ToolOutputDelta
+  ToolOutputDelta,
+  ToolOutputNestedCall
 }

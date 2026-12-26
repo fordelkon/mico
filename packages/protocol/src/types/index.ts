@@ -1,5 +1,7 @@
+export * from './agent-defaults'
 export * from './agent-host'
 export * from './chat'
+export * from './code-mode'
 export * from './context-measurement'
 export * from './context-projection'
 export * from './edit-arguments'

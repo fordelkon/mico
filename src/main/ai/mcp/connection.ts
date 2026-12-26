@@ -16,7 +16,7 @@ import {
   type Result
 } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject } from '@mico/ai-providers'
-import { redactSecrets } from '@mico/coding-agent'
+import { type McpToolCallResult, redactSecrets } from '@mico/coding-agent'
 import {
   DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_TIMEOUT_MS,
@@ -30,6 +30,7 @@ import { parameterHeaders } from './parameter-headers'
 const MODERN = '2026-07-28'
 const MCP_TERMINATE_TIMEOUT_MS = 3_000
 const MAX_ERROR_DETAIL_BYTES = 1_536
+const MAX_TOOL_TEXT_BYTES = 64 * 1024
 const clientInfo = { name: 'Mico', version: '1.0.0' }
 const maxBytes = 1024 * 1024
 
@@ -115,6 +116,26 @@ function normalizeMcpToolAnnotations(
 function clampMcpTimeoutMs(timeoutMs?: number): number {
   if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) return DEFAULT_MCP_TIMEOUT_MS
   return Math.min(MAX_MCP_TIMEOUT_MS, Math.max(MIN_MCP_TIMEOUT_MS, Math.trunc(timeoutMs)))
+}
+
+function safeToolResult(text: string, structuredJson?: string): McpToolCallResult {
+  const shortened = Buffer.byteLength(text) > MAX_TOOL_TEXT_BYTES
+  const preview = shortened
+    ? new TextDecoder().decode(Buffer.from(text).subarray(0, MAX_TOOL_TEXT_BYTES - 64), {
+        stream: true
+      }) + '\n[MCP output shortened.]'
+    : text
+  // Preserve JSON returned as text before slicing off the closing delimiter.
+  const candidate = structuredJson ?? (shortened ? text : undefined)
+  if (candidate !== undefined && Buffer.byteLength(candidate) <= maxBytes) {
+    try {
+      JSON.parse(candidate)
+      return { text: preview, structuredJson: candidate }
+    } catch {
+      // Plain text and redaction across JSON syntax can only be shown as text.
+    }
+  }
+  return { text: preview }
 }
 
 function boundUtf8Detail(text: string, maxByteLen: number): string {
@@ -486,7 +507,7 @@ class Connection {
     args: JsonObject,
     schema: JsonObject,
     operationSignal?: AbortSignal
-  ): Promise<string> {
+  ): Promise<McpToolCallResult> {
     let headers: Headers | undefined
     if (this.mirrorsParameters) {
       const mirrored = parameterHeaders(schema, args)
@@ -509,11 +530,12 @@ class Connection {
     const text = result.content
       .flatMap((part) => (part.type === 'text' && part.text !== undefined ? [part.text] : []))
       .join('\n')
-    const raw =
-      text ||
-      (result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : '')
-    // The host knows the bindings and still has the complete response. Scrub before either byte cap.
-    const safe = redactSecrets(raw, this.#secretValues).text
+    // Only the host knows the configured bindings. Scrub each representation before slicing.
+    const structuredJson =
+      result.structuredContent === undefined
+        ? undefined
+        : redactSecrets(JSON.stringify(result.structuredContent), this.#secretValues).text
+    const safe = text ? redactSecrets(text, this.#secretValues).text : (structuredJson ?? '')
 
     if (result.isError) {
       const redactedDetail = boundUtf8Detail(safe, MAX_ERROR_DETAIL_BYTES)
@@ -524,12 +546,7 @@ class Connection {
       })
     }
 
-    const output = safe || 'The MCP tool returned no text.'
-    if (Buffer.byteLength(output) <= 64 * 1024) return output
-    return (
-      new TextDecoder().decode(Buffer.from(output).subarray(0, 64 * 1024 - 64), { stream: true }) +
-      '\n[MCP output shortened.]'
-    )
+    return safeToolResult(safe || 'The MCP tool returned no text.', structuredJson)
   }
 
   close(): Promise<void> {

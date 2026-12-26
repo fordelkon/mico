@@ -6,8 +6,8 @@
     "zh": "Mico · 编程智能体架构（L0–L5）"
   },
   "subtitle": {
-    "en": "Desktop and headless sessions share the model loop. Each host chooses its own storage, permissions and recovery policy.",
-    "zh": "桌面端与无界面会话共用模型循环。各宿主分别决定如何存储、授权和恢复。"
+    "en": "Desktop and headless sessions share CodingAgent. Hosts supply storage and approval policy.",
+    "zh": "桌面与无界面会话共用 CodingAgent。宿主提供存储与审批策略。"
   },
   "direction": "TB",
   "canvas": {
@@ -36,16 +36,16 @@
       "role": "harness",
       "tone": "emerald",
       "label": {
-        "en": "L2 Minimal Harness",
-        "zh": "L2 最小 Harness"
+        "en": "L2 Minimal session",
+        "zh": "L2 最小会话"
       }
     },
     {
       "role": "extension",
       "tone": "violet",
       "label": {
-        "en": "L3 Workspace Harness",
-        "zh": "L3 工作区 Harness"
+        "en": "L3 Workspace options",
+        "zh": "L3 工作区配置"
       }
     },
     {
@@ -103,8 +103,8 @@
     {
       "id": "grp-l2",
       "label": {
-        "en": "@mico/coding-agent — L2 Minimal Harness, Tool SDK & Prompt Engine",
-        "zh": "@mico/coding-agent — L2 最小 Harness、工具 SDK 与提示词引擎"
+        "en": "@mico/coding-agent · Session defaults, tools and prompts",
+        "zh": "@mico/coding-agent · 默认会话、工具与提示词"
       },
       "badge": {
         "en": "L2",
@@ -120,8 +120,8 @@
     {
       "id": "grp-l3",
       "label": {
-        "en": "@mico/coding-agent — L3 Extensible Workspace Harness",
-        "zh": "@mico/coding-agent — L3 可扩展工作区 Harness"
+        "en": "@mico/coding-agent · Workspace options, history and extensions",
+        "zh": "@mico/coding-agent · 工作区配置、历史与扩展"
       },
       "badge": {
         "en": "L3",
@@ -358,43 +358,33 @@
       "h": 142
     },
     {
-      "id": "n-agent-controller",
+      "id": "n-assistant-stream",
       "group": "grp-l1",
       "role": "loop",
       "tone": "teal",
       "badge": {
-        "en": "L1 · Stateful",
-        "zh": "L1 · 状态控制"
+        "en": "L1 · Stream",
+        "zh": "L1 · 流式响应"
       },
       "title": {
-        "en": "Policy-Free AgentController",
-        "zh": "无策略 AgentController"
+        "en": "Assistant stream",
+        "zh": "助手响应流"
       },
       "subtitle": {
-        "en": "AgentHistoryPort, steering & follow-up queues, abort & AgentEvent bus.",
-        "zh": "AgentHistoryPort、转向与追问队列、取消控制及 AgentEvent 订阅。"
+        "en": "Collect text, reasoning and tool inputs. Check the finish reason.",
+        "zh": "收集正文、推理与工具参数，校验结束原因。"
       },
-      "code": "createAgentController / AgentHistoryPort",
+      "code": "readAssistantStream",
       "sources": [
-        "packages/agent-core/src/agent-controller.ts",
-        "packages/agent-core/src/index.ts"
+        "packages/agent-core/src/loop/assistant-stream.ts",
+        "packages/agent-core/src/loop/model-step-retry.ts"
       ],
-      "symbols": [
-        "AgentController",
-        "createAgentController",
-        "AgentHistoryPort",
-        "QueueMode",
-        "AgentControllerState"
-      ],
+      "symbols": ["readAssistantStream", "ModelStepRetry"],
       "invariants": {
         "en": [
-          "Owns zero filesystem, prompt, or approval policy; L2/L3 compose it via AgentHistoryPort with zero duplicated queue/steering/abort loop.",
-          "Steering and follow-up queues support both 'all' and 'one-at-a-time' modes."
+          "Only eligible pre-output failures can retry. The host owns durable history and queues."
         ],
-        "zh": [
-          "不包含文件系统、提示词或审批策略；L2/L3 通过 AgentHistoryPort 直接组合复用，消除重复队列/转向/取消循环。",
-          "转向与追问队列支持 all 与 one-at-a-time 两种消费模式。"
-        ]
+        "zh": ["只重试输出前符合条件的失败。宿主管理历史持久化和队列。"]
       },
       "x": 332,
       "y": 398,
@@ -446,47 +436,34 @@
       "h": 142
     },
     {
-      "id": "n-minimal-harness",
+      "id": "n-session-defaults",
       "group": "grp-l2",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "L2 · Minimal",
-        "zh": "L2 · 最小闭环"
+        "en": "L2 · Defaults",
+        "zh": "L2 · 默认配置"
       },
       "title": {
-        "en": "createMinimalHarness",
-        "zh": "createMinimalHarness"
+        "en": "createAgentSession",
+        "zh": "createAgentSession"
       },
       "subtitle": {
-        "en": "Four tools, in-memory history and host-defined approval.",
-        "zh": "四种工具、内存历史和宿主审批策略。"
+        "en": "Minimal tools and prompt. Deny approval requests by default.",
+        "zh": "最小工具和提示配置，默认拒绝审批请求。"
       },
-      "code": "createMinimalHarness",
+      "code": "minimal · deny-all",
       "sources": [
-        "packages/coding-agent/src/harness/minimal.ts",
-        "packages/coding-agent/src/harness/controller.ts",
-        "packages/coding-agent/src/harness/active-tools.ts",
-        "packages/coding-agent/src/harness/types.ts",
-        "packages/coding-agent/src/harness/index.ts"
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-host.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts"
       ],
-      "symbols": [
-        "createMinimalHarness",
-        "createHarnessRuntime",
-        "MinimalHarness",
-        "HarnessApprovalPolicy"
-      ],
+      "symbols": ["createAgentSession", "resolveApprovalHandler"],
       "invariants": {
         "en": [
-          "Defaults to 4 core tools (Read, Write, Edit, Bash) and minimal prompt preset.",
-          "Shares createHarnessRuntime (composed on L1 AgentController via AgentHistoryPort) with L3 WorkspaceHarness.",
-          "Headless approval defaults to auto-approve. Supply an approval callback or deny-all to restrict operations that require review."
+          "The session factory binds a provider, a working directory and an approval policy to the same CodingAgent used on desktop."
         ],
-        "zh": [
-          "默认采用 Read/Write/Edit/Bash 四工具与 minimal 精简提示词预设。",
-          "与 L3 WorkspaceHarness 共用基于 L1 AgentController + AgentHistoryPort 组合的 createHarnessRuntime。",
-          "无界面模式默认自动批准。需要限制待审操作时，提供审批回调或设置 deny-all。"
-        ]
+        "zh": ["会话工厂把模型、工作目录和审批策略接入与桌面端共用的 CodingAgent。"]
       },
       "x": 52,
       "y": 628,
@@ -513,9 +490,9 @@
       "code": "createWorkspaceTools / ToolRegistry",
       "sources": [
         "packages/coding-agent/src/tools/contract.ts",
-        "packages/coding-agent/src/tools/workspace-tools.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts",
         "packages/coding-agent/src/tools/registry.ts",
-        "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/tools/operations/index.ts",
         "packages/coding-agent/src/tools/operations/bash.ts",
@@ -536,12 +513,12 @@
       ],
       "invariants": {
         "en": [
-          "Consecutive concurrency-safe calls run in parallel; unsafe calls serialize. Unified ToolInterceptors enforce cooperative hookTimeoutMs.",
-          "NFKC-normalized protected paths (.husky/.github/.npmrc), classifyBashCommandIntent, opt-in macOS Seatbelt, and post-approval target.revalidate() enforce defense-in-depth."
+          "The registry checks tool arguments, containment and permission policy. It revalidates file targets after interactive approval.",
+          "Adjacent concurrency-safe calls can overlap. A serial operation separates the groups."
         ],
         "zh": [
-          "连续并发安全调用并行执行，写操作自动切分为串行批次；统一 ToolInterceptors 强制执行协作式 hookTimeoutMs。",
-          "NFKC 归一化保护路径（.husky/.github/.npmrc 等）、classifyBashCommandIntent、可选 macOS Seatbelt 与审批后路径复验构成纵深防御。"
+          "注册表检查工具参数、隔离范围和权限策略，交互审批后复核文件目标。",
+          "相邻且并发安全的操作可以重叠执行，串行操作隔开前后两组。"
         ]
       },
       "x": 332,
@@ -594,7 +571,7 @@
       "h": 142
     },
     {
-      "id": "n-workspace-harness",
+      "id": "n-workspace-options",
       "group": "grp-l3",
       "role": "extension",
       "tone": "violet",
@@ -603,48 +580,26 @@
         "zh": "L3 · 工作区"
       },
       "title": {
-        "en": "createWorkspaceHarness",
-        "zh": "createWorkspaceHarness"
+        "en": "Workspace options",
+        "zh": "工作区选项"
       },
       "subtitle": {
-        "en": "Project guidance, skill discovery and optional JSONL sessions.",
-        "zh": "项目指引、技能发现和可选 JSONL 持久化。"
+        "en": "Opt into guidance, skills and JSONL history independently.",
+        "zh": "分别启用项目指引、技能与 JSONL 历史。"
       },
-      "code": "createWorkspaceHarness / generateCompactionSummary",
+      "code": "AgentSessionOptions",
       "sources": [
-        "packages/coding-agent/src/harness/workspace.ts",
-        "packages/coding-agent/src/harness/compaction.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/extensions/builtin/frontier.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
-        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
-        "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/workspace/project-guidance.ts",
-        "packages/coding-agent/src/skills/snapshot.ts",
-        "packages/coding-agent/src/prompt/agent-instructions.ts"
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-host.ts",
+        "packages/coding-agent/src/session/memory-session-store.ts",
+        "packages/coding-agent/src/session/jsonl-session-store.ts"
       ],
-      "symbols": [
-        "createWorkspaceHarness",
-        "WorkspaceHarness",
-        "generateCompactionSummary",
-        "createFrontierHarnessExtensions",
-        "createReasoningSandwichExtension",
-        "loadProjectInstructions",
-        "createSkillSnapshot",
-        "skillDiscovery"
-      ],
+      "symbols": ["AgentSessionOptions", "createAgentSession"],
       "invariants": {
         "en": [
-          "Shares generateCompactionSummary (bounded thinkingEffort, hot-cache toolChoice: 'none') with L4 and carries file inventories plus user-only <pinned-constraints>.",
-          "Provides checkpointWorkspace/rewindWorkspace rollback alignment and composable middleware (diff-first SpecCritic, ReasoningSandwich, file:line VerificationGate).",
-          "Discovery runs at creation. The full tool profile exposes skill lookup. Deferred matches are selected from the current prompt."
+          "Choosing the full tool profile does not turn on guidance or skill discovery. Set each option explicitly."
         ],
-        "zh": [
-          "与 L4 共用 generateCompactionSummary（有界 thinkingEffort、热缓存 toolChoice: 'none'），多轮压缩间继承文件清单与纯用户 <pinned-constraints>。",
-          "提供 checkpointWorkspace/rewindWorkspace 磁盘对齐回滚及可组合中间件（Diff 级 SpecCritic、ReasoningSandwich、file:line 引用校验）。",
-          "创建时发现工作区资源。完整工具配置提供技能检索，按当前请求筛选延迟加载的候选项。"
-        ]
+        "zh": ["即使选择完整工具集，仍需分别开启指引与技能发现。"]
       },
       "x": 52,
       "y": 858,
@@ -749,8 +704,8 @@
         "zh": "CodingAgent 与 TurnExecutor"
       },
       "subtitle": {
-        "en": "Context, approvals, MCP, memory and read-only research.",
-        "zh": "上下文、审批、MCP、记忆与只读调研。"
+        "en": "Context, approvals, RunCode and child agents.",
+        "zh": "上下文、审批、RunCode 与子智能体。"
       },
       "code": "CodingAgent / SessionCompactor",
       "sources": [
@@ -761,8 +716,7 @@
         "packages/coding-agent/src/runtime/turn/admission.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/tools/workspace-tools.ts",
-        "packages/coding-agent/src/tools/delegate-research-tool.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts",
         "packages/coding-agent/src/tools/task-progress-tool.ts",
         "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
@@ -770,33 +724,30 @@
         "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/runtime/turn/context.ts",
         "packages/coding-agent/src/tools/save-skill.ts",
-        "src/main/ai/memory/recall.ts"
+        "src/main/ai/memory/recall/index.ts",
+        "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+        "packages/coding-agent/src/agents/orchestration/tools.ts",
+        "packages/coding-agent/src/agents/orchestration/coordinator.ts",
+        "packages/coding-agent/src/runtime/turn/plan-fence-gate.ts"
       ],
       "symbols": [
         "CodingAgent",
         "TurnExecutor",
-        "SessionCompactor",
-        "generateCompactionSummary",
-        "findStaleTaskDependencies",
         "createWorkspaceTools",
-        "createFoldContextTool",
-        "searchHybridBm25",
-        "lintSkillDocument",
-        "gradeSkillTrust",
-        "captureTurnContext",
-        "createSaveSkillTool",
-        "selectRecallRecords"
+        "createRunCodeTool",
+        "SubagentCoordinator",
+        "createPlanFenceGate"
       ],
       "invariants": {
         "en": [
-          "Wires ExtensionRunner onBeforeCompact/onAfterCompact into SessionCompactor; PlanFence v2 RecordTaskProgress pins file, symbol & memory dependencies for staleness alerts.",
-          "Enforces Lethal Trifecta guardrail on external write MCP calls, exposes FoldContext for zero-LLM span folding, and gates skills via 6-rule lint + trust grading.",
-          "DelegateResearch uses isolated sessionId short-cache and keeps tools + toolChoice: 'none' on synthesis while bounding steps, calls, tokens and bytes."
+          "Turn admission checks the projected input. PlanFence checks for changed task dependencies before mutations.",
+          "RunCode executes in a QuickJS worker. Its nested tools still use the host registry and approval policy.",
+          "SpawnAgent requires an eligible workspace and profile. The coordinator limits depth and permissions."
         ],
         "zh": [
-          "将 ExtensionRunner 压缩钩子接入共享 SessionCompactor；PlanFence v2 RecordTaskProgress 绑定文件、符号与记忆依赖并触发过期预警。",
-          "对外部写 MCP 调用实施 Lethal Trifecta 护栏，开放 FoldContext 零 LLM 片段折叠，并以 6 规则 lint 与信任评级守卫技能。",
-          "DelegateResearch 启用独立 sessionId 短缓存并在综合步保持 tools + toolChoice: 'none'，同时严控步数、调用量、Token 与字节上限。"
+          "回合准入时检查预计输入。PlanFence 在变更操作前检查任务依赖是否已变化。",
+          "RunCode 在 QuickJS 工作线程中执行。嵌套调用仍受宿主注册表与审批策略约束。",
+          "SpawnAgent 要求符合条件的工作区与工具配置。协调器限制委派深度和权限。"
         ]
       },
       "x": 52,
@@ -908,8 +859,7 @@
       },
       "code": "createDesktopApi / PendingApprovalStore",
       "sources": [
-        "packages/coding-agent/src/contracts/turn.ts",
-        "packages/coding-agent/src/contracts/permissions.ts",
+        "packages/protocol/src/index.ts",
         "src/shared/IpcChannel.ts",
         "src/shared/ipc/contracts.ts",
         "src/preload/index.ts",
@@ -1017,13 +967,9 @@
       "symbols": ["architecture/process-imports", "processImports", "internalPackageGuards"],
       "invariants": {
         "en": [
-          "Blocks Electron outside main/preload, Node builtins in agent-core, and cross-domain main/ai imports (including src/main/ai/mcp).",
-          "Enforces acyclic package DAGs: harness !-> runtime, skills !-> workspace, prompt !-> extensions, session !-> runtime, ai-providers !-> index."
+          "The package and process rules restrict schema imports, renderer access to window.api, and dependencies between internal layers."
         ],
-        "zh": [
-          "禁止非主进程/预加载层导入 Electron、禁止 agent-core 导入 Node 模块，并守护 main/ai（含 src/main/ai/mcp）单向编排。",
-          "强制无环包 DAG：harness !-> runtime、skills !-> workspace、prompt !-> extensions、session !-> runtime、ai-providers !-> index。"
-        ]
+        "zh": ["包与进程规则限制校验模块导入、渲染端对 window.api 的访问以及内部层间依赖。"]
       },
       "x": 960,
       "y": 398,
@@ -1053,7 +999,7 @@
         "packages/coding-agent/src/tools/operations/bash.ts",
         "packages/coding-agent/src/tools/operations/sandbox.ts",
         "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/tools/permissions.ts"
+        "packages/coding-agent/src/governance/policy/evaluator.ts"
       ],
       "symbols": [
         "WorkspaceOperations",
@@ -1082,58 +1028,30 @@
       "role": "eval",
       "tone": "rose",
       "badge": {
-        "en": "L5 · Eval Rail",
-        "zh": "L5 · 测试基座"
+        "en": "L5 · Checks",
+        "zh": "L5 · 验证"
       },
       "title": {
-        "en": "TestHarness, Eval & TLA+",
-        "zh": "测试、评测与 12 TLA+"
+        "en": "@mico/eval",
+        "zh": "@mico/eval"
       },
       "subtitle": {
-        "en": "12 TLA+ models, 5-trial offline eval & live probes.",
-        "zh": "12 个 TLA+ 模型、5 项离线评测与实时探针。"
+        "en": "Isolated sessions, offline probes and separate TLA+ checks.",
+        "zh": "隔离会话、离线探针和单独运行的 TLA+ 检查。"
       },
-      "code": "createTestHarness / 12 TLA+",
+      "code": "createTestHarness",
       "sources": [
-        "packages/coding-agent/src/harness/test.ts",
-        "packages/coding-agent/src/harness/index.ts",
-        "scripts/eval/context-offline.mjs",
-        "scripts/eval/context-live.mjs",
-        "src/main/ai/memory/models/MemoryStoreMvcc.tla",
-        "src/main/ai/mcp/models/McpCallRevalidation.tla",
-        "src/main/ai/session/models/ApprovalSenderLifecycle.tla",
-        "packages/coding-agent/models/DurableJournal.tla",
-        "packages/coding-agent/models/CompactionTurnAdmission.tla",
-        "packages/coding-agent/models/SessionTree.tla",
-        "packages/coding-agent/models/FileMutationQueue.tla",
-        "packages/coding-agent/models/FollowUpQueue.tla",
-        "packages/coding-agent/models/SteeringQueue.tla",
-        "packages/coding-agent/models/DelegateResearch.tla",
-        "packages/agent-core/models/ModelStepRetry.tla",
-        "packages/agent-core/models/RepeatedToolFailures.tla"
+        "packages/eval/src/test-harness.ts",
+        "packages/eval/src/index.ts",
+        "scripts/eval/run.mjs",
+        "scripts/formal/verify-tla.mjs"
       ],
-      "symbols": [
-        "createTestHarness",
-        "TestHarness",
-        "eventsOfType",
-        "getToolTraces",
-        "runContextOffline",
-        "runContextLive",
-        "MemoryStoreMvcc",
-        "McpCallRevalidation",
-        "ApprovalSenderLifecycle"
-      ],
+      "symbols": ["createTestHarness", "createFauxChatProvider"],
       "invariants": {
         "en": [
-          "12 TLA+ models formally verify concurrency, crash recovery, MVCC memory (MemoryStoreMvcc.tla), MCP warm-TTL/destructive revalidation (McpCallRevalidation.tla) & approvals.",
-          "5-trial offline eval (context-offline.mjs) validates skills, MCP, memory guardrail pinning, hybrid BM25 + log-crusher, and compaction with zero live network calls.",
-          "createTestHarness pairs WorkspaceHarness + FauxChatProvider in isolated tmpdirs; context-live separately probes configured providers."
+          "Only the isolated test helper defaults to auto-approval. Name an offline suite explicitly to avoid paid endpoints."
         ],
-        "zh": [
-          "12 个 TLA+ 模型形式化校验并发、崩溃恢复、MVCC 记忆（MemoryStoreMvcc.tla）、MCP 热 TTL/破坏性复验（McpCallRevalidation.tla）与审批生命周期。",
-          "5 项离线评测（context-offline.mjs）零网络校验技能、MCP、记忆护栏钉住、混合 BM25 + 日志压缩与安全压缩。",
-          "createTestHarness 在隔离临时目录组合 WorkspaceHarness 与 FauxChatProvider；context-live 另行运行真实模型探针。"
-        ]
+        "zh": ["仅隔离测试助手默认自动批准。显式指定离线套件以免调用收费端点。"]
       },
       "x": 960,
       "y": 858,
@@ -1146,38 +1064,30 @@
       "role": "gate",
       "tone": "rose",
       "badge": {
-        "en": "Seam · Pure",
-        "zh": "接缝 · 纯契约"
+        "en": "Types · Schemas",
+        "zh": "类型与校验"
       },
       "title": {
-        "en": "Contracts & Diagnostics",
-        "zh": "纯契约边界与诊断"
+        "en": "@mico/protocol",
+        "zh": "@mico/protocol"
       },
       "subtitle": {
-        "en": "Zod-only shared schemas + SQLite lazy-metadata diagnostics.",
-        "zh": "仅依赖 Zod 的跨进程契约，以及零大载荷扫描的诊断查询。"
+        "en": "Neutral types and helpers. Runtime schemas live under /schemas.",
+        "zh": "中立类型与工具函数。运行时校验由 /schemas 提供。"
       },
-      "code": "contracts/index.ts / diagnostics.ts",
+      "code": "IpcResult",
       "sources": [
-        "packages/coding-agent/src/contracts/index.ts",
-        "packages/coding-agent/src/contracts/context-measurement.ts",
-        "src/main/ai/session/diagnostics.ts"
+        "packages/protocol/src/index.ts",
+        "packages/protocol/src/ipc-result.ts",
+        "packages/protocol/src/schemas/index.ts",
+        "scripts/lint/architecture.mjs"
       ],
-      "symbols": [
-        "TurnStreamEvent",
-        "ContextMeasurement",
-        "ContextTokenBreakdown",
-        "getSessionDiagnostics"
-      ],
+      "symbols": ["IpcResult", "ContextTokenBreakdown"],
       "invariants": {
         "en": [
-          "contracts allows only zod and type-only ai imports—zero runtime bleed; ContextTokenBreakdown exposes content-free 8-bucket accounting.",
-          "Diagnostics uses SQLite octet_length guards and CAS blob metadata to skip large overflow payloads."
+          "Renderer and preload use the Zod-free entry. Main validates input and output before replying."
         ],
-        "zh": [
-          "contracts 子包仅允许 zod 与仅类型 ai 导入，杜绝运行时泄漏；ContextTokenBreakdown 提供无正文 8 桶用量归因。",
-          "诊断查询通过 SQLite octet_length 守卫与 CAS 块元信息避开大载荷扫描。"
-        ]
+        "zh": ["渲染和预加载层使用不依赖 Zod 的入口。主进程在回复前校验输入输出。"]
       },
       "x": 960,
       "y": 1088,
@@ -1203,7 +1113,7 @@
     {
       "id": "e-l0-l1-ctrl",
       "from": "n-provider-hygiene",
-      "to": "n-agent-controller",
+      "to": "n-assistant-stream",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
@@ -1217,7 +1127,7 @@
     {
       "id": "e-l1-l2-loop",
       "from": "n-model-loop",
-      "to": "n-minimal-harness",
+      "to": "n-session-defaults",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
@@ -1245,15 +1155,15 @@
     },
     {
       "id": "e-l2-l3-runtime",
-      "from": "n-minimal-harness",
-      "to": "n-workspace-harness",
+      "from": "n-session-defaults",
+      "to": "n-workspace-options",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
       "tone": "emerald",
       "label": {
-        "en": "createHarnessRuntime",
-        "zh": "复用基础运行时"
+        "en": "Session options",
+        "zh": "会话选项"
       },
       "labelPos": [184, 799]
     },
@@ -1274,15 +1184,15 @@
     },
     {
       "id": "e-l3-l4-agent",
-      "from": "n-workspace-harness",
+      "from": "n-workspace-options",
       "to": "n-coding-agent",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
       "tone": "violet",
       "label": {
-        "en": "Extensions / CutPoint",
-        "zh": "扩展与切点能力"
+        "en": "Shared runtime",
+        "zh": "共用运行时"
       },
       "labelPos": [184, 1029]
     },

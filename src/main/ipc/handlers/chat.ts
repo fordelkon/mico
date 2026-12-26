@@ -2,6 +2,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 
 import { createCoalescedTurnEventSender } from '../event-emitter'
 import type { RendererSenderGate } from '../renderer-sender-gate'
+import { ensureSubagentEventsAttached } from './agents'
 import type { DomainHandlers, IpcServices } from './types'
 
 type ChatChannel =
@@ -30,6 +31,7 @@ function createChatHandlers({
   return {
     [IpcChannel.Chat_StartTurn]: (request, { event, window }) => {
       const ownerId = String(event.sender.id)
+      ensureSubagentEventsAttached(event.sender, { senderGate, sessionHost })
       const { emitTurnEvent, emitTitleUpdate } = senderGate.connectTurn(event)
       const coalesced = createCoalescedTurnEventSender(event.sender, emitTurnEvent, {
         sessionId: request.sessionId

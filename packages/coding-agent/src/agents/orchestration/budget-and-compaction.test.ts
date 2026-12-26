@@ -1,0 +1,420 @@
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  providerFinish,
+  type ChatProvider,
+  type ChatProviderStreamInput,
+  type JsonObject,
+  type ProviderStreamPart,
+  type ProviderUsage
+} from '@mico/ai-providers'
+import {
+  DEFAULT_SUBAGENT_PROFILES,
+  SUBAGENT_SPILL_BYTES,
+  type SubagentProfile,
+  type SubagentStreamEvent
+} from '@mico/protocol'
+import * as z from 'zod'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TurnObservations } from '../../context/observations'
+import { registerTool } from '../../tools/contract'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
+import { createReadToolResult } from '../../tools/read-tool-result'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
+import { createZodOutputValidator, InMemorySubagentRunStore, SubagentCoordinator } from './index'
+
+afterEach(() => {
+  vi.useRealTimers()
+  return removeTemporaryPaths()
+})
+
+function makeProvider(stream: ChatProvider['stream']): ChatProvider {
+  return { stream, getModelCapabilities: async () => null }
+}
+
+async function* streamParts(...parts: ProviderStreamPart[]): AsyncIterable<ProviderStreamPart> {
+  yield* parts
+}
+
+function textChunk(delta: string, id = 't1'): ProviderStreamPart {
+  return { type: 'text-delta', id, delta }
+}
+
+function toolCallChunk(
+  toolCallId: string,
+  toolName: string,
+  input: JsonObject
+): ProviderStreamPart {
+  return { type: 'tool-input-available', toolCallId, toolName, input }
+}
+
+function finishPart(
+  reason: 'stop' | 'tool-calls' | 'length' = 'stop',
+  usage?: ProviderUsage
+): ProviderStreamPart {
+  return usage !== undefined ? providerFinish({ reason, usage }) : providerFinish({ reason })
+}
+
+function buildRegistry(cwd: string, options: ToolRegistryOptions = {}) {
+  const observations = new TurnObservations()
+  const tools = [
+    registerTool(createReadTool()),
+    registerTool(createGlobTool()),
+    registerTool(createGrepTool()),
+    registerTool(createReadToolResult(observations))
+  ]
+  return {
+    observations,
+    registry: new ToolRegistry(cwd, tools, options)
+  }
+}
+
+describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and validation', () => {
+  it('user streams over 600 KiB of subagent output when no stream byte killer exists, then worker succeeds and spills cleanly to CAS', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-600k-')
+    const { registry, observations } = buildRegistry(cwd)
+    const hugeChunk = 'A'.repeat(64 * 1024)
+    const chunkCount = 10 // 640 KiB total (> 512 KiB legacy hard killer!)
+    const deltas: string[] = []
+
+    const provider = makeProvider(async () =>
+      streamParts(
+        ...Array.from({ length: chunkCount }, (_, i) => textChunk(hugeChunk, `t-${i}`)),
+        finishPart('stop', { inputTokens: 200, outputTokens: 2_000, totalTokens: 2_200 })
+      )
+    )
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-600k',
+      provider,
+      parentRegistry: registry,
+      parentObservations: observations,
+      eventSink: {
+        emit(event) {
+          if (event.type === 'output_delta') deltas.push(event.delta)
+        }
+      }
+    })
+
+    const result = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Produce a comprehensive architectural report.'
+    })
+
+    const run = result.runs[0]
+    expect(run.state).toBe('completed')
+    expect(run.status).toBe('settled')
+    expect(deltas.join('').length).toBe(chunkCount * hugeChunk.length)
+    expect(run.artifactHandle).toMatch(/^[a-f0-9]{24}$/)
+    expect(run.summary).toContain('spilled to CAS')
+    const recovered = observations.get(run.artifactHandle!)
+    expect(recovered?.length).toBe(chunkCount * hugeChunk.length)
+    expect(Buffer.byteLength(recovered ?? '', 'utf8')).toBeGreaterThan(SUBAGENT_SPILL_BYTES)
+  })
+
+  it('user hits 80% warning and 100% step limit when exploring, then wrap-up runs tool-free, saves partial_budget, and resumes', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-wrapup-')
+    await writeFile(join(cwd, 'a.ts'), 'export const alpha = 1\n')
+    const { registry } = buildRegistry(cwd)
+    const seenRequests: ChatProviderStreamInput[] = []
+    const streamedEvents: SubagentStreamEvent[] = []
+    const runStore = new InMemorySubagentRunStore()
+
+    let callNumber = 0
+    const provider = makeProvider(async (request) => {
+      seenRequests.push(request)
+      callNumber += 1
+      if (callNumber <= 5) {
+        return streamParts(
+          toolCallChunk(`tc-${callNumber}`, 'Read', { file_path: 'a.ts' }),
+          finishPart('tool-calls', { inputTokens: 300, outputTokens: 40, totalTokens: 340 })
+        )
+      }
+      if (callNumber === 6) {
+        // Layer 3 single toolChoice:'none' synthesis turn!
+        return streamParts(
+          textChunk('Partial synthesis: verified alpha = 1 in a.ts; remaining work pending.'),
+          finishPart('stop', { inputTokens: 400, outputTokens: 60, totalTokens: 460 })
+        )
+      }
+      // Step 7: Resumed via SendAgent with full persisted history!
+      return streamParts(
+        textChunk('Final resumed report: finished all follow-up checks on a.ts.'),
+        finishPart('stop', { inputTokens: 500, outputTokens: 50, totalTokens: 550 })
+      )
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-wrapup',
+      provider,
+      parentRegistry: registry,
+      runStore,
+      eventSink: {
+        emit(event) {
+          streamedEvents.push(event)
+        }
+      }
+    })
+
+    // maxSteps = 5 -> step 4/5 triggers 80% soft warning before step 5; step 5/5 triggers 100% wrap-up on step 6.
+    const spawnRes = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Inspect a.ts thoroughly.',
+      maxSteps: 5
+    })
+
+    const first = spawnRes.runs[0]
+    expect(first.state).toBe('partial_budget')
+    expect(first.summary).toContain('Partial synthesis')
+    expect(seenRequests.length).toBe(6)
+
+    // Verify Layer 2 80% tail warning appeared before step 5 without mutating earlier prefix.
+    const step5Messages = seenRequests[4].messages
+    const step5LastPart = step5Messages.at(-1)?.parts[0]
+    expect(step5LastPart?.type === 'text' ? step5LastPart.text : '').toContain('Budget warning')
+    expect(seenRequests[4].messages[0]).toEqual(seenRequests[0].messages[0])
+
+    // Verify Layer 3 wrap-up step used toolChoice: 'none' while preserving tools for KV cache.
+    expect(seenRequests[5].toolChoice).toBe('none')
+    expect(seenRequests[5].tools?.length).toBeGreaterThan(0)
+    expect(
+      streamedEvents.some((e) => e.type === 'event' && e.event.kind === 'budget_warning')
+    ).toBe(true)
+
+    // Verify Layer 4 full history persisted in store.
+    const persistedHistory = runStore.loadWorkerHistory(first.runId)
+    expect(persistedHistory?.messages.length).toBeGreaterThan(4)
+
+    // Resume via SendAgent -> continues with persisted history and finishes as completed.
+    const resumeRes = await coordinator.send({
+      runId: first.runId,
+      message: 'Finish the remaining verification and conclude.'
+    })
+    expect(resumeRes.delivery).toBe('resumed')
+    expect(resumeRes.state).toBe('completed')
+    expect(resumeRes.summary).toContain('Final resumed report')
+    const resumedRequestText = JSON.stringify(seenRequests[6].messages)
+    expect(resumedRequestText).toContain('Partial synthesis')
+  })
+
+  it('user sends StopAgent wrap_up when worker is active, then worker runs one final tool-free turn and settles as partial_budget', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-stop-wrap-')
+    await writeFile(join(cwd, 'data.ts'), 'export const ok = true\n')
+    const { registry } = buildRegistry(cwd)
+    const step1Started = Promise.withResolvers<void>()
+    const releaseStep1 = Promise.withResolvers<void>()
+    const requests: ChatProviderStreamInput[] = []
+
+    let turn = 0
+    const provider = makeProvider(async (request) => {
+      requests.push(request)
+      turn += 1
+      if (turn === 1) {
+        step1Started.resolve()
+        await releaseStep1.promise
+        return streamParts(
+          toolCallChunk('tc-1', 'Read', { file_path: 'data.ts' }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(
+        textChunk('Wrapped up cleanly after StopAgent wrap_up.'),
+        finishPart('stop')
+      )
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-stop-wrap',
+      provider,
+      parentRegistry: registry
+    })
+
+    const bg = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Explore data.ts.',
+      background: true
+    })
+    const runId = bg.runs[0].runId
+    await step1Started.promise
+
+    const stopPromise = coordinator.stop({
+      runId,
+      mode: 'wrap_up',
+      reason: 'Enough evidence gathered'
+    })
+    releaseStep1.resolve()
+    const stopResult = await stopPromise
+
+    expect(stopResult.mode).toBe('wrap_up')
+    expect(stopResult.state).toBe('partial_budget')
+    expect(stopResult.summary).toContain('Wrapped up cleanly')
+    expect(requests.length).toBe(2)
+    expect(requests[1].toolChoice).toBe('none')
+  })
+
+  it('user waits for child approval longer than timeoutMs when approval clock pauses, then child does not time out and finishes after approval', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-orch-approval-pause-')
+    await writeFile(join(cwd, 'secret.ts'), 'export const key = 123\n')
+
+    const approvalRequested = Promise.withResolvers<void>()
+    const approvalDecision = Promise.withResolvers<boolean>()
+
+    const { registry } = buildRegistry(cwd, {
+      approvalMode: 'ask',
+      interceptors: {
+        beforeToolCall: async () => ({ action: 'ask', reason: 'Confirm reading secret.ts' })
+      },
+      requestApproval: async () => {
+        approvalRequested.resolve()
+        return approvalDecision.promise
+      }
+    })
+
+    let step = 0
+    const provider = makeProvider(async () => {
+      step += 1
+      if (step === 1) {
+        return streamParts(
+          toolCallChunk('tc-read-1', 'Read', { file_path: 'secret.ts' }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('Read secret.ts after approval.'), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-pause',
+      provider,
+      parentRegistry: registry
+    })
+
+    const spawnPromise = coordinator.spawn({
+      role: 'explorer',
+      task: 'Inspect secret.ts.',
+      timeoutMs: 2_000
+    })
+
+    await approvalRequested.promise
+    // Advance fake timers 10x past timeoutMs while waiting for human approval!
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    approvalDecision.resolve(true)
+    const result = await spawnPromise
+
+    expect(result.runs[0].state).toBe('completed')
+    expect(result.runs[0].summary).toContain('Read secret.ts after approval')
+  })
+
+  it('user triggers subagent auto-compaction when history exceeds 85% with >=3 steps left, then child compacts and finishes', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-compact-')
+    const { registry } = buildRegistry(cwd)
+    const compactProfile: SubagentProfile = {
+      ...DEFAULT_SUBAGENT_PROFILES.explorer,
+      id: 'compact-explorer',
+      maxSteps: 8,
+      maxInputTokens: 4_500
+    }
+    const largeChunk = 'x'.repeat(6_500) // ~1,625 tokens per file
+    await writeFile(join(cwd, 'big1.txt'), largeChunk)
+    await writeFile(join(cwd, 'big2.txt'), largeChunk)
+    await writeFile(join(cwd, 'big3.txt'), largeChunk)
+
+    const runStore = new InMemorySubagentRunStore()
+    let modelSteps = 0
+    let compactionCalls = 0
+
+    const provider = makeProvider(async (request) => {
+      const serialized = JSON.stringify(request.messages)
+      if (serialized.includes('continuation checkpoint') || serialized.includes('<conversation>')) {
+        compactionCalls += 1
+        return streamParts(
+          textChunk('Compact summary: read big1.txt and big2.txt safely.'),
+          finishPart('stop')
+        )
+      }
+
+      modelSteps += 1
+      if (modelSteps <= 3) {
+        return streamParts(
+          toolCallChunk(`tc-${modelSteps}`, 'Read', { file_path: `big${modelSteps}.txt` }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('Completed after mid-run compaction.'), finishPart('stop'))
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-compact',
+      provider,
+      parentRegistry: registry,
+      profiles: [compactProfile],
+      runStore
+    })
+
+    const res = await coordinator.spawn({
+      role: 'compact-explorer',
+      task: 'Read big1.txt, big2.txt, and big3.txt and summarize.'
+    })
+
+    expect(res.runs[0].state).toBe('completed')
+    expect(compactionCalls).toBeGreaterThanOrEqual(1)
+    const events = runStore.listEvents(res.runs[0].runId)
+    expect(events.some((evt) => evt.payload?.compacted === true)).toBe(true)
+  })
+
+  it('user validates outputSchema and premises when output is malformed, then 1-shot JSON repair succeeds and bad premises fail', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-schema-')
+    const { registry } = buildRegistry(cwd)
+    const OutputSchema = z.strictObject({
+      verdict: z.enum(['pass', 'fail']),
+      premiseVerdicts: z.record(z.string(), z.string())
+    })
+
+    let calls = 0
+    const provider = makeProvider(async () => {
+      calls += 1
+      if (calls === 1) {
+        return streamParts(textChunk('Not valid JSON at all'), finishPart('stop'))
+      }
+      return streamParts(
+        textChunk(
+          JSON.stringify({
+            verdict: 'pass',
+            premiseVerdicts: { 'project/auth': 'confirmed' }
+          })
+        ),
+        finishPart('stop')
+      )
+    })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-schema',
+      provider,
+      parentRegistry: registry,
+      outputValidator: createZodOutputValidator(OutputSchema, '{ verdict, premiseVerdicts }')
+    })
+
+    // Unlabelled Fact: line fails Premise-Guard fail-closed.
+    await expect(
+      coordinator.spawn({
+        role: 'explorer',
+        task: 'Fact: auth uses JWT tokens.\nVerify auth.'
+      })
+    ).rejects.toThrow(/Premise-Guard rejected/)
+
+    // Valid structured [memory: ...] premise + invalid initial JSON -> triggers 1-shot repair turn and succeeds.
+    const repaired = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Verify [memory: project/auth] claim about token expiry.',
+      outputFormat: 'json'
+    })
+    expect(repaired.runs[0].state).toBe('completed')
+    expect(repaired.runs[0].structuredOutput).toEqual({
+      verdict: 'pass',
+      premiseVerdicts: { 'project/auth': 'confirmed' }
+    })
+  })
+})

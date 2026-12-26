@@ -5,6 +5,7 @@ import {
   type McpCallResult,
   type McpErrorEnvelope,
   type McpSearchResults,
+  type McpSearchTool,
   type McpToolAnnotations
 } from '../types/mcp'
 
@@ -62,22 +63,27 @@ const McpCallResultSchema = z.object({
   extractedPaths: z.array(z.string()).optional()
 }) satisfies z.ZodType<McpCallResult>
 
+const McpSearchToolSchema = z.object({
+  serverId: z.uuid(),
+  serverName,
+  name: toolName,
+  title: z.string().max(256).optional(),
+  namespace: z.string().max(128).optional(),
+  description: z.string().max(2048),
+  inputSchema: jsonObject,
+  outputSchema: jsonObject.optional(),
+  schemaDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  schemaDeferred: z.boolean().optional(),
+  schemaBytes: z.number().int().nonnegative().optional(),
+  requiredParams: z.array(z.string()).optional(),
+  annotations: McpToolAnnotationsSchema.optional()
+}) satisfies z.ZodType<McpSearchTool>
+
 const McpSearchResultsSchema = z.object({
-  tools: z.array(
-    z.object({
-      serverId: z.uuid(),
-      serverName,
-      name: toolName,
-      title: z.string().max(256).optional(),
-      namespace: z.string().max(128).optional(),
-      description: z.string().max(2048),
-      inputSchema: jsonObject,
-      schemaDeferred: z.boolean().optional(),
-      schemaBytes: z.number().int().nonnegative().optional(),
-      requiredParams: z.array(z.string()).optional(),
-      annotations: McpToolAnnotationsSchema.optional()
-    })
-  ),
+  tools: z.array(McpSearchToolSchema),
   nextOffset: z.number().int().positive().optional(),
   schemaDeferred: z.boolean().optional(),
   schemaHint: z.string().optional(),
@@ -93,6 +99,7 @@ export {
   McpErrorClassSchema,
   McpErrorEnvelopeSchema,
   McpSearchResultsSchema,
+  McpSearchToolSchema,
   McpToolAnnotationsSchema,
   mcpTraceFields
 }

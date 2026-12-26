@@ -1,4 +1,7 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
+
+import type { EgressProxyDecision } from '../../governance/sandbox/egress-proxy'
 import type { ActiveBashSandbox } from '../../ports/tool-contract'
 
 type ReadWindowResult = {
@@ -62,16 +65,46 @@ type ShellConfig = { executable: string; arguments: string[] }
 
 type LocalBashSandboxMode = 'none' | 'seatbelt' | 'bwrap' | 'auto'
 
+type EgressProxyEndpoint = {
+  httpPort?: number
+  socksPort?: number
+  unixSocketPath?: string
+}
+
+type EgressProxyChildEnv = {
+  HTTP_PROXY?: string
+  HTTPS_PROXY?: string
+  ALL_PROXY?: string
+  http_proxy?: string
+  https_proxy?: string
+  all_proxy?: string
+  NO_PROXY?: string
+  no_proxy?: string
+  MICO_EGRESS_PROXY_SOCKET?: string
+}
+
 type SeatbeltProfileOptions = {
   /** Additional files or directories that the sandboxed process must not read. */
   deniedReadPaths?: readonly string[]
-  /** When true, deny all network operations (`(deny network*)`). Defaults to false. */
+  /** Legacy boolean toggle: when true (and `networkPolicy` is omitted), denies all network access. */
   denyNetwork?: boolean
+  /** Filesystem containment tier (`'read-only'` or `'workspace-write'`). Defaults to `'workspace-write'`. */
+  sandboxMode?: SandboxMode
+  /** Network isolation policy (`'deny'`, `'allowlist-proxy'`, or `'unrestricted'`). */
+  networkPolicy?: SandboxNetworkPolicy
+  /** Host egress proxy endpoints used when `networkPolicy === 'allowlist-proxy'`. */
+  egressProxy?: EgressProxyEndpoint
 }
 
 type BwrapArgsOptions = {
-  /** When true, isolate the network namespace (`--unshare-net`). Defaults to false. */
+  /** Legacy boolean toggle: when true (and `networkPolicy` is omitted), isolates network (`--unshare-net`). */
   denyNetwork?: boolean
+  /** Filesystem containment tier (`'read-only'` or `'workspace-write'`). Defaults to `'workspace-write'`. */
+  sandboxMode?: SandboxMode
+  /** Network isolation policy (`'deny'`, `'allowlist-proxy'`, or `'unrestricted'`). */
+  networkPolicy?: SandboxNetworkPolicy
+  /** Host egress proxy endpoints used when `networkPolicy === 'allowlist-proxy'`. */
+  egressProxy?: EgressProxyEndpoint
 }
 
 type LocalBashProcessSpawner = (
@@ -80,15 +113,35 @@ type LocalBashProcessSpawner = (
   options: SpawnOptions
 ) => ChildProcess
 
-type LocalBashOperationsOptions = {
+type LocalBashSandboxOptions = {
   /**
-   * Optional OS-level write containment:
+   * Optional OS-level write containment backend:
    * - `'seatbelt'`: macOS `/usr/bin/sandbox-exec`
    * - `'bwrap'`: Linux bubblewrap (`bwrap`)
    * - `'auto'`: `'seatbelt'` on macOS, `'bwrap'` on Linux when available, `'none'` otherwise
    * - `'none'`: no OS sandbox wrapper (default)
    */
   sandbox?: LocalBashSandboxMode
+  /**
+   * Filesystem containment tier:
+   * - `'read-only'`: kernel blocks writes to the workspace (only `/dev/*` and temp dirs writable)
+   * - `'workspace-write'`: workspace writable except Tier-0 protected control/credential paths (default)
+   * - `'full-access'`: explicitly bypasses OS sandbox wrapping
+   */
+  sandboxMode?: SandboxMode
+  /**
+   * Network isolation policy inside active OS sandboxes:
+   * - `'deny'`: blocks all network access (`(deny network*)` / `--unshare-net`)
+   * - `'allowlist-proxy'`: blocks direct network access and routes via host egress proxy
+   * - `'unrestricted'`: leaves network unrestricted (default when `denyNetwork` is not set)
+   */
+  networkPolicy?: SandboxNetworkPolicy
+  /** Allowed domains when `networkPolicy === 'allowlist-proxy'`. */
+  allowlistDomains?: readonly string[]
+  /** Pre-started host egress proxy endpoints to wire into the OS sandbox and child env. */
+  egressProxy?: EgressProxyEndpoint
+  /** Optional audit callback invoked for ephemeral egress proxy allow/deny decisions. */
+  onEgressDecision?: (decision: EgressProxyDecision) => void
   /**
    * When true and a sandbox was requested (`'seatbelt'`, `'bwrap'`, or `'auto'`) but no
    * runner is available, fail with an actionable error instead of running unsandboxed.
@@ -97,10 +150,15 @@ type LocalBashOperationsOptions = {
   /** Files or directories denied for reading inside OS sandboxes (e.g., `providers.db`, `~/.ssh`). */
   deniedReadPaths?: readonly string[]
   /**
-   * When true, deny network access inside active OS sandboxes (`(deny network*)` for macOS
-   * Seatbelt, `--unshare-net` for Linux bubblewrap). Defaults to false.
+   * When true (and `networkPolicy` is omitted), deny network access inside active OS sandboxes
+   * (`(deny network*)` for macOS Seatbelt, `--unshare-net` for Linux bubblewrap). Defaults to false.
    */
   denyNetwork?: boolean
+  /** Whether execution runs inside an isolated git worktree. */
+  inWorktree?: boolean
+}
+
+type LocalBashOperationsOptions = LocalBashSandboxOptions & {
   /**
    * When true, inherit the full parent `process.env` instead of scrubbing sensitive
    * tokens, cloud/CI credentials, and Electron overrides. Defaults to false.
@@ -116,19 +174,22 @@ type LocalBashOperationsOptions = {
 }
 
 export {
+  type ActiveBashSandbox,
   type BashExecOptions,
   type BashExecResult,
   type BashOperations,
   type BwrapArgsOptions,
+  type EditOperations,
+  type EgressProxyChildEnv,
+  type EgressProxyEndpoint,
   type LocalBashOperationsOptions,
   type LocalBashSandboxMode,
-  type SeatbeltProfileOptions,
-  type EditOperations,
+  type LocalBashSandboxOptions,
   type ReadOperations,
   type ReadWindowResult,
   type SearchOperations,
+  type SeatbeltProfileOptions,
+  type ShellConfig,
   type WorkspaceOperations,
-  type WriteOperations,
-  type ActiveBashSandbox,
-  type ShellConfig
+  type WriteOperations
 }

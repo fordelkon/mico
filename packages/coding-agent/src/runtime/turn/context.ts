@@ -7,9 +7,10 @@ import { prepareTurnInput, type ActiveContextFold } from '../../context/provider
 import { captureMemoryReference, type TurnMemoryBinding } from '../../memory/reference'
 import type { MemoryQueryOptions } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
-import type { PromptPreset } from '../../prompt/system-prompt'
+import type { PromptPreset, SystemPromptCodeModeContext } from '../../prompt/system-prompt'
 import type { McpTool } from '../../tools/mcp-tools'
-import type { ResearchForkContext, WorkspaceToolOptions } from '../workspace-tools'
+import type { SubagentForkContext } from '../../agents/orchestration'
+import { resolveEffectiveCodeModeLoadout, type WorkspaceToolOptions } from '../workspace-tools'
 import { FileActivity } from '../../workspace/file-activity'
 import {
   prepareWorkspaceSources,
@@ -27,7 +28,11 @@ import {
 } from './ring-assembly'
 import { createSaveSkillTracker } from './save-skill-tracker'
 import { createPreparedTurnContext } from './step-preparer'
-import { createSessionTaintSync, hydrateSessionTaint } from './taint-trifecta'
+import {
+  createSessionTaintSync,
+  declassifyTurnBoundaryTaint,
+  hydrateSessionTaint
+} from './taint-trifecta'
 import { buildTurnToolRegistry } from './tool-wiring'
 import type {
   CapturedTurnContext,
@@ -162,10 +167,17 @@ async function captureTurnContext(
     wireProtocol,
     getCompactionDecision,
     sessionId,
+    turnId,
     sessionState,
+    subagentRunStore,
+    subagentEventSink,
+    codeModeStore,
+    codeModeReplay,
+    onCodeModeEvent,
     observationBackingStore,
     readSessionTaint,
     recordSessionTaint,
+    declassifySessionTaint: _declassifySessionTaint,
     listConstraints,
     listContextFolds,
     recordContextFold,
@@ -176,6 +188,7 @@ async function captureTurnContext(
   } = options
 
   hydrateSessionTaint(sessionState, readSessionTaint)
+  declassifyTurnBoundaryTaint(sessionState, turnId)
   const syncSessionTaint = createSessionTaintSync(sessionState, recordSessionTaint)
   const preferences = cwd ? skillPreferences?.() : undefined
   const unrestricted = onlyBuiltInTools === undefined
@@ -230,7 +243,7 @@ async function captureTurnContext(
     (mcpTools ?? []).map((tool) => [`${tool.serverId}:${tool.name}`, tool] as const)
   )
   const saveSkillTracker = createSaveSkillTracker(unrestricted, preferences, toolOptions)
-  let latestForkContext: ResearchForkContext | undefined
+  let latestForkContext: SubagentForkContext | undefined
   let latestFoldHistory: readonly ChatProviderMessage[] = []
   const planFence = createPlanFenceGate({
     cwd,
@@ -257,11 +270,23 @@ async function captureTurnContext(
     }
   }
   const persistedConstraints = currentSessionConstraints(listConstraints?.() ?? [])
-  const { registry, foldContextAvailable, getStepsSinceLastVerify } = buildTurnToolRegistry({
+  const {
+    registry,
+    foldContextAvailable,
+    getStepsSinceLastVerify,
+    mutatedCodeModeCallIds,
+    hasActiveSubagents
+  } = buildTurnToolRegistry({
     cwd,
     projectId,
     sessionId,
+    turnId,
     sessionState,
+    subagentRunStore,
+    subagentEventSink,
+    codeModeStore,
+    codeModeReplay,
+    onCodeModeEvent,
     workspace,
     automaticSkills,
     invocation,
@@ -285,7 +310,7 @@ async function captureTurnContext(
     syncSessionTaint,
     recordContextFold,
     getLatestFoldHistory: () => latestFoldHistory,
-    getResearchForkContext: () => latestForkContext
+    getForkContext: () => latestForkContext
   })
 
   const taskPhase = classifyTaskPhase(userRequestText, activity.unverifiedCount > 0)
@@ -301,6 +326,16 @@ async function captureTurnContext(
   }
   const extensionPromptSections = extensions?.getPromptSections() ?? []
   const effectivePreset: PromptPreset = promptPreset ?? 'standard'
+  const effectiveCodeModeLoadout = resolveEffectiveCodeModeLoadout(
+    toolOptions.toolProfile ?? 'full',
+    cwd,
+    toolOptions.codeMode
+  )
+  const codeModePromptContext: SystemPromptCodeModeContext = {
+    hasMcp: Boolean(mcpTools?.length),
+    hasAgents: hasActiveSubagents,
+    loadout: effectiveCodeModeLoadout
+  }
   const ring1 = prepareRing1Prefix({
     cwd,
     projectId,
@@ -315,6 +350,7 @@ async function captureTurnContext(
     persistedConstraints,
     effectivePreset,
     toolPromptDescriptors: registry?.toolPromptDescriptors ?? [],
+    codeMode: codeModePromptContext,
     extensionPromptSections,
     appendSystemPrompt,
     overrideSystemPrompt
@@ -401,6 +437,7 @@ async function captureTurnContext(
           persistedConstraintCount: persistedConstraints.length,
           taskPhase,
           foldContextAvailable,
+          mutatedCodeModeCallIds,
           getStepsSinceLastVerify,
           getCompactionDecision,
           activity,

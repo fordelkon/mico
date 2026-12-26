@@ -8,6 +8,7 @@ import {
   normalizeProgramName
 } from './command-catalog'
 import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from './parser'
+import { isSafeEnvAssignment } from './safe-constructs'
 import {
   MAX_RECURSION_DEPTH,
   type BashCommandIntentResult,
@@ -483,7 +484,7 @@ function detectDangerousProgram(
 
       // 2. Dangerous env assignments (leading, export, declare, typeset, env, sudo).
       for (const assignment of unwrapped.assignments) {
-        if (isDangerousEnvName(assignment.name)) {
+        if (isDangerousEnvName(assignment.name) && !isSafeEnvAssignment(assignment)) {
           envHijackHit ??= buildDangerResult(
             'env_binary_hijack',
             `Overrides execution-hijacking environment variable ${assignment.name} before running a command.`,

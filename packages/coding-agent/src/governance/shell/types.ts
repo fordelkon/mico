@@ -15,15 +15,19 @@ type ShellWord = {
   substitutions: string[]
 }
 
+type ShellListOperator = '&&' | '||' | ';' | '&' | '\n'
+
 type ShellAssignment = {
   name: string
   value: string
   raw: string
   hasExpansion: boolean
+  substitutions?: readonly string[]
 }
 
 type ShellRedirection = {
   op: string
+  fd?: string
   target?: ShellWord
 }
 
@@ -42,6 +46,7 @@ type ShellPipeline = {
 
 type ShellProgram = {
   pipelines: ShellPipeline[]
+  listOperators: ShellListOperator[]
   hasControlFlowOrUnparsed: boolean
   hasBackground: boolean
   hasTrailingOperator: boolean
@@ -50,7 +55,7 @@ type ShellProgram = {
 type ShellToken =
   | { kind: 'word'; word: ShellWord }
   | { kind: 'operator'; value: '&&' | '||' | '|' | ';' | '&' | '(' | ')' | '\n' }
-  | { kind: 'redir'; op: string; inlineTarget?: string }
+  | { kind: 'redir'; op: string; fd?: string; inlineTarget?: string }
 
 type UnwrappedCommand = {
   program: string
@@ -80,6 +85,7 @@ export {
   type BashNetworkDirection,
   type ParsedGitCommand,
   type ShellAssignment,
+  type ShellListOperator,
   type ShellPipeline,
   type ShellProgram,
   type ShellRedirection,

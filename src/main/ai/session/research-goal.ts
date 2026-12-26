@@ -23,7 +23,7 @@ async function runTurn(agent: CodingAgent, request: GoalTurnRequest): Promise<Te
       request: {
         sessionId: goal.sessionId,
         requestId,
-        permissionMode: 'default',
+        approvalMode: 'ask',
         userMessage: { role: 'user', parts: [{ type: 'text', text }] }
       }
     },

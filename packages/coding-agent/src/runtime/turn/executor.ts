@@ -302,6 +302,7 @@ class TurnExecutor {
   }): Promise<void> {
     const { emit } = turn
     let extensionRunner: ExtensionRunner | undefined
+    let detachSubagentStream: (() => void) | undefined
     try {
       await Promise.all(previous)
       this.assertCanAccept(turn)
@@ -316,6 +317,7 @@ class TurnExecutor {
         provider,
         policy,
         telemetry,
+        detachSubagentStream: detachStream,
         getApprovalWaitMs,
         contextWindow,
         maxTokens
@@ -325,6 +327,7 @@ class TurnExecutor {
         extensionRunner,
         assertCanAccept: () => this.assertCanAccept(turn)
       })
+      detachSubagentStream = detachStream
       this.activeTurnProviders.set(request.sessionId, provider)
       if (telemetry) this.activeTurnTelemetry.set(request.sessionId, telemetry)
       turn.controller.signal.throwIfAborted()
@@ -651,15 +654,14 @@ class TurnExecutor {
         })
         return [toProviderCheckpointContext(outcome.summary), ...toKeep]
       }
-      if (extensionRunner || this.compactor?.compactMidTurn) {
-        loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
-          const compacted = await tryMidTurnCompaction(history, toolsAllowed, undefined)
-          const nextHistory = compacted ?? history
-          if (extensionRunner) {
-            await prepareExtensionStep(step, nextHistory, toolsAllowed)
-          }
-          return compacted
+      loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
+        const compacted = await tryMidTurnCompaction(history, toolsAllowed, undefined)
+        const nextHistory = compacted ?? history
+        context.latchBackgroundSubagentNotices(nextHistory)
+        if (extensionRunner) {
+          await prepareExtensionStep(step, nextHistory, toolsAllowed)
         }
+        return compacted
       }
       // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
       // always update SessionTurnState even when no extensions are attached.
@@ -766,6 +768,7 @@ class TurnExecutor {
       try {
         if (turn.controller.signal.aborted) await turn.settleCancellation()
       } finally {
+        detachSubagentStream?.()
         if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
         this.activeTurnProviders.delete(request.sessionId)
         this.activeTurnTelemetry.delete(request.sessionId)

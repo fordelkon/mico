@@ -609,25 +609,25 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-comet-4 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.389% { opacity: var(--flow-peak, 0.9); }
-  8.513% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.366%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
-}
-@keyframes archify-relay-wake-4 {
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  8.513% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  18.933%, 100% { stroke-dashoffset: 0px; opacity: 0; }
-}
-@keyframes archify-relay-comet-5 {
-  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
   0.973% { opacity: var(--flow-peak, 0.9); }
   4.863% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
   6.715%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
+@keyframes archify-relay-wake-4 {
+  0%, 1.459% { opacity: 0; }
+  4.863% { opacity: var(--flow-peak, 0.3); }
+  15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-5 {
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.389% { opacity: var(--flow-peak, 0.9); }
+  8.513% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  10.366%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
 @keyframes archify-relay-wake-5 {
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  4.863% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  8.513% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  18.933%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-6 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
@@ -647,8 +647,8 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   6.715%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-7 {
-  0%, 1.459% { opacity: 0; }
-  4.863% { opacity: var(--flow-peak, 0.3); }
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  4.863% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
   15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-8 {
@@ -658,8 +658,8 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   6.715%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-8 {
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  4.863% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  0%, 1.459% { opacity: 0; }
+  4.863% { opacity: var(--flow-peak, 0.3); }
   15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-9 {
@@ -669,8 +669,8 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   6.715%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-9 {
-  0%, 1.459% { opacity: 0; }
-  4.863% { opacity: var(--flow-peak, 0.3); }
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  4.863% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
   15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-10 {
@@ -680,8 +680,8 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   6.715%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-10 {
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  4.863% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  0%, 1.459% { opacity: 0; }
+  4.863% { opacity: var(--flow-peak, 0.3); }
   15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-11 {
@@ -697,25 +697,25 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-comet-12 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.389% { opacity: var(--flow-peak, 0.9); }
-  15.476% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  17.329%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
-}
-@keyframes archify-relay-wake-12 {
-  0%, 4.643% { opacity: 0; }
-  15.476% { opacity: var(--flow-peak, 0.3); }
-  25.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
-}
-@keyframes archify-relay-comet-13 {
-  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
   0.973% { opacity: var(--flow-peak, 0.9); }
   4.863% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
   6.715%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
-@keyframes archify-relay-wake-13 {
-  0%, 1.459% { opacity: 0; }
-  4.863% { opacity: var(--flow-peak, 0.3); }
+@keyframes archify-relay-wake-12 {
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  4.863% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
   15.283%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-13 {
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.389% { opacity: var(--flow-peak, 0.9); }
+  15.476% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  17.329%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-13 {
+  0%, 4.643% { opacity: 0; }
+  15.476% { opacity: var(--flow-peak, 0.3); }
+  25.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-14 {
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
@@ -1322,28 +1322,28 @@ opened. The complete license is preserved in
 
 
         <!-- Edge paths -->
-        <path data-edge-from="gate" data-edge-to="admit" data-edge-label="窗口与请求" data-edge-key="0" data-edge-id="admission" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="104,269;104,290;272.4,290;272.4,341" d="M 104 269 L 104 279.92 Q 104 290 114.08 290 L 260.4 290 Q 272.4 290 272.4 302 L 272.4 341" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="dispatch" data-edge-to="unknown" data-edge-label="恢复检查" data-edge-key="1" data-edge-id="check-unknown" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="833.5999999999999,367;889.9999999999999,367" d="M 833.5999999999999 367 L 889.9999999999999 367" class="a-security" data-animate="edge" style="--step: 11;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="compact" data-edge-to="budget" data-edge-label="重新估算" data-edge-key="2" data-edge-id="compact-again" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="553.1999999999999,375;496.79999999999995,375" d="M 553.1999999999999 375 L 496.79999999999995 375" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="dispatch" data-edge-to="settle" data-edge-label="完整结果" data-edge-key="3" data-edge-id="dispatch-settle" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="801.5999999999999,393;801.5999999999999,409;845.8,409;845.8,491;889.9999999999999,491" d="M 801.5999999999999 393 L 801.5999999999999 401.32 Q 801.5999999999999 409 809.2799999999999 409 L 837.8 409 Q 845.8 409 845.8 417 L 845.8 483 Q 845.8 491 853.8 491 L 889.9999999999999 491" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="budget" data-edge-to="pin" data-edge-label="符合预算" data-edge-key="4" data-edge-id="fits" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="440.79999999999995,393;440.79999999999995,491;553.1999999999999,491" d="M 440.79999999999995 393 L 440.79999999999995 479 Q 440.79999999999995 491 452.79999999999995 491 L 553.1999999999999 491" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="intent" data-edge-to="dispatch" data-edge-label="意图已记录" data-edge-key="5" data-edge-id="intent-dispatch" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="777.5999999999999,465;777.5999999999999,393" d="M 777.5999999999999 465 L 777.5999999999999 393" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="subscribe" data-edge-to="gate" data-edge-label="startTurn" data-edge-key="6" data-edge-id="invoke" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="144,145;144,217" d="M 144 145 L 144 217" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="unknown" data-edge-to="settle" data-edge-label="结果已知" data-edge-key="7" data-edge-id="known-settle" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="945.9999999999999,393;945.9999999999999,465" d="M 945.9999999999999 393 L 945.9999999999999 465" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="admit" data-edge-to="budget" data-edge-label="估算输入" data-edge-key="8" data-edge-id="measure" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="328.4,367;384.79999999999995,367" d="M 328.4 367 L 384.79999999999995 367" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="budget" data-edge-to="compact" data-edge-label="超限" data-edge-key="9" data-edge-id="needs-compact" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="496.79999999999995,359;553.1999999999999,359" d="M 496.79999999999995 359 L 553.1999999999999 359" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="pin" data-edge-to="intent" data-edge-label="运行句柄" data-edge-key="10" data-edge-id="pin-intent" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="665.1999999999999,491;721.5999999999999,491" d="M 665.1999999999999 491 L 721.5999999999999 491" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="publish" data-edge-to="display" data-edge-label="事件已校验" data-edge-key="11" data-edge-id="publish-display" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="945.9999999999999,217;945.9999999999999,145" d="M 945.9999999999999 217 L 945.9999999999999 145" class="a-emphasis" data-animate="edge" style="--step: 8;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="compact" data-edge-to="reject" data-edge-label="仍超限" data-edge-key="12" data-edge-id="reject" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="609.1999999999999,341;609.1999999999999,243;328.4,243" d="M 609.1999999999999 341 L 609.1999999999999 255 Q 609.1999999999999 243 597.1999999999999 243 L 328.4 243" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="restart" data-edge-to="drain" data-edge-label="退出收尾" data-edge-key="13" data-edge-id="restart-drain" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="216.39999999999998,491;160,491" d="M 216.39999999999998 491 L 160 491" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="settle" data-edge-to="publish" data-edge-label="结算已记录" data-edge-key="14" data-edge-id="settle-publish" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="1001.9999999999999,491;1056,491;1056,243;1001.9999999999999,243" d="M 1001.9999999999999 491 L 1044 491 Q 1056 491 1056 479 L 1056 255 Q 1056 243 1044 243 L 1001.9999999999999 243" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="unknown" data-edge-to="block" data-edge-label="缺少结果" data-edge-key="15" data-edge-id="unknown-block" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="945.9999999999999,341;945.9999999999999,290;777.5999999999999,290;777.5999999999999,269" d="M 945.9999999999999 341 L 945.9999999999999 302 Q 945.9999999999999 290 933.9999999999999 290 L 782.8499999999999 290 Q 777.5999999999999 290 777.5999999999999 284.75 L 777.5999999999999 269" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="gate" data-edge-to="admit" data-edge-label="窗口与请求" data-edge-key="0" data-edge-id="admission" data-edge-authored-index="1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="104,269;104,290;272.4,290;272.4,341" d="M 104 269 L 104 279.92 Q 104 290 114.08 290 L 260.4 290 Q 272.4 290 272.4 302 L 272.4 341" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="dispatch" data-edge-to="unknown" data-edge-label="恢复检查" data-edge-key="1" data-edge-id="check-unknown" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="833.5999999999999,367;889.9999999999999,367" d="M 833.5999999999999 367 L 889.9999999999999 367" class="a-security" data-animate="edge" style="--step: 11;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="compact" data-edge-to="budget" data-edge-label="重新估算" data-edge-key="2" data-edge-id="compact-again" data-edge-authored-index="4" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="553.1999999999999,375;496.79999999999995,375" d="M 553.1999999999999 375 L 496.79999999999995 375" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="dispatch" data-edge-to="settle" data-edge-label="完整结果" data-edge-key="3" data-edge-id="dispatch-settle" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="801.5999999999999,393;801.5999999999999,409;845.8,409;845.8,491;889.9999999999999,491" d="M 801.5999999999999 393 L 801.5999999999999 401.32 Q 801.5999999999999 409 809.2799999999999 409 L 837.8 409 Q 845.8 409 845.8 417 L 845.8 483 Q 845.8 491 853.8 491 L 889.9999999999999 491" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="drain" data-edge-to="restart" data-edge-label="下次启动" data-edge-key="4" data-edge-id="drain-restart" data-edge-authored-index="15" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="160,491;216.39999999999998,491" d="M 160 491 L 216.39999999999998 491" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="budget" data-edge-to="pin" data-edge-label="符合预算" data-edge-key="5" data-edge-id="fits" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="440.79999999999995,393;440.79999999999995,491;553.1999999999999,491" d="M 440.79999999999995 393 L 440.79999999999995 479 Q 440.79999999999995 491 452.79999999999995 491 L 553.1999999999999 491" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="intent" data-edge-to="dispatch" data-edge-label="意图已记录" data-edge-key="6" data-edge-id="intent-dispatch" data-edge-authored-index="8" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="777.5999999999999,465;777.5999999999999,393" d="M 777.5999999999999 465 L 777.5999999999999 393" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="subscribe" data-edge-to="gate" data-edge-label="startTurn" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="144,145;144,217" d="M 144 145 L 144 217" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="unknown" data-edge-to="settle" data-edge-label="结果已知" data-edge-key="8" data-edge-id="known-settle" data-edge-authored-index="12" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="945.9999999999999,393;945.9999999999999,465" d="M 945.9999999999999 393 L 945.9999999999999 465" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="admit" data-edge-to="budget" data-edge-label="估算输入" data-edge-key="9" data-edge-id="measure" data-edge-authored-index="2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="328.4,367;384.79999999999995,367" d="M 328.4 367 L 384.79999999999995 367" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="budget" data-edge-to="compact" data-edge-label="超限" data-edge-key="10" data-edge-id="needs-compact" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="496.79999999999995,359;553.1999999999999,359" d="M 496.79999999999995 359 L 553.1999999999999 359" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="pin" data-edge-to="intent" data-edge-label="运行句柄" data-edge-key="11" data-edge-id="pin-intent" data-edge-authored-index="7" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="665.1999999999999,491;721.5999999999999,491" d="M 665.1999999999999 491 L 721.5999999999999 491" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="publish" data-edge-to="display" data-edge-label="事件已校验" data-edge-key="12" data-edge-id="publish-display" data-edge-authored-index="14" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="945.9999999999999,217;945.9999999999999,145" d="M 945.9999999999999 217 L 945.9999999999999 145" class="a-emphasis" data-animate="edge" style="--step: 8;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="compact" data-edge-to="reject" data-edge-label="仍超限" data-edge-key="13" data-edge-id="reject" data-edge-authored-index="5" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="609.1999999999999,341;609.1999999999999,243;328.4,243" d="M 609.1999999999999 341 L 609.1999999999999 255 Q 609.1999999999999 243 597.1999999999999 243 L 328.4 243" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="settle" data-edge-to="publish" data-edge-label="结算已记录" data-edge-key="14" data-edge-id="settle-publish" data-edge-authored-index="13" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="1001.9999999999999,491;1056,491;1056,243;1001.9999999999999,243" d="M 1001.9999999999999 491 L 1044 491 Q 1056 491 1056 479 L 1056 255 Q 1056 243 1044 243 L 1001.9999999999999 243" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="unknown" data-edge-to="block" data-edge-label="缺少结果" data-edge-key="15" data-edge-id="unknown-block" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="945.9999999999999,341;945.9999999999999,290;777.5999999999999,290;777.5999999999999,269" d="M 945.9999999999999 341 L 945.9999999999999 302 Q 945.9999999999999 290 933.9999999999999 290 L 782.8499999999999 290 Q 777.5999999999999 290 777.5999999999999 284.75 L 777.5999999999999 269" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
 
         <!-- Nodes -->
         <g id="node-subscribe" data-node-id="subscribe" data-node-label="订阅事件" tabindex="0" role="button" aria-label="聚焦订阅事件，监听回合, 渲染进程 › 准入与固定" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="监听回合" data-node-context="渲染进程 › 准入与固定" data-node-card="">
           <title>订阅事件 · 监听回合 · 渲染进程 › 准入与固定</title>
           <rect x="48" y="93" width="112" height="52" rx="8" class="c-mask"/>
-          <rect x="48" y="93" width="112" height="52" rx="8" class="c-frontend" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
+          <rect x="48" y="93" width="112" height="52" rx="8" class="c-frontend" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(57 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
@@ -1371,7 +1371,7 @@ opened. The complete license is preserved in
         <g id="node-gate" data-node-id="gate" data-node-label="校验来源" tabindex="0" role="button" aria-label="聚焦校验来源，核实窗口, 桌面 IPC › 准入与固定" aria-pressed="false" data-node-kind="security" data-node-sublabel="核实窗口" data-node-context="桌面 IPC › 准入与固定" data-node-card="">
           <title>校验来源 · 核实窗口 · 桌面 IPC › 准入与固定</title>
           <rect x="48" y="217" width="112" height="52" rx="8" class="c-mask"/>
-          <rect x="48" y="217" width="112" height="52" rx="8" class="c-security" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <rect x="48" y="217" width="112" height="52" rx="8" class="c-security" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(57 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
@@ -1380,16 +1380,16 @@ opened. The complete license is preserved in
           <text x="77" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="77">核实窗口</text>
         </g>
 
-        <g id="node-reject" data-node-id="reject" data-node-label="保留请求" tabindex="0" role="button" aria-label="聚焦保留请求，等待处理, 桌面 IPC › 准入与固定" aria-pressed="false" data-node-kind="database" data-node-sublabel="等待处理" data-node-context="桌面 IPC › 准入与固定" data-node-card="">
-          <title>保留请求 · 等待处理 · 桌面 IPC › 准入与固定</title>
+        <g id="node-reject" data-node-id="reject" data-node-label="拒绝输入" tabindex="0" role="button" aria-label="聚焦拒绝输入，不创建运行记录, 桌面 IPC › 准入与固定" aria-pressed="false" data-node-kind="database" data-node-sublabel="不创建运行记录" data-node-context="桌面 IPC › 准入与固定" data-node-card="">
+          <title>拒绝输入 · 不创建运行记录 · 桌面 IPC › 准入与固定</title>
           <rect x="216.39999999999998" y="217" width="112" height="52" rx="8" class="c-mask"/>
           <rect x="216.39999999999998" y="217" width="112" height="52" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(225.39999999999998 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" x="245.39999999999998" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="77">保留请求</text>
-          <text x="245.39999999999998" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="77">等待处理</text>
+          <text data-node-label="" x="245.39999999999998" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="77">拒绝输入</text>
+          <text x="245.39999999999998" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="77">不创建运行记录</text>
         </g>
 
         <g id="node-block" data-node-id="block" data-node-label="阻止重试" tabindex="0" role="button" aria-label="聚焦阻止重试，先行检查, 桌面 IPC › 分发与结算" aria-pressed="false" data-node-kind="security" data-node-sublabel="先行检查" data-node-context="桌面 IPC › 分发与结算" data-node-card="">
@@ -1484,7 +1484,7 @@ opened. The complete license is preserved in
         <g id="node-drain" data-node-id="drain" data-node-label="收尾关闭" tabindex="0" role="button" aria-label="聚焦收尾关闭，退出应用, SQLite 会话存储 › 准入与固定" aria-pressed="false" data-node-kind="backend" data-node-sublabel="退出应用" data-node-context="SQLite 会话存储 › 准入与固定" data-node-card="">
           <title>收尾关闭 · 退出应用 · SQLite 会话存储 › 准入与固定</title>
           <rect x="48" y="465" width="112" height="52" rx="8" class="c-mask"/>
-          <rect x="48" y="465" width="112" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
+          <rect x="48" y="465" width="112" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(57 485) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -1495,7 +1495,7 @@ opened. The complete license is preserved in
         <g id="node-restart" data-node-id="restart" data-node-label="重启恢复" tabindex="0" role="button" aria-label="聚焦重启恢复，标记中断, SQLite 会话存储 › 准入与固定" aria-pressed="false" data-node-kind="database" data-node-sublabel="标记中断" data-node-context="SQLite 会话存储 › 准入与固定" data-node-card="">
           <title>重启恢复 · 标记中断 · SQLite 会话存储 › 准入与固定</title>
           <rect x="216.39999999999998" y="465" width="112" height="52" rx="8" class="c-mask"/>
-          <rect x="216.39999999999998" y="465" width="112" height="52" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
+          <rect x="216.39999999999998" y="465" width="112" height="52" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(225.39999999999998 485) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
@@ -1504,8 +1504,8 @@ opened. The complete license is preserved in
           <text x="245.39999999999998" y="503" class="t-muted" font-size="8" text-anchor="start" data-card-width="77">标记中断</text>
         </g>
 
-        <g id="node-pin" data-node-id="pin" data-node-label="固定回合" tabindex="0" role="button" aria-label="聚焦固定回合，绑定检查点, SQLite 会话存储 › 分发与结算" aria-pressed="false" data-node-kind="database" data-node-sublabel="绑定检查点" data-node-context="SQLite 会话存储 › 分发与结算" data-node-card="">
-          <title>固定回合 · 绑定检查点 · SQLite 会话存储 › 分发与结算</title>
+        <g id="node-pin" data-node-id="pin" data-node-label="固定回合" tabindex="0" role="button" aria-label="聚焦固定回合，租约与配置, SQLite 会话存储 › 分发与结算" aria-pressed="false" data-node-kind="database" data-node-sublabel="租约与配置" data-node-context="SQLite 会话存储 › 分发与结算" data-node-card="">
+          <title>固定回合 · 租约与配置 · SQLite 会话存储 › 分发与结算</title>
           <rect x="553.1999999999999" y="465" width="112" height="52" rx="8" class="c-mask"/>
           <rect x="553.1999999999999" y="465" width="112" height="52" rx="8" class="c-database" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(562.1999999999999 485) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1513,7 +1513,7 @@ opened. The complete license is preserved in
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" x="582.1999999999999" y="486.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="77">固定回合</text>
-          <text x="582.1999999999999" y="503" class="t-muted" font-size="8" text-anchor="start" data-card-width="77">绑定检查点</text>
+          <text x="582.1999999999999" y="503" class="t-muted" font-size="8" text-anchor="start" data-card-width="77">租约与配置</text>
         </g>
 
         <g id="node-intent" data-node-id="intent" data-node-label="记录意图" tabindex="0" role="button" aria-label="聚焦记录意图，先写日志, SQLite 会话存储 › 分发与结算" aria-pressed="false" data-node-kind="database" data-node-sublabel="先写日志" data-node-context="SQLite 会话存储 › 分发与结算" data-node-card="">
@@ -1541,67 +1541,67 @@ opened. The complete license is preserved in
         </g>
 
         <!-- Edge labels -->
-        <g data-edge-from="gate" data-edge-to="admit" data-edge-label="窗口与请求" data-edge-key="0" data-edge-id="admission">
+        <g data-edge-from="gate" data-edge-to="admit" data-edge-label="窗口与请求" data-edge-key="0" data-edge-id="admission" data-edge-authored-index="1">
           <rect x="156.39999999999998" y="270" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="185.39999999999998" y="280" class="t-edge-emphasis" font-size="8" text-anchor="middle">窗口与请求</text>
         </g>
-        <g data-edge-from="dispatch" data-edge-to="unknown" data-edge-label="恢复检查" data-edge-key="1" data-edge-id="check-unknown">
+        <g data-edge-from="dispatch" data-edge-to="unknown" data-edge-label="恢复检查" data-edge-key="1" data-edge-id="check-unknown" data-edge-authored-index="10">
           <rect x="837.5999999999999" y="347" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="861.8" y="357" class="t-edge-security" font-size="8" text-anchor="middle">恢复检查</text>
         </g>
-        <g data-edge-from="compact" data-edge-to="budget" data-edge-label="重新估算" data-edge-key="2" data-edge-id="compact-again">
+        <g data-edge-from="compact" data-edge-to="budget" data-edge-label="重新估算" data-edge-key="2" data-edge-id="compact-again" data-edge-authored-index="4">
           <rect x="500.8" y="381" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
           <text x="525" y="391" class="t-edge-dashed" font-size="8" text-anchor="middle">重新估算</text>
         </g>
-        <g data-edge-from="dispatch" data-edge-to="settle" data-edge-label="完整结果" data-edge-key="3" data-edge-id="dispatch-settle">
+        <g data-edge-from="dispatch" data-edge-to="settle" data-edge-label="完整结果" data-edge-key="3" data-edge-id="dispatch-settle" data-edge-authored-index="9">
           <rect x="821.5999999999999" y="440" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="845.8" y="450" class="t-edge-emphasis" font-size="8" text-anchor="middle">完整结果</text>
         </g>
-        <g data-edge-from="budget" data-edge-to="pin" data-edge-label="符合预算" data-edge-key="4" data-edge-id="fits">
+        <g data-edge-from="drain" data-edge-to="restart" data-edge-label="下次启动" data-edge-key="4" data-edge-id="drain-restart" data-edge-authored-index="15">
+          <rect x="164" y="471" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+          <text x="188.2" y="481" class="t-edge-dashed" font-size="8" text-anchor="middle">下次启动</text>
+        </g>
+        <g data-edge-from="budget" data-edge-to="pin" data-edge-label="符合预算" data-edge-key="5" data-edge-id="fits" data-edge-authored-index="6">
           <rect x="472.79999999999995" y="471" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="496.99999999999994" y="481" class="t-edge-emphasis" font-size="8" text-anchor="middle">符合预算</text>
         </g>
-        <g data-edge-from="intent" data-edge-to="dispatch" data-edge-label="意图已记录" data-edge-key="5" data-edge-id="intent-dispatch">
+        <g data-edge-from="intent" data-edge-to="dispatch" data-edge-label="意图已记录" data-edge-key="6" data-edge-id="intent-dispatch" data-edge-authored-index="8">
           <rect x="748.5999999999999" y="419" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="777.5999999999999" y="429" class="t-edge-emphasis" font-size="8" text-anchor="middle">意图已记录</text>
         </g>
-        <g data-edge-from="subscribe" data-edge-to="gate" data-edge-label="startTurn" data-edge-key="6" data-edge-id="invoke">
+        <g data-edge-from="subscribe" data-edge-to="gate" data-edge-label="startTurn" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="0">
           <rect x="117.4" y="171" width="53.199999999999996" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="144" y="181" class="t-edge-emphasis" font-size="8" text-anchor="middle">startTurn</text>
         </g>
-        <g data-edge-from="unknown" data-edge-to="settle" data-edge-label="结果已知" data-edge-key="7" data-edge-id="known-settle">
+        <g data-edge-from="unknown" data-edge-to="settle" data-edge-label="结果已知" data-edge-key="8" data-edge-id="known-settle" data-edge-authored-index="12">
           <rect x="921.7999999999998" y="419" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
           <text x="945.9999999999999" y="429" class="t-edge-dashed" font-size="8" text-anchor="middle">结果已知</text>
         </g>
-        <g data-edge-from="admit" data-edge-to="budget" data-edge-label="估算输入" data-edge-key="8" data-edge-id="measure">
+        <g data-edge-from="admit" data-edge-to="budget" data-edge-label="估算输入" data-edge-key="9" data-edge-id="measure" data-edge-authored-index="2">
           <rect x="332.4" y="345" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="356.59999999999997" y="355" class="t-edge-emphasis" font-size="8" text-anchor="middle">估算输入</text>
         </g>
-        <g data-edge-from="budget" data-edge-to="compact" data-edge-label="超限" data-edge-key="9" data-edge-id="needs-compact">
+        <g data-edge-from="budget" data-edge-to="compact" data-edge-label="超限" data-edge-key="10" data-edge-id="needs-compact" data-edge-authored-index="3">
           <rect x="510" y="339" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="525" y="349" class="t-edge-security" font-size="8" text-anchor="middle">超限</text>
         </g>
-        <g data-edge-from="pin" data-edge-to="intent" data-edge-label="运行句柄" data-edge-key="10" data-edge-id="pin-intent">
+        <g data-edge-from="pin" data-edge-to="intent" data-edge-label="运行句柄" data-edge-key="11" data-edge-id="pin-intent" data-edge-authored-index="7">
           <rect x="669.1999999999998" y="469" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="693.3999999999999" y="479" class="t-edge-emphasis" font-size="8" text-anchor="middle">运行句柄</text>
         </g>
-        <g data-edge-from="publish" data-edge-to="display" data-edge-label="事件已校验" data-edge-key="11" data-edge-id="publish-display">
+        <g data-edge-from="publish" data-edge-to="display" data-edge-label="事件已校验" data-edge-key="12" data-edge-id="publish-display" data-edge-authored-index="14">
           <rect x="916.9999999999999" y="171" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="945.9999999999999" y="181" class="t-edge-emphasis" font-size="8" text-anchor="middle">事件已校验</text>
         </g>
-        <g data-edge-from="compact" data-edge-to="reject" data-edge-label="仍超限" data-edge-key="12" data-edge-id="reject">
+        <g data-edge-from="compact" data-edge-to="reject" data-edge-label="仍超限" data-edge-key="13" data-edge-id="reject" data-edge-authored-index="5">
           <rect x="449.4" y="223" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="468.79999999999995" y="233" class="t-edge-security" font-size="8" text-anchor="middle">仍超限</text>
         </g>
-        <g data-edge-from="restart" data-edge-to="drain" data-edge-label="退出收尾" data-edge-key="13" data-edge-id="restart-drain">
-          <rect x="164" y="471" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="188.2" y="481" class="t-edge-security" font-size="8" text-anchor="middle">退出收尾</text>
-        </g>
-        <g data-edge-from="settle" data-edge-to="publish" data-edge-label="结算已记录" data-edge-key="14" data-edge-id="settle-publish">
+        <g data-edge-from="settle" data-edge-to="publish" data-edge-label="结算已记录" data-edge-key="14" data-edge-id="settle-publish" data-edge-authored-index="13">
           <rect x="1000" y="471" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="1029" y="481" class="t-edge-emphasis" font-size="8" text-anchor="middle">结算已记录</text>
         </g>
-        <g data-edge-from="unknown" data-edge-to="block" data-edge-label="缺少结果" data-edge-key="15" data-edge-id="unknown-block">
+        <g data-edge-from="unknown" data-edge-to="block" data-edge-label="缺少结果" data-edge-key="15" data-edge-id="unknown-block" data-edge-authored-index="11">
           <rect x="837.5999999999999" y="270" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="861.8" y="280" class="t-edge-security" font-size="8" text-anchor="middle">缺少结果</text>
         </g>

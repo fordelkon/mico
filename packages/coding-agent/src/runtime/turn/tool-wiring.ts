@@ -1,6 +1,14 @@
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
-import type { ChatSkillInvocationPart } from '@mico/protocol'
-import type { SessionTurnState } from '../session-runtime'
+import type { ChatSkillInvocationPart, CodeModeExecutionEvent } from '@mico/protocol'
+import * as z from 'zod'
+import { InMemorySubagentRunStore, type SubagentForkContext } from '../../agents/orchestration'
+import {
+  ensureSessionCodeModeStore,
+  ensureSubagentRunStore,
+  ensureSubagentTreeState,
+  recordSessionCodeModeMetrics,
+  type SessionTurnState
+} from '../session-runtime'
 import { estimateTextTokens } from '../../context/context-estimator'
 import { computeFoldableSpans } from '../../context/foldable-spans'
 import type { TurnObservations } from '../../context/observations'
@@ -8,6 +16,12 @@ import type { ActiveContextFold } from '../../context/provider-input'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { MemoryContext } from '../../memory/schema'
+import type {
+  CodeModeReplayStorePort,
+  CodeModeStorePort,
+  SubagentEventSink,
+  SubagentRunStorePort
+} from '../../ports'
 import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
 import type { McpTool } from '../../tools/mcp-tools'
 import { createReadToolResult } from '../../tools/read-tool-result'
@@ -22,12 +36,13 @@ import type {
 import { RECORD_TASK_PROGRESS } from '../../tools/task-progress-tool'
 import {
   createWorkspaceTools,
-  type ResearchForkContext,
+  type SubagentWiringOptions,
+  type WorkspaceCodeModeOptions,
   type WorkspaceToolOptions
 } from '../workspace-tools'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
-import { createProgramHintChannel, surfaceFileMemoryHints } from './memory-hints'
+import { surfaceFileMemoryHints } from './memory-hints'
 import type { PlanFenceGate } from './plan-fence-gate'
 import { collectFoldedCallIds } from './ring-assembly'
 import type { SaveSkillTracker } from './save-skill-tracker'
@@ -37,6 +52,14 @@ import {
   observeTaintAfterToolCall,
   type SessionTaintSync
 } from './taint-trifecta'
+
+const RunCodeMutatedDetailsSchema = z.object({
+  mutatedWorkspace: z.literal(true)
+})
+
+const ApplyEditPlanFilesDetailsSchema = z.object({
+  files: z.array(z.object({ filePath: z.string().min(1) }))
+})
 
 function composeToolInterceptors(
   base: ToolInterceptors | undefined,
@@ -118,11 +141,39 @@ function composeToolInterceptors(
   return composed
 }
 
+function composeSubagentEventSinks(
+  primary: SubagentEventSink | undefined,
+  secondary: SubagentEventSink | undefined
+): SubagentEventSink | undefined {
+  if (!primary) return secondary
+  if (!secondary || primary === secondary) return primary
+  return {
+    emit(event) {
+      try {
+        primary.emit(event)
+      } catch {
+        // Best-effort observer.
+      }
+      try {
+        secondary.emit(event)
+      } catch {
+        // Best-effort observer.
+      }
+    }
+  }
+}
+
 interface BuildTurnToolRegistryInput {
   readonly cwd: string | null
   readonly projectId: string | null
   readonly sessionId: string | undefined
+  readonly turnId: string | undefined
   readonly sessionState: SessionTurnState | undefined
+  readonly subagentRunStore: SubagentRunStorePort | undefined
+  readonly subagentEventSink: SubagentEventSink | undefined
+  readonly codeModeStore: CodeModeStorePort | undefined
+  readonly codeModeReplay: CodeModeReplayStorePort | undefined
+  readonly onCodeModeEvent: ((event: CodeModeExecutionEvent) => void) | undefined
   readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
   readonly automaticSkills: boolean
   readonly invocation: ChatSkillInvocationPart | undefined
@@ -153,13 +204,15 @@ interface BuildTurnToolRegistryInput {
       }) => void)
     | undefined
   readonly getLatestFoldHistory: () => readonly ChatProviderMessage[]
-  readonly getResearchForkContext: () => ResearchForkContext | undefined
+  readonly getForkContext: () => SubagentForkContext | undefined
 }
 
 interface BuiltTurnTools {
   readonly registry: ToolRegistry | undefined
   readonly foldContextAvailable: boolean
   readonly getStepsSinceLastVerify: () => number
+  readonly mutatedCodeModeCallIds: ReadonlySet<string>
+  readonly hasActiveSubagents: boolean
 }
 
 function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTools {
@@ -167,7 +220,13 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     cwd,
     projectId,
     sessionId,
+    turnId,
     sessionState,
+    subagentRunStore,
+    subagentEventSink,
+    codeModeStore,
+    codeModeReplay,
+    onCodeModeEvent,
     workspace,
     automaticSkills,
     invocation,
@@ -191,7 +250,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     syncSessionTaint,
     recordContextFold,
     getLatestFoldHistory,
-    getResearchForkContext
+    getForkContext
   } = input
 
   const combinedCustomTools = unrestricted ? [...(extensions?.getCustomTools() ?? [])] : []
@@ -209,7 +268,8 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   }
 
   let localStepsSinceLastVerify = 0
-  const programHints = createProgramHintChannel()
+  const mutatedCodeModeCallIds = sessionState?.mutatedCodeModeCallIds ?? new Set<string>()
+  const codeModeHints: string[] = []
   const activeTools = sessionState?.activeTools
   const lookupMcpAnnotations = (serverId: string, toolName: string) =>
     mcpToolIndex.get(`${serverId}:${toolName}`)?.annotations
@@ -217,13 +277,21 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   const runtimeBeforeToolCall: NonNullable<ToolInterceptors['beforeToolCall']> = async (
     context
   ) => {
+    if (context.toolName === 'RunCode') {
+      codeModeHints.length = 0
+    }
     if (activeTools) {
       const activeDecision = await activeTools.evaluateBeforeToolCall(context, lookupMcpAnnotations)
       if (activeDecision && activeDecision.action !== 'allow') {
         return activeDecision
       }
     }
-    const taintDecision = evaluateTaintBeforeToolCall(context, { sessionState, mcpToolIndex })
+    const taintDecision = evaluateTaintBeforeToolCall(context, {
+      sessionState,
+      mcpToolIndex,
+      sandboxPosture: toolOptions.sandboxPosture,
+      currentTurnId: turnId
+    })
     if (taintDecision) return taintDecision
     return planFence.evaluateBeforeToolCall(context)
   }
@@ -234,7 +302,19 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     return async (context) => {
       const { toolName, input: toolInput, output } = context
       if (toolName === 'SaveSkill') saveSkillTracker.onSaveSkillSuccess()
-      observeTaintAfterToolCall(context, { sessionState, mcpToolIndex, syncSessionTaint })
+      if (
+        toolName === 'RunCode' &&
+        context.details !== undefined &&
+        RunCodeMutatedDetailsSchema.safeParse(context.details).success
+      ) {
+        mutatedCodeModeCallIds.add(context.toolCallId)
+      }
+      observeTaintAfterToolCall(context, {
+        sessionState,
+        mcpToolIndex,
+        syncSessionTaint,
+        turnId
+      })
       if (!context.isError && toolName === RECORD_TASK_PROGRESS) {
         planFence.observeTaskProgressUpdate(output)
       }
@@ -246,6 +326,38 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
         activity.clearModifications()
         if (reminder) {
           return { output: `${output}\n${reminder}` }
+        }
+        return
+      }
+      if (toolName === 'ApplyEditPlan') {
+        if (sessionState) sessionState.stepsSinceLastVerify += 1
+        else localStepsSinceLastVerify += 1
+        saveSkillTracker.onWorkspaceEdit()
+        const parsedFiles = ApplyEditPlanFilesDetailsSchema.safeParse(context.details)
+        if (parsedFiles.success) {
+          const collectedHintLines: string[] = []
+          for (const entry of parsedFiles.data.files) {
+            const change = await activity.observe(cwd, 'Edit', { file_path: entry.filePath })
+            if (change) {
+              await planFence.captureSelfModifiedHash(change.relativePath)
+              const hintMod = await surfaceFileMemoryHints({
+                toolName: 'Edit',
+                change,
+                cwd,
+                projectId,
+                memory,
+                surfacedPaths: surfacedMemoryHintPaths,
+                output: '',
+                hintSink
+              })
+              if (hintMod?.output?.trim()) {
+                collectedHintLines.push(hintMod.output.trim())
+              }
+            }
+          }
+          if (!hintSink && collectedHintLines.length > 0) {
+            return { output: `${output}\n${collectedHintLines.join('\n')}` }
+          }
         }
         return
       }
@@ -291,7 +403,11 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     observations,
     mcpTools,
     onProgramTaintObserved: (summary) => {
-      syncSessionTaint(summary.privateDataRead, summary.untrustedExternalIngested)
+      syncSessionTaint(
+        summary.privateDataRead,
+        summary.untrustedExternalIngested,
+        turnId !== undefined ? { taintedTurnId: turnId } : undefined
+      )
       toolOptions.onProgramTaintObserved?.(summary)
     },
     onSpillObservation: observations
@@ -305,7 +421,9 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       observations && unrestricted
         ? {
             listFoldableSpans: () =>
-              computeFoldableSpans(getLatestFoldHistory(), collectFoldedCallIds(activeFolds)),
+              computeFoldableSpans(getLatestFoldHistory(), collectFoldedCallIds(activeFolds), {
+                mutatedToolCallIds: mutatedCodeModeCallIds
+              }),
             onFold: ({ spanKey, gist, coveredToolCallIds }) => {
               const normalizedIds = coveredToolCallIds ? [...coveredToolCallIds] : undefined
               const existingIndex = activeFolds.findIndex((entry) => entry.spanKey === spanKey)
@@ -340,17 +458,67 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
     memory,
     cacheRetention: effectiveCacheRetention,
-    getResearchForkContext
+    sessionId,
+    getForkContext
   }
   if (sessionState && workspaceToolOptions.sessionRules === undefined) {
     workspaceToolOptions.sessionRules = sessionState.sessionRules
   }
-  applySessionTaintGetters(workspaceToolOptions, sessionState)
-  if (workspaceToolOptions.delegateTask?.enabled && sessionState) {
-    workspaceToolOptions.delegateTask = {
-      ...workspaceToolOptions.delegateTask,
-      workerStore: workspaceToolOptions.delegateTask.workerStore ?? sessionState.subagentWorkers
+  const effectiveCodeModeStore =
+    toolOptions.codeMode?.store ??
+    codeModeStore ??
+    (sessionState ? ensureSessionCodeModeStore(sessionState) : undefined)
+  const effectiveCodeModeReplay = toolOptions.codeMode?.replayStore ?? codeModeReplay
+  const upstreamCodeModeEvent = toolOptions.codeMode?.onCodeModeEvent
+  const combinedOnCodeModeEvent = (event: CodeModeExecutionEvent): void => {
+    if (event.type === 'completed') {
+      recordSessionCodeModeMetrics(sessionState, event.metrics)
     }
+    upstreamCodeModeEvent?.(event)
+    onCodeModeEvent?.(event)
+  }
+  const nextCodeMode: WorkspaceCodeModeOptions = {
+    ...toolOptions.codeMode,
+    onCodeModeEvent: combinedOnCodeModeEvent
+  }
+  if (effectiveCodeModeStore !== undefined) {
+    nextCodeMode.store = effectiveCodeModeStore
+  }
+  if (effectiveCodeModeReplay !== undefined) {
+    nextCodeMode.replayStore = effectiveCodeModeReplay
+  }
+  workspaceToolOptions.codeMode = nextCodeMode
+  applySessionTaintGetters(workspaceToolOptions, sessionState)
+  const configuredSubagents = toolOptions.subagents
+  if (configuredSubagents?.enabled !== false) {
+    const effectiveRunStore = sessionState
+      ? ensureSubagentRunStore(sessionState, configuredSubagents?.store ?? subagentRunStore)
+      : (configuredSubagents?.store ?? subagentRunStore ?? new InMemorySubagentRunStore())
+    const effectiveTreeState = sessionState
+      ? (configuredSubagents?.sharedTreeState ??
+        ensureSubagentTreeState(sessionState, {
+          maxActiveWorkers: configuredSubagents?.maxActiveWorkers,
+          fileLeases: configuredSubagents?.fileLeases ?? toolOptions.delegateTask?.fileLeases
+        }))
+      : configuredSubagents?.sharedTreeState
+    const effectiveEventSink = composeSubagentEventSinks(
+      sessionState ? (subagentEventSink ?? sessionState.subagentEventSink) : subagentEventSink,
+      configuredSubagents?.eventSink
+    )
+    const wiredSubagents: SubagentWiringOptions = {
+      ...configuredSubagents,
+      sessionId: configuredSubagents?.sessionId ?? sessionId,
+      store: effectiveRunStore,
+      eventSink: effectiveEventSink,
+      sharedTreeState: effectiveTreeState,
+      onCoordinatorCreated: (coordinator) => {
+        if (sessionState) {
+          sessionState.subagentCoordinator = coordinator
+        }
+        configuredSubagents?.onCoordinatorCreated?.(coordinator)
+      }
+    }
+    workspaceToolOptions.subagents = wiredSubagents
   }
   const baseInterceptors =
     extensions !== undefined
@@ -362,14 +530,14 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       runtimeBeforeToolCall,
       runtimeAfterToolCall
     )
-    workspaceToolOptions.createProgramChildInterceptors = (parentToolCallId) =>
-      composeToolInterceptors(
-        baseInterceptors,
-        runtimeBeforeToolCall,
-        createRuntimeAfterToolCall(programHints.createSink(parentToolCallId))
-      )
-    workspaceToolOptions.drainProgramHints = (parentToolCallId) =>
-      programHints.drain(parentToolCallId)
+    workspaceToolOptions.codeModeInterceptors = composeToolInterceptors(
+      baseInterceptors,
+      runtimeBeforeToolCall,
+      createRuntimeAfterToolCall((hints) => {
+        codeModeHints.push(...hints)
+      })
+    )
+    workspaceToolOptions.drainProgramHints = () => codeModeHints.splice(0)
   } else if (activeTools) {
     workspaceToolOptions.interceptors = composeToolInterceptors(
       baseInterceptors,
@@ -398,11 +566,21 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       ? baseRegistry.withActiveTools(prefixToolNames)
       : baseRegistry
 
+  const hasActiveSubagents = Boolean(
+    workspaceToolOptions.subagents?.enabled !== false &&
+      (workspaceToolOptions.subagents?.coordinator !== undefined ||
+        workspaceToolOptions.subagents?.provider !== undefined ||
+        workspaceToolOptions.delegateTask?.provider !== undefined ||
+        workspaceToolOptions.researchProvider !== undefined)
+  )
+
   return {
     registry,
     foldContextAvailable: Boolean(workspaceToolOptions.foldContext),
     getStepsSinceLastVerify: () =>
-      sessionState ? sessionState.stepsSinceLastVerify : localStepsSinceLastVerify
+      sessionState ? sessionState.stepsSinceLastVerify : localStepsSinceLastVerify,
+    mutatedCodeModeCallIds,
+    hasActiveSubagents
   }
 }
 

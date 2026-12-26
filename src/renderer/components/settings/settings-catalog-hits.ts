@@ -41,13 +41,6 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     keywords: 'new chats default model thinking depth reasoning last used'
   },
   {
-    id: 'chat-file-edits',
-    title: 'File edits in new chats',
-    page: 'chat',
-    anchor: 'settings-chat-new',
-    keywords: 'permission default mode auto approve accept edits ask'
-  },
-  {
     id: 'chat-compaction',
     title: 'Auto-compaction threshold',
     page: 'chat',
@@ -185,6 +178,14 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     keywords: 'researcher custom profile role worker instructions'
   },
   {
+    id: 'agents-code-mode',
+    title: 'Code Mode (Hybrid & Code-only)',
+    page: 'agents',
+    anchor: 'settings-agents-code-checks',
+    keywords:
+      'code mode off hybrid code-only runcode quickjs wasm typescript sandboxed programs tool loadout'
+  },
+  {
     id: 'agents-code-checks',
     title: 'Code checks & verification gate',
     page: 'agents',
@@ -283,6 +284,14 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
 
   // Permissions
   {
+    id: 'permissions-defaults',
+    title: 'Default sandbox & approval modes',
+    page: 'permissions',
+    anchor: 'settings-permissions-defaults',
+    keywords:
+      'sandbox mode approval mode workspace read-only full access ask request file edits auto mode turbo plan'
+  },
+  {
     id: 'permissions-tools',
     title: 'Tool access approval policy',
     page: 'permissions',
@@ -298,18 +307,26 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
   },
   {
     id: 'permissions-classifier',
-    title: 'Model approvals',
+    title: 'Model review for Auto and Turbo',
     page: 'permissions',
     anchor: 'settings-permissions-classifier',
-    keywords: 'automatic permission classifier approval model denial limits timeout'
+    keywords:
+      'auto mode automatic permission classifier approval model stage 1 model fast model environment allow soft deny hard deny rules denial limits timeout'
+  },
+  {
+    id: 'permissions-grants',
+    title: 'Saved approvals',
+    page: 'permissions',
+    anchor: 'settings-permissions-grants',
+    keywords: 'approval grants saved permissions revoke revoke all session workspace global'
   },
   {
     id: 'permissions-sandbox',
-    title: 'OS sandbox & shell rules',
+    title: 'OS sandbox & network allowlist',
     page: 'permissions',
     anchor: 'settings-permissions-sandbox',
     keywords:
-      'execution sandbox seatbelt bubblewrap bwrap fail closed block network blocked read paths default shell timeout'
+      'execution sandbox mode seatbelt bubblewrap bwrap fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
   },
 
   // More — AI

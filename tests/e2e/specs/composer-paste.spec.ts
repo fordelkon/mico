@@ -61,7 +61,9 @@ test('user pastes long text when drafting, then collapse, undo, copy, label repa
     await expect(input).toHaveValue(label)
     for (const width of [1_000, 1_200]) {
       await app.electronApp.evaluate(({ BrowserWindow }, nextWidth) => {
-        BrowserWindow.getAllWindows()[0].setSize(nextWidth, 800)
+        const win = BrowserWindow.getAllWindows()[0]
+        if (win.isMaximized()) win.unmaximize()
+        win.setSize(nextWidth, 800)
       }, width)
       await expect
         .poll(() =>
@@ -89,7 +91,9 @@ test('user pastes long text when drafting, then collapse, undo, copy, label repa
         .toEqual([])
     }
     await app.electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].setSize(1_000, 800)
+      const win = BrowserWindow.getAllWindows()[0]
+      if (win.isMaximized()) win.unmaximize()
+      win.setSize(1_000, 800)
     })
   }
 

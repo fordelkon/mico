@@ -9,26 +9,33 @@ import type {
 import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit,
+  type CodeModeLoadout,
   type ContextMeasurement,
   type ExecutionProfileSnapshot,
-  type PermissionMode
+  type ApprovalMode
 } from '@mico/protocol'
+import { InMemorySubagentRunStore } from '../agents/orchestration'
+import { TurnObservations } from '../context/observations'
 import { createExtensionRunner } from '../extensions/runner'
 import type { Extension, ExtensionErrorEvent } from '../extensions/types'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/policy'
 import type { TurnMemory } from '../memory/reference'
 import type { SessionModels } from '../models/model-profile'
 import type { PromptPreset } from '../prompt/system-prompt'
 import { createAgentHost, type AgentSession } from '../runtime/agent-host'
+import {
+  createWorkspaceTools,
+  type SubagentWiringOptions,
+  type ToolProfile,
+  type WorkspaceCodeModeOptions
+} from '../runtime/workspace-tools'
 import { JsonlSessionStore } from '../session/jsonl-session-store'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import type { SessionTree } from '../session/session-tree'
 import { registerTool, type RegisteredAgentTool } from '../tools/contract'
 import type { McpToolSource } from '../tools/mcp-tools'
 import type { WorkspaceOperations } from '../tools/operations'
-import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/policy'
 import { createReadToolResult } from '../tools/read-tool-result'
-import { createWorkspaceTools, type ToolProfile } from '../runtime/workspace-tools'
-import { TurnObservations } from '../context/observations'
 import type { AgentSessionApprovalPolicy, AgentSessionAutoCompactionOptions } from './presets'
 
 interface AgentSessionOptions {
@@ -48,7 +55,7 @@ interface AgentSessionOptions {
   enableObservations?: boolean
   /** Defaults to `'deny-all'` (fail-closed) unless explicitly overridden. */
   approval?: AgentSessionApprovalPolicy
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
   extensions?: readonly Extension[]
   onExtensionError?: (event: ExtensionErrorEvent) => void
   extensionHookTimeoutMs?: number
@@ -56,6 +63,8 @@ interface AgentSessionOptions {
   includeTools?: readonly string[]
   excludeTools?: readonly string[]
   operations?: WorkspaceOperations
+  codeMode?: CodeModeLoadout | WorkspaceCodeModeOptions
+  subagents?: SubagentWiringOptions
   mcp?: McpToolSource
   memories?: TurnMemory
   sessionFile?: string
@@ -243,9 +252,23 @@ function resolveCompactionBudgetConfig(options: AgentSessionOptions, enableObser
  * Defaults to fail-closed `approval: 'deny-all'`. Compose with `minimalPreset` or
  * `workspacePreset`, or override individual options explicitly.
  */
+function normalizeSessionCodeMode(
+  option: AgentSessionOptions['codeMode'],
+  toolProfile: ToolProfile
+): WorkspaceCodeModeOptions | undefined {
+  if (option === undefined) {
+    return toolProfile === 'full' ? { loadout: 'hybrid' } : undefined
+  }
+  if (option === 'off' || option === 'hybrid' || option === 'code-only') {
+    return { loadout: option }
+  }
+  return option
+}
+
 async function createAgentSession(options: AgentSessionOptions): Promise<AgentSession> {
   const cwd = options.cwd
   const toolProfile: ToolProfile = options.toolProfile ?? 'minimal'
+  const codeModeOptions = normalizeSessionCodeMode(options.codeMode, toolProfile)
   const promptPreset: PromptPreset = options.promptPreset ?? 'minimal'
   const discoverGuidance = options.discoverGuidance ?? false
   const discoverSkills = options.discoverSkills ?? false
@@ -273,6 +296,14 @@ async function createAgentSession(options: AgentSessionOptions): Promise<AgentSe
 
   const budgetConfig = resolveCompactionBudgetConfig(options, enableObservations)
 
+  const subagentRunStore = options.subagents?.store ?? new InMemorySubagentRunStore()
+  const subagentsOptions: SubagentWiringOptions | undefined =
+    options.subagents !== undefined
+      ? { ...options.subagents, store: subagentRunStore }
+      : toolProfile === 'full'
+        ? { store: subagentRunStore }
+        : undefined
+
   // Compute initial tool name list so `getActiveTools()` is accurate before Turn 1 starts.
   const probeCustomTools: RegisteredAgentTool[] = [
     ...extensionRunner.getCustomTools(),
@@ -290,11 +321,19 @@ async function createAgentSession(options: AgentSessionOptions): Promise<AgentSe
     cwd || options.memories || probeCustomTools.length > 0
       ? createWorkspaceTools(cwd, {
           toolProfile,
+          codeMode: codeModeOptions,
           includeTools: options.includeTools,
           excludeTools: options.excludeTools,
           customTools: probeCustomTools,
           observations: cwd && enableObservations ? new TurnObservations() : undefined,
-          researchProvider: toolProfile === 'full' ? options.provider : undefined
+          subagents:
+            toolProfile === 'full' && subagentsOptions?.enabled !== false
+              ? {
+                  ...subagentsOptions,
+                  provider: subagentsOptions?.provider ?? options.provider,
+                  store: subagentRunStore
+                }
+              : undefined
         })
       : undefined
   const initialToolNames = probeRegistry
@@ -310,10 +349,12 @@ async function createAgentSession(options: AgentSessionOptions): Promise<AgentSe
     telemetry: options.telemetry,
     getExtensionRunner: () => Promise.resolve(extensionRunner),
     toolProfile,
+    codeMode: codeModeOptions,
     includeTools: options.includeTools,
     excludeTools: options.excludeTools,
     customTools: options.customTools,
     operations: options.operations,
+    subagents: subagentsOptions,
     mcp: options.mcp,
     memories: options.memories,
     promptPreset,
@@ -344,7 +385,7 @@ async function createAgentSession(options: AgentSessionOptions): Promise<AgentSe
     projectId: options.projectId,
     tree: options.tree,
     jsonlStore,
-    permissionMode: options.permissionMode,
+    approvalMode: options.approvalMode,
     thinkingEffort: options.thinkingEffort ?? 'none',
     initialToolNames,
     onStepContextMeasurement: options.onStepContextMeasurement,

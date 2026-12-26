@@ -48,6 +48,15 @@ const WriteInputSchema = z.strictObject({
 })
 type WriteInput = z.infer<typeof WriteInputSchema>
 
+const WriteOutputSchema = z.object({
+  path: z.string(),
+  operation: z.enum(['created', 'replaced']),
+  bytesWritten: z.number().int(),
+  contentHash: z.string(),
+  syntaxError: z.string().optional()
+})
+type WriteOutput = z.infer<typeof WriteOutputSchema>
+
 type WriteToolOperations = WriteOperations & {
   readFile?: (targetPath: string) => Promise<string>
 }
@@ -67,7 +76,7 @@ async function readExistingForWrite(
   return null
 }
 
-function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> {
+function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput, WriteOutput> {
   const operations: WriteToolOperations = options.operations ?? defaultWriteOperations
   const isLocalOperations = options.operations === undefined
   return defineAgentTool({
@@ -81,6 +90,8 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> 
       'Read an existing file before overwriting it with Write.'
     ],
     inputSchema: WriteInputSchema,
+    outputSchema: WriteOutputSchema,
+    codeMode: { namespace: 'tools', method: 'write' },
     operation: ({ file_path }) => ({ kind: 'file-write', path: file_path, allowMissing: true }),
     async execute({ file_path, content, expected_hash }, context) {
       context.signal.throwIfAborted()
@@ -176,7 +187,17 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput> 
             bytesWritten,
             contentHash
           }
-          return fileMutationResult(file_path, baseOutput, details, syntaxError)
+          const structuredContent: JsonObject = {
+            path: file_path,
+            operation: existed ? 'replaced' : 'created',
+            bytesWritten,
+            contentHash
+          }
+          if (syntaxError !== null) structuredContent.syntaxError = syntaxError
+          return {
+            ...fileMutationResult(file_path, baseOutput, details, syntaxError),
+            structuredContent
+          }
         },
         { canonicalPath: target.canonical }
       )

@@ -247,15 +247,18 @@ function tokenizeShellCommand(source: string): TokenizeShellResult {
             opEnd += 1
           }
         }
+        const fd = source.slice(index, digitEnd)
         const op = source.slice(digitEnd, opEnd)
         index = opEnd
         if (op === '>&' || op === '<&') {
           const startFd = index
           while (index < source.length && /[0-9-]/.test(source[index])) index += 1
           const inlineTarget = index > startFd ? source.slice(startFd, index) : undefined
-          tokens.push(inlineTarget ? { kind: 'redir', op, inlineTarget } : { kind: 'redir', op })
+          tokens.push(
+            inlineTarget ? { kind: 'redir', op, fd, inlineTarget } : { kind: 'redir', op, fd }
+          )
         } else {
-          tokens.push({ kind: 'redir', op })
+          tokens.push({ kind: 'redir', op, fd })
         }
         continue
       }

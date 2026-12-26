@@ -1,4 +1,11 @@
-import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/protocol/schemas'
+import { type CodeModeLoadout, EXCLUDABLE_TOOL_NAMES } from '@mico/protocol'
+import {
+  ApprovalModeSchema,
+  CodeModeLoadoutSchema,
+  SandboxModeSchema,
+  SandboxNetworkPolicySchema,
+  ThinkingSelectionSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const toolGroups = {
@@ -9,54 +16,55 @@ const toolGroups = {
   memory: ['RememberMemory', 'ForgetMemory']
 } as const
 
-const EXCLUDABLE_TOOL_NAMES = [
-  'Read',
-  'Glob',
-  'Grep',
-  'Edit',
-  'Write',
-  'Bash',
-  'RunToolProgram',
-  'RunCodeProgram',
-  'ReadToolResult',
-  'DelegateResearch',
-  'DelegateTask',
-  'ReadTaskProgress',
-  'RecordTaskProgress',
-  'ReadTaskGraph',
-  'UpdateTaskGraph',
-  'FoldContext',
-  'SearchSkills',
-  'LoadSkill',
-  'ReadSkillResource',
-  'SaveSkill',
-  'SearchMemory',
-  'RememberMemory',
-  'ForgetMemory',
-  'SearchMcpTools',
-  'CallMcpTool'
-] as const
-
 const ExcludableToolNameSchema = z.enum(EXCLUDABLE_TOOL_NAMES)
 const PromptPresetSchema = z.enum(['standard', 'frontier', 'minimal'])
 const BashSandboxModeSchema = z.enum(['auto', 'seatbelt', 'bwrap', 'none'])
+/** Migrates legacy boolean `codeMode` values (`true -> 'hybrid'`, `false -> 'off'`) on read. */
+const CodeModeSettingSchema = z.union([
+  CodeModeLoadoutSchema,
+  z.boolean().transform((enabled): CodeModeLoadout => (enabled ? 'hybrid' : 'off'))
+])
 
 const permissionBehavior = z.enum(['default', 'ask', 'block'])
+const BackgroundModelSchema = z.string().trim().min(1).max(256)
+
+const autoClassifyRuleList = z.array(z.string().trim().min(1).max(256)).max(32)
+
+const AutoClassifyRulesSchema = z.strictObject({
+  environment: autoClassifyRuleList.default([]),
+  allow: autoClassifyRuleList.default([]),
+  softDeny: autoClassifyRuleList.default([]),
+  hardDeny: autoClassifyRuleList.default([])
+})
 
 const AutoClassifySettingsSchema = z.strictObject({
-  enabled: z.boolean().default(false),
-  model: z.string().trim().min(1).max(256).optional(),
+  model: BackgroundModelSchema.optional(),
+  stage1Model: BackgroundModelSchema.optional(),
   timeoutMs: z.int().min(3_000).max(60_000).default(15_000),
   maxConsecutiveDenials: z.int().min(1).max(20).default(3),
-  maxWindowDenials: z.int().min(1).max(50).default(10)
+  maxWindowDenials: z.int().min(1).max(50).default(10),
+  rules: AutoClassifyRulesSchema.default({
+    environment: [],
+    allow: [],
+    softDeny: [],
+    hardDeny: []
+  })
+})
+
+const AutoClassifyRulesPatchSchema = z.strictObject({
+  environment: autoClassifyRuleList.optional(),
+  allow: autoClassifyRuleList.optional(),
+  softDeny: autoClassifyRuleList.optional(),
+  hardDeny: autoClassifyRuleList.optional()
 })
 
 const AutoClassifySettingsPatchSchema = z.strictObject({
-  enabled: z.boolean(),
-  model: z.string().trim().min(1).max(256).optional(),
+  model: BackgroundModelSchema.optional(),
+  stage1Model: BackgroundModelSchema.optional(),
   timeoutMs: z.int().min(3_000).max(60_000),
   maxConsecutiveDenials: z.int().min(1).max(20),
-  maxWindowDenials: z.int().min(1).max(50)
+  maxWindowDenials: z.int().min(1).max(50),
+  rules: AutoClassifyRulesPatchSchema.optional()
 })
 
 const AgentPermissionsSchema = z.strictObject({
@@ -65,7 +73,7 @@ const AgentPermissionsSchema = z.strictObject({
   shell: permissionBehavior.default('default'),
   mcp: permissionBehavior.default('default'),
   memory: permissionBehavior.default('default'),
-  autoAllowSafeCommands: z.boolean().default(false),
+  autoAllowSafeCommands: z.boolean().default(true),
   protectSensitiveReads: z.boolean().default(true),
   blockDangerousCommands: z.boolean().default(true),
   autoClassify: AutoClassifySettingsSchema.prefault({})
@@ -94,10 +102,14 @@ const deniedReadPathsField = z
   )
   .max(64)
 
+const allowedDomainsField = z.array(z.string().trim().min(1).max(253)).max(64)
+
 const SandboxSettingsSchema = z.strictObject({
   mode: BashSandboxModeSchema.default('auto'),
   failClosed: z.boolean().default(false),
   denyNetwork: z.boolean().default(false),
+  networkPolicy: SandboxNetworkPolicySchema.default('deny'),
+  allowedDomains: allowedDomainsField.default([]),
   deniedReadPaths: deniedReadPathsField.default([])
 })
 
@@ -105,6 +117,8 @@ const SandboxSettingsPatchSchema = z.strictObject({
   mode: BashSandboxModeSchema.optional(),
   failClosed: z.boolean().optional(),
   denyNetwork: z.boolean().optional(),
+  networkPolicy: SandboxNetworkPolicySchema.optional(),
+  allowedDomains: allowedDomainsField.optional(),
   deniedReadPaths: deniedReadPathsField.optional()
 })
 
@@ -243,9 +257,10 @@ const AgentResearchPatchSchema = z.strictObject({
 
 const AgentSettingsSchema = z
   .strictObject({
-    defaultPermissionMode: PermissionModeSchema.default('default'),
+    defaultSandboxMode: SandboxModeSchema.default('workspace-write'),
+    defaultApprovalMode: ApprovalModeSchema.default('ask'),
     toolAccess: z.enum(['default', 'read-only', 'none']).default('default'),
-    codeMode: z.boolean().default(false),
+    codeMode: CodeModeSettingSchema.default('hybrid'),
     delegateTask: z.boolean().default(false),
     permissions: AgentPermissionsSchema.prefault({}),
     sandbox: SandboxSettingsSchema.prefault({}),
@@ -274,6 +289,7 @@ const AgentSettingsSchema = z
   )
 
 type AgentSettings = z.output<typeof AgentSettingsSchema>
+type AutoClassifyRules = z.output<typeof AutoClassifyRulesSchema>
 type AutoClassifySettings = z.output<typeof AutoClassifySettingsSchema>
 type HookRule = z.output<typeof HookRuleSchema>
 type ResearchRole = z.output<typeof role>
@@ -308,6 +324,7 @@ function matchesHook(
 
 export type {
   AgentSettings,
+  AutoClassifyRules,
   AutoClassifySettings,
   BashSandboxModeSetting,
   ExcludableToolName,
@@ -325,9 +342,12 @@ export {
   AgentResearchPatchSchema,
   AgentResearchSchema,
   AgentSettingsSchema,
+  AutoClassifyRulesSchema,
   AutoClassifySettingsPatchSchema,
   AutoClassifySettingsSchema,
+  BackgroundModelSchema,
   BashSandboxModeSchema,
+  CodeModeSettingSchema,
   EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,
   HarnessSettingsSchema,

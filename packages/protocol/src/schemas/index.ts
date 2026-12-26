@@ -9,6 +9,7 @@ export * from '../tool-presentation'
 export * from '../types'
 export * from './agent-host'
 export * from './chat'
+export * from './code-mode'
 export * from './context-measurement'
 export * from './context-projection'
 export * from './edit-arguments'
@@ -19,6 +20,7 @@ export {
   McpErrorClassSchema,
   McpErrorEnvelopeSchema,
   McpSearchResultsSchema,
+  McpSearchToolSchema,
   McpToolAnnotationsSchema
 } from './mcp'
 export * from './memory'

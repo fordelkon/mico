@@ -1,4 +1,10 @@
 import {
+  BUILTIN_SUBAGENT_PROFILES,
+  hasMutatingSubagentTool,
+  type SubagentProfile
+} from '@mico/protocol'
+import {
+  Badge,
   Button,
   Dialog,
   DialogBody,
@@ -14,7 +20,7 @@ import {
   Textarea
 } from '@mico/ui'
 import type { ResearchRole } from '@shared/ipc/schemas/agent-settings'
-import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { GitBranchIcon, PencilIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
@@ -288,6 +294,45 @@ function ProfileRow({
   )
 }
 
+function BuiltInRoleRow({ profile }: { profile: SubagentProfile }): React.JSX.Element {
+  const isWritable = hasMutatingSubagentTool(profile.allowedTools)
+  const tokenBudgetK = Math.round(profile.maxInputTokens / 1_000)
+
+  return (
+    <div className="flex items-start justify-between gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[13px] leading-snug font-medium text-text-primary">
+            {profile.name}
+          </span>
+          <Badge ink={false} size="sm" variant={isWritable ? 'warning' : 'secondary'}>
+            {isWritable ? (
+              <>
+                <GitBranchIcon aria-hidden="true" className="size-3" />
+                Isolated worktree
+              </>
+            ) : (
+              <>
+                <ShieldCheckIcon aria-hidden="true" className="size-3" />
+                Read-only
+              </>
+            )}
+          </Badge>
+          <span className="text-[11px] text-text-tertiary tabular-nums">
+            {profile.maxSteps} steps · {tokenBudgetK}k tok
+          </span>
+        </div>
+        <p className="text-xs leading-relaxed text-text-tertiary">{profile.description}</p>
+        <p className="text-[11px] text-text-tertiary/90">
+          {isWritable
+            ? 'Runs in an isolated git worktree with exclusive owned-path leases and transactional merge verification.'
+            : 'Runs in clean isolated context (or warm fork when enabled) with read-only tools and monotonic attenuation.'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function ResearchProfilesSection({
   research,
   saving,
@@ -329,10 +374,20 @@ function ResearchProfilesSection({
       }
       anchorId="settings-agents-profiles"
       contentClassName={settingsEntityListClass}
-      description="Choose a model and instructions for read-only workers. Up to 20 custom profiles."
+      description="Built-in SpawnAgent roles support read-only inspection, worktree-isolated coding, and up to depth-2 delegation. Add up to 20 custom profiles."
       padded={false}
-      title="Research profiles"
+      title="Agent roles & profiles"
     >
+      <div className="bg-surface-well/35 px-4 py-1.5 text-[11px] font-medium tracking-wide text-text-tertiary uppercase">
+        Built-in roles
+      </div>
+      {BUILTIN_SUBAGENT_PROFILES.map((profile) => (
+        <BuiltInRoleRow key={profile.id} profile={profile} />
+      ))}
+
+      <div className="bg-surface-well/35 px-4 py-1.5 text-[11px] font-medium tracking-wide text-text-tertiary uppercase">
+        Custom profiles
+      </div>
       <ProfileRow
         active={research.selected === null}
         description="Default read-only workspace investigator using the conversation model."

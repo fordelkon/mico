@@ -1,3 +1,4 @@
+import { SAFE_ENV_TEMPLATE_NAMES } from '../../workspace/fs/path-policy'
 import {
   BASH_GIT_READ_SUBCOMMANDS,
   BASH_LIST_SEGMENTS,
@@ -12,7 +13,95 @@ import {
   ZERO_LOCAL_READ_SEGMENTS
 } from './command-catalog'
 import { parseGitCommand, parseShellProgram } from './parser'
-import type { ShellProgram, ShellWord } from './types'
+import { isHarmlessRedirection, isSafeEnvAssignment } from './safe-constructs'
+import type { ParsedGitCommand, ShellPipeline, ShellProgram, ShellWord } from './types'
+
+const SAFE_ENV_TEMPLATE_SET = new Set<string>(SAFE_ENV_TEMPLATE_NAMES)
+
+const UNIQ_VALUE_FLAGS = new Set<string>([
+  '-f',
+  '--skip-fields',
+  '-s',
+  '--skip-chars',
+  '-w',
+  '--check-chars'
+])
+
+const GIT_BRANCH_READ_FLAGS = new Set<string>([
+  '-a',
+  '--all',
+  '-r',
+  '--remotes',
+  '-v',
+  '-vv',
+  '--verbose',
+  '-l',
+  '--list',
+  '--show-current',
+  '--color',
+  '--no-color',
+  '--abbrev',
+  '--no-abbrev',
+  '--column',
+  '--no-column',
+  '-i',
+  '--ignore-case',
+  '--omit-empty',
+  '-q',
+  '--quiet'
+])
+
+const GIT_BRANCH_OPTIONAL_VALUE_FLAGS = new Set<string>([
+  '--merged',
+  '--no-merged',
+  '--contains',
+  '--no-contains',
+  '--points-at'
+])
+
+const GIT_BRANCH_VALUE_FLAGS = new Set<string>(['--sort', '--format'])
+
+const GIT_TAG_READ_FLAGS = new Set<string>([
+  '-l',
+  '--list',
+  '-n',
+  '-i',
+  '--ignore-case',
+  '--omit-empty',
+  '--color',
+  '--no-color',
+  '--column',
+  '--no-column'
+])
+
+const GIT_CONFIG_QUERY_FLAGS = new Set<string>([
+  '--get',
+  '--get-all',
+  '--get-regexp',
+  '--list',
+  '-l'
+])
+
+const GIT_CONFIG_SAFE_MODIFIER_FLAGS = new Set<string>([
+  '--local',
+  '--global',
+  '--system',
+  '--worktree',
+  '--show-origin',
+  '--show-scope',
+  '--name-only',
+  '--null',
+  '-z',
+  '--bool',
+  '--int',
+  '--bool-or-int',
+  '--path',
+  '--no-includes',
+  '--includes',
+  '--fixed-value'
+])
+
+const GIT_CONFIG_SAFE_VALUE_FLAGS = new Set<string>(['--type', '--default'])
 
 function targetsSensitiveReadPath(token: string): boolean {
   if (!token) return false
@@ -30,10 +119,12 @@ function targetsSensitiveReadPath(token: string): boolean {
     const last = parts.at(-1)
     if (last !== undefined) {
       const base = last.replace(/[. ]+$/u, '').toLowerCase()
+      if (SAFE_ENV_TEMPLATE_SET.has(base)) continue
       if (
         SENSITIVE_READ_BASENAMES.has(base) ||
         base.startsWith('.env.') ||
-        base.startsWith('.yarnrc.')
+        base.startsWith('.yarnrc.') ||
+        /^\.env[*?[]|^\.yarnrc[*?[]/.test(base)
       ) {
         return true
       }
@@ -42,23 +133,29 @@ function targetsSensitiveReadPath(token: string): boolean {
   return false
 }
 
-function isExplicitNonDirectoryFileOperand(operand: string): boolean {
-  if (!operand || operand === '.' || operand === './' || operand === '..') return false
-  if (operand.endsWith('/') || operand.endsWith('\\')) return false
-  if (/[*?[\]]/.test(operand)) return false
-  const slashIdx = Math.max(operand.lastIndexOf('/'), operand.lastIndexOf('\\'))
-  const base = slashIdx >= 0 ? operand.slice(slashIdx + 1) : operand
-  // Require a visible file extension (e.g. `b.md`, `src/app.ts`) so bare directory names
-  // like `src` or `packages` cannot trigger a recursive directory scan under `read_only`.
-  const dotIdx = base.lastIndexOf('.')
-  return dotIdx > 0 && dotIdx < base.length - 1
+function isAbsoluteOrHomePath(operand: string): boolean {
+  return (
+    operand.startsWith('/') ||
+    operand.startsWith('\\') ||
+    operand.startsWith('~') ||
+    /^[A-Za-z]:/.test(operand)
+  )
+}
+
+function isSafeWorkspaceRelativeSearchOperand(operand: string): boolean {
+  if (!operand) return false
+  if (isAbsoluteOrHomePath(operand)) return false
+  if (targetsSensitiveReadPath(operand)) return false
+  return true
 }
 
 function isSafeReadOnlySearchCommand(
   program: string,
   args: readonly ShellWord[],
-  stageIndex: number
+  _stageIndex: number
 ): boolean {
+  if (program !== 'rg' && program !== 'grep') return false
+
   let hasExplicitPatternFlag = false
   let endOfOptions = false
   const positionals: string[] = []
@@ -70,32 +167,35 @@ function isSafeReadOnlySearchCommand(
       continue
     }
     if (!endOfOptions && v.startsWith('-')) {
-      // Reject unrestricted, hidden, ignore-bypassing, recursive, and pre-processor flags.
+      // Reject unrestricted, hidden, ignore-bypassing, symlink-following, and pre-processor flags.
       if (
         v === '--hidden' ||
         v === '-.' ||
         v === '--unrestricted' ||
         v === '--no-ignore' ||
         v.startsWith('--no-ignore-') ||
-        v === '--recursive' ||
         v === '--dereference-recursive' ||
+        v === '-R' ||
         v === '--pre' ||
         v.startsWith('--pre=') ||
         v === '--pre-glob' ||
-        v.startsWith('--pre-glob=') ||
-        v === '--directories=recurse' ||
-        v === '-r' ||
-        v === '-R'
+        v.startsWith('--pre-glob=')
       ) {
         return false
       }
-      if (/^-[A-Za-z.]+$/.test(v) && /[uUrR.]/.test(v.slice(1))) {
-        return false
+      if (/^-[A-Za-z.]+$/.test(v)) {
+        const flags = v.slice(1)
+        if (/[uU.]/.test(flags)) return false
+        if (program === 'grep' && flags.includes('R')) return false
       }
       if (v === '-e' || v === '--regexp' || v === '-f' || v === '--file') {
         hasExplicitPatternFlag = true
         const nextVal = args[i + 1]?.value
-        if ((v === '-f' || v === '--file') && nextVal && targetsSensitiveReadPath(nextVal)) {
+        if (
+          (v === '-f' || v === '--file') &&
+          nextVal &&
+          (targetsSensitiveReadPath(nextVal) || isAbsoluteOrHomePath(nextVal))
+        ) {
           return false
         }
         i += 1
@@ -103,14 +203,30 @@ function isSafeReadOnlySearchCommand(
       }
       if (v.startsWith('--regexp=') || v.startsWith('--file=')) {
         hasExplicitPatternFlag = true
-        if (v.startsWith('--file=') && targetsSensitiveReadPath(v.slice('--file='.length))) {
-          return false
+        if (v.startsWith('--file=')) {
+          const target = v.slice('--file='.length)
+          if (targetsSensitiveReadPath(target) || isAbsoluteOrHomePath(target)) return false
         }
         continue
       }
-      if (v === '-d' || v === '--directories') {
-        if (args[i + 1]?.value === 'recurse') return false
-        i += 1
+      if (!v.startsWith('--') && v.startsWith('-f') && v.length > 2) {
+        hasExplicitPatternFlag = true
+        const target = v.slice(2)
+        if (targetsSensitiveReadPath(target) || isAbsoluteOrHomePath(target)) return false
+        continue
+      }
+      if (!v.startsWith('--') && v.startsWith('-e') && v.length > 2) {
+        hasExplicitPatternFlag = true
+        continue
+      }
+      if (!v.startsWith('--') && v.startsWith('-g') && v.length > 2) {
+        const globArg = v.slice(2)
+        if (
+          targetsSensitiveReadPath(globArg) ||
+          /\.env|\.npmrc|\.yarnrc|\.netrc|\.pypirc/i.test(globArg)
+        ) {
+          return false
+        }
         continue
       }
       if (v === '-g' || v === '--glob' || v === '--iglob') {
@@ -134,6 +250,10 @@ function isSafeReadOnlySearchCommand(
         }
         continue
       }
+      if (program === 'rg' && (v === '-r' || v === '--replace')) {
+        i += 1
+        continue
+      }
       if (SEARCH_VALUE_FLAGS.has(v)) {
         i += 1
         continue
@@ -144,17 +264,325 @@ function isSafeReadOnlySearchCommand(
   }
 
   const fileOperands = hasExplicitPatternFlag ? positionals : positionals.slice(1)
-  if (fileOperands.length === 0) {
-    // Allow stdin filtering in downstream pipeline stages (e.g., `git log | grep feat`),
-    // but never allow directory-wide default scans (e.g., `rg SECRET`).
-    return stageIndex > 0
+  for (const operand of fileOperands) {
+    if (!isSafeWorkspaceRelativeSearchOperand(operand)) return false
+  }
+  return true
+}
+
+function countUniqPositionalOperands(args: readonly ShellWord[]): number {
+  let count = 0
+  let endOfOptions = false
+  for (let i = 0; i < args.length; i += 1) {
+    const v = args[i].value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && v.startsWith('-') && v !== '-') {
+      if (UNIQ_VALUE_FLAGS.has(v)) {
+        i += 1
+      }
+      continue
+    }
+    count += 1
+  }
+  return count
+}
+
+function hasDisallowedReadSegmentFlag(programWord: string, args: readonly ShellWord[]): boolean {
+  let endOfOptions = false
+  for (const arg of args) {
+    const v = arg.value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions) {
+      if (
+        v === '--output' ||
+        v.startsWith('--output=') ||
+        v === '--pre' ||
+        v.startsWith('--pre=') ||
+        v === '--pre-glob' ||
+        v.startsWith('--pre-glob=') ||
+        v === '--ext-diff' ||
+        v === '--textconv' ||
+        v === '--compress-program' ||
+        v.startsWith('--compress-program=')
+      ) {
+        return true
+      }
+      if (programWord === 'sort' || programWord === 'tree') {
+        if (
+          v === '-o' ||
+          (!v.startsWith('--') && v.startsWith('-o')) ||
+          (/^-[A-Za-z]+$/.test(v) && v.slice(1).includes('o'))
+        ) {
+          return true
+        }
+      }
+      if (programWord === 'date') {
+        if (
+          v === '-s' ||
+          v === '--set' ||
+          v.startsWith('--set=') ||
+          (/^-[A-Za-z]+$/.test(v) && v.slice(1).includes('s'))
+        ) {
+          return true
+        }
+      }
+      if (programWord === 'file') {
+        if (
+          v === '-C' ||
+          v === '--compile' ||
+          (/^-[A-Za-z]+$/.test(v) && v.slice(1).includes('C'))
+        ) {
+          return true
+        }
+      }
+    }
+  }
+  if (programWord === 'uniq' && countUniqPositionalOperands(args) >= 2) {
+    return true
+  }
+  return false
+}
+
+function isSafeReadOnlyGitBranch(subArgs: readonly ShellWord[]): boolean {
+  let hasListFlag = false
+  let endOfOptions = false
+
+  for (let i = 0; i < subArgs.length; i += 1) {
+    const v = subArgs[i].value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && v.startsWith('-')) {
+      if (v === '-l' || v === '--list') {
+        hasListFlag = true
+        continue
+      }
+      if (GIT_BRANCH_READ_FLAGS.has(v)) continue
+      const eqIdx = v.indexOf('=')
+      if (eqIdx >= 0) {
+        const prefix = v.slice(0, eqIdx)
+        if (
+          GIT_BRANCH_OPTIONAL_VALUE_FLAGS.has(prefix) ||
+          GIT_BRANCH_VALUE_FLAGS.has(prefix) ||
+          prefix === '--color' ||
+          prefix === '--abbrev' ||
+          prefix === '--column'
+        ) {
+          continue
+        }
+        return false
+      }
+      if (GIT_BRANCH_VALUE_FLAGS.has(v)) {
+        i += 1
+        continue
+      }
+      if (GIT_BRANCH_OPTIONAL_VALUE_FLAGS.has(v)) {
+        if (i + 1 < subArgs.length && !subArgs[i + 1].value.startsWith('-')) {
+          i += 1
+        }
+        continue
+      }
+      if (/^-[arvlqi]+$/.test(v)) {
+        if (v.includes('l')) hasListFlag = true
+        continue
+      }
+      return false
+    }
+    // Positional args create a branch unless `-l`/`--list` is explicitly provided.
+    if (!hasListFlag) return false
+  }
+  return true
+}
+
+function isSafeReadOnlyGitTag(subArgs: readonly ShellWord[]): boolean {
+  if (subArgs.length === 0) return true
+
+  let hasListFlag = false
+  let endOfOptions = false
+
+  for (let i = 0; i < subArgs.length; i += 1) {
+    const v = subArgs[i].value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && v.startsWith('-')) {
+      if (v === '-l' || v === '--list') {
+        hasListFlag = true
+        continue
+      }
+      if (GIT_TAG_READ_FLAGS.has(v) || /^-n\d*$/.test(v)) continue
+      const eqIdx = v.indexOf('=')
+      if (eqIdx >= 0) {
+        const prefix = v.slice(0, eqIdx)
+        if (
+          GIT_BRANCH_OPTIONAL_VALUE_FLAGS.has(prefix) ||
+          GIT_BRANCH_VALUE_FLAGS.has(prefix) ||
+          prefix === '--color' ||
+          prefix === '--column'
+        ) {
+          continue
+        }
+        return false
+      }
+      if (GIT_BRANCH_VALUE_FLAGS.has(v)) {
+        i += 1
+        continue
+      }
+      if (GIT_BRANCH_OPTIONAL_VALUE_FLAGS.has(v)) {
+        if (i + 1 < subArgs.length && !subArgs[i + 1].value.startsWith('-')) {
+          i += 1
+        }
+        continue
+      }
+      return false
+    }
+    if (!hasListFlag) return false
+  }
+  return true
+}
+
+function isSafeReadOnlyGitRemote(subArgs: readonly ShellWord[]): boolean {
+  if (subArgs.length === 0) return true
+  if (subArgs.every((arg) => arg.value === '-v' || arg.value === '--verbose')) return true
+
+  let cursor = 0
+  while (
+    cursor < subArgs.length &&
+    (subArgs[cursor].value === '-v' || subArgs[cursor].value === '--verbose')
+  ) {
+    cursor += 1
+  }
+  const action = subArgs[cursor]?.value
+  if (action === 'show') {
+    return subArgs.slice(cursor + 1).every((arg) => {
+      const v = arg.value
+      return !v.startsWith('-') || v === '-n' || v === '-v' || v === '--verbose'
+    })
+  }
+  if (action === 'get-url') {
+    return subArgs.slice(cursor + 1).every((arg) => {
+      const v = arg.value
+      return !v.startsWith('-') || v === '--all' || v === '--push'
+    })
+  }
+  return false
+}
+
+function isSafeReadOnlyGitConfig(subArgs: readonly ShellWord[]): boolean {
+  let hasReadQueryFlag = false
+  let hasListOnlyFlag = false
+  let hasGetFlag = false
+  let positionalCount = 0
+  let endOfOptions = false
+
+  for (let i = 0; i < subArgs.length; i += 1) {
+    const v = subArgs[i].value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && v.startsWith('-')) {
+      if (GIT_CONFIG_QUERY_FLAGS.has(v)) {
+        hasReadQueryFlag = true
+        if (v === '--list' || v === '-l') hasListOnlyFlag = true
+        else hasGetFlag = true
+        continue
+      }
+      if (GIT_CONFIG_SAFE_MODIFIER_FLAGS.has(v)) continue
+      const eqIdx = v.indexOf('=')
+      if (eqIdx >= 0) {
+        const prefix = v.slice(0, eqIdx)
+        if (GIT_CONFIG_SAFE_VALUE_FLAGS.has(prefix)) continue
+        return false
+      }
+      if (GIT_CONFIG_SAFE_VALUE_FLAGS.has(v)) {
+        i += 1
+        continue
+      }
+      return false
+    }
+    positionalCount += 1
   }
 
-  for (const operand of fileOperands) {
-    if (targetsSensitiveReadPath(operand)) return false
-    if (!isExplicitNonDirectoryFileOperand(operand)) return false
+  if (!hasReadQueryFlag) return false
+  if (hasListOnlyFlag && !hasGetFlag && positionalCount > 0) return false
+  return true
+}
+
+function isSafeReadOnlyGitCommand(parsedGit: ParsedGitCommand): boolean {
+  if (parsedGit.hasGlobalDirOrConfigOverride || parsedGit.subcommand === undefined) {
+    return false
   }
-  return program === 'rg' || program === 'grep'
+  const sub = parsedGit.subcommand
+  if (BASH_GIT_READ_SUBCOMMANDS.has(sub)) return true
+  if (sub === 'reflog') {
+    const action = parsedGit.subArgs.find((arg) => !arg.value.startsWith('-'))?.value
+    return action !== 'expire' && action !== 'delete'
+  }
+  if (sub === 'branch') return isSafeReadOnlyGitBranch(parsedGit.subArgs)
+  if (sub === 'tag') return isSafeReadOnlyGitTag(parsedGit.subArgs)
+  if (sub === 'remote') return isSafeReadOnlyGitRemote(parsedGit.subArgs)
+  if (sub === 'config') return isSafeReadOnlyGitConfig(parsedGit.subArgs)
+  return false
+}
+
+function isReadOnlyPipeline(pipeline: ShellPipeline): boolean {
+  if (pipeline.negated || pipeline.background || pipeline.commands.length === 0) return false
+  for (let stageIndex = 0; stageIndex < pipeline.commands.length; stageIndex += 1) {
+    const cmd = pipeline.commands[stageIndex]
+    if (
+      !cmd.assignments.every(isSafeEnvAssignment) ||
+      !cmd.redirections.every(isHarmlessRedirection) ||
+      cmd.substitutions.length > 0 ||
+      cmd.words.length === 0
+    ) {
+      return false
+    }
+
+    const head = cmd.words[0]
+    if (head.hasExpansion || head.hasQuotes || head.substitutions.length > 0) {
+      return false
+    }
+    const programWord = head.value
+    if (!programWord || programWord.includes('=') || programWord.includes('/')) return false
+
+    const args = cmd.words.slice(1)
+    if (args.some((arg) => arg.hasExpansion || arg.substitutions.length > 0)) {
+      return false
+    }
+    if (hasDisallowedReadSegmentFlag(programWord, args)) {
+      return false
+    }
+    if (args.some((arg) => targetsSensitiveReadPath(arg.value))) {
+      return false
+    }
+
+    if (BASH_SEARCH_SEGMENTS.has(programWord)) {
+      if (!isSafeReadOnlySearchCommand(programWord, args, stageIndex)) return false
+      continue
+    }
+    if (
+      BASH_READ_SEGMENTS.has(programWord) ||
+      BASH_LIST_SEGMENTS.has(programWord) ||
+      BASH_NEUTRAL_SEGMENTS.has(programWord)
+    ) {
+      continue
+    }
+    if (programWord === 'git') {
+      if (!isSafeReadOnlyGitCommand(parseGitCommand(args))) return false
+      continue
+    }
+    return false
+  }
+  return true
 }
 
 function isReadOnlyProgram(program: ShellProgram): boolean {
@@ -168,68 +596,7 @@ function isReadOnlyProgram(program: ShellProgram): boolean {
   }
 
   for (const pipeline of program.pipelines) {
-    if (pipeline.negated || pipeline.background || pipeline.commands.length === 0) return false
-    for (let stageIndex = 0; stageIndex < pipeline.commands.length; stageIndex += 1) {
-      const cmd = pipeline.commands[stageIndex]
-      if (
-        cmd.assignments.length > 0 ||
-        cmd.redirections.length > 0 ||
-        cmd.substitutions.length > 0 ||
-        cmd.words.length === 0
-      ) {
-        return false
-      }
-      if (cmd.words.some((word) => word.hasExpansion || word.hasQuotes)) {
-        return false
-      }
-
-      const programWord = cmd.words[0].value
-      if (!programWord || programWord.includes('=') || programWord.includes('/')) return false
-
-      const args = cmd.words.slice(1)
-      if (
-        args.some((arg) => {
-          const v = arg.value
-          return (
-            v === '--output' ||
-            v.startsWith('--output=') ||
-            v === '--pre' ||
-            v.startsWith('--pre=') ||
-            v === '--ext-diff' ||
-            v === '--textconv'
-          )
-        })
-      ) {
-        return false
-      }
-      if (args.some((arg) => targetsSensitiveReadPath(arg.value))) {
-        return false
-      }
-
-      if (BASH_SEARCH_SEGMENTS.has(programWord)) {
-        if (!isSafeReadOnlySearchCommand(programWord, args, stageIndex)) return false
-        continue
-      }
-      if (
-        BASH_READ_SEGMENTS.has(programWord) ||
-        BASH_LIST_SEGMENTS.has(programWord) ||
-        BASH_NEUTRAL_SEGMENTS.has(programWord)
-      ) {
-        continue
-      }
-      if (programWord === 'git') {
-        const parsedGit = parseGitCommand(args)
-        if (parsedGit.hasGlobalDirOrConfigOverride) return false
-        if (
-          parsedGit.subcommand === undefined ||
-          !BASH_GIT_READ_SUBCOMMANDS.has(parsedGit.subcommand)
-        ) {
-          return false
-        }
-        continue
-      }
-      return false
-    }
+    if (!isReadOnlyPipeline(pipeline)) return false
   }
   return true
 }
@@ -291,4 +658,12 @@ function isZeroLocalReadBashCommand(command: string): boolean {
   return true
 }
 
-export { isReadOnlyProgram, isZeroLocalReadBashCommand, targetsSensitiveReadPath }
+export {
+  countUniqPositionalOperands,
+  hasDisallowedReadSegmentFlag,
+  isReadOnlyPipeline,
+  isReadOnlyProgram,
+  isSafeReadOnlySearchCommand,
+  isZeroLocalReadBashCommand,
+  targetsSensitiveReadPath
+}

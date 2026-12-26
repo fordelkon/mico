@@ -1,0 +1,675 @@
+import { CasBlobStore } from '@main/data/cas-blob-store'
+import { SessionDatabase } from '@main/data/sessions/database'
+import type { SubagentEventRecord, SubagentRunRecord } from '@mico/protocol'
+import { SubagentEventRecordSchema, SubagentRunRecordSchema } from '@mico/protocol/schemas'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import {
+  createTemporaryWorkspace,
+  openSessionDatabase,
+  removeTemporaryPaths
+} from '../__tests__/test-helpers'
+import { SessionEventLog } from '../journal/event-log'
+import {
+  EVENT_PAYLOAD_INLINE_MAX_BYTES,
+  SubagentRunsRepo,
+  type SubagentWorkerHistorySnapshot
+} from './subagent-runs-repo'
+
+const APPROVAL_UUID = '00000000-0000-4000-8000-000000000042'
+const ARTIFACT_HANDLE = 'a1b2c3d4e5f60718293a4b5c'
+
+function createRepoFixture(
+  database: SessionDatabase,
+  options: { now?: () => number; ownerId?: string } = {}
+) {
+  let idSeq = 0
+  let clock = 10_000
+  const createId = () => `id-${++idSeq}`
+  const now = options.now ?? (() => (clock += 100))
+  const eventLog = new SessionEventLog({ database, createId, now })
+  const repo = new SubagentRunsRepo({
+    database,
+    createId,
+    now,
+    ownerId: options.ownerId ?? 'test-owner',
+    eventLog
+  })
+  return { repo, eventLog }
+}
+
+function seedSessionAndParentRun(
+  database: SessionDatabase,
+  sessionId = 'session-1',
+  runId = 'run-parent-1'
+): void {
+  const db = database.connection
+  db.prepare(
+    `INSERT OR IGNORE INTO sessions (id, title, created_at, updated_at, last_activity_at)
+     VALUES (?, 'Subagent Test Session', 1000, 1000, 1000)`
+  ).run(sessionId)
+  db.prepare(
+    `INSERT OR IGNORE INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+     VALUES (?, ?, 'main', 1, 1, 1000)`
+  ).run(`turn-${runId}`, sessionId)
+  db.prepare(
+    `INSERT OR IGNORE INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+     VALUES (?, ?, 'main', ?, 1, ?, 'running', 1000)`
+  ).run(runId, sessionId, `turn-${runId}`, `req-${runId}`)
+}
+
+function buildRunRecord(overrides: Partial<SubagentRunRecord> = {}): SubagentRunRecord {
+  return {
+    runId: 'srun-1',
+    sessionId: 'session-1',
+    parentRunId: 'run-parent-1',
+    parentToolCallId: 'call-spawn-1',
+    workerId: 'worker-coder-1',
+    role: 'coder',
+    title: 'Implement parser',
+    task: 'Refactor the parser module and verify unit tests.',
+    premises: [{ kind: 'checked', source: 'src/parser.ts:12', claim: 'Tokenizer emits EOF once.' }],
+    state: 'queued',
+    contextMode: 'isolated',
+    effectiveContextMode: 'isolated',
+    isolationMode: 'worktree',
+    sandboxMode: 'workspace-write',
+    approvalMode: 'ask',
+    delegationDepth: 1,
+    modelKey: 'anthropic:claude-sonnet-4',
+    budget: {
+      stepsUsed: 0,
+      maxSteps: 10,
+      toolCallsUsed: 0,
+      maxToolCalls: 32,
+      inputTokensUsed: 0,
+      maxInputTokens: 64_000,
+      elapsedMs: 0,
+      timeoutMs: 180_000
+    },
+    usage: {
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      stepsWithUsage: 0
+    },
+    worktree: {
+      state: 'active',
+      worktreePath: '/tmp/wt/worker-coder-1',
+      branchName: 'mico/subagent/worker-coder-1',
+      baseCommit: 'abc1234',
+      ownedPaths: ['src/parser.ts'],
+      mergePolicy: 'manual'
+    },
+    createdAt: 10_000,
+    updatedAt: 10_000,
+    ...overrides
+  }
+}
+
+function buildHistorySnapshot(
+  overrides: Partial<SubagentWorkerHistorySnapshot> = {}
+): SubagentWorkerHistorySnapshot {
+  return {
+    runId: 'srun-1',
+    workerId: 'worker-coder-1',
+    role: 'coder',
+    effectiveContextMode: 'isolated',
+    forkPrefix: [],
+    ownedPaths: ['src/parser.ts'],
+    verifyCommand: 'pnpm vitest run src/parser.test.ts',
+    messages: [
+      {
+        role: 'user',
+        parts: [{ type: 'text', text: 'Refactor the parser module.' }]
+      }
+    ],
+    updatedAt: 10_000,
+    ...overrides
+  }
+}
+
+describe('SubagentRunsRepo', () => {
+  afterEach(async () => {
+    await removeTemporaryPaths()
+  })
+
+  it('user creates and queries parent and nested subagent runs when filtering by session, parent, or state, then records round-trip losslessly', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    seedSessionAndParentRun(database, 'session-2', 'run-parent-2')
+    const { repo } = createRepoFixture(database)
+
+    const rootRun = buildRunRecord({ runId: 'srun-root', createdAt: 10_000, updatedAt: 10_000 })
+    const rootHistory = buildHistorySnapshot({ runId: 'srun-root' })
+    repo.createRun(rootRun, rootHistory)
+
+    const nestedRun = buildRunRecord({
+      runId: 'srun-child',
+      parentRunId: 'srun-root',
+      workerId: 'worker-explorer-2',
+      role: 'explorer',
+      title: 'Inspect dependencies',
+      state: 'running',
+      contextMode: 'fork',
+      effectiveContextMode: 'isolated',
+      forkFallbackReason: 'cold_cache',
+      isolationMode: 'shared-readonly',
+      sandboxMode: 'read-only',
+      delegationDepth: 2,
+      worktree: undefined,
+      startedAt: 10_100,
+      createdAt: 10_050,
+      updatedAt: 10_100
+    })
+    repo.createRun(nestedRun)
+
+    const otherSessionRun = buildRunRecord({
+      runId: 'srun-other',
+      sessionId: 'session-2',
+      parentRunId: 'run-parent-2',
+      workerId: 'worker-other',
+      createdAt: 10_200,
+      updatedAt: 10_200
+    })
+    repo.createRun(otherSessionRun)
+
+    const loadedRoot = repo.getRun('srun-root')
+    expect(loadedRoot).not.toBeNull()
+    expect(SubagentRunRecordSchema.parse(loadedRoot)).toEqual(rootRun)
+    expect(repo.loadWorkerHistory('srun-root')).toEqual(rootHistory)
+
+    const loadedNested = repo.getRun('srun-child')
+    expect(loadedNested).not.toBeNull()
+    expect(SubagentRunRecordSchema.parse(loadedNested)).toEqual(nestedRun)
+    expect(repo.loadWorkerHistory('srun-child')).toBeNull()
+    expect(repo.getRun('missing-run')).toBeNull()
+
+    expect(repo.listRuns({ sessionId: 'session-1' }).map((run) => run.runId)).toEqual([
+      'srun-root',
+      'srun-child'
+    ])
+    expect(repo.listRuns({ parentRunId: 'run-parent-1' }).map((run) => run.runId)).toEqual([
+      'srun-root'
+    ])
+    expect(repo.listRuns({ parentRunId: 'srun-root' }).map((run) => run.runId)).toEqual([
+      'srun-child'
+    ])
+    expect(
+      repo.listRuns({ sessionId: 'session-1', states: ['running'] }).map((run) => run.runId)
+    ).toEqual(['srun-child'])
+    expect(repo.listRuns({ sessionId: 'session-1', states: [] })).toEqual([])
+
+    const audits = database.connection
+      .prepare<[], { action: string; target_id: string | null }>(
+        "SELECT action, target_id FROM audit_journal WHERE action = 'subagent_run_started' ORDER BY rowid ASC"
+      )
+      .all()
+    expect(audits).toEqual([
+      { action: 'subagent_run_started', target_id: 'srun-root' },
+      { action: 'subagent_run_started', target_id: 'srun-child' },
+      { action: 'subagent_run_started', target_id: 'srun-other' }
+    ])
+  })
+
+  it('user updates progress and settles a subagent run when reopening the database, then CAS history survives restart with exact ref counts', async () => {
+    const dir = await createTemporaryWorkspace('mico-subagent-reopen-')
+    const firstDb = await openSessionDatabase(dir)
+    seedSessionAndParentRun(firstDb, 'session-1', 'run-parent-1')
+    const { repo: firstRepo } = createRepoFixture(firstDb)
+
+    const initialHistory = buildHistorySnapshot({ runId: 'srun-1' })
+    firstRepo.createRun(buildRunRecord({ runId: 'srun-1' }), initialHistory)
+
+    // Updating with the exact same history must not leak CAS ref_count.
+    const waiting = firstRepo.updateRunProgress('srun-1', {
+      state: 'waiting_approval',
+      pendingApprovalId: APPROVAL_UUID,
+      startedAt: 10_200,
+      updatedAt: 10_300,
+      history: initialHistory
+    })
+    expect(waiting?.state).toBe('waiting_approval')
+    expect(waiting?.pendingApprovalId).toBe(APPROVAL_UUID)
+
+    const blobsBeforeSettle = new CasBlobStore(firstDb.connection)
+    const initialDigest = firstDb.connection
+      .prepare<[string], { history_blob_digest: string }>(
+        'SELECT history_blob_digest FROM subagent_runs WHERE id = ?'
+      )
+      .get('srun-1')?.history_blob_digest
+    expect(initialDigest).toBeDefined()
+    expect(blobsBeforeSettle.stat(initialDigest!)?.refCount).toBe(1)
+
+    // Clearing pendingApprovalId explicitly removes it without touching unrelated fields.
+    const resumed = firstRepo.updateRunProgress('srun-1', {
+      state: 'running',
+      pendingApprovalId: null,
+      updatedAt: 10_400
+    })
+    expect(resumed?.pendingApprovalId).toBeUndefined()
+
+    const finalHistory = buildHistorySnapshot({
+      runId: 'srun-1',
+      messages: [
+        ...initialHistory.messages,
+        {
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'Completed refactor and verified all tests.' }]
+        }
+      ],
+      updatedAt: 11_000
+    })
+
+    const settled = firstRepo.settleRun('srun-1', {
+      state: 'completed',
+      budget: {
+        stepsUsed: 3,
+        maxSteps: 10,
+        toolCallsUsed: 5,
+        maxToolCalls: 32,
+        inputTokensUsed: 4_200,
+        maxInputTokens: 64_000,
+        elapsedMs: 900,
+        timeoutMs: 180_000
+      },
+      usage: {
+        inputTokens: 4_200,
+        cachedInputTokens: 1_000,
+        cacheWriteTokens: 200,
+        outputTokens: 650,
+        reasoningTokens: 150,
+        totalTokens: 5_000,
+        stepsWithUsage: 3
+      },
+      summary: 'Parser refactor completed.',
+      artifactHandle: ARTIFACT_HANDLE,
+      structuredOutput: { filesUpdated: 1, testsPassed: true },
+      finishedAt: 11_000,
+      updatedAt: 11_000,
+      history: finalHistory
+    })
+    expect(settled).not.toBeNull()
+    expect(SubagentRunRecordSchema.parse(settled)).toMatchObject({
+      runId: 'srun-1',
+      state: 'completed',
+      summary: 'Parser refactor completed.',
+      artifactHandle: ARTIFACT_HANDLE,
+      structuredOutput: { filesUpdated: 1, testsPassed: true },
+      finishedAt: 11_000
+    })
+    expect(settled?.pendingApprovalId).toBeUndefined()
+    expect(blobsBeforeSettle.stat(initialDigest!)?.refCount).toBe(0)
+    expect(firstRepo.updateRunProgress('nonexistent', { updatedAt: 11_100 })).toBeNull()
+    expect(
+      firstRepo.settleRun('nonexistent', {
+        state: 'failed',
+        budget: buildRunRecord().budget,
+        usage: buildRunRecord().usage,
+        finishedAt: 11_100,
+        updatedAt: 11_100,
+        history: finalHistory
+      })
+    ).toBeNull()
+
+    firstDb.close()
+
+    // Reopen from disk and verify full worker history survives restart.
+    const reopenedDb = await openSessionDatabase(dir)
+    const { repo: reopenedRepo } = createRepoFixture(reopenedDb)
+    expect(reopenedRepo.getRun('srun-1')).toEqual(settled)
+    expect(reopenedRepo.loadWorkerHistory('srun-1')).toEqual(finalHistory)
+
+    const settledAudit = reopenedDb.connection
+      .prepare<[], { action: string; target_id: string | null }>(
+        "SELECT action, target_id FROM audit_journal WHERE action = 'subagent_run_settled'"
+      )
+      .all()
+    expect(settledAudit).toEqual([{ action: 'subagent_run_settled', target_id: 'srun-1' }])
+  })
+
+  it('user transitions worktree states through conflict, merge, and discard when reviewing edits, then merge and discard are audited', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    const { repo } = createRepoFixture(database)
+
+    repo.createRun(buildRunRecord({ runId: 'srun-merge', workerId: 'worker-merge' }))
+    repo.createRun(buildRunRecord({ runId: 'srun-discard', workerId: 'worker-discard' }))
+
+    const conflicted = repo.updateWorktreeState('srun-merge', {
+      state: 'waiting_merge',
+      worktree: {
+        state: 'conflict',
+        worktreePath: '/tmp/wt/worker-merge',
+        branchName: 'mico/subagent/worker-merge',
+        baseCommit: 'abc1234',
+        headCommit: 'def5678',
+        ownedPaths: ['src/parser.ts'],
+        diffStat: {
+          filesChanged: 1,
+          insertions: 12,
+          deletions: 4,
+          paths: ['src/parser.ts']
+        },
+        conflictFiles: ['src/parser.ts'],
+        mergePolicy: 'manual'
+      },
+      error: 'Base commit diverged.',
+      updatedAt: 12_000
+    })
+    expect(conflicted?.worktree?.state).toBe('conflict')
+    expect(conflicted?.worktree?.conflictFiles).toEqual(['src/parser.ts'])
+
+    const merged = repo.updateWorktreeState('srun-merge', {
+      state: 'merged',
+      worktree: {
+        state: 'merged',
+        worktreePath: '/tmp/wt/worker-merge',
+        branchName: 'mico/subagent/worker-merge',
+        baseCommit: 'abc1234',
+        headCommit: 'def5678',
+        ownedPaths: ['src/parser.ts'],
+        diffStat: {
+          filesChanged: 1,
+          insertions: 12,
+          deletions: 4,
+          paths: ['src/parser.ts']
+        },
+        mergePolicy: 'manual'
+      },
+      finishedAt: 12_500,
+      updatedAt: 12_500
+    })
+    expect(merged?.state).toBe('merged')
+    expect(merged?.worktree?.state).toBe('merged')
+
+    const discarded = repo.updateWorktreeState('srun-discard', {
+      state: 'discarded',
+      worktree: {
+        state: 'discarded',
+        worktreePath: '/tmp/wt/worker-discard',
+        branchName: 'mico/subagent/worker-discard',
+        mergePolicy: 'manual'
+      },
+      summary: 'User discarded worktree.',
+      finishedAt: 12_600,
+      updatedAt: 12_600
+    })
+    expect(discarded?.state).toBe('discarded')
+    expect(
+      repo.updateWorktreeState('missing-run', {
+        worktree: { state: 'discarded', mergePolicy: 'manual' },
+        updatedAt: 12_700
+      })
+    ).toBeNull()
+
+    const worktreeAudits = database.connection
+      .prepare<[], { action: string; target_id: string | null }>(
+        `SELECT action, target_id FROM audit_journal
+         WHERE action IN ('subagent_worktree_merged', 'subagent_worktree_discarded')
+         ORDER BY rowid ASC`
+      )
+      .all()
+    expect(worktreeAudits).toEqual([
+      { action: 'subagent_worktree_merged', target_id: 'srun-merge' },
+      { action: 'subagent_worktree_discarded', target_id: 'srun-discard' }
+    ])
+  })
+
+  it('user appends milestone events including large payloads when deleting a session later, then sequences stay atomic and CAS blobs prune to zero', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    const { repo } = createRepoFixture(database)
+
+    repo.createRun(
+      buildRunRecord({ runId: 'srun-events' }),
+      buildHistorySnapshot({ runId: 'srun-events' })
+    )
+
+    const smallEvent: SubagentEventRecord = {
+      id: 'evt-1',
+      runId: 'srun-events',
+      sessionId: 'session-1',
+      workerId: 'worker-coder-1',
+      role: 'coder',
+      kind: 'tool_call',
+      state: 'running',
+      message: 'Executed Read on src/parser.ts',
+      toolCallId: 'call-read-1',
+      toolName: 'Read',
+      payload: { stepIndex: 1, path: 'src/parser.ts' },
+      timestamp: 10_100
+    }
+    const largeEvent: SubagentEventRecord = {
+      id: 'evt-2',
+      runId: 'srun-events',
+      sessionId: 'session-1',
+      workerId: 'worker-coder-1',
+      role: 'coder',
+      kind: 'progress',
+      state: 'running',
+      message: 'Collected large diagnostics payload',
+      payload: { stepIndex: 2, output: 'x'.repeat(EVENT_PAYLOAD_INLINE_MAX_BYTES + 256) },
+      timestamp: 10_200
+    }
+
+    repo.appendEvent(smallEvent)
+    // Duplicate id is idempotent and must not bump last_event_seq.
+    repo.appendEvent(smallEvent)
+    repo.appendEvent(largeEvent)
+
+    const seqInfo = database.connection
+      .prepare<[string], { last_event_seq: number }>(
+        'SELECT last_event_seq FROM subagent_runs WHERE id = ?'
+      )
+      .get('srun-events')
+    expect(seqInfo?.last_event_seq).toBe(2)
+
+    const allEvents = repo.listEvents('srun-events')
+    expect(allEvents).toHaveLength(2)
+    expect(SubagentEventRecordSchema.parse(allEvents[0])).toEqual(smallEvent)
+    expect(SubagentEventRecordSchema.parse(allEvents[1])).toEqual(largeEvent)
+
+    // Large payload was spilled into CAS blobs rather than stored inline.
+    const storedLargeRow = database.connection
+      .prepare<[string], { payload_json: string | null; payload_blob_digest: string | null }>(
+        'SELECT payload_json, payload_blob_digest FROM subagent_events WHERE id = ?'
+      )
+      .get('evt-2')
+    expect(storedLargeRow?.payload_json).toBeNull()
+    expect(storedLargeRow?.payload_blob_digest).not.toBeNull()
+
+    expect(repo.listEvents('srun-events', { afterTimestamp: 10_100 }).map((e) => e.id)).toEqual([
+      'evt-2'
+    ])
+    expect(repo.listEvents('srun-events', { limit: 1 }).map((e) => e.id)).toEqual(['evt-1'])
+    expect(repo.listEvents('srun-events', { limit: 0 })).toEqual([])
+
+    // Deleting the session cascades subagent runs + events and leaves zero orphan CAS blobs.
+    database.connection.prepare("DELETE FROM sessions WHERE id = 'session-1'").run()
+    const blobs = new CasBlobStore(database.connection)
+    expect(blobs.pruneUnreferenced()).toBe(2)
+    expect(database.connection.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
+  })
+
+  it('user enqueues and consumes subagent steering messages when deduplicating by id, then entries drain atomically in FIFO order', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    const { repo } = createRepoFixture(database)
+
+    repo.createRun(buildRunRecord({ runId: 'srun-steer', state: 'running' }))
+
+    repo.enqueueSteering({
+      id: 'steer-1',
+      runId: 'srun-steer',
+      message: 'Focus only on tokenizer edge cases.',
+      createdAt: 10_100
+    })
+    // Duplicate id is ignored idempotently.
+    repo.enqueueSteering({
+      id: 'steer-1',
+      runId: 'srun-steer',
+      message: 'Duplicate ignored payload.',
+      createdAt: 10_101
+    })
+    repo.enqueueSteering({
+      id: 'steer-2',
+      runId: 'srun-steer',
+      message: 'Summarize findings without calling more tools.',
+      disableTools: true,
+      createdAt: 10_200
+    })
+
+    expect(() =>
+      repo.enqueueSteering({
+        id: 'steer-orphan',
+        runId: 'missing-run',
+        message: 'Orphan message',
+        createdAt: 10_300
+      })
+    ).toThrow(/Unknown subagent run/i)
+
+    const consumed = repo.consumePendingSteering('srun-steer')
+    expect(consumed).toEqual([
+      {
+        id: 'steer-1',
+        runId: 'srun-steer',
+        message: 'Focus only on tokenizer edge cases.',
+        createdAt: 10_100
+      },
+      {
+        id: 'steer-2',
+        runId: 'srun-steer',
+        message: 'Summarize findings without calling more tools.',
+        disableTools: true,
+        createdAt: 10_200
+      }
+    ])
+
+    // Second consume returns empty because rows are now marked applied.
+    expect(repo.consumePendingSteering('srun-steer')).toEqual([])
+
+    const statuses = database.connection
+      .prepare<[], { id: string; status: string; applied_tx: number | null }>(
+        'SELECT id, status, applied_tx FROM subagent_steering ORDER BY created_at ASC'
+      )
+      .all()
+    expect(statuses).toHaveLength(2)
+    expect(statuses.every((row) => row.status === 'applied' && row.applied_tx !== null)).toBe(true)
+  })
+
+  it('user restarts the host when active and waiting-merge subagents exist, then interrupted active runs abort while waiting-merge survives', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    seedSessionAndParentRun(database, 'session-2', 'run-parent-2')
+    const { repo } = createRepoFixture(database)
+
+    repo.createRun(buildRunRecord({ runId: 'srun-queued', state: 'queued', createdAt: 1_000 }))
+    repo.createRun(buildRunRecord({ runId: 'srun-running', state: 'running', createdAt: 1_100 }))
+    repo.createRun(
+      buildRunRecord({
+        runId: 'srun-approval',
+        state: 'waiting_approval',
+        pendingApprovalId: APPROVAL_UUID,
+        createdAt: 1_200
+      })
+    )
+    repo.createRun(
+      buildRunRecord({ runId: 'srun-wrapping', state: 'wrapping_up', createdAt: 1_300 })
+    )
+    repo.createRun(
+      buildRunRecord({
+        runId: 'srun-merge-ready',
+        state: 'waiting_merge',
+        worktree: {
+          state: 'ready_for_merge',
+          worktreePath: '/tmp/wt/ready',
+          branchName: 'mico/subagent/ready',
+          mergePolicy: 'manual'
+        },
+        createdAt: 1_400
+      })
+    )
+    repo.createRun(
+      buildRunRecord({ runId: 'srun-completed', state: 'completed', createdAt: 1_500 })
+    )
+    repo.createRun(
+      buildRunRecord({
+        runId: 'srun-other-session',
+        sessionId: 'session-2',
+        parentRunId: 'run-parent-2',
+        state: 'running',
+        createdAt: 1_600
+      })
+    )
+
+    repo.enqueueSteering({
+      id: 'steer-pending-1',
+      runId: 'srun-running',
+      message: 'Unsent steering before crash.',
+      createdAt: 1_150
+    })
+
+    const recoveredSession1 = repo.recoverInterrupted('session-1', 20_000)
+    expect(recoveredSession1.map((run) => run.runId)).toEqual([
+      'srun-queued',
+      'srun-running',
+      'srun-approval',
+      'srun-wrapping'
+    ])
+    for (const run of recoveredSession1) {
+      expect(run.state).toBe('aborted')
+      expect(run.finishedAt).toBe(20_000)
+      expect(run.pendingApprovalId).toBeUndefined()
+      expect(run.error).toContain('recovered on startup')
+    }
+
+    // Pending steering on recovered runs is expired so it is never replayed stale.
+    expect(repo.consumePendingSteering('srun-running')).toEqual([])
+    expect(
+      database.connection
+        .prepare("SELECT status FROM subagent_steering WHERE id = 'steer-pending-1'")
+        .pluck()
+        .get()
+    ).toBe('expired')
+
+    // waiting_merge, completed, and other-session runs remain intact.
+    expect(repo.getRun('srun-merge-ready')?.state).toBe('waiting_merge')
+    expect(repo.getRun('srun-merge-ready')?.worktree?.state).toBe('ready_for_merge')
+    expect(repo.getRun('srun-completed')?.state).toBe('completed')
+    expect(repo.getRun('srun-other-session')?.state).toBe('running')
+
+    // Unscoped recovery handles remaining sessions cleanly.
+    const recoveredAll = repo.recoverInterrupted(undefined, 21_000)
+    expect(recoveredAll.map((run) => run.runId)).toEqual(['srun-other-session'])
+  })
+
+  it('user loads worker history when the stored CAS blob is tampered with, then digest verification fails closed', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    const { repo } = createRepoFixture(database)
+
+    repo.createRun(
+      buildRunRecord({ runId: 'srun-tamper' }),
+      buildHistorySnapshot({ runId: 'srun-tamper' })
+    )
+
+    const digestRow = database.connection
+      .prepare<[string], { history_blob_digest: string }>(
+        'SELECT history_blob_digest FROM subagent_runs WHERE id = ?'
+      )
+      .get('srun-tamper')
+    expect(digestRow?.history_blob_digest).toBeDefined()
+
+    database.connection
+      .prepare(
+        "UPDATE blobs SET payload = CAST('{\"tampered\":true}' AS BLOB), compression = 'none' WHERE digest = ?"
+      )
+      .run(digestRow!.history_blob_digest)
+
+    expect(() => repo.loadWorkerHistory('srun-tamper')).toThrow(/digest/i)
+  })
+})

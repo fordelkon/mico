@@ -36,6 +36,7 @@ interface CrushProfile {
   readonly maxStringChars: number
   readonly maxDepth: number
   readonly preserveIdentifiers: boolean
+  readonly maxObjectKeys?: number
 }
 
 /**
@@ -218,13 +219,38 @@ function crushJsonValue(
       }
       return `[nested object (${keys.length} keys)]`
     }
+    let selected = keys
+    if (profile.maxObjectKeys !== undefined) {
+      if (keys.length > profile.maxObjectKeys) {
+        selected = [...keys.slice(0, profile.maxObjectKeys - 1), keys[keys.length - 1]]
+      }
+      // Skip oversized names instead of clipping different keys to the same prefix.
+      selected = selected.filter((key) => key.length <= profile.maxStringChars)
+      if (selected.length < keys.length) {
+        state.wasLossy = true
+        if (!selected.length) return `[object (${keys.length} keys omitted)]`
+      }
+    }
     const crushed: JsonObject = {}
-    for (const key of keys) {
+    for (const key of selected) {
       crushed[key] = crushJsonValue(value[key], profile, depth + 1, state)
     }
     return crushed
   }
   return crushStringValue(value, profile, state)
+}
+
+/** Sample an already decoded result without parsing or serializing the original tree again. */
+function previewStructuredJson(value: JsonObject | JsonValue[], byteBudget: number): JsonValue {
+  const profiles: CrushProfile[] = [
+    { ...CRUSH_PROFILES[0], maxObjectKeys: 8, maxDepth: 3 },
+    { ...CRUSH_PROFILES[3], maxObjectKeys: 4, maxDepth: 2, preserveIdentifiers: false }
+  ]
+  for (const profile of profiles) {
+    const sample = crushJsonValue(value, profile, 0, { wasLossy: false, handleEmitted: false })
+    if (Buffer.byteLength(JSON.stringify(sample)) <= byteBudget) return sample
+  }
+  return null
 }
 
 function attachHandleMarker(
@@ -363,5 +389,6 @@ export {
   SMART_CRUSHER_HIGH_ENTROPY_THRESHOLD,
   SMART_CRUSHER_MAX_IDENTIFIER_CHARS,
   SMART_CRUSHER_MIN_BUDGET_BYTES,
-  crushStructuredJsonObservation
+  crushStructuredJsonObservation,
+  previewStructuredJson
 }

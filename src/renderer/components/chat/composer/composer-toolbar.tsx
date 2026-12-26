@@ -1,7 +1,9 @@
 import type {
+  ApprovalMode,
   ChatDocumentPart,
   ModelReasoningCapabilities,
-  PermissionMode,
+  SandboxMode,
+  SessionExecutionModes,
   ThinkingSelection
 } from '@mico/protocol'
 import { Alert, Button } from '@mico/ui'
@@ -171,7 +173,8 @@ type ComposerFooterToolbarProps = {
   hasSelectedModel: boolean
   reasoningCapabilities: ModelReasoningCapabilities | null
   thinkingEffort: ThinkingSelection
-  permissionMode: PermissionMode
+  sandboxMode: SandboxMode
+  approvalMode: ApprovalMode
   projectPath?: string | null
   canSubmitDraft: boolean
   effectiveHasActiveApproval: boolean
@@ -185,7 +188,7 @@ type ComposerFooterToolbarProps = {
   onAttachmentErrorChange: (error: string | null) => void
   onSelectModel: (modelId: string) => Promise<void>
   onThinkingEffortChange: (selection: ThinkingSelection) => void
-  onPermissionModeChange?: (mode: PermissionMode) => void
+  onExecutionModesChange?: (patch: Partial<SessionExecutionModes>) => void
   onQueue: () => void
   onSteer: () => void
   onStop: () => void
@@ -204,7 +207,8 @@ function ComposerFooterToolbar({
   hasSelectedModel,
   reasoningCapabilities,
   thinkingEffort,
-  permissionMode,
+  sandboxMode,
+  approvalMode,
   projectPath,
   canSubmitDraft,
   effectiveHasActiveApproval,
@@ -218,7 +222,7 @@ function ComposerFooterToolbar({
   onAttachmentErrorChange,
   onSelectModel,
   onThinkingEffortChange,
-  onPermissionModeChange,
+  onExecutionModesChange,
   onQueue,
   onSteer,
   onStop
@@ -253,11 +257,12 @@ function ComposerFooterToolbar({
             />
           ) : null}
         </div>
-        {onPermissionModeChange && projectPath && (
+        {onExecutionModesChange && projectPath && (
           <ComposerPermissionSelector
+            approvalMode={approvalMode}
             disabled={configurationDisabled}
-            mode={permissionMode}
-            onChange={onPermissionModeChange}
+            onChange={onExecutionModesChange}
+            sandboxMode={sandboxMode}
           />
         )}
         <ComposerActionGroup

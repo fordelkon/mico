@@ -18,6 +18,7 @@ import {
   THINKING_SELECTIONS,
   TOOL_TRACE_PRESENTATION_MAX_BYTES
 } from '../types/chat'
+import { MAX_CODE_PROGRAM_CHARS } from '../types/code-mode'
 import { mcpTraceFields } from './mcp'
 import { ChatSkillInvocationPartSchema } from './skills'
 import { ToolProgramStepsSchema } from './tool-program'
@@ -75,6 +76,7 @@ const ChatToolTraceInputSchema: z.ZodType<ChatToolTraceInput> = z.object({
   mode: z.enum(['files', 'content']).optional(),
   glob: z.string().min(1).max(512).optional(),
   command: z.string().trim().min(1).max(240).optional(),
+  code: z.string().min(1).max(MAX_CODE_PROGRAM_CHARS).optional(),
   editCount: z.number().int().positive().max(100).optional(),
   path: z.string().trim().min(1).max(4_096).optional()
 })
@@ -86,7 +88,7 @@ const ChatToolTracePresentationSchema: z.ZodType<ChatToolTracePresentation> = z.
   'type',
   [
     z.object({
-      type: z.enum(['bash', 'read', 'search']),
+      type: z.enum(['bash', 'read', 'search', 'code-program']),
       content: z.string().refine(isBoundedToolPresentationText),
       isTruncated: z.boolean()
     }),

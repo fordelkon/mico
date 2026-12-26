@@ -38,7 +38,7 @@ const primarySettings = [
     label: 'Chat',
     Icon: MessageCircle,
     keywords:
-      'new chats default model thinking depth last used reasoning permission default mode auto approve accept edits voice read aloud speech markdown tools read-only no tools skill selection manual tokens context edit limits auto-compaction threshold summary prompt cache retention 5m 1h ttl budget cap runtime meter follow up queue steer enter'
+      'new chats default model thinking depth last used reasoning permission default mode request auto turbo voice read aloud speech markdown tools read-only no tools skill selection manual tokens context edit limits auto-compaction threshold summary prompt cache retention 5m 1h ttl budget cap runtime meter follow up queue steer enter'
   },
   {
     group: 'General',
@@ -69,7 +69,7 @@ const primarySettings = [
     label: 'Agents',
     Icon: Cpu,
     keywords:
-      'research delegation limits budget steps subagents harness code checks workers profiles turn budgets reviewer edit feedback retry breaker snapshot verification gate anti-cheat adaptive reasoning sandwich effort citations spec audit critic system prompt preset frontier minimal addendum exclude tools'
+      'research delegation limits budget steps subagents harness code mode hybrid code-only runcode typescript quickjs wasm sandboxed code checks workers profiles turn budgets reviewer edit feedback retry breaker snapshot verification gate anti-cheat adaptive reasoning sandwich effort citations spec audit critic system prompt preset frontier minimal addendum exclude tools'
   },
   {
     group: 'Workspace',
@@ -109,7 +109,7 @@ const primarySettings = [
     label: 'Permissions',
     Icon: ShieldCheck,
     keywords:
-      'approvals files shell protect sensitive reads dangerous commands safe allowlist test sandbox seatbelt bwrap bubblewrap network fail closed denied paths bash limit tools'
+      'approvals files shell protect sensitive reads dangerous commands safe allowlist test sandbox mode seatbelt bwrap bubblewrap network allowed domains proxy fail closed denied paths bash limit tools request auto turbo mode stage 1 model classifier rules approval grants revoke'
   }
 ] as const
 

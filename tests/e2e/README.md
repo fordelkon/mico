@@ -1,148 +1,114 @@
 # E2E Testing Guide
 
-Playwright launches built Electron with a fresh `userData` dir and temp
-workspace per test. Relaunch tests reuse storage; fixtures close Electron and
-clean temp dirs even on failure.
+[简体中文](README.zh-CN.md) · [Testing principles](../../docs/testing.md) · [CI and releases](../../docs/ci.md)
 
 ## Run
 
-Run `pnpm install` then `pnpm build`; rebuild after source changes (Electron
-loads `out/`, not the dev server).
+For local regression without paid requests, select **`electron`** explicitly. Run from the repository root after `pnpm install`.
 
 ```sh
-pnpm test:e2e --project=electron # Local regression (no API key)
-pnpm test:e2e # Source projects (real-provider skips)
-pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts # Single spec
-pnpm test:e2e --project=electron --debug # Debug; report: pnpm playwright show-report
+pnpm build
+pnpm test:e2e --project=electron
+pnpm test:e2e --project=electron tests/e2e/specs/tools.spec.ts
+pnpm test:e2e --project=electron --debug
+pnpm exec playwright show-report
 ```
 
-Config: [playwright.config.ts](../../playwright.config.ts) (sequential because
-tests share foreground window focus). Composer copy and paste use synthetic
-clipboard events with isolated data to preserve the user's OS clipboard.
-The `E2E / <os>` matrix in [ci.yml](../../.github/workflows/ci.yml) runs source
-regression on Windows/macOS. [release.yml](../../.github/workflows/release.yml)
-runs packaged smoke, and local packaged verification remains available through
-the command below. Paid checks run via manual
-[provider-checks.yml](../../.github/workflows/provider-checks.yml). See
-[CI procedures](../../docs/ci.md) for lint, typecheck, coverage, scope
-selection, packaging, and ad hoc signing.
+Rebuild after source changes. [Global setup](global-setup.ts) requires `out/main/index.js` even for packaged tests. It loads the root `.env` with process variables taking precedence. **An unfiltered `pnpm test:e2e` includes all registered projects, including paid checks if enabled.**
+
+[Playwright](../../playwright.config.ts) uses one worker because Electron tests share foreground focus. Defaults include a 60-second test timeout, zero retries locally and two retries in CI. [The Electron fixture](fixtures/electron.fixture.ts) creates a temporary workspace, home (`USERPROFILE` on Windows or `HOME` elsewhere) and `MICO_USER_DATA_DIR` for each test. Relaunch preserves the same storage. Read `app.window` and `app.electronApp` again after `app.relaunch()`. The initial fixture aliases still point to the old instance. Cleanup closes Electron and removes the temporary tree even on failure.
 
 ## Packaged application smoke
 
-[release.yml](../../.github/workflows/release.yml) builds the release binary,
-runs `packaged-smoke` (bundled Grep in a real workspace plus restart to verify
-SQLite persistence via loopback fixtures), and archives the smoke log. See
-[CI procedures](../../docs/ci.md) for signing, notarization, Gatekeeper/SmartScreen,
-and release policy.
+[Release](../../.github/workflows/release.yml) tests unpacked applications before publication. [Packaged smoke](specs/packaged-smoke.spec.ts) checks `app.isPackaged`, the ASAR URL, provider setup through Settings, bundled Grep and SQLite persistence across restart. Windows also opens and closes a ConPTY terminal. The macOS fixture uses a mock keychain for the ad hoc signed build. These checks leave installer execution and OS download acceptance untested.
+
+Set `MICO_E2E_EXECUTABLE_PATH` in the launching environment **before** Playwright reads its configuration. Only then is `packaged-smoke` registered. A missing binary fails launch. Run `pnpm build` first, then pick one platform.
+
+**Windows x64, PowerShell**
+
+```powershell
+pnpm exec electron-builder --win --x64 --dir --publish never
+$previousPath = $env:MICO_E2E_EXECUTABLE_PATH
+try {
+  $env:MICO_E2E_EXECUTABLE_PATH = (Resolve-Path 'dist/win-unpacked/Mico.exe').Path
+  pnpm test:e2e --project=packaged-smoke
+} finally {
+  $env:MICO_E2E_EXECUTABLE_PATH = $previousPath
+}
+```
+
+**macOS arm64**
 
 ```sh
-# macOS arm64 (Win x64: --win --x64 --dir --publish never, exe dist/win-unpacked/Mico.exe)
-pnpm build
 CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --mac --arm64 --dir --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false
 MICO_E2E_EXECUTABLE_PATH="$PWD/dist/mac-arm64/Mico.app/Contents/MacOS/Mico" pnpm test:e2e --project=packaged-smoke
 ```
 
-`packaged-smoke` registers only when `MICO_E2E_EXECUTABLE_PATH` is set; missing
-binaries fail launch, and the spec asserts `app.isPackaged`.
-
 ## Coverage and ownership
 
-| Spec | Scenarios |
+The [source specs](specs/) exercise real adapters, IPC, tools, files and SQLite against loopback services.
+
+| Spec files | Scenarios |
 | --- | --- |
-| `app-launch` | Window opens, preload security boundary, editable composer, attached launch screenshot |
-| `model-settings` | Full Settings UI provider setup, title/tool/compaction settings, model limits, thinking depth, zero temperature, and dark theme across restart |
-| `chat` | Inline `/context` report (stream/nav/restart), auto-follow (Enter and button), fenced-code geometry/scroll, stop/unfinished controls, 401 retry across restart, Retry-After stop |
-| `composer-editing` | `$` skill completion, mirror, native undo/redo, atomic word delete, IME handoff |
-| `composer-paste` | Long paste collapse, undo/redo, expanded copy, mirror (theme/resize), label guard/repair, and expanded send |
-| `markdown` | Repeated footnotes/backrefs (no external launch), wrapped list and task-item alignment |
-| `follow-ups` | Queue while streaming and nav dispatch, stop/reorder/restart/resume |
-| `mcp` | Loopback discovery, selective enable, approval, approved args at boundary, restart persistence |
-| `steering` | Applied and stopped corrections across restart, pending-approval steering |
-| `agent-activity` | Parallel research partial failure, handoff, and `RunToolProgram` read chain across restart |
-| `permissions` | Deny then keyboard-approve write, background indicator & stop |
-| `persistence` | Completed transcript and clean-EOF partial failure survive restart |
-| `sessions` | Sidebar rename and delete survive restart |
-| `architecture-owners` | Pending provider URL edit survives Native Quit before debounce |
-| `conversation-navigation` | Shortcut chat switch/drafts, settings search after rename, workspace add and project draft/history sync |
-| `tools` | Reviewed `SaveSkill` extraction, diffs/command output/viewport fit/collapse, edit kept on transient error, file/transcript restart, `$` discovery warnings/retry and skill resource read across restart |
-| `compaction` | Pending/cancel across nav, empty-summary fallback, accepted `/compact` preserving drafts and shaping post-restart requests |
-| `packaged-smoke` | Full Settings UI setup, bundled Grep, and SQLite persistence in packaged binary |
-| `real-provider` | Opt-in OpenAI-compatible and Anthropic-compatible replies via Settings UI setup |
+| [app-launch](specs/app-launch.spec.ts), [architecture-owners](specs/architecture-owners.spec.ts) | Maximized startup, platform, absence of a generic Electron bridge, composer readiness and draft flush on native quit |
+| [model-settings](specs/model-settings.spec.ts), [conversation-navigation](specs/conversation-navigation.spec.ts) | Model limits, thinking depth, dark theme, settings search, shortcuts, project selection and draft isolation |
+| [chat](specs/chat.spec.ts), [markdown](specs/markdown.spec.ts) | Context report, scrolling, fenced code, stop, retry, restart, footnotes and wrapped lists |
+| [composer-editing](specs/composer-editing.spec.ts), [composer-paste](specs/composer-paste.spec.ts) | Skill completion, IME, native undo, paste labels, mirror alignment after restoring and resizing the window, expanded copy and send |
+| [follow-ups](specs/follow-ups.spec.ts), [steering](specs/steering.spec.ts) | Ordering, navigation, stop, resume, correction receipts and pending approvals |
+| [mcp](specs/mcp.spec.ts), [permissions](specs/permissions.spec.ts) | Discovery, selective enablement, argument checks, deny, stop, session rules, command edits and model approval |
+| [tools](specs/tools.spec.ts) | Reviewed skill extraction, discovery warnings, edits, command output and scrolling |
+| [sessions](specs/sessions.spec.ts), [persistence](specs/persistence.spec.ts) | Research goals, branch isolation, rename, deletion, completed replies and unexpected stream termination |
+| [compaction](specs/compaction.spec.ts), [memory](specs/memory.spec.ts) | Summary cancellation, fallback, post-restart checkpoints and original message access for approved memory |
 
-Local regression stubs only the model over loopback HTTP (SSE, held streams,
-tool calls, errors); provider adapter, IPC, tools, filesystem, and SQLite stay
-real. Validates app behavior, not deployed endpoints.
+### Agent coverage limits
 
-- `fixtures/electron.fixture.ts`, `fixtures/local-provider.fixture.ts`: isolated lifecycle, error checks (`local-provider-errors.txt` always attached on failure and asserted empty on pass), evidence, loopback endpoint, and `seedLocalProvider` default setup (`test.use({ providerSetup: 'ui' })` for full Settings UI setup).
-- `utils/local-provider.ts`: queued foreground responses (unexpected/malformed fail); deterministic titles.
-- `utils/provider.ts`, `utils/real-provider.ts`: `seedLocalProvider` (public `window.api.providers` preload API + reload for fast fixture setup), `configureProvider` (full Settings UI setup exercised in `model-settings.spec.ts`, `packaged-smoke.spec.ts`, and `real-provider.spec.ts`), and real-endpoint config.
-- `utils/chat.ts`: waits for reply, completed action, stop, editability (first text/tool status ≠ completion).
-- `utils/appearance.ts`, `utils/edit-keys.ts`, `utils/wait-helpers.ts`, `utils/workspace.ts`: theme, edit keys, readiness, folder-chooser stub.
-- `specs/`: user scenarios; helpers never register tests.
+[Agent activity](specs/agent-activity.spec.ts) still queues legacy research and program calls. Its handoff and restart assertions do not establish end-to-end coverage for `SpawnAgent` or `RunCode`. The [Agents tab](../../src/renderer/components/chat/workspace-dock/agents-tab.test.tsx), [permission selector](../../src/renderer/components/chat/composer/composer-permission-selector.test.tsx) and [Code Mode trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.test.tsx) have focused renderer tests. Verify first-use subscriptions against a real desktop session host before claiming live IPC coverage.
 
 ## Writing scenarios
 
-Follow [docs/testing.md](../../docs/testing.md). Assert user outcomes with real
-internals; never inject replies/tool results via IPC. Verify workspace bytes
-alongside UI; stub the folder chooser only at its OS boundary.
-
-Use the default `local-provider.fixture.ts` seeding (`seedLocalProvider`) for
-scenarios that do not test provider-creation UI; opt into full Settings UI setup
-via `test.use({ providerSetup: 'ui' })` only where the Settings UI flow itself
-is under test. Do not leave unattached orphan `.screenshot(...)` calls in specs
-(only `app-launch.spec.ts`'s `testInfo.attach` smoke capture and
-`electron.fixture.ts`'s failure screenshot are kept).
-
-Queue responses before sending. Release held streams via explicit action, never
-sleep. On stop, wait for HTTP close; during Retry-After, observe past the
-deadline. `close()` ends HTTP without a terminal marker; `finish()` sends it.
-Protocol tests may assert tool results reach the provider.
-
-Use `app.window` after `app.relaunch()` (`mainWindow`/`electronApp` stay on the
-prior instance). Scope locators to named regions, accessible controls, and
-`data-slot`/test-id boundaries separating body content from reasoning/tools.
+- Use the [local provider fixture](fixtures/local-provider.fixture.ts). By default [`seedLocalProvider`](utils/provider.ts) configures the app through its public preload API and reloads. Set `test.use({ providerSetup: 'ui' })` to test Settings itself. Never inject answers or tool results through IPC.
+- [Queue responses](utils/local-provider.ts) before sending. Release held streams explicitly. `close()` ends the connection without a terminal marker and `finish()` sends one. Wait for HTTP close on stop and observe past the Retry-After deadline when testing cancellation.
+- [Chat helpers](utils/chat.ts) wait for final answer content, the copy action, a hidden Stop button and an editable composer. Locate accessible controls and named regions. Separate message content from reasoning and tools using slots and test IDs.
+- Check workspace bytes alongside visible results. Stub the [folder chooser](utils/workspace.ts) at the OS boundary. Use synthetic clipboard events to preserve the user's clipboard. Attach evidence to the report.
+- For skill discovery and containment start with [snapshot tests](../../packages/coding-agent/src/skills/snapshot.test.ts). For the settings view use [settings tests](../../src/renderer/components/settings/skills/skills-settings.test.tsx). The Electron scenarios own cross-process invocation.
 
 ## Failure evidence
 
-Electron runs outside Playwright's default fixture, so the fixture records
-[context traces](https://playwright.dev/docs/api/class-tracing) (per restart;
-passing traces deleted; no full assertion history/video) and attaches
-[screenshots](https://playwright.dev/docs/api/class-testinfo#test-info-attach),
-child stderr, and `local-provider-errors.txt` on failure.
+The fixture records context traces per launch outside the real-provider project. Passing traces are deleted. Failures can attach traces, masked screenshots, renderer errors and child stderr. There is no video or full assertion history. The local provider fixture attaches `local-provider-errors.txt` when it recorded invalid or unexpected requests.
 
-Real-provider runs never trace. Enter secrets via native input evaluation (not
-`fill(secret)`), mask password inputs in screenshots, redact the API key in
-errors, and keep credentials out of titles, assertions, and logs.
+Never trace paid checks. Use the [provider helper](utils/provider.ts) for native API key entry, mask password fields and redact credentials in diagnostics. Keep secrets out of logs, assertions and titles.
 
 ## Real provider checks
 
-Copy `.env.example` to `.env` (loaded at setup; env vars win; never commit) and
-set `MICO_E2E_API_KEY` plus `MICO_E2E_OPENAI_BASE_URL`/`MODEL` or
-`MICO_E2E_ANTHROPIC_BASE_URL`/`MODEL`. Opt in (spends credits):
+**These requests spend provider credits.** Keep opt-in flags scoped to the command. Set `MICO_E2E_API_KEY` in the environment or a gitignored `.env` using [the example](../../.env.example). One key is shared across protocols. Configure only intended endpoints. [Unconfigured protocols](utils/real-provider.ts) skip.
+
+| Protocol | Base URL | Model |
+| --- | --- | --- |
+| OpenAI-compatible | `MICO_E2E_OPENAI_BASE_URL` | `MICO_E2E_OPENAI_MODEL` |
+| Anthropic-compatible | `MICO_E2E_ANTHROPIC_BASE_URL` | `MICO_E2E_ANTHROPIC_MODEL` |
+
+The [chat smoke](specs/real-provider.spec.ts) checks for a completed nonempty reply. The following examples select only the OpenAI-compatible chat case. Replace `openai` with `anthropic` for the other endpoint.
 
 ```sh
-MICO_E2E_REAL_PROVIDER=1 pnpm test:e2e --project=real-provider
-# PowerShell: $env:MICO_E2E_REAL_PROVIDER='1'; pnpm test:e2e --project=real-provider; Remove-Item Env:MICO_E2E_REAL_PROVIDER
+MICO_E2E_REAL_PROVIDER=1 pnpm test:e2e --project=real-provider --grep "through the openai endpoint" --retries=0
 ```
 
-The chat smoke checks assert a nonempty completed reply. The memory lifecycle has a separate paid opt-in. It runs only with both flags below and a configured endpoint. Limit the invocation to one protocol and disable automatic test retries.
+```powershell
+$previousOptIn = $env:MICO_E2E_REAL_PROVIDER
+try {
+  $env:MICO_E2E_REAL_PROVIDER = '1'
+  pnpm test:e2e --project=real-provider --grep "through the openai endpoint" --retries=0
+} finally {
+  $env:MICO_E2E_REAL_PROVIDER = $previousOptIn
+}
+```
+
+The online memory lifecycle requires **both** flags. Limit the invocation to one protocol and disable retries.
 
 ```sh
 MICO_E2E_REAL_PROVIDER=1 MICO_E2E_REAL_MEMORY=1 pnpm test:e2e --project=real-provider --grep "online memory via openai" --timeout=240000 --retries=0 --output=test-results/memory-live-openai
 ```
 
-Use `anthropic` in the filter and output directory to test the other protocol. The test creates a synthetic project preference with a random identifier, checks the scope, key and quote before approval, restarts Electron, and tests recall from a new chat. A reviewer checks the original message and edits the record. Fresh chats then test the corrected value, a different workspace and absence after deletion. Read turns cannot call tools. This tests automatic recall, not explicit memory search. The report `online-memory-results.json` contains stage timings and aggregate usage without prompts, answers or credentials. This test uses a directed write prompt and exact answer matching. It does not measure spontaneous learning.
+The test checks scope, key and quote before approving a synthetic project preference. It restarts, verifies recall, checks the original message, edits the record, switches projects and verifies forgetting. Read turns disable tools. Exact answer matching measures directed writes and automatic recall. It cannot establish spontaneous learning. `online-memory-results.json` includes protocol, model, timings and aggregate usage without prompts, answers or credentials.
 
-Unconfigured protocols skip.
-CI reads `MICO_E2E_API_KEY` from the `e2e` secret and workflow vars.
-
-## Remaining coverage
-
-Not yet covered: release-installer validation, real native dialogs, attachments,
-provider discovery, broader theme/scrolling regressions. Local runs do not
-replace real-provider checks.
-
-Skill catalog tests follow [docs/testing.md](../../docs/testing.md) owners:
-`packages/coding-agent/src/skills/snapshot.test.ts` (discovery/containment),
-`src/renderer/components/settings/skills/skills-settings.test.tsx` (settings),
-and `tools.spec.ts` / `composer-editing.spec.ts` (`$` invocation).
+The manual [Provider checks workflow](../../.github/workflows/provider-checks.yml) can exercise every configured endpoint. Its protocol selector applies only to optional live context evaluations.

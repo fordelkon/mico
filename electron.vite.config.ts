@@ -17,7 +17,10 @@ export default defineConfig({
       },
       rollupOptions: {
         input: {
-          index: resolve('src/main/main.ts')
+          index: resolve('src/main/main.ts'),
+          'code-mode-worker': resolve(
+            'packages/coding-agent/src/governance/sandbox/code-mode/worker-entry.ts'
+          )
         }
       }
     }

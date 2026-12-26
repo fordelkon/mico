@@ -1,154 +1,199 @@
 ---- MODULE SubagentLifecycle ----
-\* Maps to: packages/coding-agent/src/tools/delegate-task-tool.ts (createDelegateTaskTool, SubagentWorkerStore)
-\*          packages/coding-agent/src/contracts/subagent.ts (MAX_DELEGATION_DEPTH, attenuatePermissionMode, intersectAllowedTools)
-\*          packages/coding-agent/src/tools/registry.ts (createAttenuatedChild, disableAutoClassifier)
+\* Maps to: packages/coding-agent/src/agents/orchestration/coordinator.ts (SubagentCoordinator)
+\*          packages/coding-agent/src/agents/orchestration/runner.ts (runUnifiedSubagent)
+\*          packages/coding-agent/src/agents/orchestration/budget-guard.ts (SubagentBudgetGuard)
+\*          packages/protocol/src/types/subagent.ts (MAX_DELEGATION_DEPTH, attenuateApprovalMode)
 EXTENDS Integers, FiniteSets, TLC
 
-CONSTANT MaxDepth, MaxWorkers, MaxInvocations
+CONSTANT MaxDepth, MaxWorkers, MaxActive, MaxInvocations
 
 Workers == 1..MaxWorkers
-WorkerStates == {"unused", "running", "cached", "evicted", "aborted"}
-\* Permission levels: 0 = 'default', 1 = 'acceptEdits'
+WorkerStates ==
+  {"unused", "running_fg", "running_bg", "wrapping_up", "partial_budget", "completed", "failed", "aborted"}
+ActiveStates == {"running_fg", "running_bg", "wrapping_up"}
+SettledStates == {"partial_budget", "completed", "failed", "aborted"}
+\* Monotonic privilege lattice: 0 = attenuated read-only/default, 1 = elevated writable/automatic
 PermLevels == {0, 1}
-\* Representative toolset (subset lattice for monotonic toolset attenuation)
-Tools == {"Read", "Write"}
 
 Min(a, b) == IF a <= b THEN a ELSE b
 
-VARIABLES parentPerm, parentTools, parentAutoClassify, state, depth, perm, tools, autoClassify,
-          activeRuns, invocationsLeft, parentAborted, sessionDone
-vars == <<parentPerm, parentTools, parentAutoClassify, state, depth, perm, tools, autoClassify,
-          activeRuns, invocationsLeft, parentAborted, sessionDone>>
+VARIABLES parentPerm, state, depth, perm, toolsEnabled, promoted,
+          activeRuns, invocationsLeft, shutdownRequested, sessionDone
+vars == <<parentPerm, state, depth, perm, toolsEnabled, promoted,
+          activeRuns, invocationsLeft, shutdownRequested, sessionDone>>
 
-RunningWorkers == {w \in Workers : state[w] = "running"}
+ActiveWorkers == {w \in Workers : state[w] \in ActiveStates}
+
+\* Canonical slot selection eliminates symmetric worker-ID permutations without losing any behavior.
+FirstUnused(w) ==
+  /\ state[w] = "unused"
+  /\ \A u \in Workers : u < w => state[u] # "unused"
 
 Init ==
   /\ parentPerm \in PermLevels
-  /\ parentTools \in { {"Read"}, {"Read", "Write"} }
-  /\ parentAutoClassify \in BOOLEAN
   /\ state = [w \in Workers |-> "unused"]
   /\ depth = [w \in Workers |-> 0]
   /\ perm = [w \in Workers |-> 0]
-  /\ tools = [w \in Workers |-> {}]
-  /\ autoClassify = [w \in Workers |-> FALSE]
+  /\ toolsEnabled = [w \in Workers |-> FALSE]
+  /\ promoted = [w \in Workers |-> FALSE]
   /\ activeRuns = [w \in Workers |-> 0]
   /\ invocationsLeft = MaxInvocations
-  /\ parentAborted = FALSE
+  /\ shutdownRequested = FALSE
   /\ sessionDone = FALSE
 
-\* Coordinator at depth 0 spawns a child at depth 1 with monotonic permission/tool/auto-classifier attenuation.
-SpawnFromRoot(w, reqPerm, reqTools, reqAuto) ==
+\* Coordinator at depth 0 spawns a foreground or background worker at depth 1 under global active cap.
+SpawnFromRoot(w, isBg, reqPerm) ==
   /\ ~sessionDone
-  /\ ~parentAborted
+  /\ ~shutdownRequested
   /\ invocationsLeft > 0
   /\ 1 <= MaxDepth
-  /\ state[w] \in {"unused", "evicted"}
+  /\ Cardinality(ActiveWorkers) < MaxActive
+  /\ FirstUnused(w)
   /\ activeRuns[w] = 0
+  /\ isBg \in BOOLEAN
   /\ reqPerm \in PermLevels
-  /\ reqTools \in { {"Read"}, {"Read", "Write"} }
-  /\ reqAuto \in BOOLEAN
   /\ invocationsLeft' = invocationsLeft - 1
-  /\ state' = [state EXCEPT ![w] = "running"]
+  /\ state' = [state EXCEPT ![w] = IF isBg THEN "running_bg" ELSE "running_fg"]
   /\ depth' = [depth EXCEPT ![w] = 1]
   /\ perm' = [perm EXCEPT ![w] = Min(parentPerm, reqPerm)]
-  /\ tools' = [tools EXCEPT ![w] = parentTools \cap reqTools]
-  /\ autoClassify' = [autoClassify EXCEPT ![w] = (parentAutoClassify /\ reqAuto)]
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = TRUE]
+  /\ promoted' = [promoted EXCEPT ![w] = FALSE]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 1]
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, parentAborted, sessionDone>>
+  /\ UNCHANGED <<parentPerm, shutdownRequested, sessionDone>>
 
-\* A running worker at depth < MaxDepth delegates to a nested child with further monotonic attenuation.
-SpawnNested(p, c, reqPerm, reqTools, reqAuto) ==
+\* Running worker at depth < MaxDepth delegates to a nested child under the same global active cap.
+SpawnNested(p, c, isBg, reqPerm) ==
   /\ ~sessionDone
-  /\ ~parentAborted
+  /\ ~shutdownRequested
   /\ invocationsLeft > 0
   /\ p # c
-  /\ state[p] = "running"
+  /\ state[p] \in {"running_fg", "running_bg"}
   /\ depth[p] < MaxDepth
-  /\ state[c] \in {"unused", "evicted"}
+  /\ Cardinality(ActiveWorkers) < MaxActive
+  /\ FirstUnused(c)
   /\ activeRuns[c] = 0
+  /\ isBg \in BOOLEAN
   /\ reqPerm \in PermLevels
-  /\ reqTools \in { {"Read"}, {"Read", "Write"} }
-  /\ reqAuto \in BOOLEAN
   /\ invocationsLeft' = invocationsLeft - 1
-  /\ state' = [state EXCEPT ![c] = "running"]
+  /\ state' = [state EXCEPT ![c] = IF isBg THEN "running_bg" ELSE "running_fg"]
   /\ depth' = [depth EXCEPT ![c] = depth[p] + 1]
   /\ perm' = [perm EXCEPT ![c] = Min(perm[p], reqPerm)]
-  /\ tools' = [tools EXCEPT ![c] = tools[p] \cap reqTools]
-  /\ autoClassify' = [autoClassify EXCEPT ![c] = (autoClassify[p] /\ reqAuto)]
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![c] = TRUE]
+  /\ promoted' = [promoted EXCEPT ![c] = FALSE]
   /\ activeRuns' = [activeRuns EXCEPT ![c] = 1]
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, parentAborted, sessionDone>>
+  /\ UNCHANGED <<parentPerm, shutdownRequested, sessionDone>>
 
-\* Resume a cached worker strictly when it is not currently in flight (mutual exclusion).
-ResumeWorker(w) ==
+\* Foreground-to-background promotion resolves parent await while keeping worker active in background.
+PromoteToBackground(w) ==
   /\ ~sessionDone
-  /\ ~parentAborted
-  /\ invocationsLeft > 0
-  /\ state[w] = "cached"
-  /\ activeRuns[w] = 0
-  /\ invocationsLeft' = invocationsLeft - 1
-  /\ state' = [state EXCEPT ![w] = "running"]
-  /\ activeRuns' = [activeRuns EXCEPT ![w] = 1]
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, depth, perm, tools, autoClassify, parentAborted, sessionDone>>
+  /\ ~shutdownRequested
+  /\ state[w] = "running_fg"
+  /\ state' = [state EXCEPT ![w] = "running_bg"]
+  /\ promoted' = [promoted EXCEPT ![w] = TRUE]
+  /\ UNCHANGED <<parentPerm, depth, perm, toolsEnabled, activeRuns,
+                 invocationsLeft, shutdownRequested, sessionDone>>
 
-\* Worker finishes normally and is retained in the bounded resumable worker LRU.
-CompleteWorker(w) ==
-  /\ ~parentAborted
-  /\ state[w] = "running"
-  /\ state' = [state EXCEPT ![w] = "cached"]
+\* Layer-3 soft wrap-up (100% budget or StopAgent({ mode: 'wrap_up' })): disables tools for 1 final synthesis turn.
+EnterWrapUp(w) ==
+  /\ ~sessionDone
+  /\ ~shutdownRequested
+  /\ state[w] \in {"running_fg", "running_bg"}
+  /\ state' = [state EXCEPT ![w] = "wrapping_up"]
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<parentPerm, depth, perm, promoted, activeRuns,
+                 invocationsLeft, shutdownRequested, sessionDone>>
+
+\* Final tool-free synthesis turn settles cleanly as partial_budget with full history persisted.
+SettleWrapUp(w) ==
+  /\ ~shutdownRequested
+  /\ state[w] = "wrapping_up"
+  /\ state' = [state EXCEPT ![w] = "partial_budget"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, depth, perm, tools, autoClassify, invocationsLeft, parentAborted, sessionDone>>
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
-\* Bounded LRU eviction removes only idle cached workers, never an in-flight worker.
-EvictCached(w) ==
+\* Worker finishes normally within budget.
+CompleteWorker(w) ==
+  /\ ~shutdownRequested
+  /\ state[w] \in {"running_fg", "running_bg"}
+  /\ state' = [state EXCEPT ![w] = "completed"]
+  /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
+
+\* Worker fails cleanly (persisting full history for potential SendAgent resume).
+FailWorker(w) ==
+  /\ ~shutdownRequested
+  /\ state[w] \in {"running_fg", "running_bg", "wrapping_up"}
+  /\ state' = [state EXCEPT ![w] = "failed"]
+  /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
+
+\* SendAgent resumes any settled worker strictly when not in flight and under global active cap.
+ResumeWorker(w, isBg) ==
   /\ ~sessionDone
-  /\ state[w] = "cached"
+  /\ ~shutdownRequested
+  /\ invocationsLeft > 0
+  /\ state[w] \in SettledStates
   /\ activeRuns[w] = 0
-  /\ state' = [state EXCEPT ![w] = "evicted"]
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, depth, perm, tools, autoClassify, activeRuns, invocationsLeft, parentAborted, sessionDone>>
+  /\ Cardinality(ActiveWorkers) < MaxActive
+  /\ isBg \in BOOLEAN
+  /\ invocationsLeft' = invocationsLeft - 1
+  /\ state' = [state EXCEPT ![w] = IF isBg THEN "running_bg" ELSE "running_fg"]
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = TRUE]
+  /\ activeRuns' = [activeRuns EXCEPT ![w] = 1]
+  /\ UNCHANGED <<parentPerm, depth, perm, promoted, shutdownRequested, sessionDone>>
 
-\* Parent turn aborts: stops new spawns immediately; running workers must drain before finish.
-ParentAbort ==
+\* Host shutdown / drain(): stops new spawns immediately; all fg & bg active workers must drain.
+RequestShutdown ==
   /\ ~sessionDone
-  /\ ~parentAborted
-  /\ parentAborted' = TRUE
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, state, depth, perm, tools, autoClassify, activeRuns, invocationsLeft, sessionDone>>
+  /\ ~shutdownRequested
+  /\ shutdownRequested' = TRUE
+  /\ UNCHANGED <<parentPerm, state, depth, perm, toolsEnabled, promoted,
+                 activeRuns, invocationsLeft, sessionDone>>
 
-\* Aborted running worker drains cleanly and releases its in-flight lock.
-DrainOnAbort(w) ==
-  /\ parentAborted
-  /\ state[w] = "running"
+\* Aborted running foreground, background, or wrapping-up worker drains cleanly and releases its slot.
+DrainOnShutdown(w) ==
+  /\ shutdownRequested
+  /\ state[w] \in ActiveStates
   /\ state' = [state EXCEPT ![w] = "aborted"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, depth, perm, tools, autoClassify, invocationsLeft, parentAborted, sessionDone>>
+  /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
-\* Session terminates once all running workers have settled or drained.
+\* Session terminates once all foreground and background active workers have settled or drained.
 FinishSession ==
   /\ ~sessionDone
-  /\ RunningWorkers = {}
-  /\ (parentAborted \/ invocationsLeft = 0)
+  /\ ActiveWorkers = {}
+  /\ (shutdownRequested \/ invocationsLeft = 0)
   /\ sessionDone' = TRUE
-  /\ UNCHANGED <<parentPerm, parentTools, parentAutoClassify, state, depth, perm, tools, autoClassify, activeRuns, invocationsLeft, parentAborted>>
+  /\ UNCHANGED <<parentPerm, state, depth, perm, toolsEnabled, promoted,
+                 activeRuns, invocationsLeft, shutdownRequested>>
 
 NextNoStutter ==
-  \/ (\E w \in Workers, rp \in PermLevels, rt \in { {"Read"}, {"Read", "Write"} }, ra \in BOOLEAN : SpawnFromRoot(w, rp, rt, ra))
-  \/ (\E p \in Workers, c \in Workers, rp \in PermLevels, rt \in { {"Read"}, {"Read", "Write"} }, ra \in BOOLEAN : SpawnNested(p, c, rp, rt, ra))
-  \/ (\E w \in Workers : ResumeWorker(w))
+  \/ (\E w \in Workers, bg \in BOOLEAN, rp \in PermLevels : SpawnFromRoot(w, bg, rp))
+  \/ (\E p \in Workers, c \in Workers, bg \in BOOLEAN, rp \in PermLevels : SpawnNested(p, c, bg, rp))
+  \/ (\E w \in Workers : PromoteToBackground(w))
+  \/ (\E w \in Workers : EnterWrapUp(w))
+  \/ (\E w \in Workers : SettleWrapUp(w))
   \/ (\E w \in Workers : CompleteWorker(w))
-  \/ (\E w \in Workers : EvictCached(w))
-  \/ ParentAbort
-  \/ (\E w \in Workers : DrainOnAbort(w))
+  \/ (\E w \in Workers : FailWorker(w))
+  \/ (\E w \in Workers, bg \in BOOLEAN : ResumeWorker(w, bg))
+  \/ RequestShutdown
+  \/ (\E w \in Workers : DrainOnShutdown(w))
   \/ FinishSession
 
 Terminated ==
   /\ sessionDone
-  /\ RunningWorkers = {}
+  /\ ActiveWorkers = {}
   /\ UNCHANGED vars
 
 Next == NextNoStutter \/ Terminated
 
 Fairness ==
-  /\ \A w \in Workers : WF_vars(CompleteWorker(w))
-  /\ \A w \in Workers : WF_vars(DrainOnAbort(w))
+  /\ \A w \in Workers : WF_vars(CompleteWorker(w) \/ FailWorker(w) \/ SettleWrapUp(w))
+  /\ \A w \in Workers : WF_vars(DrainOnShutdown(w))
   /\ WF_vars(FinishSession)
   /\ WF_vars(NextNoStutter)
 
@@ -156,52 +201,63 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeInvariant ==
   /\ parentPerm \in PermLevels
-  /\ parentTools \subseteq Tools
-  /\ parentAutoClassify \in BOOLEAN
   /\ invocationsLeft \in 0..MaxInvocations
-  /\ parentAborted \in BOOLEAN
+  /\ shutdownRequested \in BOOLEAN
   /\ sessionDone \in BOOLEAN
   /\ \A w \in Workers :
        /\ state[w] \in WorkerStates
        /\ depth[w] \in 0..MaxDepth
        /\ perm[w] \in PermLevels
-       /\ tools[w] \subseteq Tools
-       /\ autoClassify[w] \in BOOLEAN
+       /\ toolsEnabled[w] \in BOOLEAN
+       /\ promoted[w] \in BOOLEAN
        /\ activeRuns[w] \in {0, 1}
 
-DelegationDepthBounded ==
+GlobalActiveWorkerCap ==
+  Cardinality(ActiveWorkers) <= MaxActive
+
+DepthBounded ==
   \A w \in Workers :
     /\ depth[w] <= MaxDepth
     /\ (state[w] # "unused" => depth[w] >= 1)
 
+WrapUpDisablesTools ==
+  \A w \in Workers :
+    state[w] = "wrapping_up" => ~toolsEnabled[w]
+
 MonotonicPermissionNarrowing ==
   \A w \in Workers :
-    state[w] # "unused" =>
-      (perm[w] <= parentPerm /\ tools[w] \subseteq parentTools /\ (autoClassify[w] => parentAutoClassify))
+    state[w] # "unused" => perm[w] <= parentPerm
 
 ResumeMutualExclusion ==
   \A w \in Workers :
     /\ activeRuns[w] <= 1
-    /\ (activeRuns[w] = 1 <=> state[w] = "running")
+    /\ (activeRuns[w] = 1 <=> state[w] \in ActiveStates)
 
 TerminalInvariant ==
-  sessionDone => RunningWorkers = {}
+  sessionDone => ActiveWorkers = {}
 
 Invariants ==
   /\ TypeInvariant
-  /\ DelegationDepthBounded
+  /\ GlobalActiveWorkerCap
+  /\ DepthBounded
+  /\ WrapUpDisablesTools
   /\ MonotonicPermissionNarrowing
   /\ ResumeMutualExclusion
   /\ TerminalInvariant
 
-NoSpawnAfterAbort ==
-  [][parentAborted => invocationsLeft' = invocationsLeft]_vars
+ForegroundPromotionKeepsWorkerRunning ==
+  [][\A w \in Workers :
+      (state[w] = "running_fg" /\ state'[w] = "running_bg")
+        => (activeRuns'[w] = 1 /\ promoted'[w])]_vars
 
-AbortDrainsAllWorkers ==
-  parentAborted ~> (RunningWorkers = {})
+NoSpawnAfterShutdown ==
+  [][shutdownRequested => invocationsLeft' = invocationsLeft]_vars
+
+ShutdownDrainsFgAndBg ==
+  shutdownRequested ~> (ActiveWorkers = {})
 
 WorkersEventuallySettle ==
-  \A w \in Workers : (state[w] = "running") ~> (state[w] # "running")
+  \A w \in Workers : (state[w] \in ActiveStates) ~> (state[w] \notin ActiveStates)
 
 SessionEventuallyFinishes ==
   <>(sessionDone)

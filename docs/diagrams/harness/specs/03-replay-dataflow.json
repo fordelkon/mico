@@ -280,7 +280,7 @@
         "packages/coding-agent/src/context/provider-input.ts",
         "packages/coding-agent/src/context/observations.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
-        "packages/coding-agent/src/contracts/context-measurement.ts",
+        "packages/protocol/src/types/context-measurement.ts",
         "packages/coding-agent/src/context/smart-crusher.ts",
         "packages/coding-agent/src/context/log-crusher.ts",
         "packages/coding-agent/src/tools/fold-context-tool.ts",
@@ -637,7 +637,7 @@
         "packages/ai-providers/src/contracts.ts",
         "packages/agent-core/src/contracts.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
-        "packages/coding-agent/src/contracts/context-measurement.ts"
+        "packages/protocol/src/types/context-measurement.ts"
       ],
       "symbols": [
         "ProviderUsage",

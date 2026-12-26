@@ -7,9 +7,10 @@ import {
   type AgentSessionApprovalPolicy,
   type AgentSessionAutoCompactionOptions,
   type LocalBashSandboxMode,
-  resolveActiveBashSandbox
+  resolveActiveBashSandbox,
+  type ToolProfile
 } from '@mico/coding-agent'
-import type { EvalArm, EvalCostPricing, EvalScenario } from './types'
+import type { EvalArm, EvalCostPricing, EvalScenario, EvalSubagentOptions } from './types'
 import type {
   EtcsovgApprovalPolicyDisclosure,
   EtcsovgArmDisclosure,
@@ -20,6 +21,7 @@ import type {
   EtcsovgLayerName,
   EtcsovgObservabilityLayer,
   EtcsovgSchedulingLayer,
+  EtcsovgSubagentDisclosure,
   EtcsovgToolLayer,
   EtcsovgVerificationLayer,
   EvalDisclosureManifest,
@@ -205,6 +207,18 @@ function classifyExtensionLayer(name: string): EtcsovgLayerName {
   return 'execution'
 }
 
+function normalizeSubagentOptions(
+  options: EvalSubagentOptions | undefined
+): EtcsovgSubagentDisclosure | null {
+  if (options === undefined) return null
+  return {
+    enabled: options.enabled,
+    maxDelegationDepth: options.maxDelegationDepth ?? null,
+    maxActiveWorkers: options.maxActiveWorkers ?? null,
+    allowFork: options.allowFork ?? null
+  }
+}
+
 function normalizeAutoCompaction(
   options: AgentSessionAutoCompactionOptions | undefined
 ): EtcsovgAutoCompactionDisclosure | null {
@@ -290,8 +304,15 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
     extensionNames: extensionsByLayer.execution
   }
 
+  const effectiveToolProfile: ToolProfile =
+    arm.codeMode !== undefined || arm.subagents !== undefined
+      ? 'full'
+      : (arm.toolProfile ?? 'standard')
+
   const tool: EtcsovgToolLayer = {
-    toolProfile: arm.toolProfile ?? 'standard',
+    toolProfile: effectiveToolProfile,
+    codeMode: arm.codeMode ?? null,
+    subagents: normalizeSubagentOptions(arm.subagents),
     extensionNames: extensionsByLayer.tool
   }
 
@@ -549,6 +570,22 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
   }
   if (layer === 'tool') {
     const parts = [`profile=${arm.tool.toolProfile}`]
+    if (arm.tool.codeMode !== null) {
+      parts.push(`codeMode=${arm.tool.codeMode}`)
+    }
+    if (arm.tool.subagents !== null) {
+      const subParts = [`enabled=${String(arm.tool.subagents.enabled)}`]
+      if (arm.tool.subagents.maxDelegationDepth !== null) {
+        subParts.push(`depth=${arm.tool.subagents.maxDelegationDepth}`)
+      }
+      if (arm.tool.subagents.maxActiveWorkers !== null) {
+        subParts.push(`workers=${arm.tool.subagents.maxActiveWorkers}`)
+      }
+      if (arm.tool.subagents.allowFork !== null) {
+        subParts.push(`fork=${String(arm.tool.subagents.allowFork)}`)
+      }
+      parts.push(`subagents={${subParts.join(',')}}`)
+    }
     if (arm.tool.extensionNames.length > 0) {
       parts.push(`ext=[${arm.tool.extensionNames.join(',')}]`)
     }
@@ -700,6 +737,7 @@ export {
   type EtcsovgLayerName,
   type EtcsovgObservabilityLayer,
   type EtcsovgSchedulingLayer,
+  type EtcsovgSubagentDisclosure,
   type EtcsovgToolLayer,
   type EtcsovgVerificationLayer,
   type EvalDisclosureManifest,

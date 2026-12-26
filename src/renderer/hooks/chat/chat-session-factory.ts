@@ -1,14 +1,16 @@
 import { Chat } from '@ai-sdk/react'
 import type {
+  ApprovalMode,
   ChatMessage,
   ContextMeasurement,
-  PermissionMode,
+  SandboxMode,
   SessionRecovery,
   SteeringReceipt,
   ThinkingSelection
 } from '@mico/protocol'
 import { desktopApi } from '@renderer/api'
 import { ElectronChatTransport } from '@renderer/services/ai-transport/electron-chat-transport'
+import { getSessionModes } from '@renderer/stores'
 import type { Conversation, MicoUIMessage } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
@@ -25,7 +27,8 @@ import type { ChatCompactionsStore, ChatResponseUpdate } from './use-chat-activi
 type SessionRequestConfig = {
   modelEntryId: string | null
   thinkingEffort: ThinkingSelection | null
-  permissionMode: PermissionMode
+  sandboxMode: SandboxMode
+  approvalMode: ApprovalMode
 }
 
 type ChatSessionView = {
@@ -50,7 +53,8 @@ type ChatSession = {
   modelEntryId: string | null
   thinkingEffort: ThinkingSelection | null
   project: WorkspaceProject | null
-  permissionMode: PermissionMode
+  sandboxMode: SandboxMode
+  approvalMode: ApprovalMode
   recovery?: SessionRecovery | null
   recoveryRevision?: number
   recoveryNeedsRefresh?: boolean
@@ -112,7 +116,8 @@ function toSessionView(instance: ChatSession): ChatSessionView {
     requestConfig: {
       modelEntryId: instance.modelEntryId,
       thinkingEffort: instance.thinkingEffort,
-      permissionMode: instance.permissionMode
+      sandboxMode: instance.sandboxMode,
+      approvalMode: instance.approvalMode
     }
   }
 }
@@ -200,7 +205,13 @@ function createChatSessionInstance(
     },
     getRetryRunId: () => sessionsMap.get(conversationId)?.recovery?.runId,
     getThinkingEffort: () => sessionsMap.get(conversationId)?.thinkingEffort ?? 'default',
-    getPermissionMode: () => sessionsMap.get(conversationId)?.permissionMode ?? 'default',
+    getExecutionModes: () => {
+      const instance = sessionsMap.get(conversationId)
+      return getSessionModes(conversationId, {
+        sandboxMode: instance?.sandboxMode ?? 'workspace-write',
+        approvalMode: instance?.approvalMode ?? 'ask'
+      })
+    },
     onStatusChange: (status) => {
       const currentResponse = getResponse(conversationId)
       if (

@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { createServer } from 'vite'
+import { runCodeModeOffline } from './code-mode-offline.mjs'
 import { runContextLive } from './context-live.mjs'
 import { runContextOffline } from './context-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
@@ -270,6 +271,12 @@ function selectSuiteScenarios(evalMod, suite, requestedIds) {
   if (suite === 'stamina-curve') {
     return evalMod.selectEvalScenarios(requestedIds, evalMod.STAMINA_CURVE_EVAL_SCENARIOS)
   }
+  if (suite === 'multi-agent') {
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.MULTI_AGENT_EVAL_SCENARIOS)
+  }
+  if (suite === 'code-mode') {
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.CODE_MODE_EVAL_SCENARIOS)
+  }
   return evalMod.selectEvalScenarios(requestedIds)
 }
 
@@ -445,6 +452,18 @@ async function main() {
       }
       return
     }
+    if (args.suite === 'code-mode-offline') {
+      const report = await runCodeModeOffline(codingMod)
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'code-mode-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      return
+    }
     if (args.suite === 'mcp-offline') {
       const mcpToolsMod = await server.ssrLoadModule(
         '/packages/coding-agent/src/tools/mcp-tools.ts'
@@ -484,7 +503,8 @@ async function main() {
           memory: memoryMod,
           memoryDbMod
         }),
-        mcp: await runMcpOffline(codingMod, mcpToolsMod)
+        mcp: await runMcpOffline(codingMod, mcpToolsMod),
+        codeMode: await runCodeModeOffline(codingMod)
       }
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {

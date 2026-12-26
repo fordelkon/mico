@@ -1,10 +1,29 @@
-import { ProjectIdSchema, SessionIdSchema, SessionTitleSchema } from '@mico/protocol/schemas'
+import {
+  ApprovalModeSchema,
+  ProjectIdSchema,
+  SandboxModeSchema,
+  SessionIdSchema,
+  SessionTitleSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const CreateSessionRequestSchema = z.object({
   title: SessionTitleSchema,
-  projectId: ProjectIdSchema.optional()
+  projectId: ProjectIdSchema.optional(),
+  sandboxMode: SandboxModeSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional()
 })
+
+const SetSessionExecutionModesRequestSchema = z
+  .strictObject({
+    sessionId: SessionIdSchema,
+    sandboxMode: SandboxModeSchema.optional(),
+    approvalMode: ApprovalModeSchema.optional()
+  })
+  .refine(
+    (value) => value.sandboxMode !== undefined || value.approvalMode !== undefined,
+    'Specify at least one execution mode to update.'
+  )
 
 /**
  * Durable terminal outcome of one manual summary. `accepted` carries the
@@ -23,10 +42,13 @@ const CompactionRequestSchema = z.strictObject({
 })
 
 type CompactionOutcome = z.output<typeof CompactionOutcomeSchema>
+type SetSessionExecutionModesRequest = z.output<typeof SetSessionExecutionModesRequestSchema>
 
 export {
   type CompactionOutcome,
   CompactionOutcomeSchema,
   CompactionRequestSchema,
-  CreateSessionRequestSchema
+  CreateSessionRequestSchema,
+  type SetSessionExecutionModesRequest,
+  SetSessionExecutionModesRequestSchema
 }

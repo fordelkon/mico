@@ -1,16 +1,40 @@
 import {
+  APPROVAL_GRANT_MATCHERS,
+  APPROVAL_GRANT_SCOPES,
+  APPROVAL_MODES,
   COMMAND_INTENTS,
   type JsonObject,
   type JsonValue,
+  OS_SANDBOX_BACKENDS,
   PERMISSION_SESSION_RULE_SCOPES,
+  SANDBOX_MODES,
+  SANDBOX_NETWORK_POLICIES,
   TOOL_PERMISSION_STATES,
   type ToolPermissionData
 } from '@mico/protocol'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SHA256_RE = /^[a-f0-9]{64}$/
 const MAX_JSON_DEPTH = 32
 const FOLLOW_UP_PREFIX = 'follow-up:'
 const SESSION_RULE_KEYS = new Set(['scope', 'value', 'label'])
+const SUGGESTED_GRANT_KEYS = new Set([
+  'scope',
+  'matcherKind',
+  'matcherValue',
+  'label',
+  'schemaDigest'
+])
+const CONTAINMENT_KEYS = new Set([
+  'backend',
+  'active',
+  'networkPolicy',
+  'writableRoots',
+  'degradedReason'
+])
+const SUBAGENT_ORIGIN_KEYS = new Set(['subagentRunId', 'workerId', 'role'])
+const CLASSIFIER_VERDICT_KEYS = new Set(['decision', 'rationale'])
+const CLASSIFIER_VERDICT_DECISIONS = ['escalate', 'deny'] as const
 
 function isStringTag<T>(value: T): boolean {
   return Object.prototype.toString.call(value) === '[object String]'
@@ -146,6 +170,28 @@ function decodeToolPermissionData<T>(raw: T): ToolPermissionData | undefined {
     result.suggestedSessionRule = { scope, value, label }
   }
 
+  if (record.suggestedGrant !== undefined) {
+    if (!isJsonObject(record.suggestedGrant)) return undefined
+    for (const key of Object.keys(record.suggestedGrant)) {
+      if (!SUGGESTED_GRANT_KEYS.has(key)) return undefined
+    }
+    const scope = readEnum(record.suggestedGrant.scope, APPROVAL_GRANT_SCOPES)
+    const matcherKind = readEnum(record.suggestedGrant.matcherKind, APPROVAL_GRANT_MATCHERS)
+    const matcherValue = readString(record.suggestedGrant.matcherValue, {
+      trim: true,
+      min: 1,
+      max: 512
+    })
+    const label = readString(record.suggestedGrant.label, { trim: true, min: 1, max: 160 })
+    if (!scope || !matcherKind || !matcherValue || !label) return undefined
+    result.suggestedGrant = { scope, matcherKind, matcherValue, label }
+    if (record.suggestedGrant.schemaDigest !== undefined) {
+      const schemaDigest = readString(record.suggestedGrant.schemaDigest, { pattern: SHA256_RE })
+      if (!schemaDigest) return undefined
+      result.suggestedGrant.schemaDigest = schemaDigest
+    }
+  }
+
   if (record.allowEditInput !== undefined) {
     if (record.allowEditInput !== true && record.allowEditInput !== false) return undefined
     result.allowEditInput = record.allowEditInput
@@ -158,6 +204,94 @@ function decodeToolPermissionData<T>(raw: T): ToolPermissionData | undefined {
     const target = readString(record.mcp.target, { min: 1, max: 4096 })
     if (!serverId || !serverName || !target) return undefined
     result.mcp = { serverId, serverName, target }
+    if (record.mcp.schemaDigest !== undefined) {
+      const schemaDigest = readString(record.mcp.schemaDigest, { pattern: SHA256_RE })
+      if (!schemaDigest) return undefined
+      result.mcp.schemaDigest = schemaDigest
+    }
+  }
+
+  if (record.sandboxMode !== undefined) {
+    const sandboxMode = readEnum(record.sandboxMode, SANDBOX_MODES)
+    if (sandboxMode === undefined) return undefined
+    result.sandboxMode = sandboxMode
+  }
+
+  if (record.approvalMode !== undefined) {
+    const approvalMode = readEnum(record.approvalMode, APPROVAL_MODES)
+    if (approvalMode === undefined) return undefined
+    result.approvalMode = approvalMode
+  }
+
+  if (record.containment !== undefined) {
+    if (!isJsonObject(record.containment)) return undefined
+    for (const key of Object.keys(record.containment)) {
+      if (!CONTAINMENT_KEYS.has(key)) return undefined
+    }
+    const backend = readEnum(record.containment.backend, OS_SANDBOX_BACKENDS)
+    const active = record.containment.active
+    const networkPolicy = readEnum(record.containment.networkPolicy, SANDBOX_NETWORK_POLICIES)
+    if (!backend || (active !== true && active !== false) || !networkPolicy) return undefined
+    result.containment = { backend, active, networkPolicy }
+    if (record.containment.writableRoots !== undefined) {
+      if (
+        !Array.isArray(record.containment.writableRoots) ||
+        record.containment.writableRoots.length > 64
+      ) {
+        return undefined
+      }
+      const writableRoots: string[] = []
+      for (const entry of record.containment.writableRoots) {
+        const root = readString(entry, { min: 1, max: 1024 })
+        if (!root) return undefined
+        writableRoots.push(root)
+      }
+      result.containment.writableRoots = writableRoots
+    }
+    if (record.containment.degradedReason !== undefined) {
+      const degradedReason = readString(record.containment.degradedReason, {
+        trim: true,
+        min: 1,
+        max: 512
+      })
+      if (!degradedReason) return undefined
+      result.containment.degradedReason = degradedReason
+    }
+  }
+
+  if (record.sourceSubagent !== undefined) {
+    if (!isJsonObject(record.sourceSubagent)) return undefined
+    for (const key of Object.keys(record.sourceSubagent)) {
+      if (!SUBAGENT_ORIGIN_KEYS.has(key)) return undefined
+    }
+    const subagentRunId = readString(record.sourceSubagent.subagentRunId, {
+      trim: true,
+      min: 1,
+      max: 128
+    })
+    const workerId = readString(record.sourceSubagent.workerId, { trim: true, min: 1, max: 128 })
+    const role = readString(record.sourceSubagent.role, { trim: true, min: 1, max: 64 })
+    if (!subagentRunId || !workerId || !role) return undefined
+    result.sourceSubagent = { subagentRunId, workerId, role }
+  }
+
+  if (record.classifierVerdict !== undefined) {
+    if (!isJsonObject(record.classifierVerdict)) return undefined
+    for (const key of Object.keys(record.classifierVerdict)) {
+      if (!CLASSIFIER_VERDICT_KEYS.has(key)) return undefined
+    }
+    const decision = readEnum(record.classifierVerdict.decision, CLASSIFIER_VERDICT_DECISIONS)
+    if (!decision) return undefined
+    result.classifierVerdict = { decision }
+    if (record.classifierVerdict.rationale !== undefined) {
+      const rationale = readString(record.classifierVerdict.rationale, {
+        trim: true,
+        min: 1,
+        max: 1000
+      })
+      if (!rationale) return undefined
+      result.classifierVerdict.rationale = rationale
+    }
   }
 
   return result

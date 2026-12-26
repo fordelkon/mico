@@ -313,7 +313,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     }
   })
 
-  it('user sets deny-all or acceptEdits approval when mutating tools run, then authorization policy is enforced', async () => {
+  it('user sets deny-all or Auto approval when mutating tools run, then authorization policy is enforced', async () => {
     const cwd = await createTemporaryWorkspace('mico-min-approval-')
     await writeFile(join(cwd, 'file.txt'), 'original\n', 'utf8')
 
@@ -343,34 +343,35 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     }
 
     const approvalCalls: string[] = []
-    const acceptEditsProvider = createFauxChatProvider({
+    const autoProvider = createFauxChatProvider({
       responses: [
         fauxResponse([
           fauxToolCall('Write', { file_path: 'file.txt', content: 'accepted\n' }, 'c-write-2'),
-          fauxToolCall('Bash', { command: 'echo blocked' }, 'c-bash-2')
+          fauxToolCall('Bash', { command: 'echo blocked > blocked.txt' }, 'c-bash-2')
         ]),
-        fauxResponse('Finished with acceptEdits.')
+        fauxResponse('Finished with Auto.')
       ]
     })
-    const acceptEditsSession = await createAgentSession({
+    const autoSession = await createAgentSession({
       ...minimalPreset,
-      provider: acceptEditsProvider,
+      provider: autoProvider,
       cwd,
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       approval: async (request) => {
         approvalCalls.push(request.toolName)
         return false
       }
     })
     try {
-      const acceptResult = await acceptEditsSession.prompt('Write and run bash')
+      const acceptResult = await autoSession.prompt('Write and run bash')
       expect(approvalCalls).toEqual(['Bash'])
       expect(acceptResult.toolTraces[0]?.isError).toBe(false)
       expect(acceptResult.toolTraces[1]?.isError).toBe(true)
       expect(acceptResult.toolTraces[1]?.errorKind).toBe('denied')
+      await expect(access(join(cwd, 'blocked.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(cwd, 'file.txt'), 'utf8')).toBe('accepted\n')
     } finally {
-      await acceptEditsSession.dispose()
+      await autoSession.dispose()
     }
   })
 

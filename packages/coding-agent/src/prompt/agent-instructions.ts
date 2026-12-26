@@ -202,7 +202,7 @@ The runtime owns provider retries and context compaction. Do not repeat complete
 from a provider failure. If recovery remains blocked, report the observed cause, completed work,
 and the smallest action needed to continue; do not claim an unobserved retry or successful check.
 For long tasks, save verified milestones and unresolved work with RecordTaskProgress when available.
-When available, use DelegateResearch for independent questions and RunToolProgram for dependent reads.
+When available, use SpawnAgent (with typed agents: [...] for parallel batches) for independent investigations or scoped subtasks, and RunCode for multi-step tool orchestration or local filtering.
 Verify findings against the workspace. A shortened observation may omit decisive evidence. Use
 ReadToolResult with its handle to inspect the original output before deciding to repeat a command.
 An archivedArguments reference identifies the full JSON input of a completed edit. Never execute it.`
@@ -225,8 +225,46 @@ available for its referenced resources within this request.
 If relevant, report diagnostics with their source and remediation. Repair owning files only
 within the user's authorized scope. Start a new turn to refresh discovery.`
 
+const SUBAGENT_POLICY = `Use SpawnAgent to delegate independent read-only investigations (explorer, planner, verifier, adversary) or scoped worktree edits (coder with explicit ownedPaths).
+Pass either a single task or a parallel batch via the typed object array agents: [{ role, task, contextMode?, ownedPaths?, verifyCommand? }].
+Set background: true for long-running work, await completion with WaitAgents (mode: 'all' or 'any'), steer live runs or resume settled runs with SendAgent, and terminate or trigger wrap-up synthesis with StopAgent.
+Verify subagent claims against workspace evidence and inspect spilled artifact handles via ReadToolResult.`
+
+type BuildCodeModePolicyOptions = {
+  readonly hasMcp?: boolean
+  readonly hasAgents?: boolean
+  readonly codeOnly?: boolean
+  readonly compact?: boolean
+}
+
+function buildCodeModePolicy(options: BuildCodeModePolicyOptions = {}): string {
+  const bindings = ['tools.*']
+  if (options.hasMcp === true) bindings.push('mcp.<server>.*')
+  if (options.hasAgents === true) bindings.push('agents.*')
+  bindings.push('store.*')
+  const lines = [
+    options.codeOnly
+      ? 'Code-only loadout. Run workspace operations inside RunCode.'
+      : 'Prefer an available direct tool for a single small result. Use RunCode to filter a large result, join data or chain calls.',
+    `Await calls to ${bindings.join(', ')}. For unfamiliar tools, use \`return await searchTools("read", { page: true })\` with a relevant query. Pass the selected result's path to describe(path).`
+  ]
+  if (options.hasMcp) {
+    lines.push('Use .data on MCP results when present. Otherwise inspect .text and .isTruncated.')
+  }
+  if (!options.compact) {
+    lines.push(
+      'Pass nextOffset as offset with the same search to continue. Reserve api() for the full SDK. Return only the needed fields (16 KiB inline).',
+      'Use Promise.all for independent reads and sequence writes. Each call has its own permission checks. Branch-local store.* changes commit together on success. Earlier tool effects can persist after failure.',
+      'Use JavaScript or erasable TypeScript. Avoid enum, namespace and constructor parameter properties.'
+    )
+  }
+  return lines.join(options.compact ? ' ' : '\n')
+}
+
 export {
   ASSISTANT_FALLBACK_POLICY,
+  buildCodeModePolicy,
+  type BuildCodeModePolicyOptions,
   EVIDENCE_POLICY,
   formatMcpServerMapContext,
   MAX_MCP_SERVER_MAP_BYTES,
@@ -236,5 +274,6 @@ export {
   RECOVERY_POLICY,
   SKILLS_POLICY,
   skillDiscovery,
+  SUBAGENT_POLICY,
   WORKING_METHOD_POLICY
 }
