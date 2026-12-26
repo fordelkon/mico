@@ -121,12 +121,22 @@ function Distribution({
   )
 }
 
-function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
+function UsageReport({
+  rows,
+  periodStatus
+}: {
+  rows: UsageRow[]
+  periodStatus: React.ReactNode
+}): React.JSX.Element {
   const [group, setGroup] = React.useState<'model' | 'workspace'>('model')
 
   if (rows.length === 0) {
     return (
-      <SettingsSectionCard anchorId="settings-usage-overview" title="Activity">
+      <SettingsSectionCard
+        action={periodStatus}
+        anchorId="settings-usage-overview"
+        title="Activity"
+      >
         <Empty className="rounded-none border-0 bg-transparent py-8" ink={false}>
           <EmptyHeader>
             <EmptyTitle>No runs in this period</EmptyTitle>
@@ -185,6 +195,7 @@ function UsageReport({ rows }: { rows: UsageRow[] }): React.JSX.Element {
   return (
     <>
       <SettingsSectionCard
+        action={periodStatus}
         anchorId="settings-usage-overview"
         title="Activity"
         tooltip={activityTooltip}
@@ -363,6 +374,7 @@ function SessionCacheCoverage({
 
   return (
     <SettingsAdvancedDisclosure
+      revealFor={['usage-diagnostics']}
       contentClassName={cache || error ? 'p-4' : undefined}
       defaultOpen={false}
       placement="standalone"
@@ -399,10 +411,27 @@ function UsageSettings({
   activeConversationId?: string | null
 }): React.JSX.Element {
   const [period, setPeriod] = React.useState<UsagePeriod>('30')
+  const [exporting, setExporting] = React.useState(false)
   const [cacheRefreshKey, bumpCacheRefresh] = React.useReducer((value: number) => value + 1, 0)
   const state = useSystemSettings('usage', period)
-  const current =
-    state.data?.kind === 'usage' && state.data.period === period ? state.data : undefined
+  const report = state.data?.kind === 'usage' ? state.data : undefined
+  const isCurrent = report?.period === period
+  const periodStatus =
+    report && !isCurrent ? (
+      <span className="text-xs text-text-secondary" role="status">
+        Showing {periods.find((item) => item.value === report.period)?.label.toLowerCase()}
+        {state.busy ? ' · Updating…' : ''}
+      </span>
+    ) : null
+
+  const exportReport = async (): Promise<void> => {
+    setExporting(true)
+    try {
+      await state.run({ action: 'export-usage', period }, 'Usage report exported.')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const handleRefresh = (): void => {
     state.reload()
@@ -415,7 +444,7 @@ function UsageSettings({
         <>
           <RadioSelect
             aria-label="Usage period"
-            disabled={state.busy}
+            disabled={exporting}
             ink={false}
             onValueChange={setPeriod}
             options={periods}
@@ -436,24 +465,16 @@ function UsageSettings({
       title="Usage"
     >
       <SystemFeedback state={state} />
-      {current ? (
-        <UsageReport rows={current.rows} />
-      ) : state.busy && state.data && !state.error ? (
-        <SettingsSectionCard aria-label="Loading usage" padded={false}>
-          <SettingsRowsSkeleton label="Loading usage" />
-        </SettingsSectionCard>
-      ) : null}
-      {current && current.rows.length > 0 ? (
+      {report ? <UsageReport periodStatus={periodStatus} rows={report.rows} /> : null}
+      {report && report.rows.length > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-40 flex-1 text-xs text-text-secondary">
             Includes model names, workspace folder names, and usage counts.
           </p>
           <Button
-            disabled={state.busy}
+            disabled={state.busy || !isCurrent}
             ink={false}
-            onClick={() =>
-              void state.run({ action: 'export-usage', period }, 'Usage report exported.')
-            }
+            onClick={() => void exportReport()}
             size="sm"
             variant="outline"
           >

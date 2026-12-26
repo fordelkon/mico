@@ -101,6 +101,7 @@ function NetworkForm({
                 disabled={busy}
                 emptyStartValue={emptyStartValue}
                 id={inputId}
+                invalidMessage="Enter a whole number from 1 to 3,600 or leave blank for the default."
                 max={3600}
                 min={1}
                 nullable
@@ -115,6 +116,7 @@ function NetworkForm({
         })}
 
         <SettingsAdvancedDisclosure
+          revealFor={['network-timeouts']}
           customizedCount={retryCustomizedCount}
           onReset={() => void commit({ ...saved, retry: { ...DEFAULT_TIMEOUTS.retry } })}
           resetDisabled={busy}
@@ -141,6 +143,7 @@ function NetworkForm({
               coarseStep={5}
               disabled={busy}
               id="network-retry-attempts"
+              invalidMessage="Enter a whole number from 1 to 10."
               max={10}
               min={1}
               onCommit={(next) => {
@@ -174,6 +177,7 @@ function NetworkForm({
                 coarseStep={1000}
                 disabled={busy}
                 id="network-retry-delay"
+                invalidMessage="Enter a whole number from 0 to 30,000."
                 max={30_000}
                 min={0}
                 onCommit={(next) => {

@@ -98,7 +98,11 @@ function DataSettings(): React.JSX.Element {
             title="Backups & cache"
           >
             <SettingsRow
-              help="Save an unencrypted backup of your conversations and history to a local folder."
+              help={
+                data.sessions
+                  ? 'Save an unencrypted backup of your conversations and history to a local folder.'
+                  : 'No conversations to back up yet. Start a chat to create a backup.'
+              }
               title="Conversation backup"
             >
               <Button
@@ -116,7 +120,11 @@ function DataSettings(): React.JSX.Element {
             </SettingsRow>
 
             <SettingsRow
-              help="Clear cached web resources. Your conversations and settings stay on this device."
+              help={
+                data.cacheBytes
+                  ? 'Clear cached web resources. Your conversations and settings stay on this device.'
+                  : 'The web cache is empty.'
+              }
               title="Web cache"
             >
               <AlertDialog>

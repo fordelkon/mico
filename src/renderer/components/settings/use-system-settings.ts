@@ -20,6 +20,7 @@ function useSystemSettings(page: Page, period: UsagePeriod = '30') {
     setPrevKey(requestKey)
     setBusy(true)
     setError('')
+    setNotice('')
   }
 
   React.useEffect(() => {
