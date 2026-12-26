@@ -11,6 +11,7 @@ type FollowUpQueueView = {
   paused: boolean
   busy: boolean
   editingId?: string
+  editingDraft?: { read: () => string; write: (text: string) => void }
   error?: string
   add: (text: string, onRecovered?: () => void) => Promise<boolean>
   edit: (id?: string) => void
@@ -27,6 +28,7 @@ class FollowUpQueue {
   private paused: boolean
   private busy = false
   private editingId?: string
+  private editingDraft?: FollowUpQueueView['editingDraft']
   private error?: string
   private sending?: string
   private needsRefresh = false
@@ -59,9 +61,21 @@ class FollowUpQueue {
   }
 
   private readonly edit = (id?: string): void => {
-    if (this.busy || (id !== undefined && !this.items.some((item) => item.id === id))) return
-    if (this.editingId === id) return
+    if (this.busy || this.editingId === id) return
+    const item = this.items.find((item) => item.id === id)
+    if (id !== undefined && !item) return
     this.editingId = id
+    // The session outlives the editor. Keep unsaved text here without publishing
+    // a workspace update on every keystroke or writing to the durable queue.
+    let draft = item?.text ?? ''
+    this.editingDraft = item
+      ? {
+          read: () => draft,
+          write: (text) => {
+            draft = text
+          }
+        }
+      : undefined
     this.notify()
   }
 
@@ -97,6 +111,7 @@ class FollowUpQueue {
       paused: this.paused,
       busy: this.busy,
       editingId: this.editingId,
+      editingDraft: this.editingDraft,
       error: this.error,
       add: this.add,
       edit: this.edit,
@@ -170,8 +185,10 @@ class FollowUpQueue {
         this.paused = true
         return false
       }
-      if (request.action === 'edit' || !this.items.some((item) => item.id === this.editingId))
+      if (request.action === 'edit' || !this.items.some((item) => item.id === this.editingId)) {
         this.editingId = undefined
+        this.editingDraft = undefined
+      }
       return true
     } catch {
       this.error = 'Could not confirm the queue. Refresh it before continuing.'

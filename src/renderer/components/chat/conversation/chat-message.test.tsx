@@ -25,6 +25,28 @@ function renderAssistantMessage(
 }
 
 describe('ChatMessage', () => {
+  it('user copies a message when clipboard access fails, then a retry replaces the error with confirmation', async () => {
+    const user = userEvent.setup()
+    // Model a temporary failure at the browser clipboard boundary.
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('Access denied'))
+      .mockResolvedValueOnce()
+    render(
+      <ChatMessage
+        isStreaming={false}
+        message={{ id: 'question', role: 'user', parts: [{ type: 'text', text: 'What changed?' }] }}
+      />
+    )
+    const copy = screen.getByRole('button', { name: 'Copy message' })
+    await user.click(copy)
+    expect(await screen.findByRole('status')).toHaveTextContent(/could not copy/i)
+    await user.click(copy)
+    expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith('What changed?')
+  })
+
   it('user stops a partial reply when cancellation settles, then the preserved answer is marked stopped without completion actions', () => {
     render(
       <ChatMessage

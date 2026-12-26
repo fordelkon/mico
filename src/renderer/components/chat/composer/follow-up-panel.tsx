@@ -321,7 +321,7 @@ function QueueRow({
 }
 
 function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.JSX.Element {
-  const [text, setText] = React.useState(item.text)
+  const [text, setText] = React.useState(() => queue.editingDraft?.read() ?? item.text)
   const trimmed = text.trim()
   const command = readLocalCommand(trimmed)
   const issue = !trimmed
@@ -347,7 +347,10 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         ref={focusEditor}
         disabled={queue.busy}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          queue.editingDraft?.write(event.target.value)
+          setText(event.target.value)
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
           if (event.key === 'Escape') {

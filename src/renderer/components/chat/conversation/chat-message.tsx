@@ -67,7 +67,7 @@ function ChatMessageComponent({
   pendingLabel,
   showActions = false
 }: ChatMessageProps): React.JSX.Element {
-  const [copyState, setCopyState] = React.useState<'idle' | 'copied'>('idle')
+  const [copyState, setCopyState] = React.useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
   const [partsCache] = React.useState(createAssistantPartsCache)
   const isUser = message.role === 'user'
   const assistantBlocks = React.useMemo(
@@ -112,18 +112,52 @@ function ChatMessageComponent({
 
   // Keep copy confirmation transient so repeated copies retain clear feedback.
   React.useEffect(() => {
-    if (copyState !== 'copied') return
+    if (copyState !== 'copied' && copyState !== 'failed') return
 
     const timeoutId = window.setTimeout(() => setCopyState('idle'), 2_000)
     return () => window.clearTimeout(timeoutId)
   }, [copyState])
 
-  const handleCopy = React.useCallback((): void => {
-    void navigator.clipboard.writeText(copyText).then(
-      () => setCopyState('copied'),
-      () => setCopyState('idle')
-    )
-  }, [copyText])
+  const handleCopy = async (): Promise<void> => {
+    if (copyState === 'copying') return
+    setCopyState('copying')
+    try {
+      await navigator.clipboard.writeText(copyText)
+      setCopyState('copied')
+    } catch {
+      setCopyState('failed')
+    }
+  }
+  const copyAction = canCopy && (
+    <>
+      <IconTooltipButton
+        className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+        icon={
+          <IconSwap
+            from={<CopyIcon aria-hidden="true" />}
+            state={copyState === 'copied' ? 'to' : 'from'}
+            to={<CheckIcon aria-hidden="true" className="text-success" />}
+          />
+        }
+        ink={false}
+        label="Copy message"
+        size="icon-xs"
+        tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
+        onClick={() => void handleCopy()}
+      />
+      {copyState === 'failed' && (
+        <span className="text-xs text-destructive" role="status">
+          Could not copy. Try again.
+        </span>
+      )}
+      {copyState === 'copied' && (
+        <span className="sr-only" role="status">
+          Copied
+        </span>
+      )}
+    </>
+  )
+  const hideActions = !showActions && copyState !== 'failed'
 
   return (
     <Message align={isUser ? 'end' : 'start'}>
@@ -211,27 +245,11 @@ function ChatMessageComponent({
             <MessageFooter
               className={cn(
                 '-ml-1.5 min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-ui-out motion-reduce:transition-none',
-                !showActions &&
+                hideActions &&
                   '[@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'
               )}
             >
-              {canCopy && (
-                <IconTooltipButton
-                  className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
-                  icon={
-                    <IconSwap
-                      from={<CopyIcon aria-hidden="true" />}
-                      state={copyState === 'copied' ? 'to' : 'from'}
-                      to={<CheckIcon aria-hidden="true" className="text-success" />}
-                    />
-                  }
-                  ink={false}
-                  label="Copy message"
-                  size="icon-xs"
-                  tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
-                  onClick={handleCopy}
-                />
-              )}
+              {copyAction}
               {canCopy && text ? <SpeechButton text={text} /> : null}
               {showInspectContext && onInspectContext ? (
                 <Button
@@ -259,25 +277,11 @@ function ChatMessageComponent({
             <MessageFooter
               className={cn(
                 'min-h-6 gap-0.5 text-text-tertiary transition-opacity duration-150 ease-ui-out motion-reduce:transition-none',
-                !showActions &&
+                hideActions &&
                   '[@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'
               )}
             >
-              <IconTooltipButton
-                className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
-                icon={
-                  <IconSwap
-                    from={<CopyIcon aria-hidden="true" />}
-                    state={copyState === 'copied' ? 'to' : 'from'}
-                    to={<CheckIcon aria-hidden="true" className="text-success" />}
-                  />
-                }
-                ink={false}
-                label="Copy message"
-                size="icon-xs"
-                tooltip={copyState === 'copied' ? 'Copied' : 'Copy message'}
-                onClick={handleCopy}
-              />
+              {copyAction}
             </MessageFooter>
           )
         )}
