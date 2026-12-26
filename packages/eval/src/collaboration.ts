@@ -1,4 +1,5 @@
 import type { SubagentRunRecord, SubagentStreamEvent } from '@mico/protocol'
+import { classifyFailureAttribution } from './attribution'
 import type { EvalCollaboration, EvalScenario, EvalTrialResult } from './types'
 
 const workspaceTools = new Set([
@@ -132,7 +133,7 @@ export function scoreCollaboration(
     else route = evidence.peakGrounded > 1 ? 'parallel' : 'assisted'
   }
   let outcome: EvalCollaboration['outcome'] = 'failed'
-  if (trial.failureCategory === 'provider_error' || trial.failureCategory === 'unmeasurable') {
+  if (classifyFailureAttribution(trial.failureCategory) === 'infrastructure') {
     outcome = 'blocked'
   } else if (trial.passed) {
     outcome = trial.metrics.verifiedAfterLastEdit ? 'verified' : 'unverified'

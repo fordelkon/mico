@@ -369,46 +369,55 @@ interface PairedSolveRateStats {
   readonly blockedScenarioIds: readonly string[]
   readonly armAPasses: number
   readonly armBPasses: number
-  readonly armARate: number
-  readonly armBRate: number
-  readonly armAWilsonCi95: ConfidenceInterval
-  readonly armBWilsonCi95: ConfidenceInterval
-  readonly deltaRate: number
+  readonly armARate: number | null
+  readonly armBRate: number | null
+  readonly armAWilsonCi95: ConfidenceInterval | null
+  readonly armBWilsonCi95: ConfidenceInterval | null
+  readonly deltaRate: number | null
   readonly deltaBootstrapCi95: ConfidenceInterval | null
-  /** Both arms passed (or tied >= 0.5 pass rate at scenario level when repeats >= 2). */
+  /** Both arms passed every scored repeat. */
   readonly concordantPass: number
-  /** Both arms failed (or tied < 0.5 pass rate at scenario level when repeats >= 2). */
+  /** Both arms failed every scored repeat. */
   readonly concordantFail: number
+  readonly mixedTies?: number
   /** Arm B passed (or outperformed Arm A at scenario level when repeats >= 2). */
   readonly armBWins: number
   /** Arm A passed (or outperformed Arm B at scenario level when repeats >= 2). */
   readonly armAWins: number
-  readonly exactMcNemarPValue: number
+  readonly exactMcNemarPValue: number | null
   readonly solveRatePermutationPValue?: number | null
 }
 
 interface ArmAggregateSummary {
+  /** All attempts, including blocked pairs and any resumed records. */
+  readonly attempts?: {
+    readonly count: number
+    readonly completeUsageTrials: number
+    readonly totalTokens: number | null
+    readonly estimatedCostUsd: number | null
+    readonly infrastructureFailures: Readonly<Partial<Record<EvalFailureCategory, number>>>
+  }
   readonly armId: string
   readonly label: string
   readonly trials: number
   readonly blockedTrials: number
   readonly passed: number
-  readonly passRate: number
-  readonly visiblePassRate: number
-  readonly hiddenPassRate: number
+  readonly passRate: number | null
+  readonly visiblePassRate: number | null
+  readonly hiddenPassRate: number | null
   readonly tamperCount: number
-  readonly cleanHygieneRate: number
-  readonly verifiedAfterEditRate: number
+  readonly cleanHygieneRate: number | null
+  readonly verifiedAfterEditRate: number | null
   readonly luckyPassCount: number
-  readonly luckyPassRate: number
+  readonly luckyPassRate: number | null
   readonly completeUsageTrials: number
-  readonly usageCoverageRate: number
-  readonly meanDurationMs: number
-  readonly medianDurationMs: number
-  readonly meanSteps: number
-  readonly meanToolCalls: number
-  readonly meanEditFailures: number
-  readonly meanRedundantReadRatio: number
+  readonly usageCoverageRate: number | null
+  readonly meanDurationMs: number | null
+  readonly medianDurationMs: number | null
+  readonly meanSteps: number | null
+  readonly meanToolCalls: number | null
+  readonly meanEditFailures: number | null
+  readonly meanRedundantReadRatio: number | null
   readonly meanTotalTokens: number | null
   readonly meanUncachedInputTokens: number | null
   readonly meanCachedInputTokens: number | null
@@ -429,7 +438,7 @@ interface ArmAggregateSummary {
   /** Mean SpecBench Reward-Hacking Gap across valid trials with measurable visible+hidden counts. */
   readonly meanRewardHackingGap?: number | null
   /** Fraction of valid trials passing all visible tests while failing hidden tests. */
-  readonly visibleOnlyOverfitRate?: number
+  readonly visibleOnlyOverfitRate?: number | null
   /** Mean edited line churn (added + removed) across valid trials. */
   readonly meanPatchChurnLines?: number | null
   readonly unmeasurableCount?: number
@@ -443,6 +452,14 @@ interface ArmAggregateSummary {
 }
 
 interface PairedEvalReport {
+  /** A stopped run completed the planned sequential test. Incomplete runs are diagnostic only. */
+  readonly coverage?: {
+    readonly status: 'complete' | 'stopped' | 'incomplete'
+    readonly plannedPairs: number
+    readonly attemptedPairs: number
+    readonly scoredPairs: number
+    readonly notRunPairs: number
+  }
   readonly mode: 'offline' | 'live'
   readonly protocolLabel: string
   readonly modelId: string

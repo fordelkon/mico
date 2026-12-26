@@ -94,6 +94,13 @@ interface EvalReportDiff {
   readonly tokenRatio: number | null
   readonly latencyRatio: number | null
   readonly costRatio: number | null
+  /** Number of matched pairs with both measurements for each resource. */
+  readonly resourceCoverage: {
+    readonly tokens: number
+    readonly latency: number
+    readonly cost: number
+  }
+  readonly outcome: CigLedgerOutcome
   readonly gatePassed: boolean
   readonly gateReasons: readonly string[]
   readonly selectionOptimism: EvalSelectionOptimismAssessment
@@ -237,7 +244,7 @@ function pushUnique(target: string[], seen: Set<string>, value: string): void {
 function computePairedRatio(
   pairs: readonly (readonly [EvalTrialResult, EvalTrialResult])[],
   extract: (trial: EvalTrialResult) => number | null
-): number | null {
+) {
   let baselineSum = 0
   let candidateSum = 0
   let validPairs = 0
@@ -246,14 +253,20 @@ function computePairedRatio(
     const baseVal = extract(baselineTrial)
     const candVal = extract(candidateTrial)
     if (baseVal === null || candVal === null) continue
-    if (!Number.isFinite(baseVal) || !Number.isFinite(candVal)) continue
+    if (!Number.isFinite(baseVal) || !Number.isFinite(candVal) || baseVal < 0 || candVal < 0) {
+      continue
+    }
     baselineSum += baseVal
     candidateSum += candVal
     validPairs += 1
   }
 
-  if (validPairs === 0 || baselineSum <= 0) return null
-  return candidateSum / baselineSum
+  // A partial cohort can omit precisely the trials responsible for a cost increase.
+  if (validPairs !== pairs.length || baselineSum <= 0 || !Number.isFinite(baselineSum)) {
+    return { measured: validPairs, ratio: null }
+  }
+  const ratio = candidateSum / baselineSum
+  return { measured: validPairs, ratio: Number.isFinite(ratio) ? ratio : null }
 }
 
 function assessSelectionOptimism(input: {
@@ -302,6 +315,34 @@ function assessSelectionOptimism(input: {
     lowPowerWarning,
     advisory: notes.join(' ')
   }
+}
+
+/** Apply the same outcome contract to persisted trials at both read boundaries. */
+function hasConsistentOutcome(trial: EvalTrialResult): boolean {
+  const { failureCategory, passed, grading, metrics, trajectoryCheck, faultProbeReport } = trial
+  if (!Object.hasOwn(ATTRIBUTION_BY_FAILURE_CATEGORY, failureCategory) || !grading || !metrics)
+    return false
+  if (passed !== (failureCategory === 'passed') || (!passed && metrics.luckyPass)) return false
+  if (grading.verdict !== undefined && grading.passed !== (grading.verdict === 'PASS')) return false
+  if (
+    grading.verdict === 'UNMEASURABLE' &&
+    classifyFailureAttribution(failureCategory) !== 'infrastructure'
+  )
+    return false
+  if (
+    grading.passed &&
+    (grading.visiblePassed !== true ||
+      grading.hiddenPassed !== true ||
+      grading.testTampered !== false)
+  )
+    return false
+  // Passing workspace tests is necessary but other gates can still fail the trial.
+  return (
+    !passed ||
+    (grading.passed === true &&
+      trajectoryCheck?.passed !== false &&
+      faultProbeReport?.gatePassed !== false)
+  )
 }
 
 /** An arm is eligible only when its original A/B pair has two unique, scored outcomes. */
@@ -370,9 +411,8 @@ function indexComparableTrials(
     }
     const blocked = group.find(
       (trial) =>
-        !Object.hasOwn(ATTRIBUTION_BY_FAILURE_CATEGORY, trial.failureCategory) ||
-        classifyFailureAttribution(trial.failureCategory) === 'infrastructure' ||
-        trial.passed !== (trial.failureCategory === 'passed')
+        !hasConsistentOutcome(trial) ||
+        classifyFailureAttribution(trial.failureCategory) === 'infrastructure'
     )
     if (blocked) {
       reasons.push(
@@ -403,19 +443,55 @@ function compareEvalReports(
   const gateReasons: string[] = []
   const base = indexComparableTrials(baseline, arm, 'Baseline', gateReasons)
   const next = indexComparableTrials(candidate, arm, 'Candidate', gateReasons)
-  const baseExecution = baseline.manifest?.[arm].execution
-  const nextExecution = candidate.manifest?.[arm].execution
-  const baseProtocol = baseExecution?.protocolLabel ?? baseline.protocolLabel
-  const nextProtocol = nextExecution?.protocolLabel ?? candidate.protocolLabel
+  const baseArm = baseline.manifest?.[arm]
+  const nextArm = candidate.manifest?.[arm]
+  const baseProtocol = baseArm?.execution.protocolLabel ?? baseline.protocolLabel
+  const nextProtocol = nextArm?.execution.protocolLabel ?? candidate.protocolLabel
+  const baselineModelId = baseArm?.execution.modelId ?? baseline.modelId
+  const candidateModelId = nextArm?.execution.modelId ?? candidate.modelId
   if (baseProtocol !== nextProtocol || baseline.mode !== candidate.mode) {
     gateReasons.push(
       `Use the same mode and protocol for both reports (${baseline.mode}/${baseProtocol} vs ${candidate.mode}/${nextProtocol}).`
     )
   }
+  if (baselineModelId !== candidateModelId) {
+    gateReasons.push(`Use the same model for ${arm} (${baselineModelId} vs ${candidateModelId}).`)
+  }
 
   const baseDigests = baseline.manifest?.scenarioDigests
   const nextDigests = candidate.manifest?.scenarioDigests
+  if (Boolean(baseline.manifest) !== Boolean(candidate.manifest)) {
+    gateReasons.push('Only one report has a manifest. Regenerate both reports before comparing.')
+  } else if (baseArm && nextArm) {
+    if (Boolean(baseDigests) !== Boolean(nextDigests)) {
+      gateReasons.push(
+        'Only one manifest has scenario digests. Regenerate both reports before comparing.'
+      )
+    }
+    for (const field of ['maxSteps', 'trialTimeoutMs', 'stepStallTimeoutMs'] as const) {
+      const before = baseArm.scheduling[field]
+      const after = nextArm.scheduling[field]
+      if (before !== after) {
+        gateReasons.push(
+          `Use the same ${field} for ${arm} (${before ?? 'unknown'} vs ${after ?? 'unknown'}).`
+        )
+      }
+    }
+    if (baseArm.governance.sandboxFailClosed !== nextArm.governance.sandboxFailClosed) {
+      gateReasons.push(`Use the same sandbox failure policy for ${arm}.`)
+    }
+  }
   const changedScenarios = new Set<string>()
+  if (baseArm && nextArm) {
+    for (const id of baseline.scenarioIds) {
+      const before = baseArm.scenarioOverrides?.[id]?.tool ?? baseArm.tool
+      const after = nextArm.scenarioOverrides?.[id]?.tool ?? nextArm.tool
+      if (before.faultRulesSha256 !== after.faultRulesSha256) {
+        changedScenarios.add(id)
+        gateReasons.push(`Different fault rules for ${id}. Repeat the same challenge in both runs.`)
+      }
+    }
+  }
   if (baseDigests && nextDigests) {
     for (const id of baseline.scenarioIds) {
       if (
@@ -464,6 +540,10 @@ function compareEvalReports(
   const passSeen = new Set<string>()
   const failSeen = new Set<string>()
   const matchedScenarioSet = new Set<string>()
+  const regressionSuite =
+    baseline.manifest?.suiteClass === 'regression' &&
+    candidate.manifest?.suiteClass === 'regression'
+  const verificationLosses = new Set<string>()
 
   const entries: EvalDiffTrialEntry[] = []
   let baselinePassed = 0
@@ -476,6 +556,15 @@ function compareEvalReports(
 
     const newlyLucky = !baseTrial.metrics.luckyPass && candTrial.metrics.luckyPass
     if (newlyLucky) pushUnique(newlyLuckyScenarios, luckySeen, baseTrial.scenarioId)
+    if (
+      regressionSuite &&
+      newlyLucky &&
+      baseTrial.passed &&
+      baseTrial.metrics.verifiedAfterLastEdit &&
+      candTrial.passed
+    ) {
+      verificationLosses.add(baseTrial.scenarioId)
+    }
 
     let status: EvalDiffPairStatus
     if (!baseTrial.passed && candTrial.passed) {
@@ -508,39 +597,52 @@ function compareEvalReports(
 
   const baselineSolveRate = matchedPairs.length > 0 ? baselinePassed / matchedPairs.length : 0
   const candidateSolveRate = matchedPairs.length > 0 ? candidatePassed / matchedPairs.length : 0
-  const solveRateDelta = candidateSolveRate - baselineSolveRate
+  // Subtract counts before division so an exact threshold gain stays eligible.
+  const solveRateDelta =
+    matchedPairs.length > 0 ? (candidatePassed - baselinePassed) / matchedPairs.length : 0
 
-  const tokenRatio = computePairedRatio(matchedPairs, (trial) =>
+  const tokens = computePairedRatio(matchedPairs, (trial) =>
     trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.usage.totalTokens : null
   )
-  const latencyRatio = computePairedRatio(matchedPairs, (trial) => trial.metrics.durationMs)
-  const costRatio = computePairedRatio(matchedPairs, (trial) => trial.metrics.estimatedCostUsd)
+  const latency = computePairedRatio(matchedPairs, (trial) => trial.metrics.durationMs)
+  const cost = computePairedRatio(matchedPairs, (trial) =>
+    trial.metrics.usage.usageStatus === 'complete' ? trial.metrics.estimatedCostUsd : null
+  )
 
-  if (regressedScenarios.length > 0) {
+  if (comparable && regressedScenarios.length > 0) {
     gateReasons.push(
       `Regressed ${regressedScenarios.length} scenario(s): ${regressedScenarios.join(', ')}`
     )
   }
-  if (
-    comparable &&
-    tokenRatio !== null &&
-    tokenRatio > maxTokenMultiplier &&
-    solveRateDelta < minGainForCostIncrease
-  ) {
+  if (comparable && verificationLosses.size > 0) {
     gateReasons.push(
-      `Token ratio ${tokenRatio.toFixed(2)}x exceeded ${maxTokenMultiplier.toFixed(2)}x while solve-rate delta (${(solveRateDelta * 100).toFixed(1)} pp) stayed below +${(minGainForCostIncrease * 100).toFixed(1)} pp.`
+      `Verified passes became lucky in the regression suite for ${[...verificationLosses].join(', ')}.`
     )
   }
-  if (
-    comparable &&
-    latencyRatio !== null &&
-    latencyRatio > maxLatencyMultiplier &&
-    solveRateDelta < minGainForLatencyIncrease
-  ) {
-    gateReasons.push(
-      `Latency ratio ${latencyRatio.toFixed(2)}x exceeded ${maxLatencyMultiplier.toFixed(2)}x while solve-rate delta (${(solveRateDelta * 100).toFixed(1)} pp) stayed below +${(minGainForLatencyIncrease * 100).toFixed(1)} pp.`
-    )
+  const missingEvidence: string[] = []
+  for (const [label, resource, limit, minGain] of [
+    ['Token', tokens, maxTokenMultiplier, minGainForCostIncrease],
+    ['Latency', latency, maxLatencyMultiplier, minGainForLatencyIncrease]
+  ] as const) {
+    if (!comparable || solveRateDelta >= minGain) continue
+    if (resource.ratio === null) {
+      missingEvidence.push(
+        `${label} ratio requires complete measurements and a positive baseline (${resource.measured}/${matchedPairs.length} pairs measured).`
+      )
+    } else if (resource.ratio > limit) {
+      gateReasons.push(
+        `${label} ratio ${resource.ratio.toFixed(2)}x exceeded ${limit.toFixed(2)}x while solve-rate delta (${(solveRateDelta * 100).toFixed(1)} pp) stayed below +${(minGain * 100).toFixed(1)} pp.`
+      )
+    }
   }
+  // A confirmed regression takes precedence over missing resource measurements.
+  const outcome =
+    comparable && gateReasons.length
+      ? 'rejected'
+      : !comparable || missingEvidence.length
+        ? 'inconclusive'
+        : 'accepted'
+  gateReasons.push(...missingEvidence)
 
   const minRepeats = Math.min(base.repeats, next.repeats)
   const selectionOptimism = assessSelectionOptimism({
@@ -556,8 +658,8 @@ function compareEvalReports(
     arm,
     baselineArmId: baseline[arm].armId,
     candidateArmId: candidate[arm].armId,
-    baselineModelId: baseExecution?.modelId ?? baseline.modelId,
-    candidateModelId: nextExecution?.modelId ?? candidate.modelId,
+    baselineModelId,
+    candidateModelId,
     scenarioDigestsChecked: Boolean(baseDigests && nextDigests),
     matchedPairs: matchedPairs.length,
     unmatchedBaselineTrials: base.count - matchedPairs.length,
@@ -570,10 +672,12 @@ function compareEvalReports(
     baselineSolveRate: comparable ? baselineSolveRate : null,
     candidateSolveRate: comparable ? candidateSolveRate : null,
     solveRateDelta: comparable ? solveRateDelta : null,
-    tokenRatio: comparable ? tokenRatio : null,
-    latencyRatio: comparable ? latencyRatio : null,
-    costRatio: comparable ? costRatio : null,
-    gatePassed: gateReasons.length === 0,
+    tokenRatio: comparable ? tokens.ratio : null,
+    latencyRatio: comparable ? latency.ratio : null,
+    costRatio: comparable ? cost.ratio : null,
+    resourceCoverage: { tokens: tokens.measured, latency: latency.measured, cost: cost.measured },
+    outcome,
+    gatePassed: outcome === 'accepted',
     gateReasons,
     selectionOptimism,
     baselineAttribution: summarizeAttribution(matchedPairs.map(([baseTrial]) => baseTrial)),
@@ -598,7 +702,8 @@ function formatSignedPp(delta: number): string {
 
 /** Renders a concise Markdown regression diff summary suitable for CLI or PR artifacts. */
 function formatEvalDiffMarkdown(diff: EvalReportDiff): string {
-  const verdict = diff.gatePassed ? 'PASS' : 'FAIL'
+  const verdict =
+    diff.outcome === 'inconclusive' ? 'INCONCLUSIVE' : diff.gatePassed ? 'PASS' : 'FAIL'
   const solveRate =
     diff.baselineSolveRate === null ||
     diff.candidateSolveRate === null ||
@@ -616,6 +721,7 @@ function formatEvalDiffMarkdown(diff: EvalReportDiff): string {
   ]
   if (diff.solveRateDelta !== null) {
     lines.push(
+      `- **Resource coverage**: tokens=${diff.resourceCoverage.tokens}/${diff.matchedPairs} · latency=${diff.resourceCoverage.latency}/${diff.matchedPairs} · cost=${diff.resourceCoverage.cost}/${diff.matchedPairs}`,
       `- **Resource Ratios**: tokens=${formatRatio(diff.tokenRatio)} · latency=${formatRatio(diff.latencyRatio)} · cost=${formatRatio(diff.costRatio)}`,
       `- **Attribution (S = d * q)**: baseline d=${formatPercent(diff.baselineAttribution.effectiveDeliveryRate)} q=${formatPercent(diff.baselineAttribution.conditionalQuality)} -> candidate d=${formatPercent(diff.candidateAttribution.effectiveDeliveryRate)} q=${formatPercent(diff.candidateAttribution.conditionalQuality)} (action: \`${diff.candidateAttribution.recommendedAction}\`)`,
       `- **Selection Optimism**: ${diff.selectionOptimism.advisory}`
@@ -716,6 +822,7 @@ export {
   classifyFailureAttribution,
   compareEvalReports,
   formatEvalDiffMarkdown,
+  hasConsistentOutcome,
   readCigLedger,
   summarizeAttribution
 }

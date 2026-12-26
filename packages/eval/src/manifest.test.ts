@@ -4,6 +4,8 @@ import { join } from 'node:path'
 
 import { defineExtension, resolveActiveBashSandbox, type Extension } from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CORE_EVAL_SCENARIOS } from './scenarios/core'
+import { MULTI_AGENT_DELEGATING_LEAD_PROFILE } from './scenarios/multi-agent'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import {
   buildEvalDisclosureManifest,
@@ -176,6 +178,9 @@ describe('ETCSOVG eval disclosure manifest', () => {
     ['tool', { toolProfile: 'full' }],
     ['context', { cacheRetention: 'short' }],
     ['scheduling', { maxSteps: 24 }],
+    ['scheduling', { stepStallTimeoutMs: 4_000 }],
+    ['tool', { faultRules: [{ id: 'io', toolName: 'Read', mode: 'fail_first' }] }],
+    ['governance', { sandboxFailClosed: true }],
     ['observability', { extensions: [makeExtension('custom-telemetry-tracer')] }],
     ['verification', { extensions: [makeExtension('pre-completion-verification-gate')] }],
     ['governance', { sandbox: 'auto' }]
@@ -203,6 +208,81 @@ describe('ETCSOVG eval disclosure manifest', () => {
       }
     }
   )
+
+  it('user sets suite budgets when running trials, then arm overrides take precedence', () => {
+    const manifest = buildEvalDisclosureManifest({
+      armA: { id: 'a', label: 'A' },
+      armB: { id: 'b', label: 'B', stepStallTimeoutMs: 5_000, maxSteps: 12 },
+      defaultMaxSteps: 18,
+      trialTimeoutMs: 60_000,
+      sandboxFailClosed: true,
+      protocolLabel: 'offline',
+      modelId: 'faux',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+    expect(manifest.armA.scheduling).toMatchObject({
+      maxSteps: 18,
+      trialTimeoutMs: 60_000,
+      stepStallTimeoutMs: 27_000
+    })
+    expect(manifest.armB.scheduling).toMatchObject({ maxSteps: 12, stepStallTimeoutMs: 5_000 })
+    expect(manifest.armA.governance.sandboxFailClosed).toBe(true)
+    expect(manifest.armA.context.cacheRetention).toBe('short')
+    expect(manifest.changedLayers).toEqual(['scheduling'])
+    expect(manifest.singleVariableIsolated).toBe(false)
+    expect(formatEvalManifestMarkdown(manifest)).toContain('stepStallTimeoutMs=27000')
+  })
+
+  it('user changes worker instructions when comparing arms, then hashes differ without exposing text', () => {
+    const profile = MULTI_AGENT_DELEGATING_LEAD_PROFILE
+    const manifest = buildEvalDisclosureManifest({
+      armA: makeBaseArm({ subagents: { enabled: true, profiles: [profile] } }),
+      armB: makeBaseArm({
+        id: 'candidate',
+        subagents: { enabled: true, profiles: [{ ...profile, instructions: 'Private probe' }] }
+      }),
+      protocolLabel: 'offline',
+      modelId: 'faux',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+    expect(manifest.changedLayers).toEqual(['tool'])
+    expect(manifest.singleVariableIsolated).toBe(true)
+    expect(JSON.stringify(manifest)).not.toContain('Private probe')
+  })
+
+  it('user inherits scenario settings when comparing arms, then explicit equivalents match', () => {
+    const scenario = { ...CORE_EVAL_SCENARIOS[0], discoverGuidance: true, sandbox: 'auto' as const }
+    const manifest = buildEvalDisclosureManifest({
+      armA: { id: 'a', label: 'A' },
+      armB: { id: 'b', label: 'B', discoverGuidance: true, sandbox: 'auto' },
+      scenarios: [scenario],
+      protocolLabel: 'offline',
+      modelId: 'faux',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+    expect(manifest.armA.context.discoverGuidance).toBe(true)
+    expect(manifest.armA.governance.resolvedSandbox).toBe('seatbelt')
+    expect(manifest.changedLayers).toEqual([])
+  })
+
+  it('user mixes tasks when only one inherits a sandbox, then its downgrade stays visible', () => {
+    const plain = CORE_EVAL_SCENARIOS[0]
+    const isolated = { ...plain, id: 'protected', sandbox: 'auto' as const }
+    const options = {
+      armA: { id: 'a', label: 'A' },
+      armB: { id: 'b', label: 'B', sandbox: 'none' as const },
+      protocolLabel: 'offline',
+      modelId: 'faux',
+      hostFingerprint: { ...FIXED_HOST_FINGERPRINT, activeAutoSandbox: 'none' as const }
+    }
+    const manifest = buildEvalDisclosureManifest({ ...options, scenarios: [plain, isolated] })
+    expect(manifest.changedLayers).toEqual(['governance'])
+    expect(manifest.armA.scenarioOverrides?.protected.governance?.requestedSandbox).toBe('auto')
+    expect(manifest.confoundingRisks.join(' ')).toContain('downgraded')
+    expect(formatEvalManifestMarkdown(manifest)).toContain('protected')
+    const reversed = buildEvalDisclosureManifest({ ...options, scenarios: [isolated, plain] })
+    expect(reversed.manifestHash).toBe(manifest.manifestHash)
+  })
 
   it('user compares identical arms in an A/A control when building a manifest, then zero layers change and isolation holds', () => {
     const manifest = buildEvalDisclosureManifest({
@@ -319,12 +399,30 @@ describe('ETCSOVG eval disclosure manifest', () => {
       hostFingerprint: FIXED_HOST_FINGERPRINT
     })
     expect(manifestFactory.changedLayers).toEqual(['execution'])
+    expect(manifestFactory.singleVariableIsolated).toBe(false)
     expect(manifestFactory.armA.execution.dynamicExtensionFactorySha256).not.toBe(
       manifestFactory.armB.execution.dynamicExtensionFactorySha256
     )
     expect(manifestFactory.confoundingRisks.some((risk) => /createExtensions/i.test(risk))).toBe(
       true
     )
+  })
+
+  it('user tunes compaction when both budget and retention change, then isolation fails', () => {
+    const manifest = buildEvalDisclosureManifest({
+      armA: makeBaseArm({
+        autoCompaction: { enabled: true, budgetTokens: 10_000, keepRecentTokens: 500 }
+      }),
+      armB: makeBaseArm({
+        id: 'b',
+        autoCompaction: { enabled: true, budgetTokens: 15_000, keepRecentTokens: 800 }
+      }),
+      protocolLabel: 'offline',
+      modelId: 'faux',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+    expect(manifest.singleVariableIsolated).toBe(false)
+    expect(manifest.confoundingRisks.join(' ')).toMatch(/budgetTokens.*keepRecentTokens/)
   })
 
   it('user requests auto sandbox on a host without sandbox support when building a manifest, then downgrade is disclosed', () => {
@@ -479,7 +577,7 @@ describe('ETCSOVG eval disclosure manifest', () => {
     expect(markdown).toContain('netIso=false')
   })
 
-  it('user configures codeMode or subagents on an arm when building a manifest, then toolProfile promotes to full and changes isolate to tool', () => {
+  it('user compares arms when code mode and workers change, then isolation fails', () => {
     const manifest = buildEvalDisclosureManifest({
       armA: makeBaseArm({ id: 'base', toolProfile: 'standard' }),
       armB: makeBaseArm({
@@ -499,7 +597,8 @@ describe('ETCSOVG eval disclosure manifest', () => {
     })
 
     expect(manifest.changedLayers).toEqual(['tool'])
-    expect(manifest.singleVariableIsolated).toBe(true)
+    expect(manifest.singleVariableIsolated).toBe(false)
+    expect(manifest.confoundingRisks.join(' ')).toMatch(/codeMode.*subagents/)
     expect(manifest.armA.tool.toolProfile).toBe('standard')
     expect(manifest.armA.tool.codeMode).toBeNull()
     expect(manifest.armA.tool.subagents).toBeNull()

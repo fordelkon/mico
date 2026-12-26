@@ -1,15 +1,16 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { arch, cpus, freemem, loadavg, platform, totalmem } from 'node:os'
+import { isDeepStrictEqual } from 'node:util'
 
 import {
   type ActiveBashSandbox,
   type AgentSessionApprovalPolicy,
   type AgentSessionAutoCompactionOptions,
   type LocalBashSandboxMode,
-  resolveActiveBashSandbox,
-  type ToolProfile
+  resolveActiveBashSandbox
 } from '@mico/coding-agent'
+import { resolveTrialConfig, type TrialDefaults } from './trial-config'
 import type { EvalArm, EvalCostPricing, EvalScenario, EvalSubagentOptions } from './types'
 import type {
   EtcsovgApprovalPolicyDisclosure,
@@ -76,18 +77,17 @@ type MutableEtcsovgLayerExtensionLists = {
   governance: string[]
 }
 
-interface DiscloseEvalArmOptions {
+interface DiscloseEvalArmOptions extends TrialDefaults {
+  readonly scenario?: EvalScenario
   readonly protocolLabel?: string
   readonly modelId?: string
   readonly schedule?: string
   readonly activeAutoSandbox?: ActiveBashSandbox
   /** Static extension names declared for dynamic `createExtensions` factories. */
   readonly declaredExtensions?: readonly string[]
-  /** Default network-isolation toggle when `arm.denyNetwork` is not explicitly set. */
-  readonly denyNetwork?: boolean
 }
 
-interface BuildEvalDisclosureManifestOptions {
+interface BuildEvalDisclosureManifestOptions extends TrialDefaults {
   readonly scenarios?: readonly EvalScenario[]
   readonly armA: EvalArm
   readonly armB: EvalArm
@@ -105,8 +105,6 @@ interface BuildEvalDisclosureManifestOptions {
   readonly armADeclaredExtensions?: readonly string[]
   /** Static extension names declared for Arm B when using `createExtensions`. */
   readonly armBDeclaredExtensions?: readonly string[]
-  /** Suite-level network-isolation default applied when an arm omits `denyNetwork`. */
-  readonly denyNetwork?: boolean
   readonly pricing?: EvalCostPricing
   readonly schedule?: string
   readonly suiteClass?: string
@@ -130,7 +128,11 @@ function sha256Hex(text: string): string {
 
 /** Include executable validators and fault matchers that ordinary JSON would silently omit. */
 function fingerprintEvalConfig(
-  value: EvalScenario | Readonly<Record<string, CanonicalJsonValue | EvalArm | undefined>>
+  value:
+    | EvalScenario
+    | Pick<EvalSubagentOptions, 'profiles'>
+    | Pick<EvalArm, 'faultRules'>
+    | Readonly<Record<string, CanonicalJsonValue | EvalArm | undefined>>
 ): string {
   return sha256Hex(
     JSON.stringify(
@@ -213,6 +215,9 @@ function normalizeSubagentOptions(
   if (options === undefined) return null
   return {
     enabled: options.enabled,
+    ...(options.profiles && {
+      profilesSha256: fingerprintEvalConfig({ profiles: options.profiles })
+    }),
     ...(options.foregroundOnly !== undefined && { foregroundOnly: options.foregroundOnly }),
     ...(options.turnLimits !== undefined && { turnLimits: options.turnLimits }),
     maxDelegationDepth: options.maxDelegationDepth ?? null,
@@ -281,20 +286,20 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
     extensionsByLayer[classifyExtensionLayer(name)].push(name)
   }
 
-  for (const extension of arm.extensions ?? []) {
+  for (const extension of arm.createExtensions ? [] : (arm.extensions ?? [])) {
     addExtensionName(extension.name)
   }
-  for (const declaredName of options.declaredExtensions ?? []) {
+  for (const declaredName of options.declaredExtensions ?? arm.declaredExtensions ?? []) {
     addExtensionName(declaredName)
   }
 
-  const requestedSandbox: LocalBashSandboxMode = arm.sandbox ?? 'none'
+  const config = resolveTrialConfig(arm, options, options.scenario)
+  const requestedSandbox = config.sandbox
   const resolvedSandbox = resolveDisclosedSandbox(requestedSandbox, options.activeAutoSandbox)
-  const denyNetwork = arm.denyNetwork ?? options.denyNetwork ?? false
 
   const execution: EtcsovgExecutionLayer = {
     protocolLabel: options.protocolLabel ?? 'unspecified',
-    modelId: options.modelId ?? 'unspecified',
+    modelId: options.modelId ?? arm.modelId ?? 'unspecified',
     thinkingEffort: arm.thinkingEffort ?? 'none',
     hasDynamicExtensionFactory: arm.createExtensions !== undefined,
     dynamicExtensionFactoryName:
@@ -306,26 +311,24 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
     extensionNames: extensionsByLayer.execution
   }
 
-  const effectiveToolProfile: ToolProfile =
-    arm.codeMode !== undefined || arm.subagents !== undefined
-      ? 'full'
-      : (arm.toolProfile ?? 'standard')
-
   const tool: EtcsovgToolLayer = {
-    toolProfile: effectiveToolProfile,
-    codeMode: arm.codeMode ?? null,
-    subagents: normalizeSubagentOptions(arm.subagents),
+    toolProfile: config.toolProfile,
+    codeMode: config.codeMode ?? null,
+    subagents: normalizeSubagentOptions(config.subagents),
+    ...(config.faultRules?.length && {
+      faultRulesSha256: fingerprintEvalConfig({ faultRules: config.faultRules })
+    }),
     extensionNames: extensionsByLayer.tool
   }
 
   const context: EtcsovgContextLayer = {
     promptPreset: arm.promptPreset ?? 'standard',
-    cacheRetention: arm.cacheRetention ?? 'none',
+    cacheRetention: config.cacheRetention,
     enableObservations: arm.enableObservations ?? null,
     applicationInputBudgetTokens: arm.applicationInputBudgetTokens ?? null,
     autoCompaction: normalizeAutoCompaction(arm.autoCompaction),
-    discoverGuidance: arm.discoverGuidance ?? false,
-    discoverSkills: arm.discoverSkills ?? false,
+    discoverGuidance: config.discoverGuidance,
+    discoverSkills: config.discoverSkills,
     appendSystemPromptSha256:
       arm.appendSystemPrompt !== undefined && arm.appendSystemPrompt.length > 0
         ? sha256Hex(arm.appendSystemPrompt)
@@ -335,7 +338,9 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
   }
 
   const scheduling: EtcsovgSchedulingLayer = {
-    maxSteps: arm.maxSteps ?? null,
+    maxSteps: config.maxSteps ?? null,
+    trialTimeoutMs: options.trialTimeoutMs ?? null,
+    stepStallTimeoutMs: config.stepStallTimeoutMs ?? null,
     extensionHookTimeoutMs: arm.extensionHookTimeoutMs ?? null,
     schedule: options.schedule ?? 'alternating-ab-ba',
     extensionNames: extensionsByLayer.scheduling
@@ -358,10 +363,11 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
   }
 
   const governance: EtcsovgGovernanceLayer = {
-    approval: normalizeApprovalPolicy(arm.approval),
+    approval: normalizeApprovalPolicy(config.approval),
     requestedSandbox,
     resolvedSandbox,
-    denyNetwork,
+    denyNetwork: config.denyNetwork,
+    sandboxFailClosed: config.sandboxFailClosed,
     extensionNames: extensionsByLayer.governance
   }
 
@@ -392,15 +398,121 @@ function discloseEvalArm(arm: EvalArm, options: DiscloseEvalArmOptions = {}): Et
   }
 }
 
-function hashExecutionHarness(execution: EtcsovgExecutionLayer): string {
-  return fingerprintEvalConfig({
-    protocolLabel: execution.protocolLabel,
-    thinkingEffort: execution.thinkingEffort,
-    hasDynamicExtensionFactory: execution.hasDynamicExtensionFactory,
-    dynamicExtensionFactoryName: execution.dynamicExtensionFactoryName,
-    dynamicExtensionFactorySha256: execution.dynamicExtensionFactorySha256,
-    extensionNames: execution.extensionNames
+const SCENARIO_LAYERS = ['tool', 'context', 'governance'] as const
+
+/** A mixed suite can inherit different settings for each scenario. Keep identical layers once. */
+function discloseSuiteArm(
+  arm: EvalArm,
+  options: DiscloseEvalArmOptions,
+  scenarios?: readonly EvalScenario[]
+): EtcsovgArmDisclosure {
+  if (!scenarios?.length) return discloseEvalArm(arm, options)
+  const variants = scenarios.map((scenario) => ({
+    id: scenario.id,
+    disclosure: discloseEvalArm(arm, { ...options, scenario })
+  }))
+  const first = variants[0].disclosure
+  if (variants.every(({ disclosure }) => disclosure.configHash === first.configHash)) return first
+
+  const layerHashes = { ...first.layerHashes }
+  for (const layer of SCENARIO_LAYERS) {
+    if (
+      variants.every(({ disclosure }) => disclosure.layerHashes[layer] === first.layerHashes[layer])
+    )
+      continue
+    layerHashes[layer] = fingerprintEvalConfig({
+      byScenario: Object.fromEntries(
+        variants.map(({ id, disclosure }) => [id, disclosure.layerHashes[layer]])
+      )
+    })
+  }
+  const scenarioOverrides = Object.fromEntries(
+    variants
+      .filter(({ disclosure }) => disclosure.configHash !== first.configHash)
+      .map(({ id, disclosure }) => [
+        id,
+        Object.fromEntries(
+          SCENARIO_LAYERS.filter(
+            (layer) => disclosure.layerHashes[layer] !== first.layerHashes[layer]
+          ).map((layer) => [layer, disclosure[layer]])
+        )
+      ])
+  )
+  return {
+    ...first,
+    scenarioOverrides,
+    layerHashes,
+    configHash: fingerprintEvalConfig(layerHashes)
+  }
+}
+
+const DERIVED_SETTINGS = new Set([
+  'resolvedSandbox',
+  'appendSystemPromptLength',
+  'hasVerificationGate',
+  'hasSpecCritic',
+  'hasDynamicExtensionFactory',
+  'dynamicExtensionFactoryName'
+])
+
+function changedKeys(left: CanonicalJsonObject, right: CanonicalJsonObject): string[] {
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(
+    (key) => !DERIVED_SETTINGS.has(key) && !isDeepStrictEqual(left[key], right[key])
+  )
+}
+
+function layerChanges(a: EtcsovgArmDisclosure, b: EtcsovgArmDisclosure, layer: EtcsovgLayerName) {
+  return changedKeys(a[layer], b[layer]).flatMap((key) => {
+    // Code Mode and delegation automatically promote the tool profile.
+    if (
+      key === 'toolProfile' &&
+      (a.tool.codeMode !== b.tool.codeMode ||
+        !isDeepStrictEqual(a.tool.subagents, b.tool.subagents))
+    )
+      return []
+    if (key === 'extensionNames') {
+      const before = a[layer].extensionNames
+      const after = b[layer].extensionNames
+      const toggles = [...new Set([...before, ...after])].filter(
+        (name) => before.includes(name) !== after.includes(name)
+      )
+      if (toggles.length) return toggles.map((name) => `extensions.${name}`)
+    }
+    if (key === 'subagents' && a.tool.subagents?.enabled && b.tool.subagents?.enabled) {
+      return changedKeys(a.tool.subagents, b.tool.subagents).map((field) => `${key}.${field}`)
+    }
+    if (
+      key === 'autoCompaction' &&
+      a.context.autoCompaction?.enabled &&
+      b.context.autoCompaction?.enabled
+    ) {
+      return changedKeys(a.context.autoCompaction, b.context.autoCompaction).map(
+        (field) => `${key}.${field}`
+      )
+    }
+    return [key]
   })
+}
+
+/** Count independent settings, excluding metadata derived from the same intervention. */
+function changedSettings(
+  armA: EtcsovgArmDisclosure,
+  armB: EtcsovgArmDisclosure,
+  layers: readonly EtcsovgLayerName[]
+): string[] {
+  const settings = new Set<string>()
+  const overrides = new Set([
+    ...Object.keys(armA.scenarioOverrides ?? {}),
+    ...Object.keys(armB.scenarioOverrides ?? {})
+  ])
+  for (const id of [undefined, ...overrides]) {
+    const a = id === undefined ? armA : { ...armA, ...armA.scenarioOverrides?.[id] }
+    const b = id === undefined ? armB : { ...armB, ...armB.scenarioOverrides?.[id] }
+    for (const layer of layers) {
+      for (const key of layerChanges(a, b, layer)) settings.add(`${layer}.${key}`)
+    }
+  }
+  return [...settings]
 }
 
 function normalizePricingForHash(pricing: EvalCostPricing | null): CanonicalJsonValue {
@@ -425,27 +537,39 @@ function buildEvalDisclosureManifest(
   const pricing = options.pricing ?? null
   const hostFingerprint = options.hostFingerprint ?? captureHostEnvironmentFingerprint(options.cwd)
 
-  const effectiveModelA = options.armAModelId ?? options.modelId
-  const effectiveModelB = options.armBModelId ?? options.modelId
+  const effectiveModelA = options.armAModelId ?? options.armA.modelId ?? options.modelId
+  const effectiveModelB = options.armBModelId ?? options.armB.modelId ?? options.modelId
   const effectiveProtocolA = options.armAProtocolLabel ?? options.protocolLabel
   const effectiveProtocolB = options.armBProtocolLabel ?? options.protocolLabel
 
-  const armA = discloseEvalArm(options.armA, {
-    protocolLabel: effectiveProtocolA,
-    modelId: effectiveModelA,
+  const defaults = {
     schedule,
     activeAutoSandbox: hostFingerprint.activeAutoSandbox,
-    declaredExtensions: options.armADeclaredExtensions,
-    denyNetwork: options.denyNetwork
-  })
-  const armB = discloseEvalArm(options.armB, {
-    protocolLabel: effectiveProtocolB,
-    modelId: effectiveModelB,
-    schedule,
-    activeAutoSandbox: hostFingerprint.activeAutoSandbox,
-    declaredExtensions: options.armBDeclaredExtensions,
-    denyNetwork: options.denyNetwork
-  })
+    denyNetwork: options.denyNetwork,
+    sandboxFailClosed: options.sandboxFailClosed,
+    trialTimeoutMs: options.trialTimeoutMs,
+    defaultMaxSteps: options.defaultMaxSteps
+  }
+  const armA = discloseSuiteArm(
+    options.armA,
+    {
+      ...defaults,
+      protocolLabel: effectiveProtocolA,
+      modelId: effectiveModelA,
+      declaredExtensions: options.armADeclaredExtensions
+    },
+    options.scenarios
+  )
+  const armB = discloseSuiteArm(
+    options.armB,
+    {
+      ...defaults,
+      protocolLabel: effectiveProtocolB,
+      modelId: effectiveModelB,
+      declaredExtensions: options.armBDeclaredExtensions
+    },
+    options.scenarios
+  )
 
   const layerDiff: EtcsovgLayerDiff = {
     execution: armA.layerHashes.execution !== armB.layerHashes.execution,
@@ -459,14 +583,9 @@ function buildEvalDisclosureManifest(
 
   const changedLayers: EtcsovgLayerName[] = ETCSOVG_LAYERS.filter((layer) => layerDiff[layer])
   const modelChanged = effectiveModelA !== effectiveModelB
-  const executionHarnessChanged =
-    hashExecutionHarness(armA.execution) !== hashExecutionHarness(armB.execution)
-  const nonExecutionChanged = ETCSOVG_LAYERS.some(
-    (layer) => layer !== 'execution' && layerDiff[layer]
-  )
-  const harnessChanged = executionHarnessChanged || nonExecutionChanged
+  const settings = changedSettings(armA, armB, changedLayers)
+  const harnessChanged = settings.some((key) => key !== 'execution.modelId')
   const modelAndHarnessConfounded = modelChanged && harnessChanged
-  const singleVariableIsolated = changedLayers.length <= 1 && !modelAndHarnessConfounded
 
   const confoundingRisks: string[] = []
   if (modelAndHarnessConfounded) {
@@ -478,20 +597,32 @@ function buildEvalDisclosureManifest(
     confoundingRisks.push(
       `Multiple ETCSOVG layers changed simultaneously (${changedLayers.join(', ')}); results measure a bundled intervention rather than a single-variable ablation.`
     )
+  } else if (settings.length > 1 && !modelAndHarnessConfounded) {
+    confoundingRisks.push(`Multiple settings changed in the same layer (${settings.join(', ')}).`)
   }
   const armAHasUndeclaredFactory =
-    armA.execution.hasDynamicExtensionFactory && options.armADeclaredExtensions === undefined
+    armA.execution.hasDynamicExtensionFactory &&
+    options.armADeclaredExtensions === undefined &&
+    options.armA.declaredExtensions === undefined
   const armBHasUndeclaredFactory =
-    armB.execution.hasDynamicExtensionFactory && options.armBDeclaredExtensions === undefined
-  if (armAHasUndeclaredFactory || armBHasUndeclaredFactory) {
+    armB.execution.hasDynamicExtensionFactory &&
+    options.armBDeclaredExtensions === undefined &&
+    options.armB.declaredExtensions === undefined
+  const undeclaredFactory = armAHasUndeclaredFactory || armBHasUndeclaredFactory
+  const singleVariableIsolated =
+    !undeclaredFactory && changedLayers.length <= 1 && settings.length <= 1
+  if (undeclaredFactory) {
     confoundingRisks.push(
       'Dynamic createExtensions factory is present; static manifest hashing cannot decompose dynamically constructed extensions into individual ETCSOVG layers.'
     )
   }
-  if (
-    (armA.governance.requestedSandbox !== 'none' && armA.governance.resolvedSandbox === 'none') ||
-    (armB.governance.requestedSandbox !== 'none' && armB.governance.resolvedSandbox === 'none')
-  ) {
+  const sandboxDowngrade = [armA, armB].some((arm) =>
+    [arm, ...Object.values(arm.scenarioOverrides ?? {})].some(
+      ({ governance }) =>
+        governance?.requestedSandbox !== 'none' && governance?.resolvedSandbox === 'none'
+    )
+  )
+  if (sandboxDowngrade) {
     confoundingRisks.push(
       'Requested OS sandbox downgraded to "none" on this host; governance isolation is not enforced at runtime.'
     )
@@ -526,6 +657,7 @@ function buildEvalDisclosureManifest(
     armB,
     layerDiff,
     changedLayers,
+    changedSettings: settings,
     modelChanged,
     harnessChanged,
     singleVariableIsolated,
@@ -572,11 +704,16 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
   }
   if (layer === 'tool') {
     const parts = [`profile=${arm.tool.toolProfile}`]
+    if (arm.tool.faultRulesSha256)
+      parts.push(`faultRules=${formatShortHash(arm.tool.faultRulesSha256)}`)
     if (arm.tool.codeMode !== null) {
       parts.push(`codeMode=${arm.tool.codeMode}`)
     }
     if (arm.tool.subagents !== null) {
       const subParts = [`enabled=${String(arm.tool.subagents.enabled)}`]
+      if (arm.tool.subagents.profilesSha256) {
+        subParts.push(`profiles=${formatShortHash(arm.tool.subagents.profilesSha256)}`)
+      }
       if (arm.tool.subagents.foregroundOnly !== undefined) {
         subParts.push(`foregroundOnly=${String(arm.tool.subagents.foregroundOnly)}`)
       }
@@ -631,6 +768,12 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
     if (arm.scheduling.extensionHookTimeoutMs !== null) {
       parts.push(`hookTimeoutMs=${arm.scheduling.extensionHookTimeoutMs}`)
     }
+    if (arm.scheduling.trialTimeoutMs != null) {
+      parts.push(`trialTimeoutMs=${arm.scheduling.trialTimeoutMs}`)
+    }
+    if (arm.scheduling.stepStallTimeoutMs != null) {
+      parts.push(`stepStallTimeoutMs=${arm.scheduling.stepStallTimeoutMs}`)
+    }
     if (arm.scheduling.extensionNames.length > 0) {
       parts.push(`ext=[${arm.scheduling.extensionNames.join(',')}]`)
     }
@@ -659,8 +802,11 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
   const parts = [
     `approval=${arm.governance.approval.mode}`,
     `sandbox=${arm.governance.requestedSandbox}(active:${arm.governance.resolvedSandbox})`,
-    `netIso=${String(arm.governance.denyNetwork)}`
+    `requested netIso=${String(arm.governance.denyNetwork)}`
   ]
+  if (arm.governance.sandboxFailClosed !== undefined) {
+    parts.push(`requested failClosed=${String(arm.governance.sandboxFailClosed)}`)
+  }
   if (arm.governance.extensionNames.length > 0) {
     parts.push(`ext=[${arm.governance.extensionNames.join(',')}]`)
   }
@@ -672,11 +818,15 @@ function formatEvalManifestMarkdown(manifest: EvalDisclosureManifest): string {
   const { hostFingerprint, armA, armB, pricing } = manifest
   const changedText =
     manifest.changedLayers.length === 0
-      ? 'none (A/A identical)'
+      ? 'none disclosed'
       : manifest.changedLayers.map((layer) => `\`${layer}\``).join(', ')
   const isolationBadge = manifest.singleVariableIsolated
-    ? '**SINGLE-VARIABLE ISOLATED**'
-    : '**CONFOUNDED (MULTI-VARIABLE)**'
+    ? manifest.changedLayers.length === 0
+      ? '**NO DISCLOSED DIFFERENCE**'
+      : '**SINGLE-VARIABLE ISOLATED**'
+    : (manifest.changedSettings?.length ?? manifest.changedLayers.length) > 1
+      ? '**CONFOUNDED (MULTI-VARIABLE)**'
+      : '**ISOLATION UNVERIFIED**'
   const pricingText =
     pricing === null
       ? 'n/a (not specified)'
@@ -691,6 +841,11 @@ function formatEvalManifestMarkdown(manifest: EvalDisclosureManifest): string {
     `- **Manifest Hash**: \`${formatShortHash(manifest.manifestHash)}\` (Arm A: \`${formatShortHash(armA.configHash)}\` · Arm B: \`${formatShortHash(armB.configHash)}\`)`
   ]
 
+  if (manifest.changedSettings?.length) {
+    lines.push(
+      `- **Changed settings**: ${manifest.changedSettings.map((name) => `\`${escapeTableCell(name)}\``).join(', ')}`
+    )
+  }
   if (manifest.confoundingRisks.length > 0) {
     lines.push('- **Confounding Risks**:')
     for (const risk of manifest.confoundingRisks) {
@@ -724,6 +879,18 @@ function formatEvalManifestMarkdown(manifest: EvalDisclosureManifest): string {
     lines.push(
       `| \`${layer}\` | ${status} | \`${escapeTableCell(summarizeLayer(armA, layer))}\` | \`${escapeTableCell(summarizeLayer(armB, layer))}\` | ${hashCell} |`
     )
+  }
+
+  for (const arm of [armA, armB]) {
+    if (!arm.scenarioOverrides) continue
+    lines.push('', `#### Scenario overrides for \`${escapeTableCell(arm.armId)}\``, '')
+    for (const [id, overrides] of Object.entries(arm.scenarioOverrides)) {
+      for (const layer of SCENARIO_LAYERS) {
+        if (!overrides[layer]) continue
+        const summary = summarizeLayer({ ...arm, ...overrides }, layer)
+        lines.push(`- \`${escapeTableCell(id)}\` · ${layer} · \`${escapeTableCell(summary)}\``)
+      }
+    }
   }
 
   return lines.join('\n')

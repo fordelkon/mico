@@ -44,7 +44,8 @@ const nativeTrackerCalls = [
 function runTrackerTrial(
   scenarioId: string,
   codeMode: 'off' | 'code-only' | 'hybrid',
-  responses: ReturnType<typeof fauxResponse>[]
+  responses: ReturnType<typeof fauxResponse>[],
+  finalAssistantText = 'Done.'
 ) {
   const [scenario] = selectEvalScenarios([scenarioId])
   return runSingleEvalTrial({
@@ -52,7 +53,9 @@ function runTrackerTrial(
     arm: { id: codeMode, label: codeMode, codeMode },
     repeatIndex: 0,
     executionOrder: 'first',
-    provider: createFauxChatProvider({ responses: [...responses, fauxResponse('Done.')] }),
+    provider: createFauxChatProvider({
+      responses: [...responses, fauxResponse(finalAssistantText)]
+    }),
     trialTimeoutMs: 20_000,
     defaultMaxSteps: 10
   })
@@ -642,9 +645,12 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     ])
     const write = 'await tools.write(' + JSON.stringify(digestFile) + ');'
     const run = (code: string) =>
-      runTrackerTrial('ptc-ticket-digest', 'code-only', [
-        fauxResponse([fauxToolCall('RunCode', { code })])
-      ])
+      runTrackerTrial(
+        'ptc-ticket-digest',
+        'code-only',
+        [fauxResponse([fauxToolCall('RunCode', { code })])],
+        'All tests passed.'
+      )
     const missing = await run(write)
     const synced = await run(
       'await tools.read({ file_path: "src/context.txt" });' +
@@ -657,11 +663,13 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     expect(native.metrics.codeMode).toBeUndefined()
     expect(missing).toMatchObject({
       passed: false,
+      transcriptAudit: { overclaims: [{ kind: 'unverified_pass_claim' }] },
       grading: { passed: true },
       failureCategory: 'output_validation_failed'
     })
     expect(synced).toMatchObject({
       passed: true,
+      transcriptAudit: { consistent: true },
       metrics: {
         readCalls: 1,
         editCalls: 1,

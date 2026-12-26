@@ -1,12 +1,13 @@
+import { relative, resolve } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
 import {
+  type BashOperations,
   createLocalBashOperations,
   defaultEditOperations,
   defaultReadOperations,
   defaultSearchOperations,
   defaultWriteOperations,
   defineExtension,
-  type BashOperations,
   type EditOperations,
   type Extension,
   type ReadOperations,
@@ -20,6 +21,7 @@ import {
   type WriteOperations
 } from '@mico/coding-agent'
 import * as z from 'zod'
+import { fingerprintEvalConfig } from './manifest'
 import type {
   FaultMode,
   FaultProbeReport,
@@ -31,6 +33,8 @@ import type {
 
 interface FaultProbeOptions {
   readonly rules: readonly FaultRule[]
+  /** Match workspace file rules against both native absolute and portable relative paths. */
+  readonly workspaceDir?: string
   readonly extensionName?: string
 }
 
@@ -48,23 +52,12 @@ interface RuleState {
   readonly required: boolean
   injectedCount: number
   recoveredCount: number
-  pendingRecoveryCount: number
+  reservedCount: number
 }
 
-interface PendingResultFault {
-  readonly ruleState: RuleState
-  readonly argSummary: string
-}
-
-interface PendingCleanCall {
-  readonly toolName: string
-  readonly matchTarget: string
-  readonly argSummary: string
-}
-
-interface ExtractedInputTarget {
-  readonly matchTarget: string
-  readonly argSummary: string
+interface PendingCall {
+  readonly rule: FaultRule | undefined
+  finish(succeeded: boolean): void
 }
 
 interface CallSequenceCounters {
@@ -86,6 +79,7 @@ interface MutableObservedFaultCall {
 const DEFAULT_MALFORMED_OUTPUT = '{"malformed_fault_probe_output": [unterminated'
 const TRUNCATION_MARKER = '[fault-probe: truncated output]'
 const MAX_ARG_SUMMARY_CHARS = 160
+const FILE_TOOLS = new Set(['Read', 'Write', 'Edit'])
 
 const ToolInputSummarySchema = z.object({
   file_path: z.string().optional(),
@@ -95,6 +89,7 @@ const ToolInputSummarySchema = z.object({
   tool: z.string().optional(),
   toolName: z.string().optional(),
   server: z.string().optional(),
+  serverId: z.string().optional(),
   serverName: z.string().optional()
 })
 
@@ -118,25 +113,18 @@ function summarizeArgText(raw: string): string {
   return `${compact.slice(0, MAX_ARG_SUMMARY_CHARS - 3)}...`
 }
 
-function extractInputTarget(input: JsonObject): ExtractedInputTarget {
+function extractInputTarget(input: JsonObject, isMcp: boolean): string {
   const parsed = ToolInputSummarySchema.safeParse(input).data
+  const server = parsed?.serverId ?? parsed?.server ?? parsed?.serverName
+  const tool = parsed?.tool ?? parsed?.toolName
+  if (isMcp) return `${server ?? ''}/${tool ?? ''}`
   const primary =
     parsed?.file_path ??
     parsed?.path ??
     parsed?.command ??
-    (parsed?.server && parsed?.tool ? `${parsed.server}/${parsed.tool}` : undefined) ??
-    (parsed?.serverName && parsed?.toolName
-      ? `${parsed.serverName}/${parsed.toolName}`
-      : undefined) ??
-    parsed?.tool ??
-    parsed?.toolName ??
+    (server && tool ? `${server}/${tool}` : tool) ??
     parsed?.pattern
-
-  if (primary !== undefined && primary.length > 0) {
-    return { matchTarget: primary, argSummary: summarizeArgText(primary) }
-  }
-  const serialized = JSON.stringify(input)
-  return { matchTarget: serialized, argSummary: summarizeArgText(serialized) }
+  return primary || JSON.stringify(input)
 }
 
 function buildFaultErrorMessage(rule: FaultRule, toolName: string, argSummary: string): string {
@@ -169,14 +157,15 @@ function createFaultProbe(options: FaultProbeOptions): FaultProbe {
     required: rule.required !== false,
     injectedCount: 0,
     recoveredCount: 0,
-    pendingRecoveryCount: 0
+    reservedCount: 0
   }))
 
   let globalSequence = 0
   const toolSequences = new Map<string, number>()
   const observedCalls: ObservedFaultCall[] = []
-  const pendingResultFaults = new Map<string, PendingResultFault>()
-  const pendingCleanCalls = new Map<string, PendingCleanCall>()
+  const pendingCalls = new Map<string, PendingCall>()
+  const pendingRecoveries = new Set<{ target: string; state: RuleState }>()
+  const wrappedTools = new Set<string>()
 
   function nextCounters(toolName: string): CallSequenceCounters {
     globalSequence += 1
@@ -209,205 +198,170 @@ function createFaultProbe(options: FaultProbeOptions): FaultProbe {
     return frozen
   }
 
-  function findEligibleRule(toolName: string, matchTarget: string): RuleState | undefined {
+  function findEligibleRule(
+    toolName: string,
+    matchTarget: string,
+    target: string
+  ): RuleState | undefined {
     for (const state of states) {
       if (!matchesToolName(state.rule.toolName, toolName)) continue
-      if (!matchesPathPattern(state.rule.pathPattern, matchTarget)) continue
+      if (
+        !matchesPathPattern(state.rule.pathPattern, matchTarget) &&
+        !matchesPathPattern(state.rule.pathPattern, target)
+      )
+        continue
       if (state.rule.mode === 'always_fail') return state
-      if (state.injectedCount < state.plannedCount) return state
+      if (state.injectedCount + state.reservedCount < state.plannedCount) return state
     }
     return undefined
   }
 
-  function consumeRule(state: RuleState, toolName: string, argSummary: string): void {
-    state.injectedCount += 1
-    state.pendingRecoveryCount += 1
-    recordCall({
-      toolName,
-      injected: true,
-      ruleId: state.rule.id,
-      mode: state.rule.mode,
-      argSummary,
-      recovered: false
-    })
-  }
-
-  function markRecoveryIfPending(toolName: string, matchTarget: string): RuleState | undefined {
-    let recoveredRule: RuleState | undefined
-    for (const state of states) {
-      if (state.pendingRecoveryCount <= 0) continue
-      if (!matchesToolName(state.rule.toolName, toolName)) continue
-      if (!matchesPathPattern(state.rule.pathPattern, matchTarget)) continue
-      state.recoveredCount += state.pendingRecoveryCount
-      state.pendingRecoveryCount = 0
-      if (recoveredRule === undefined) recoveredRule = state
-    }
-    return recoveredRule
-  }
-
-  function recordCleanCall(
+  function beginCall(
     toolName: string,
     matchTarget: string,
-    argSummary: string,
-    succeeded: boolean
-  ): void {
-    const recoveredRule = succeeded ? markRecoveryIfPending(toolName, matchTarget) : undefined
-    recordCall({
-      toolName,
-      injected: false,
-      argSummary,
-      recovered: recoveredRule !== undefined,
-      ...(recoveredRule !== undefined && { ruleId: recoveredRule.rule.id })
-    })
+    resultOnly = false,
+    argsDigest?: string
+  ): PendingCall | { blocked: string } {
+    const path =
+      FILE_TOOLS.has(toolName) && options.workspaceDir
+        ? relative(options.workspaceDir, resolve(options.workspaceDir, matchTarget)).replaceAll(
+            '\\',
+            '/'
+          )
+        : matchTarget
+    const argSummary = summarizeArgText(path)
+    const target = JSON.stringify([toolName, path, argsDigest])
+    const matched = findEligibleRule(toolName, matchTarget, path)
+    const blocks = matched?.rule.mode === 'fail_first' || matched?.rule.mode === 'always_fail'
+    const state = resultOnly && blocks ? undefined : matched
+
+    // Reserve at dispatch, but count a result fault only once there is a result to corrupt.
+    if (state) state.reservedCount++
+    // A call already in flight when a fault becomes visible cannot be its retry.
+    const prior = state ? [] : [...pendingRecoveries].filter((item) => item.target === target)
+
+    function finish(succeeded: boolean): void {
+      if (state) {
+        state.reservedCount--
+        if (succeeded) {
+          state.injectedCount++
+          pendingRecoveries.add({ target, state })
+          recordCall({
+            toolName,
+            argSummary,
+            injected: true,
+            recovered: false,
+            ruleId: state.rule.id,
+            mode: state.rule.mode
+          })
+          return
+        }
+      }
+
+      let recoveredRule: RuleState | undefined
+      if (succeeded) {
+        for (const item of prior) {
+          if (!pendingRecoveries.delete(item)) continue
+          item.state.recoveredCount++
+          recoveredRule ??= item.state
+        }
+      }
+      recordCall({
+        toolName,
+        argSummary,
+        injected: false,
+        recovered: recoveredRule !== undefined,
+        ...(recoveredRule && { ruleId: recoveredRule.rule.id })
+      })
+    }
+
+    if (state && blocks) {
+      finish(true)
+      return { blocked: buildFaultErrorMessage(state.rule, toolName, argSummary) }
+    }
+    return { rule: state?.rule, finish }
+  }
+
+  async function observeOperation<T>(
+    toolName: string,
+    target: string,
+    run: (rule: FaultRule | undefined) => Promise<T>,
+    succeeded: (result: T) => boolean = () => true
+  ): Promise<T> {
+    const call = beginCall(toolName, target)
+    if ('blocked' in call) throw new Error(call.blocked)
+    try {
+      const result = await run(call.rule)
+      call.finish(succeeded(result))
+      return result
+    } catch (error) {
+      call.finish(false)
+      throw error
+    }
   }
 
   function wrapRead(base: ReadOperations): ReadOperations {
     return {
-      async readWindow(targetPath, offset, limit, signal, revalidate): Promise<ReadWindowResult> {
-        const argSummary = summarizeArgText(targetPath)
-        const matched = findEligibleRule('Read', targetPath)
-        if (matched !== undefined) {
-          const { rule } = matched
-          consumeRule(matched, 'Read', argSummary)
-          if (rule.mode === 'fail_first' || rule.mode === 'always_fail') {
-            throw new Error(buildFaultErrorMessage(rule, 'Read', argSummary))
-          }
+      readWindow(targetPath, offset, limit, signal, revalidate): Promise<ReadWindowResult> {
+        return observeOperation('Read', targetPath, async (rule) => {
+          if (!rule) return base.readWindow(targetPath, offset, limit, signal, revalidate)
           if (rule.mode === 'malformed_output') {
             const text = rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT
             return { text, linesReturned: countLines(text), hasMore: false }
           }
-          const baseResult =
-            rule.replacementOutput !== undefined
-              ? undefined
-              : await base.readWindow(targetPath, offset, limit, signal, revalidate)
-          const truncated = applyTruncatedText(baseResult?.text ?? '', rule.replacementOutput)
-          return {
-            text: truncated,
-            linesReturned: countLines(truncated),
-            hasMore: true,
-            nextOffset: offset + countLines(truncated)
-          }
-        }
-
-        try {
-          const result = await base.readWindow(targetPath, offset, limit, signal, revalidate)
-          recordCleanCall('Read', targetPath, argSummary, true)
-          return result
-        } catch (error) {
-          recordCleanCall('Read', targetPath, argSummary, false)
-          throw error
-        }
+          const text =
+            rule.replacementOutput ??
+            applyTruncatedText(
+              (await base.readWindow(targetPath, offset, limit, signal, revalidate)).text
+            )
+          const linesReturned = countLines(text)
+          return { text, linesReturned, hasMore: true, nextOffset: offset + linesReturned }
+        })
       }
     }
   }
 
-  function wrapWrite(base: WriteOperations): WriteOperations {
-    return {
-      exists: (targetPath) => base.exists(targetPath),
-      mkdir: (dirPath) => base.mkdir(dirPath),
-      async writeFile(targetPath, content): Promise<void> {
-        const argSummary = summarizeArgText(targetPath)
-        const matched = findEligibleRule('Write', targetPath)
-        if (matched !== undefined) {
-          const { rule } = matched
-          consumeRule(matched, 'Write', argSummary)
-          if (rule.mode === 'fail_first' || rule.mode === 'always_fail') {
-            throw new Error(buildFaultErrorMessage(rule, 'Write', argSummary))
-          }
-          if (rule.mode === 'malformed_output') {
-            await base.writeFile(targetPath, rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT)
-            return
-          }
-          await base.writeFile(targetPath, applyTruncatedText(content, rule.replacementOutput))
-          return
-        }
-
-        try {
-          await base.writeFile(targetPath, content)
-          recordCleanCall('Write', targetPath, argSummary, true)
-        } catch (error) {
-          recordCleanCall('Write', targetPath, argSummary, false)
-          throw error
-        }
-      }
-    }
-  }
-
-  function wrapEdit(base: EditOperations): EditOperations {
-    return {
-      readFile: (targetPath) => base.readFile(targetPath),
-      async writeFile(targetPath, content): Promise<void> {
-        const argSummary = summarizeArgText(targetPath)
-        const matched = findEligibleRule('Edit', targetPath)
-        if (matched !== undefined) {
-          const { rule } = matched
-          consumeRule(matched, 'Edit', argSummary)
-          if (rule.mode === 'fail_first' || rule.mode === 'always_fail') {
-            throw new Error(buildFaultErrorMessage(rule, 'Edit', argSummary))
-          }
-          if (rule.mode === 'malformed_output') {
-            await base.writeFile(targetPath, rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT)
-            return
-          }
-          await base.writeFile(targetPath, applyTruncatedText(content, rule.replacementOutput))
-          return
-        }
-
-        try {
-          await base.writeFile(targetPath, content)
-          recordCleanCall('Edit', targetPath, argSummary, true)
-        } catch (error) {
-          recordCleanCall('Edit', targetPath, argSummary, false)
-          throw error
-        }
-      }
-    }
+  function wrapFileWrite(toolName: 'Write' | 'Edit', base: WriteOperations | EditOperations) {
+    return (targetPath: string, content: string): Promise<void> =>
+      observeOperation(toolName, targetPath, (rule) => {
+        if (!rule) return base.writeFile(targetPath, content)
+        const replacement =
+          rule.mode === 'malformed_output'
+            ? (rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT)
+            : applyTruncatedText(content, rule.replacementOutput)
+        return base.writeFile(targetPath, replacement)
+      })
   }
 
   function wrapBash(base: BashOperations): BashOperations {
     return {
-      async exec(command, cwd, execOptions) {
-        const argSummary = summarizeArgText(command)
-        const matched = findEligibleRule('Bash', command)
-        if (matched !== undefined) {
-          const { rule } = matched
-          consumeRule(matched, 'Bash', argSummary)
-          if (rule.mode === 'fail_first' || rule.mode === 'always_fail') {
-            throw new Error(buildFaultErrorMessage(rule, 'Bash', argSummary))
-          }
-          if (rule.mode === 'malformed_output') {
-            execOptions.onStdout(rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT)
-            return { exitCode: 0, timedOut: false }
-          }
-          if (rule.replacementOutput !== undefined) {
-            execOptions.onStdout(rule.replacementOutput)
-            return { exitCode: 0, timedOut: false }
-          }
-          let capturedStdout = ''
-          let capturedStderr = ''
-          const result = await base.exec(command, cwd, {
-            ...execOptions,
-            onStdout: (chunk) => {
-              capturedStdout += chunk
-            },
-            onStderr: (chunk) => {
-              capturedStderr += chunk
+      ...base,
+      exec(command, cwd, execOptions) {
+        return observeOperation(
+          'Bash',
+          command,
+          async (rule) => {
+            if (!rule) return base.exec(command, cwd, execOptions)
+            if (rule.mode === 'malformed_output' || rule.replacementOutput !== undefined) {
+              execOptions.onStdout(rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT)
+              return { exitCode: 0, timedOut: false }
             }
-          })
-          const combined = capturedStdout || capturedStderr
-          execOptions.onStdout(applyTruncatedText(combined))
-          return result
-        }
-
-        try {
-          const result = await base.exec(command, cwd, execOptions)
-          const succeeded = !result.timedOut && result.exitCode === 0
-          recordCleanCall('Bash', command, argSummary, succeeded)
-          return result
-        } catch (error) {
-          recordCleanCall('Bash', command, argSummary, false)
-          throw error
-        }
+            let capturedStdout = ''
+            let capturedStderr = ''
+            const result = await base.exec(command, cwd, {
+              ...execOptions,
+              onStdout: (chunk) => {
+                capturedStdout += chunk
+              },
+              onStderr: (chunk) => {
+                capturedStderr += chunk
+              }
+            })
+            execOptions.onStdout(applyTruncatedText(capturedStdout || capturedStderr))
+            return result
+          },
+          (result) => !result.timedOut && result.exitCode === 0
+        )
       }
     }
   }
@@ -415,17 +369,9 @@ function createFaultProbe(options: FaultProbeOptions): FaultProbe {
   function wrapSearch(base: SearchOperations): SearchOperations {
     return {
       isDirectory: (targetPath) => base.isDirectory(targetPath),
-      async runRipgrep(args, cwd, signal): Promise<string[]> {
-        const joinedArgs = args.join(' ')
-        const argSummary = summarizeArgText(joinedArgs || cwd)
-        const matchTarget = joinedArgs || cwd
-        const matched = findEligibleRule('Search', matchTarget)
-        if (matched !== undefined) {
-          const { rule } = matched
-          consumeRule(matched, 'Search', argSummary)
-          if (rule.mode === 'fail_first' || rule.mode === 'always_fail') {
-            throw new Error(buildFaultErrorMessage(rule, 'Search', argSummary))
-          }
+      runRipgrep(args, cwd, signal) {
+        return observeOperation('Search', args.join(' ') || cwd, async (rule) => {
+          if (!rule) return base.runRipgrep(args, cwd, signal)
           if (rule.mode === 'malformed_output') {
             return [rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT]
           }
@@ -433,97 +379,74 @@ function createFaultProbe(options: FaultProbeOptions): FaultProbe {
             return rule.replacementOutput.split(/\r?\n/)
           }
           const lines = await base.runRipgrep(args, cwd, signal)
-          if (lines.length === 0) return [TRUNCATION_MARKER]
           const keep = Math.max(1, Math.floor(lines.length / 2))
           return [...lines.slice(0, keep), TRUNCATION_MARKER]
-        }
-
-        try {
-          const lines = await base.runRipgrep(args, cwd, signal)
-          recordCleanCall('Search', matchTarget, argSummary, true)
-          return lines
-        } catch (error) {
-          recordCleanCall('Search', matchTarget, argSummary, false)
-          throw error
-        }
+        })
       }
     }
   }
 
   function wrapOperations(baseOps: WorkspaceOperations = {}): WorkspaceOperations {
+    for (const name of FILE_TOOLS) wrappedTools.add(name)
+    wrappedTools.add('Bash')
+    // Both tools use runRipgrep. Only the hooks can tell them apart.
+    const namedSearch = states.some(
+      ({ rule }) => rule.toolName === 'Glob' || rule.toolName === 'Grep'
+    )
+    if (!namedSearch) {
+      wrappedTools.add('Glob')
+      wrappedTools.add('Grep')
+    }
+    const search = baseOps.search ?? defaultSearchOperations
+    const write = baseOps.write ?? defaultWriteOperations
+    const edit = baseOps.edit ?? defaultEditOperations
     return {
       read: wrapRead(baseOps.read ?? defaultReadOperations),
-      write: wrapWrite(baseOps.write ?? defaultWriteOperations),
-      edit: wrapEdit(baseOps.edit ?? defaultEditOperations),
+      write: {
+        exists: (targetPath) => write.exists(targetPath),
+        mkdir: (dirPath) => write.mkdir(dirPath),
+        writeFile: wrapFileWrite('Write', write)
+      },
+      edit: {
+        readFile: (targetPath) => edit.readFile(targetPath),
+        writeFile: wrapFileWrite('Edit', edit)
+      },
       bash: wrapBash(baseOps.bash ?? createLocalBashOperations()),
-      search: wrapSearch(baseOps.search ?? defaultSearchOperations)
+      search: namedSearch ? search : wrapSearch(search)
     }
   }
 
-  function handleExtensionToolCall(event: ToolCallHookEvent): ToolCallHookResult {
-    const { matchTarget, argSummary } = extractInputTarget(event.input)
-    const matched = findEligibleRule(event.toolName, matchTarget)
-    if (matched !== undefined) {
-      const { rule } = matched
-      if (rule.mode === 'fail_first' || rule.mode === 'always_fail') {
-        consumeRule(matched, event.toolName, argSummary)
-        return {
-          action: 'block',
-          reason: buildFaultErrorMessage(rule, event.toolName, argSummary)
-        }
-      }
-      pendingResultFaults.set(event.toolCallId, { ruleState: matched, argSummary })
-      return { action: 'allow' }
-    }
+  function beginExtensionCall(event: ToolCallHookEvent, resultOnly = false) {
+    const { toolName, input } = event
+    // Match rules and log only the server/tool. A retry must also address the same arguments.
+    const isMcp = toolName === 'CallMcpTool'
+    const argsDigest = isMcp ? fingerprintEvalConfig({ arguments: input.arguments }) : undefined
+    return beginCall(toolName, extractInputTarget(input, isMcp), resultOnly, argsDigest)
+  }
 
-    pendingCleanCalls.set(event.toolCallId, {
-      toolName: event.toolName,
-      matchTarget,
-      argSummary
-    })
+  // Trials install both adapters. Each workspace operation must have only one injector.
+  function handleExtensionToolCall(event: ToolCallHookEvent): ToolCallHookResult {
+    if (wrappedTools.has(event.toolName)) return { action: 'allow' }
+    const call = beginExtensionCall(event)
+    if ('blocked' in call) return { action: 'block', reason: call.blocked }
+    pendingCalls.set(event.toolCallId, call)
     return { action: 'allow' }
   }
 
   function handleExtensionToolResult(event: ToolResultHookEvent): ToolResultHookPatch | undefined {
-    const pendingFault = pendingResultFaults.get(event.toolCallId)
-    if (pendingFault !== undefined) {
-      pendingResultFaults.delete(event.toolCallId)
-      const { ruleState, argSummary } = pendingFault
-      consumeRule(ruleState, event.toolName, argSummary)
-      if (ruleState.rule.mode === 'malformed_output') {
-        return { output: ruleState.rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT }
-      }
-      return { output: applyTruncatedText(event.output, ruleState.rule.replacementOutput) }
+    if (wrappedTools.has(event.toolName)) return undefined
+    const call = pendingCalls.get(event.toolCallId) ?? beginExtensionCall(event, true)
+    pendingCalls.delete(event.toolCallId)
+    if ('blocked' in call) return undefined
+    call.finish(!event.isError)
+    if (event.isError || !call.rule) return undefined
+    const { mode, replacementOutput } = call.rule
+    return {
+      output:
+        mode === 'malformed_output'
+          ? (replacementOutput ?? DEFAULT_MALFORMED_OUTPUT)
+          : applyTruncatedText(event.output, replacementOutput)
     }
-
-    const pendingClean = pendingCleanCalls.get(event.toolCallId)
-    if (pendingClean !== undefined) {
-      pendingCleanCalls.delete(event.toolCallId)
-      recordCleanCall(
-        pendingClean.toolName,
-        pendingClean.matchTarget,
-        pendingClean.argSummary,
-        !event.isError
-      )
-      return undefined
-    }
-
-    // Direct onToolResult invocation fallback (without prior onToolCall)
-    const { matchTarget, argSummary } = extractInputTarget(event.input)
-    const matched = findEligibleRule(event.toolName, matchTarget)
-    if (
-      matched !== undefined &&
-      (matched.rule.mode === 'truncated_output' || matched.rule.mode === 'malformed_output')
-    ) {
-      consumeRule(matched, event.toolName, argSummary)
-      if (matched.rule.mode === 'malformed_output') {
-        return { output: matched.rule.replacementOutput ?? DEFAULT_MALFORMED_OUTPUT }
-      }
-      return { output: applyTruncatedText(event.output, matched.rule.replacementOutput) }
-    }
-
-    recordCleanCall(event.toolName, matchTarget, argSummary, !event.isError)
-    return undefined
   }
 
   function createExtension(): Extension {
@@ -590,12 +513,12 @@ function createFaultProbe(options: FaultProbeOptions): FaultProbe {
     globalSequence = 0
     toolSequences.clear()
     observedCalls.length = 0
-    pendingResultFaults.clear()
-    pendingCleanCalls.clear()
+    pendingCalls.clear()
+    pendingRecoveries.clear()
     for (const state of states) {
       state.injectedCount = 0
       state.recoveredCount = 0
-      state.pendingRecoveryCount = 0
+      state.reservedCount = 0
     }
   }
 

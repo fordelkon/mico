@@ -116,12 +116,14 @@ interface BehavioralDimensionDrift {
 }
 
 interface BehavioralDriftReport {
+  /** Only unique scenario and repeat matches contribute. No matches leave drift unmeasured. */
   readonly pairCount: number
-  readonly standardizedL2Distance: number
-  readonly mahalanobisDistance: number
+  readonly standardizedL2Distance: number | null
+  readonly mahalanobisDistance: number | null
   readonly pValue: number | null
-  readonly driftDetected: boolean
+  readonly driftDetected: boolean | null
   readonly topDriftingDimension: BehavioralDimensionDrift | null
+  /** A dimension is included only when observed on both sides of every pair. */
   readonly dimensionDrifts: readonly BehavioralDimensionDrift[]
 }
 

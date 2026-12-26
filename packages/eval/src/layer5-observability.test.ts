@@ -320,6 +320,18 @@ function pairedReport(treatments: readonly EvalTrialResult[]): PairedEvalReport 
   )
 }
 
+function regressionReport(treatment: EvalTrialResult) {
+  const report = pairedReport([treatment])
+  const manifest = buildEvalDisclosureManifest({
+    armA: { id: report.armA.armId, label: 'Control' },
+    armB: { id: report.armB.armId, label: 'Treatment' },
+    protocolLabel: report.protocolLabel,
+    modelId: report.modelId,
+    suiteClass: 'regression'
+  })
+  return { ...report, manifest }
+}
+
 describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure dossier', () => {
   it('user classifies all 18 failure categories when summarizing attribution, then tiers and S = d * q hold', () => {
     const expectedEntries: readonly (readonly [EvalFailureCategory, EvalAttributionTier])[] = [
@@ -515,6 +527,7 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     expect(diff.latencyRatio).toBeCloseTo(2.0, 5)
     expect(diff.costRatio).toBeCloseTo(3.0, 5)
     expect(diff.gatePassed).toBe(false)
+    expect(diff.outcome).toBe('rejected')
     expect(diff.gateReasons.length).toBe(3)
     expect(diff.selectionOptimism.lowPowerWarning).toBe(true)
     expect(diff.selectionOptimism.optimismFloor).toBeGreaterThan(0)
@@ -534,6 +547,7 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     ])
     const cleanDiff = compareEvalReports(baseline, cleanCandidate)
     expect(cleanDiff.gatePassed).toBe(true)
+    expect(cleanDiff.outcome).toBe('accepted')
     expect(cleanDiff.gateReasons).toEqual([])
     expect(cleanDiff.fixedScenarios).toEqual(['s2'])
     expect(cleanDiff.solveRateDelta).toBeCloseTo(0.25, 10)
@@ -650,8 +664,162 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     expect(diff.gateReasons.join(' ')).toContain('s1')
     expect(diff.matchedPairs).toBe(0)
     const modelComparison = compareEvalReports(report, baseline)
-    expect(modelComparison.gatePassed).toBe(true)
+    expect(modelComparison.gatePassed).toBe(false)
+    expect(modelComparison.gateReasons.join(' ')).toContain('manifest')
     expect(formatEvalDiffMarkdown(modelComparison)).toContain('alternate-model')
+  })
+
+  it('user compares reports when only one has a manifest, then promotion is inconclusive', () => {
+    const trial = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const report = regressionReport(trial)
+    const legacy = compareEvalReports(report, pairedReport([trial]))
+    expect(legacy.outcome).toBe('inconclusive')
+    expect(legacy.solveRateDelta).toBeNull()
+    const updated = { ...report, manifest: { ...report.manifest, scenarioDigests: { s1: 'v1' } } }
+    expect(compareEvalReports(report, updated).gateReasons.join(' ')).toContain('digest')
+  })
+
+  it('user compares arms when only the treatment model changes, then only control remains comparable', () => {
+    const report = regressionReport(makeTrial({ scenarioId: 's1', failureCategory: 'passed' }))
+    const { armB } = report.manifest
+    const changed = { ...armB, execution: { ...armB.execution, modelId: 'new-model' } }
+    const next = { ...report, manifest: { ...report.manifest, armB: changed } }
+    const diff = compareEvalReports(report, next)
+    expect(diff.outcome).toBe('inconclusive')
+    expect(diff.solveRateDelta).toBeNull()
+    expect(diff.gateReasons.join(' ')).toContain('new-model')
+    expect(compareEvalReports(report, next, { arm: 'armA' }).gatePassed).toBe(true)
+  })
+
+  it.each(['maxSteps', 'trialTimeoutMs', 'stepStallTimeoutMs'] as const)(
+    'user reviews experiments when %s changes, then the gate withholds the gain',
+    (field) => {
+      const report = regressionReport(makeTrial({ scenarioId: 's1', failureCategory: 'passed' }))
+      const { armB } = report.manifest
+      const changed = { ...armB, scheduling: { ...armB.scheduling, [field]: 60 } }
+      const diff = compareEvalReports(report, {
+        ...report,
+        manifest: { ...report.manifest, armB: changed }
+      })
+      expect(diff.gateReasons.join(' ')).toContain(field)
+      expect(diff.solveRateDelta).toBeNull()
+    }
+  )
+
+  it('user reviews a regression when a verified pass turns lucky, then a flat score cannot pass', () => {
+    const clean = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const lucky = makeTrial({ scenarioId: 's1', failureCategory: 'passed', luckyPass: true })
+    const before = regressionReport(clean)
+    const after = { ...pairedReport([lucky]), manifest: before.manifest }
+    const diff = compareEvalReports(before, after)
+    expect(diff.outcome).toBe('rejected')
+    expect(diff.gateReasons.join(' ')).toContain('s1')
+    expect(diff.solveRateDelta).toBe(0)
+    const manifest = { ...before.manifest, suiteClass: 'capability' }
+    expect(compareEvalReports({ ...before, manifest }, { ...after, manifest }).gatePassed).toBe(
+      true
+    )
+    const failed = makeTrial({ scenarioId: 's1', failureCategory: 'hidden_test_fail' })
+    expect(
+      compareEvalReports({ ...pairedReport([failed]), manifest: before.manifest }, after).gatePassed
+    ).toBe(true)
+  })
+
+  it('user compares runs when the selected arm drops an injected fault, then a skipped challenge cannot earn a gain', () => {
+    const before = regressionReport(
+      makeTrial({ scenarioId: 's1', failureCategory: 'fault_not_exercised' })
+    )
+    const after = regressionReport(makeTrial({ scenarioId: 's1', failureCategory: 'passed' }))
+    const { armB } = before.manifest
+    const tool = { ...armB.tool, faultRulesSha256: 'required-fault' }
+    for (const config of [
+      { ...armB, tool },
+      { ...armB, scenarioOverrides: { s1: { tool } } }
+    ]) {
+      const diff = compareEvalReports(
+        { ...before, manifest: { ...before.manifest, armB: config } },
+        after
+      )
+      expect(diff.outcome).toBe('inconclusive')
+      expect(diff.fixedScenarios).toEqual([])
+      expect(diff.gateReasons.join(' ')).toContain('fault rules')
+    }
+  })
+
+  it('user compares a passing trial when hidden tests contradict it, then it cannot count as a fix', () => {
+    const before = pairedReport([
+      makeTrial({ scenarioId: 's1', failureCategory: 'hidden_test_fail' })
+    ])
+    const trial = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const after = pairedReport([{ ...trial, grading: { ...trial.grading, hiddenPassed: false } }])
+    expect(compareEvalReports(before, after)).toMatchObject({
+      outcome: 'inconclusive',
+      fixedScenarios: []
+    })
+  })
+
+  it('user compares runs when sandbox failure policies differ, then no gain is published', () => {
+    const report = regressionReport(makeTrial({ scenarioId: 's1', failureCategory: 'passed' }))
+    const { armB } = report.manifest
+    const changed = { ...armB, governance: { ...armB.governance, sandboxFailClosed: true } }
+    const diff = compareEvalReports(report, {
+      ...report,
+      manifest: { ...report.manifest, armB: changed }
+    })
+    expect(diff.solveRateDelta).toBeNull()
+    expect(diff.gateReasons.join(' ')).toContain('sandbox')
+  })
+
+  it('user reviews incomplete usage when one pair lacks tokens, then the gate reports coverage', () => {
+    const first = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const second = makeTrial({ scenarioId: 's2', failureCategory: 'passed' })
+    const partial = makeTrial({
+      scenarioId: 's2',
+      failureCategory: 'passed',
+      usage: makeUsage({ usageStatus: 'partial', totalTokens: 20 }),
+      estimatedCostUsd: null
+    })
+    const after = pairedReport([first, partial])
+    const diff = compareEvalReports(pairedReport([first, second]), after)
+    expect(diff.gatePassed).toBe(false)
+    expect(diff.outcome).toBe('inconclusive')
+    expect(diff.tokenRatio).toBeNull()
+    expect(diff.costRatio).toBeNull()
+    expect(diff.latencyRatio).toBe(1)
+    expect(diff.resourceCoverage).toEqual({ tokens: 1, latency: 2, cost: 1 })
+    expect(formatEvalDiffMarkdown(diff)).toContain('tokens=1/2')
+    const failed = makeTrial({ scenarioId: 's2', failureCategory: 'hidden_test_fail' })
+    const gain = compareEvalReports(pairedReport([first, failed]), after)
+    expect(gain.outcome).toBe('accepted')
+    expect(gain.tokenRatio).toBeNull()
+    const loss = compareEvalReports(after, pairedReport([first, failed]))
+    expect(loss.outcome).toBe('rejected')
+  })
+
+  it('user compares runs when baseline latency is zero, then an undefined ratio cannot pass', () => {
+    const baseline = makeTrial({ scenarioId: 's1', failureCategory: 'passed', durationMs: 0 })
+    const candidate = makeTrial({ scenarioId: 's1', failureCategory: 'passed' })
+    const diff = compareEvalReports(pairedReport([baseline]), pairedReport([candidate]))
+    expect(diff.latencyRatio).toBeNull()
+    expect(diff.outcome).toBe('inconclusive')
+    expect(diff.gateReasons.join(' ')).toContain('Latency')
+  })
+
+  it('user compares a slower run when gain is exactly five points, then the latency exemption applies', () => {
+    const run = (passed: number, durationMs: number) =>
+      pairedReport(
+        Array.from({ length: 20 }, (_, index) =>
+          makeTrial({
+            scenarioId: `task-${index}`,
+            failureCategory: index < passed ? 'passed' : 'hidden_test_fail',
+            durationMs
+          })
+        )
+      )
+    const diff = compareEvalReports(run(2, 100), run(3, 300))
+    expect(diff.outcome).toBe('accepted')
+    expect(diff.solveRateDelta).toBe(0.05)
+    expect(diff.latencyRatio).toBe(3)
   })
 
   it('user appends CIG ledger entries when recording causal experiments, then JSONL persists atomically', async () => {

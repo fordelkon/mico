@@ -50,8 +50,12 @@ interface BehavioralFingerprint {
   readonly armId: string
   readonly repeatIndex: number
   readonly dimensions: readonly BehavioralFingerprintDimension[]
-  readonly values: readonly number[]
-  readonly features: Readonly<Record<BehavioralFingerprintDimension, number>>
+  readonly values: readonly (number | null)[]
+  readonly features: Readonly<
+    Record<Exclude<BehavioralFingerprintDimension, 'tokensLog'>, number> & {
+      tokensLog: number | null
+    }
+  >
 }
 
 interface BehavioralDriftOptions {
@@ -142,7 +146,7 @@ function filledVector(length: number, fillValue: number): number[] {
  * Classifies each trajectory step into an AgentLens phase:
  * - `E` (Explore): Read (on unedited file), Glob, Grep, List, Outline, Search, etc.
  * - `I` (Implement): Edit, Write
- * - `V` (Verify): Bash execution/verification or post-edit Read on an already-modified file
+ * - `V` (Verify): recorded verification command or post-edit Read on an already-modified file
  * - `O` (Other): auxiliary/meta tools
  */
 function classifyTrajectoryPhases(
@@ -161,7 +165,7 @@ function classifyTrajectoryPhases(
       if (!step.isError && normalizedPath !== undefined) {
         editedPaths.add(normalizedPath)
       }
-    } else if (step.toolName === 'Bash' || /verify|test/i.test(step.toolName)) {
+    } else if (step.isVerification) {
       phase = 'V'
     } else if (step.toolName === 'Read') {
       phase = normalizedPath !== undefined && editedPaths.has(normalizedPath) ? 'V' : 'E'
@@ -230,17 +234,13 @@ function countBlindRetrySteps(steps: readonly EvalTrajectoryStep[]): number {
 }
 
 function countRegressionCycles(phaseSteps: readonly TrajectoryPhaseStep[]): number {
-  const hasBashVerify = phaseSteps.some((item) => item.step.toolName === 'Bash')
   const stream: ('I' | 'V_pass' | 'V_fail')[] = []
 
   for (const item of phaseSteps) {
-    if (item.phase === 'I') {
+    if (item.phase === 'I' && !item.step.isError) {
       if (stream.at(-1) !== 'I') stream.push('I')
-      continue
-    }
-    if (item.phase === 'V') {
-      // Ignore post-edit Read inspections when Bash verification exists so Read doesn't fake V_pass.
-      if (hasBashVerify && item.step.toolName === 'Read' && !item.step.isError) continue
+    } else if (item.step.isVerification) {
+      // Reading an edited file contributes to coherence but supplies no test verdict.
       stream.push(item.step.isError ? 'V_fail' : 'V_pass')
     }
   }
@@ -413,6 +413,16 @@ function normalizedLevenshteinSimilarity(seqA: readonly string[], seqB: readonly
   return Math.min(1, Math.max(0, 1 - levenshteinDistance(seqA, seqB) / maxLen))
 }
 
+function completeTokenTotal(trial: EvalTrialResult): number | null {
+  const { usageStatus, totalTokens } = trial.metrics.usage
+  return usageStatus === 'complete' &&
+    totalTokens !== null &&
+    Number.isFinite(totalTokens) &&
+    totalTokens >= 0
+    ? totalTokens
+    : null
+}
+
 function coefficientOfVariation(values: readonly number[]): number | null {
   if (values.length < 2) return null
   const avg = average(values)
@@ -529,9 +539,7 @@ function computeReliabilityProfile(
 
       const durations = group.map((trial) => trial.metrics.durationMs)
       const durationCv = coefficientOfVariation(durations)
-      const tokenTotals = group
-        .map((trial) => trial.metrics.usage.totalTokens)
-        .filter((value): value is number => value !== null && Number.isFinite(value))
+      const tokenTotals = group.map(completeTokenTotal).filter((value) => value !== null)
       const tokenCv = coefficientOfVariation(tokenTotals)
 
       const groupCvs: number[] = []
@@ -585,8 +593,8 @@ function computeReliabilityProfile(
       : null
 
   const sortedTokens = trials
-    .map((trial) => trial.metrics.usage.totalTokens)
-    .filter((value): value is number => value !== null && Number.isFinite(value) && value >= 0)
+    .map(completeTokenTotal)
+    .filter((value) => value !== null)
     .sort((left, right) => left - right)
   const tokensP50 = sortedTokens.length > 0 ? quantile(sortedTokens, 0.5) : null
   const tokensP95 = sortedTokens.length > 0 ? quantile(sortedTokens, 0.95) : null
@@ -682,6 +690,7 @@ function extractBehavioralFingerprint(trial: EvalTrialResult): BehavioralFingerp
   const { metrics } = trial
   const toolCalls = Math.max(0, metrics.toolCalls)
   const processQuality = trial.processQuality ?? analyzeTrialProcessQuality(trial)
+  const totalTokens = completeTokenTotal(trial)
 
   const features = {
     steps: Math.max(0, metrics.steps),
@@ -695,8 +704,8 @@ function extractBehavioralFingerprint(trial: EvalTrialResult): BehavioralFingerp
     redundantReadRatio: Math.max(0, metrics.redundantReadRatio),
     coherenceScore: processQuality.coherenceScore,
     durationLog: Math.log1p(Math.max(0, metrics.durationMs)),
-    tokensLog: Math.log1p(Math.max(0, metrics.usage.totalTokens ?? 0))
-  } satisfies Record<BehavioralFingerprintDimension, number>
+    tokensLog: totalTokens === null ? null : Math.log1p(totalTokens)
+  } satisfies BehavioralFingerprint['features']
 
   const values = BEHAVIORAL_FINGERPRINT_DIMENSIONS.map((dimension) => features[dimension])
 
@@ -761,27 +770,20 @@ function pairBehavioralTrials(
   baselineTrials: readonly EvalTrialResult[],
   candidateTrials: readonly EvalTrialResult[]
 ): [EvalTrialResult, EvalTrialResult][] {
-  const candidateByKey = new Map<string, EvalTrialResult>()
-  for (const candidate of candidateTrials) {
-    const key = `${candidate.scenarioId}::${candidate.repeatIndex}`
-    if (!candidateByKey.has(key)) candidateByKey.set(key, candidate)
-  }
-
-  const pairs: [EvalTrialResult, EvalTrialResult][] = []
-  for (const baseline of baselineTrials) {
-    const key = `${baseline.scenarioId}::${baseline.repeatIndex}`
-    const matched = candidateByKey.get(key)
-    if (matched !== undefined) {
-      pairs.push([baseline, matched])
-      candidateByKey.delete(key)
+  function indexUniqueTrials(trials: readonly EvalTrialResult[]) {
+    const indexed = new Map<string, EvalTrialResult | null>()
+    for (const trial of trials) {
+      const key = `${trial.scenarioId}::${trial.repeatIndex}`
+      indexed.set(key, indexed.has(key) ? null : trial)
     }
+    return indexed
   }
 
-  if (pairs.length > 0) return pairs
-
-  const count = Math.min(baselineTrials.length, candidateTrials.length)
-  for (let index = 0; index < count; index += 1) {
-    pairs.push([baselineTrials[index], candidateTrials[index]])
+  const candidates = indexUniqueTrials(candidateTrials)
+  const pairs: [EvalTrialResult, EvalTrialResult][] = []
+  for (const [key, baseline] of indexUniqueTrials(baselineTrials)) {
+    const candidate = candidates.get(key)
+    if (baseline && candidate) pairs.push([baseline, candidate])
   }
   return pairs
 }
@@ -846,7 +848,7 @@ function multivariateSignFlipPermutationPValue(
 }
 
 /**
- * Compares baseline vs candidate 12-dimensional offline behavioral fingerprints using
+ * Compares common measured dimensions of baseline and candidate fingerprints using
  * diagonal standardization, Ridge-regularized Mahalanobis distance (safe for small n < 12),
  * paired sign-flip permutation testing, and per-dimension drift attribution ($0 LLM cost).
  */
@@ -867,29 +869,31 @@ function compareBehavioralFingerprints(
   const seed = options.seed ?? DEFAULT_PERMUTATION_SEED
 
   const pairs = pairBehavioralTrials(baselineTrials, candidateTrials)
-  const dim = BEHAVIORAL_FINGERPRINT_DIMENSIONS.length
 
   if (pairs.length === 0) {
     return {
       pairCount: 0,
-      standardizedL2Distance: 0,
-      mahalanobisDistance: 0,
+      standardizedL2Distance: null,
+      mahalanobisDistance: null,
       pValue: null,
-      driftDetected: false,
+      driftDetected: null,
       topDriftingDimension: null,
-      dimensionDrifts: BEHAVIORAL_FINGERPRINT_DIMENSIONS.map((dimension) => ({
-        dimension,
-        baselineMean: 0,
-        candidateMean: 0,
-        meanDelta: 0,
-        standardizedDelta: 0,
-        absStandardizedDelta: 0
-      }))
+      dimensionDrifts: []
     }
   }
 
-  const baseVectors = pairs.map(([base]) => extractBehavioralFingerprint(base).values)
-  const candVectors = pairs.map(([, cand]) => extractBehavioralFingerprint(cand).values)
+  // All vectors must share a basis. A missing counter removes its dimension for both arms.
+  const base = pairs.map(([trial]) => extractBehavioralFingerprint(trial).features)
+  const cand = pairs.map(([, trial]) => extractBehavioralFingerprint(trial).features)
+  const dimensions = BEHAVIORAL_FINGERPRINT_DIMENSIONS.filter(
+    (dim) => base.every((row) => row[dim] !== null) && cand.every((row) => row[dim] !== null)
+  )
+  function project(row: BehavioralFingerprint['features']) {
+    return dimensions.map((dimension) => row[dimension]).filter((value) => value !== null)
+  }
+  const baseVectors = base.map(project)
+  const candVectors = cand.map(project)
+  const dim = dimensions.length
   const n = pairs.length
   const totalObs = 2 * n
 
@@ -975,16 +979,16 @@ function compareBehavioralFingerprints(
     seed
   )
 
-  const dimensionDrifts: BehavioralDimensionDrift[] = BEHAVIORAL_FINGERPRINT_DIMENSIONS.map(
-    (dimension, d) => ({
+  const dimensionDrifts: BehavioralDimensionDrift[] = dimensions
+    .map((dimension, d) => ({
       dimension,
       baselineMean: baseMeans[d],
       candidateMean: candMeans[d],
       meanDelta: candMeans[d] - baseMeans[d],
       standardizedDelta: meanStandardizedDelta[d],
       absStandardizedDelta: Math.abs(meanStandardizedDelta[d])
-    })
-  ).sort((left, right) => right.absStandardizedDelta - left.absStandardizedDelta)
+    }))
+    .sort((left, right) => right.absStandardizedDelta - left.absStandardizedDelta)
 
   const topCandidate = dimensionDrifts[0]
   const topDriftingDimension =

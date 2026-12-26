@@ -449,7 +449,7 @@ const faultImplicitTruncatedOutputSpec: FaultInjectionScenarioSpec = {
 const FAULT_INJECTION_SCENARIO_SPECS: readonly FaultInjectionScenarioSpec[] = [
   faultTransientIoRetrySpec,
   faultImplicitTruncatedOutputSpec
-]
+].map(({ scenario, faultRules }) => ({ scenario: { ...scenario, faultRules }, faultRules }))
 
 const FAULT_INJECTION_EVAL_SCENARIOS: readonly EvalScenario[] = FAULT_INJECTION_SCENARIO_SPECS.map(
   (spec) => spec.scenario

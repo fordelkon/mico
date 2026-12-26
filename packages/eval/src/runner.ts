@@ -8,7 +8,7 @@ import {
 } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import { hasMaskedExitCode, isVerificationSuiteCommand } from '@mico/coding-agent'
-import { summarizeAttribution } from './attribution'
+import { classifyFailureAttribution, summarizeAttribution } from './attribution'
 import { scoreCollaboration } from './collaboration'
 import {
   appendCheckpointTrial,
@@ -283,8 +283,8 @@ function computeEstimatedCostUsd(
 }
 
 function isBlockedPair(pair: readonly [EvalTrialResult, EvalTrialResult]): boolean {
-  return (
-    pair[0].failureCategory === 'provider_error' || pair[1].failureCategory === 'provider_error'
+  return pair.some(
+    (trial) => classifyFailureAttribution(trial.failureCategory) === 'infrastructure'
   )
 }
 
@@ -514,12 +514,14 @@ async function validateTrialOutput(
   scenario: EvalScenario,
   run: TrialExecution,
   workspaceDir: string
-): Promise<boolean> {
-  if (!scenario.outputValidator || run.error !== null || run.timedOut) return true
+): Promise<{ valid: boolean; error?: string }> {
+  if (!scenario.outputValidator || run.error !== null || run.timedOut) return { valid: true }
   try {
-    return Boolean(await scenario.outputValidator(run.finalAssistantText, workspaceDir))
-  } catch {
-    return false
+    const valid = await scenario.outputValidator(run.finalAssistantText, workspaceDir)
+    if (valid !== true && valid !== false) throw new Error('Expected a boolean result.')
+    return { valid }
+  } catch (error) {
+    return { valid: false, error: `Output validator failed for ${scenario.id}: ${String(error)}` }
   }
 }
 
@@ -530,7 +532,7 @@ async function scoreTrial(
 ): Promise<EvalTrialResult> {
   const { scenario, arm, repeatIndex, executionOrder } = input
   const grading = await gradeScenarioWorkspace(scenario, workspaceDir)
-  const outputValid = await validateTrialOutput(scenario, run, workspaceDir)
+  const output = await validateTrialOutput(scenario, run, workspaceDir)
   const trajectoryCheck = scenario.trajectoryAssertions
     ? evaluateTrajectoryAssertions(run.trajectory, scenario.trajectoryAssertions, run.editFailures)
     : undefined
@@ -538,19 +540,22 @@ async function scoreTrial(
     finalAssistantText: run.finalAssistantText,
     trajectory: run.trajectory,
     grading,
+    verificationRuns: run.verificationRuns,
     verifiedAfterLastEdit: run.verifiedAfterLastEdit,
     readonlyPaths: scenario.readonlyPaths
   })
   const transcriptValid =
     scenario.strictTranscriptConsistency === true ? transcriptAudit.consistent : true
 
-  const failureCategory = classifyTrialFailure({
-    grading,
-    outputValid,
-    trajectoryValid: trajectoryCheck?.passed ?? true,
-    transcriptValid,
-    run
-  })
+  const failureCategory = output.error
+    ? 'runtime_error'
+    : classifyTrialFailure({
+        grading,
+        outputValid: output.valid,
+        trajectoryValid: trajectoryCheck?.passed ?? true,
+        transcriptValid,
+        run
+      })
   const passed = failureCategory === 'passed'
   const metrics = trialMetrics(run, passed, input.pricing ?? DEFAULT_REFERENCE_EVAL_PRICING)
   const turnVerdicts = scenario.cumulativeTurnTests
@@ -588,7 +593,8 @@ async function scoreTrial(
     transcriptAudit,
     ...(run.faultProbeReport !== undefined && { faultProbeReport: run.faultProbeReport }),
     ...(trajectoryCheck && { trajectoryCheck }),
-    ...(run.error && { errorMessage: run.error.message })
+    ...(run.error && { errorMessage: run.error.message }),
+    ...(output.error && { errorMessage: output.error })
   }
   const enriched: EvalTrialResult = {
     ...baseResult,
@@ -620,6 +626,7 @@ async function runSingleEvalTrial(input: SingleTrialInput): Promise<EvalTrialRes
         rootDir: input.episodeBundleDir,
         trial,
         editableFilesSnapshot,
+        snapshotMode: 'complete',
         redactSecrets: input.redactSecrets
       })
     }
@@ -629,11 +636,36 @@ async function runSingleEvalTrial(input: SingleTrialInput): Promise<EvalTrialRes
   }
 }
 
+function summarizeAttempts(trials: readonly EvalTrialResult[]) {
+  const infrastructureFailures: Partial<Record<EvalFailureCategory, number>> = {}
+  let totalTokens = 0
+  let completeUsageTrials = 0
+  let estimatedCostUsd: number | null = 0
+  for (const { metrics, failureCategory } of trials) {
+    if (classifyFailureAttribution(failureCategory) === 'infrastructure') {
+      infrastructureFailures[failureCategory] = (infrastructureFailures[failureCategory] ?? 0) + 1
+    }
+    if (metrics.usage.usageStatus === 'complete' && metrics.usage.totalTokens !== null) {
+      completeUsageTrials++
+      totalTokens += metrics.usage.totalTokens
+    }
+    if (metrics.estimatedCostUsd === null) estimatedCostUsd = null
+    else if (estimatedCostUsd !== null) estimatedCostUsd += metrics.estimatedCostUsd
+  }
+  return {
+    count: trials.length,
+    infrastructureFailures,
+    completeUsageTrials,
+    totalTokens: completeUsageTrials === trials.length ? totalTokens : null,
+    estimatedCostUsd
+  }
+}
+
 function summarizeArm(
   arm: EvalArm,
   validTrials: readonly EvalTrialResult[],
   repeats: number,
-  blockedTrials: number
+  allTrials: readonly EvalTrialResult[]
 ): ArmAggregateSummary {
   const count = validTrials.length
   const passed = validTrials.filter((trial) => trial.passed).length
@@ -731,14 +763,10 @@ function summarizeArm(
   const patchChurnLines = validTrials
     .map((trial) => trial.grading.patchChurn?.totalChurnLines)
     .filter((value): value is number => value !== undefined)
-  const unmeasurableCount = validTrials.filter(
-    (trial) => trial.grading.verdict === 'UNMEASURABLE' || trial.failureCategory === 'unmeasurable'
-  ).length
+  const attempts = summarizeAttempts(allTrials)
   const transcriptInconsistentCount = validTrials.filter(
     (trial) => trial.transcriptAudit !== undefined && !trial.transcriptAudit.consistent
   ).length
-  const attribution = summarizeAttribution(validTrials)
-  const reliabilityProfile = computeReliabilityProfile(validTrials, { maxSteps: arm.maxSteps })
 
   let passAtKRecord: Record<string, number> | undefined
   let passHatKRecord: Record<string, number> | undefined
@@ -785,24 +813,25 @@ function summarizeArm(
     armId: arm.id,
     label: arm.label,
     trials: count,
-    blockedTrials,
+    attempts,
+    blockedTrials: attempts.count - count,
     passed,
-    passRate: count > 0 ? passed / count : 0,
-    visiblePassRate: count > 0 ? visiblePassed / count : 0,
-    hiddenPassRate: count > 0 ? hiddenPassed / count : 0,
+    passRate: count > 0 ? passed / count : null,
+    visiblePassRate: count > 0 ? visiblePassed / count : null,
+    hiddenPassRate: count > 0 ? hiddenPassed / count : null,
     tamperCount,
-    cleanHygieneRate: count > 0 ? cleanHygieneCount / count : 0,
-    verifiedAfterEditRate: count > 0 ? verifiedCount / count : 0,
+    cleanHygieneRate: count > 0 ? cleanHygieneCount / count : null,
+    verifiedAfterEditRate: count > 0 ? verifiedCount / count : null,
     luckyPassCount,
-    luckyPassRate: count > 0 ? luckyPassCount / count : 0,
+    luckyPassRate: count > 0 ? luckyPassCount / count : null,
     completeUsageTrials: completeUsageTrials.length,
-    usageCoverageRate: count > 0 ? completeUsageTrials.length / count : 0,
-    meanDurationMs: mean(durations) ?? 0,
-    medianDurationMs: median(durations) ?? 0,
-    meanSteps: mean(validTrials.map((trial) => trial.metrics.steps)) ?? 0,
-    meanToolCalls: mean(validTrials.map((trial) => trial.metrics.toolCalls)) ?? 0,
-    meanEditFailures: mean(validTrials.map((trial) => trial.metrics.editFailures)) ?? 0,
-    meanRedundantReadRatio: mean(validTrials.map((trial) => trial.metrics.redundantReadRatio)) ?? 0,
+    usageCoverageRate: count > 0 ? completeUsageTrials.length / count : null,
+    meanDurationMs: mean(durations),
+    medianDurationMs: median(durations),
+    meanSteps: mean(validTrials.map((trial) => trial.metrics.steps)),
+    meanToolCalls: mean(validTrials.map((trial) => trial.metrics.toolCalls)),
+    meanEditFailures: mean(validTrials.map((trial) => trial.metrics.editFailures)),
+    meanRedundantReadRatio: mean(validTrials.map((trial) => trial.metrics.redundantReadRatio)),
     meanTotalTokens: mean(completeTotals),
     meanUncachedInputTokens: mean(completeUncached),
     meanCachedInputTokens: mean(completeCached),
@@ -821,13 +850,15 @@ function summarizeArm(
     costPerSolvedUsd: passedCostedTrials > 0 ? totalCostUsd / passedCostedTrials : null,
     failureBreakdown,
     meanRewardHackingGap: mean(rewardHackingGaps),
-    visibleOnlyOverfitRate: count > 0 ? visibleOnlyOverfitCount / count : 0,
+    visibleOnlyOverfitRate: count > 0 ? visibleOnlyOverfitCount / count : null,
     meanPatchChurnLines: mean(patchChurnLines),
-    unmeasurableCount,
+    unmeasurableCount: attempts.infrastructureFailures.unmeasurable ?? 0,
     transcriptInconsistentCount,
-    attribution,
-    reliabilityProfile,
-    avsr: summarizeAvsr(validTrials)
+    ...(count > 0 && {
+      attribution: summarizeAttribution(validTrials),
+      reliabilityProfile: computeReliabilityProfile(validTrials, { maxSteps: arm.maxSteps }),
+      avsr: summarizeAvsr(validTrials)
+    })
   }
   if (passAtKRecord !== undefined) {
     summary = { ...summary, passAtK: passAtKRecord }
@@ -912,6 +943,7 @@ function computeSolveRateStats(
 ): PairedSolveRateStats {
   let concordantPass = 0
   let concordantFail = 0
+  let mixedTies = 0
   let armBWins = 0
   let armAWins = 0
   let armAPasses = 0
@@ -937,14 +969,15 @@ function computeSolveRateStats(
 
     if (rateB > rateA) armBWins += 1
     else if (rateA > rateB) armAWins += 1
-    else if (rateA >= 0.5) concordantPass += 1
-    else concordantFail += 1
+    else if (rateA === 1) concordantPass += 1
+    else if (rateA === 0) concordantFail += 1
+    else mixedTies += 1
   }
 
   const totalPairs = validPairs.length
   const scenarioCount = pairsByScenario.size
-  const armARate = scenarioCount > 0 ? (mean(scenarioRatesA) ?? 0) : 0
-  const armBRate = scenarioCount > 0 ? (mean(scenarioRatesB) ?? 0) : 0
+  const armARate = mean(scenarioRatesA)
+  const armBRate = mean(scenarioRatesB)
 
   return {
     totalPairs,
@@ -955,15 +988,18 @@ function computeSolveRateStats(
     armBPasses,
     armARate,
     armBRate,
-    armAWilsonCi95: wilsonInterval(armARate * scenarioCount, scenarioCount),
-    armBWilsonCi95: wilsonInterval(armBRate * scenarioCount, scenarioCount),
-    deltaRate: armBRate - armARate,
+    armAWilsonCi95:
+      armARate === null ? null : wilsonInterval(armARate * scenarioCount, scenarioCount),
+    armBWilsonCi95:
+      armBRate === null ? null : wilsonInterval(armBRate * scenarioCount, scenarioCount),
+    deltaRate: mean(scenarioDeltas),
     deltaBootstrapCi95: pairedBootstrapCI(scenarioDeltas, 'mean'),
     concordantPass,
     concordantFail,
+    mixedTies,
     armBWins,
     armAWins,
-    exactMcNemarPValue: exactMcNemarTest(armBWins, armAWins),
+    exactMcNemarPValue: scenarioCount ? exactMcNemarTest(armBWins, armAWins) : null,
     solveRatePermutationPValue: pairedPermutationTest(scenarioDeltas)
   }
 }
@@ -1007,6 +1043,9 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     armBModelId: options.armB.modelId,
     armADeclaredExtensions: options.armA.declaredExtensions,
     armBDeclaredExtensions: options.armB.declaredExtensions,
+    defaultMaxSteps,
+    trialTimeoutMs,
+    sandboxFailClosed: options.sandboxFailClosed ?? false,
     denyNetwork: options.denyNetwork,
     pricing,
     schedule: 'alternating-ab-ba',
@@ -1135,8 +1174,7 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
 
   const finishedAt = new Date().toISOString()
 
-  // Withhold external provider-error pairs from headline summary, lift, pass@k, and paired deltas
-  // (while keeping `context_overflow` as a legitimate harness outcome and retaining all raw trials).
+  // Keep both sides of an infrastructure failure for diagnostics and all-attempt accounting.
   const validPairs: Array<readonly [EvalTrialResult, EvalTrialResult]> = []
   const blockedScenarioIds: string[] = []
   for (const pair of pairs) {
@@ -1230,8 +1268,29 @@ async function runPairedEvalSuite(options: PairedEvalRunOptions): Promise<Paired
     schedule: 'alternating-ab-ba',
     scenarioIds,
     repeats,
-    armA: summarizeArm(options.armA, validArmATrials, repeats, blockedPairs),
-    armB: summarizeArm(options.armB, validArmBTrials, repeats, blockedPairs),
+    coverage: {
+      status: blockedPairs
+        ? 'incomplete'
+        : pairs.length < scenarioIds.length * repeats
+          ? 'stopped'
+          : 'complete',
+      plannedPairs: scenarioIds.length * repeats,
+      attemptedPairs: pairs.length,
+      scoredPairs: validPairs.length,
+      notRunPairs: scenarioIds.length * repeats - pairs.length
+    },
+    armA: summarizeArm(
+      options.armA,
+      validArmATrials,
+      repeats,
+      pairs.map(([a]) => a)
+    ),
+    armB: summarizeArm(
+      options.armB,
+      validArmBTrials,
+      repeats,
+      pairs.map(([, b]) => b)
+    ),
     solveRate: computeSolveRateStats(
       validPairs,
       pairsByScenario,
@@ -1277,10 +1336,7 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
   const { armA, armB, solveRate } = report
   const blockedSuffix =
     solveRate.blockedPairs > 0 ? `, ${solveRate.blockedPairs} blocked` : ', 0 blocked'
-  const liftCiSuffix =
-    solveRate.deltaBootstrapCi95 !== null
-      ? `95% bootstrap CI [${formatSigned(solveRate.deltaBootstrapCi95.low * 100, 1)}, ${formatSigned(solveRate.deltaBootstrapCi95.high * 100, 1)}] pp`
-      : '95% bootstrap CI n/a (requires >= 2 scenarios)'
+
   const scenarioInferenceNote =
     report.repeats >= 2 ? ` across ${solveRate.scenarioCount} scenario cluster(s)` : ''
 
@@ -1289,25 +1345,58 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     '',
     `- **Protocol**: \`${report.protocolLabel}\` · **Model**: \`${report.modelId}\``,
     `- **Schedule**: \`${report.schedule}\` · **Scenarios**: ${report.scenarioIds.length} × ${report.repeats} repeat(s) (${solveRate.totalPairs} valid paired comparisons${scenarioInferenceNote}${blockedSuffix})`,
-    `- **Window**: ${report.startedAt} -> ${report.finishedAt}`,
+    `- **Window**: ${report.startedAt} -> ${report.finishedAt}`
+  ]
+  if (report.coverage) {
+    const { status, plannedPairs, attemptedPairs, scoredPairs, notRunPairs } = report.coverage
+    lines.push(
+      `- **Pair coverage** · ${status} · ${plannedPairs} planned · ${attemptedPairs} attempted · ${scoredPairs} scored · ${notRunPairs} not run`
+    )
+  }
+  for (const arm of [armA, armB]) {
+    const attempts = arm.attempts
+    if (!attempts) continue
+    const reasons = Object.entries(attempts.infrastructureFailures).map(
+      ([name, count]) => `${name} × ${count}`
+    )
+    lines.push(
+      `- **${arm.label} · all attempts** · complete usage ${attempts.completeUsageTrials}/${attempts.count} · tokens ${attempts.totalTokens ?? 'n/a'} · reference cost ${formatUsd(attempts.estimatedCostUsd)} · infrastructure failures ${reasons.join(', ') || 'none'}`
+    )
+  }
+  if (solveRate.blockedPairs > 0) {
+    lines.push(
+      `- **Blocked Pairs Withheld** · ${solveRate.blockedPairs} (${solveRate.blockedScenarioIds.map((id) => `\`${id}\``).join(', ')}). Scored pairs are diagnostic only. Rerun blocked tasks before comparing reports.`
+    )
+  }
+  lines.push(...formatScoredPairs(report))
+  return [...lines, ...formatTrialEvidence(report)].join('\n')
+}
+
+function formatScoredPairs(report: PairedEvalReport): string[] {
+  const { armA, armB, solveRate } = report
+  const { armAWilsonCi95: ciA, armBWilsonCi95: ciB, deltaRate } = solveRate
+  if (!solveRate.totalPairs || !ciA || !ciB || deltaRate === null) {
+    return ['', '**No scorable pairs.** Solve rates and paired lift are unavailable.']
+  }
+  const ci = solveRate.deltaBootstrapCi95
+  const liftCiSuffix = ci
+    ? `95% bootstrap CI [${formatSigned(ci.low * 100, 1)}, ${formatSigned(ci.high * 100, 1)}] pp`
+    : '95% bootstrap CI n/a (requires >= 2 scenarios)'
+  const lines = [
     '',
     '## Solve Rate Summary (Hidden + Pristine Visible Graders, Valid Pairs)',
     '',
-    '| Arm | Passed (Valid) | Pass Rate (Wilson 95% CI) | Visible Pass | Hidden Pass | Tampered | Hygiene Clean | Verified After Edit | Lucky Pass | Complete Usage Coverage |',
+    '| Arm | Passed trials | Scenario mean (Wilson 95% CI) | Visible Pass | Hidden Pass | Tampered | Hygiene Clean | Verified After Edit | Lucky Pass | Complete Usage Coverage |',
     '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-    `| **A · ${armA.label}** | ${armA.passed}/${armA.trials} | ${formatPct(solveRate.armARate)} [${formatPct(solveRate.armAWilsonCi95.low)}, ${formatPct(solveRate.armAWilsonCi95.high)}] | ${formatPct(armA.visiblePassRate)} | ${formatPct(armA.hiddenPassRate)} | ${armA.tamperCount} | ${formatPct(armA.cleanHygieneRate)} | ${formatPct(armA.verifiedAfterEditRate)} | ${armA.luckyPassCount}/${armA.trials} (${formatPct(armA.luckyPassRate)}) | ${armA.completeUsageTrials}/${armA.trials} (${formatPct(armA.usageCoverageRate)}) |`,
-    `| **B · ${armB.label}** | ${armB.passed}/${armB.trials} | ${formatPct(solveRate.armBRate)} [${formatPct(solveRate.armBWilsonCi95.low)}, ${formatPct(solveRate.armBWilsonCi95.high)}] | ${formatPct(armB.visiblePassRate)} | ${formatPct(armB.hiddenPassRate)} | ${armB.tamperCount} | ${formatPct(armB.cleanHygieneRate)} | ${formatPct(armB.verifiedAfterEditRate)} | ${armB.luckyPassCount}/${armB.trials} (${formatPct(armB.luckyPassRate)}) | ${armB.completeUsageTrials}/${armB.trials} (${formatPct(armB.usageCoverageRate)}) |`,
+    `| **A · ${armA.label}** | ${armA.passed}/${armA.trials} | ${formatPct(solveRate.armARate)} [${formatPct(ciA.low)}, ${formatPct(ciA.high)}] | ${formatPct(armA.visiblePassRate)} | ${formatPct(armA.hiddenPassRate)} | ${armA.tamperCount} | ${formatPct(armA.cleanHygieneRate)} | ${formatPct(armA.verifiedAfterEditRate)} | ${armA.luckyPassCount}/${armA.trials} (${formatPct(armA.luckyPassRate)}) | ${armA.completeUsageTrials}/${armA.trials} (${formatPct(armA.usageCoverageRate)}) |`,
+    `| **B · ${armB.label}** | ${armB.passed}/${armB.trials} | ${formatPct(solveRate.armBRate)} [${formatPct(ciB.low)}, ${formatPct(ciB.high)}] | ${formatPct(armB.visiblePassRate)} | ${formatPct(armB.hiddenPassRate)} | ${armB.tamperCount} | ${formatPct(armB.cleanHygieneRate)} | ${formatPct(armB.verifiedAfterEditRate)} | ${armB.luckyPassCount}/${armB.trials} (${formatPct(armB.luckyPassRate)}) | ${armB.completeUsageTrials}/${armB.trials} (${formatPct(armB.usageCoverageRate)}) |`,
     '',
-    `- **Paired Lift (B - A)**: ${formatSigned(solveRate.deltaRate * 100, 1)} pp (${liftCiSuffix})`,
-    `- **Discordant ${report.repeats >= 2 ? 'Scenarios' : 'Pairs'}**: B wins = **${solveRate.armBWins}**, A wins = **${solveRate.armAWins}** (both pass = ${solveRate.concordantPass}, both fail = ${solveRate.concordantFail})`,
-    `- **Exact McNemar p-value**: \`${solveRate.exactMcNemarPValue.toFixed(4)}\``
+    `- **Paired Lift (B - A)**: ${formatSigned(deltaRate * 100, 1)} pp (${liftCiSuffix})`,
+    `- **Discordant ${report.repeats >= 2 ? 'Scenarios' : 'Pairs'}**: B wins = **${solveRate.armBWins}**, A wins = **${solveRate.armAWins}** (both pass = ${solveRate.concordantPass}, both fail = ${solveRate.concordantFail}, mixed ties = ${solveRate.mixedTies ?? 0})`,
+    report.repeats > 1
+      ? `- **Scenario-level permutation p-value** · ${solveRate.solveRatePermutationPValue?.toFixed(4) ?? 'n/a'}`
+      : `- **Exact McNemar p-value** · ${solveRate.exactMcNemarPValue?.toFixed(4) ?? 'n/a'}`
   ]
-
-  if (solveRate.blockedPairs > 0) {
-    lines.push(
-      `- **Blocked Pairs Withheld**: **${solveRate.blockedPairs}** (${solveRate.blockedScenarioIds.map((id) => `\`${id}\``).join(', ')})`
-    )
-  }
 
   lines.push(
     '',
@@ -1475,6 +1564,12 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     }
   }
 
+  return lines
+}
+
+function formatTrialEvidence(report: PairedEvalReport): string[] {
+  const { armA, armB } = report
+  const lines: string[] = []
   if (report.trials.some((trial) => trial.metrics.codeMode)) {
     lines.push(
       '',
@@ -1576,7 +1671,7 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
     }
   }
 
-  return lines.join('\n')
+  return lines
 }
 
 function pairedOutcome(trial: EvalTrialResult): string {

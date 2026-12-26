@@ -466,6 +466,19 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(report.trials).toHaveLength(4)
     expect(report.solveRate.blockedPairs).toBe(1)
     expect(report.solveRate.blockedScenarioIds).toEqual(['tiny-add'])
+    expect(report.coverage).toMatchObject({
+      status: 'incomplete',
+      plannedPairs: 2,
+      attemptedPairs: 2,
+      scoredPairs: 1,
+      notRunPairs: 0
+    })
+    expect(report.armA.attempts).toMatchObject({
+      count: 2,
+      infrastructureFailures: { provider_error: 1 },
+      totalTokens: null,
+      estimatedCostUsd: null
+    })
     expect(report.solveRate.totalPairs).toBe(1)
     expect(report.solveRate.armAPasses).toBe(0)
     expect(report.solveRate.armBPasses).toBe(1)
@@ -477,6 +490,90 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     const md = formatPairedEvalMarkdown(report)
     expect(md).toContain('Blocked Pairs Withheld')
     expect(md).toContain('`tiny-add`')
+  })
+
+  it('user runs invalid tests when a validator also throws, then paired inference is withheld and attempts remain visible', async () => {
+    const report = await runPairedEvalSuite({
+      mode: 'offline',
+      protocolLabel: 'faux-invalid',
+      modelId: 'faux',
+      scenarios: [
+        {
+          ...tinySeedScenario,
+          files: { ...tinySeedScenario.files, 'test/visible.test.mjs': '// no tests' }
+        },
+        {
+          ...secondTinyScenario,
+          outputValidator: (text) => {
+            if (text === 'arm-a') throw new Error('Validator unavailable')
+            return false
+          }
+        }
+      ],
+      armA: { id: 'arm-a', label: 'A' },
+      armB: { id: 'arm-b', label: 'B' },
+      verifyNegativeControls: false,
+      adaptiveStopping: { enabled: true, threshold: 0.5, delta: 0.2 },
+      createProvider: ({ armId }) =>
+        createFauxChatProvider({
+          responses: [fauxResponse(armId, { usage: usage(10, 0, 0) })]
+        })
+    })
+    expect(report.trials).toHaveLength(4)
+    expect(
+      report.trials.find((t) => t.scenarioId === secondTinyScenario.id && t.armId === 'arm-a')
+    ).toMatchObject({
+      failureCategory: 'runtime_error',
+      errorMessage: expect.stringContaining('Validator unavailable')
+    })
+    expect(report.armA.attempts).toMatchObject({
+      count: 2,
+      completeUsageTrials: 2,
+      totalTokens: 220,
+      infrastructureFailures: { runtime_error: 1, unmeasurable: 1 }
+    })
+    expect(report.armB.attempts?.infrastructureFailures).toEqual({ unmeasurable: 1 })
+    expect(report.armB.passRate).toBeNull()
+    expect(report.armB.attribution).toBeUndefined()
+    expect(report.armB.avsr).toBeUndefined()
+    expect(report.armB.reliabilityProfile).toBeUndefined()
+    expect(report.solveRate).toMatchObject({
+      totalPairs: 0,
+      blockedPairs: 2,
+      deltaRate: null,
+      armARate: null
+    })
+    expect(report.metrics.every((metric) => metric.pairCount === 0)).toBe(true)
+    expect(report.behavioralDrift).toBeUndefined()
+    expect(report.sprtSummary).toBeUndefined()
+    expect(formatPairedEvalMarkdown(report)).toContain('No scorable pairs')
+  })
+
+  it('user compares repeats when arms tie with intermittent failures, then the task is marked as a mixed tie', async () => {
+    const report = await runPairedEvalSuite({
+      mode: 'offline',
+      protocolLabel: 'scripted',
+      modelId: 'faux',
+      scenarios: [tinySeedScenario],
+      armA: { id: 'a', label: 'A' },
+      armB: { id: 'b', label: 'B' },
+      repeats: 2,
+      verifyNegativeControls: false,
+      createProvider: ({ armId, repeatIndex }) =>
+        createFauxChatProvider({
+          responses:
+            (armId === 'a') === (repeatIndex === 0)
+              ? fixMathResponses()
+              : [fauxResponse('Unchanged.')]
+        })
+    })
+    expect(report.solveRate).toMatchObject({
+      concordantPass: 0,
+      concordantFail: 0,
+      mixedTies: 1,
+      deltaRate: 0
+    })
+    expect(formatPairedEvalMarkdown(report)).toContain('mixed ties = 1')
   })
 
   it.each([
@@ -765,8 +862,10 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(report.armA.blockedTrials).toBe(1)
     expect(report.armB.blockedTrials).toBe(1)
     expect(report.armB.passed).toBe(1)
-    expect(report.solveRate.armBWilsonCi95.low).toBeLessThanOrEqual(report.solveRate.armBRate)
-    expect(report.solveRate.armBRate).toBeLessThanOrEqual(report.solveRate.armBWilsonCi95.high)
+    const { armBWilsonCi95, armBRate } = report.solveRate
+    if (!armBWilsonCi95 || armBRate === null) throw new Error('Missing scored pair statistics')
+    expect(armBWilsonCi95.low).toBeLessThanOrEqual(armBRate)
+    expect(armBRate).toBeLessThanOrEqual(armBWilsonCi95.high)
 
     // Paired filtering ensures both arms evaluate pass@k over identical scenario counts.
     expect(report.armA.passKScenarioCounts).toEqual({ '1': 2, '2': 1 })
@@ -1862,6 +1961,13 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     })
 
     expect(report.sprtSummary?.decision).toBe('PASS')
+    expect(report.coverage).toEqual({
+      status: 'stopped',
+      plannedPairs: 20,
+      attemptedPairs: report.trials.length / 2,
+      scoredPairs: report.trials.length / 2,
+      notRunPairs: 20 - report.trials.length / 2
+    })
     expect(report.trials.length).toBeLessThan(10 * 2 * 2)
     expect(formatPairedEvalMarkdown(report)).toContain('Adaptive SPRT Early Stopping')
   })

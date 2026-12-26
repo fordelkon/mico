@@ -41,6 +41,7 @@ type EtcsovgExecutionLayer = {
 
 type EtcsovgSubagentDisclosure = {
   readonly enabled: boolean
+  readonly profilesSha256?: string
   readonly foregroundOnly?: boolean
   readonly turnLimits?: SubagentWiringOptions['turnLimits']
   readonly maxDelegationDepth: number | null
@@ -50,6 +51,7 @@ type EtcsovgSubagentDisclosure = {
 
 type EtcsovgToolLayer = {
   readonly toolProfile: ToolProfile
+  readonly faultRulesSha256?: string
   readonly codeMode: CodeModeLoadout | null
   readonly subagents: EtcsovgSubagentDisclosure | null
   readonly extensionNames: readonly string[]
@@ -80,6 +82,9 @@ type EtcsovgContextLayer = {
 
 type EtcsovgSchedulingLayer = {
   readonly maxSteps: number | null
+  /** Older manifests omit these limits. Standalone disclosures can lack suite defaults. */
+  readonly trialTimeoutMs?: number | null
+  readonly stepStallTimeoutMs?: number | null
   readonly extensionHookTimeoutMs: number | null
   readonly schedule: string
   readonly extensionNames: readonly string[]
@@ -108,6 +113,7 @@ type EtcsovgGovernanceLayer = {
   readonly requestedSandbox: LocalBashSandboxMode
   readonly resolvedSandbox: ActiveBashSandbox
   readonly denyNetwork: boolean
+  readonly sandboxFailClosed?: boolean
   readonly extensionNames: readonly string[]
 }
 
@@ -122,6 +128,10 @@ interface EtcsovgArmDisclosure {
   readonly observability: EtcsovgObservabilityLayer
   readonly verification: EtcsovgVerificationLayer
   readonly governance: EtcsovgGovernanceLayer
+  /** Only scenario-specific layers differing from the displayed configuration. */
+  readonly scenarioOverrides?: Readonly<
+    Record<string, Partial<Pick<EtcsovgArmDisclosure, 'tool' | 'context' | 'governance'>>>
+  >
   readonly layerHashes: Readonly<Record<EtcsovgLayerName, string>>
   readonly configHash: string
 }
@@ -141,6 +151,7 @@ interface EvalDisclosureManifest {
   readonly armB: EtcsovgArmDisclosure
   readonly layerDiff: Readonly<Record<EtcsovgLayerName, boolean>>
   readonly changedLayers: readonly EtcsovgLayerName[]
+  readonly changedSettings?: readonly string[]
   readonly modelChanged: boolean
   readonly harnessChanged: boolean
   readonly singleVariableIsolated: boolean

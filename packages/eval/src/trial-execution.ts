@@ -11,10 +11,8 @@ import {
 } from '@mico/agent-core'
 import type { ChatProvider } from '@mico/ai-providers'
 import {
-  type ActiveBashSandbox,
   type AgentSessionCompactionResult,
   type AgentSessionOptions,
-  type CodeModeLoadout,
   createAgentSession,
   createLocalBashOperations,
   type Extension,
@@ -22,8 +20,7 @@ import {
   isVerificationInput,
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection,
-  resolveActiveBashSandbox,
-  type ToolProfile,
+  resolveSandboxPosture,
   type WorkspaceOperations,
   WorktreePool
 } from '@mico/coding-agent'
@@ -33,6 +30,7 @@ import { createCollaborationTracker } from './collaboration'
 import { createFaultProbe, type FaultProbe, type FaultProbeReport } from './fault-probe'
 import { captureEditableFilesSnapshot } from './grader'
 import { type EvalContextBucketSummary, summarizeContextWaterfall } from './profiler'
+import { resolveTrialConfig } from './trial-config'
 import type { EvalArm, EvalScenario, EvalTrajectoryStep } from './types'
 
 interface TrialExecutionOptions {
@@ -253,7 +251,8 @@ function trialSessionOptions(
   worktreePool?: WorktreePool
 ) {
   const { scenario, arm, provider, trialTimeoutMs, defaultMaxSteps } = input
-  const effectiveMaxSteps = arm.maxSteps ?? defaultMaxSteps
+  const config = resolveTrialConfig(arm, input, scenario)
+  const effectiveMaxSteps = config.maxSteps ?? defaultMaxSteps
   const baseExtensions = arm.createExtensions
     ? [
         ...arm.createExtensions({
@@ -267,33 +266,23 @@ function trialSessionOptions(
       ? [...arm.extensions]
       : []
 
-  const faultRules = arm.faultRules ?? scenario.faultRules
+  const { faultRules, sandbox, denyNetwork, sandboxFailClosed: failClosed } = config
   const faultProbe: FaultProbe | undefined =
-    faultRules && faultRules.length > 0 ? createFaultProbe({ rules: faultRules }) : undefined
+    faultRules && faultRules.length > 0
+      ? createFaultProbe({ rules: faultRules, workspaceDir })
+      : undefined
   if (faultProbe) {
     baseExtensions.push(faultProbe.createExtension())
   }
-  const discoverGuidance = arm.discoverGuidance ?? scenario.discoverGuidance ?? false
-  const discoverSkills = arm.discoverSkills ?? scenario.discoverSkills ?? false
-  const approval = arm.approval ?? scenario.approval ?? 'auto-approve'
-  const sandbox = arm.sandbox ?? scenario.sandbox ?? 'none'
-  const denyNetwork = arm.denyNetwork ?? input.denyNetwork ?? false
-  const failClosed = arm.sandboxFailClosed ?? input.sandboxFailClosed ?? false
-  const activeSandbox: ActiveBashSandbox = resolveActiveBashSandbox(sandbox)
-  const networkIsolated = activeSandbox !== 'none' && denyNetwork
+  const bashOptions = { sandbox, denyNetwork, failClosed }
+  const { engine: activeSandbox, networkPolicy } = resolveSandboxPosture(bashOptions)
+  const networkIsolated = activeSandbox !== 'none' && networkPolicy === 'deny'
 
   const baseOperations: WorkspaceOperations | undefined =
-    sandbox !== 'none'
-      ? { bash: createLocalBashOperations({ sandbox, denyNetwork, failClosed }) }
-      : undefined
+    sandbox !== 'none' ? { bash: createLocalBashOperations(bashOptions) } : undefined
   const operations = faultProbe ? faultProbe.wrapOperations(baseOperations ?? {}) : baseOperations
 
-  const codeMode: CodeModeLoadout | undefined = arm.codeMode ?? scenario.codeMode
-  const subagentConfig = arm.subagents ?? scenario.subagents
-  const effectiveToolProfile: ToolProfile =
-    codeMode !== undefined || subagentConfig !== undefined
-      ? 'full'
-      : (arm.toolProfile ?? 'standard')
+  const { codeMode, subagents: subagentConfig, toolProfile: effectiveToolProfile } = config
   const observePrograms = effectiveToolProfile === 'full' && codeMode !== 'off'
   if (observePrograms) baseExtensions.push(recorder.nestedResults)
 
@@ -304,14 +293,12 @@ function trialSessionOptions(
     toolProfile: effectiveToolProfile,
     promptPreset: arm.promptPreset ?? 'standard',
     thinkingEffort: arm.thinkingEffort ?? 'none',
-    approval,
-    discoverGuidance,
-    discoverSkills,
+    approval: config.approval,
+    discoverGuidance: config.discoverGuidance,
+    discoverSkills: config.discoverSkills,
     maxSteps: effectiveMaxSteps,
-    stepStallTimeoutMs:
-      arm.stepStallTimeoutMs ??
-      Math.min(45_000, Math.max(15_000, Math.floor(trialTimeoutMs * 0.45))),
-    cacheRetention: arm.cacheRetention,
+    stepStallTimeoutMs: config.stepStallTimeoutMs,
+    cacheRetention: config.cacheRetention,
     enableObservations: arm.enableObservations,
     applicationInputBudgetTokens: arm.applicationInputBudgetTokens,
     autoCompaction: arm.autoCompaction,

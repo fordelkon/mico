@@ -1,6 +1,6 @@
 import { appendFile, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { NullableUsageSummary } from '@mico/agent-core'
+import { summarizeStepUsages, type NullableUsageSummary } from '@mico/agent-core'
 import {
   isProviderFinish,
   type ChatProviderStreamInput,
@@ -501,6 +501,56 @@ describe('layer1-infra: episode bundles, checkpoints, and cassettes', () => {
     )
   })
 
+  it('user regrades when a file was deleted, then complete snapshots keep it absent', async () => {
+    const rootDir = await createTemporaryWorkspace('mico-episode-delete-')
+    const base = makeCalcScenario(
+      'import { existsSync } from "node:fs"\ntest("obsolete file removed", () => assert.ok(!existsSync("src/obsolete.mjs")))'
+    )
+    const scenario = {
+      ...base,
+      files: {
+        ...base.files,
+        'src/obsolete.mjs': 'export const obsolete = true',
+        'src/frozen.mjs': 'export const add = (a, b) => a + b'
+      },
+      readonlyPaths: ['src/frozen.mjs']
+    }
+    const editableFilesSnapshot = { 'src/calc.mjs': 'export { add } from "./frozen.mjs"' }
+    const complete = await writeEpisodeBundle({
+      rootDir,
+      trial: makeTrial({ sessionId: 'complete' }),
+      editableFilesSnapshot,
+      snapshotMode: 'complete'
+    })
+    const restored = await regradeSavedEpisode(complete.episodeDir, scenario)
+    expect(restored.regraded.passed).toBe(true)
+    expect(restored.regraded.modifiedFiles).toEqual(['src/calc.mjs', 'src/obsolete.mjs'])
+
+    const overlay = await writeEpisodeBundle({
+      rootDir,
+      trial: makeTrial({ sessionId: 'overlay' }),
+      editableFilesSnapshot
+    })
+    const partial = await regradeSavedEpisode(overlay.episodeDir, scenario)
+    expect(partial.regraded.visiblePassed).toBe(true)
+    expect(partial.regraded.hiddenPassed).toBe(false)
+    expect(partial.regraded.modifiedFiles).toEqual(['src/calc.mjs'])
+  })
+
+  it('user regrades when output fails validation, then workspace results agree', async () => {
+    const rootDir = await createTemporaryWorkspace('mico-episode-output-')
+    const bundle = await writeEpisodeBundle({
+      rootDir,
+      trial: { ...makeTrial(), passed: false, failureCategory: 'output_validation_failed' },
+      editableFilesSnapshot: { 'src/calc.mjs': 'export const add = (a, b) => a + b' }
+    })
+    const result = await regradeSavedEpisode(bundle.episodeDir, makeCalcScenario())
+    expect(result.regraded.passed).toBe(true)
+    expect(result.changed).toBe(false)
+    expect(result.originalPassed).toBe(false)
+    expect(result.originalGradingPassed).toBe(true)
+  })
+
   it('user resumes from checkpoint jsonl when duplicates and truncated tails exist, then latest valid trials load cleanly', async () => {
     const rootDir = await createTemporaryWorkspace('mico-checkpoint-')
     const checkpointPath = join(rootDir, 'nested', 'checkpoint.jsonl')
@@ -541,6 +591,60 @@ describe('layer1-infra: episode bundles, checkpoints, and cassettes', () => {
     expect(loaded.map((trial) => trial.sessionId)).toEqual(['sess-new', 'sess-b'])
     expect(loaded[0].passed).toBe(true)
   })
+
+  it.each<[string, (trial: EvalTrialResult) => object]>([
+    ['usage is absent', ({ metrics }) => ({ metrics: { ...metrics, usage: undefined } })],
+    ['usage is empty', ({ metrics }) => ({ metrics: { ...metrics, usage: {} } })],
+    [
+      'complete usage lacks input',
+      ({ metrics }) => ({ metrics: { ...metrics, usage: { ...metrics.usage, inputTokens: null } } })
+    ],
+    [
+      'the read count is absent',
+      ({ metrics }) => ({ metrics: { ...metrics, readCalls: undefined } })
+    ],
+    ['the category is unknown', () => ({ passed: false, failureCategory: 'constructor' })],
+    ['the category contradicts a pass', () => ({ failureCategory: 'timeout' })],
+    ['a failed grade claims success', () => ({ grading: makeTrial({ passed: false }).grading })],
+    ['a hidden suite failed', ({ grading }) => ({ grading: { ...grading, hiddenPassed: false } })],
+    [
+      'a test was tampered with',
+      ({ grading }) => ({ grading: { ...grading, testTampered: true } })
+    ],
+    ['the verdict conflicts', ({ grading }) => ({ grading: { ...grading, verdict: 'FAIL' } })],
+    ['a required fault never fired', () => ({ faultProbeReport: { gatePassed: false } })],
+    ['the trajectory failed', () => ({ trajectoryCheck: { passed: false } })]
+  ])('user resumes when %s, then the checkpoint is rejected', async (_label, corrupt) => {
+    const path = join(await createTemporaryWorkspace('mico-checkpoint-'), 'trials.jsonl')
+    const trial = makeTrial()
+    await appendCheckpointTrial(path, trial, 'run')
+    const invalid = JSON.stringify({ ...trial, ...corrupt(trial), checkpointHash: 'run' })
+    await appendFile(path, invalid)
+
+    await expect(loadCheckpointTrials(path, 'run')).rejects.toThrow(
+      /invalid checkpoint record on line 2/i
+    )
+    expect(await readFile(path, 'utf8')).toContain(invalid)
+    expect(await loadCheckpointTrials(path)).toEqual([trial])
+  })
+
+  it.each(['missing', 'partial'])(
+    'user resumes when usage is %s, then output failures remain',
+    async (status) => {
+      const path = join(await createTemporaryWorkspace('mico-checkpoint-'), 'trials.jsonl')
+      const trial = makeTrial()
+      const usage = summarizeStepUsages([status === 'missing' ? undefined : { inputTokens: 12 }])
+      const failed: EvalTrialResult = {
+        ...trial,
+        passed: false,
+        failureCategory: 'output_validation_failed',
+        metrics: { ...trial.metrics, usage, estimatedCostUsd: null },
+        telemetry: { ...trial.telemetry, usage }
+      }
+      await appendCheckpointTrial(path, failed, 'run')
+      expect(await loadCheckpointTrials(path, 'run')).toEqual([failed])
+    }
+  )
 
   it('user records and replays multi-step streams when using cassettes, then replay uses zero live calls and errors when exhausted', async () => {
     const customSecret = 'top-secret-api-value-999'
