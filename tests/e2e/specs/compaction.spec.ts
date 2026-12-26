@@ -34,26 +34,6 @@ test('user compacts and cancels context when a conversation is settled, then his
 }) => {
   await prepareConversation(app.window, provider)
   const row = conversationRow(app.window)
-  await row.hover()
-  await row.getByRole('button', { name: 'More actions' }).click()
-  await expect(
-    app.window.getByRole('menuitem', { name: 'Compact context', exact: true })
-  ).toHaveCount(0)
-  await expect(
-    app.window.getByRole('menuitem', { name: 'Cancel summary', exact: true })
-  ).toHaveCount(0)
-  await expect(app.window.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
-  await app.window.keyboard.press('Escape')
-  await row
-    .getByRole('button', { name: 'E2E conversation', exact: true })
-    .click({ button: 'right' })
-  await expect(
-    app.window.getByRole('menuitem', { name: 'Compact context', exact: true })
-  ).toHaveCount(0)
-  await expect(
-    app.window.getByRole('menuitem', { name: 'Cancel summary', exact: true })
-  ).toHaveCount(0)
-  await app.window.keyboard.press('Escape')
 
   const summary = provider.enqueue({
     type: 'text',

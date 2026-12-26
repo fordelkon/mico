@@ -2,7 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { selectTheme } from '../utils/appearance'
+import { resizeToMinimum, selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { disableVerificationGate } from '../utils/provider'
 import { selectWorkspace } from '../utils/workspace'
@@ -24,11 +24,7 @@ test('user changes approval when drafting a chat, then access stays unchanged', 
   const permissions = page.getByRole('button', { name: /^Tool permissions:/ })
   await expect(permissions).toHaveAttribute('data-approval-mode', 'turbo')
   await selectTheme(page, 'Dark')
-  await app.electronApp.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0]
-    if (win.isMaximized()) win.unmaximize()
-    win.setSize(1000, 760)
-  })
+  await resizeToMinimum(app)
   await permissions.click()
   await expect(page.getByRole('menuitemradio', { name: 'Turbo' })).toHaveAttribute(
     'aria-checked',

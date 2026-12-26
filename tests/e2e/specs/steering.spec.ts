@@ -1,6 +1,6 @@
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
-import { selectWorkspace } from '../utils/workspace'
+import { openProjectConversation, selectWorkspace } from '../utils/workspace'
 
 test('user steers or stops streaming answers when text has arrived, then applied and dropped corrections persist across restart', async ({
   app,
@@ -109,9 +109,7 @@ test('user steers when approval is pending, then the correction follows the deci
   reply.finish()
   await waitForReply(page, assistantMessages(page).last())
   await app.relaunch()
-  const toggle = app.window.getByRole('button', { name: 'Toggle project conversations' }).first()
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
-  await app.window.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await openProjectConversation(app.window)
   await expect(app.window.getByText(correction, { exact: true })).toHaveCount(1)
   provider.enqueue({ type: 'text', text: 'Ready.' })
   await sendUserMessage(app.window, 'Check the draft.')

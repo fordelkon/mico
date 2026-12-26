@@ -69,30 +69,24 @@ test.describe('Conversation management', () => {
     provider.enqueue({ type: 'text', text: 'A complete persisted answer.' })
     await sendUserMessage(app.window, 'Reply with the single word: OK.')
 
-    await expect(app.window.locator('.conversation-row__title')).toHaveText('E2E conversation')
-    const firstRow = app.window.locator('.conversation-row').first()
-    await expect(firstRow).toBeVisible()
-    await firstRow.hover()
-    await firstRow.getByRole('button', { name: 'More actions' }).click()
-    await app.window.getByRole('menuitem', { name: 'Rename' }).click()
+    const sidebar = app.window.getByLabel('Sidebar', { exact: true })
+    const conversation = sidebar.getByRole('button', { name: 'E2E conversation', exact: true })
+    await conversation.click({ button: 'right' })
+    await app.window.getByRole('menuitem', { name: 'Rename', exact: true }).click()
 
     const titleInput = app.window.getByLabel('Conversation title')
     await titleInput.fill('Renamed conversation')
     await titleInput.press('Enter')
-    await expect(app.window.getByRole('button', { name: 'Renamed conversation' })).toBeVisible()
+    await expect(
+      sidebar.getByRole('button', { name: 'Renamed conversation', exact: true })
+    ).toBeVisible()
 
     // Create a second conversation to delete so one restart verifies both mutations.
     await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
     provider.enqueue({ type: 'text', text: 'A conversation to delete.' })
     await sendUserMessage(app.window, 'Delete this conversation')
     await expect(app.window.locator('.conversation-row__title')).toHaveCount(2)
-    await expect(
-      app.window
-        .getByLabel('Sidebar', { exact: true })
-        .getByRole('button', { name: 'E2E conversation', exact: true })
-    ).toBeVisible()
-
-    const rowToDelete = app.window.locator('.conversation-row').filter({
+    const rowToDelete = sidebar.getByRole('listitem').filter({
       has: app.window.getByRole('button', { name: 'E2E conversation', exact: true })
     })
     await rowToDelete.hover()

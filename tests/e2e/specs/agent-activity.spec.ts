@@ -1,9 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { selectTheme } from '../utils/appearance'
+import { resizeToMinimum, selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
-import { selectWorkspace } from '../utils/workspace'
+import { openProjectConversation, selectWorkspace } from '../utils/workspace'
 
 test('user reviews parallel research, handoff, and a read chain when restarting, then findings and filtered output persist', async ({
   app,
@@ -110,10 +110,7 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
 
   await app.relaunch()
   await app.window.emulateMedia({ reducedMotion: 'reduce' })
-  const sidebar = app.window.getByLabel('Sidebar', { exact: true })
-  const toggle = sidebar.getByRole('button', { name: 'Toggle project conversations' })
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
-  await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await openProjectConversation(app.window)
 
   const restored = app.window.getByRole('region', {
     name: 'Spawn agent subagent activity',
@@ -123,11 +120,7 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await expect(restored.getByText('Failed', { exact: true })).toBeVisible()
   await expect(restored).toContainText('Session loading starts in sessions.ts.')
   await selectTheme(app.window, 'Dark')
-  await app.electronApp.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0]
-    if (win.isMaximized()) win.unmaximize()
-    win.setSize(1000, 760)
-  })
+  await resizeToMinimum(app)
   await restored
     .getByRole('button', { name: /^Report for / })
     .first()

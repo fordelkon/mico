@@ -4,7 +4,7 @@ import type { DesktopApi } from '../../../src/shared/ipc/contracts'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
 import { assistantMessages, composer, sendUserMessage } from '../utils/chat'
-import { selectWorkspace } from '../utils/workspace'
+import { openProjectConversation, selectWorkspace } from '../utils/workspace'
 
 // Exercise the full Settings UI provider setup flow in the packaged binary.
 test.use({ providerSetup: 'ui' })
@@ -106,10 +106,7 @@ test('user searches a workspace when using the packaged app, then chat and resul
 
   await app.relaunch()
   expect(await app.electronApp.evaluate(({ app }) => app.isPackaged)).toBe(true)
-  const sidebar = app.window.getByLabel('Sidebar', { exact: true })
-  const projectToggle = sidebar.getByRole('button', { name: 'Toggle project conversations' })
-  if ((await projectToggle.getAttribute('aria-expanded')) === 'false') await projectToggle.click()
-  await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await openProjectConversation(app.window)
   await expect(app.window.getByText(prompt, { exact: true })).toBeVisible()
   await expect(assistantMessages(app.window).last().getByTestId('answer-content')).toHaveText(
     'Found the packaged workspace marker.'

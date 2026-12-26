@@ -1,11 +1,12 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { TestApp } from '../fixtures/electron.fixture'
 import { expect, test } from '../fixtures/local-provider.fixture'
+import { resizeToMinimum } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { disableVerificationGate } from '../utils/provider'
-import { selectWorkspace } from '../utils/workspace'
+import { openProjectConversation, selectWorkspace } from '../utils/workspace'
 
 const originalGreeting = 'export function greeting() {\n  return "Hello"\n}\n'
 const updatedGreeting = originalGreeting.replace('Hello', 'Welcome')
@@ -200,7 +201,9 @@ console.error('Diagnostic output')
   await expect(output).toContainText('Final output')
   expect(await readFile(join(app.workspaceDir, 'greeting.ts'), 'utf8')).toBe(updatedGreeting)
 
-  // Verify expanded tool detail panels fit cleanly within the minimum-size conversation viewport.
+  await resizeToMinimum(app)
+  await expect(diff).toBeVisible()
+  await expect(output).toBeVisible()
   expect(
     await app.window.evaluate(() => {
       const viewport = document.querySelector('[data-slot="message-scroller-viewport"]')
@@ -353,12 +356,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
   await expect(app.window.locator('.conversation-row__title')).toHaveText('E2E conversation')
 
   await app.relaunch()
-  const sidebar = app.window.getByLabel('Sidebar', { exact: true })
-  // The conversation files under its project group, which starts collapsed after a restart.
-  const projectGroupToggle = sidebar.getByRole('button', { name: 'Toggle project conversations' })
-  if ((await projectGroupToggle.getAttribute('aria-expanded')) === 'false')
-    await projectGroupToggle.click()
-  await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await openProjectConversation(app.window)
   await expect(
     app.window.getByRole('region', { name: 'Agent activity', exact: true }).getByRole('status')
   ).toHaveText('Wrote 1 file, Updated 1 file')
@@ -422,18 +420,19 @@ test('user opens $ with discovery warnings when invoking a manual skill, then wa
   await expect(app.window.getByText('Manual only', { exact: true })).toHaveCount(0)
   await expect(warnings).toBeVisible()
   // Collapsed by default: the affected paths are not listed until expanded.
-  await expect(
-    skillMenu.getByText(join(app.workspaceDir, '.agents', 'skills', 'invalid-0', 'SKILL.md'), {
-      exact: true
-    })
-  ).toBeHidden()
+  const broken = join(app.workspaceDir, '.agents', 'skills', 'invalid-0')
+  const diagnostic = skillMenu.getByText(join(broken, 'SKILL.md'), { exact: true })
+  await expect(diagnostic).toBeHidden()
   await warnings.focus()
   await warnings.press('Space')
   await expect(warnings).toBeFocused()
   await expect(skillMenu.getByRole('list', { name: 'Skills that failed to load' })).toBeVisible()
+  await expect(diagnostic).toBeVisible()
   await warnings.press('Space')
+  await expect(diagnostic).toBeHidden()
+  await rename(broken, join(app.workspaceDir, 'invalid-0'))
   await skillMenu.getByRole('button', { name: 'Retry skills', exact: true }).click()
-  await expect(warnings).toBeVisible()
+  await expect(skillMenu.getByText('11 skills failed to load', { exact: true })).toBeVisible()
   await expect(draft).toHaveValue('$')
   expect(
     await app.window.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
@@ -487,10 +486,7 @@ test('user opens $ with discovery warnings when invoking a manual skill, then wa
   ).not.toContain(skillBody)
 
   await app.relaunch()
-  const sidebar = app.window.getByLabel('Sidebar', { exact: true })
-  const projectToggle = sidebar.getByRole('button', { name: 'Toggle project conversations' })
-  if ((await projectToggle.getAttribute('aria-expanded')) === 'false') await projectToggle.click()
-  await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
+  await openProjectConversation(app.window)
   await app.window
     .getByRole('button', {
       name: /^Read skill resource mico-e2e-skill\/references\/guide\.md/
