@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createEgressProxy, type EgressProxy } from '../../governance/sandbox/egress-proxy'
 import {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
+  isWorkspaceBashBlocked,
   type SandboxMode,
   type SandboxPosture
 } from '../../governance/sandbox/sandbox-posture'
@@ -29,6 +30,8 @@ import type {
 } from './types'
 
 type HardenedLocalBashOperationsOptions = LocalBashOperationsOptions & {
+  /** Preserve a failed resolution when rebuilding local operations from a posture. */
+  unavailableBackend?: SandboxPosture['unavailableBackend']
   /**
    * When true (default), active OS sandboxes block reads of standard host credential
    * paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.pypirc`,
@@ -120,6 +123,8 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
     mode === 'full-access'
       ? 'none'
       : resolveActiveBashSandbox(requestedSandbox, options.spawnProcess !== undefined)
+  const unavailableBackend =
+    requestedSandbox === 'none' ? options.unavailableBackend : requestedSandbox
   const networkPolicy =
     mode === 'full-access' ? 'unrestricted' : resolveEffectiveNetworkPolicy(options)
   const allowlistDomains: readonly string[] =
@@ -129,7 +134,7 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
         ? [...DEFAULT_DEV_ALLOWLIST_DOMAINS]
         : []
 
-  return {
+  const posture: SandboxPosture = {
     engine,
     mode,
     networkPolicy,
@@ -137,6 +142,10 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
     allowlistDomains,
     inWorktree: Boolean(options.inWorktree)
   }
+  if (engine === 'none' && mode !== 'full-access' && unavailableBackend !== undefined) {
+    posture.unavailableBackend = unavailableBackend
+  }
+  return posture
 }
 
 function sandboxUnavailableErrorMessage(mode: LocalBashSandboxMode): string {
@@ -153,27 +162,19 @@ function createLocalBashOperations(
   options: HardenedLocalBashOperationsOptions = {}
 ): BashOperations {
   const spawnFn = options.spawnProcess ?? spawn
-  const requestedSandbox: LocalBashSandboxMode = options.sandbox ?? 'none'
-  const sandboxMode: SandboxMode = options.sandboxMode ?? 'workspace-write'
-  const bypassSandbox = sandboxMode === 'full-access'
-  const activeSandbox: ActiveBashSandbox = bypassSandbox
-    ? 'none'
-    : resolveActiveBashSandbox(requestedSandbox, options.spawnProcess !== undefined)
-  const effectiveNetworkPolicy = bypassSandbox
-    ? 'unrestricted'
-    : resolveEffectiveNetworkPolicy(options)
+  const posture = resolveSandboxPosture(options)
+  const {
+    engine: activeSandbox,
+    mode: sandboxMode,
+    networkPolicy: effectiveNetworkPolicy
+  } = posture
   const postExitPipeIdleMs = options.postExitPipeIdleMs ?? DEFAULT_POST_EXIT_PIPE_IDLE_MS
 
   return {
     async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
       if (signal.aborted) throw new Error('Command aborted')
-      if (
-        !bypassSandbox &&
-        requestedSandbox !== 'none' &&
-        activeSandbox === 'none' &&
-        options.failClosed
-      ) {
-        throw new Error(sandboxUnavailableErrorMessage(requestedSandbox))
+      if (isWorkspaceBashBlocked(posture)) {
+        throw new Error(sandboxUnavailableErrorMessage(posture.unavailableBackend))
       }
 
       const shell = getShellConfig()
@@ -183,7 +184,7 @@ function createLocalBashOperations(
       let egressProxyBinding: EgressProxyEndpoint | undefined = options.egressProxy
 
       if (effectiveNetworkPolicy === 'allowlist-proxy' && egressProxyBinding === undefined) {
-        const allowlistDomains = options.allowlistDomains ?? DEFAULT_DEV_ALLOWLIST_DOMAINS
+        const allowlistDomains = posture.allowlistDomains
         if (activeSandbox === 'seatbelt') {
           const proxy = await createEgressProxy({
             transport: 'tcp',

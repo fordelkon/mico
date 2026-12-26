@@ -449,6 +449,32 @@ describe('buildSystemPrompt', () => {
     expect(minimalPrompt).toContain('- StopAgent:')
   })
 
+  it.each(['minimal', 'frontier', 'standard'] as const)(
+    'user sees the %s prompt when switching modes, then routing matches visible tools',
+    (preset) => {
+      const hybrid = buildSystemPrompt({
+        preset,
+        cwd: '/repo',
+        tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
+        codeMode: { loadout: 'hybrid' }
+      })
+      const codeOnly = buildSystemPrompt({
+        preset,
+        cwd: '/repo',
+        tools: [{ name: 'RunCode' }],
+        codeMode: { loadout: 'code-only', hasMcp: true }
+      })
+      expect(hybrid).toContain('direct tool for a single small result')
+      expect(hybrid).toContain('filter a large result')
+      expect(codeOnly).not.toContain('direct tool for a single small result')
+      expect(codeOnly).toContain('Code-only loadout')
+      expect(codeOnly).toContain('page: true')
+      expect(codeOnly).toContain('describe(')
+      expect(codeOnly).toContain('.data')
+      expect(codeOnly).not.toContain('FoldContext directly')
+    }
+  )
+
   it('user enables RunCode with and without MCP tools when building prompts, then RunCode guidance adapts and omits mcp when absent', () => {
     const withoutMcp = buildSystemPrompt({
       preset: 'standard',

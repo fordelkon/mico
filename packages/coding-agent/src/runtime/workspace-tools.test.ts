@@ -15,6 +15,7 @@ import {
 } from '../tools/filesystem/file-content-tracker'
 import type { FoldContextOutcome, FoldContextRequest } from '../tools/fold-context-tool'
 import type { McpTool } from '../tools/mcp-tools'
+import { resolveSandboxPosture } from '../tools/operations/bash'
 import type { ClassifyPermissionFn, ToolApprovalRequest } from '../governance/policy'
 import { createInMemoryTaskGraphStore } from '../tools/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
@@ -23,6 +24,68 @@ import { createWorkspaceTools } from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
+
+  it('user requires an unavailable sandbox when running Bash, then direct and nested calls fail closed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-sandbox-required-')
+    const signal = new AbortController().signal
+    const unsupported = process.platform === 'darwin' ? 'bwrap' : 'seatbelt'
+    const backends =
+      process.platform === 'win32' ? ([unsupported, 'auto'] as const) : ([unsupported] as const)
+    for (const sandbox of backends) {
+      const sandboxPosture = resolveSandboxPosture({
+        sandbox,
+        sandboxMode: 'read-only',
+        networkPolicy: 'deny',
+        failClosed: true
+      })
+      const registry = createWorkspaceTools(cwd, {
+        sandboxPosture,
+        requestApproval: async () => true
+      })
+      const direct = await registry.execute(
+        { toolName: 'Bash', toolCallId: 'direct', input: { command: 'echo sandbox-check' } },
+        signal
+      )
+      const nested = await registry.execute(
+        {
+          toolName: 'RunCode',
+          toolCallId: 'nested',
+          input: { code: 'return await tools.bash({command: "echo sandbox-check"});' }
+        },
+        signal
+      )
+      expect([direct.result.isError, nested.result.isError]).toEqual([true, true])
+      for (const { result } of [direct, nested]) {
+        expect(result.output).toContain(`OS sandbox "${sandbox}" was requested with failClosed`)
+      }
+      expect(registry.definitions.find((tool) => tool.name === 'RunCode')?.description).toContain(
+        'Shell commands are blocked'
+      )
+    }
+  })
+
+  it('user explicitly disables OS containment when failClosed is set, then local Bash remains available', async () => {
+    const cwd = await createTemporaryWorkspace('mico-sandbox-explicit-')
+    const postures = [
+      resolveSandboxPosture({ sandbox: 'none', failClosed: true }),
+      resolveSandboxPosture({ sandbox: 'auto', sandboxMode: 'full-access', failClosed: true })
+    ]
+    for (const sandboxPosture of postures) {
+      const registry = createWorkspaceTools(cwd, {
+        sandboxPosture,
+        requestApproval: async () => true
+      })
+      const { result } = await registry.execute(
+        { toolName: 'Bash', toolCallId: 'explicit', input: { command: 'echo sandbox-check' } },
+        new AbortController().signal
+      )
+      expect(result.isError).toBe(false)
+      expect(result.output).toContain('sandbox-check')
+      expect(
+        registry.definitions.find((tool) => tool.name === 'RunCode')?.description
+      ).not.toContain('Shell commands are blocked')
+    }
+  })
 
   it('user selects a named tool profile when creating workspace tools, then the exact tool subset is registered', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-tools-')

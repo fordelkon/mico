@@ -511,6 +511,7 @@ function createWorkspaceTools(
       (effectiveSandboxPosture !== undefined
         ? createLocalBashOperations({
             sandbox: effectiveSandboxPosture.engine,
+            unavailableBackend: effectiveSandboxPosture.unavailableBackend,
             sandboxMode: effectiveSandboxPosture.mode,
             networkPolicy: effectiveSandboxPosture.networkPolicy,
             allowlistDomains: effectiveSandboxPosture.allowlistDomains,

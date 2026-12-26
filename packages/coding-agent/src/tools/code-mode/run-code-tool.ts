@@ -37,7 +37,10 @@ import {
   stripCodeModeTypeScript,
   WorkerQuickJsCodeExecutor
 } from '../../governance/sandbox/code-mode'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
+import {
+  isWorkspaceBashBlocked,
+  type SandboxPosture
+} from '../../governance/sandbox/sandbox-posture'
 import { isReadOnlyBashCommand } from '../../governance/shell'
 import type {
   CodeModeApprovalPreflight,
@@ -447,32 +450,29 @@ async function persistReplayRecordSafe(
   }
 }
 
-function buildRunCodeDescription(hasMcpTools: boolean, hasAgents: boolean) {
-  const namespaces = ['`tools.*`']
-  const snippetSdks = ['tools']
-  if (hasMcpTools) {
-    namespaces.push('`mcp.<server>.*`')
-    snippetSdks.push('mcp')
+function buildRunCodeDescription(options: RunCodeToolOptions): string {
+  const namespaces = ['tools.*']
+  if (options.hasMcpTools) namespaces.push('mcp.<server>.*')
+  if (options.store) namespaces.push('store.*')
+  if (options.agents) namespaces.push('agents.*')
+  const lines = [
+    `Run JavaScript or erasable TypeScript in QuickJS-WASM. Await typed calls through ${namespaces.join(', ')}.`,
+    'Use searchTools(query, { page: true }) and describe(path) for discovery. api() returns all declarations.',
+    'Return a compact result (16 KiB inline). The host checks each nested call separately.'
+  ]
+  const posture = options.sandboxPosture
+  if (isWorkspaceBashBlocked(posture)) {
+    lines.push('Shell commands are blocked because the requested OS sandbox is unavailable.')
+  } else if (posture?.engine === 'none' || posture?.mode === 'full-access') {
+    lines.push(
+      'No OS sandbox is active for shell commands. Do not assume file or network isolation.'
+    )
+  } else if (posture) {
+    lines.push(
+      `Shell sandbox uses ${posture.engine} with ${posture.mode} access and ${posture.networkPolicy} networking.`
+    )
   }
-  namespaces.push('`store.*`')
-  snippetSdks.push('store')
-  if (hasAgents) {
-    namespaces.push('`agents.*`')
-    snippetSdks.push('agents')
-  }
-  return {
-    description: `Execute a TypeScript/JavaScript program inside an isolated QuickJS-WASM worker thread with typed 1:1 async SDK bindings (${namespaces.join(', ')}, plus \`api()\`, \`searchTools()\`, and \`describe()\`). Filter, join, and transform large outputs locally before returning up to 16 KiB inline (excess spills to CAS with a ReadToolResult handle). Every nested tool call passes through full permission preflight, sink-scoped IFC policy, and approval replay.`,
-    promptSnippet: `Run a TypeScript/JavaScript program in an isolated QuickJS-WASM worker over typed ${snippetSdks.join('/')} SDKs to batch and filter large work locally.`,
-    promptGuidelines: [
-      hasMcpTools
-        ? 'Use RunCode to chain multiple reads, searches, MCP queries, or data transformations in a single turn and return only concise structured results (<= 16 KiB inline).'
-        : 'Use RunCode to chain multiple reads, searches, edits, or data transformations in a single turn and return only concise structured results (<= 16 KiB inline).',
-      hasMcpTools
-        ? 'Call api(), searchTools(), or describe() inside RunCode when inspecting unfamiliar tools or MCP schemas.'
-        : 'Call api(), searchTools(), or describe() inside RunCode when inspecting unfamiliar tools.',
-      'Code Mode strips TypeScript annotations without runtime emit: avoid `enum`, `namespace`, and constructor parameter properties.'
-    ]
-  }
+  return lines.join(' ')
 }
 
 /**
@@ -485,15 +485,11 @@ function buildRunCodeDescription(hasMcpTools: boolean, hasAgents: boolean) {
  *   `CodeModeExecutionEvent` streaming.
  */
 function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput, RunCodeOutput> {
-  const promptCopy = buildRunCodeDescription(
-    options.hasMcpTools === true,
-    options.agents !== undefined
-  )
   return defineAgentTool({
     name: 'RunCode',
-    description: promptCopy.description,
-    promptSnippet: promptCopy.promptSnippet,
-    promptGuidelines: promptCopy.promptGuidelines,
+    description: buildRunCodeDescription(options),
+    promptSnippet:
+      'Run JavaScript or erasable TypeScript in QuickJS-WASM. Return up to 16 KiB inline.',
     inputSchema: CodeModeInputSchema,
     outputSchema: RunCodeOutputSchema,
     codeMode: { namespace: 'tools', method: 'runCode', hidden: true },
