@@ -55,7 +55,7 @@ interface SqlScopeClause {
 
 interface SqlVisibilityClause {
   sql: string
-  params: number[]
+  params: Array<string | number>
 }
 
 function buildScopeFilter(scopes: readonly BoundScope[]): SqlScopeClause {
@@ -75,17 +75,19 @@ function buildVisibilityFilter(visibility: SnapshotVisibility | 'current'): SqlV
       params: []
     }
   }
-  const own = Array.from(visibility.ownCommitSeqs)
-  if (own.length === 0) {
-    return {
-      sql: 'v.commit_seq <= ? AND (v.superseded_commit_seq IS NULL OR v.superseded_commit_seq > ?)',
-      params: [visibility.pinnedCommitSeq, visibility.pinnedCommitSeq]
-    }
-  }
-  const placeholders = own.map(() => '?').join(', ')
+  const { pinnedCommitSeq, latestOwnCommit } = visibility
+  const snapshot =
+    'v.commit_seq <= ? AND (v.superseded_commit_seq IS NULL OR v.superseded_commit_seq > ?)'
+  const params = [pinnedCommitSeq, pinnedCommitSeq]
+  if (!latestOwnCommit?.size) return { sql: snapshot, params }
+
+  // A foreign commit can separate the pinned version from our write. Replace the
+  // entire entry with our latest commit. A forget commit has no version row.
+  const entries = Array.from(latestOwnCommit.keys())
+  const placeholders = entries.map(() => '?').join(', ')
   return {
-    sql: `(v.commit_seq <= ? OR v.commit_seq IN (${placeholders})) AND (v.superseded_commit_seq IS NULL OR NOT (v.superseded_commit_seq <= ? OR v.superseded_commit_seq IN (${placeholders})))`,
-    params: [visibility.pinnedCommitSeq, ...own, visibility.pinnedCommitSeq, ...own]
+    sql: `((${snapshot} AND e.id NOT IN (${placeholders})) OR v.commit_seq IN (${placeholders}))`,
+    params: [...params, ...entries, ...latestOwnCommit.values()]
   }
 }
 

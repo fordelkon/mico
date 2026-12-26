@@ -106,6 +106,10 @@
 
 [静态规则](../tools/oxlint/anti-slop)检查语法。评审需判断测试价值、替身可信度、计时器覆盖和桩类型。共享助手和对应的[工具](../packages/coding-agent/src/tools/test-helpers.ts)、[运行时](../packages/coding-agent/src/runtime/test-helpers.ts)或[供应商测试](../packages/ai-providers/src/__tests__/test-helpers.ts)放在一起，避免按调用方添加开关。
 
+## 记忆检索基准
+
+使用 `pnpm exec vitest bench --run src/main/ai/memory/memories.bench.ts` 测量 2,000 条记忆上的检索延迟。基准检查目标结果和 100 毫秒的 P99 预算。CI 的应用任务在覆盖率检查后单独运行该基准。常规测试覆盖当前及历史快照的检索正确性。
+
 ## 覆盖率门禁
 
 [根脚本](../package.json)通过 `pnpm test:coverage` 在本地生成**七份覆盖率报告**。先运行应用报告，再依次运行六个包的独立报告，工作区并发数为一。触发覆盖率检查时，[CI 矩阵](../.github/workflows/ci.yml)并行运行**五个任务**。协议和评测代码计入 CI 的应用报告，两者的独立报告在本地运行。

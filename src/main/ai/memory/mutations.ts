@@ -170,6 +170,12 @@ export function commitMemoryRollback(
   })
 }
 
+export interface CommittedMutation {
+  receipt: MemoryReceipt
+  entryId: string
+  commitSeq: number
+}
+
 export function commitMemoryMutation(params: {
   database: MemoryDatabase
   repository: MemoryRepository
@@ -179,7 +185,7 @@ export function commitMemoryMutation(params: {
   deleted: boolean
   authority: WriteAuthority
   enrichedEvidence: readonly EnrichedEvidenceMetadata[]
-}): { receipt: MemoryReceipt; commitSeq: number } {
+}): CommittedMutation {
   const { database, repository, scope, input, remembered, deleted, authority, enrichedEvidence } =
     params
 
@@ -303,7 +309,7 @@ export function commitMemoryMutation(params: {
       if (relatedActiveKeys.length > 0) {
         receipt.relatedActiveKeys = relatedActiveKeys
       }
-      return { receipt, commitSeq }
+      return { receipt, entryId: existing.id, commitSeq }
     }
 
     // Remember (create, update, or recreate from tombstone)
@@ -441,6 +447,7 @@ export function commitMemoryMutation(params: {
         revision: nextRevision,
         deleted: false
       },
+      entryId,
       commitSeq
     }
   })

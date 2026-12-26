@@ -147,7 +147,7 @@ The [hybrid ranker](../../packages/coding-agent/src/search/hybrid-bm25.ts) power
 
 ## Bi-Temporal MVCC Memory
 
-[`Memories`](../../src/main/ai/memory/memories.ts) owns the [SQLite store](../../src/main/data/memory/migrations.ts). [Version queries](../../src/main/ai/memory/repository.ts) distinguish when a fact holds from when the host recorded it. The [turn snapshot](../../src/main/ai/memory/context-snapshot.ts) pins a commit sequence and includes its own subsequent writes. `asOf` reconstructs a historical view. Rolling back appends a revision.
+[`Memories`](../../src/main/ai/memory/memories.ts) owns the [SQLite store](../../src/main/data/memory/migrations.ts). [Version queries](../../src/main/ai/memory/repository.ts) distinguish when a fact holds from when the host recorded it. The [turn snapshot](../../src/main/ai/memory/context-snapshot.ts) pins a commit sequence and includes its own subsequent writes. The latest local commit for each entry overrides the pinned version even after an intervening foreign write. A local deletion hides the pinned version. `asOf` reconstructs a historical view. Rolling back appends a revision.
 
 ### Write Governance, Anti-Poisoning, and Anti-Spoofing
 

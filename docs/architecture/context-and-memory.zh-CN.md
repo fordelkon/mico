@@ -147,7 +147,7 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## 双时态 MVCC 记忆
 
-[`Memories`](../../src/main/ai/memory/memories.ts) 管理 [SQLite 存储](../../src/main/data/memory/migrations.ts)。[版本查询](../../src/main/ai/memory/repository.ts)区分事实生效时间和宿主记录时间。[回合快照](../../src/main/ai/memory/context-snapshot.ts)固定提交序号并包含本回合之后的写入。`asOf` 重建历史视图，回滚则追加新版本。
+[`Memories`](../../src/main/ai/memory/memories.ts) 管理 [SQLite 存储](../../src/main/data/memory/migrations.ts)。[版本查询](../../src/main/ai/memory/repository.ts)区分事实生效时间和宿主记录时间。[回合快照](../../src/main/ai/memory/context-snapshot.ts)固定提交序号并包含本回合自己的后续写入。对同一条目，本回合最后一次写入覆盖快照，即使中间有其他写入者。删除也会隐藏快照中的旧版。`asOf` 重建历史视图，回滚则追加新版本。
 
 ### 写入治理、防投毒与防伪造
 

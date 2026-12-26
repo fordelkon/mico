@@ -11,6 +11,7 @@ import {
   type MemorySearchResult
 } from '@mico/coding-agent'
 import { applyEvidenceVerification, verifyMemoryEvidence } from './evidence'
+import type { CommittedMutation } from './mutations'
 import { rankSearchRecordsDetailed } from './recall'
 import type { MemoryRepository } from './repository'
 import { assertSafeMemoryWrite } from './safety'
@@ -64,7 +65,7 @@ export interface ContextSnapshotDeps {
     deleted: boolean,
     authority: WriteAuthority,
     signal?: AbortSignal
-  ) => Promise<{ receipt: MemoryReceipt; commitSeq: number }>
+  ) => Promise<CommittedMutation>
 }
 
 async function searchMemorySnapshot(
@@ -74,16 +75,16 @@ async function searchMemorySnapshot(
   scopes: readonly BoundScope[],
   visibility: SnapshotVisibility,
   cwd: string | null | undefined,
-  allowFtsPrefilter: boolean
+  ownCommitCount: number | undefined
 ): Promise<MemorySearchResult> {
   let candidates: MemoryRecord[]
   const activeCount = repository.countActiveInScopes(scopes)
   // FTS indexes only the current head. After an intervening foreign write it can
   // omit still-visible historical content, even when the latest write was ours.
   if (
-    allowFtsPrefilter &&
+    ownCommitCount !== undefined &&
     activeCount > FTS_PREFILTER_THRESHOLD &&
-    visibility.pinnedCommitSeq + visibility.ownCommitSeqs.size === repository.currentCommitSeq()
+    visibility.pinnedCommitSeq + ownCommitCount === repository.currentCommitSeq()
   ) {
     const ftsIds = repository.prefilterSearchCandidateIds(scopes, query)
     candidates =
@@ -164,23 +165,32 @@ export function createMemoryContextSnapshot(
   const validateSourceQuote = (quote: string): string | null =>
     validateSourceQuoteMatch(sourceText, quote)
 
-  let pinnedCommitSeq: number | undefined =
-    snapshotCommitSeq !== undefined
-      ? snapshotCommitSeq
-      : deps.repository.isInitialized
-        ? deps.repository.currentCommitSeq()
-        : undefined
-  const ownCommitSeqs = new Set<number>()
+  const currentCommit = (): number | undefined =>
+    deps.repository.isInitialized ? deps.repository.currentCommitSeq() : undefined
+  let pinnedCommitSeq = snapshotCommitSeq ?? currentCommit()
+  const latestOwnCommit = new Map<string, number>()
+  // Count every commit for the FTS head check, including repeated writes to the same entry.
+  let ownCommitCount = 0
+
+  const recordMutation = (
+    { receipt, entryId, commitSeq }: CommittedMutation,
+    preCapture: number | undefined
+  ): MemoryReceipt => {
+    pinnedCommitSeq ??= preCapture ?? Math.max(0, commitSeq - 1)
+    latestOwnCommit.set(entryId, commitSeq)
+    ownCommitCount++
+    return receipt
+  }
 
   const resolveVisibility = async (overrideCommitSeq?: number): Promise<SnapshotVisibility> => {
     await deps.initialize()
     if (overrideCommitSeq !== undefined) {
-      return { pinnedCommitSeq: overrideCommitSeq, ownCommitSeqs: new Set<number>() }
+      return { pinnedCommitSeq: overrideCommitSeq }
     }
     if (pinnedCommitSeq === undefined) {
       pinnedCommitSeq = deps.repository.currentCommitSeq()
     }
-    return { pinnedCommitSeq, ownCommitSeqs }
+    return { pinnedCommitSeq, latestOwnCommit }
   }
 
   return {
@@ -221,7 +231,7 @@ export function createMemoryContextSnapshot(
         targetScopes,
         visibility,
         options?.cwd ?? cwd,
-        options?.snapshotCommitSeq === undefined
+        options?.snapshotCommitSeq === undefined ? ownCommitCount : undefined
       )
     },
     remember: async (input, signal) => {
@@ -238,11 +248,8 @@ export function createMemoryContextSnapshot(
       }
       const boundScope = select(parsed.scope)
       // Ensure turn snapshot is pinned before committing our own write so concurrent writes stay isolated.
-      const preCapture =
-        pinnedCommitSeq === undefined && deps.repository.isInitialized
-          ? deps.repository.currentCommitSeq()
-          : pinnedCommitSeq
-      const { receipt, commitSeq } = await deps.mutate(
+      const preCapture = pinnedCommitSeq ?? currentCommit()
+      const mutation = await deps.mutate(
         boundScope,
         parsed,
         false,
@@ -255,21 +262,14 @@ export function createMemoryContextSnapshot(
         },
         signal
       )
-      if (pinnedCommitSeq === undefined) {
-        pinnedCommitSeq = preCapture ?? Math.max(0, commitSeq - 1)
-      }
-      ownCommitSeqs.add(commitSeq)
-      return receipt
+      return recordMutation(mutation, preCapture)
     },
     forget: async (input, signal) => {
       signal?.throwIfAborted()
       const parsed = MemoryForgetInputSchema.parse(input)
       const boundScope = select(parsed.scope)
-      const preCapture =
-        pinnedCommitSeq === undefined && deps.repository.isInitialized
-          ? deps.repository.currentCommitSeq()
-          : pinnedCommitSeq
-      const { receipt, commitSeq } = await deps.mutate(
+      const preCapture = pinnedCommitSeq ?? currentCommit()
+      const mutation = await deps.mutate(
         boundScope,
         parsed,
         true,
@@ -281,11 +281,7 @@ export function createMemoryContextSnapshot(
         },
         signal
       )
-      if (pinnedCommitSeq === undefined) {
-        pinnedCommitSeq = preCapture ?? Math.max(0, commitSeq - 1)
-      }
-      ownCommitSeqs.add(commitSeq)
-      return receipt
+      return recordMutation(mutation, preCapture)
     },
     forFilePath: async (filePath, options?: MemoryQueryOptions) => {
       if (!project) return []

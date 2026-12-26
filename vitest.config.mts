@@ -26,6 +26,7 @@ export default defineConfig({
         'packages/coding-agent/src/**/*.ts',
         'packages/eval/src/**/*.ts'
       ],
+      exclude: ['**/*.bench.ts'],
       reporter: ['text', 'html', 'json-summary'],
       reportOnFailure: true,
       thresholds: { statements: 78, branches: 72, functions: 76, lines: 83 }
@@ -39,6 +40,7 @@ export default defineConfig({
         extends: true,
         test: {
           environment: 'jsdom',
+          benchmark: { include: ['src/renderer/**/*.bench.{ts,tsx}'] },
           include: ['src/renderer/**/*.{test,spec}.{ts,tsx}', 'src/shared/**/*.{test,spec}.ts'],
           name: 'renderer',
           setupFiles: ['./src/renderer/test/setup.ts']
@@ -53,6 +55,7 @@ export default defineConfig({
         },
         test: {
           environment: 'node',
+          benchmark: { include: ['src/main/**/*.bench.ts'] },
           include: [
             'src/main/**/*.{test,spec}.ts',
             'src/preload/**/*.{test,spec}.ts',

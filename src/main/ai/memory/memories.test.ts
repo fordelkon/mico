@@ -1548,6 +1548,9 @@ describe('Memories', () => {
       content: 'Consult the saffron ledger.'
     })
     const reader = owner.openContext()
+    expect((await reader.search({ query: 'saffron' })).records).toMatchObject([
+      { key: 'release-plan', revision: 1 }
+    ])
     await context.remember({
       ...preference,
       key: 'release-plan',
@@ -1560,6 +1563,31 @@ describe('Memories', () => {
     ])
     expect((await owner.openContext().search({ query: 'saffron' })).records).toEqual([])
   })
+
+  it.each(['update', 'forget'])(
+    'user performs a same-key %s when another turn advanced the revision, then only the local result is visible',
+    async (operation) => {
+      const { owner, context: other } = await createOwner()
+      await other.remember(preference)
+      const reader = owner.openContext()
+      await other.remember({ ...preference, expectedRevision: 1, content: 'Answer in German.' })
+      const { scope, key } = preference
+      const query = { query: key }
+      expect((await reader.search(query)).records).toMatchObject([{ revision: 1 }])
+      const expectedRevision = 2
+      if (operation === 'forget') {
+        await reader.forget({ scope, key, expectedRevision })
+      } else {
+        await reader.remember({ ...preference, expectedRevision, content: 'Answer in Italian.' })
+      }
+
+      const expected = operation === 'forget' ? [] : [3]
+      expect((await reader.search(query)).records.map((item) => item.revision)).toEqual(expected)
+      expect((await other.search(query)).records).toMatchObject([{ revision: 2 }])
+      const historical = await reader.search(query, { snapshotCommitSeq: 1 })
+      expect(historical.records).toMatchObject([{ revision: 1 }])
+    }
+  )
 
   it('user opens concurrent turn snapshots when another session commits changes, then snapshot isolation and checkRevisions detect drift', async () => {
     const { owner } = await createOwner()
@@ -1724,34 +1752,6 @@ describe('Memories', () => {
       deleted: true,
       relatedActiveKeys: ['jwt-rotation-guide']
     })
-  })
-
-  it('user searches across 2000 memories when FTS5 candidate prefiltering runs, then target memory returns accurately and fast', async () => {
-    const { owner } = await createOwner()
-    const ctx = owner.openContext({ projectId: 'scale-project' })
-    for (let index = 0; index < 2000; index++) {
-      await ctx.remember({
-        scope: 'project',
-        key: `bulk-note-${index}`,
-        category: 'reference',
-        summary:
-          index === 1473
-            ? 'Quantum flux capacitor calibration sequence.'
-            : `Standard telemetry bucket number ${index}.`,
-        content:
-          index === 1473
-            ? 'Calibrate flux capacitor at 88 megawatts before launch.'
-            : `Routine archive log record ${index} for cluster partition ${index % 17}.`
-      })
-    }
-
-    const freshCtx = owner.openContext({ projectId: 'scale-project' })
-    const started = performance.now()
-    const result = await freshCtx.search({ query: 'quantum flux calibration' })
-    const elapsedMs = performance.now() - started
-
-    expect(result.records[0]?.key).toBe('bulk-note-1473')
-    expect(elapsedMs).toBeLessThan(100)
   })
 
   it.each([

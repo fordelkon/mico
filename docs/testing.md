@@ -106,6 +106,10 @@ Missing evidence blocks deletion. In one batch, relocate retained regressions, c
 
 [Lint rules](../tools/oxlint/anti-slop) check syntax. Review test value, fidelity of fakes, timer coverage and stub types. Colocate shared helpers with the [tools](../packages/coding-agent/src/tools/test-helpers.ts), [runtime](../packages/coding-agent/src/runtime/test-helpers.ts) or [provider tests](../packages/ai-providers/src/__tests__/test-helpers.ts) they serve. Avoid per-caller switches.
 
+## Memory search benchmark
+
+Run `pnpm exec vitest bench --run src/main/ai/memory/memories.bench.ts` to measure search over 2,000 records. The benchmark checks the target result and a 100 ms p99 budget. The CI app job runs it separately after coverage. The regular suite covers current and historical search results.
+
 ## Coverage Gate
 
 The [root scripts](../package.json) run **seven local coverage reports** with `pnpm test:coverage`. The application report runs first, then each of the six packages runs separately with workspace concurrency set to one. The [CI matrix](../.github/workflows/ci.yml) runs **five jobs** in parallel when coverage is selected. Protocol and evaluation contribute to application coverage in CI. Their separate reports run locally.

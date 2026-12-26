@@ -47,7 +47,7 @@ export interface BoundScopes {
 
 export interface SnapshotVisibility {
   pinnedCommitSeq: number
-  ownCommitSeqs: ReadonlySet<number>
+  latestOwnCommit?: ReadonlyMap<string, number>
 }
 
 export interface WriteAuthority {

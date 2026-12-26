@@ -16,6 +16,7 @@ import {
   type MemoryVersionView
 } from '@shared/ipc/schemas/memory'
 import { applyEvidenceVerification, verifyMemoryEvidence } from './evidence'
+import type { CommittedMutation } from './mutations'
 import type { MemoryRepository } from './repository'
 import type { MemoryVersionRecord } from './schema'
 import {
@@ -36,7 +37,7 @@ export interface ManageDispatcherDeps {
     deleted: boolean,
     authority: WriteAuthority,
     signal?: AbortSignal
-  ) => Promise<{ receipt: MemoryReceipt; commitSeq: number }>
+  ) => Promise<CommittedMutation>
   getVersionHistory: (
     scope: MemoryScope,
     projectId: string | null | undefined,
@@ -75,7 +76,7 @@ export async function dispatchMemoryManage(
     if (!settings.automatic) return { kind: 'preview', settings, preview: [] }
     const { summaries } = await deps.repository.packRecall(
       settings.project ? scopes : [user],
-      { pinnedCommitSeq: deps.repository.currentCommitSeq(), ownCommitSeqs: new Set() },
+      { pinnedCommitSeq: deps.repository.currentCommitSeq() },
       request.query,
       cwd,
       request.taskPhase,

@@ -1,5 +1,5 @@
 ---- MODULE MemoryStoreMvcc ----
-\* Maps to: src/main/ai/memory/{memories,mutations,write-guard}.ts,
+\* Maps to: src/main/ai/memory/{context-snapshot,repository,memories,mutations,write-guard}.ts,
 \*          src/main/data/memory/migrations.ts (memory_commits, memory_entries,
 \*          memory_versions, memory_tombstones)
 EXTENDS Integers, FiniteSets, TLC
@@ -15,14 +15,14 @@ OpKinds == {"init", "remember", "forget", "rollback", "turn"}
 
 VARIABLES commitSeq, status, headVer, headRev, rejectedFp,
           verKey, verRev, verVal, supersededBy, supersededAt,
-          turnOpen, turnSnap, turnObserved,
+          turnOpen, turnSnap, turnObserved, ownCommit,
           lastOp, lastOpKey, lastWriteVerified, expectedRevision
 
 store == <<commitSeq, status, headVer, headRev, rejectedFp,
           verKey, verRev, verVal, supersededBy, supersededAt,
           turnOpen, turnSnap, turnObserved,
           lastOp, lastOpKey, lastWriteVerified>>
-vars == <<store, expectedRevision>>
+vars == <<store, expectedRevision, ownCommit>>
 
 VisibleVersions(k, s) ==
   {v \in 1..commitSeq :
@@ -33,6 +33,13 @@ VisibleVersions(k, s) ==
 VisibleVersion(k, s) ==
   IF VisibleVersions(k, s) = {} THEN 0
   ELSE CHOOSE v \in VisibleVersions(k, s) : TRUE
+
+(* Turn 1 owns delayed writes to key 1. All other writes, including host
+   rollbacks, are foreign. Model the SQL filter separately from the expected
+   read result so a stale pinned row can be detected even after a delete. *)
+TurnVersions(t, k) ==
+  (IF t = 1 /\ k = 1 /\ ownCommit # 0 THEN {} ELSE VisibleVersions(k, turnSnap[t]))
+    \cup {v \in 1..commitSeq : t = 1 /\ verKey[v] = k /\ v = ownCommit}
 
 Init ==
   /\ commitSeq = 0
@@ -52,6 +59,7 @@ Init ==
   /\ lastOpKey = 0
   /\ lastWriteVerified = FALSE
   /\ expectedRevision = -1
+  /\ ownCommit = 0
 
 (* Successful write after the revision check and tombstone guard. *)
 Remember(k, val, verified) ==
@@ -154,6 +162,7 @@ CloseTurnSnapshot(t) ==
   /\ t \in Turns
   /\ turnOpen[t]
   /\ turnOpen' = [turnOpen EXCEPT ![t] = FALSE]
+  /\ ownCommit' = IF t = 1 THEN 0 ELSE ownCommit
   /\ turnSnap' = [turnSnap EXCEPT ![t] = 0]
   /\ turnObserved' = [turnObserved EXCEPT ![t] = [k \in Keys |-> 0]]
   /\ lastOp' = "turn"
@@ -178,24 +187,27 @@ ReadForWrite ==
   /\ expectedRevision = -1
   /\ commitSeq < MaxCommits
   /\ expectedRevision' = headRev[1]
-  /\ UNCHANGED store
+  /\ UNCHANGED <<store, ownCommit>>
 
 SubmitWrite ==
   /\ expectedRevision >= 0
   /\ expectedRevision' = -1
   /\ IF expectedRevision # headRev[1]
-     THEN UNCHANGED store
-     ELSE \/ Remember(1, 1, TRUE)
-          \/ Forget(1)
-          \/ (status[1] = "active" /\ \E v \in 1..commitSeq : Rollback(1, v))
+     THEN UNCHANGED <<store, ownCommit>>
+     ELSE \/ /\ (Remember(1, 1, TRUE) \/ Forget(1))
+             /\ ownCommit' = IF turnOpen[1] THEN commitSeq' ELSE ownCommit
+          \/ /\ status[1] = "active"
+             /\ \E v \in 1..commitSeq : Rollback(1, v)
+             /\ UNCHANGED ownCommit
 
 Next ==
   \/ ReadForWrite
   \/ SubmitWrite
   \/ /\ UNCHANGED expectedRevision
      \* Reserve space for the delayed writer within the finite commit bound.
-     /\ \/ ((expectedRevision = -1 \/ commitSeq + 1 < MaxCommits) /\ WriteNow)
-        \/ (\E t \in Turns : OpenTurnSnapshot(t))
+     /\ \/ /\ UNCHANGED ownCommit
+           /\ \/ ((expectedRevision = -1 \/ commitSeq + 1 < MaxCommits) /\ WriteNow)
+              \/ (\E t \in Turns : OpenTurnSnapshot(t))
         \/ (\E t \in Turns : CloseTurnSnapshot(t))
         \/ Terminated
 
@@ -205,6 +217,8 @@ Spec ==
 
 TypeInvariant ==
   /\ commitSeq \in 0..MaxCommits
+  /\ ownCommit \in 0..commitSeq
+  /\ ~turnOpen[1] => ownCommit = 0
   /\ expectedRevision \in (-1)..headRev[1]
   /\ \A k \in Keys :
        /\ status[k] \in Statuses
@@ -242,7 +256,20 @@ UniqueActiveVersionPerKey ==
 SnapshotIsolation ==
   \A t \in Turns :
     turnOpen[t] =>
-      \A k \in Keys : VisibleVersion(k, turnSnap[t]) = turnObserved[t][k]
+      \A k \in Keys :
+        /\ VisibleVersion(k, turnSnap[t]) = turnObserved[t][k]
+        /\ Cardinality(TurnVersions(t, k)) <= 1
+
+(* Only a successful local mutation may replace an open turn's view. A
+   forget must hide every revision, including those preceding foreign edits. *)
+ReadOwnWrites ==
+  [][\A t \in Turns, k \in Keys :
+      (turnOpen[t] /\ turnOpen'[t]) =>
+        (TurnVersions(t, k))' =
+          IF t = 1 /\ k = 1 /\ expectedRevision >= 0 /\ expectedRevision' = -1
+             /\ commitSeq' > commitSeq /\ lastOp' \in {"remember", "forget"}
+          THEN IF lastOp' = "forget" THEN {} ELSE {commitSeq'}
+          ELSE TurnVersions(t, k)]_vars
 
 (* superseded_by chains point strictly forward in commitSeq and revision, guaranteeing acyclicity. *)
 AcyclicSupersededBy ==

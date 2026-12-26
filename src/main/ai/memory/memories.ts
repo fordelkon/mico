@@ -19,7 +19,7 @@ import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
 import { createMemoryContextSnapshot, type MemoryBinding } from './context-snapshot'
 import { enrichEvidenceMetadata } from './evidence'
 import { dispatchMemoryManage } from './manage-dispatcher'
-import { commitMemoryMutation, commitMemoryRollback } from './mutations'
+import { type CommittedMutation, commitMemoryMutation, commitMemoryRollback } from './mutations'
 import { MemoryRepository } from './repository'
 import type { MemoryVersionRecord } from './schema'
 import {
@@ -112,10 +112,7 @@ class Memories {
     const { scopes, select } = bindMemoryScopes(options.projectId)
     const targetScopes = options.scope ? [select(options.scope)] : scopes
     await this.initialize()
-    return this.#repository.queryRecords(targetScopes, {
-      pinnedCommitSeq: commitSeq,
-      ownCommitSeqs: new Set<number>()
-    })
+    return this.#repository.queryRecords(targetScopes, { pinnedCommitSeq: commitSeq })
   }
 
   /**
@@ -182,7 +179,7 @@ class Memories {
     deleted: boolean,
     authority: WriteAuthority,
     signal?: AbortSignal
-  ): Promise<{ receipt: MemoryReceipt; commitSeq: number }> {
+  ): Promise<CommittedMutation> {
     return this.#enqueueWrite(async () => {
       signal?.throwIfAborted()
       const remembered = deleted ? undefined : MemoryRememberInputSchema.parse(input)
