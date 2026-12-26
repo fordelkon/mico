@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createEgressProxy, type EgressProxy } from '../../governance/sandbox/egress-proxy'
 import {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
-  isWorkspaceBashBlocked,
+  workspaceBashBlockReason,
   type SandboxMode,
   type SandboxPosture
 } from '../../governance/sandbox/sandbox-posture'
@@ -157,19 +157,6 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
   return posture
 }
 
-function sandboxUnavailableErrorMessage(mode: LocalBashSandboxMode): string {
-  if (mode === 'mxc' || (mode === 'auto' && process.platform === 'win32')) {
-    return `OS sandbox "${mode}" was requested with failClosed enabled. Check Windows ProcessContainer support and the installed Microsoft MXC runtime. No command ran.`
-  }
-  if (mode === 'seatbelt') {
-    return 'OS sandbox "seatbelt" was requested with failClosed enabled, but /usr/bin/sandbox-exec is unavailable on this platform or environment. Disable failClosed or run on macOS outside nested sandboxes.'
-  }
-  if (mode === 'bwrap') {
-    return 'OS sandbox "bwrap" was requested with failClosed enabled, but bubblewrap (bwrap) is unavailable on this platform or environment. Install bubblewrap or disable failClosed.'
-  }
-  return 'OS sandbox "auto" was requested with failClosed enabled, but neither macOS Seatbelt nor Linux bubblewrap (bwrap) is available in this environment.'
-}
-
 function createLocalBashOperations(
   options: HardenedLocalBashOperationsOptions = {}
 ): BashOperations {
@@ -200,9 +187,8 @@ function createLocalBashOperations(
   return {
     async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
       if (signal.aborted) throw new Error('Command aborted')
-      if (isWorkspaceBashBlocked(posture)) {
-        throw new Error(sandboxUnavailableErrorMessage(posture.unavailableBackend))
-      }
+      const blocked = workspaceBashBlockReason(posture)
+      if (blocked) throw new Error(blocked)
 
       const shell = getShellConfig()
       const canonicalCwd = canonicalizePath(cwd)

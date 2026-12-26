@@ -853,7 +853,7 @@ describe('ToolRegistry', () => {
         if (request.toolCallId.includes('worker:worker-a')) {
           return {
             approved: true,
-            sessionRule: { scope: 'file_dir', value: '.' }
+            sessionRule: request.suggestedSessionRule
           }
         }
         if (request.toolCallId.includes('worker:worker-b')) {
@@ -882,10 +882,18 @@ describe('ToolRegistry', () => {
     expect(childA.definitions.map((tool) => tool.name)).toEqual(['Read', 'Write'])
 
     // Worker A grants a session rule on its first Write, auto-approving its second Write.
-    const aFirst = await childA.execute(
-      { toolCallId: 'w-a-1', toolName: 'Write', input: { file_path: 'a1.txt', content: 'one' } },
-      signal
-    )
+    const write = {
+      toolCallId: 'w-a-1',
+      toolName: 'Write',
+      input: { file_path: 'a1.txt', content: 'one' }
+    }
+    const preview = await childA.preflight(write, signal)
+    expect(preview).toMatchObject({
+      status: 'needs_approval',
+      request: { suggestedSessionRule: { scope: 'file_dir', value: '.' } }
+    })
+    expect(preview).not.toHaveProperty('request.suggestedGrant')
+    const aFirst = await childA.execute(write, signal)
     const aSecond = await childA.execute(
       { toolCallId: 'w-a-2', toolName: 'Write', input: { file_path: 'a2.txt', content: 'two' } },
       signal
@@ -923,6 +931,7 @@ describe('ToolRegistry', () => {
       'p-write'
     ])
     expect(approvalCalls[0]?.reason).toContain('[subagent coder (worker-a)]')
+    expect(approvalCalls[0]?.suggestedGrant).toBeUndefined()
     expect(approvalCalls[1]?.reason).toContain('[subagent coder (worker-b)]')
   })
 
@@ -1357,7 +1366,18 @@ describe('ToolRegistry', () => {
     expect(readOnlyChild.approvalMode).toBe('plan')
     expect(readOnlyChild.sandboxPosture?.mode).toBe('read-only')
 
-    // Child approving a Bash call with `grant` cannot write back into parent's durable grant store.
+    // Both Code Mode and direct calls must offer only rules the worker can retain.
+    const preview = await child.preflight(
+      { toolCallId: 'c-b0', toolName: 'Bash', input: { command: 'echo hi' } },
+      signal
+    )
+    expect(preview).toMatchObject({
+      status: 'needs_approval',
+      request: { suggestedSessionRule: { scope: 'bash_prefix', value: 'echo' } }
+    })
+    expect(preview).not.toHaveProperty('request.suggestedGrant')
+
+    // Even an unsolicited grant cannot write back into the parent's durable grant store.
     const bashExec = await child.execute(
       { toolCallId: 'c-b1', toolName: 'Bash', input: { command: 'echo hi' } },
       signal

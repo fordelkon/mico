@@ -1,4 +1,9 @@
-import type { SubagentEventRecord, SubagentRunRecord } from '@mico/protocol'
+import {
+  attenuateApprovalMode,
+  attenuateSandboxMode,
+  type SubagentEventRecord,
+  type SubagentRunRecord
+} from '@mico/protocol'
 import type {
   ListSubagentEventsOptions,
   ListSubagentRunsFilter,
@@ -38,6 +43,8 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
 
     const next: SubagentRunRecord = {
       ...structuredClone(existing),
+      approvalMode: attenuateApprovalMode(existing.approvalMode, update.approvalMode),
+      sandboxMode: attenuateSandboxMode(existing.sandboxMode, update.sandboxMode),
       updatedAt: update.updatedAt
     }
     if (update.state !== undefined) next.state = update.state

@@ -17,6 +17,14 @@ function resolveApprovalMode(options: PermissionPolicyOptions): ApprovalMode {
   return options.approvalMode ?? 'ask'
 }
 
+/** Full access bypasses the shell sandbox even if the host retained a backend. */
+function resolveEffectiveBashSandbox(
+  options?: Pick<PermissionPolicyOptions, 'activeSandbox' | 'sandboxPosture'>
+): ActiveBashSandbox | undefined {
+  if (options?.sandboxPosture?.mode === 'full-access') return 'none'
+  return options?.activeSandbox ?? options?.sandboxPosture?.engine
+}
+
 function hasTier0OwnedPath(ownedPaths: readonly string[]): boolean {
   return ownedPaths.some((ownedPath) => isTier0ProtectedRelativePath(ownedPath))
 }
@@ -201,11 +209,10 @@ function buildApprovalReason(
     return hook ? `${base} ${hook}` : base
   }
   if (operation.kind === 'command') {
-    const engine =
-      options?.sandboxPosture?.mode === 'full-access'
-        ? 'none'
-        : (options?.activeSandbox ?? options?.sandboxPosture?.engine)
-    const base = formatCommandApprovalReason(engine, operation.riskNotice)
+    const base = formatCommandApprovalReason(
+      resolveEffectiveBashSandbox(options),
+      operation.riskNotice
+    )
     return hook ? `${base} ${hook}` : base
   }
   if (hookAskReason !== undefined) return hook || 'A beforeToolCall hook requires your approval.'
@@ -232,5 +239,6 @@ export {
   canAutoApprove,
   canDelegateToClassifier,
   requiresPerCallApproval,
-  resolveApprovalMode
+  resolveApprovalMode,
+  resolveEffectiveBashSandbox
 }

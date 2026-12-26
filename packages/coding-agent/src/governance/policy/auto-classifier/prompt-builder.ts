@@ -2,6 +2,7 @@ import type { JsonObject } from '@mico/ai-providers'
 
 import type { ToolOperation } from '../../../ports/tool-contract'
 import { canonicalizeJson } from '../approval-format'
+import { resolveEffectiveBashSandbox } from '../permission-policy'
 import type {
   AutoClassifierContext,
   AutoClassifierPolicyRules,
@@ -310,39 +311,27 @@ function prepareClassifierPrompt(
   sections.push(...rules.sections)
 
   // 5. Target environment, sandbox posture, and exact pending tool call
+  // A worker or turn can have a different sandbox from the session defaults.
   const posture = request.sandboxPosture
-  const effectiveActiveSandbox = request.activeSandbox ?? posture?.engine ?? 'none'
-  const derivedSandboxActive =
-    effectiveActiveSandbox === 'seatbelt' ||
-    effectiveActiveSandbox === 'bwrap' ||
-    effectiveActiveSandbox === 'mxc'
-  const effectiveInWorktree =
-    context.sandboxContext !== undefined
-      ? String(context.sandboxContext.inWorktree)
-      : posture !== undefined
-        ? String(posture.inWorktree)
-        : 'unknown'
-  const effectiveSandboxMode = context.sandboxContext?.sandboxMode ?? posture?.mode ?? 'unknown'
-  const effectiveNetworkPolicy =
-    context.sandboxContext?.networkPolicy ??
-    posture?.networkPolicy ??
-    (context.sandboxContext !== undefined
-      ? context.sandboxContext.denyNetwork
-        ? 'deny'
-        : 'unrestricted'
-      : 'unknown')
-  const effectiveDenyNetwork =
-    context.sandboxContext !== undefined
-      ? String(context.sandboxContext.denyNetwork)
-      : posture !== undefined
-        ? String(posture.networkPolicy === 'deny')
-        : 'unknown'
+  const defaults = context.sandboxContext
+  const effectiveInWorktree = posture?.inWorktree ?? defaults?.inWorktree ?? 'unknown'
+  const effectiveSandboxMode = posture?.mode ?? defaults?.sandboxMode ?? 'unknown'
+  const backend =
+    effectiveSandboxMode === 'full-access' ? 'none' : resolveEffectiveBashSandbox(request)
   const effectiveSandboxActive =
-    context.sandboxContext !== undefined
-      ? String(context.sandboxContext.sandboxActive)
-      : String(derivedSandboxActive)
+    backend === undefined ? (defaults?.sandboxActive ?? false) : backend !== 'none'
+  const effectiveActiveSandbox = backend ?? (effectiveSandboxActive ? 'unknown' : 'none')
+  const networkPolicy =
+    posture?.networkPolicy ??
+    defaults?.networkPolicy ??
+    (defaults ? (defaults.denyNetwork ? 'deny' : 'unrestricted') : 'unknown')
+  const effectiveNetworkPolicy = effectiveSandboxActive ? networkPolicy : 'unrestricted'
+  const effectiveDenyNetwork =
+    effectiveNetworkPolicy === 'unknown' ? 'unknown' : effectiveNetworkPolicy === 'deny'
   const effectiveAllowlistDomains =
-    context.sandboxContext?.allowlistDomains ?? posture?.allowlistDomains ?? []
+    effectiveNetworkPolicy === 'allowlist-proxy'
+      ? (posture?.allowlistDomains ?? defaults?.allowlistDomains ?? [])
+      : []
   const sandboxLines: string[] = [
     '<sandbox_context>',
     `sandboxMode: ${effectiveSandboxMode}`,

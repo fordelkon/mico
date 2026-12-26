@@ -247,10 +247,19 @@ describe('SubagentRunsRepo', () => {
     // Clearing pendingApprovalId explicitly removes it without touching unrelated fields.
     const resumed = firstRepo.updateRunProgress('srun-1', {
       state: 'running',
+      sandboxMode: 'read-only',
+      approvalMode: 'dont-ask',
       pendingApprovalId: null,
       updatedAt: 10_400
     })
     expect(resumed?.pendingApprovalId).toBeUndefined()
+
+    // A delayed update carrying the original limits cannot widen the resumed worker.
+    firstRepo.updateRunProgress('srun-1', {
+      sandboxMode: 'workspace-write',
+      approvalMode: 'ask',
+      updatedAt: 10_500
+    })
 
     const finalHistory = buildHistorySnapshot({
       runId: 'srun-1',
@@ -296,6 +305,8 @@ describe('SubagentRunsRepo', () => {
     expect(SubagentRunRecordSchema.parse(settled)).toMatchObject({
       runId: 'srun-1',
       state: 'completed',
+      sandboxMode: 'read-only',
+      approvalMode: 'dont-ask',
       summary: 'Parser refactor completed.',
       artifactHandle: ARTIFACT_HANDLE,
       structuredOutput: { filesUpdated: 1, testsPassed: true },

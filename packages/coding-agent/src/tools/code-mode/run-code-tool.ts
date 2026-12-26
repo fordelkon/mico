@@ -59,6 +59,7 @@ import {
   defineAgentTool,
   ToolExecutionFailureError,
   ToolValidationError,
+  type ToolExecutionContext,
   type AgentTool
 } from '../contract'
 
@@ -110,6 +111,7 @@ type RunCodeSpillResult = {
 
 type RunCodeApprovalRequest = {
   readonly toolCallId: string
+  readonly approvalWait?: ToolExecutionContext['approvalWait']
   readonly step: CodeModePendingApprovalStep<CodeModeUnifiedRpcRequest>
   readonly preflight?: Extract<CodeModeApprovalPreflight, { readonly status: 'needs_approval' }>
   readonly hardline?: boolean
@@ -194,7 +196,7 @@ type MutableReplayTaintUpdate = {
 function createStepApprovalBridge(
   registry: ToolRegistry
 ): NonNullable<RunCodeToolOptions['requestStepApproval']> {
-  return async ({ toolCallId, step, preflight }, signal) => {
+  return async ({ toolCallId, step, preflight, approvalWait }, signal) => {
     const request = preflight?.request ?? {
       toolCallId,
       toolName: step.request.kind === 'tool' ? step.request.toolName : 'RunCode',
@@ -204,7 +206,8 @@ function createStepApprovalBridge(
     }
     const outcome = await registry.promptApproval(
       { ...request, toolCallId, reason: step.reason ?? request.reason },
-      signal
+      signal,
+      approvalWait
     )
     return outcome ?? false
   }
@@ -532,6 +535,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       const scope = createHash('sha256').update(toolCallId).digest('base64url')
       const stepId = (seq: number): string => `cm:${scope}:${seq}`
       let currentEpoch = 1
+      let pendingApproval: CodeModeInnerCallRecord | undefined
       let innerRawBytes = 0
       let blockedRpcCalls = 0
       let mutatedWorkspace = false
@@ -837,6 +841,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           hooks: {
             onEpochStart: (epoch, phase) => {
               currentEpoch = epoch
+              pendingApproval = undefined
               emitSafeCodeModeEvent(options.onCodeModeEvent, {
                 type: 'epoch_start',
                 toolCallId,
@@ -848,23 +853,25 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             onApprovalPaused: (step, epoch) => {
               const approvalId = randomUUID()
               const meta = getRpcNamespaceAndMethod(step.request)
-              const pauseEvent: CodeModeExecutionEvent = {
+              const timestamp = Date.now()
+              pendingApproval = {
+                ...meta,
+                seq: step.seq,
+                toolCallId: stepId(step.seq),
+                status: 'paused_approval',
+                approvalId,
+                startedAt: timestamp
+              }
+              emitSafeCodeModeEvent(options.onCodeModeEvent, {
                 type: 'approval_paused',
                 toolCallId,
                 epoch,
                 seq: step.seq,
                 approvalId,
                 toolName: meta.toolName,
-                timestamp: Date.now()
-              }
-              if (step.reason !== undefined) {
-                emitSafeCodeModeEvent(options.onCodeModeEvent, {
-                  ...pauseEvent,
-                  reason: step.reason.slice(0, 1000)
-                })
-              } else {
-                emitSafeCodeModeEvent(options.onCodeModeEvent, pauseEvent)
-              }
+                timestamp,
+                reason: step.reason?.slice(0, 1000)
+              })
             },
             onRpcReplayed: (entry, epoch) => {
               const meta = getRpcNamespaceAndMethod(entry.request)
@@ -878,10 +885,9 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                   namespace: meta.namespace,
                   method: meta.method,
                   toolName: meta.toolName,
-                  status: 'replayed',
+                  status: entry.isError ? 'failed' : 'replayed',
                   replayed: true,
-                  startedAt: Date.now(),
-                  durationMs: 0
+                  startedAt: Date.now()
                 },
                 timestamp: Date.now()
               })
@@ -895,6 +901,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                   return options.requestStepApproval!(
                     {
                       toolCallId: stepId(step.seq),
+                      approvalWait: context.approvalWait,
                       step: { ...step, request: resolveAgentAlias(step.request, agentOps) },
                       preflight: meta?.preflight,
                       hardline: meta?.hardline
@@ -907,7 +914,6 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       )
 
       await persistReplayRecordSafe(options.replayStore, toolCallId, replayResult.log)
-      signal.throwIfAborted()
 
       const observedTaint: IfcTaintFlags = {
         privateDataRead: replayResult.log.taint.privateRead,
@@ -932,6 +938,17 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           selectedResultBytes: 0
         }
         const errorText = replayResult.error ?? 'RunCode execution failed.'
+        // A declined call never reaches invoke(), which normally settles its trace.
+        if (pendingApproval && replayResult.phase === 'denied') {
+          const timestamp = Date.now()
+          emitSafeCodeModeEvent(options.onCodeModeEvent, {
+            type: 'inner_call',
+            toolCallId,
+            epoch: Math.max(1, replayResult.log.epoch),
+            call: { ...pendingApproval, status: 'denied', finishedAt: timestamp },
+            timestamp
+          })
+        }
         emitSafeCodeModeEvent(options.onCodeModeEvent, {
           type: 'completed',
           toolCallId,
@@ -941,6 +958,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           error: errorText.slice(0, 2048),
           timestamp: Date.now()
         })
+        signal.throwIfAborted()
         const withConsole =
           replayResult.consoleOutput.length > 0
             ? `${errorText}\n\n[Console output before failure]\n${sliceUtf8Prefix(replayResult.consoleOutput, 2048)}`
@@ -963,6 +981,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         })
       }
 
+      signal.throwIfAborted()
       const baseCombinedOutput = combineRunCodeOutputs(
         replayResult.consoleOutput,
         replayResult.value

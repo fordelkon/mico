@@ -659,6 +659,45 @@ describe('tool permissions', () => {
     expect(reasons[0]).toContain('macOS Seatbelt sandbox')
   })
 
+  it.each([
+    { mode: 'workspace-write', activeSandbox: 'none' },
+    { mode: 'full-access', activeSandbox: 'seatbelt' }
+  ] as const)(
+    'user reviews a command when $mode uses $activeSandbox, then preflight, approval and audit agree',
+    async ({ mode, activeSandbox }) => {
+      const cwd = await createTemporaryWorkspace('mico-review-sandbox-')
+      const signal = new AbortController().signal
+      const call = { toolCallId: 'check', toolName: 'Bash', input: { command: 'pnpm test' } }
+      const requests: ToolApprovalRequest[] = []
+      const audit: AuthorizationAuditRecord[] = []
+      const registry = createWorkspaceTools(cwd, {
+        sandboxPosture: { ...kernelPosture, mode },
+        activeSandbox,
+        requestApproval: async (request) => {
+          requests.push(request)
+          return false
+        },
+        onAuthorizationDecision: (record) => audit.push(record)
+      })
+      const preview = await registry.preflight(call, signal)
+      if (preview.status !== 'needs_approval') throw new Error('Expected command review')
+      expect((await registry.execute(call, signal)).trace.errorKind).toBe('denied')
+      expect(requests).toHaveLength(1)
+      for (const request of [preview.request, ...requests]) {
+        expect(request.reason).toContain('Runs without a sandbox')
+        expect(request.sandboxMode).toBe(mode)
+        expect(request.containment).toEqual({
+          backend: 'none',
+          active: false,
+          networkPolicy: 'unrestricted'
+        })
+      }
+      expect(audit).toContainEqual(
+        expect.objectContaining({ decision: 'user_denied', sandboxMode: 'none' })
+      )
+    }
+  )
+
   it('user grants a bash_prefix session rule when approving a command, then safe prefix matches in cwd while bypasses and other cwds prompt', async () => {
     const cwdA = await createTemporaryWorkspace('mico-session-rule-a-')
     const cwdB = await createTemporaryWorkspace('mico-session-rule-b-')
@@ -1315,6 +1354,8 @@ describe('tool permissions', () => {
       const registry = createWorkspaceTools(cwd, options)
       const preview = await registry.preflight(writeCall, signal)
       if (preview.status !== 'needs_approval') throw new Error('Expected a one-time approval')
+      expect(preview.request.sandboxMode).toBe('read-only')
+      expect(preview.request.containment).toBeUndefined()
       expect(preview.request.suggestedSessionRule).toBeUndefined()
       expect(preview.request.suggestedGrant).toBeUndefined()
       expect((await registry.execute(writeCall, signal)).trace.errorKind).toBe('denied')
@@ -1348,7 +1389,12 @@ describe('tool permissions', () => {
       requestApproval
     })
     const call = { toolCallId: 'verify', toolName: 'Bash', input: { command: 'pnpm test' } }
-    expect((await registry.preflight(call, signal)).status).toBe('needs_approval')
+    expect(await registry.preflight(call, signal)).toMatchObject({
+      status: 'needs_approval',
+      request: {
+        containment: { backend: 'seatbelt', active: true, networkPolicy: 'allowlist-proxy' }
+      }
+    })
     expect((await registry.execute(call, signal)).trace.errorKind).toBe('denied')
     expect(requestApproval).toHaveBeenCalledOnce()
     expect(exec).not.toHaveBeenCalled()

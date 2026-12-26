@@ -75,6 +75,38 @@ describe('auto-classifier', () => {
     await removeTemporaryPaths()
   })
 
+  it('user reviews a full-access turn when session defaults are sandboxed, then the classifier sees the actual shell restrictions', () => {
+    const request = makeRequest({
+      toolName: 'Bash',
+      input: { command: 'pnpm test' },
+      operation: { kind: 'command', intent: 'workspace_verify' },
+      activeSandbox: 'seatbelt',
+      sandboxPosture: {
+        engine: 'seatbelt',
+        mode: 'full-access',
+        networkPolicy: 'deny',
+        inWorktree: true,
+        failClosed: true,
+        allowlistDomains: []
+      }
+    })
+    const prefix = buildClassifierSharedPrefix(request, {
+      retainedIntents: [makeIntent(1, 'Run the tests.')],
+      sandboxContext: {
+        sandboxMode: 'workspace-write',
+        sandboxActive: true,
+        denyNetwork: true,
+        inWorktree: false
+      }
+    })
+    expect(prefix).toContain('sandboxMode: full-access')
+    expect(prefix).toContain('networkPolicy: unrestricted')
+    expect(prefix).toContain('inWorktree: true')
+    expect(prefix).toContain('denyNetwork: false')
+    expect(prefix).toContain('sandboxActive: false')
+    expect(prefix).toContain('activeSandbox: none')
+  })
+
   it('user runs Stage 1 fast gate when the model returns ALLOW, then Stage 2 is skipped and prompt stays reasoning-blind and output-blind', async () => {
     const provider = createFauxChatProvider({
       responses: [

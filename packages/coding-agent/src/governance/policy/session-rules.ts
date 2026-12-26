@@ -651,7 +651,7 @@ function suggestSessionRule(
     return {
       scope: 'mcp_tool',
       value,
-      label: `Allow ${operation.server.serverName}:${mcpToolName} in this session`
+      label: `Allow calls to ${operation.server.serverName}:${mcpToolName}`
     }
   }
 

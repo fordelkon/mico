@@ -9,7 +9,11 @@ import type { ToolOperation } from '../../ports/tool-contract'
 import type { WorkspacePath } from '../../workspace/fs/path-policy'
 import { classifyBashCommandIntent } from '../shell'
 import { buildAuditRecord, emitAuthorizationDecision } from './approval-format'
-import { canDelegateToClassifier, resolveApprovalMode } from './permission-policy'
+import {
+  canDelegateToClassifier,
+  resolveApprovalMode,
+  resolveEffectiveBashSandbox
+} from './permission-policy'
 import {
   type MutablePermissionClassificationRequest,
   type PermissionClassificationVerdict,
@@ -214,7 +218,7 @@ async function evaluatePermissionClassifier(
         if (operation.kind === 'command' && operation.intent !== undefined) {
           classificationRequest.intent = operation.intent
         }
-        const effectiveSandbox = options.activeSandbox ?? options.sandboxPosture?.engine
+        const effectiveSandbox = resolveEffectiveBashSandbox(options)
         if (effectiveSandbox !== undefined) {
           classificationRequest.activeSandbox = effectiveSandbox
         }

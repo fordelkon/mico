@@ -481,6 +481,66 @@ describe('RunCode unified Code Mode tool', () => {
     })
   })
 
+  it('user denies a second write when replay includes a failed read, then the trace identifies both outcomes and retains the first edit', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-denied-')
+    const events: CodeModeExecutionEvent[] = []
+    const approvals: string[] = []
+    const registry = createWorkspaceTools(cwd, {
+      approvalMode: 'ask',
+      codeMode: { onCodeModeEvent: (event) => events.push(event) },
+      requestApproval: async (request) => {
+        approvals.push(request.toolCallId)
+        return approvals.length === 1
+      }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'rc-deny',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            try { await tools.read({ file_path: 'missing.txt' }) } catch {}
+            await tools.write({ file_path: 'first.txt', content: 'approved' })
+            await tools.write({ file_path: 'second.txt', content: 'denied' })
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.trace.errorKind).toBe('denied')
+    expect(await readFile(join(cwd, 'first.txt'), 'utf8')).toBe('approved')
+    await expect(readFile(join(cwd, 'second.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const calls = events.flatMap((event) => (event.type === 'inner_call' ? [event.call] : []))
+    expect(calls.at(-1)).toMatchObject({ toolCallId: approvals[1], status: 'denied', seq: 3 })
+    expect(calls.find((call) => call.replayed)).toMatchObject({ status: 'failed', seq: 1 })
+  })
+
+  it('user cancels when a write awaits approval, then the interrupted run closes before cancellation propagates', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-interrupted-')
+    const events: CodeModeExecutionEvent[] = []
+    const controller = new AbortController()
+    const registry = createWorkspaceTools(cwd, {
+      approvalMode: 'ask',
+      codeMode: { onCodeModeEvent: (event) => events.push(event) },
+      requestApproval: async () => {
+        controller.abort()
+        return false
+      }
+    })
+    await expect(
+      registry.execute(
+        {
+          toolCallId: 'rc-cancel',
+          toolName: 'RunCode',
+          input: { code: "await tools.write({ file_path: 'out.txt', content: 'cancelled' })" }
+        },
+        controller.signal
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(events.at(-1)).toMatchObject({ type: 'completed', phase: 'interrupted' })
+    await expect(readFile(join(cwd, 'out.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('user edits Write input when RunCode pauses for approval, then modified file writes and store commits atomically', async () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-modify-')
     const store = createStore()

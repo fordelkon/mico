@@ -5,6 +5,7 @@ import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type { ApprovalMode, PermissionSessionRule } from '@mico/protocol'
 
 import type { ToolInput, ToolOperation } from '../../ports/tool-contract'
+import { resolveEffectiveBashSandbox } from './permission-policy'
 import type {
   AuthorizationAuditRecord,
   AuthorizationDecisionKind,
@@ -64,12 +65,10 @@ function buildAuditRecord(
     decision: input.decision,
     reason: input.reason
   }
-  if (operation.kind === 'command' && operation.intent !== undefined) {
-    record.intent = operation.intent
-  }
-  const effectiveSandbox = options.activeSandbox ?? options.sandboxPosture?.engine
-  if (effectiveSandbox !== undefined) {
-    record.sandboxMode = effectiveSandbox
+  if (operation.kind === 'command') {
+    if (operation.intent !== undefined) record.intent = operation.intent
+    const effectiveSandbox = resolveEffectiveBashSandbox(options)
+    if (effectiveSandbox !== undefined) record.sandboxMode = effectiveSandbox
   }
   const effectiveApprovalMode = input.approvalMode ?? options.approvalMode
   if (effectiveApprovalMode !== undefined) {

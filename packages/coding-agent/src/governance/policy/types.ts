@@ -179,6 +179,8 @@ type ToolPermissionOptions = {
   deniedReadPaths?: readonly string[]
   /** Optional session-scoped approval rules (`bash_prefix`, `file_dir`, `mcp_tool`). */
   sessionRules?: SessionApprovalRules
+  /** Workers retain local rules only, even when a headless host handles grants itself. */
+  allowGrantSuggestions?: boolean
   /** Optional durable approval grant store queried alongside `sessionRules` and persisted on `allow_grant`. */
   approvalGrants?: ApprovalGrantStorePort
   /** Scope identifiers binding durable approval grant lookups and writes. */

@@ -29,6 +29,11 @@ type ToolExecutionContext = {
   cwd: string
   signal: AbortSignal
   readonly deniedReadPaths?: readonly string[]
+  /** Account for nested prompts against the current call's clocks and trace. */
+  readonly approvalWait?: {
+    readonly pauseTimer?: (reason: string) => () => void
+    readonly onApprovalWaitChange?: (waiting: boolean) => void
+  }
   /**
    * Observes output while the tool is still running. Tool completion remains the
    * authoritative, persisted trace; consumers must tolerate dropped deltas.

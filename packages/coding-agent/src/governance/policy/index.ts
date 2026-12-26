@@ -7,6 +7,7 @@ export {
   getMcpSchemaDigest,
   getTurnDenials,
   rememberDenials,
+  toolPolicyBlockReason,
   validateModifiedToolOperation
 } from './evaluator'
 export {
@@ -31,7 +32,8 @@ export {
   canDelegateToClassifier,
   type PermissionPolicyOptions,
   requiresPerCallApproval,
-  resolveApprovalMode
+  resolveApprovalMode,
+  resolveEffectiveBashSandbox
 } from './permission-policy'
 export {
   type AddSessionRuleOptions,

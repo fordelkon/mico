@@ -179,6 +179,71 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     })
   })
 
+  it('user limits a batch when workers request broader access, then review sees the tighter scope for each worker', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-batch-scope-')
+    const poolRootDir = await createTemporaryWorkspace('mico-batch-pool-')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const reviewed: string[] = []
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'batch-scope',
+      parentRegistry: registry,
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
+      worktreePool: new WorktreePool({ mainCwd, poolRootDir }),
+      onBeforeDelegate: ({ task, approvalMode, sandboxMode }) => {
+        reviewed.push(`${task} ${approvalMode} ${sandboxMode}`)
+        if (task === 'Last') return { action: 'block', reason: 'Review complete' }
+      }
+    })
+    await expect(
+      coordinator.spawn({
+        sandboxMode: 'read-only',
+        approvalMode: 'dont-ask',
+        agents: [
+          {
+            role: 'coder',
+            task: 'First',
+            ownedPaths: ['a.ts'],
+            sandboxMode: 'workspace-write',
+            approvalMode: 'auto'
+          },
+          { task: 'Second' },
+          { task: 'Last', approvalMode: 'plan' }
+        ]
+      })
+    ).rejects.toThrow('Review complete')
+    expect(reviewed).toEqual([
+      'First dont-ask read-only',
+      'Second dont-ask read-only',
+      'Last plan read-only'
+    ])
+  })
+
+  it('user shares a run store when opening another session, then only the owning session can inspect or control its workers', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-session-runs-')
+    const poolRootDir = await createTemporaryWorkspace('mico-session-pool-')
+    const options = {
+      parentRegistry: buildParentRegistry(mainCwd).registry,
+      provider: makeProvider(async () => streamParts(textChunk('Private report'), finishPart())),
+      runStore: new InMemorySubagentRunStore(),
+      worktreePool: new WorktreePool({ mainCwd, poolRootDir })
+    }
+    const owner = new SubagentCoordinator({ ...options, sessionId: 'owner' })
+    const other = new SubagentCoordinator({ ...options, sessionId: 'other' })
+    const { runs } = await owner.spawn({ task: 'Inspect' })
+    const { runId } = runs[0]
+    const unknown = `Unknown subagent runId "${runId}".`
+    await expect(other.wait({ runIds: [runId] })).rejects.toThrow(unknown)
+    await expect(other.stop({ runId })).rejects.toThrow(unknown)
+    await expect(other.send({ runId, message: 'Continue', wait: true })).rejects.toThrow(unknown)
+    await expect(other.inspectWorktreeDiff(runId)).rejects.toThrow(unknown)
+    expect(await other.list({ sessionId: 'owner' })).toEqual([])
+    const reopened = new SubagentCoordinator({ ...options, sessionId: 'owner' })
+    expect(await reopened.send({ runId, message: 'Continue', wait: true })).toMatchObject({
+      delivery: 'resumed',
+      summary: 'Private report'
+    })
+  })
+
   it('user exceeds the turn quota when batching and resuming, then only admitted workers run', async () => {
     const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-turn-quota-'))
     const reviewed: string[] = []
@@ -1460,5 +1525,55 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const recovered = runStore.recoverInterrupted('sess-tools', 2_000)
     expect(recovered.map((r) => r.runId)).toEqual(['run-crashed'])
     expect(recovered[0]?.state).toBe('aborted')
+  })
+
+  it('user tightens access when resuming, then later assignments retain both limits', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-resume-policy-')
+    const poolRootDir = await createTemporaryWorkspace('mico-resume-policy-pool-')
+    const worktreePool = new WorktreePool({ mainCwd, poolRootDir })
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const runStore = new InMemorySubagentRunStore()
+    const settings = {
+      sessionId: 'resume-policy',
+      parentRegistry: registry,
+      worktreePool,
+      runStore,
+      provider: makeProvider(async () => streamParts(textChunk('Inspected'), finishPart()))
+    }
+    const original = new SubagentCoordinator(settings)
+    const events: SubagentStreamEvent[] = []
+    const restricted = new SubagentCoordinator({
+      ...settings,
+      parentApprovalMode: 'ask',
+      parentSandboxMode: 'read-only',
+      eventSink: { emit: (event) => events.push(event) }
+    })
+    try {
+      const [{ runId }] = (
+        await original.spawn({ role: 'coder', task: 'Inspect', ownedPaths: ['app.ts'] })
+      ).runs
+      expect(runStore.getRun(runId)).toMatchObject({
+        sandboxMode: 'workspace-write',
+        approvalMode: 'auto'
+      })
+      await restricted.send({ runId, message: 'Inspect again', wait: true })
+      const limits = { sandboxMode: 'read-only', approvalMode: 'ask' }
+      expect(events).toContainEqual({
+        type: 'run_snapshot',
+        run: expect.objectContaining({ runId, state: 'running', ...limits })
+      })
+      expect(runStore.getRun(runId)).toMatchObject(limits)
+      const reviewed: string[] = []
+      const reopened = new SubagentCoordinator({
+        ...settings,
+        onBeforeDelegate: ({ approvalMode, sandboxMode }) => {
+          reviewed.push(`${approvalMode} ${sandboxMode}`)
+        }
+      })
+      await reopened.send({ runId, message: 'Finish', wait: true })
+      expect(reviewed).toEqual(['ask read-only'])
+    } finally {
+      await worktreePool.cleanupAll()
+    }
   })
 })

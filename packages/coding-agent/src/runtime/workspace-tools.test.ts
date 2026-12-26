@@ -30,7 +30,7 @@ import { createWorkspaceTools } from './workspace-tools'
 describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
 
-  it('user requires an unavailable sandbox when running Bash, then direct and nested calls fail closed', async () => {
+  it('user requires a missing sandbox when running Bash, then no approval is requested', async () => {
     const cwd = await createTemporaryWorkspace('mico-sandbox-required-')
     const signal = new AbortController().signal
     const unsupported = process.platform === 'darwin' ? 'bwrap' : 'seatbelt'
@@ -45,23 +45,32 @@ describe('createWorkspaceTools', () => {
         networkPolicy: 'deny',
         failClosed: true
       })
+      const requestApproval = vi.fn<() => Promise<boolean>>(async () => true)
+      const decisions: string[] = []
       const registry = createWorkspaceTools(cwd, {
         sandboxPosture,
-        requestApproval: async () => true
+        autoAllowSafeCommands: true,
+        requestApproval,
+        onAuthorizationDecision: (record) => {
+          if (record.toolCallId === 'direct') decisions.push(record.decision)
+        }
       })
-      const direct = await registry.execute(
-        { toolName: 'Bash', toolCallId: 'direct', input: { command: 'echo sandbox-check' } },
-        signal
-      )
+      const command = 'echo sandbox-check > blocked.txt'
+      const call = { toolName: 'Bash', toolCallId: 'direct', input: { command } }
+      const direct = await registry.execute(call, signal)
       const nested = await registry.execute(
         {
           toolName: 'RunCode',
           toolCallId: 'nested',
-          input: { code: 'return await tools.bash({command: "echo sandbox-check"});' }
+          input: { code: `return await tools.bash(${JSON.stringify(call.input)});` }
         },
         signal
       )
       expect([direct.result.isError, nested.result.isError]).toEqual([true, true])
+      expect(requestApproval).not.toHaveBeenCalled()
+      expect(decisions).toEqual(['policy_blocked'])
+      const safeCommand = { toolName: 'Bash', toolCallId: 'safe', input: { command: 'pwd' } }
+      expect(await registry.preflight(safeCommand, signal)).toMatchObject({ status: 'block' })
       for (const { result } of [direct, nested]) {
         expect(result.output).toContain(`OS sandbox "${sandbox}" was requested with failClosed`)
       }

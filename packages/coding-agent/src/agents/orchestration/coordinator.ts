@@ -65,7 +65,7 @@ import {
   type RegisteredAgentTool,
   type ToolOperation
 } from '../../tools/contract'
-import { ToolInterceptorBlockedError } from '../../tools/registry'
+import { resolveChildApprovalMode, ToolInterceptorBlockedError } from '../../tools/registry'
 import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'
 import { SubagentBudgetGuard, SubagentTurnBudget } from './budget-guard'
@@ -301,9 +301,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       options.maxDelegationDepth ?? DEFAULT_MAX_DELEGATION_DEPTH,
       options.callerCanDelegate
     )
-    this.#parentApprovalMode = attenuateApprovalMode(
+    this.#parentApprovalMode = resolveChildApprovalMode(
       options.parentRegistry.approvalMode,
-      options.parentApprovalMode
+      options.parentApprovalMode,
+      options.dontAsk
     )
     const parentSandboxMode = attenuateSandboxMode(
       options.parentRegistry.sandboxPosture?.mode ?? 'workspace-write',
@@ -431,12 +432,27 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       : { kind: 'delegate-writable', role: [...roles].join(', '), ownedPaths: [...paths] }
   }
 
-  async sendOperation(runId: string): Promise<ToolOperation> {
-    const live = this.#treeState.liveHandles.get(runId)
-    const record = live?.getRecord() ?? (await this.#runStore.getRun(runId))
-    if (!record || record.sessionId !== this.#options.sessionId) {
+  private requireOwnedRun(
+    runId: string,
+    run: SubagentRunRecord | null | undefined
+  ): SubagentRunRecord {
+    if (!run || run.sessionId !== this.#options.sessionId) {
       throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
     }
+    return run
+  }
+
+  private getOwnedLiveHandle(runId: string): LiveSubagentHandle | undefined {
+    const live = this.#treeState.liveHandles.get(runId)
+    return live?.getRecord().sessionId === this.#options.sessionId ? live : undefined
+  }
+
+  async sendOperation(runId: string): Promise<ToolOperation> {
+    const live = this.#treeState.liveHandles.get(runId)
+    const record = this.requireOwnedRun(
+      runId,
+      live?.getRecord() ?? (await this.#runStore.getRun(runId))
+    )
     if (!live && isSettledSubagentState(record.state)) {
       this.#turnBudget.assertAvailable(1, this.#treeState.semaphore)
     }
@@ -472,6 +488,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const specs: SpawnAgentSpec[] = input.agents
       ? input.agents.map((spec) => ({
           ...spec,
+          sandboxMode: input.sandboxMode
+            ? attenuateSandboxMode(input.sandboxMode, spec.sandboxMode)
+            : spec.sandboxMode,
+          approvalMode: input.approvalMode
+            ? attenuateApprovalMode(input.approvalMode, spec.approvalMode)
+            : spec.approvalMode,
           maxSteps: batchLimit(input.maxSteps, spec.maxSteps),
           timeoutMs: batchLimit(input.timeoutMs, spec.timeoutMs)
         }))
@@ -597,7 +619,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       throw new ToolValidationError('SendAgent requires non-empty runId and message.')
     }
 
-    const liveHandle = this.#treeState.liveHandles.get(runId)
+    const liveHandle = this.getOwnedLiveHandle(runId)
     if (liveHandle) {
       const steeringItem: SteeringMessageItem = {
         id: `steer_${randomUUID().slice(0, 12)}`,
@@ -648,10 +670,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (this.#treeState.sessionAbortController.signal.aborted) {
       throw new ToolValidationError('Subagent coordinator is draining and cannot resume runs.')
     }
-    const existingRun = await this.#runStore.getRun(runId)
-    if (!existingRun) {
-      throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
-    }
+    const existingRun = this.requireOwnedRun(runId, await this.#runStore.getRun(runId))
     if (!isSettledSubagentState(existingRun.state)) {
       throw new ToolValidationError(
         `Subagent "${runId}" is currently in active state "${existingRun.state}" and cannot be resumed concurrently.`
@@ -708,7 +727,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       existingRun.approvalMode
     )
     const effectiveSandboxMode = attenuateSandboxMode(
-      attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode),
+      isWritable ? attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode) : 'read-only',
       existingRun.sandboxMode
     )
 
@@ -891,13 +910,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       for (const id of uniqueIds) {
         const live = this.#treeState.liveHandles.get(id)
         const stored = await this.#runStore.getRun(id)
-        const record = stored ?? live?.getRecord()
-        if (!record) {
-          throw new ToolValidationError(`Unknown subagent runId "${id}".`)
-        }
-        if (live && !isSettledSubagentState(record.state)) {
-          pending.push(record)
-        } else if (isSettledSubagentState(record.state)) {
+        const record = this.requireOwnedRun(id, stored ?? live?.getRecord())
+        if (isSettledSubagentState(record.state)) {
           completed.push(record)
         } else {
           pending.push(record)
@@ -912,7 +926,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const activePromises = initial.pending
-      .map((rec) => this.#treeState.liveHandles.get(rec.runId)?.promise)
+      .map((rec) => this.getOwnedLiveHandle(rec.runId)?.promise)
       .filter((promise): promise is Promise<SubagentRunOutcome> => promise !== undefined)
 
     if (activePromises.length === 0) {
@@ -978,15 +992,16 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const mode = input.mode ?? 'abort'
     const reason = input.reason?.trim()
 
-    const live = this.#treeState.liveHandles.get(runId)
+    const live = this.getOwnedLiveHandle(runId)
     if (live) {
       if (mode === 'wrap_up') live.requestWrapUp(reason)
       else
         live.abortController.abort(new Error(reason ?? `Subagent "${runId}" stopped by StopAgent.`))
     }
 
-    const worker = live ? await live.promise : await this.#runStore.getRun(runId)
-    if (!worker) throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
+    const worker = live
+      ? await live.promise
+      : this.requireOwnedRun(runId, await this.#runStore.getRun(runId))
 
     // A stopped worker may already have cleaned up its own worktree.
     const pool = this.#options.worktreePool
@@ -1007,16 +1022,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }
 
   async list(filter?: ListSubagentRunsFilter): Promise<readonly SubagentRunRecord[]> {
-    const effectiveFilter: ListSubagentRunsFilter = {
-      sessionId: filter?.sessionId ?? this.#options.sessionId,
-      parentRunId: filter?.parentRunId,
-      states: filter?.states
-    }
-    return this.#runStore.listRuns(effectiveFilter)
+    const { sessionId } = this.#options
+    if (filter?.sessionId !== undefined && filter.sessionId !== sessionId) return []
+    return this.#runStore.listRuns({ ...filter, sessionId })
   }
 
   promoteToBackground(runId: string): boolean {
-    const live = this.#treeState.liveHandles.get(runId.trim())
+    const live = this.getOwnedLiveHandle(runId.trim())
     if (!live) return false
     return live.promoteToBackground()
   }
@@ -1028,10 +1040,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (!this.#options.worktreePool) {
       throw new ToolValidationError('Worktree pool is not configured on this coordinator.')
     }
-    const run = await this.#runStore.getRun(runId.trim())
-    if (!run) {
-      throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
-    }
+    const run = this.requireOwnedRun(runId, await this.#runStore.getRun(runId.trim()))
     const lease = this.#options.worktreePool.get(run.workerId)
     if (!lease) {
       throw new ToolValidationError(
@@ -1048,12 +1057,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
   }
 
-  private worktreeReview(run: SubagentRunRecord | null, runId: string) {
+  private worktreeReview(record: SubagentRunRecord | null, runId: string) {
     const pool = this.#options.worktreePool
     if (!pool) throw new ToolValidationError('Worktree pool is not configured on this coordinator.')
-    if (!run || run.sessionId !== this.#options.sessionId) {
-      throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
-    }
+    const run = this.requireOwnedRun(runId, record)
     if (this.#treeState.semaphore.listActiveRunIds().includes(run.runId)) {
       throw new ToolValidationError('Wait for the worker to finish before reviewing its worktree.')
     }
@@ -1517,6 +1524,27 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const timeoutController = new AbortController()
     const steeringQueue: SteeringMessageItem[] = []
     let latestRecord: SubagentRunRecord = structuredClone(params.existingRecord)
+    if (params.resumed) {
+      // Persist the new ceiling before worktree setup or any worker activity is published.
+      const queued = await this.#runStore.updateRunProgress(params.runId, {
+        state: 'queued',
+        approvalMode: params.effectiveApprovalMode,
+        sandboxMode: params.effectiveSandboxMode,
+        updatedAt: this.#now()
+      })
+      if (!queued) throw new ToolValidationError(`Unknown subagent runId "${params.runId}".`)
+      // A stricter policy may have committed while the delegation hook was awaiting review.
+      params = {
+        ...params,
+        effectiveApprovalMode: attenuateApprovalMode(
+          params.effectiveApprovalMode,
+          queued.approvalMode
+        ),
+        effectiveSandboxMode: attenuateSandboxMode(params.effectiveSandboxMode, queued.sandboxMode)
+      }
+      latestRecord = queued
+      emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: queued })
+    }
 
     // Session-level drain ALWAYS cancels every worker (both foreground and background).
     const onSessionAbort = (): void => {

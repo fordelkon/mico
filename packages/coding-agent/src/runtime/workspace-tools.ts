@@ -441,6 +441,7 @@ function createWorkspaceTools(
   const effectiveActiveSandbox = options.activeSandbox ?? effectiveSandboxPosture?.engine
   if (effectiveActiveSandbox !== undefined) registryOptions.activeSandbox = effectiveActiveSandbox
   if (options.sessionRules !== undefined) registryOptions.sessionRules = options.sessionRules
+  if (options.allowGrantSuggestions === false) registryOptions.allowGrantSuggestions = false
   if (options.approvalGrants !== undefined) registryOptions.approvalGrants = options.approvalGrants
   if (options.grantContext !== undefined) registryOptions.grantContext = options.grantContext
   if (options.onHumanApprovalConfirmed !== undefined) {

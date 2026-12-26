@@ -44,6 +44,22 @@ function isWorkspaceBashBlocked(
   )
 }
 
+function workspaceBashBlockReason(posture?: SandboxPosture): string | undefined {
+  if (!isWorkspaceBashBlocked(posture)) return undefined
+  const mode = posture.unavailableBackend
+  const reason = `OS sandbox "${mode}" was requested with failClosed enabled.`
+  if (mode === 'mxc' || (mode === 'auto' && process.platform === 'win32')) {
+    return `${reason} Check Windows BaseContainer support and the installed Microsoft MXC runtime. No command ran.`
+  }
+  if (mode === 'seatbelt') {
+    return `${reason} The macOS sandbox executable /usr/bin/sandbox-exec is unavailable. No command ran.`
+  }
+  if (mode === 'bwrap') {
+    return `${reason} Check that Linux bubblewrap (bwrap) is installed and usable. No command ran.`
+  }
+  return `${reason} No supported OS sandbox is available. No command ran.`
+}
+
 /**
  * Returns true iff workspace Bash execution is enclosed by an active OS kernel sandbox
  * in a non-full-access filesystem mode with restricted network egress.
@@ -70,6 +86,7 @@ export {
   isKernelContainedForWorkspaceBash,
   isNetworkContained,
   isWorkspaceBashBlocked,
+  workspaceBashBlockReason,
   type OsSandboxBackend,
   type SandboxMode,
   type SandboxNetworkPolicy,

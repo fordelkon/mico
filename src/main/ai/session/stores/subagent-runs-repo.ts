@@ -2,6 +2,7 @@ import type { CasJsonValue } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
+import { attenuateApprovalMode, attenuateSandboxMode } from '@mico/protocol'
 import type {
   ApprovalMode,
   JsonObject,
@@ -81,6 +82,8 @@ interface SubagentWorkerHistorySnapshot {
 
 interface SubagentRunProgressUpdate {
   readonly state?: SubagentRunState
+  readonly approvalMode?: ApprovalMode
+  readonly sandboxMode?: SandboxMode
   readonly effectiveContextMode?: SubagentContextMode
   readonly forkFallbackReason?: SubagentForkFallbackReason
   readonly budget?: SubagentBudgetSnapshot
@@ -700,6 +703,8 @@ class SubagentRunsRepo {
       db.prepare(
         `UPDATE subagent_runs
          SET state = ?,
+             approval_mode = ?,
+             sandbox_mode = ?,
              effective_context_mode = ?,
              fork_fallback_reason = ?,
              max_steps = ?,
@@ -737,6 +742,8 @@ class SubagentRunsRepo {
          WHERE id = ?`
       ).run(
         update.state ?? existing.state,
+        attenuateApprovalMode(existing.approval_mode, update.approvalMode),
+        attenuateSandboxMode(existing.sandbox_mode, update.sandboxMode),
         update.effectiveContextMode ?? existing.effective_context_mode,
         update.forkFallbackReason ?? existing.fork_fallback_reason,
         update.budget?.maxSteps ?? existing.max_steps,

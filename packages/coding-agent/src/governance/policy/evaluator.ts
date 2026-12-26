@@ -4,8 +4,7 @@ import { type ToolCall, toolRequestKey } from '@mico/agent-core'
 import type {
   ApprovalGrantMatcherKind,
   ApprovalGrantRequest,
-  PermissionSessionRule,
-  SandboxContainmentStatus
+  PermissionSessionRule
 } from '@mico/protocol'
 import * as z from 'zod'
 
@@ -16,6 +15,7 @@ import type {
 } from '../../ports/governance-store'
 import type { ToolOperation } from '../../ports/tool-contract'
 import { resolveWorkspacePath, type WorkspacePath } from '../../workspace/fs/path-policy'
+import { workspaceBashBlockReason } from '../sandbox/sandbox-posture'
 import { classifyBashCommandIntent, isDestructiveBashCommand } from '../shell'
 import {
   buildAuditRecord,
@@ -28,7 +28,8 @@ import {
   buildApprovalReason,
   canAutoApprove,
   requiresPerCallApproval,
-  resolveApprovalMode
+  resolveApprovalMode,
+  resolveEffectiveBashSandbox
 } from './permission-policy'
 import {
   isReadOnlyGrantView,
@@ -224,16 +225,6 @@ async function persistApprovedGrant(
   return store.createGrant(createInput)
 }
 
-function toContainmentStatus(options: ToolPermissionOptions): SandboxContainmentStatus | undefined {
-  const posture = options.sandboxPosture
-  if (!posture) return undefined
-  return {
-    backend: posture.engine,
-    active: posture.engine !== 'none' && posture.mode !== 'full-access',
-    networkPolicy: posture.networkPolicy
-  }
-}
-
 type ApprovalRequestInput = {
   call: ToolCall
   cwd: string
@@ -268,7 +259,14 @@ function buildToolApprovalRequest({
   }
   if (options.sandboxPosture) {
     request.sandboxMode = options.sandboxPosture.mode
-    request.containment = toContainmentStatus(options)
+    if (operation.kind === 'command') {
+      const backend = resolveEffectiveBashSandbox(options) ?? 'none'
+      request.containment = {
+        backend,
+        active: backend !== 'none',
+        networkPolicy: backend === 'none' ? 'unrestricted' : options.sandboxPosture.networkPolicy
+      }
+    }
   }
   if (classifierVerdict) request.classifierVerdict = classifierVerdict
   if (operation.kind === 'mcp') {
@@ -279,8 +277,10 @@ function buildToolApprovalRequest({
   if (canReuse) {
     const rule = suggestSessionRule(call, cwd, operation, target)
     if (rule) request.suggestedSessionRule = rule
-    const grant = suggestApprovalGrant(call, cwd, operation, target)
-    if (grant) request.suggestedGrant = grant
+    if (options.allowGrantSuggestions !== false && !isReadOnlyGrantView(options.approvalGrants)) {
+      const grant = suggestApprovalGrant(call, cwd, operation, target)
+      if (grant) request.suggestedGrant = grant
+    }
   }
   if (operation.kind === 'command' || operation.kind === 'file-write' || operation.kind === 'mcp') {
     request.allowEditInput = true
@@ -319,37 +319,45 @@ async function validateModifiedToolOperation(
       throw new ToolPermissionDeniedError(reason)
     }
   }
-  if (operation.kind === 'file-read' && target?.isDeniedRead) {
-    const reason = `Blocked read of denied path in ${call.toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`
-    emitAuthorizationDecision(
-      options,
-      buildAuditRecord(call, operation, options, { decision: 'policy_blocked', reason })
-    )
-    throw new ToolPermissionDeniedError(reason)
-  }
+  let effectiveOperation = operation
   if (operation.kind === 'command') {
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
     const reclassified = parsedCommand.success
       ? classifyBashCommandIntent(parsedCommand.data)
       : undefined
-    const effectiveIntent = operation.intent ?? reclassified?.intent
-    const effectiveNotice = operation.riskNotice ?? reclassified?.riskNotice
-    if (effectiveIntent === 'dangerous' && options.blockDangerousCommands) {
-      const notice = effectiveNotice ? ` Risk notice: ${effectiveNotice}` : ''
-      const reason = `Blocked dangerous command in ${call.toolName}.${notice} The operation was not executed.`
-      emitAuthorizationDecision(
-        options,
-        buildAuditRecord(
-          call,
-          { kind: 'command', intent: 'dangerous', riskNotice: effectiveNotice },
-          options,
-          { decision: 'policy_blocked', reason }
-        )
-      )
-      throw new ToolPermissionDeniedError(reason)
+    effectiveOperation = {
+      kind: 'command',
+      intent: operation.intent ?? reclassified?.intent,
+      riskNotice: operation.riskNotice ?? reclassified?.riskNotice
     }
   }
+  const reason = toolPolicyBlockReason(call.toolName, effectiveOperation, target, options)
+  if (reason) {
+    emitAuthorizationDecision(
+      options,
+      buildAuditRecord(call, effectiveOperation, options, { decision: 'policy_blocked', reason })
+    )
+    throw new ToolPermissionDeniedError(reason)
+  }
   return target
+}
+
+/** Enforce non-overridable limits before direct or nested calls can reuse or request approval. */
+function toolPolicyBlockReason(
+  toolName: string,
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: ToolPermissionOptions
+): string | undefined {
+  if (operation.kind === 'file-read' && target?.isDeniedRead) {
+    return `Blocked read of denied path in ${toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`
+  }
+  if (operation.kind !== 'command') return undefined
+  if (operation.intent === 'dangerous' && options.blockDangerousCommands) {
+    const notice = operation.riskNotice ? ` Risk notice: ${operation.riskNotice}` : ''
+    return `Blocked dangerous command in ${toolName}.${notice} The operation was not executed.`
+  }
+  return toolName === 'Bash' ? workspaceBashBlockReason(options.sandboxPosture) : undefined
 }
 
 async function authorizeTool(
@@ -375,36 +383,18 @@ async function authorizeTool(
       deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
     })
   }
-  if (operation.kind === 'file-read' && target?.isDeniedRead) {
-    const reason = `Blocked read of denied path in ${call.toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`
+  const blocked = toolPolicyBlockReason(call.toolName, operation, target, options)
+  if (blocked) {
     emitAuthorizationDecision(
       options,
       buildAuditRecord(call, operation, options, {
         decision: 'policy_blocked',
-        reason,
+        reason: blocked,
         argsSha256,
         approvalMode: effectiveApprovalMode
       })
     )
-    throw new ToolPermissionDeniedError(reason)
-  }
-  if (
-    operation.kind === 'command' &&
-    operation.intent === 'dangerous' &&
-    options.blockDangerousCommands
-  ) {
-    const notice = operation.riskNotice ? ` Risk notice: ${operation.riskNotice}` : ''
-    const reason = `Blocked dangerous command in ${call.toolName}.${notice} The operation was not executed.`
-    emitAuthorizationDecision(
-      options,
-      buildAuditRecord(call, operation, options, {
-        decision: 'policy_blocked',
-        reason,
-        argsSha256,
-        approvalMode: effectiveApprovalMode
-      })
-    )
-    throw new ToolPermissionDeniedError(reason)
+    throw new ToolPermissionDeniedError(blocked)
   }
   if (canAutoApprove(operation, target, options, hookAskReason)) {
     emitAuthorizationDecision(
@@ -649,5 +639,6 @@ export {
   getMcpSchemaDigest,
   getTurnDenials,
   rememberDenials,
+  toolPolicyBlockReason,
   validateModifiedToolOperation
 }

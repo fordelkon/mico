@@ -1,5 +1,7 @@
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
 import type {
+  ApprovalMode,
+  SandboxMode,
   SubagentBudgetSnapshot,
   SubagentContextMode,
   SubagentEventRecord,
@@ -28,6 +30,8 @@ interface SubagentWorkerHistorySnapshot {
 
 interface SubagentRunProgressUpdate {
   readonly state?: SubagentRunState
+  readonly approvalMode?: ApprovalMode
+  readonly sandboxMode?: SandboxMode
   readonly effectiveContextMode?: SubagentContextMode
   readonly forkFallbackReason?: SubagentForkFallbackReason
   readonly budget?: SubagentBudgetSnapshot

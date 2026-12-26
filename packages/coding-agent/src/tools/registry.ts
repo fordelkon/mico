@@ -25,6 +25,7 @@ import {
   ToolExecutionFailureError,
   ToolValidationError,
   type RegisteredAgentTool,
+  type ToolExecutionContext,
   type ToolInput,
   type ToolOperation
 } from './contract'
@@ -56,7 +57,9 @@ import {
   rememberDenials,
   requiresPerCallApproval,
   resolveApprovalMode,
+  resolveEffectiveBashSandbox,
   SessionApprovalRules,
+  toolPolicyBlockReason,
   buildToolApprovalRequest,
   getMcpSchemaDigest,
   ToolClassifierBlockedError,
@@ -150,6 +153,16 @@ type AttenuatedChildRegistryOptions = {
    * descendants. Monotonic narrowing: child registries may disable auto-classification, never widen it.
    */
   readonly disableAutoClassifier?: boolean
+}
+
+function resolveChildApprovalMode(
+  parent: ApprovalMode,
+  requested?: ApprovalMode,
+  dontAsk?: boolean
+): ApprovalMode {
+  // Disabling prompts must preserve plan mode's per-call review requirement.
+  const mode = attenuateApprovalMode(parent, requested)
+  return dontAsk ? attenuateApprovalMode(mode, 'dont-ask') : mode
 }
 
 const DEFAULT_INTERCEPTOR_ASK_REASON = 'A beforeToolCall hook requires your approval.'
@@ -585,16 +598,22 @@ class ToolRegistry {
    */
   async promptApproval(
     request: ToolApprovalRequest,
-    signal: AbortSignal
+    signal: AbortSignal,
+    wait: ToolExecutionContext['approvalWait'] = this.#options
   ): Promise<ToolApprovalOutcome | null> {
     if (resolveApprovalMode(this.#options) === 'dont-ask' || !this.#options.requestApproval) {
       return null
     }
-    this.#options.onApprovalWaitChange?.(true)
+    const resume = wait.pauseTimer?.('approval')
     try {
-      return await this.#options.requestApproval(request, signal)
+      wait.onApprovalWaitChange?.(true)
+      try {
+        return await this.#options.requestApproval(request, signal)
+      } finally {
+        wait.onApprovalWaitChange?.(false)
+      }
     } finally {
-      this.#options.onApprovalWaitChange?.(false)
+      resume?.()
     }
   }
 
@@ -683,28 +702,8 @@ class ToolRegistry {
       }
     }
 
-    if (operation.kind === 'file-read' && target?.isDeniedRead) {
-      return {
-        status: 'block',
-        snapshot,
-        reason: `Blocked read of denied path in ${snapshot.toolName}. The path is restricted by deniedReadPaths policy and the operation was not executed.`,
-        errorKind: 'denied'
-      }
-    }
-
-    if (
-      operation.kind === 'command' &&
-      operation.intent === 'dangerous' &&
-      this.#options.blockDangerousCommands
-    ) {
-      const notice = operation.riskNotice ? ` Risk notice: ${operation.riskNotice}` : ''
-      return {
-        status: 'block',
-        snapshot,
-        reason: `Blocked dangerous command in ${snapshot.toolName}.${notice} The operation was not executed.`,
-        errorKind: 'denied'
-      }
-    }
+    const blocked = toolPolicyBlockReason(snapshot.toolName, operation, target, this.#options)
+    if (blocked) return { status: 'block', snapshot, reason: blocked, errorKind: 'denied' }
 
     if (canAutoApprove(operation, target, this.#options, interceptorAskReason)) {
       return {
@@ -793,7 +792,7 @@ class ToolRegistry {
       if (operation.kind === 'command' && operation.intent !== undefined) {
         classificationRequest.intent = operation.intent
       }
-      const effectiveSandbox = this.#options.activeSandbox ?? this.#options.sandboxPosture?.engine
+      const effectiveSandbox = resolveEffectiveBashSandbox(this.#options)
       if (effectiveSandbox !== undefined) {
         classificationRequest.activeSandbox = effectiveSandbox
       }
@@ -922,15 +921,23 @@ class ToolRegistry {
   }
 
   /**
-   * Derives a companion registry carrying worker-bound tools (such as worker-scoped
-   * `ReadToolResult`, `RunToolProgram`, or nested `DelegateTask`) while inheriting this
-   * registry's `cwd`, interceptors, authorization audit hooks, and attenuated policy options.
+   * Binds worker implementations to this approval scope. When an active set is
+   * supplied, keep matching inherited tools and let worker bindings replace them.
    */
   createBoundRegistry(
     tools: readonly RegisteredAgentTool[],
-    overrides: AttenuatedChildRegistryOptions = {}
+    overrides: AttenuatedChildRegistryOptions & {
+      readonly activeToolNames?: readonly string[]
+    } = {}
   ): ToolRegistry {
-    return this.buildChildRegistry([...tools], overrides, false)
+    const active = overrides.activeToolNames
+    const bound = active
+      ? [
+          ...this.selectTools(active),
+          ...tools.filter((tool) => active.includes(tool.definition.name))
+        ]
+      : [...tools]
+    return this.buildChildRegistry(bound, overrides, false)
   }
 
   private buildChildRegistry(
@@ -938,9 +945,10 @@ class ToolRegistry {
     overrides: AttenuatedChildRegistryOptions,
     enforceChildIsolation: boolean
   ): ToolRegistry {
-    const childApprovalMode = attenuateApprovalMode(
+    const childApprovalMode = resolveChildApprovalMode(
       this.approvalMode,
-      overrides.dontAsk === true ? 'dont-ask' : overrides.approvalMode
+      overrides.approvalMode,
+      overrides.dontAsk
     )
     const childSandboxPosture: SandboxPosture | undefined =
       this.#options.sandboxPosture !== undefined
@@ -974,6 +982,7 @@ class ToolRegistry {
     }
 
     const activeToolNames = new Set(tools.map((tool) => tool.definition.name))
+    if (enforceChildIsolation) childOptions.allowGrantSuggestions = false
     if (overrides.sessionRules !== undefined) {
       childOptions.sessionRules = overrides.sessionRules
     } else if (enforceChildIsolation) {
@@ -1104,6 +1113,8 @@ class ToolRegistry {
       // Replay after Worker teardown: fulfill interactive approval synchronously while
       // preserving all policy blocks, hooks, TOCTOU checks, modified-input validation, and audits.
       delete callOptions.classifyPermission
+      delete callOptions.pauseTimer
+      delete callOptions.onApprovalWaitChange
       callOptions.requestApproval = async () => preApproved
     }
     signal.throwIfAborted()
@@ -1113,7 +1124,6 @@ class ToolRegistry {
       onOutputDelta,
       preResolvedBefore,
       callOptions,
-      pauseTimer,
       preApproved?.expectedInput
     )
     const outcome = await this.executePrepared(call, preparation, signal, callbacks)
@@ -1141,7 +1151,6 @@ class ToolRegistry {
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     preResolvedBefore?: ResolvedBeforeToolCall,
     permissionOptions: ToolPermissionOptions = this.#options,
-    pauseTimer?: (reason: string) => () => void,
     approvedInput?: ToolInput
   ): Promise<ToolPreparation> {
     let snapshot: ToolCall = { ...call }
@@ -1194,6 +1203,10 @@ class ToolRegistry {
       toolCallId: snapshot.toolCallId,
       cwd: this.#cwd,
       deniedReadPaths: this.#options.deniedReadPaths,
+      approvalWait: {
+        pauseTimer: permissionOptions.pauseTimer,
+        onApprovalWaitChange: permissionOptions.onApprovalWaitChange
+      },
       signal,
       onOutputDelta: (delta: { stream: 'stdout' | 'stderr' | 'preview'; delta: string }) => {
         for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
@@ -1216,8 +1229,7 @@ class ToolRegistry {
           prepared.operation,
           permissionOptions,
           interceptorAskReason,
-          this.#classifierDenials,
-          pauseTimer
+          this.#classifierDenials
         )
         signal.throwIfAborted()
         if (auth.modifiedInput !== undefined) {
@@ -1439,6 +1451,7 @@ export {
   composeRegistryInterceptors,
   HOOK_SELECTOR_FIELDS,
   preserveHookSelector,
+  resolveChildApprovalMode,
   ToolInterceptorBlockedError,
   ToolRegistry,
   type AttenuatedChildRegistryOptions,

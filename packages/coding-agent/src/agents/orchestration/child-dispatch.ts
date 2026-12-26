@@ -1,7 +1,6 @@
 import type { ToolBatchRequest, ToolCall, ToolExecution, ToolExecutionPort } from '@mico/agent-core'
 import type { ChatProviderTool, JsonObject } from '@mico/ai-providers'
 import {
-  attenuateApprovalMode,
   attenuateSandboxMode,
   hasMutatingSubagentTool,
   type ApprovalMode,
@@ -16,12 +15,15 @@ import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
 import { createRunCodeTool, createStepApprovalBridge } from '../../tools/code-mode/run-code-tool'
 import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
-import { executeToolBatch } from '../../tools/execution/batch'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import { createNestedToolCallRunner } from '../../tools/execution/nested-runner'
 import { buildMcpCodeModeDescriptors, type McpTool } from '../../tools/mcp-tools'
 import { createReadToolResult } from '../../tools/read-tool-result'
-import { composeRegistryInterceptors, type ToolRegistry } from '../../tools/registry'
+import {
+  composeRegistryInterceptors,
+  resolveChildApprovalMode,
+  type ToolRegistry
+} from '../../tools/registry'
 import { spillOversizedTextToCas } from './budget-guard'
 import type { ChildRegistryBuildRequest } from './types'
 
@@ -238,9 +240,10 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     ? options.sandboxMode
     : attenuateSandboxMode(options.sandboxMode, 'read-only')
   const effectiveSandboxMode = attenuateSandboxMode(parentSandboxMode, requestedSandboxMode)
-  const effectiveApprovalMode = attenuateApprovalMode(
+  const effectiveApprovalMode = resolveChildApprovalMode(
     options.parentRegistry.approvalMode,
-    options.dontAsk === true ? 'dont-ask' : options.approvalMode
+    options.approvalMode,
+    options.dontAsk
   )
 
   const mcpGate = options.profile.mcpGate
@@ -281,13 +284,12 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     mcpInterceptor
   )
 
-  const parentDefNames = new Set(options.parentRegistry.definitions.map((def) => def.name))
   const workerBoundByName = new Map<string, RegisteredAgentTool>()
 
   // First build an attenuated base registry so RunCode calls run inside the
   // exact child cwd, approval rules, grants, and interceptors.
   const baseToolOverrides = options.toolOverrides ? [...options.toolOverrides] : []
-  const initialRegistry = options.createChildRegistry
+  const baseRegistry = options.createChildRegistry
     ? options.createChildRegistry({
         runId: options.runId,
         workerId: options.workerId,
@@ -315,6 +317,16 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
         dontAsk: options.dontAsk,
         disableAutoClassifier: options.disableAutoClassifier
       })
+  // A host-provided registry can still have an interactive approver in plan mode.
+  const initialRegistry =
+    options.createChildRegistry && options.dontAsk
+      ? baseRegistry.createBoundRegistry([], {
+          activeToolNames: options.allowedTools,
+          approvalMode: effectiveApprovalMode,
+          sandboxMode: effectiveSandboxMode,
+          dontAsk: true
+        })
+      : baseRegistry
 
   if (allowedSet.has('ReadToolResult')) {
     workerBoundByName.set(
@@ -391,41 +403,21 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     }
   }
 
-  const primaryOverrides: RegisteredAgentTool[] = []
-  const extraOnlyTools: RegisteredAgentTool[] = []
-  const extraOnlyNames = new Set<string>()
-  for (const [name, tool] of workerBoundByName.entries()) {
-    if (parentDefNames.has(name) && !options.createChildRegistry) {
-      primaryOverrides.push(tool)
-    } else {
-      extraOnlyTools.push(tool)
-      extraOnlyNames.add(name)
-    }
-  }
-
-  // Rebinding a worker's tools must retain its denial cache and session rules across
-  // direct calls and RunCode. Only a new worker receives a fresh approval scope.
-  const primaryRegistry =
-    primaryOverrides.length > 0
-      ? initialRegistry.withActiveTools(options.allowedTools, primaryOverrides)
-      : initialRegistry
-
-  const extraRegistry =
-    extraOnlyTools.length > 0
-      ? primaryRegistry.createBoundRegistry(extraOnlyTools, {
+  // Schedule the entire batch together so hooks can turn a read into a write
+  // barrier even when the next call starts another worker.
+  const registry =
+    workerBoundByName.size > 0
+      ? initialRegistry.createBoundRegistry([...workerBoundByName.values()], {
+          activeToolNames: options.allowedTools,
           approvalMode: effectiveApprovalMode,
           sandboxMode: effectiveSandboxMode,
           dontAsk: options.dontAsk,
           disableAutoClassifier: options.disableAutoClassifier
         })
-      : undefined
+      : initialRegistry
 
   // Assemble tool definitions in exact profile order.
-  const defByName = new Map<string, ChatProviderTool>()
-  for (const def of primaryRegistry.definitions) defByName.set(def.name, def)
-  if (extraRegistry) {
-    for (const def of extraRegistry.definitions) defByName.set(def.name, def)
-  }
+  const defByName = new Map(registry.definitions.map((def) => [def.name, def]))
   const definitions: ChatProviderTool[] = []
   for (const name of options.allowedTools) {
     const def = defByName.get(name)
@@ -439,10 +431,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
       workerBoundByName.has(def.name) ? CHILD_EXTRA_TOOL_HISTORY_BYTES : CHILD_READ_HISTORY_BYTES
     )
   }
-
-  const extraToolConcurrencyMap = new Map<string, RegisteredAgentTool>(
-    extraOnlyTools.map((tool) => [tool.definition.name, tool])
-  )
 
   const composePauseTimer = (
     loopPauseTimer?: (reason: string) => () => void
@@ -514,53 +502,11 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
         options.onToolCallsExecuted?.(admittedCount)
       }
 
-      const settledRunnable: ToolExecution[] = []
-      if (runnableCalls.length > 0) {
-        const hasExtraCalls =
-          extraRegistry !== undefined &&
-          runnableCalls.some((call) => extraOnlyNames.has(call.toolName))
-        const hasPrimaryCalls = runnableCalls.some((call) => !extraOnlyNames.has(call.toolName))
-
-        if (!hasExtraCalls) {
-          // Fast path: 100% of calls belong to primaryRegistry — delegate the entire batch
-          // directly so ToolRegistry.executeBatch schedules concurrent reads in parallel!
-          const batchResult = await primaryRegistry.executeBatch({
-            ...request,
-            calls: runnableCalls,
-            pauseTimer: combinedPauseTimer
-          })
-          settledRunnable.push(...batchResult)
-        } else if (!hasPrimaryCalls && extraRegistry !== undefined) {
-          const batchResult = await extraRegistry.executeBatch({
-            ...request,
-            calls: runnableCalls,
-            pauseTimer: combinedPauseTimer
-          })
-          settledRunnable.push(...batchResult)
-        } else if (extraRegistry !== undefined) {
-          // Mixed primary + extra batch: schedule via executeToolBatch so concurrency-safe
-          // calls across both registries still run concurrently while preserving barriers.
-          const batchResult = await executeToolBatch(runnableCalls, request.signal, {
-            isConcurrencySafe: (call) => {
-              const extraTool = extraToolConcurrencyMap.get(call.toolName)
-              if (extraTool) return extraTool.isConcurrencySafe(call.input)
-              return true
-            },
-            execute: async (call) => {
-              const targetRegistry = extraOnlyNames.has(call.toolName)
-                ? extraRegistry
-                : primaryRegistry
-              const [one] = await targetRegistry.executeBatch({
-                ...request,
-                calls: [call],
-                pauseTimer: combinedPauseTimer
-              })
-              return one
-            }
-          })
-          settledRunnable.push(...batchResult)
-        }
-      }
+      const settledRunnable = await registry.executeBatch({
+        ...request,
+        calls: runnableCalls,
+        pauseTimer: combinedPauseTimer
+      })
 
       const finalResults: ToolExecution[] = Array.from({ length: request.calls.length })
       for (const [index, denied] of preDenied.entries()) {
@@ -580,7 +526,7 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   }
 
   return {
-    registry: primaryRegistry,
+    registry,
     port,
     definitions,
     historyBudgets,
