@@ -37,11 +37,7 @@ import type {
   SubagentRunStorePort,
   SubagentWorkerHistorySnapshot
 } from '../../ports/subagent-run-store'
-import {
-  SubagentBudgetGuard,
-  spillOversizedTextToCas,
-  type WrapUpTriggerReason
-} from './budget-guard'
+import type { SubagentBudgetGuard, WrapUpTriggerReason } from './budget-guard'
 import type { ChildDispatcherHandle } from './child-dispatch'
 import { maybeCompactSubagentHistory } from './compaction'
 import {
@@ -125,11 +121,8 @@ interface SubagentRunnerInput {
   readonly sharedPrefixKey: string
   readonly childDispatcher: ChildDispatcherHandle
   readonly workerObservations: TurnObservations
-  readonly parentObservations?: TurnObservations
-  readonly onSpillArtifact?: (
-    content: string,
-    meta: { runId: string; workerId: string; role: string; byteLength: number }
-  ) => string | undefined
+  readonly onSteeringClosed: () => void
+  readonly holdOutputForReview: boolean
   readonly runStore: SubagentRunStorePort
   readonly eventSink?: SubagentEventSink
   readonly signal: AbortSignal
@@ -140,7 +133,6 @@ interface SubagentRunnerInput {
   readonly maxAttempts?: number
   readonly retryDelayMs?: number
   readonly worktreeInfo?: SubagentWorktreeInfo
-  readonly deferSettlement?: boolean
   readonly onFirstStepSettled?: () => void
   readonly onRecordUpdated?: (record: SubagentRunRecord) => void
   readonly now?: () => number
@@ -168,8 +160,7 @@ function emitSafe(
  * - Supports mid-run steering via `getSteering`, 1-shot JSON / `outputSchema` repair turn and
  *   Premise Verdicts follow-up inside `onAfterStep`, transient retries (`maxAttempts: 2`), and
  *   `stepStallTimeoutMs`.
- * - Persists full worker history on EVERY terminal state (`completed`, `partial_budget`, `failed`,
- *   `timeout`, `aborted`) so zero work is lost and any worker can be resumed.
+ * - Returns the full history for the coordinator to settle after exit review.
  */
 async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentRunOutcome> {
   const now = input.now ?? (() => Date.now())
@@ -181,12 +172,14 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       ? Math.max(input.budget.maxInputTokens, input.forkInputBudgetTokens)
       : input.budget.maxInputTokens
 
-  // Schema-filtered tools in isolated mode; verbatim parent tools in fork mode while
-  // runtime child dispatch strictly enforces `allowedTools` and `mcpGate`.
+  // Preserve the cached declarations when they cover the worker's tools. A code-only
+  // parent can hide direct reads that a planner needs and cannot call through RunCode.
+  const workerTools = input.childDispatcher.definitions
+  const forkTools = input.effectiveContextMode === 'fork' ? input.forkTools : undefined
   const activeDefinitions =
-    input.effectiveContextMode === 'fork' && input.forkTools !== undefined
-      ? input.forkTools
-      : input.childDispatcher.definitions
+    forkTools && workerTools.every((tool) => forkTools.some(({ name }) => name === tool.name))
+      ? forkTools
+      : workerTools
 
   const toolContext = {
     observations: input.workerObservations,
@@ -251,6 +244,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       runId: input.runId,
       workerId: input.workerId,
       role: input.profile.id,
+      outputFormat: input.outputFormat,
       effectiveContextMode: input.effectiveContextMode,
       forkPrefix: structuredClone([...input.forkPrefix]),
       messages: structuredClone(latestHistory),
@@ -413,7 +407,8 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       registry: input.childDispatcher.port,
       thinkingEffort: input.thinkingEffort,
       signal: loopSignal,
-      maxSteps: input.budget.maxSteps,
+      // Stored budgets use zero for uncapped counts. The model loop omits the limit instead.
+      maxSteps: input.budget.maxSteps === 0 ? undefined : input.budget.maxSteps,
       maxAttempts: input.maxAttempts ?? DEFAULT_MAX_RETRY_ATTEMPTS,
       retryDelayMs: input.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
       stepStallTimeoutMs: input.budget.stepStallTimeoutMs,
@@ -442,13 +437,11 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         let changed = false
 
         // Independent mid-run subagent auto-compaction (>85% of maxInputTokens & remainingSteps >= 3).
-        const remainingSteps =
-          context.remainingSteps ?? Math.max(0, input.budget.maxSteps - invocationSteps)
         const compaction = await maybeCompactSubagentHistory({
           history: workingHistory,
           tools: activeDefinitions,
           maxInputTokens: Math.max(1_024, effectiveInputBudget - input.forkPrefixTokens),
-          remainingSteps,
+          remainingSteps: context.remainingSteps ?? Infinity,
           provider: input.provider,
           textGeneration,
           signal: loopSignal,
@@ -515,6 +508,10 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         return { action: 'throw' }
       },
       onEvent(event: AgentEvent) {
+        if (event.type === 'agent_end') {
+          input.onSteeringClosed()
+          return
+        }
         if (event.type === 'agent_start') {
           const startedAt = now()
           void pushProgress('running', { startedAt })
@@ -523,6 +520,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         }
         if (event.type === 'text_delta') {
           input.budgetGuard.observeStreamDeltaChars(event.delta.length)
+          if (input.holdOutputForReview) return
           emitSafe(input.eventSink, {
             type: 'output_delta',
             runId: input.runId,
@@ -646,8 +644,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
 
         // If the step ran tools and a non-step budget ceiling or StopAgent wrap_up fired
         // before maxSteps, immediately trigger the 1-shot toolChoice:'none' synthesis step.
-        const remainingSteps =
-          context.remainingSteps ?? Math.max(0, input.budget.maxSteps - invocationSteps)
+        const remainingSteps = context.remainingSteps ?? Infinity
         if (step.toolResults.length > 0 && remainingSteps > 0) {
           const forcedReason = input.budgetGuard.detectForcedWrapUpReason(activeLoopElapsedMs)
           if (forcedReason !== undefined) {
@@ -664,6 +661,11 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         // Model produced a text-only response (no tool calls).
         if (step.toolResults.length === 0) {
           if (input.budgetGuard.hasRequestedExternalWrapUp()) {
+            // Let getSteering consume accepted instructions and the tool-free wrap-up together.
+            // At the step limit, onStepLimit supplies the final prompt instead.
+            if (input.steeringQueue.some((entry) => !entry.disableTools)) {
+              return { action: 'continue', disableTools: true }
+            }
             transitionToWrapUp('stop_wrap_up')
             input.budgetGuard.markWrapUpCompleted()
             return { action: 'stop' }
@@ -784,30 +786,12 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       finalReport = rawReport.trim() || terminalError
     }
   } finally {
+    input.onSteeringClosed()
     pauseResumeFromLoopEvent?.()
     pauseResumeFromLoopEvent = undefined
     notifyFirstStepOnce()
     input.budgetGuard.dispose()
   }
-
-  // Layer 1 + Layer 4: CAS spillover for reports > 8 KiB + full state persistence on EVERY terminal state.
-  const spilled = spillOversizedTextToCas(finalReport, {
-    observations: input.parentObservations ?? input.workerObservations,
-    secondaryObservations: input.parentObservations ? input.workerObservations : undefined,
-    customSpill: input.onSpillArtifact
-      ? (content, byteLength) =>
-          input.onSpillArtifact?.(content, {
-            runId: input.runId,
-            workerId: input.workerId,
-            role: input.profile.id,
-            byteLength
-          })
-      : undefined,
-    toolName: 'SpawnAgent',
-    runId: input.runId,
-    kind: 'subagent_report',
-    label: 'subagent report'
-  })
 
   const cumulativeUsage = addSubagentUsage(priorUsage, toSubagentUsage(invocationUsage))
   const cumulativeBudget = input.budgetGuard.snapshot(activeLoopElapsedMs)
@@ -815,49 +799,13 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
     ...cumulativeBudget,
     stepsUsed: priorStepsUsed + invocationSteps
   }
-  const finishedAt = now()
-  const historySnapshot = buildHistorySnapshot(finishedAt)
-
-  if (!input.deferSettlement) {
-    const settledRecord = await input.runStore.settleRun(input.runId, {
-      state: terminalState,
-      effectiveContextMode: input.effectiveContextMode,
-      forkFallbackReason: input.forkFallbackReason,
-      budget: finalBudget,
-      usage: cumulativeUsage,
-      worktree: input.worktreeInfo,
-      summary: spilled.text,
-      artifactHandle: spilled.artifactHandle,
-      structuredOutput,
-      error: terminalError,
-      finishedAt,
-      updatedAt: finishedAt,
-      history: historySnapshot
-    })
-    if (settledRecord) {
-      input.onRecordUpdated?.(settledRecord)
-      emitSafe(input.eventSink, { type: 'run_snapshot', run: settledRecord })
-    }
-    const terminalEventKind: SubagentEventKind =
-      terminalState === 'completed' || terminalState === 'partial_budget'
-        ? 'completed'
-        : terminalState === 'aborted'
-          ? 'aborted'
-          : 'failed'
-    persistEvent(terminalEventKind, {
-      state: terminalState,
-      message: terminalError ?? spilled.text.slice(0, 512)
-    })
-  }
-
   return {
     runId: input.runId,
     workerId: input.workerId,
     role: input.profile.id,
     state: terminalState,
-    summary: spilled.text,
+    summary: finalReport,
     rawReport: finalReport,
-    artifactHandle: spilled.artifactHandle,
     structuredOutput,
     error: terminalError,
     usage: cumulativeUsage,

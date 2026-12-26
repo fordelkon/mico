@@ -48,6 +48,14 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
       updatedAt: update.updatedAt
     }
     if (update.state !== undefined) next.state = update.state
+    if (update.state === 'queued') {
+      delete next.summary
+      delete next.error
+      delete next.artifactHandle
+      delete next.structuredOutput
+      delete next.startedAt
+      delete next.finishedAt
+    }
     if (update.effectiveContextMode !== undefined) {
       next.effectiveContextMode = update.effectiveContextMode
     }

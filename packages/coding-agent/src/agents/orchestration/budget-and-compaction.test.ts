@@ -8,6 +8,7 @@ import {
   type ProviderStreamPart,
   type ProviderUsage
 } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import {
   DEFAULT_SUBAGENT_PROFILES,
   SUBAGENT_SPILL_BYTES,
@@ -23,7 +24,12 @@ import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-to
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
-import { createZodOutputValidator, InMemorySubagentRunStore, SubagentCoordinator } from './index'
+import {
+  createZodOutputValidator,
+  InMemorySubagentRunStore,
+  SubagentBudgetGuard,
+  SubagentCoordinator
+} from './index'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -72,6 +78,130 @@ function buildRegistry(cwd: string, options: ToolRegistryOptions = {}) {
 }
 
 describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and validation', () => {
+  it('user removes count limits when delegating, then time and output limits still apply', async () => {
+    vi.useFakeTimers()
+    const timeout = new AbortController()
+    const guard = new SubagentBudgetGuard({
+      config: {
+        maxSteps: 0,
+        maxToolCalls: 0,
+        maxInputTokens: 4096,
+        maxOutputTokens: 100,
+        timeoutMs: 2000
+      },
+      onTimeout: () => timeout.abort()
+    })
+    guard.startClock()
+    const step = {
+      index: 1,
+      assistant: { role: 'assistant' as const, parts: [] },
+      toolResults: []
+    }
+    guard.recordToolCalls(80)
+    guard.recordStepEnd(step, { outputTokens: 50 })
+    expect(guard.getRemainingToolCalls()).toBeGreaterThan(0)
+    expect(guard.consumeSoftWarningPrompt()).toBeUndefined()
+    expect(guard.detectForcedWrapUpReason()).toBeUndefined()
+    guard.recordStepEnd({ ...step, index: 2 }, { outputTokens: 35 })
+    const warning = guard.consumeSoftWarningPrompt()
+    expect(warning).toContain('output tokens 85/100')
+    expect(warning).not.toMatch(/Infinity|NaN|0 step|0 tool call|\/0\b/)
+    guard.recordStepEnd({ ...step, index: 3 }, { outputTokens: 15 })
+    expect(guard.detectForcedWrapUpReason()).toBe('output_token_limit')
+    expect(guard.snapshot()).toMatchObject({ stepsUsed: 3, toolCallsUsed: 80 })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(timeout.signal.aborted).toBe(true)
+  })
+
+  it('user resumes a failed JSON task when the reply is prose, then receives repaired JSON', async () => {
+    const cwd = await createTemporaryWorkspace('mico-resume-json-')
+    const runStore = new InMemorySubagentRunStore()
+    const options = {
+      sessionId: 'resume-json',
+      parentRegistry: buildRegistry(cwd).registry,
+      runStore,
+      provider: createFauxChatProvider({
+        responses: ['Invalid', 'Still invalid', 'Pass', '{"passed":true}'].map((s) =>
+          fauxResponse(s)
+        )
+      })
+    }
+    const { runs } = await new SubagentCoordinator(options).spawn({
+      task: 'Check the tests.',
+      outputFormat: 'json'
+    })
+    expect(runs[0].state).toBe('failed')
+    const resumed = await new SubagentCoordinator(options).send({
+      runId: runs[0].runId,
+      message: 'Check again.'
+    })
+    expect(resumed).toMatchObject({
+      delivery: 'resumed',
+      state: 'completed',
+      structuredOutput: { passed: true }
+    })
+  })
+
+  it('user resumes an older worker when its last result was JSON, then validation continues', async () => {
+    const cwd = await createTemporaryWorkspace('mico-legacy-json-')
+    const runStore = new InMemorySubagentRunStore()
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'legacy-json',
+      parentRegistry: buildRegistry(cwd).registry,
+      runStore,
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('false'), fauxResponse('true')]
+      })
+    })
+    await coordinator.spawn({ task: 'Check readiness.', outputFormat: 'json' })
+    const [run] = await coordinator.list()
+    const history = runStore.loadWorkerHistory(run.runId)
+    if (!history) throw new Error('Expected a saved worker history')
+    runStore.createRun(run, { ...history, outputFormat: undefined })
+    const result = await coordinator.send({ runId: run.runId, message: 'Check again.' })
+    expect(result.structuredOutput).toBe(true)
+  })
+
+  it('user forks and resumes when tool definitions are large, then each assignment counts the catalog once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-fork-catalog-')
+    const { registry } = buildRegistry(cwd)
+    const profile = { ...DEFAULT_SUBAGENT_PROFILES.explorer, id: 'reader', maxInputTokens: 4_096 }
+    const tools = [
+      ...registry.definitions,
+      {
+        name: 'Catalog',
+        description: 'Available operation. '.repeat(400),
+        inputSchema: { type: 'object' }
+      }
+    ]
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'fork-catalog',
+      parentRegistry: registry,
+      profiles: [profile],
+      getForkContext: () => ({
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Investigate the workspace.' }] }],
+        tools
+      }),
+      provider: makeProvider(async () =>
+        streamParts(textChunk('Investigation complete.'), finishPart())
+      )
+    })
+    const { runs } = await coordinator.spawn({
+      task: 'Check configuration.',
+      role: profile.id,
+      contextMode: 'fork'
+    })
+    expect(runs[0]).toMatchObject({ state: 'completed', effectiveContextMode: 'fork' })
+    const started = (await coordinator.list())[0].budget
+    expect(started.inputTokensUsed).toBeGreaterThan(2_048)
+    expect(started.inputTokensUsed).toBeLessThan(profile.maxInputTokens)
+    const resumed = await coordinator.send({ runId: runs[0].runId, message: 'Check tests.' })
+    expect(resumed).toMatchObject({ delivery: 'resumed', state: 'completed' })
+    const continued = (await coordinator.list())[0].budget
+    expect(continued.inputTokensUsed).toBeGreaterThan(started.inputTokensUsed)
+    expect(continued.inputTokensUsed).toBeLessThan(profile.maxInputTokens)
+  })
+
   it('user sets a deadline when a final report is slow, then the worker releases its slot', async () => {
     vi.useFakeTimers()
     const cwd = await createTemporaryWorkspace('mico-wrap-timeout-')
@@ -102,31 +232,35 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     expect(coordinator.activeWorkerCount).toBe(0)
   })
 
-  it('user sets an output cap when reasoning is included, then tools stay available until the cap', async () => {
-    const cwd = await createTemporaryWorkspace('mico-reasoning-budget-')
-    await writeFile(join(cwd, 'sample.txt'), 'sample data')
-    const requests: ChatProviderStreamInput[] = []
-    const coordinator = new SubagentCoordinator({
-      sessionId: 'reasoning-budget',
-      parentRegistry: buildRegistry(cwd).registry,
-      defaultMaxOutputTokens: 100,
-      provider: makeProvider(async (request) => {
-        requests.push(request)
-        if (request.toolChoice === 'none' || requests.length > 2) {
-          return streamParts(textChunk('Summary'), finishPart())
-        }
-        return streamParts(
-          toolCallChunk(`read-${requests.length}`, 'Read', { file_path: 'sample.txt' }),
-          finishPart('tool-calls', { outputTokens: 60, reasoningTokens: 45 })
-        )
+  it.each(['explorer', 'coder'] as const)(
+    'user sets an output cap when %s reports reasoning, then tools stay available until the cap',
+    async (role) => {
+      const cwd = await createTemporaryWorkspace('mico-reasoning-budget-')
+      await writeFile(join(cwd, 'sample.txt'), 'sample data')
+      const requests: ChatProviderStreamInput[] = []
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'reasoning-budget',
+        parentRegistry: buildRegistry(cwd).registry,
+        turnLimits: { unlimitedCoderSteps: true },
+        defaultMaxOutputTokens: 100,
+        provider: makeProvider(async (request) => {
+          requests.push(request)
+          if (request.toolChoice === 'none' || requests.length > 2) {
+            return streamParts(textChunk('Summary'), finishPart())
+          }
+          return streamParts(
+            toolCallChunk(`read-${requests.length}`, 'Read', { file_path: 'sample.txt' }),
+            finishPart('tool-calls', { outputTokens: 60, reasoningTokens: 45 })
+          )
+        })
       })
-    })
-    const { runs } = await coordinator.spawn({ task: 'Read twice and summarize.' })
-    expect(runs[0].state).toBe('partial_budget')
-    expect(requests).toHaveLength(3)
-    expect(requests[1].toolChoice).not.toBe('none')
-    expect(requests[2].toolChoice).toBe('none')
-  })
+      const { runs } = await coordinator.spawn({ role, task: 'Read twice and summarize.' })
+      expect(runs[0].state).toBe('partial_budget')
+      expect(requests).toHaveLength(3)
+      expect(requests[1].toolChoice).not.toBe('none')
+      expect(requests[2].toolChoice).toBe('none')
+    }
+  )
 
   it('user continues a worker when a read finishes, then the checkpoint includes the full exchange', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-checkpoint-')
@@ -417,62 +551,69 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     expect(result.runs[0].summary).toContain('Read secret.ts after approval')
   })
 
-  it('user triggers subagent auto-compaction when history exceeds 85% with >=3 steps left, then child compacts and finishes', async () => {
-    const cwd = await createTemporaryWorkspace('mico-orch-compact-')
-    const { registry } = buildRegistry(cwd)
-    const compactProfile: SubagentProfile = {
-      ...DEFAULT_SUBAGENT_PROFILES.explorer,
-      id: 'compact-explorer',
-      maxSteps: 8,
-      maxInputTokens: 4_500
+  it.each(['explorer', 'coder'] as const)(
+    'user delegates to %s when history exceeds 85% of context, then the worker compacts and finishes',
+    async (role) => {
+      const cwd = await createTemporaryWorkspace('mico-orch-compact-')
+      const { registry } = buildRegistry(cwd)
+      const compactProfile: SubagentProfile = {
+        ...DEFAULT_SUBAGENT_PROFILES[role],
+        maxSteps: 8,
+        maxInputTokens: 4_500
+      }
+      const largeChunk = 'x'.repeat(6_500) // ~1,625 tokens per file
+      await writeFile(join(cwd, 'big1.txt'), largeChunk)
+      await writeFile(join(cwd, 'big2.txt'), largeChunk)
+      await writeFile(join(cwd, 'big3.txt'), largeChunk)
+
+      const runStore = new InMemorySubagentRunStore()
+      let modelSteps = 0
+      let compactionCalls = 0
+
+      const provider = makeProvider(async (request) => {
+        const serialized = JSON.stringify(request.messages)
+        if (
+          serialized.includes('continuation checkpoint') ||
+          serialized.includes('<conversation>')
+        ) {
+          compactionCalls += 1
+          return streamParts(
+            textChunk('Compact summary: read big1.txt and big2.txt safely.'),
+            finishPart('stop')
+          )
+        }
+
+        modelSteps += 1
+        if (modelSteps <= 3) {
+          return streamParts(
+            toolCallChunk(`tc-${modelSteps}`, 'Read', { file_path: `big${modelSteps}.txt` }),
+            finishPart('tool-calls')
+          )
+        }
+        return streamParts(textChunk('Completed after mid-run compaction.'), finishPart('stop'))
+      })
+
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'sess-compact',
+        provider,
+        parentRegistry: registry,
+        profiles: [compactProfile],
+        turnLimits: { unlimitedCoderSteps: true },
+        runStore
+      })
+
+      const res = await coordinator.spawn({
+        role,
+        task: 'Read big1.txt, big2.txt, and big3.txt and summarize.'
+      })
+
+      expect(res.runs[0].state).toBe('completed')
+      expect(runStore.getRun(res.runs[0].runId)?.budget.maxSteps).toBe(role === 'coder' ? 0 : 8)
+      expect(compactionCalls).toBeGreaterThanOrEqual(1)
+      const events = runStore.listEvents(res.runs[0].runId)
+      expect(events.some((evt) => evt.payload?.compacted === true)).toBe(true)
     }
-    const largeChunk = 'x'.repeat(6_500) // ~1,625 tokens per file
-    await writeFile(join(cwd, 'big1.txt'), largeChunk)
-    await writeFile(join(cwd, 'big2.txt'), largeChunk)
-    await writeFile(join(cwd, 'big3.txt'), largeChunk)
-
-    const runStore = new InMemorySubagentRunStore()
-    let modelSteps = 0
-    let compactionCalls = 0
-
-    const provider = makeProvider(async (request) => {
-      const serialized = JSON.stringify(request.messages)
-      if (serialized.includes('continuation checkpoint') || serialized.includes('<conversation>')) {
-        compactionCalls += 1
-        return streamParts(
-          textChunk('Compact summary: read big1.txt and big2.txt safely.'),
-          finishPart('stop')
-        )
-      }
-
-      modelSteps += 1
-      if (modelSteps <= 3) {
-        return streamParts(
-          toolCallChunk(`tc-${modelSteps}`, 'Read', { file_path: `big${modelSteps}.txt` }),
-          finishPart('tool-calls')
-        )
-      }
-      return streamParts(textChunk('Completed after mid-run compaction.'), finishPart('stop'))
-    })
-
-    const coordinator = new SubagentCoordinator({
-      sessionId: 'sess-compact',
-      provider,
-      parentRegistry: registry,
-      profiles: [compactProfile],
-      runStore
-    })
-
-    const res = await coordinator.spawn({
-      role: 'compact-explorer',
-      task: 'Read big1.txt, big2.txt, and big3.txt and summarize.'
-    })
-
-    expect(res.runs[0].state).toBe('completed')
-    expect(compactionCalls).toBeGreaterThanOrEqual(1)
-    const events = runStore.listEvents(res.runs[0].runId)
-    expect(events.some((evt) => evt.payload?.compacted === true)).toBe(true)
-  })
+  )
 
   it('user validates outputSchema and premises when output is malformed, then 1-shot JSON repair succeeds and bad premises fail', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-schema-')

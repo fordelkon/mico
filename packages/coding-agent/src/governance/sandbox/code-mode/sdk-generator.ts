@@ -93,8 +93,9 @@ const AGENT_DECLARATIONS = {
   get spawn() {
     return [
       `  type SpawnTask = ${agentInput(SpawnAgentSpecSchema)};`,
-      '  type SpawnInput = ((SpawnTask & { agents?: never }) | { agents: SpawnTask[]; task?: never }) & { background?: boolean; runInBackground?: boolean };',
-      '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }> }>;'
+      '  type SpawnBatch = Pick<SpawnTask, "sandboxMode" | "approvalMode" | "maxSteps" | "timeoutMs"> & { agents: SpawnTask[]; task?: never };',
+      '  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch) & { background?: boolean; runInBackground?: boolean };',
+      '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>;'
     ].join('\n')
   },
   get send() {
@@ -103,7 +104,7 @@ const AGENT_DECLARATIONS = {
   get wait() {
     return [
       '  type WaitResult = { runId: string; workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };',
-      `  function wait(input: ${agentInput(WaitAgentsInputSchema)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>;`
+      `  function wait(input: ${agentInput(WaitAgentsInputSchema)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; messages?: Array<{ runId: string; message: string }>; interrupted?: boolean; timedOut: boolean }>;`
     ].join('\n')
   },
   get stop() {

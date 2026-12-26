@@ -1145,6 +1145,51 @@ describe('Turn context skill admission', () => {
     })
   })
 
+  it('user forks a planner when the parent uses code-only mode, then the planner can read the workspace directly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-planner-fork-')
+    await writeFile(join(cwd, 'target.ts'), 'export const answer = 42\n')
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'target.ts' })]),
+        fauxResponse('The target exports answer.')
+      ]
+    })
+    const signal = new AbortController().signal
+    const source = createMockHandle(cwd)
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Plan a change to target.ts' }] },
+      source,
+      {
+        sessionId: 'sess-planner',
+        sessionState: createSessionTurnState(),
+        toolProfile: 'full',
+        codeMode: { loadout: 'code-only' },
+        subagents: { provider }
+      },
+      signal
+    )
+    const prepared = captured.accept(source)
+    const parent = prepared.prepareStep(prepared.history, 'none', true).request
+    expect(parent.tools?.map(({ name }) => name)).not.toContain('Read')
+    const exec = await prepared.registry?.execute(
+      {
+        toolCallId: 'fork-planner',
+        toolName: 'RunCode',
+        input: {
+          code: "return await agents.spawn({ role: 'planner', task: 'Inspect target.ts', contextMode: 'fork' })"
+        }
+      },
+      signal
+    )
+    expect(exec?.result.isError).toBe(false)
+    const [first, second] = provider.getState().requests
+    expect(first.messages.slice(0, parent.messages.length)).toEqual(parent.messages)
+    const names = first.tools?.map(({ name }) => name)
+    expect(names).toContain('Read')
+    expect(names).not.toContain('RunCode')
+    expect(JSON.stringify(second.messages)).toContain('export const answer = 42')
+  })
+
   it('user spawns a subagent in fork mode when parent cache is warm, then fork inherits prefix tools cacheRetention and trace schema', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-fork-')
     await writeFile(join(cwd, 'AGENTS.md'), 'Fork rule alpha.', 'utf8')

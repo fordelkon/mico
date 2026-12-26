@@ -7,7 +7,12 @@ import type {
   CodeModeMetrics,
   CodeModeNamespace
 } from '@mico/protocol'
-import { CodeModeInputSchema, MAX_CODE_PROGRAM_RESULT_BYTES } from '@mico/protocol/schemas'
+import {
+  CodeModeInputSchema,
+  MAX_CODE_PROGRAM_RESULT_BYTES,
+  SubagentRoleIdSchema,
+  SubagentRunStateSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 import { previewStructuredJson } from '../../context/smart-crusher'
@@ -54,6 +59,7 @@ import type {
 } from '../../ports/code-mode'
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
 import { isJsonObject } from '../projection'
+import { prepareSpawnArguments } from '../subagent-arguments'
 import type { ToolRegistry } from '../registry'
 import {
   defineAgentTool,
@@ -68,6 +74,10 @@ const JsonValueSchema = z.json()
 const NonEmptyStringSchema = z.string().min(1)
 const OptionalBooleanSchema = z.boolean().optional()
 const OptionalPositiveIntSchema = z.number().int().positive().optional()
+const AgentListFilterSchema = z.strictObject({
+  state: SubagentRunStateSchema.optional(),
+  role: SubagentRoleIdSchema.optional()
+})
 const SearchPageSchema = z.object({
   offset: z.number().int().nonnegative().optional(),
   limit: OptionalPositiveIntSchema
@@ -408,7 +418,8 @@ function didToolCallMutateWorkspace(toolName: string, args: JsonObject): boolean
   }
   if (toolName !== 'SpawnAgent') return false
 
-  const specs = Array.isArray(args.agents) ? args.agents : [args]
+  const spawn = prepareSpawnArguments(args)
+  const specs = Array.isArray(spawn.agents) ? spawn.agents : [spawn]
   return specs.some(
     (spec) =>
       isJsonObject(spec) &&
@@ -740,9 +751,12 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               if (request.op !== 'list' || !options.agents) {
                 throw new Error(`agents.${request.op} is unavailable in this RunCode session.`)
               }
-              const serialized = JSON.stringify(await options.agents.list({}))
-              const agentResult = JsonValueSchema.parse(JSON.parse(serialized))
-              innerRawBytes += Buffer.byteLength(serialized, 'utf8')
+              const filter = AgentListFilterSchema.parse(request.args)
+              const runs = await options.agents.list(filter.state ? { states: [filter.state] } : {})
+              const agentResult = runs
+                .filter((run) => filter.role === undefined || run.role === filter.role)
+                .map(({ runId, workerId, role, state }) => ({ runId, workerId, role, state }))
+              innerRawBytes += Buffer.byteLength(JSON.stringify(agentResult), 'utf8')
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
               return agentResult
             }

@@ -24,6 +24,7 @@ import type {
   SubagentWorktreeInfo
 } from '@mico/protocol'
 import type { TurnObservations } from '../../context/observations'
+import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS } from '@mico/protocol'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
@@ -35,7 +36,7 @@ import type { ExecutePatchTransactionInput } from '../isolation/patch-transactio
 import type { WorktreePool, WorktreeWorkerBashOperationsOptions } from '../isolation/worktree-pool'
 
 const DEFAULT_MAX_DELEGATION_DEPTH = 2
-const DEFAULT_MAX_ACTIVE_WORKERS = 8
+const DEFAULT_MAX_ACTIVE_WORKERS = DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS
 const DEFAULT_MAX_OUTPUT_TOKENS = 32_000
 const DEFAULT_FORK_STAGGER_MS = 5_000
 const DEFAULT_SOFT_WARNING_RATIO = 0.8
@@ -207,6 +208,8 @@ interface LiveSubagentHandle {
   isBackground: boolean
   readonly abortController: AbortController
   readonly promise: Promise<SubagentRunOutcome>
+  /** A worker may still be reviewing its report or releasing its worktree after the loop ends. */
+  readonly acceptingSteering?: boolean
   readonly enqueueSteering: (entry: SteeringMessageItem) => void
   readonly requestWrapUp: (reason?: string) => void
   readonly promoteToBackground: () => boolean
@@ -268,6 +271,8 @@ interface SubagentCoordinatorOptions {
   readonly maxActiveWorkers?: number
   /** Per parent turn, shared with all descendant coordinators. */
   readonly turnLimits?: {
+    /** Interactive coder assignments can finish naturally without default count limits. */
+    readonly unlimitedCoderSteps?: boolean
     readonly maxTasks?: number
     readonly maxSteps?: number
     readonly timeoutMs?: number

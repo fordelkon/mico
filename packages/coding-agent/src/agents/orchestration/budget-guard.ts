@@ -334,6 +334,7 @@ class SubagentBudgetGuard {
   }
 
   getRemainingToolCalls(): number {
+    if (this.#config.maxToolCalls === 0) return Infinity
     return Math.max(0, this.#config.maxToolCalls - this.#toolCallsUsed)
   }
 
@@ -387,10 +388,10 @@ class SubagentBudgetGuard {
     const reasons: string[] = []
     const ratio = this.#softWarningRatio
 
-    if (this.#stepsUsed / this.#config.maxSteps >= ratio) {
+    if (this.#config.maxSteps > 0 && this.#stepsUsed / this.#config.maxSteps >= ratio) {
       reasons.push(`steps ${this.#stepsUsed}/${this.#config.maxSteps}`)
     }
-    if (this.#toolCallsUsed / this.#config.maxToolCalls >= ratio) {
+    if (this.#config.maxToolCalls > 0 && this.#toolCallsUsed / this.#config.maxToolCalls >= ratio) {
       reasons.push(`tool calls ${this.#toolCallsUsed}/${this.#config.maxToolCalls}`)
     }
     if (
@@ -411,9 +412,15 @@ class SubagentBudgetGuard {
     const reasons = this.detectSoftWarningReasons(loopElapsedMs)
     if (reasons.length === 0) return undefined
     this.#softWarningEmitted = true
-    const stepsLeft = Math.max(0, this.#config.maxSteps - this.#stepsUsed)
-    const callsLeft = this.getRemainingToolCalls()
-    return `[Budget warning: >=${Math.round(this.#softWarningRatio * 100)}% used (${reasons.join(', ')})] You have ${stepsLeft} step(s) and ${callsLeft} tool call(s) remaining. Finish the assigned work now. Prioritize any requested edits and focused verification. Report results and remaining gaps briefly. The final wrap-up cannot use tools.`
+    const remaining: string[] = []
+    if (this.#config.maxSteps > 0) {
+      remaining.push(`${Math.max(0, this.#config.maxSteps - this.#stepsUsed)} step(s)`)
+    }
+    if (this.#config.maxToolCalls > 0) {
+      remaining.push(`${this.getRemainingToolCalls()} tool call(s)`)
+    }
+    const allowance = remaining.length ? ` You have ${remaining.join(' and ')} remaining.` : ''
+    return `[Budget warning: >=${Math.round(this.#softWarningRatio * 100)}% used (${reasons.join(', ')})]${allowance} Finish the assigned work now. Prioritize any requested edits and focused verification. Report results and remaining gaps briefly. The final wrap-up cannot use tools.`
   }
 
   /**
@@ -423,7 +430,7 @@ class SubagentBudgetGuard {
   detectForcedWrapUpReason(loopElapsedMs?: number): WrapUpTriggerReason | undefined {
     if (this.#wrapUpStarted) return undefined
     if (this.#externalWrapUpReason !== undefined) return 'stop_wrap_up'
-    if (this.#toolCallsUsed >= this.#config.maxToolCalls) return 'tool_call_limit'
+    if (this.getRemainingToolCalls() === 0) return 'tool_call_limit'
     if (
       this.#config.maxOutputTokens !== undefined &&
       this.#config.maxOutputTokens > 0 &&

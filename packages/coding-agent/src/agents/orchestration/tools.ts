@@ -20,6 +20,12 @@ import {
   registerTool,
   type RegisteredAgentTool
 } from '../../tools/contract'
+import {
+  prepareSendArguments,
+  prepareSpawnArguments,
+  prepareStopArguments,
+  prepareWaitArguments
+} from '../../tools/subagent-arguments'
 
 const StopAgentToolInputSchema = StopAgentInputSchema.extend({
   mode: z
@@ -33,7 +39,12 @@ const StopAgentToolInputSchema = StopAgentInputSchema.extend({
 function serializeWorktreeStatus(
   worktree: NonNullable<SubagentSpawnEntryResult['worktree']>
 ): JsonObject {
-  return { state: worktree.state, mergePolicy: worktree.mergePolicy }
+  const status: JsonObject = { state: worktree.state, mergePolicy: worktree.mergePolicy }
+  if (worktree.diffStat) {
+    const { filesChanged, insertions, deletions } = worktree.diffStat
+    status.diffStat = { filesChanged, insertions, deletions }
+  }
+  return status
 }
 
 function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
@@ -75,6 +86,9 @@ function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
 
 function serializeSpawnResult(result: SubagentSpawnResult): JsonObject {
   const runs = result.runs.map(serializeSpawnEntry)
+  if (result.launchErrors?.length) {
+    return { runs, launchErrors: result.launchErrors.map((failure) => ({ ...failure })) }
+  }
   if (runs.length === 1) {
     return {
       ...runs[0],
@@ -129,11 +143,14 @@ function serializeWaitResult(result: SubagentWaitResult): JsonObject {
     if (run.worktree) entry.worktree = serializeWorktreeStatus(run.worktree)
     return entry
   }
-  return {
+  const payload: JsonObject = {
     completed: result.completed.map(formatRun),
     pending: result.pending.map(formatRun),
     timedOut: result.timedOut
   }
+  if (result.messages?.length) payload.messages = result.messages.map((entry) => ({ ...entry }))
+  if (result.interrupted) payload.interrupted = true
+  return payload
 }
 
 function serializeStopResult(result: SubagentStopResult): JsonObject {
@@ -151,13 +168,18 @@ function serializeStopResult(result: SubagentStopResult): JsonObject {
 function createSpawnAgentTool(orchestrator: AgentOrchestrationPort, foregroundOnly = false) {
   return defineAgentTool({
     name: 'SpawnAgent',
-    description: foregroundOnly
-      ? 'Run one worker or a parallel batch in the foreground. All results return together. Background requests are treated as foreground.'
-      : 'Run one worker or a parallel batch using the available roles. Supports isolated or warm-fork context, foreground or background execution, and structured reports. Writable roles require worktree isolation and exclusive path leases.',
+    description: [
+      'Provide exactly one of {"task":"Inspect the parser"} or {"agents":[{"role":"explorer","task":"Trace input"},{"role":"planner","task":"Plan tests"}]}. Use available roles. Give each writable worker disjoint ownedPaths in its own assignment.',
+      foregroundOnly
+        ? 'All workers run in the foreground. Background requests are treated as foreground.'
+        : 'Use top-level background:true to work independently or exchange updates while workers run. Track each worker by runs[].runId.',
+      'On partial launch, launchErrors identifies unstarted assignments by zero-based index. Retry only those assignments.'
+    ].join(' '),
     promptSnippet: foregroundOnly
       ? 'Run one or more foreground workers and return their reports.'
       : 'Spawn one or a parallel batch of specialized subagents (foreground or background).',
     inputSchema: SpawnAgentInputSchema,
+    prepareArguments: prepareSpawnArguments,
     isConcurrencySafe: () => true,
     operation: (input) => orchestrator.spawnOperation?.(input) ?? { kind: 'unknown' },
     async execute(input, context) {
@@ -170,6 +192,11 @@ function createSpawnAgentTool(orchestrator: AgentOrchestrationPort, foregroundOn
         (run) =>
           `[${run.role}] (${run.runId}): ${run.status === 'running_in_background' ? 'running_in_background' : run.state}`
       )
+      for (const failure of result.launchErrors ?? []) {
+        lines.push(
+          `[${failure.role}] Assignment ${failure.index + 1} failed to start: ${failure.error}`
+        )
+      }
       emitToolOutputDelta(context, {
         stream: 'preview',
         delta: `${lines.join('\n')}\n`
@@ -190,6 +217,7 @@ function createSendAgentTool(orchestrator: AgentOrchestrationPort) {
       'Steer a live subagent or resume a settled subagent with persisted history. Changes in a ready_for_merge worktree remain isolated and require manual review. Resume these changes only while the original worktree is available.',
     promptSnippet: 'Steer a live subagent mid-run or resume a settled subagent with full history.',
     inputSchema: SendAgentInputSchema,
+    prepareArguments: prepareSendArguments,
     isConcurrencySafe: () => true,
     operation: (input) => orchestrator.sendOperation?.(input.runId) ?? { kind: 'unknown' },
     async execute(input, context) {
@@ -211,14 +239,16 @@ function createWaitAgentsTool(orchestrator: AgentOrchestrationPort) {
   return defineAgentTool({
     name: 'WaitAgents',
     description:
-      'Wait for all or any of the specified background/promoted subagent runIds to settle, with an optional timeout that returns current status without cancelling still-running agents.',
+      'Pass runIds from runs[].runId. Wait for completion or a worker message. Omit timeoutMs to wait on events. Check messages, reply via SendAgent if needed, then wait only on pending IDs. A wait timeout leaves workers running.',
     promptSnippet: 'Await completion of one or more background subagents.',
     inputSchema: WaitAgentsInputSchema,
+    prepareArguments: prepareWaitArguments,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute(input, context) {
       context.signal.throwIfAborted()
       const result = await orchestrator.wait(input, {
+        receiveMessages: true,
         parentToolCallId: context.toolCallId,
         signal: context.signal
       })
@@ -241,6 +271,7 @@ function createStopAgentTool(orchestrator: AgentOrchestrationPort) {
       "Stop a running subagent immediately (mode: 'abort', default) or gracefully trigger one final tool-free wrap-up synthesis turn (mode: 'wrap_up'), optionally discarding its manual-merge worktree.",
     promptSnippet: 'Stop or gracefully wrap up a running subagent.',
     inputSchema: StopAgentToolInputSchema,
+    prepareArguments: prepareStopArguments,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute(input, context) {

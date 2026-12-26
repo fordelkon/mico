@@ -40,6 +40,13 @@ function makeProvider(stream: ChatProvider['stream']): ChatProvider {
   return { stream, getModelCapabilities: async () => null }
 }
 
+class FailingRunStore extends InMemorySubagentRunStore {
+  override createRun(...args: Parameters<InMemorySubagentRunStore['createRun']>) {
+    if (args[0].task === 'Fail') throw new Error('Cannot save worker')
+    super.createRun(...args)
+  }
+}
+
 async function* streamParts(...parts: ProviderStreamPart[]): AsyncIterable<ProviderStreamPart> {
   yield* parts
 }
@@ -92,6 +99,77 @@ function buildParentRegistry(
 }
 
 describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, background/promotion, steering, and worktree lifecycle', () => {
+  it('user delegates a long edit when count limits are off, then the coder finishes beyond 64 calls and releases its slot', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-unlimited-edit-')
+    const poolRootDir = await createTemporaryWorkspace('mico-unlimited-pool-')
+    await writeFile(join(mainCwd, 'input.txt'), 'initial')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const provider = createFauxChatProvider({
+      responses: [
+        ...Array.from({ length: 65 }, (_, i) =>
+          fauxResponse([fauxToolCall('Read', { file_path: 'input.txt' }, `read-${i}`)])
+        ),
+        fauxResponse([fauxToolCall('Write', { file_path: 'result.txt', content: 'Complete.' })]),
+        fauxResponse('Finished.')
+      ]
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'long-coder',
+      provider,
+      parentRegistry: registry,
+      worktreePool: pool,
+      turnLimits: { maxSteps: 5, unlimitedCoderSteps: true }
+    })
+    try {
+      const [run] = (
+        await coordinator.spawn({
+          role: 'coder',
+          task: 'Verify inputs and write the result.',
+          ownedPaths: ['result.txt'],
+          mergePolicy: 'manual'
+        })
+      ).runs
+      expect(run.state).toBe('waiting_merge')
+      expect(coordinator.activeWorkerCount).toBe(0)
+      expect((await coordinator.runStore.getRun(run.runId))?.budget).toMatchObject({
+        maxSteps: 0,
+        maxToolCalls: 0,
+        stepsUsed: 67,
+        toolCallsUsed: 66
+      })
+      expect((await coordinator.inspectWorktreeDiff(run.runId)).diffStat.paths).toEqual([
+        'result.txt'
+      ])
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user resumes an older coder when step limits change, then the new assignment follows the current policy', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-count-policy-'))
+    const options = {
+      parentRegistry: registry,
+      sessionId: 'count-policy',
+      runStore: new InMemorySubagentRunStore(),
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+    }
+    const capped = new SubagentCoordinator({ ...options, turnLimits: { maxSteps: 5 } })
+    const uncapped = new SubagentCoordinator({
+      ...options,
+      turnLimits: { maxSteps: 5, unlimitedCoderSteps: true }
+    })
+    const [run] = (await capped.spawn({ role: 'coder', task: 'Review.' })).runs
+    await uncapped.send({ runId: run.runId, message: 'Continue.' })
+    expect(options.runStore.getRun(run.runId)?.budget.maxSteps).toBe(0)
+    await capped.send({ runId: run.runId, message: 'Recheck.' })
+    expect(options.runStore.getRun(run.runId)?.budget.maxSteps).toBe(5)
+    const [limited] = (await uncapped.spawn({ role: 'coder', task: 'Review.', maxSteps: 2 })).runs
+    expect(options.runStore.getRun(limited.runId)?.budget.maxSteps).toBe(2)
+    const [reader] = (await uncapped.spawn({ role: 'explorer', task: 'Read.' })).runs
+    expect(options.runStore.getRun(reader.runId)?.budget.maxSteps).toBe(5)
+  })
+
   it('user delegates a long edit when reads span three minutes, then the coder can still write', async () => {
     vi.useFakeTimers()
     const mainCwd = await createTemporaryWorkspace('mico-long-edit-')
@@ -327,30 +405,59 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     ])
   })
 
-  it('user retries when one worker cannot be saved, then only its unused task allowance is refunded', async () => {
+  it.each([false, true])(
+    'user loses one launch when background=%s, then can track the others and retry the failed task',
+    async (background) => {
+      const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-refund-'))
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'refund',
+        parentRegistry: registry,
+        maxActiveWorkers: 3,
+        turnLimits: { maxTasks: 3 },
+        runStore: new FailingRunStore(),
+        provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+      })
+      const result = await coordinator.spawn({
+        agents: [{ task: 'First' }, { role: 'planner', task: 'Fail' }, { task: 'Last' }],
+        background
+      })
+      expect(result.launchErrors).toEqual([
+        { index: 1, role: 'planner', error: 'Cannot save worker' }
+      ])
+      expect(result.runs.map((run) => run.status)).toEqual(
+        background ? ['running_in_background', 'running_in_background'] : ['settled', 'settled']
+      )
+      const { completed } = await coordinator.wait({ runIds: result.runs.map((run) => run.runId) })
+      expect(completed).toMatchObject([
+        { task: 'First', state: 'completed' },
+        { task: 'Last', state: 'completed' }
+      ])
+      expect(coordinator.activeWorkerCount).toBe(0)
+      expect((await coordinator.spawn({ task: 'Retry' })).runs[0].state).toBe('completed')
+      await expect(coordinator.spawn({ task: 'Extra' })).rejects.toThrow(/worker limit/)
+    }
+  )
+
+  it('user spawns when no worker can be saved, then gets the error and keeps the allowance', async () => {
     const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-refund-'))
-    class FailingRunStore extends InMemorySubagentRunStore {
-      override createRun(...args: Parameters<InMemorySubagentRunStore['createRun']>) {
-        if (args[0].task === 'Fail') throw new Error('Cannot save worker')
-        super.createRun(...args)
+    class UnavailableRunStore extends InMemorySubagentRunStore {
+      override createRun() {
+        throw new Error('Run store unavailable')
       }
     }
     const coordinator = new SubagentCoordinator({
-      sessionId: 'refund',
+      sessionId: 'unavailable',
       parentRegistry: registry,
-      maxActiveWorkers: 2,
       turnLimits: { maxTasks: 2 },
-      runStore: new FailingRunStore(),
+      runStore: new UnavailableRunStore(),
       provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
     })
+    await expect(coordinator.spawn({ task: 'First' })).rejects.toThrow('Run store unavailable')
     await expect(
-      coordinator.spawn({ agents: [{ task: 'First' }, { task: 'Fail' }] })
-    ).rejects.toThrow('Cannot save worker')
-    const [first] = await coordinator.list()
-    await coordinator.wait({ runIds: [first.runId] })
+      coordinator.spawn({ agents: [{ task: 'First' }, { task: 'Second' }] })
+    ).rejects.toThrow('Run store unavailable')
     expect(coordinator.activeWorkerCount).toBe(0)
-    expect((await coordinator.spawn({ task: 'Retry' })).runs[0].state).toBe('completed')
-    await expect(coordinator.spawn({ task: 'Extra' })).rejects.toThrow(/worker limit/)
+    expect(await coordinator.list()).toEqual([])
   })
 
   it.each(['spawn', 'resume'])(
@@ -561,6 +668,38 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(
       events.filter((frame) => frame.type === 'event' && frame.event.payload?.phase === 'thinking')
     ).toHaveLength(1)
+  })
+
+  it('user forks when the leader cannot start, then the follower skips the warm-up wait', async () => {
+    vi.useFakeTimers()
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-fork-refund-'))
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'fork-refund',
+      parentRegistry: registry,
+      runStore: new FailingRunStore(),
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
+      forkStaggerMs: 5_000,
+      getForkContext: () => ({
+        messages: [
+          { role: 'system', parts: [{ type: 'text', text: 'Shared system.' }] },
+          { role: 'user', parts: [{ type: 'text', text: 'Warm prefix.' }] }
+        ]
+      })
+    })
+    const batch = coordinator.spawn({
+      agents: [
+        { task: 'Fail', contextMode: 'fork' },
+        { task: 'Inspect', contextMode: 'fork' }
+      ]
+    })
+    await vi.advanceTimersByTimeAsync(5_000)
+    await batch
+    const [follower] = await coordinator.list()
+    expect(follower).toMatchObject({
+      effectiveContextMode: 'fork',
+      state: 'completed',
+      startedAt: follower.createdAt
+    })
   })
 
   it('user spawns a fork batch when leader step 1 is slow, then worker 0 starts immediately and followers wait for 5s stagger', async () => {
@@ -1226,7 +1365,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
           new AbortController().signal
         )
         expect(JSON.parse(waited.result.output)).toMatchObject({
-          completed: [{ state, worktree: retained }]
+          completed: [{ state, worktree: { ...retained, diffStat: { filesChanged: 1 } } }]
         })
 
         const reopened = new SubagentCoordinator({

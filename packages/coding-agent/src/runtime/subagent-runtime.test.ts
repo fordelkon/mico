@@ -38,6 +38,56 @@ async function* streamParts(...parts: ProviderStreamPart[]): AsyncIterable<Provi
 }
 
 describe('runtime multi-agent orchestration wiring', () => {
+  it('user delegates a batch when registration partly fails, then the model receives the surviving run and failed assignment', async () => {
+    class PartialStore extends InMemorySubagentRunStore {
+      override createRun(...args: Parameters<InMemorySubagentRunStore['createRun']>) {
+        if (args[0].title === 'Audit') throw new Error('Cannot register worker')
+        super.createRun(...args)
+      }
+    }
+    const store = new PartialStore()
+    let receipt = ''
+    const session = await createAgentSession({
+      ...workspacePreset,
+      cwd: await createTemporaryWorkspace('mico-partial-batch-'),
+      discoverGuidance: false,
+      discoverSkills: false,
+      approval: 'auto-approve',
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall('SpawnAgent', {
+              agents: [
+                { role: 'planner', title: 'Audit', task: 'Plan the audit' },
+                { title: 'Inventory', task: 'List inputs' }
+              ]
+            })
+          ]),
+          (input) => {
+            const message = input.messages.find((item) => item.role === 'tool')
+            receipt = message?.role === 'tool' ? (message.parts[0]?.output ?? '') : ''
+            return fauxResponse('Inventory collected.')
+          }
+        ]
+      }),
+      subagents: {
+        store,
+        provider: createFauxChatProvider({ responses: [fauxResponse('One input.')] })
+      }
+    })
+    try {
+      await session.prompt('Delegate the audit and inventory.')
+      expect(JSON.parse(receipt)).toEqual({
+        runs: [expect.objectContaining({ runId: expect.any(String), summary: 'One input.' })],
+        launchErrors: [
+          { index: 0, role: 'planner', title: 'Audit', error: 'Cannot register worker' }
+        ]
+      })
+    } finally {
+      await session.dispose()
+    }
+  })
+
   it('user spawns subagents in AgentHost when running a full turn, then turn stream and host events both emit subagent lifecycle', async () => {
     const cwd = await createTemporaryWorkspace('mico-subagent-stream-')
     await writeFile(join(cwd, 'info.txt'), 'subagent-verified-data\n', 'utf8')

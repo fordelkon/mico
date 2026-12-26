@@ -9,10 +9,7 @@ import type {
   SubagentWorktreeInfo
 } from '@mico/protocol'
 import type { SubagentEventSink } from '../../ports/subagent-events'
-import type {
-  SubagentRunStorePort,
-  SubagentWorkerHistorySnapshot
-} from '../../ports/subagent-run-store'
+import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
 import { createBashTool } from '../../tools/bash-tool'
 import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
@@ -64,10 +61,7 @@ interface RunWritableSubagentInput {
     readonly writableInterceptors: ToolInterceptors
     readonly toolOverrides: readonly RegisteredAgentTool[]
   }) => Promise<SubagentRunOutcome>
-  readonly buildHistorySnapshot: (
-    outcome: SubagentRunOutcome,
-    timestamp: number
-  ) => SubagentWorkerHistorySnapshot
+  readonly settleOutcome: (outcome: SubagentRunOutcome) => Promise<SubagentRunOutcome>
 }
 
 function emitSink(
@@ -336,8 +330,8 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       }
     }
 
-    const finishedAt = now()
-    const finalOutcome: SubagentRunOutcome = {
+    // Keep the worktree leased until review and durable settlement have both succeeded.
+    const finalOutcome = await input.settleOutcome({
       ...runnerOutcome,
       state: finalState,
       summary: finalSummary,
@@ -346,53 +340,20 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       appliedFiles,
       patchCommitted,
       patchRolledBack
-    }
-
-    const settledRecord = await input.runStore.settleRun(runId, {
-      state: finalState,
-      effectiveContextMode: finalOutcome.effectiveContextMode,
-      forkFallbackReason: finalOutcome.forkFallbackReason,
-      budget: finalOutcome.budget,
-      usage: finalOutcome.usage,
-      worktree: finalWorktreeInfo,
-      summary: finalOutcome.summary,
-      artifactHandle: finalOutcome.artifactHandle,
-      structuredOutput: finalOutcome.structuredOutput,
-      error: finalOutcome.error,
-      finishedAt,
-      updatedAt: finishedAt,
-      history: input.buildHistorySnapshot(finalOutcome, finishedAt)
     })
     if (
       finalWorktreeInfo.state === 'ready_for_merge' &&
       finalWorktreeInfo.mergePolicy === 'manual'
     ) {
-      if (!settledRecord)
-        throw new Error('The worker was removed before its changes could be saved.')
       retainWorktreeAndLeases = true
       emitWorktreeEvent(
         'worktree_updated',
-        finalState,
+        finalOutcome.state,
         recoverable
           ? 'Unfinished changes retained for manual review. Resume with SendAgent or review the diff.'
           : `Worktree ready for manual review (${diff.diffStat.filesChanged} file(s) changed).`
       )
     }
-    if (settledRecord) {
-      input.onRecordUpdated?.(settledRecord)
-      emitSink(input.eventSink, { type: 'run_snapshot', run: settledRecord })
-    }
-
-    const terminalKind: SubagentEventRecord['kind'] =
-      finalState === 'completed' ||
-      finalState === 'waiting_merge' ||
-      finalState === 'partial_budget'
-        ? 'completed'
-        : finalState === 'aborted'
-          ? 'aborted'
-          : 'failed'
-    emitWorktreeEvent(terminalKind, finalState, finalError ?? finalSummary.slice(0, 512))
-
     return finalOutcome
   } finally {
     if (!retainWorktreeAndLeases) {

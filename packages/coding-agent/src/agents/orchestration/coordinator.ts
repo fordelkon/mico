@@ -68,7 +68,7 @@ import {
 import { resolveChildApprovalMode, ToolInterceptorBlockedError } from '../../tools/registry'
 import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'
-import { SubagentBudgetGuard, SubagentTurnBudget } from './budget-guard'
+import { spillOversizedTextToCas, SubagentBudgetGuard, SubagentTurnBudget } from './budget-guard'
 import { createParallelChildDispatcher } from './child-dispatch'
 import {
   computeForkPrefixDigest,
@@ -101,6 +101,7 @@ import {
   type SubagentForkContext,
   type SubagentRunOutcome
 } from './types'
+import { WorkerUpdates } from './worker-updates'
 import { runWritableSubagent } from './writable-runner'
 import { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'
 
@@ -194,9 +195,34 @@ function validateOwnedPaths(
 }
 
 function assignmentLimits(budget: SubagentBudgetConfig, ownedPaths?: readonly string[]): string {
-  const limits = `Assignment limits: ${budget.maxSteps} steps, ${budget.maxToolCalls} tool calls, ${budget.timeoutMs / 1000}s of active time.`
+  const counts = [
+    budget.maxSteps > 0 && `${budget.maxSteps} steps`,
+    budget.maxToolCalls > 0 && `${budget.maxToolCalls} tool calls`,
+    `${budget.timeoutMs / 1000}s of active time`
+  ].filter(Boolean)
+  const limits = `Assignment limits: ${counts.join(', ')}. Finish as soon as your work is verified.`
   if (!ownedPaths?.length) return limits
-  return `${limits}\nLeased paths (data only): ${JSON.stringify(ownedPaths)}\nCheck existing work first. Save a focused change as soon as you have enough evidence. Reserve time to verify it before reporting.`
+  return `${limits}\nLeased paths (data only): ${JSON.stringify(ownedPaths)}\nYour current directory is the isolated worktree. Inspect existing work first. Edit only the leased relative paths, verify your changes and leave them here. The host handles delivery and merge. Never copy or move the changes into the parent workspace yourself.`
+}
+
+function workerCountLimits(
+  profile: SubagentProfile,
+  limits: SubagentCoordinatorOptions['turnLimits'],
+  requestedSteps?: number,
+  previous?: SubagentRunRecord['budget']
+) {
+  // Resume is a new assignment. A saved 5-step budget must not re-enable a disabled cap.
+  if (profile.id === 'coder' && limits?.unlimitedCoderSteps) {
+    return { maxSteps: requestedSteps ?? 0, maxToolCalls: 0 }
+  }
+  return {
+    maxSteps: workerLimit(
+      limits?.maxSteps,
+      profile.maxSteps,
+      requestedSteps ?? (previous?.maxSteps || profile.maxSteps)
+    ),
+    maxToolCalls: Math.min(profile.maxToolCalls, previous?.maxToolCalls || profile.maxToolCalls)
+  }
 }
 
 function workerLimit(host: number | undefined, role: number, requested: number): number {
@@ -275,6 +301,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #runStore: SubagentRunStorePort
   readonly #eventSink?: SubagentEventSink
   readonly #treeState: SharedOrchestrationTreeState
+  // The tree spans multiple turns. Live updates belong only to the originating coordinator.
+  readonly #workerUpdates = new WeakMap<LiveSubagentHandle, WorkerUpdates>()
   readonly #turnBudget: SubagentTurnBudget
   readonly #currentDepth: number
   readonly #effectiveMaxDepth: number
@@ -286,6 +314,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #delay: NonNullable<SubagentCoordinatorOptions['delay']>
   readonly #createRunId: (role: SubagentRoleId) => string
   readonly #createWorkerId: (role: SubagentRoleId) => string
+  #parentSteering?: AbortController
 
   constructor(
     options: SubagentCoordinatorOptions,
@@ -432,11 +461,23 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       : { kind: 'delegate-writable', role: [...roles].join(', '), ownedPaths: [...paths] }
   }
 
+  private ownsRun(run: SubagentRunRecord): boolean {
+    if (run.sessionId !== this.#options.sessionId) return false
+    // The root can resume work across turns. A nested coordinator controls its own children.
+    if (this.#currentDepth === 0) return true
+    const owner = this.#options.parentRunId ?? this.#options.getParentRunId?.()
+    return (
+      owner !== undefined &&
+      run.parentRunId === owner &&
+      run.delegationDepth === this.#currentDepth + 1
+    )
+  }
+
   private requireOwnedRun(
     runId: string,
     run: SubagentRunRecord | null | undefined
   ): SubagentRunRecord {
-    if (!run || run.sessionId !== this.#options.sessionId) {
+    if (!run || !this.ownsRun(run)) {
       throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
     }
     return run
@@ -444,11 +485,26 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
   private getOwnedLiveHandle(runId: string): LiveSubagentHandle | undefined {
     const live = this.#treeState.liveHandles.get(runId)
-    return live?.getRecord().sessionId === this.#options.sessionId ? live : undefined
+    return live && this.ownsRun(live.getRecord()) ? live : undefined
+  }
+
+  private async finishBeforeResume(live: LiveSubagentHandle, signal?: AbortSignal): Promise<void> {
+    // A review hook can itself call SendAgent. Never wait on a hook that may depend on us.
+    if (!isSettledSubagentState(live.getRecord().state)) {
+      throw new ToolValidationError(
+        `Subagent "${live.runId}" is finishing. The message was not sent. Use WaitAgents, then retry SendAgent.`
+      )
+    }
+    // The terminal snapshot precedes lease and slot release. Re-enter through normal admission.
+    await this.awaitHandleWithTimeout(live, undefined, signal)
   }
 
   async sendOperation(runId: string): Promise<ToolOperation> {
-    const live = this.#treeState.liveHandles.get(runId)
+    const live = this.getOwnedLiveHandle(runId)
+    if (live?.acceptingSteering === false) {
+      await this.finishBeforeResume(live)
+      return this.sendOperation(runId)
+    }
     const record = this.requireOwnedRun(
       runId,
       live?.getRecord() ?? (await this.#runStore.getRun(runId))
@@ -571,44 +627,68 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       prepared.map((item) => item.runId),
       context?.signal
     )
-    const launched = await Promise.all(
-      prepared.map((item, idx) =>
-        this.launchPreparedWorker(item, staggerPlan[idx], {
-          runInBackground,
-          promoteAfterMs,
-          parentToolCallId: context?.parentToolCallId,
-          parentSignal: context?.signal
-        })
-          .catch((error) => {
-            this.#turnBudget.cancelReservation(item.runId, this.#treeState.semaphore)
-            throw error
+    const registrations = await Promise.all(
+      prepared.map(async (item, idx) => {
+        try {
+          return await this.launchPreparedWorker(item, staggerPlan[idx], {
+            runInBackground,
+            promoteAfterMs,
+            parentToolCallId: context?.parentToolCallId,
+            parentSignal: context?.signal
           })
-          .finally(finishLaunch)
-      )
+        } catch (error) {
+          this.#turnBudget.cancelReservation(item.runId, this.#treeState.semaphore)
+          // A failed fork leader cannot warm the cache or release followers from its run loop.
+          staggerPlan[idx].markFirstStepSettled()
+          if (
+            context?.signal?.aborted ||
+            this.#treeState.sessionAbortController.signal.aborted ||
+            (error instanceof Error && error.name === 'AbortError')
+          ) {
+            throw error
+          }
+          return { item, error }
+        } finally {
+          finishLaunch()
+        }
+      })
     )
 
-    if (runInBackground && !this.#treeState.sessionAbortController.signal.aborted) {
-      return {
-        runs: launched.map((entry): SubagentSpawnEntryResult => {
-          const rec = entry.handle.getRecord()
-          return {
-            runId: rec.runId,
-            workerId: rec.workerId,
-            role: rec.role,
-            state: rec.state,
-            status: 'running_in_background',
-            delegationDepth: rec.delegationDepth,
-            effectiveContextMode: rec.effectiveContextMode,
-            forkFallbackReason: rec.forkFallbackReason,
-            worktree: rec.worktree
-          }
-        })
-      }
-    }
+    // A sibling's registration failure cannot undo a live worker. Keep its ID for wait/stop.
+    const launched = registrations.filter((entry) => 'handle' in entry)
+    const failed = registrations.filter((entry) => 'error' in entry)
+    if (!launched.length) throw failed[0].error
 
-    // Foreground wait with foreground-to-background promotion support.
-    const results = await Promise.all(launched.map((entry) => entry.awaitForegroundOrPromotion()))
-    return { runs: results }
+    const runs =
+      runInBackground && !this.#treeState.sessionAbortController.signal.aborted
+        ? launched.map((entry): SubagentSpawnEntryResult => {
+            const rec = entry.handle.getRecord()
+            return {
+              runId: rec.runId,
+              workerId: rec.workerId,
+              role: rec.role,
+              state: rec.state,
+              status: 'running_in_background',
+              delegationDepth: rec.delegationDepth,
+              effectiveContextMode: rec.effectiveContextMode,
+              forkFallbackReason: rec.forkFallbackReason,
+              worktree: rec.worktree
+            }
+          })
+        : await Promise.all(launched.map((entry) => entry.awaitForegroundOrPromotion()))
+    if (!failed.length) return { runs }
+    return {
+      runs,
+      launchErrors: failed.map(({ item, error }) => {
+        const reason = error instanceof Error ? redactSecrets(error.message).text.trim() : ''
+        const failure = {
+          index: item.index,
+          role: item.profile.id,
+          error: reason.slice(0, 4_096) || 'Worker registration failed.'
+        }
+        return item.spec.title ? { ...failure, title: item.spec.title } : failure
+      })
+    }
   }
 
   async send(input: SendAgentInput, context?: AgentCallContext): Promise<SubagentSendResult> {
@@ -620,18 +700,21 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const liveHandle = this.getOwnedLiveHandle(runId)
-    if (liveHandle) {
+    if (liveHandle?.acceptingSteering === false) {
+      await this.finishBeforeResume(liveHandle, context?.signal)
+    } else if (liveHandle) {
       const steeringItem: SteeringMessageItem = {
         id: `steer_${randomUUID().slice(0, 12)}`,
         message,
         createdAt: this.#now()
       }
-      await this.#runStore.enqueueSteering({
+      const saving = this.#runStore.enqueueSteering({
         id: steeringItem.id,
         runId,
         message: steeringItem.message,
         createdAt: steeringItem.createdAt
       })
+      if (saving) await saving
       liveHandle.enqueueSteering(steeringItem)
 
       const record = liveHandle.getRecord()
@@ -762,24 +845,16 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       resolvedProvider?.thinkingEffort ?? profile.thinkingEffort ?? 'none'
 
     const forkPrefix = structuredClone([...historySnapshot.forkPrefix])
-    const forkPrefixTokens =
-      forkPrefix.length > 0
-        ? estimatePreparedContextTokens(forkPrefix, historySnapshot.forkTools).estimatedInputTokens
-        : 0
+    const forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
 
     const budget: SubagentBudgetConfig = {
-      maxSteps: workerLimit(
-        this.#options.turnLimits?.maxSteps,
-        profile.maxSteps,
-        existingRun.budget.maxSteps
-      ),
-      maxToolCalls: existingRun.budget.maxToolCalls,
+      ...workerCountLimits(profile, this.#options.turnLimits, undefined, existingRun.budget),
       maxInputTokens: existingRun.budget.maxInputTokens,
       maxOutputTokens: this.#options.defaultMaxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       timeoutMs: workerLimit(
         this.#options.turnLimits?.timeoutMs,
-        Math.min(profile.timeoutMs, existingRun.budget.timeoutMs),
-        input.timeoutMs ?? existingRun.budget.timeoutMs
+        profile.timeoutMs,
+        existingRun.budget.timeoutMs
       ),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
@@ -794,7 +869,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     ]
     const mergeMode: SubagentMergeMode =
       existingRun.worktree?.mergePolicy ?? profile.mergePolicy ?? 'auto'
-    const outputFormat: SubagentOutputFormat = 'markdown'
+    // Older histories only identify JSON workers when a structured report survived.
+    const outputFormat =
+      historySnapshot.outputFormat ??
+      (existingRun.structuredOutput !== undefined ? 'json' : 'markdown')
 
     const noopStagger: ForkStaggerSlot = {
       index: 0,
@@ -884,6 +962,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (outcome) {
       return this.outcomeToSendResult(outcome, 'resumed')
     }
+    // A timed-out caller no longer owns the worker. Route its result through background notices.
+    if (!launched.handle.isBackground && !launched.handle.promoteToBackground()) {
+      // Settlement won the race with promotion, so no background notice will be published.
+      return this.outcomeToSendResult(await launched.handle.promise, 'resumed')
+    }
     return {
       runId,
       workerId: existingRun.workerId,
@@ -893,6 +976,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
   }
 
+  setParentSteeringPending(pending: boolean): void {
+    if (pending) (this.#parentSteering ??= new AbortController()).abort()
+    else this.#parentSteering = undefined
+  }
+
   async wait(input: WaitAgentsInput, context?: AgentCallContext): Promise<SubagentWaitResult> {
     context?.signal?.throwIfAborted()
     const uniqueIds = [...new Set(input.runIds.map((id) => id.trim()).filter(Boolean))]
@@ -900,38 +988,57 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       throw new ToolValidationError('WaitAgents requires at least one non-empty runId.')
     }
     const mode = input.mode ?? 'all'
+    const channels = new Map<string, WorkerUpdates>()
 
-    const collectSnapshot = async (): Promise<{
+    const collectSnapshot = async (
+      watch?: Promise<SubagentRunOutcome>[]
+    ): Promise<{
       readonly completed: SubagentRunRecord[]
       readonly pending: SubagentRunRecord[]
     }> => {
       const completed: SubagentRunRecord[] = []
       const pending: SubagentRunRecord[] = []
       for (const id of uniqueIds) {
-        const live = this.#treeState.liveHandles.get(id)
+        // A worker can settle and unregister while the store returns an earlier snapshot.
+        const live = this.getOwnedLiveHandle(id)
         const stored = await this.#runStore.getRun(id)
         const record = this.requireOwnedRun(id, stored ?? live?.getRecord())
         if (isSettledSubagentState(record.state)) {
           completed.push(record)
         } else {
           pending.push(record)
+          const handle = live ?? this.getOwnedLiveHandle(id)
+          if (handle && watch) {
+            watch.push(handle.promise)
+            const updates = context?.receiveMessages && this.#workerUpdates.get(handle)
+            if (updates) channels.set(id, updates)
+          }
         }
       }
       return { completed, pending }
     }
 
-    const initial = await collectSnapshot()
-    if (initial.pending.length === 0 || (mode === 'any' && initial.completed.length > 0)) {
-      return { completed: initial.completed, pending: initial.pending, timedOut: false }
+    const activePromises: Promise<SubagentRunOutcome>[] = []
+    const initial = await collectSnapshot(activePromises)
+    context?.signal?.throwIfAborted()
+    const result = (snapshot: typeof initial, timedOut: boolean): SubagentWaitResult => {
+      const messages = snapshot.pending.flatMap(({ runId }) =>
+        (channels.get(runId)?.take() ?? []).map((message) => ({ runId, message }))
+      )
+      return messages.length
+        ? { ...snapshot, timedOut: false, messages }
+        : { ...snapshot, timedOut }
+    }
+    if (activePromises.length === 0 || (mode === 'any' && initial.completed.length > 0)) {
+      return result(initial, false)
     }
 
-    const activePromises = initial.pending
-      .map((rec) => this.getOwnedLiveHandle(rec.runId)?.promise)
-      .filter((promise): promise is Promise<SubagentRunOutcome> => promise !== undefined)
-
-    if (activePromises.length === 0) {
-      return { completed: initial.completed, pending: initial.pending, timedOut: false }
-    }
+    // Steering may have arrived during validation or the initial status reads.
+    const steering =
+      context?.receiveMessages && this.#currentDepth === 0
+        ? (this.#parentSteering ??= new AbortController()).signal
+        : undefined
+    if (steering?.aborted) return { ...result(initial, false), interrupted: true }
 
     const waitTarget =
       mode === 'any'
@@ -939,51 +1046,46 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         : Promise.allSettled(activePromises).then(() => 'settled' as const)
 
     let timedOut: boolean
-    const raceController = new AbortController()
-    const onAbort = (): void => {
-      raceController.abort(context?.signal?.reason ?? new Error('WaitAgents aborted.'))
-    }
+    const timer = new AbortController()
+    const cancelled = Promise.withResolvers<'aborted'>()
+    const onAbort = (): void => cancelled.resolve('aborted')
     context?.signal?.addEventListener('abort', onAbort, { once: true })
+    const update = Promise.withResolvers<'message' | 'steering'>()
+    const onSteering = (): void => update.resolve('steering')
+    steering?.addEventListener('abort', onSteering, { once: true })
+    const unsubscribe = [...channels.values()].map((channel) =>
+      channel.subscribe(() => update.resolve('message'))
+    )
 
+    let interrupted: boolean
     try {
-      const racers: Array<Promise<'settled' | 'timeout' | 'aborted'>> = [waitTarget]
+      const racers: Array<Promise<'settled' | 'timeout' | 'aborted' | 'message' | 'steering'>> = [
+        waitTarget,
+        update.promise,
+        cancelled.promise
+      ]
       if (input.timeoutMs !== undefined && input.timeoutMs > 0) {
         racers.push(
-          this.#delay(input.timeoutMs, raceController.signal)
+          this.#delay(input.timeoutMs, timer.signal)
             .then(() => 'timeout' as const)
             .catch(() => 'aborted' as const)
         )
       }
-      if (context?.signal) {
-        racers.push(
-          new Promise<'aborted'>((resolveAbort) => {
-            if (context.signal?.aborted) {
-              resolveAbort('aborted')
-              return
-            }
-            context.signal?.addEventListener('abort', () => resolveAbort('aborted'), { once: true })
-          })
-        )
-      }
-
       const winner = await Promise.race(racers)
-      if (context?.signal?.aborted) {
-        context.signal.throwIfAborted()
-      }
+      context?.signal?.throwIfAborted()
       timedOut = winner === 'timeout'
+      interrupted = winner === 'steering'
     } finally {
+      steering?.removeEventListener('abort', onSteering)
+      for (const detach of unsubscribe) detach()
       context?.signal?.removeEventListener('abort', onAbort)
-      if (!raceController.signal.aborted) {
-        raceController.abort(new Error('WaitAgents finished'))
-      }
+      timer.abort(new Error('WaitAgents finished'))
     }
 
     const finalSnapshot = await collectSnapshot()
-    return {
-      completed: finalSnapshot.completed,
-      pending: finalSnapshot.pending,
-      timedOut
-    }
+    context?.signal?.throwIfAborted()
+    const output = result(finalSnapshot, timedOut)
+    return interrupted ? { ...output, interrupted: true } : output
   }
 
   async stop(input: StopAgentRequest, context?: AgentCallContext): Promise<SubagentStopResult> {
@@ -1024,7 +1126,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   async list(filter?: ListSubagentRunsFilter): Promise<readonly SubagentRunRecord[]> {
     const { sessionId } = this.#options
     if (filter?.sessionId !== undefined && filter.sessionId !== sessionId) return []
-    return this.#runStore.listRuns({ ...filter, sessionId })
+    const runs = await this.#runStore.listRuns({ ...filter, sessionId })
+    return this.#currentDepth === 0 ? runs : runs.filter((run) => this.ownsRun(run))
   }
 
   promoteToBackground(runId: string): boolean {
@@ -1267,19 +1370,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       forkTools = forkResolution.forkContext.tools
       forkSessionId = forkResolution.forkContext.sessionId
       forkInputBudgetTokens = forkResolution.forkContext.inputBudgetTokens
-      forkPrefixTokens = estimatePreparedContextTokens(forkPrefix, forkTools).estimatedInputTokens
+      // The worker measures its active tool declarations when preparing each request.
+      forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
       forkPrefixDigest =
         forkResolution.forkContext.prefixDigest ?? computeForkPrefixDigest(forkPrefix)
     }
 
-    const maxSteps = workerLimit(
-      this.#options.turnLimits?.maxSteps,
-      profile.maxSteps,
-      spec.maxSteps ?? profile.maxSteps
-    )
     const budget: SubagentBudgetConfig = {
-      maxSteps,
-      maxToolCalls: profile.maxToolCalls,
+      ...workerCountLimits(profile, this.#options.turnLimits, spec.maxSteps),
       maxInputTokens: profile.maxInputTokens,
       maxOutputTokens:
         maxOutputTokensOverride ??
@@ -1298,7 +1396,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       `[${role}: ${profile.name} (${profile.id})]`,
       profile.instructions,
       forked &&
-        `Authorized tools for this worker: ${allowedTools.join(', ')}. Any call to another tool will be denied.`,
+        `Authorized tools for this worker: ${allowedTools.join(', ')}. If MessageParent is offered, you may also send a brief update to the parent. Other calls will be denied.`,
       buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
     ]
       .filter(Boolean)
@@ -1416,6 +1514,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       runId: item.runId,
       workerId: item.workerId,
       role: item.profile.id,
+      outputFormat: item.outputFormat,
       effectiveContextMode: item.effectiveContextMode,
       forkPrefix: structuredClone([...item.forkPrefix]),
       forkTools: item.forkTools,
@@ -1522,6 +1621,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }) {
     const workerAbortController = new AbortController()
     const timeoutController = new AbortController()
+    // Artifact ownership belongs to the host turn, even if a background worker finishes
+    // on another branch. A nested worker's immediate parent is itself a subagent.
+    const observationRunId =
+      this.#options.getParentRunId?.() ??
+      (params.delegationDepth === 1 ? params.existingRecord.parentRunId : undefined)
     const steeringQueue: SteeringMessageItem[] = []
     let latestRecord: SubagentRunRecord = structuredClone(params.existingRecord)
     if (params.resumed) {
@@ -1607,6 +1711,31 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const workerObservations = existingObservations ?? new TurnObservations()
     this.#treeState.workerObservationsByRunId.set(params.runId, workerObservations)
 
+    // Only the assigning parent can collect live hints. A review hook must see the
+    // entire report before any worker text reaches the parent.
+    const controls = this.#options.parentOrchestrationTools
+    const updates =
+      params.runInBackground &&
+      params.delegationDepth === 1 &&
+      !this.#options.onAfterDelegate &&
+      params.profile.allowedTools.includes('MessageParent') &&
+      controls?.includes('WaitAgents') &&
+      controls.includes('SendAgent')
+        ? new WorkerUpdates()
+        : undefined
+    const messageParent = updates?.tool((message) => {
+      this.appendAndEmitEvent({
+        id: `evt_${randomUUID().slice(0, 12)}`,
+        runId: params.runId,
+        sessionId: this.#options.sessionId,
+        workerId: params.workerId,
+        role: params.profile.id,
+        kind: 'progress',
+        message,
+        timestamp: this.#now()
+      })
+    })
+
     const initialTaint = this.#options.getInitialTaint?.()
     let workerTaint: IfcTaintFlags = {
       privateDataRead: initialTaint?.privateDataRead === true,
@@ -1682,6 +1811,116 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       return createSubagentTools(nestedCoordinator)
     }
 
+    let steeringClosed = false
+    const closeSteering = (): void => {
+      steeringClosed = true
+    }
+    const acceptingSteering = (): boolean =>
+      !steeringClosed &&
+      !workerAbortController.signal.aborted &&
+      !timeoutController.signal.aborted &&
+      !budgetGuard.hasStartedWrapUp() &&
+      !budgetGuard.hasRequestedExternalWrapUp()
+
+    const persistOutcome = async (outcome: SubagentRunOutcome): Promise<SubagentRunOutcome> => {
+      const finishedAt = this.#now()
+      const record = await this.#runStore.settleRun(params.runId, {
+        state: outcome.state,
+        effectiveContextMode: outcome.effectiveContextMode,
+        forkFallbackReason: outcome.forkFallbackReason,
+        budget: outcome.budget,
+        usage: outcome.usage,
+        worktree: outcome.worktree,
+        summary: outcome.summary,
+        artifactHandle: outcome.artifactHandle,
+        structuredOutput: outcome.structuredOutput,
+        error: outcome.error,
+        finishedAt,
+        updatedAt: finishedAt,
+        history: {
+          runId: params.runId,
+          workerId: params.workerId,
+          role: params.profile.id,
+          outputFormat: params.outputFormat,
+          effectiveContextMode: params.effectiveContextMode,
+          forkPrefix: structuredClone([...params.forkPrefix]),
+          forkTools: params.forkTools,
+          forkSessionId: params.forkSessionId,
+          forkInputBudgetTokens: params.forkInputBudgetTokens,
+          ownedPaths: params.ownedPaths ? [...params.ownedPaths] : undefined,
+          verifyCommand: params.verifyCommand,
+          messages: structuredClone([...outcome.history]),
+          updatedAt: finishedAt
+        }
+      })
+      if (record) {
+        latestRecord = record
+        emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: record })
+      } else if (outcome.worktree?.state === 'ready_for_merge') {
+        throw new Error('The worker was removed before its changes could be saved.')
+      }
+      const { state } = outcome
+      this.appendAndEmitEvent({
+        id: `evt_${randomUUID().slice(0, 12)}`,
+        runId: params.runId,
+        sessionId: this.#options.sessionId,
+        workerId: params.workerId,
+        role: params.profile.id,
+        kind:
+          state === 'completed' || state === 'partial_budget' || state === 'waiting_merge'
+            ? 'completed'
+            : state === 'aborted'
+              ? 'aborted'
+              : 'failed',
+        state,
+        message: outcome.error ?? outcome.summary.slice(0, 512),
+        timestamp: finishedAt
+      })
+      return outcome
+    }
+
+    // A worker has one public result. Review it before publishing snapshots, events or artifacts.
+    const settleOutcome = async (outcome: SubagentRunOutcome): Promise<SubagentRunOutcome> => {
+      if (this.#options.onAfterDelegate) {
+        outcome = await this.runAfterDelegateHook({
+          runId: params.runId,
+          workerId: params.workerId,
+          profile: params.profile,
+          parentToolCallId: params.parentToolCallId,
+          task: params.promptText,
+          isResume: params.resumed,
+          delegationDepth: params.delegationDepth,
+          allowedTools: params.allowedTools,
+          isWritable: params.isWritable,
+          ownedPaths: params.ownedPaths,
+          outcome,
+          signal: workerAbortController.signal
+        })
+      }
+      const spilled = spillOversizedTextToCas(outcome.summary, {
+        observations: this.#options.parentObservations ?? workerObservations,
+        secondaryObservations: this.#options.parentObservations ? workerObservations : undefined,
+        customSpill: this.#options.onSpillArtifact
+          ? (content, byteLength) =>
+              this.#options.onSpillArtifact?.(content, {
+                runId: params.runId,
+                workerId: params.workerId,
+                role: params.profile.id,
+                byteLength
+              })
+          : undefined,
+        toolName: 'SpawnAgent',
+        runId: observationRunId,
+        kind: 'subagent_report',
+        label: 'subagent report'
+      })
+      return persistOutcome({
+        ...outcome,
+        summary: spilled.text,
+        artifactHandle: spilled.artifactHandle
+      })
+    }
+
     const executeCore = async (): Promise<SubagentRunOutcome> => {
       try {
         // Stagger fork followers behind worker 0's first settled step (or timeout).
@@ -1738,20 +1977,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               latestRecord = record
             },
             now: this.#now,
-            buildHistorySnapshot: (runOutcome, timestamp) => ({
-              runId: params.runId,
-              workerId: params.workerId,
-              role: params.profile.id,
-              effectiveContextMode: params.effectiveContextMode,
-              forkPrefix: structuredClone([...params.forkPrefix]),
-              forkTools: params.forkTools,
-              forkSessionId: params.forkSessionId,
-              forkInputBudgetTokens: params.forkInputBudgetTokens,
-              ownedPaths: params.ownedPaths ? [...params.ownedPaths] : undefined,
-              verifyCommand: params.verifyCommand,
-              messages: structuredClone([...runOutcome.history]),
-              updatedAt: timestamp
-            }),
+            settleOutcome,
             runInsideWorktree: async ({
               worktreeLease,
               worktreeInfo,
@@ -1784,6 +2010,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
                 nestedDelegationTools: buildNestedTools(worktreeLease.worktreePath, parentRegistry),
                 dontAsk: this.#options.dontAsk,
                 workerObservations,
+                observationRunId,
+                messageParent,
                 parentObservations: this.#options.parentObservations,
                 mcpToolCatalog: this.#options.mcpToolCatalog,
                 resolveMcpToolAnnotations: this.#options.resolveMcpToolAnnotations,
@@ -1824,8 +2052,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
                 sharedPrefixKey,
                 childDispatcher,
                 workerObservations,
-                parentObservations: this.#options.parentObservations,
-                onSpillArtifact: this.#options.onSpillArtifact,
+                onSteeringClosed: closeSteering,
+                holdOutputForReview: Boolean(this.#options.onAfterDelegate),
                 runStore: this.#runStore,
                 eventSink: this.#eventSink,
                 signal: workerAbortController.signal,
@@ -1836,7 +2064,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
                 maxAttempts: this.#options.maxAttempts,
                 retryDelayMs: this.#options.retryDelayMs,
                 worktreeInfo,
-                deferSettlement: true,
                 onFirstStepSettled: () => params.staggerSlot.markFirstStepSettled(),
                 onRecordUpdated: (record) => {
                   latestRecord = record
@@ -1860,6 +2087,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             nestedDelegationTools: buildNestedTools(undefined),
             dontAsk: this.#options.dontAsk,
             workerObservations,
+            observationRunId,
+            messageParent,
             parentObservations: this.#options.parentObservations,
             mcpToolCatalog: this.#options.mcpToolCatalog,
             resolveMcpToolAnnotations: this.#options.resolveMcpToolAnnotations,
@@ -1900,8 +2129,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             sharedPrefixKey,
             childDispatcher,
             workerObservations,
-            parentObservations: this.#options.parentObservations,
-            onSpillArtifact: this.#options.onSpillArtifact,
+            onSteeringClosed: closeSteering,
+            holdOutputForReview: Boolean(this.#options.onAfterDelegate),
             runStore: this.#runStore,
             eventSink: this.#eventSink,
             signal: workerAbortController.signal,
@@ -1917,30 +2146,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             },
             now: this.#now
           })
-        }
-
-        // Exit review boundary hook (onAfterDelegate).
-        if (this.#options.onAfterDelegate) {
-          outcome = await this.runAfterDelegateHook({
-            runId: params.runId,
-            workerId: params.workerId,
-            profile: params.profile,
-            parentToolCallId: params.parentToolCallId,
-            task: params.promptText,
-            isResume: params.resumed,
-            delegationDepth: params.delegationDepth,
-            allowedTools: params.allowedTools,
-            isWritable: params.isWritable,
-            ownedPaths: params.ownedPaths,
-            outcome,
-            signal: workerAbortController.signal
-          })
+          outcome = await settleOutcome(outcome)
         }
 
         this.#turnBudget.recordSettlement(outcome.state)
         return outcome
       } catch (error) {
-        const ts = this.#now()
+        closeSteering()
         const isAborted = workerAbortController.signal.aborted
         const errMessage = error instanceof Error ? error.message : 'Subagent failed unexpectedly.'
         const finalState: SubagentRunState = isAborted ? 'aborted' : 'failed'
@@ -1962,47 +2174,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           wrapUpTriggered: budgetGuard.wasWrapUpTriggered(),
           compactionsPerformed: 0
         }
-        const settledRecord = await this.#runStore.settleRun(params.runId, {
-          state: finalState,
-          effectiveContextMode: params.effectiveContextMode,
-          forkFallbackReason: params.forkFallbackReason,
-          budget: fallbackOutcome.budget,
-          usage: fallbackOutcome.usage,
-          summary: errMessage,
-          error: errMessage,
-          finishedAt: ts,
-          updatedAt: ts,
-          history: {
-            runId: params.runId,
-            workerId: params.workerId,
-            role: params.profile.id,
-            effectiveContextMode: params.effectiveContextMode,
-            forkPrefix: structuredClone([...params.forkPrefix]),
-            forkTools: params.forkTools,
-            forkSessionId: params.forkSessionId,
-            forkInputBudgetTokens: params.forkInputBudgetTokens,
-            ownedPaths: params.ownedPaths ? [...params.ownedPaths] : undefined,
-            verifyCommand: params.verifyCommand,
-            messages: structuredClone([...params.initialMessages]),
-            updatedAt: ts
-          }
-        })
-        if (settledRecord) {
-          latestRecord = settledRecord
-          emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: settledRecord })
-        }
-        this.appendAndEmitEvent({
-          id: `evt_${randomUUID().slice(0, 12)}`,
-          runId: params.runId,
-          sessionId: this.#options.sessionId,
-          workerId: params.workerId,
-          role: params.profile.id,
-          kind: isAborted ? 'aborted' : 'failed',
-          state: finalState,
-          message: errMessage,
-          timestamp: ts
-        })
-        return fallbackOutcome
+        return await persistOutcome(fallbackOutcome)
       } finally {
         settled = true
         params.staggerSlot.markFirstStepSettled()
@@ -2029,7 +2201,15 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       },
       abortController: workerAbortController,
       promise,
+      get acceptingSteering() {
+        return acceptingSteering()
+      },
       enqueueSteering: (entry) => {
+        if (!acceptingSteering()) {
+          throw new ToolValidationError(
+            `Subagent "${params.runId}" finished before delivery. Use WaitAgents, then retry SendAgent.`
+          )
+        }
         steeringQueue.push(entry)
       },
       requestWrapUp: (reason) => {
@@ -2063,6 +2243,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       getRecord: () => structuredClone(latestRecord)
     }
 
+    if (updates) this.#workerUpdates.set(handle, updates)
     this.#treeState.liveHandles.set(params.runId, handle)
 
     const awaitForegroundOrPromotion = async (): Promise<SubagentSpawnEntryResult> => {
@@ -2114,43 +2295,23 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (timeoutMs === undefined && !signal) {
       return handle.promise
     }
+    signal?.throwIfAborted()
     const timerController = new AbortController()
-    const onAbort = (): void => {
-      timerController.abort(signal?.reason ?? new Error('Wait aborted'))
-    }
+    const cancelled = Promise.withResolvers<undefined>()
+    const onAbort = (): void => cancelled.resolve(undefined)
     signal?.addEventListener('abort', onAbort, { once: true })
 
     try {
-      const racers: Array<
-        Promise<
-          | { readonly kind: 'settled'; readonly outcome: SubagentRunOutcome }
-          | { readonly kind: 'timeout' }
-          | { readonly kind: 'aborted' }
-        >
-      > = [handle.promise.then((outcome) => ({ kind: 'settled' as const, outcome }))]
+      const racers: Array<Promise<SubagentRunOutcome | undefined>> = [
+        handle.promise,
+        cancelled.promise
+      ]
       if (timeoutMs !== undefined && timeoutMs > 0) {
-        racers.push(
-          this.#delay(timeoutMs, timerController.signal)
-            .then(() => ({ kind: 'timeout' as const }))
-            .catch(() => ({ kind: 'aborted' as const }))
-        )
-      }
-      if (signal) {
-        racers.push(
-          new Promise<{ readonly kind: 'aborted' }>((resolveAbort) => {
-            if (signal.aborted) {
-              resolveAbort({ kind: 'aborted' })
-              return
-            }
-            signal.addEventListener('abort', () => resolveAbort({ kind: 'aborted' }), {
-              once: true
-            })
-          })
-        )
+        racers.push(this.#delay(timeoutMs, timerController.signal).then(() => undefined))
       }
       const winner = await Promise.race(racers)
-      if (signal?.aborted) signal.throwIfAborted()
-      return winner.kind === 'settled' ? winner.outcome : undefined
+      signal?.throwIfAborted()
+      return winner
     } finally {
       signal?.removeEventListener('abort', onAbort)
       if (!timerController.signal.aborted) {
@@ -2272,51 +2433,28 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       )
     }
     if (decision?.action === 'redact') {
-      const redacted: SubagentRunOutcome = {
+      return {
         ...input.outcome,
         summary: decision.summary,
+        error: input.outcome.error === undefined ? undefined : decision.summary,
+        rawReport: undefined,
         artifactHandle: undefined,
         structuredOutput: undefined
       }
-      await this.#runStore.updateRunProgress(input.runId, {
-        summary: decision.summary,
-        updatedAt: this.#now()
-      })
-      return redacted
     }
     return input.outcome
   }
 
-  private async applyBlockedExitOutcome(
-    outcome: SubagentRunOutcome,
-    reason: string
-  ): Promise<SubagentRunOutcome> {
-    const ts = this.#now()
-    const blocked: SubagentRunOutcome = {
+  private applyBlockedExitOutcome(outcome: SubagentRunOutcome, reason: string): SubagentRunOutcome {
+    return {
       ...outcome,
       state: 'failed',
       summary: reason,
       error: reason,
+      rawReport: undefined,
       artifactHandle: undefined,
       structuredOutput: undefined
     }
-    const existingHistory = await this.#runStore.loadWorkerHistory(outcome.runId)
-    if (existingHistory) {
-      await this.#runStore.settleRun(outcome.runId, {
-        state: 'failed',
-        effectiveContextMode: outcome.effectiveContextMode,
-        forkFallbackReason: outcome.forkFallbackReason,
-        budget: outcome.budget,
-        usage: outcome.usage,
-        worktree: outcome.worktree,
-        summary: reason,
-        error: reason,
-        finishedAt: ts,
-        updatedAt: ts,
-        history: existingHistory
-      })
-    }
-    return blocked
   }
 
   private outcomeToSpawnEntry(outcome: SubagentRunOutcome): SubagentSpawnEntryResult {

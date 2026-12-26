@@ -19,6 +19,8 @@ import type { ToolOperation } from './tool-contract'
 interface AgentCallContext {
   readonly parentToolCallId?: string
   readonly signal?: AbortSignal
+  /** Model waits can return live updates. Host waits still wait for settlement. */
+  readonly receiveMessages?: boolean
 }
 
 interface SpawnAgentRequest extends SpawnAgentInput {
@@ -58,7 +60,15 @@ interface SubagentSpawnEntryResult {
 }
 
 interface SubagentSpawnResult {
+  /** Registered workers in request order. Only these entries have usable run IDs. */
   readonly runs: readonly SubagentSpawnEntryResult[]
+  /** Failed registrations in a partially started batch, indexed from zero in agents. */
+  readonly launchErrors?: readonly {
+    readonly index: number
+    readonly role: SubagentRoleId
+    readonly title?: string
+    readonly error: string
+  }[]
 }
 
 interface SubagentSendResult {
@@ -77,6 +87,9 @@ interface SubagentSendResult {
 }
 
 interface SubagentWaitResult {
+  /** The parent received user steering while waiting. Its workers keep running. */
+  readonly interrupted?: boolean
+  readonly messages?: readonly { readonly runId: string; readonly message: string }[]
   readonly completed: readonly SubagentRunRecord[]
   readonly pending: readonly SubagentRunRecord[]
   readonly timedOut: boolean

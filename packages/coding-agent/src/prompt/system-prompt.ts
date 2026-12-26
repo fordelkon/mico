@@ -209,7 +209,7 @@ function delegationGuidance(
     )
     const spawn = bridge ? 'agents.spawn inside RunCode' : 'SpawnAgent'
     lines.push(
-      `Use ${spawn} with one task or agents: [...] for parallel work. Example shape for a batch is agents: [{ role, task, contextMode? }].`
+      `Use ${spawn} with one task or agents: [...] for parallel work. Use agents: [{ role, task, title? }] with a distinct scope and expected result per worker. Check each run's state. Retry only unstarted assignments listed in launchErrors (zero-based index).`
     )
     if (context?.workerRoles?.length) {
       lines.push(`Available roles are ${context.workerRoles.join(', ')}.`)
@@ -234,7 +234,7 @@ function delegationGuidance(
       (!context.workerRoles || context.workerRoles.includes('coder'))
     ) {
       lines.push(
-        'For independent implementation tasks use coder workers with disjoint ownedPaths and isolated worktrees. Keep shared interfaces with one owner. Inspect proposed changes and verify the integrated result.'
+        'For independent implementation tasks use coder workers with disjoint ownedPaths and isolated worktrees. Omit maxSteps unless the assignment needs an explicit cap. Keep shared interfaces with one owner. Inspect worktree status and verify the integrated result. A worktree ready for review already contains the edits. Do not resume a worker just to copy them back.'
       )
     } else if (canEdit) {
       lines.push(
@@ -245,17 +245,17 @@ function delegationGuidance(
       lines.push('Use foreground workers only.')
     } else {
       lines.push(
-        'Use foreground batches by default. Set background only for an explicit request or while you have other independent work.'
+        'Use foreground batches for self-contained tasks. Set background:true for live coordination, independent work or an explicit background request.'
       )
     }
   }
   if (names.has('WaitAgents'))
     lines.push(
-      `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'}. Timeouts leave workers running.`
+      `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'} using runIds from runs[].runId. Omit timeoutMs to wait for events without polling. Check messages and user corrections before waiting again on pending IDs. Timeouts leave workers running.`
     )
   if (names.has('SendAgent'))
     lines.push(
-      `Steer live workers or resume settled work with ${bridge ? 'agents.send' : 'SendAgent'}.`
+      `Reply to live workers with ${bridge ? 'agents.send' : 'SendAgent'} using runId, message and wait:false. Sending to a settled worker starts another assignment with saved history.`
     )
   if (names.has('StopAgent'))
     lines.push(`Use ${bridge ? 'agents.stop' : 'StopAgent'} to abort or request wrap-up.`)

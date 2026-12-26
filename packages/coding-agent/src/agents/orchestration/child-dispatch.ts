@@ -50,10 +50,13 @@ interface ChildDispatchOptions {
   readonly extraInterceptors?: ToolInterceptors
   readonly toolOverrides?: readonly RegisteredAgentTool[]
   readonly nestedDelegationTools?: readonly RegisteredAgentTool[]
+  readonly messageParent?: RegisteredAgentTool
   readonly dontAsk?: boolean
   readonly disableAutoClassifier?: boolean
   readonly workerObservations: TurnObservations
   readonly parentObservations?: TurnObservations
+  /** Host turn that owns persisted artifacts, distinct from the worker's runId. */
+  readonly observationRunId?: string
   readonly mcpToolCatalog?: readonly McpTool[]
   readonly resolveMcpToolAnnotations?: (
     serverId: string,
@@ -197,7 +200,10 @@ function makeDeniedExecution(
 
 function spillChildToolExecution(
   execution: ToolExecution,
-  options: Pick<ChildDispatchOptions, 'runId' | 'workerObservations' | 'parentObservations'>
+  options: Pick<
+    ChildDispatchOptions,
+    'observationRunId' | 'workerObservations' | 'parentObservations'
+  >
 ): ToolExecution {
   if (execution.result.toolName === 'ReadToolResult') return execution
   const spilled = spillOversizedTextToCas(execution.result.output, {
@@ -205,7 +211,7 @@ function spillChildToolExecution(
     secondaryObservations: options.parentObservations,
     toolName: execution.result.toolName,
     toolCallId: execution.result.toolCallId,
-    runId: options.runId,
+    runId: options.observationRunId,
     kind: execution.result.isError ? 'tool_error' : 'tool_output',
     label: `${execution.result.toolName} tool output`
   })
@@ -368,12 +374,12 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     const childSpillHook = (fullOutput: string) => {
       const handle = options.workerObservations.storeExternal(fullOutput, {
         toolName: 'RunCode',
-        runId: options.runId,
+        runId: options.observationRunId,
         kind: 'code_mode_output'
       })
       options.parentObservations?.storeExternal(fullOutput, {
         toolName: 'RunCode',
-        runId: options.runId,
+        runId: options.observationRunId,
         kind: 'code_mode_output'
       })
       return { handle }
@@ -403,12 +409,18 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     }
   }
 
+  // This worker-local channel never enters the parent registry or the RunCode bridge.
+  if (options.messageParent) {
+    allowedSet.add('MessageParent')
+    workerBoundByName.set('MessageParent', options.messageParent)
+  }
+
   // Schedule the entire batch together so hooks can turn a read into a write
   // barrier even when the next call starts another worker.
   const registry =
     workerBoundByName.size > 0
       ? initialRegistry.createBoundRegistry([...workerBoundByName.values()], {
-          activeToolNames: options.allowedTools,
+          activeToolNames: [...allowedSet],
           approvalMode: effectiveApprovalMode,
           sandboxMode: effectiveSandboxMode,
           dontAsk: options.dontAsk,
@@ -419,7 +431,7 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   // Assemble tool definitions in exact profile order.
   const defByName = new Map(registry.definitions.map((def) => [def.name, def]))
   const definitions: ChatProviderTool[] = []
-  for (const name of options.allowedTools) {
+  for (const name of allowedSet) {
     const def = defByName.get(name)
     if (def) definitions.push(def)
   }
@@ -472,7 +484,7 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
             i,
             makeDeniedExecution(
               rawCall,
-              `Tool "${rawCall.toolName}" is not permitted for subagent role "${options.profile.id}". Allowed tools: ${options.allowedTools.join(', ')}.`
+              `Tool "${rawCall.toolName}" is not permitted for subagent role "${options.profile.id}". Allowed tools: ${[...allowedSet].join(', ')}.`
             )
           )
           continue

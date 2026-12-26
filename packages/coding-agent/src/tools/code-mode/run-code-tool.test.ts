@@ -99,6 +99,39 @@ describe('RunCode unified Code Mode tool', () => {
     await removeTemporaryPaths()
   })
 
+  it('user filters workers when listing a batch in Code Mode, then only matching identities and states appear', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-list-')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Discovery report'), fauxResponse('Verification report')]
+    })
+    const registry = createWorkspaceTools(cwd, { subagents: { provider } })
+    const result = await registry.execute(
+      {
+        toolCallId: 'list',
+        toolName: 'RunCode',
+        input: {
+          code: `
+          const { runs } = await agents.spawn({ agents: [
+            { task: 'Find the entry point' },
+            { role: 'verifier', task: 'Review the tests' }
+          ] })
+          const { runId, workerId } = runs[1]
+          return {
+            runId, workerId,
+            completed: await agents.list({ role: 'verifier', state: 'completed' }),
+            running: await agents.list({ state: 'running' })
+          }
+        `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.result.isError).toBe(false)
+    const { runId, workerId, completed, running } = JSON.parse(result.result.output)
+    expect(running).toEqual([])
+    expect(completed).toEqual([{ runId, workerId, role: 'verifier', state: 'completed' }])
+  })
+
   it('user requests a batch when using Code Mode, then the SDK covers spawning and waiting for any result', async () => {
     const cwd = await createTemporaryWorkspace('mico-code-agent-batch-')
     const provider = createFauxChatProvider({
@@ -141,44 +174,46 @@ describe('RunCode unified Code Mode tool', () => {
     expect(result.trace.details).toMatchObject({ mutatedWorkspace: false })
   })
 
-  it('user mixes writable and read-only workers when batching, then the run is marked as mutating', async () => {
-    const cwd = await createTemporaryWorkspace('mico-code-agent-write-')
-    const coordinator = createAgentPort()
-    coordinator.spawnOperation = () => ({
-      kind: 'delegate-writable',
-      role: 'coder',
-      ownedPaths: ['src/a.ts']
-    })
-    coordinator.spawn = async (input) => ({
-      runs: (input.agents ?? []).map((spec, i) => ({
-        role: spec.role ?? 'explorer',
-        runId: 'r' + i,
-        workerId: 'w' + i,
-        state: 'completed',
-        status: 'settled',
-        delegationDepth: 1
-      }))
-    })
-    const registry = createWorkspaceTools(cwd, {
-      subagents: { coordinator },
-      requestApproval: async () => true
-    })
-    const result = await registry.execute(
-      {
-        toolName: 'RunCode',
-        toolCallId: 'write-batch',
-        input: {
-          code: `return (await agents.spawn({ agents: [
-        { task: 'Review' },
-        { role: 'coder', task: 'Edit', ownedPaths: ['src/a.ts'] }
-      ] })).runs.length`
-        }
-      },
-      new AbortController().signal
-    )
-    expect(result.result.output).toBe('2')
-    expect(result.trace.details).toMatchObject({ mutatedWorkspace: true })
-  })
+  it.each(['array', 'quoted array'])(
+    'user mixes workers when batching with %s, then the run is marked as mutating',
+    async (encoding) => {
+      const cwd = await createTemporaryWorkspace('mico-code-agent-write-')
+      const coordinator = createAgentPort()
+      coordinator.spawnOperation = () => ({
+        kind: 'delegate-writable',
+        role: 'coder',
+        ownedPaths: ['src/a.ts']
+      })
+      coordinator.spawn = async (input) => ({
+        runs: (input.agents ?? []).map((spec, i) => ({
+          role: spec.role ?? 'explorer',
+          runId: 'r' + i,
+          workerId: 'w' + i,
+          state: 'completed',
+          status: 'settled',
+          delegationDepth: 1
+        }))
+      })
+      const registry = createWorkspaceTools(cwd, {
+        subagents: { coordinator },
+        requestApproval: async () => true
+      })
+      const agents = [{ task: 'Review' }, { role: 'coder', task: 'Edit', ownedPaths: ['src/a.ts'] }]
+      const batch = encoding === 'array' ? agents : JSON.stringify(agents)
+      const result = await registry.execute(
+        {
+          toolName: 'RunCode',
+          toolCallId: 'write-batch',
+          input: {
+            code: `return (await agents.spawn({ agents: ${JSON.stringify(batch)} })).runs.length`
+          }
+        },
+        new AbortController().signal
+      )
+      expect(result.result.output).toBe('2')
+      expect(result.trace.details).toMatchObject({ mutatedWorkspace: true })
+    }
+  )
 
   it('user runs RunCode with Bash, store, agents, and spill when invoking TypeScript, then metrics and events emit', async () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-')
