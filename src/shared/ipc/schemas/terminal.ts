@@ -1,4 +1,4 @@
-import { ProjectIdSchema } from '@mico/coding-agent/contracts'
+import { ProjectIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const TERMINAL_SCROLLBACK_MAX_CHARS = 100_000

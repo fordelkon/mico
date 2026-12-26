@@ -1,4 +1,4 @@
-import { ChatDocumentPartSchema, CodeDocumentsMaxTextBytes } from '@mico/coding-agent/contracts'
+import { ChatDocumentPartSchema, CodeDocumentsMaxTextBytes } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const CodeDocumentPartsSchema = z

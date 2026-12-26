@@ -17,7 +17,7 @@ import {
   TurnStartRequestSchema,
   TurnSteerRequestSchema,
   TurnStreamEventSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 import { AppearancePreferenceSchema } from '../data/schemas/preference'
 import {

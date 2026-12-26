@@ -1,4 +1,4 @@
-import { ProjectIdSchema, SessionIdSchema, SessionTitleSchema } from '@mico/coding-agent/contracts'
+import { ProjectIdSchema, SessionIdSchema, SessionTitleSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const CreateSessionRequestSchema = z.object({

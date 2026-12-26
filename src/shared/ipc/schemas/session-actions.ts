@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import { SessionIdSchema } from '@mico/coding-agent/contracts'
+import { SessionIdSchema } from '@mico/protocol/schemas'
 import { SessionPlanStateSchema } from './plan-state'
 
 const id = z.string().trim().min(1).max(512)

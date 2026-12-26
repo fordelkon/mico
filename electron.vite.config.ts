@@ -13,7 +13,7 @@ export default defineConfig({
     },
     build: {
       externalizeDeps: {
-        exclude: ['@mico/ai-providers', '@mico/agent-core', '@mico/coding-agent']
+        exclude: ['@mico/protocol', '@mico/ai-providers', '@mico/agent-core', '@mico/coding-agent']
       },
       rollupOptions: {
         input: {
@@ -25,7 +25,7 @@ export default defineConfig({
   preload: {
     build: {
       externalizeDeps: {
-        exclude: ['@mico/coding-agent']
+        exclude: ['@mico/protocol']
       }
     },
     resolve: {

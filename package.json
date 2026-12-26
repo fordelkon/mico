@@ -49,6 +49,7 @@
     "@mico/agent-core": "workspace:*",
     "@mico/ai-providers": "workspace:*",
     "@mico/coding-agent": "workspace:*",
+    "@mico/protocol": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@vscode/ripgrep": "catalog:",
     "@xterm/addon-fit": "^0.11.0",
@@ -56,7 +57,6 @@
     "ajv": "8.20.0",
     "better-sqlite3": "^13.2.0",
     "dotenv": "^18.0.10",
-    "drizzle-orm": "^0.45.4",
     "node-pty": "1.1.0",
     "zod": "catalog:"
   },
@@ -67,6 +67,7 @@
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@electron/rebuild": "^4.2.1",
     "@lobehub/icons-static-svg": "^1.107.0",
+    "@mico/eval": "workspace:*",
     "@mico/ui": "workspace:*",
     "@oxlint/plugins": "1.98.0",
     "@playwright/test": "^1.66.0",

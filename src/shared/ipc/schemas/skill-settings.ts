@@ -6,7 +6,7 @@ import {
   SkillSourceSchema,
   SkillTrustFindingSchema,
   SkillTrustGradeSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const SkillTrustPolicySchema = z.enum(['reject-only', 'block-unsafe', 'safe-only'])

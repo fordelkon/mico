@@ -7,7 +7,7 @@ import {
   MemoryTaintLevelSchema,
   MemoryTaskPhaseSchema,
   MemoryVerificationStateSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 import { WorkspaceProjectIdSchema } from '../../data/schemas/workspace'
 

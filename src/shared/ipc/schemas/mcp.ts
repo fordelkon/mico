@@ -1,3 +1,4 @@
+import { type McpToolAnnotations, McpToolAnnotationsSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const MAX_MCP_SERVERS = 64
@@ -120,13 +121,6 @@ const McpPlainEnvSchema = z
 
 const McpServerIdSchema = z.uuid()
 const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)
-const McpToolAnnotationsSchema = z.object({
-  title: z.string().max(256).optional(),
-  readOnlyHint: z.boolean(),
-  destructiveHint: z.boolean(),
-  idempotentHint: z.boolean(),
-  openWorldHint: z.boolean()
-})
 const McpToolInputPropertySchema = z.object({
   name: z.string().min(1).max(64),
   type: z.string().min(1).max(64),
@@ -323,7 +317,6 @@ const McpMarketplaceResponseSchema = z.object({
 type McpServer = z.output<typeof McpServerSchema>
 type McpDiscovery = z.output<typeof McpDiscoverySchema>
 type McpSavedServer = z.output<typeof McpServersSchema>[number]
-type McpToolAnnotations = z.output<typeof McpToolAnnotationsSchema>
 type McpToolInputProperty = z.output<typeof McpToolInputPropertySchema>
 type McpToolInputSummary = z.output<typeof McpToolInputSummarySchema>
 type McpSecretHeader = z.output<typeof McpSecretHeaderSchema>

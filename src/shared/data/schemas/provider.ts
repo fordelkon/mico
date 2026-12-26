@@ -1,4 +1,4 @@
-import { ModelEntryIdSchema } from '@mico/coding-agent/contracts'
+import { ModelEntryIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const ProviderIdSchema = z.enum([

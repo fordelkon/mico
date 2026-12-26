@@ -2,7 +2,7 @@ import {
   SessionIdSchema,
   TaskGraphSnapshotSchema,
   TaskProgressSchema
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const MAX_PLAN_CONSTRAINTS = 50

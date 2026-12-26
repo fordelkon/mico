@@ -1,4 +1,4 @@
-import { SessionIdSchema } from '@mico/coding-agent/contracts'
+import { SessionIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const identity = {

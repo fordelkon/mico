@@ -1,0 +1,10 @@
+/**
+ * Root `@mico/protocol` entrypoint — strictly ZERO runtime `zod` imports.
+ * Safe for Electron preload, renderer, browser, and Node consumers.
+ * Import runtime Zod schemas from `@mico/protocol/schemas`.
+ */
+export * from './context-budget'
+export * from './ipc-result'
+export * from './knowledge-safety'
+export * from './tool-presentation'
+export * from './types'

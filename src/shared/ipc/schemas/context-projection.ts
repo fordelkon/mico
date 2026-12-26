@@ -1,15 +1,15 @@
 import {
+  type ContextProjectionArtifactPreview,
   ContextProjectionArtifactPreviewSchema,
+  type ContextProjectionArtifactRequest,
   ContextProjectionArtifactRequestSchema,
+  type ContextProjectionAuxiliaryStep,
   ContextProjectionAuxiliaryStepSchema,
   ContextProjectionDetailRequestSchema,
   ContextProjectionSnapshotSchema,
   ContextProjectionStepSummarySchema,
-  SessionIdSchema,
-  type ContextProjectionArtifactPreview,
-  type ContextProjectionArtifactRequest,
-  type ContextProjectionAuxiliaryStep
-} from '@mico/coding-agent/contracts'
+  SessionIdSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 import { SessionDiagnosticsSchema } from './diagnostics'
 

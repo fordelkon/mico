@@ -21,16 +21,20 @@ export default defineConfig({
         'src/main/**/*.{ts,tsx}',
         'src/renderer/**/*.{ts,tsx}',
         'src/shared/**/*.ts',
+        'packages/protocol/src/**/*.ts',
         'packages/agent-core/src/**/*.ts',
-        'packages/coding-agent/src/**/*.ts'
+        'packages/coding-agent/src/**/*.ts',
+        'packages/eval/src/**/*.ts'
       ],
       reporter: ['text', 'html', 'json-summary'],
       reportOnFailure: true,
       thresholds: { statements: 78, branches: 72, functions: 76, lines: 83 }
     },
     projects: [
+      './packages/protocol/vitest.config.ts',
       './packages/agent-core/vitest.config.ts',
       './packages/coding-agent/vitest.config.ts',
+      './packages/eval/vitest.config.ts',
       {
         extends: true,
         test: {

@@ -1,4 +1,4 @@
-import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/coding-agent/contracts'
+import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const toolGroups = {
