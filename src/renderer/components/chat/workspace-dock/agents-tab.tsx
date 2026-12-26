@@ -22,6 +22,7 @@ function AgentsTab({
 }: AgentsTabProps): React.JSX.Element {
   const rootRef = React.useRef<HTMLDivElement | null>(null)
   const treeListRef = React.useRef<HTMLUListElement | null>(null)
+  const [drafts, setDrafts] = React.useState(() => new Map<string, string>())
 
   const controller = useAgentsTab({
     sessionId,
@@ -79,8 +80,19 @@ function AgentsTab({
     />
   )
 
+  const draftKey = JSON.stringify([sessionId, controller.effectiveSelectedRunId])
   const inspectorPane = (showBackButton: boolean): React.JSX.Element => (
     <AgentsInspectorPane
+      key={controller.effectiveSelectedRunId}
+      composerText={drafts.get(draftKey) ?? ''}
+      onComposerChange={(text) => {
+        setDrafts((current) => {
+          const next = new Map(current)
+          if (text) next.set(draftKey, text)
+          else next.delete(draftKey)
+          return next
+        })
+      }}
       actionBusy={controller.actionBusy}
       activeSubTab={controller.activeInspectorTab}
       bubbledApproval={controller.selectedBubbledApproval}

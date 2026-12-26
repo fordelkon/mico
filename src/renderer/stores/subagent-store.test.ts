@@ -98,6 +98,66 @@ describe('subagent-store', () => {
     resetSubagentStoreForTests()
   })
 
+  it('user receives a terminal update when an old checkpoint is loading, then both readers see the final reply and events', async () => {
+    const run = createRun({ runId: 'race' })
+    const done = { ...run, state: 'completed' as const, updatedAt: 3_000 }
+    const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['getRunDetail']>>>()
+    const finalEvent = createEventRecord({ id: 'done', runId: run.runId })
+    const getRunDetail = vi
+      .fn<AgentsAPI['getRunDetail']>()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue({
+        run: done,
+        events: [finalEvent],
+        hasHistory: true,
+        transcript: [{ kind: 'text', text: 'Final result' }]
+      })
+    stubWindowApi({ agents: { getRunDetail } })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: run.sessionId, run })
+    const first = hydrateSubagentDetail(run.sessionId, run.runId)
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: run.sessionId, run: done })
+    const second = hydrateSubagentDetail(run.sessionId, run.runId, { force: true })
+    pending.resolve({
+      run,
+      events: [],
+      hasHistory: true,
+      transcript: [{ kind: 'text', text: 'Old' }]
+    })
+    expect(await first).toEqual(await second)
+    expect(getRunDetail).toHaveBeenCalledTimes(2)
+    expect(getSubagentDetail(run.sessionId, run.runId)).toMatchObject({
+      run: done,
+      events: [finalEvent],
+      transcript: [{ kind: 'text', text: 'Final result' }]
+    })
+  })
+
+  it('user reads a checkpoint when streaming overlaps replay, then only the already displayed output is cleared', async () => {
+    const run = createRun({ runId: 'stream' })
+    const getRunDetail = vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+      run,
+      events: [],
+      hasHistory: true,
+      transcript: [{ kind: 'text', text: 'Result' }]
+    })
+    stubWindowApi({ agents: { getRunDetail } })
+    const delta = {
+      type: 'subagent.delta',
+      stream: 'output',
+      sessionId: run.sessionId,
+      subagentRunId: run.runId,
+      step: 1,
+      delta: 'Result',
+      timestamp: 1_900
+    } as const
+    const first = hydrateSubagentDetail(run.sessionId, run.runId)
+    applySubagentEvent(delta)
+    expect((await first)?.deltas.output).toBe('')
+    const next = hydrateSubagentDetail(run.sessionId, run.runId, { force: true })
+    applySubagentEvent({ ...delta, timestamp: 2_100 })
+    expect((await next)?.deltas.output).toBe('Result')
+  })
+
   it('user streams coalesced subagent events when a worker runs, then summary avoids rerendering on text deltas', async () => {
     let emitEvent: ((event: SubagentIpcEvent) => void) | null = null
     const onEvent = vi.fn<AgentsAPI['onEvent']>((listener) => {
@@ -266,6 +326,10 @@ describe('subagent-store', () => {
       waitingApprovalCount: 1,
       failedOrPartialCount: 1,
       waitingMergeCount: 1,
+      mergeConflictCount: 0,
+      firstConflictRunId: null,
+      firstMergeRunId: 'merge-1',
+      firstReviewRunId: 'failed-1',
       firstAttentionRunId: 'child-approval'
     })
   })

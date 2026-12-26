@@ -58,7 +58,10 @@ function formatRoleLabel(role: string): string {
   return trimmed[0].toUpperCase() + trimmed.slice(1)
 }
 
-function formatSubagentStateLabel(state: SubagentRunState): string {
+function formatSubagentStateLabel(
+  state: SubagentRunState,
+  worktree?: SubagentWorktreeState
+): string {
   switch (state) {
     case 'queued':
       return 'Queued'
@@ -69,9 +72,9 @@ function formatSubagentStateLabel(state: SubagentRunState): string {
     case 'wrapping_up':
       return 'Wrapping up'
     case 'partial_budget':
-      return 'Partial (budget)'
+      return 'Budget reached'
     case 'waiting_merge':
-      return 'Ready to merge'
+      return worktree === 'conflict' ? 'Merge conflict' : 'Ready to merge'
     case 'completed':
       return 'Completed'
     case 'failed':
@@ -313,11 +316,11 @@ function useAgentsTab({
     void loadSessionSubagents(sessionId)
   }, [active, sessionId])
 
-  // Hydrate detail stream & milestone history whenever the active worker selection changes.
+  // Refresh only at worker checkpoints, never on individual streaming tokens.
   React.useEffect(() => {
     if (!sessionId || !effectiveSelectedRunId || !active) return
-    void hydrateSubagentDetail(sessionId, effectiveSelectedRunId)
-  }, [active, effectiveSelectedRunId, sessionId])
+    void hydrateSubagentDetail(sessionId, effectiveSelectedRunId, { force: true })
+  }, [active, effectiveSelectedRunId, sessionId, selectedRun?.budget.stepsUsed, selectedRun?.state])
 
   // Lazily fetch worktree diff when the Changes sub-tab is active for a worktree-backed worker.
   const hasWorktree = Boolean(selectedRun?.worktree && selectedRun.worktree.state !== 'none')
@@ -630,8 +633,7 @@ function useAgentsTab({
   }, [effectiveSelectedRunId, sessionId])
 
   const activeCount = summary.runningCount + summary.wrappingUpCount + summary.waitingApprovalCount
-  const attentionCount =
-    summary.waitingApprovalCount + summary.waitingMergeCount + summary.failedOrPartialCount
+  const attentionCount = allFlatItems.filter(({ run }) => isRunNeedsAttention(run)).length
 
   const currentFeedback =
     actionFeedback && actionFeedback.runId === effectiveSelectedRunId ? actionFeedback : null

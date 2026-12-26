@@ -90,6 +90,7 @@ import { projectReferences } from './project-references'
 import type { RetainedUserIntentStore } from './retained-intents'
 import { SessionActions } from './session-actions'
 import { SqliteSessionStore } from './sqlite-session-store'
+import { subagentTranscript } from './subagent-transcript'
 import {
   type ApprovalGrantsRepo,
   type CodeModeReplayRepo,
@@ -867,7 +868,19 @@ class SessionHost {
     const history = await this.runtime.subagentRuns.loadWorkerHistory(run.runId)
     return {
       run,
-      events: [...events],
+      events: events.map((event) =>
+        event.kind === 'message_sent' && event.message
+          ? { ...event, message: redactSecrets(event.message).text.slice(0, 4_096) }
+          : event
+      ),
+      transcript: history
+        ? subagentTranscript(
+            history.messages,
+            events.flatMap((event) =>
+              event.kind === 'message_sent' && event.message ? [event.message] : []
+            )
+          )
+        : [],
       hasHistory: history !== null
     }
   }
@@ -954,7 +967,7 @@ class SessionHost {
   }
 
   async resumeSubagent(input: AgentsResumeRequest): Promise<AgentsSteerResponse> {
-    await this.requireOwnedSubagentRun(input.sessionId, input.runId)
+    const run = await this.requireOwnedSubagentRun(input.sessionId, input.runId)
     const outcome = await this.agent.controlSubagent({
       action: 'resume',
       sessionId: input.sessionId,
@@ -965,6 +978,24 @@ class SessionHost {
     })
     if (outcome.action !== 'resume') {
       throw new IpcError('INTERNAL', 'Unexpected subagent resume response.')
+    }
+    if (outcome.result.delivery === 'resumed') {
+      const event: SubagentEventRecord = {
+        id: `evt_${this.createId().slice(0, 12)}`,
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workerId: run.workerId,
+        role: run.role,
+        kind: 'message_sent',
+        message: redactSecrets(input.message).text.slice(0, 4_096),
+        timestamp: Date.now()
+      }
+      try {
+        await this.runtime.subagentRuns.appendEvent(event)
+        this.emitSubagentEvent(run.sessionId, { type: 'event', event })
+      } catch {
+        console.warn('Could not save the follow-up message for the resumed agent.')
+      }
     }
     return this.toSteerResponse(outcome.result)
   }

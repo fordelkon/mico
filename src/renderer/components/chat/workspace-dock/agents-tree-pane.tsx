@@ -12,6 +12,7 @@ import {
   ShieldAlertIcon
 } from 'lucide-react'
 import type * as React from 'react'
+import { formatSubagentSteps } from '../subagent-steps'
 import {
   type AgentsFilterMode,
   type FlattenedAgentTreeItem,
@@ -175,7 +176,7 @@ function AgentsTreePane({
             const selected = run.runId === selectedRunId
             const hasWorktree = Boolean(run.worktree && run.worktree.state !== 'none')
             const headline = run.title?.trim() || run.task.trim() || run.workerId
-            const stateLabel = formatSubagentStateLabel(run.state)
+            const stateLabel = formatSubagentStateLabel(run.state, run.worktree?.state)
 
             return (
               <li
@@ -205,7 +206,7 @@ function AgentsTreePane({
                     onClick={() => onSelectRun(run.runId)}
                     onFocus={() => onFocusRun(run.runId)}
                   >
-                    <div className="flex min-w-0 items-center gap-1.5">
+                    <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
                       <AgentStatusMarker run={run} />
                       <Badge
                         className="h-4.5 px-1.5 text-[10px]"
@@ -220,15 +221,16 @@ function AgentsTreePane({
                       </span>
                     </div>
 
-                    <p className="line-clamp-1 text-xs font-medium text-text-primary wrap-anywhere">
+                    <p className="line-clamp-2 text-[13px] font-medium text-text-primary wrap-anywhere">
                       {headline}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-text-tertiary tabular-nums">
-                      <span>
-                        {run.budget.stepsUsed}/{run.budget.maxSteps} steps
-                      </span>
-                      <span>{formatCompactTokens(run.usage.totalTokens)}</span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-text-secondary tabular-nums">
+                      <span>{formatSubagentSteps(run.budget)}</span>
+                      {run.usage.totalTokens > 0 && (
+                        <span>{formatCompactTokens(run.usage.totalTokens)}</span>
+                      )}
+                      {run.worktree?.diffStat?.filesChanged === 0 && <span>No file changes</span>}
                       {hasWorktree && run.worktree ? (
                         <span
                           className={cn(

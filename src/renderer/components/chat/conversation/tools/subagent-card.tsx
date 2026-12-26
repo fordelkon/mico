@@ -1,5 +1,5 @@
 import { type SubagentRunRecord, type SubagentRunState, toolLabel } from '@mico/protocol'
-import { Badge, Button, Paper, Spinner } from '@mico/ui'
+import { Button, Paper, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import { isRunActive, useSubagentRun, useSubagentsByToolCall } from '@renderer/stores'
 import {
@@ -12,6 +12,7 @@ import {
   ShieldAlertIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { formatSubagentSteps } from '../../subagent-steps'
 import {
   type DecodedSubagentEntry,
   decodeSubagentTrace,
@@ -57,7 +58,7 @@ function formatCardState(
       case 'waiting_merge':
         return { label: 'Ready to merge', tone: 'warning' }
       case 'partial_budget':
-        return { label: 'Partial (budget)', tone: 'warning' }
+        return { label: 'Budget reached', tone: 'warning' }
       case 'timeout':
         return { label: 'Timed out', tone: 'warning' }
       case 'failed':
@@ -131,6 +132,7 @@ interface SubagentCardRowData {
   readonly stepsLabel?: string
   readonly tokensLabel?: string
   readonly filesLabel?: string
+  readonly mergeConflict?: boolean
   readonly snippet?: string
   readonly isError: boolean
 }
@@ -152,13 +154,19 @@ function buildRowFromRecord(
     role: run.role,
     headline,
     state: run.state,
-    stepsLabel: `${run.budget.stepsUsed}/${run.budget.maxSteps} steps`,
+    mergeConflict: run.state === 'waiting_merge' && run.worktree?.state === 'conflict',
+    stepsLabel: formatSubagentSteps(run.budget),
     tokensLabel: run.usage.totalTokens > 0 ? formatCardTokens(run.usage.totalTokens) : undefined,
     filesLabel:
-      filesCount !== undefined && filesCount > 0
-        ? `${filesCount} ${filesCount === 1 ? 'file' : 'files'}`
-        : undefined,
-    snippet: run.error ?? run.summary ?? fallback?.error ?? fallback?.summary,
+      run.worktree?.diffStat?.filesChanged === 0
+        ? 'No file changes'
+        : filesCount !== undefined && filesCount > 0
+          ? `${filesCount} ${filesCount === 1 ? 'file' : 'files'}`
+          : undefined,
+    snippet:
+      run.state === 'timeout'
+        ? `Active time limit reached after ${Math.ceil(run.budget.timeoutMs / 1000)} seconds.`
+        : (run.error ?? run.summary ?? fallback?.error ?? fallback?.summary),
     isError: run.state === 'failed' || Boolean(run.error)
   }
 }
@@ -216,7 +224,12 @@ const SubagentCard = React.memo(function SubagentCard({
 
   const rows = React.useMemo((): readonly SubagentCardRowData[] => {
     if (toolName === 'SpawnAgent' && liveByToolCall.length > 0) {
-      return liveByToolCall.map((run, index) => buildRowFromRecord(run, decoded.entries[index]))
+      return liveByToolCall.map((run) =>
+        buildRowFromRecord(
+          run,
+          decoded.entries.find((entry) => entry.runId === run.runId)
+        )
+      )
     }
     if (liveByPrimaryRun && decoded.entries.length <= 1) {
       return [buildRowFromRecord(liveByPrimaryRun, decoded.entries[0])]
@@ -274,21 +287,20 @@ const SubagentCard = React.memo(function SubagentCard({
             const metaParts = [row.stepsLabel, row.tokensLabel, row.filesLabel].filter(Boolean)
             const inspectRunId = row.runId
             const canInspect = Boolean(inspectRunId && onOpenAgent)
+            const preview = row.snippet
+              ?.trim()
+              .split('\n', 1)[0]
+              ?.replace(/^#{1,6}\s+/, '')
 
             return (
-              <div className="flex flex-col gap-1 py-1.5 first:pt-0 last:pb-0" key={row.key}>
+              <div
+                className="relative flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0"
+                key={row.key}
+              >
                 <div className="flex min-w-0 items-center gap-2">
                   <CardStatusIcon state={row.state} tone={statusInfo.tone} />
-                  <Badge
-                    className="h-4.5 shrink-0 px-1.5 text-[10px]"
-                    ink={false}
-                    size="sm"
-                    variant={row.state === 'waiting_approval' ? 'warning' : 'secondary'}
-                  >
-                    {formatCardRole(row.role)}
-                  </Badge>
                   <span
-                    className="min-w-0 flex-1 truncate font-medium text-text-primary"
+                    className="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium text-text-primary wrap-anywhere"
                     title={row.headline}
                   >
                     {row.headline}
@@ -307,11 +319,12 @@ const SubagentCard = React.memo(function SubagentCard({
                               : 'text-text-tertiary'
                     )}
                   >
-                    {statusInfo.label}
+                    {row.mergeConflict ? 'Merge conflict' : statusInfo.label}
                   </span>
                   {canInspect && inspectRunId && onOpenAgent ? (
                     <Button
-                      className="h-6 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
+                      className="static h-6 shrink-0 gap-1 px-1.5 text-[11px] text-text-secondary after:absolute after:inset-0 hover:text-text-primary"
+                      title={`Open conversation · ${row.headline}`}
                       ink={false}
                       size="xs"
                       type="button"
@@ -324,24 +337,23 @@ const SubagentCard = React.memo(function SubagentCard({
                   ) : null}
                 </div>
 
-                {(metaParts.length > 0 || row.snippet) && (
-                  <div className="flex min-w-0 items-center gap-2 pl-5.5 text-[11px] text-text-tertiary">
-                    {metaParts.length > 0 ? (
-                      <span className="shrink-0 tabular-nums">{metaParts.join(' · ')}</span>
-                    ) : null}
-                    {row.snippet ? (
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 truncate',
-                          row.isError ? 'text-destructive' : 'text-text-secondary'
-                        )}
-                        title={row.snippet}
-                      >
-                        {row.snippet}
-                      </span>
-                    ) : null}
-                  </div>
-                )}
+                <div className="min-w-0 pl-5.5 text-xs text-text-tertiary">
+                  <span>{formatCardRole(row.role)}</span>
+                  {metaParts.length > 0 && (
+                    <span className="tabular-nums"> · {metaParts.join(' · ')}</span>
+                  )}
+                  {preview ? (
+                    <span
+                      className={cn(
+                        'mt-0.5 wrap-anywhere',
+                        row.isError || !canInspect ? 'line-clamp-2' : 'line-clamp-1',
+                        row.isError ? 'text-destructive' : 'text-text-secondary'
+                      )}
+                    >
+                      {preview.length > 220 ? preview.slice(0, 220) + '…' : preview}
+                    </span>
+                  ) : null}
+                </div>
               </div>
             )
           })}

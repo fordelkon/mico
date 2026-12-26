@@ -148,6 +148,22 @@ describe('Agents IPC schemas', () => {
     })
   })
 
+  it('user replays a worker when transcript parts include provider metadata, then IPC rejects the private fields', () => {
+    const detail = {
+      run: SAMPLE_RUN,
+      events: [],
+      hasHistory: true,
+      transcript: [{ kind: 'reasoning', text: 'Public summary' }]
+    }
+    expect(AgentsGetRunDetailResponseSchema.parse(detail)).toEqual(detail)
+    expect(
+      AgentsGetRunDetailResponseSchema.safeParse({
+        ...detail,
+        transcript: [{ ...detail.transcript[0], providerMetadata: { signature: 'opaque' } }]
+      }).success
+    ).toBe(false)
+  })
+
   it('user steers, wraps up, aborts, or resumes a subagent when validating control IPC schemas, then strict boundaries enforce inputs', () => {
     expect(
       AgentsSteerRequestSchema.parse({

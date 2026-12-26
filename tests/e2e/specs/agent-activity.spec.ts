@@ -7,7 +7,7 @@ import { selectWorkspace } from '../utils/workspace'
 test('user reviews parallel research, handoff, and a read chain when restarting, then findings and filtered output persist', async ({
   app,
   provider
-}) => {
+}, testInfo) => {
   const page = app.window
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await selectWorkspace(app)
@@ -65,7 +65,11 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await inspect.focus()
   await page.keyboard.press('Enter')
   const inspector = page.getByRole('complementary', { name: 'Workspace inspector' })
-  await expect(inspector.getByRole('region', { name: 'Agent summary' })).toContainText('index.ts')
+  const conversation = inspector.getByRole('region', { name: 'Agent conversation' })
+  await expect(conversation).toContainText('Session loading starts in sessions.ts.')
+  await expect(conversation).toContainText('index.ts')
+  expect(await conversation.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('agent-conversation.png'), scale: 'css' })
   expect(await tasks.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
   await page.keyboard.press('Escape')
   await expect(inspector).toBeHidden()

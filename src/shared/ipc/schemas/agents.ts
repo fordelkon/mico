@@ -33,9 +33,17 @@ const AgentsGetRunDetailRequestSchema = z.strictObject({
   afterTimestamp: z.number().int().nonnegative().optional()
 })
 
+const SubagentTranscriptPartSchema = z.strictObject({
+  kind: z.enum(['text', 'reasoning', 'tool', 'instruction']),
+  text: z.string().max(32_768),
+  isError: z.boolean().optional()
+})
+type SubagentTranscriptPart = z.output<typeof SubagentTranscriptPartSchema>
+
 const AgentsGetRunDetailResponseSchema = z.strictObject({
   run: SubagentRunRecordSchema,
   events: z.array(SubagentEventRecordSchema),
+  transcript: z.array(SubagentTranscriptPartSchema).max(200).optional(),
   hasHistory: z.boolean()
 })
 
@@ -234,6 +242,7 @@ export {
   SubagentUpsertFrameSchema
 }
 export type {
+  SubagentTranscriptPart,
   AgentsAbortRequest,
   AgentsDiscardWorktreeRequest,
   AgentsDiscardWorktreeResponse,

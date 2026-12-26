@@ -1,3 +1,4 @@
+import { redactSecrets } from '@mico/coding-agent'
 import { IpcError, type SubagentStreamEvent } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { SubagentIpcEvent } from '@shared/ipc/schemas/agents'
@@ -61,7 +62,10 @@ function toSubagentIpcEvent(
       return {
         type: 'subagent.event',
         sessionId,
-        event: event.event
+        event:
+          event.event.kind === 'message_sent' && event.event.message
+            ? { ...event.event, message: redactSecrets(event.event.message).text.slice(0, 4_096) }
+            : event.event
       }
     case 'output_delta':
       return {

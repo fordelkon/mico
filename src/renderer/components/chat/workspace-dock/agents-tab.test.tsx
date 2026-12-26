@@ -81,6 +81,58 @@ describe('AgentsTab', () => {
     resetSubagentStoreForTests()
   })
 
+  it('user reopens a worker when a transcript exists, then chat formatting and thought controls replay without duplicating the report', async () => {
+    const user = userEvent.setup()
+    const run = createRun({ runId: 'replay', state: 'completed', summary: '**Ready**' })
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run,
+          events: [],
+          hasHistory: true,
+          transcript: [
+            { kind: 'reasoning', text: 'Checking the result' },
+            { kind: 'tool', text: 'Read' },
+            { kind: 'text', text: '**Ready**' }
+          ]
+        })
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(await chat.findByText('Read')).toBeVisible()
+    expect(chat.getAllByText('Ready')).toHaveLength(1)
+    const copyButtons = chat.getAllByRole('button', { name: 'Copy message' })
+    await user.click(copyButtons[copyButtons.length - 1])
+    expect(await navigator.clipboard.readText()).toBe('**Ready**')
+    const thought = chat.getByRole('button', { name: 'Thought' })
+    await user.click(thought)
+    expect(thought).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('user reviews a timeout when the worker has no saved history, then the time limit is readable and resuming is disabled', async () => {
+    const run = createRun({
+      runId: 'timeout',
+      state: 'timeout',
+      error: 'Timed out after 120000ms.'
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run,
+          events: [],
+          hasHistory: false
+        })
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    expect(await screen.findByText('The agent reached its 2m active time limit.')).toBeVisible()
+    expect(screen.getByText('Timed out after 120000ms.')).not.toBeVisible()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled()
+  })
+
   it('user opens Agents tab when dock is wide versus narrow, then adaptive Split View and Push Mode navigation work', async () => {
     const user = userEvent.setup()
     const explorerRun = createRun({ runId: 'run-1', title: 'Audit router', state: 'running' })
@@ -110,6 +162,7 @@ describe('AgentsTab', () => {
     expect(await screen.findByRole('tree', { name: 'Subagents' })).toBeVisible()
     // Split view auto-selects the top attention/active worker and renders the right inspector pane.
     expect(await screen.findByText('Inspect module for run-1')).toBeVisible()
+    await user.type(screen.getByRole('textbox', { name: 'Steer agent' }), 'Check routes')
 
     // Switch to narrow Push Mode (< 600px): shows list when selection is cleared, then pushes detail with Back button.
     act(() => {
@@ -121,10 +174,13 @@ describe('AgentsTab', () => {
 
     await user.click(screen.getByRole('button', { name: /Draft plan/ }))
     expect(await screen.findByText('Plan ready.')).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Resume agent with follow-up' })).toHaveValue('')
     const backButton = screen.getByRole('button', { name: 'Back to agents list' })
     expect(backButton).toBeVisible()
     await user.click(backButton)
     expect(screen.getByRole('tree', { name: 'Subagents' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Audit router/ }))
+    expect(screen.getByRole('textbox', { name: 'Steer agent' })).toHaveValue('Check routes')
   })
 
   it('user filters attention items and cycles siblings when depth-2 workers exist, then ordering and [ / ] shortcuts switch selection', async () => {
@@ -272,8 +328,10 @@ describe('AgentsTab', () => {
     })
 
     // Steer the running worker.
-    await user.type(screen.getByRole('textbox', { name: 'Steer agent' }), 'Check edge cases')
-    await user.click(screen.getByRole('button', { name: 'Steer' }))
+    const input = screen.getByRole('textbox', { name: 'Steer agent' })
+    await user.type(input, 'Check edge cases{Shift>}{Enter}{/Shift}')
+    expect(steer).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
     expect(steer).toHaveBeenCalledWith({
       sessionId: 'session-1',
       runId: 'run-live',
@@ -370,8 +428,7 @@ describe('AgentsTab', () => {
       screen.getByRole('textbox', { name: 'Resume agent with follow-up' }),
       'Add unit tests'
     )
-    const submitButtons = screen.getAllByRole('button', { name: 'Resume' })
-    await user.click(submitButtons[submitButtons.length - 1])
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
     expect(resume).toHaveBeenCalledWith({
       sessionId: 'session-1',
       runId: 'coder-1',

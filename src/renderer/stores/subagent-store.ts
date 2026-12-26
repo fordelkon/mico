@@ -18,7 +18,8 @@ import type {
   AgentsWorktreeDiffResponse,
   AgentsWrapUpRequest,
   SubagentDeltaStream,
-  SubagentIpcEvent
+  SubagentIpcEvent,
+  SubagentTranscriptPart
 } from '@shared/ipc/schemas/agents'
 import * as React from 'react'
 
@@ -41,6 +42,7 @@ type SubagentDetailEntry = {
   readonly runId: string
   readonly run: SubagentRunRecord | null
   readonly events: readonly SubagentEventRecord[]
+  readonly transcript?: readonly SubagentTranscriptPart[]
   readonly deltas: SubagentDetailDeltas
   readonly hasHistory: boolean
   readonly loading: boolean
@@ -67,7 +69,11 @@ type SubagentSessionSummary = {
   readonly waitingApprovalCount: number
   readonly failedOrPartialCount: number
   readonly waitingMergeCount: number
+  readonly mergeConflictCount: number
+  readonly firstConflictRunId: string | null
   readonly firstAttentionRunId: string | null
+  readonly firstMergeRunId: string | null
+  readonly firstReviewRunId: string | null
 }
 
 type SubagentTreeNode = {
@@ -94,7 +100,11 @@ const EMPTY_SUBAGENT_SUMMARY: SubagentSessionSummary = Object.freeze({
   waitingApprovalCount: 0,
   failedOrPartialCount: 0,
   waitingMergeCount: 0,
-  firstAttentionRunId: null
+  mergeConflictCount: 0,
+  firstConflictRunId: null,
+  firstAttentionRunId: null,
+  firstMergeRunId: null,
+  firstReviewRunId: null
 })
 
 const EMPTY_TREE: readonly SubagentTreeNode[] = Object.freeze([])
@@ -212,6 +222,10 @@ function computeSessionSummary(
   let waitingApprovalCount = 0
   let failedOrPartialCount = 0
   let waitingMergeCount = 0
+  let mergeConflictCount = 0
+  let firstConflictRunId: string | null = null
+  let firstMergeRunId: string | null = null
+  let firstReviewRunId: string | null = null
   let firstAttentionRun: SubagentRunRecord | null = null
   let firstAttentionTier = Number.POSITIVE_INFINITY
 
@@ -228,9 +242,16 @@ function computeSessionSummary(
       run.state === 'timeout'
     ) {
       failedOrPartialCount += 1
+      firstReviewRunId ??= run.runId
     }
     if (isRunWaitingMerge(run)) {
-      waitingMergeCount += 1
+      if (run.worktree?.state === 'conflict') {
+        mergeConflictCount += 1
+        firstConflictRunId ??= run.runId
+      } else {
+        waitingMergeCount += 1
+        firstMergeRunId ??= run.runId
+      }
     }
 
     const tier = getRunAttentionTier(run)
@@ -256,6 +277,10 @@ function computeSessionSummary(
     waitingApprovalCount,
     failedOrPartialCount,
     waitingMergeCount,
+    mergeConflictCount,
+    firstConflictRunId,
+    firstMergeRunId,
+    firstReviewRunId,
     firstAttentionRunId: firstAttentionRun ? firstAttentionRun.runId : null
   })
 }
@@ -268,6 +293,10 @@ function areSummariesEqual(left: SubagentSessionSummary, right: SubagentSessionS
     left.waitingApprovalCount === right.waitingApprovalCount &&
     left.failedOrPartialCount === right.failedOrPartialCount &&
     left.waitingMergeCount === right.waitingMergeCount &&
+    left.mergeConflictCount === right.mergeConflictCount &&
+    left.firstConflictRunId === right.firstConflictRunId &&
+    left.firstMergeRunId === right.firstMergeRunId &&
+    left.firstReviewRunId === right.firstReviewRunId &&
     left.firstAttentionRunId === right.firstAttentionRunId
   )
 }
@@ -651,7 +680,7 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
       const hydrated = detailsByRunId.get(event.subagentRunId)
       if (!hydrated) return
       const nextDeltas = applyDeltaToDeltas(
-        hydrated.deltas,
+        event.step !== hydrated.deltas.lastStep ? EMPTY_DELTAS : hydrated.deltas,
         event.stream,
         event.delta,
         event.step,
@@ -781,6 +810,7 @@ function hydrateSubagentDetail(
     runId,
     run: cachedRun,
     events: existing?.events ?? EMPTY_EVENTS,
+    transcript: existing?.transcript,
     deltas: existing?.deltas ?? EMPTY_DELTAS,
     hasHistory: existing?.hasHistory ?? false,
     loading: true,
@@ -797,17 +827,52 @@ function hydrateSubagentDetail(
     payload.eventLimit = options.eventLimit
   }
 
-  const request = getDetailApi(payload)
+  // A terminal snapshot can arrive while the previous checkpoint is loading. Share the
+  // request, but re-read if it missed a transition that happened during that read.
+  const readCheckpoint = async () => {
+    let before = cachedRun
+    while (true) {
+      const response = await getDetailApi(payload)
+      const current = runsBySession.get(sessionId)?.get(runId)
+      if (
+        !current ||
+        current === before ||
+        current.updatedAt < response.run.updatedAt ||
+        (current.state === response.run.state &&
+          current.budget.stepsUsed === response.run.budget.stepsUsed)
+      ) {
+        return response
+      }
+      before = current
+    }
+  }
+  const request = readCheckpoint()
     .then(
       (response) => {
-        upsertRunRecord(sessionId, response.run)
         const latest = detailsByRunId.get(runId)
+        const current = runsBySession.get(sessionId)?.get(runId)
+        const run = current && current.updatedAt > response.run.updatedAt ? current : response.run
+        if (run === response.run) upsertRunRecord(sessionId, run)
+        const deltas = latest?.deltas ?? EMPTY_DELTAS
+        const tail = response.transcript?.at(-1)
+        const output = deltas.text + deltas.output
+        // Stream steps count previously completed requests. A delta can also belong to
+        // the next request, even if the last known step number has not advanced yet.
+        const replayed =
+          response.transcript?.length &&
+          deltas.updatedAt <= response.run.updatedAt &&
+          (deltas.lastStep < response.run.budget.stepsUsed ||
+            (deltas.lastStep === response.run.budget.stepsUsed &&
+              tail?.kind === 'text' &&
+              tail.text === output &&
+              response.transcript.length > (latest?.transcript?.length ?? 0)))
         const nextEntry: SubagentDetailEntry = Object.freeze({
           sessionId,
           runId,
-          run: response.run,
+          run,
           events: Object.freeze([...response.events]),
-          deltas: latest?.deltas ?? EMPTY_DELTAS,
+          transcript: response.transcript,
+          deltas: replayed ? EMPTY_DELTAS : deltas,
           hasHistory: response.hasHistory,
           loading: false,
           loaded: true,
@@ -966,6 +1031,7 @@ function loadSubagentWorktreeDiff(
     runId,
     run: cachedRun,
     events: existing?.events ?? EMPTY_EVENTS,
+    transcript: existing?.transcript,
     deltas: existing?.deltas ?? EMPTY_DELTAS,
     hasHistory: existing?.hasHistory ?? false,
     loading: existing?.loading ?? false,

@@ -20,14 +20,15 @@ function SubagentsStatusBar({
     Boolean(conversationId) &&
     (summary.waitingApprovalCount > 0 ||
       activeCount > 0 ||
+      summary.mergeConflictCount > 0 ||
       summary.waitingMergeCount > 0 ||
       summary.failedOrPartialCount > 0)
 
   if (!hasVisibleStatus) return null
 
-  const openAttentionTarget = (): void => {
-    if (summary.firstAttentionRunId) {
-      onOpenAgent(summary.firstAttentionRunId)
+  const openTarget = (runId: string | null): void => {
+    if (runId) {
+      onOpenAgent(runId)
     } else {
       onOpenAgentsTab()
     }
@@ -53,7 +54,7 @@ function SubagentsStatusBar({
             size="xs"
             type="button"
             variant="ghost"
-            onClick={openAttentionTarget}
+            onClick={() => openTarget(summary.firstAttentionRunId)}
           >
             <ShieldAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="tabular-nums">
@@ -89,6 +90,20 @@ function SubagentsStatusBar({
           </Button>
         ) : null}
 
+        {summary.mergeConflictCount > 0 && (
+          <Button
+            className="h-6 gap-1.5 rounded-full px-2 text-xs font-medium text-warning hover:bg-warning-surface/65"
+            ink={false}
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={() => openTarget(summary.firstConflictRunId)}
+          >
+            <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            {summary.mergeConflictCount}{' '}
+            {summary.mergeConflictCount === 1 ? 'merge conflict' : 'merge conflicts'}
+          </Button>
+        )}
         {summary.waitingMergeCount > 0 ? (
           <Button
             className="h-6 gap-1.5 rounded-full px-2 text-xs font-medium text-brand hover:bg-brand-surface/55"
@@ -96,7 +111,7 @@ function SubagentsStatusBar({
             size="xs"
             type="button"
             variant="ghost"
-            onClick={openAttentionTarget}
+            onClick={() => openTarget(summary.firstMergeRunId)}
           >
             <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="tabular-nums">
@@ -106,17 +121,14 @@ function SubagentsStatusBar({
           </Button>
         ) : null}
 
-        {summary.failedOrPartialCount > 0 &&
-        summary.waitingApprovalCount === 0 &&
-        activeCount === 0 &&
-        summary.waitingMergeCount === 0 ? (
+        {summary.failedOrPartialCount > 0 ? (
           <Button
             className="h-6 gap-1.5 rounded-full px-2 text-xs font-medium text-warning hover:bg-warning-surface/65"
             ink={false}
             size="xs"
             type="button"
             variant="ghost"
-            onClick={openAttentionTarget}
+            onClick={() => openTarget(summary.firstReviewRunId)}
           >
             <AlertTriangleIcon aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="tabular-nums">
