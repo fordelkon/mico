@@ -441,7 +441,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             </div>
           )}
         </div>
-        <p className="text-xs leading-relaxed text-text-secondary wrap-anywhere">
+      </div>
+      <div
+        aria-label="Approval details"
+        className="max-h-[min(18rem,32vh)] space-y-2 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+        role="region"
+        tabIndex={0}
+      >
+        <p className="text-sm leading-relaxed text-text-secondary wrap-anywhere">
           {permission.reason}
         </p>
         {classifierRationale && classifierRationale !== permission.reason && (
@@ -461,24 +468,23 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             </span>
           </p>
         )}
+        <ToolPermissionDetails
+          draftText={draftText}
+          editLanguage={editLanguage}
+          editPreviews={editPreviews}
+          editing={editing}
+          input={input}
+          isBashEdit={isBashEdit}
+          onCancelEdit={cancelEdit}
+          onDraftChange={(value) => {
+            setDraftText(value)
+            if (editError) setEditError(null)
+          }}
+          onSubmitModified={submitModified}
+          permission={permission}
+          submitting={submitting}
+        />
       </div>
-
-      <ToolPermissionDetails
-        draftText={draftText}
-        editLanguage={editLanguage}
-        editPreviews={editPreviews}
-        editing={editing}
-        input={input}
-        isBashEdit={isBashEdit}
-        onCancelEdit={cancelEdit}
-        onDraftChange={(value) => {
-          setDraftText(value)
-          if (editError) setEditError(null)
-        }}
-        onSubmitModified={submitModified}
-        permission={permission}
-        submitting={submitting}
-      />
 
       {!editing && (
         <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-text-secondary">

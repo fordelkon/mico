@@ -57,6 +57,41 @@ type ChatMessageProps = {
   showActions?: boolean
 }
 
+// Keep long pasted logs from pushing the response out of view. Render a plain
+// excerpt so a partial code fence or link never becomes interactive Markdown.
+function UserMessageText({ text }: { text: string }): React.JSX.Element {
+  const [expanded, setExpanded] = React.useState(false)
+  const contentId = React.useId()
+  const long = text.length > 1200 || text.split('\n', 13).length > 12
+  return (
+    <>
+      <div id={contentId} data-testid="answer-content">
+        {long && !expanded ? (
+          <div className="line-clamp-6 whitespace-pre-wrap wrap-anywhere">
+            {text.slice(0, 1200)}
+          </div>
+        ) : (
+          <MessageText isStreaming={false} text={text} />
+        )}
+      </div>
+      {long && (
+        <Button
+          aria-controls={contentId}
+          aria-expanded={expanded}
+          className="-ml-1.5 mt-1 h-7 px-1.5 text-xs text-inherit underline-offset-4 hover:underline"
+          ink={false}
+          onClick={() => setExpanded(!expanded)}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          {expanded ? 'Show less' : 'Show full message'}
+        </Button>
+      )}
+    </>
+  )
+}
+
 function ChatMessageComponent({
   message,
   sessionId,
@@ -225,9 +260,7 @@ function ChatMessageComponent({
             className="[--ll-paper-shade:var(--chat-user)] *:data-[slot=bubble-content]:bg-chat-user *:data-[slot=bubble-content]:text-chat-user-foreground *:data-[slot=bubble-content]:data-ink-ready:bg-transparent"
           >
             <BubbleContent className="rounded-(--radius-message) border-0 px-(--chat-bubble-px,1.125rem) py-(--chat-bubble-py,0.6875rem) text-[length:clamp(0.875rem,calc(var(--chat-reply-size,15.5px)*0.96),1.125rem)] leading-[1.6]">
-              <div data-testid="answer-content">
-                <MessageText isStreaming={isStreaming} text={text} />
-              </div>
+              <UserMessageText key={message.id} text={text} />
             </BubbleContent>
           </Bubble>
         ) : null}

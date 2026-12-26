@@ -116,12 +116,7 @@ function ToolPermissionDetails({
   onSubmitModified
 }: ToolPermissionDetailsProps): React.JSX.Element {
   return (
-    <div
-      aria-label="Approval details"
-      className="max-h-[min(14rem,26vh)] space-y-2 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
-      role="region"
-      tabIndex={0}
-    >
+    <div className="space-y-2">
       {permission.mcp ? (
         <div className="space-y-0.5 px-0.5 wrap-anywhere text-xs">
           <p className="text-text-secondary">

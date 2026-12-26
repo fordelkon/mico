@@ -212,9 +212,11 @@ function ChatComposer({
       ? onSteer
         ? 'Queue a follow-up or steer this reply.'
         : 'Queue a follow-up for the next turn.'
-      : hasSkills
-        ? 'Use / for commands, $ for skills.'
-        : 'Use / for commands.'
+      : canAddProject
+        ? 'Ask a question or describe a task.'
+        : hasSkills
+          ? 'Use / for commands, $ for skills.'
+          : 'Use / for commands.'
 
   const submit = (): void => {
     void draftActions.submit({
@@ -343,9 +345,9 @@ function ChatComposer({
           hasDraftText={Boolean(draft.text)}
           hasSkills={hasSkills}
           onAddProject={onAddProject}
-          onInsertSkillTrigger={() => {
+          onInsertTrigger={(trigger) => {
             textareaRef.current?.focus()
-            insertTextareaText('$')
+            insertTextareaText(trigger)
           }}
           onProjectSelected={onProjectSelected}
           onProjectsRefresh={onProjectsRefresh}

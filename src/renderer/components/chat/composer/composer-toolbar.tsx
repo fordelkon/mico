@@ -32,7 +32,7 @@ type ComposerProjectBarProps = {
   onAddProject?: () => Promise<void>
   onProjectSelected?: (project: WorkspaceProject) => void
   onProjectsRefresh?: () => Promise<void>
-  onInsertSkillTrigger: () => void
+  onInsertTrigger: (trigger: '/' | '$') => void
 }
 
 function ComposerProjectBar({
@@ -47,39 +47,51 @@ function ComposerProjectBar({
   onAddProject,
   onProjectSelected,
   onProjectsRefresh,
-  onInsertSkillTrigger
+  onInsertTrigger
 }: ComposerProjectBarProps): React.JSX.Element | null {
   if (!canAddProject) return null
 
   return (
     // The workspace control lives above the input surface as its own
     // row; existing conversations keep theirs in the conversation header.
-    <div className="mb-2 flex min-w-0 items-center gap-2">
-      <ProjectSelector
-        appearance="pill"
-        canAddProject={canAddProject}
-        disabled={configurationDisabled}
-        onAddProject={onAddProject}
-        onProjectSelected={onProjectSelected}
-        onProjectsRefresh={onProjectsRefresh}
-        projectId={projectId}
-        projectLabel={projectLabel}
-        projectPath={projectPath}
-        projects={projects}
-      />
-      {hasSkills && !hasDraftText && (
-        <Button
-          className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+    <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 max-w-full items-center gap-1 text-xs text-text-secondary">
+        {projectLabel && <span className="shrink-0">Working in</span>}
+        <ProjectSelector
+          appearance="pill"
+          canAddProject={canAddProject}
           disabled={configurationDisabled}
-          ink={false}
-          onClick={onInsertSkillTrigger}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <span aria-hidden="true">$</span>
-          Skills
-        </Button>
+          onAddProject={onAddProject}
+          onProjectSelected={onProjectSelected}
+          onProjectsRefresh={onProjectsRefresh}
+          projectId={projectId}
+          projectLabel={projectLabel}
+          projectPath={projectPath}
+          projects={projects}
+        />
+      </div>
+      {!hasDraftText && (
+        <div className="ml-auto flex flex-wrap items-center">
+          {(['/', '$'] as const).map((trigger) =>
+            trigger === '$' && !hasSkills ? null : (
+              <Button
+                key={trigger}
+                className="h-7 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                disabled={configurationDisabled}
+                ink={false}
+                onClick={() => onInsertTrigger(trigger)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <span aria-hidden="true" className="font-mono text-text-tertiary">
+                  {trigger}
+                </span>
+                {trigger === '/' ? 'Commands' : 'Skills'}
+              </Button>
+            )
+          )}
+        </div>
       )}
     </div>
   )

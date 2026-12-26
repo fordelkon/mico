@@ -25,6 +25,25 @@ function renderAssistantMessage(
 }
 
 describe('ChatMessage', () => {
+  it('user copies a request when pasted logs are collapsed, then the clipboard receives the full message', async () => {
+    const user = userEvent.setup()
+    const text = 'Repeated log entry\n'.repeat(80) + 'Final question'
+    render(
+      <ChatMessage
+        isStreaming={false}
+        message={{ id: 'logs', role: 'user', parts: [{ type: 'text', text }] }}
+      />
+    )
+    const toggle = screen.getByRole('button', { name: 'Show full message' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(await navigator.clipboard.readText()).toBe(text)
+    await user.click(toggle)
+    expect(screen.getByTestId('answer-content')).toHaveTextContent('Final question')
+    await user.click(screen.getByRole('button', { name: 'Show less' }))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('user copies a message when clipboard access fails, then a retry replaces the error with confirmation', async () => {
     const user = userEvent.setup()
     // Model a temporary failure at the browser clipboard boundary.

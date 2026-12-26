@@ -203,6 +203,20 @@ function renderWorkspaceComposer(
 }
 
 describe('ChatComposer', () => {
+  it('user opens commands when drafting a new chat, then the draft receives focus without sending', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn<typeof props.onSend>()
+    renderWorkspaceComposer({ projectLabel: 'Project one', onSend })
+    const field = screen.getByRole('textbox', { name: 'Message' })
+    expect(field).toHaveAccessibleDescription('Ask a question or describe a task.')
+    await user.click(screen.getByRole('button', { name: 'Commands' }))
+    expect(field).toHaveFocus()
+    expect(field).toHaveValue('/')
+    expect(await screen.findByRole('option', { name: /\/context/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Commands' })).not.toBeInTheDocument()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('user starts without models when setup is available, then configuring a provider preserves the draft', async () => {
     const user = userEvent.setup()
     const configure = vi.fn<() => void>()

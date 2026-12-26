@@ -389,7 +389,7 @@ function ChatMain({
             className={
               contextReport
                 ? 'flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-4'
-                : 'flex min-h-0 flex-[0.9_1_auto] flex-col items-center overflow-y-auto px-4'
+                : 'flex min-h-0 flex-[0.9_1_auto] flex-col items-center overflow-y-auto px-4 sm:px-6'
             }
           >
             <div className="mt-auto w-full">
