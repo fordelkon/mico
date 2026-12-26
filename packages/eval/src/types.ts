@@ -9,6 +9,7 @@ import type {
   LocalBashSandboxMode,
   McpTool,
   PromptPreset,
+  SubagentWiringOptions,
   ToolProfile,
   VerdictReceipt
 } from '@mico/coding-agent'
@@ -70,6 +71,8 @@ interface EvalTrajectoryCheckResult {
 /** Subagent orchestration configuration forwarded to `createAgentSession(...)`. */
 interface EvalSubagentOptions {
   readonly enabled: boolean
+  readonly foregroundOnly?: boolean
+  readonly turnLimits?: SubagentWiringOptions['turnLimits']
   readonly maxDelegationDepth?: number
   readonly maxActiveWorkers?: number
   readonly allowFork?: boolean
@@ -202,6 +205,8 @@ interface EvalGradingResult {
 }
 
 interface EvalTrialMetrics {
+  /** Unique worker runs and peak overlapping active runs, including Code Mode delegation. */
+  readonly delegation?: { readonly runs: number; readonly peakActive: number }
   readonly durationMs: number
   readonly ttftMs: number | null
   readonly steps: number

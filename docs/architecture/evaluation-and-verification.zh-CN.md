@@ -182,7 +182,7 @@ pnpm test:e2e --project=electron
 
 ### 本地复现配对 A/B 评测
 
-沿用上文的服务商配置。从下表选择套件（全部编程样例池共含 **36 个独立场景**；`baseline-diagnostic` 与 `paired-ab` 共享 10 个基础 + 进阶样例），可通过 `--scenarios` 指定逗号分隔的[编程样例 ID](../../packages/eval/src/scenarios/index.ts)。短探针名仅适用于 `context-live`。
+沿用上文的服务商配置。从下表选择套件（全部编程样例池共含 **39 个独立场景**；`baseline-diagnostic` 与 `paired-ab` 共享 10 个基础 + 进阶样例），可通过 `--scenarios` 指定逗号分隔的[编程样例 ID](../../packages/eval/src/scenarios/index.ts)。短探针名仅适用于 `context-live`。
 
 ```sh
 pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000 --pricing auto --out-dir test-results/paired
@@ -203,6 +203,7 @@ pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --
 | `fault-injection` | 2 | [确定性工具故障注入](../../packages/eval/src/scenarios/fault-injection.ts)（`fault-transient-io-retry` 的 `fail_first` EIO + `fault-implicit-truncated-output` 的 `truncated_output`），由 `AgentProbe` 的 Exercised Gate 强制校验（跳过注入记为 `fault_not_exercised`）。 |
 | `stamina-curve` | 1 | [12 回合增量特性演进](../../packages/eval/src/scenarios/stamina-curve.ts)（`stamina-12turn-ledger-api`），含第 1 回合只读审计、第 3/6/9 回合定时压缩、冻结契约 `src/frozen-schema.mjs` 与累计回归测试。 |
 | `multi-agent` | 6 | [子智能体编排](../../packages/eval/src/scenarios/multi-agent.ts)覆盖批量派发、预算收尾与恢复、工作树、深度限制、后台控制与 RunCode 桥接。 |
+| `auto-multi-agent` | 3 | [局部、独立和串行任务](../../packages/eval/src/scenarios/auto-multi-agent.ts)均不提示分派。对照单体与最多两个前台工作者。`metrics.delegation` 单独记录去重运行数与活跃峰值，功能评分独立。这是收费套件。 |
 | `code-mode` | 4 | [代码模式](../../packages/eval/src/scenarios/code-mode.ts)覆盖 SDK 与并行读取、嵌套编辑与存储、MCP 重放及工作线程中断。这是收费套件。 |
 
 ### 五层评测架构

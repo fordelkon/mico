@@ -492,6 +492,7 @@ function trialMetrics(
     crossTurnStep1CacheHitRate,
     cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
     estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, pricing),
+    ...(run.delegation && { delegation: run.delegation }),
     activeSandbox: run.activeSandbox,
     networkIsolated: run.networkIsolated,
     ...(run.contextBuckets !== null && { contextBuckets: run.contextBuckets }),
@@ -1502,8 +1503,8 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
         b.metrics.usage.usageStatus === 'complete' && b.metrics.usage.totalTokens !== null
           ? String(b.metrics.usage.totalTokens)
           : `n/a(${b.metrics.usage.usageStatus})`
-      const aOutcome = a.metrics.luckyPass ? `${a.failureCategory} (lucky)` : a.failureCategory
-      const bOutcome = b.metrics.luckyPass ? `${b.failureCategory} (lucky)` : b.failureCategory
+      const aOutcome = pairedOutcome(a)
+      const bOutcome = pairedOutcome(b)
       lines.push(
         `| \`${scenarioId}\` | ${order} | ${aOutcome} | ${a.metrics.steps} / ${a.metrics.editCalls}(${a.metrics.editFailures}) / ${a.metrics.durationMs}ms / ${aTok} | ${bOutcome} | ${b.metrics.steps} / ${b.metrics.editCalls}(${b.metrics.editFailures}) / ${b.metrics.durationMs}ms / ${bTok} |`
       )
@@ -1511,6 +1512,16 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
   }
 
   return lines.join('\n')
+}
+
+function pairedOutcome(trial: EvalTrialResult): string {
+  const outcome = trial.metrics.luckyPass
+    ? `${trial.failureCategory} (lucky)`
+    : trial.failureCategory
+  const delegation = trial.metrics.delegation
+  return delegation
+    ? `${outcome} (workers=${delegation.runs}, peak=${delegation.peakActive})`
+    : outcome
 }
 
 export {

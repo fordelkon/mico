@@ -1,4 +1,9 @@
 const labels = {
+  'auto-multi-agent': {
+    heading: 'Automatic Delegation Eval',
+    baseline: 'Solo',
+    frontier: 'Auto delegation (up to two foreground workers)'
+  },
   'paired-ab': {
     heading: 'Live Paired A/B Eval',
     baseline: 'Phase A Baseline (standard, uncached)',
@@ -109,6 +114,25 @@ export function buildPairedArms(codingMod, evalMod, args) {
     sandbox: security ? 'auto' : undefined,
     extensionHookTimeoutMs: specCritic ? 30_000 : undefined,
     ...extensions()
+  }
+  if (suite === 'auto-multi-agent') {
+    if (ablate)
+      throw new Error('The auto-multi-agent suite already isolates delegation. Omit --ablate.')
+    const matched = { ...armB, toolProfile: 'full', codeMode: 'hybrid' }
+    return {
+      armA: { ...matched, id: 'solo', label: baseline, subagents: { enabled: false } },
+      armB: {
+        ...matched,
+        id: 'auto',
+        subagents: {
+          enabled: true,
+          foregroundOnly: true,
+          maxActiveWorkers: 2,
+          turnLimits: { maxTasks: 2 }
+        }
+      },
+      suiteHeading: heading
+    }
   }
   const armA = ablate
     ? {

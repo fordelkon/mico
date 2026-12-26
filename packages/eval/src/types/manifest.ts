@@ -3,6 +3,7 @@ import type {
   CodeModeLoadout,
   LocalBashSandboxMode,
   PromptPreset,
+  SubagentWiringOptions,
   ToolProfile
 } from '@mico/coding-agent'
 import type { EvalCostPricing } from './core'
@@ -40,6 +41,8 @@ type EtcsovgExecutionLayer = {
 
 type EtcsovgSubagentDisclosure = {
   readonly enabled: boolean
+  readonly foregroundOnly?: boolean
+  readonly turnLimits?: SubagentWiringOptions['turnLimits']
   readonly maxDelegationDepth: number | null
   readonly maxActiveWorkers: number | null
   readonly allowFork: boolean | null

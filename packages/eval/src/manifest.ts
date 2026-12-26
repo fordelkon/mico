@@ -213,6 +213,8 @@ function normalizeSubagentOptions(
   if (options === undefined) return null
   return {
     enabled: options.enabled,
+    ...(options.foregroundOnly !== undefined && { foregroundOnly: options.foregroundOnly }),
+    ...(options.turnLimits !== undefined && { turnLimits: options.turnLimits }),
     maxDelegationDepth: options.maxDelegationDepth ?? null,
     maxActiveWorkers: options.maxActiveWorkers ?? null,
     allowFork: options.allowFork ?? null
@@ -575,6 +577,12 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
     }
     if (arm.tool.subagents !== null) {
       const subParts = [`enabled=${String(arm.tool.subagents.enabled)}`]
+      if (arm.tool.subagents.foregroundOnly !== undefined) {
+        subParts.push(`foregroundOnly=${String(arm.tool.subagents.foregroundOnly)}`)
+      }
+      if (arm.tool.subagents.turnLimits !== undefined) {
+        subParts.push(`turnLimits=${JSON.stringify(arm.tool.subagents.turnLimits)}`)
+      }
       if (arm.tool.subagents.maxDelegationDepth !== null) {
         subParts.push(`depth=${arm.tool.subagents.maxDelegationDepth}`)
       }

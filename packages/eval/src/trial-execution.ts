@@ -17,6 +17,7 @@ import {
   type CodeModeLoadout,
   createAgentSession,
   createLocalBashOperations,
+  isActiveSubagentState,
   isVerificationInput,
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection,
@@ -244,21 +245,23 @@ function trialSessionOptions(
   if (codeMode !== undefined) {
     sessionOptions.codeMode = codeMode
   }
+  const delegation = { runs: 0, peakActive: 0 }
   if (subagentConfig !== undefined) {
+    const runs = new Set<string>()
+    const active = new Set<string>()
     sessionOptions.subagents = {
-      enabled: subagentConfig.enabled,
-      ...(subagentConfig.maxDelegationDepth !== undefined && {
-        maxDelegationDepth: subagentConfig.maxDelegationDepth
-      }),
-      ...(subagentConfig.maxActiveWorkers !== undefined && {
-        maxActiveWorkers: subagentConfig.maxActiveWorkers
-      }),
-      ...(subagentConfig.allowFork !== undefined && {
-        allowFork: subagentConfig.allowFork
-      }),
-      ...(subagentConfig.profiles !== undefined && {
-        profiles: subagentConfig.profiles
-      }),
+      ...subagentConfig,
+      eventSink: {
+        emit(event) {
+          if (event.type !== 'run_snapshot') return
+          const { runId, state } = event.run
+          runs.add(runId)
+          if (isActiveSubagentState(state)) active.add(runId)
+          else active.delete(runId)
+          delegation.runs = runs.size
+          delegation.peakActive = Math.max(delegation.peakActive, active.size)
+        }
+      },
       ...(worktreePool !== undefined && {
         worktreePool
       })
@@ -272,7 +275,14 @@ function trialSessionOptions(
     sessionOptions.operations = operations
   }
 
-  return { sessionOptions, effectiveMaxSteps, activeSandbox, networkIsolated, faultProbe }
+  return {
+    sessionOptions,
+    effectiveMaxSteps,
+    activeSandbox,
+    networkIsolated,
+    faultProbe,
+    delegation
+  }
 }
 
 function checkpointMetrics(
@@ -303,17 +313,23 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     worktreePoolRootDir = await mkdtemp(join(tmpdir(), 'mico-eval-wt-'))
     worktreePool = new WorktreePool({ mainCwd: workspaceDir, poolRootDir: worktreePoolRootDir })
   }
-  const { sessionOptions, effectiveMaxSteps, activeSandbox, networkIsolated, faultProbe } =
-    trialSessionOptions(
-      input,
-      workspaceDir,
-      sessionId,
-      collector.context,
-      (measurement) => {
-        stepContextMeasurements.push(measurement)
-      },
-      worktreePool
-    )
+  const {
+    sessionOptions,
+    effectiveMaxSteps,
+    activeSandbox,
+    networkIsolated,
+    faultProbe,
+    delegation
+  } = trialSessionOptions(
+    input,
+    workspaceDir,
+    sessionId,
+    collector.context,
+    (measurement) => {
+      stepContextMeasurements.push(measurement)
+    },
+    worktreePool
+  )
   let runError: Error | null = null
   let timedOut = false
   let finalAssistantText = ''
@@ -397,6 +413,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     activeSandbox,
     networkIsolated,
     contextBuckets,
+    ...(subagentConfig !== undefined && { delegation }),
     ...(faultProbeReport !== undefined && { faultProbeReport }),
     ...recorder.snapshot()
   }

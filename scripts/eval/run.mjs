@@ -274,6 +274,9 @@ function selectSuiteScenarios(evalMod, suite, requestedIds) {
   if (suite === 'multi-agent') {
     return evalMod.selectEvalScenarios(requestedIds, evalMod.MULTI_AGENT_EVAL_SCENARIOS)
   }
+  if (suite === 'auto-multi-agent') {
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.AUTO_MULTI_AGENT_EVAL_SCENARIOS)
+  }
   if (suite === 'code-mode') {
     return evalMod.selectEvalScenarios(requestedIds, evalMod.CODE_MODE_EVAL_SCENARIOS)
   }

@@ -184,7 +184,7 @@ These live suites run model-directed edits and shell commands in temporary works
 
 ### Reproduce paired A/B evals locally
 
-Use the provider configuration above. Choose a suite from the table (**36 unique scenarios** total across all coding pools; `baseline-diagnostic` and `paired-ab` share the 10 core + advanced fixtures) and supply an optional comma-separated `--scenarios` list of [fixture IDs](../../packages/eval/src/scenarios/index.ts). The short probe names belong to `context-live` only.
+Use the provider configuration above. Choose a suite from the table (**39 unique scenarios** total across all coding pools; `baseline-diagnostic` and `paired-ab` share the 10 core + advanced fixtures) and supply an optional comma-separated `--scenarios` list of [fixture IDs](../../packages/eval/src/scenarios/index.ts). The short probe names belong to `context-live` only.
 
 ```sh
 pnpm eval --suite paired-ab --protocol both --thinking low --max-steps 18 --timeout-ms 120000 --pricing auto --out-dir test-results/paired
@@ -205,6 +205,7 @@ pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --
 | `fault-injection` | 2 | [Deterministic tool fault injection](../../packages/eval/src/scenarios/fault-injection.ts) (`fault-transient-io-retry` via `fail_first` EIO + `fault-implicit-truncated-output` via `truncated_output`), enforced by `AgentProbe`'s Exercised Gate (`fault_not_exercised` if skipped). |
 | `stamina-curve` | 1 | [12-turn incremental feature evolution](../../packages/eval/src/scenarios/stamina-curve.ts) (`stamina-12turn-ledger-api`) with Turn-1 read-only audit, scheduled compactions after turns 3, 6, and 9, frozen `src/frozen-schema.mjs`, and cumulative regression tests. |
 | `multi-agent` | 6 | [Orchestration](../../packages/eval/src/scenarios/multi-agent.ts) covers batches, budget wrap-up and resume, worktrees, depth limits, background controls and the RunCode bridge. |
+| `auto-multi-agent` | 3 | [Local, independent and serial tasks](../../packages/eval/src/scenarios/auto-multi-agent.ts) without delegation instructions. Compare solo with up to two foreground workers. `metrics.delegation` records unique runs and peak active workers separately from functional grading. This suite uses paid providers. |
 | `code-mode` | 4 | [Code Mode](../../packages/eval/src/scenarios/code-mode.ts) covers SDK discovery and parallel reads, nested edits and storage, MCP replay and worker interruption. This suite uses paid providers. |
 
 ### Five-Layer Evaluation Architecture
