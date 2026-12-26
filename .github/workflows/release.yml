@@ -257,15 +257,15 @@ jobs:
               fi
             fi
             file_sha="$(sha256sum "$file" | awk '{print $1}')"
-            printf -v row '| `%s` | %s | `%s` |' "$name" "$expected_size" "$file_sha"
+            printf -v row "| \`%s\` | %s | \`%s\` |" "$name" "$expected_size" "$file_sha"
             summary_rows+=("$row")
           done
 
           {
             printf '## Release %s\n\n' "$TAG"
-            printf -- '- **Tag**: `%s`\n' "$TAG"
-            printf -- '- **Commit**: `%s`\n' "$SHA"
-            printf -- '- **Prerelease**: `%s`\n' "$PRERELEASE"
+            printf -- "- **Tag**: \`%s\`\n" "$TAG"
+            printf -- "- **Commit**: \`%s\`\n" "$SHA"
+            printf -- "- **Prerelease**: \`%s\`\n" "$PRERELEASE"
             printf -- '- **Release URL**: %s\n\n' "$release_url"
             printf '| Asset | Size (bytes) | SHA-256 |\n'
             printf '| --- | ---: | --- |\n'
