@@ -54,6 +54,8 @@ type McpSearchTool = {
   namespace?: string
   description: string
   inputSchema: JsonObject
+  outputSchema?: JsonObject
+  schemaDigest?: string
   schemaDeferred?: boolean
   schemaBytes?: number
   requiredParams?: string[]

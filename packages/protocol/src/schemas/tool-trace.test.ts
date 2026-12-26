@@ -23,6 +23,10 @@ describe('tool presentation', () => {
   it.each([
     { toolName: 'RunCodeProgram', label: 'Code sequence' },
     { toolName: 'DelegateTask', label: 'Delegate task' },
+    { toolName: 'SpawnAgent', label: 'Spawn agent' },
+    { toolName: 'SendAgent', label: 'Message agent' },
+    { toolName: 'WaitAgents', label: 'Wait for agents' },
+    { toolName: 'StopAgent', label: 'Stop agent' },
     { toolName: 'ReadTaskGraph', label: 'Read task graph' },
     { toolName: 'UpdateTaskGraph', label: 'Update task graph' },
     { toolName: 'FoldContext', label: 'Fold context' }
@@ -39,6 +43,17 @@ describe('tool presentation', () => {
       })
     }
   )
+
+  it('user invokes RunCode when executing a code program, then known presentation and code-program preview apply', () => {
+    expect(getToolPresentation('RunCode')).toMatchObject({ known: true, label: 'Code mode' })
+    const input = ToolTraceInputSchema.parse({ code: 'return 1 + 1' })
+    expect(input.code).toBe('return 1 + 1')
+    expect(getToolTracePresentation('RunCode', input, '2')).toEqual({
+      type: 'code-program',
+      content: '2',
+      isTruncated: false
+    })
+  })
 })
 
 describe('tool trace interpretation', () => {

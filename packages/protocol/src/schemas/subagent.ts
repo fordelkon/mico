@@ -6,19 +6,43 @@ import {
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   MAX_VERIFY_COMMAND_CHARS,
+  type SendAgentInput,
+  type SpawnAgentInput,
+  type SpawnAgentSpec,
+  type StopAgentInput,
   SUBAGENT_CONTEXT_MODES,
+  SUBAGENT_EVENT_KINDS,
   SUBAGENT_FORK_FALLBACK_REASONS,
+  SUBAGENT_ISOLATION_MODES,
+  SUBAGENT_MERGE_MODES,
   SUBAGENT_OUTPUT_FORMATS,
+  SUBAGENT_PREMISE_KINDS,
+  SUBAGENT_RUN_STATES,
   SUBAGENT_STATUSES,
+  SUBAGENT_WORKTREE_STATES,
+  type SubagentBudgetSnapshot,
+  type SubagentControlCommand,
   type SubagentDelegationCapability,
+  type SubagentEventRecord,
+  type SubagentLaunchResult,
   type SubagentMcpGate,
+  type SubagentPremise,
   type SubagentProfile,
-  type SubagentUsage
+  type SubagentRunRecord,
+  type SubagentStreamEvent,
+  type SubagentUsage,
+  type SubagentWorktreeDiffStat,
+  type SubagentWorktreeInfo,
+  type WaitAgentsInput
 } from '../types/subagent'
 import { ThinkingSelectionSchema } from './chat'
-import { PermissionModeSchema } from './permissions'
+import { ApprovalModeSchema, PermissionModeSchema, SandboxModeSchema } from './permissions'
 
 const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
+const SubagentRunIdSchema = z.string().trim().min(1).max(128)
+const SubagentWorkerIdSchema = z.string().trim().min(1).max(128)
+const SubagentSessionIdSchema = z.string().trim().min(1)
+const artifactHandleSchema = z.string().regex(/^[a-f0-9]{24}$/)
 
 const BuiltInSubagentRoleSchema = z.enum(BUILTIN_SUBAGENT_ROLES)
 
@@ -42,9 +66,21 @@ const SubagentOwnedPathSchema = z
   )
 
 const SubagentContextModeSchema = z.enum(SUBAGENT_CONTEXT_MODES)
+const SubagentIsolationModeSchema = z.enum(SUBAGENT_ISOLATION_MODES)
+const SubagentMergeModeSchema = z.enum(SUBAGENT_MERGE_MODES)
 const SubagentOutputFormatSchema = z.enum(SUBAGENT_OUTPUT_FORMATS)
 const SubagentStatusSchema = z.enum(SUBAGENT_STATUSES)
+const SubagentRunStateSchema = z.enum(SUBAGENT_RUN_STATES)
+const SubagentWorktreeStateSchema = z.enum(SUBAGENT_WORKTREE_STATES)
+const SubagentEventKindSchema = z.enum(SUBAGENT_EVENT_KINDS)
+const SubagentPremiseKindSchema = z.enum(SUBAGENT_PREMISE_KINDS)
 const SubagentForkFallbackReasonSchema = z.enum(SUBAGENT_FORK_FALLBACK_REASONS)
+
+const SubagentPremiseSchema = z.strictObject({
+  kind: SubagentPremiseKindSchema,
+  source: z.string().trim().min(1).max(256),
+  claim: z.string().trim().min(1).max(512)
+}) satisfies z.ZodType<SubagentPremise>
 
 const SubagentMcpGateSchema = z.strictObject({
   readOnlyOnly: z.boolean().optional(),
@@ -67,6 +103,9 @@ const SubagentProfileSchema = z.strictObject({
   mcpGate: SubagentMcpGateSchema.optional(),
   contextMode: SubagentContextModeSchema,
   permissionMode: PermissionModeSchema.optional(),
+  sandboxMode: SandboxModeSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
+  mergePolicy: SubagentMergeModeSchema.optional(),
   modelKey: z.string().trim().min(1).max(128).optional(),
   thinkingEffort: ThinkingSelectionSchema.optional(),
   maxSteps: z.number().int().min(1).max(20),
@@ -106,7 +145,7 @@ const DelegateTaskInputSchema = z.strictObject({
     .optional()
     .describe('Follow-up instruction sent to an existing worker when resumeWorkerId is provided.'),
   contextMode: SubagentContextModeSchema.optional().describe(
-    "Optional context routing override: 'isolated' for clean-room execution or 'fork' to inherit a warm parent KV-cache prefix (falls back to 'isolated' when cache is cold or worker model differs)."
+    "Optional context routing override: 'fresh' or 'isolated' for clean-room execution, or 'fork' to inherit a warm parent KV-cache prefix (falls back to 'isolated' when cache is cold or worker model differs)."
   ),
   outputFormat: SubagentOutputFormatSchema.optional().describe(
     "Optional report format: 'markdown' (default) or 'json' for validated structured output with one repair retry."
@@ -140,15 +179,227 @@ const SubagentUsageSchema = z.strictObject({
   stepsWithUsage: z.number().int().nonnegative()
 }) satisfies z.ZodType<SubagentUsage>
 
+const SubagentBudgetSnapshotSchema = z.strictObject({
+  stepsUsed: z.number().int().nonnegative(),
+  maxSteps: z.number().int().positive(),
+  toolCallsUsed: z.number().int().nonnegative(),
+  maxToolCalls: z.number().int().positive(),
+  inputTokensUsed: z.number().int().nonnegative(),
+  maxInputTokens: z.number().int().positive(),
+  elapsedMs: z.number().int().nonnegative(),
+  timeoutMs: z.number().int().positive()
+}) satisfies z.ZodType<SubagentBudgetSnapshot>
+
+const SubagentWorktreeDiffStatSchema = z.strictObject({
+  filesChanged: z.number().int().nonnegative(),
+  insertions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  paths: z.array(z.string().min(1).max(512)).max(1_000)
+}) satisfies z.ZodType<SubagentWorktreeDiffStat>
+
+const SubagentWorktreeInfoSchema = z.strictObject({
+  state: SubagentWorktreeStateSchema,
+  worktreePath: z.string().trim().min(1).max(1024).optional(),
+  branchName: z.string().trim().min(1).max(256).optional(),
+  baseCommit: z.string().trim().min(1).max(128).optional(),
+  headCommit: z.string().trim().min(1).max(128).optional(),
+  ownedPaths: z.array(SubagentOwnedPathSchema).max(MAX_OWNED_PATHS).optional(),
+  diffStat: SubagentWorktreeDiffStatSchema.optional(),
+  conflictFiles: z.array(z.string().min(1).max(512)).max(256).optional(),
+  mergePolicy: SubagentMergeModeSchema
+}) satisfies z.ZodType<SubagentWorktreeInfo>
+
+const SubagentRunRecordSchema = z.strictObject({
+  runId: SubagentRunIdSchema,
+  sessionId: SubagentSessionIdSchema,
+  parentRunId: SubagentRunIdSchema.optional(),
+  parentToolCallId: z.string().trim().min(1).max(200).optional(),
+  workerId: SubagentWorkerIdSchema,
+  role: SubagentRoleIdSchema,
+  title: z.string().trim().min(1).max(160).optional(),
+  task: z.string().trim().min(1).max(4_096),
+  premises: z.array(SubagentPremiseSchema).max(16).optional(),
+  state: SubagentRunStateSchema,
+  contextMode: SubagentContextModeSchema,
+  effectiveContextMode: SubagentContextModeSchema.optional(),
+  forkFallbackReason: SubagentForkFallbackReasonSchema.optional(),
+  isolationMode: SubagentIsolationModeSchema,
+  sandboxMode: SandboxModeSchema,
+  approvalMode: ApprovalModeSchema,
+  delegationDepth: z.number().int().min(1).max(MAX_DELEGATION_DEPTH),
+  modelKey: z.string().trim().min(1).max(128).optional(),
+  budget: SubagentBudgetSnapshotSchema,
+  usage: SubagentUsageSchema,
+  worktree: SubagentWorktreeInfoSchema.optional(),
+  pendingApprovalId: z.uuid().optional(),
+  summary: z.string().optional(),
+  artifactHandle: artifactHandleSchema.optional(),
+  structuredOutput: z.json().optional(),
+  error: z.string().optional(),
+  createdAt: z.number().int().nonnegative(),
+  startedAt: z.number().int().nonnegative().optional(),
+  updatedAt: z.number().int().nonnegative(),
+  finishedAt: z.number().int().nonnegative().optional()
+}) satisfies z.ZodType<SubagentRunRecord>
+
+const SubagentEventRecordSchema = z.strictObject({
+  id: z.string().trim().min(1).max(128),
+  runId: SubagentRunIdSchema,
+  sessionId: SubagentSessionIdSchema,
+  workerId: SubagentWorkerIdSchema,
+  role: SubagentRoleIdSchema,
+  kind: SubagentEventKindSchema,
+  state: SubagentRunStateSchema.optional(),
+  message: z.string().max(4_096).optional(),
+  toolCallId: z.string().trim().min(1).max(200).optional(),
+  toolName: z.string().trim().min(1).max(128).optional(),
+  approvalId: z.uuid().optional(),
+  payload: z.record(z.string(), z.json()).optional(),
+  timestamp: z.number().int().nonnegative()
+}) satisfies z.ZodType<SubagentEventRecord>
+
+const SubagentStreamEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('run_snapshot'),
+    run: SubagentRunRecordSchema
+  }),
+  z.strictObject({
+    type: z.literal('event'),
+    event: SubagentEventRecordSchema
+  }),
+  z.strictObject({
+    type: z.literal('output_delta'),
+    runId: SubagentRunIdSchema,
+    workerId: SubagentWorkerIdSchema,
+    delta: z.string(),
+    timestamp: z.number().int().nonnegative()
+  })
+]) satisfies z.ZodType<SubagentStreamEvent>
+
+const SubagentControlCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('send'),
+    sessionId: SubagentSessionIdSchema,
+    runId: SubagentRunIdSchema,
+    message: z.string().trim().min(1).max(4_096)
+  }),
+  z.strictObject({
+    action: z.literal('stop'),
+    sessionId: SubagentSessionIdSchema,
+    runId: SubagentRunIdSchema,
+    reason: z.string().trim().min(1).max(512).optional()
+  }),
+  z.strictObject({
+    action: z.literal('merge'),
+    sessionId: SubagentSessionIdSchema,
+    runId: SubagentRunIdSchema,
+    verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional()
+  }),
+  z.strictObject({
+    action: z.literal('discard'),
+    sessionId: SubagentSessionIdSchema,
+    runId: SubagentRunIdSchema,
+    reason: z.string().trim().min(1).max(512).optional()
+  }),
+  z.strictObject({
+    action: z.literal('list'),
+    sessionId: SubagentSessionIdSchema
+  })
+]) satisfies z.ZodType<SubagentControlCommand>
+
+const SpawnAgentSpecSchema = z.strictObject({
+  role: SubagentRoleIdSchema.optional(),
+  title: z.string().trim().min(1).max(160).optional(),
+  task: z.string().trim().min(1).max(4_096),
+  premises: z.array(SubagentPremiseSchema).max(16).optional(),
+  contextMode: SubagentContextModeSchema.optional(),
+  isolationMode: SubagentIsolationModeSchema.optional(),
+  sandboxMode: SandboxModeSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
+  mergePolicy: SubagentMergeModeSchema.optional(),
+  outputFormat: SubagentOutputFormatSchema.optional(),
+  ownedPaths: z.array(SubagentOwnedPathSchema).min(1).max(MAX_OWNED_PATHS).optional(),
+  verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
+  maxSteps: z.number().int().min(1).max(20).optional(),
+  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
+}) satisfies z.ZodType<SpawnAgentSpec>
+
+const SpawnAgentInputSchema = z
+  .strictObject({
+    role: SubagentRoleIdSchema.optional(),
+    title: z.string().trim().min(1).max(160).optional(),
+    task: z.string().trim().min(1).max(4_096).optional(),
+    premises: z.array(SubagentPremiseSchema).max(16).optional(),
+    contextMode: SubagentContextModeSchema.optional(),
+    isolationMode: SubagentIsolationModeSchema.optional(),
+    sandboxMode: SandboxModeSchema.optional(),
+    approvalMode: ApprovalModeSchema.optional(),
+    mergePolicy: SubagentMergeModeSchema.optional(),
+    outputFormat: SubagentOutputFormatSchema.optional(),
+    ownedPaths: z.array(SubagentOwnedPathSchema).min(1).max(MAX_OWNED_PATHS).optional(),
+    verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
+    maxSteps: z.number().int().min(1).max(20).optional(),
+    timeoutMs: z.number().int().min(1_000).max(300_000).optional(),
+    agents: z.array(SpawnAgentSpecSchema).min(1).max(8).optional(),
+    background: z.boolean().optional()
+  })
+  .superRefine((value, ctx) => {
+    const hasSingleTask = value.task !== undefined
+    const hasBatch = value.agents !== undefined
+    if (!hasSingleTask && !hasBatch) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['task'],
+        message: 'Provide either task for a single agent or agents for batch spawning.'
+      })
+    }
+    if (hasSingleTask && hasBatch) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['agents'],
+        message: 'Provide either task or agents, not both.'
+      })
+    }
+  }) satisfies z.ZodType<SpawnAgentInput>
+
+const SendAgentInputSchema = z.strictObject({
+  runId: SubagentRunIdSchema,
+  message: z.string().trim().min(1).max(4_096),
+  wait: z.boolean().optional(),
+  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
+}) satisfies z.ZodType<SendAgentInput>
+
+const WaitAgentsInputSchema = z.strictObject({
+  runIds: z.array(SubagentRunIdSchema).min(1).max(16),
+  mode: z.enum(['all', 'any']).optional(),
+  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
+}) satisfies z.ZodType<WaitAgentsInput>
+
+const StopAgentInputSchema = z.strictObject({
+  runId: SubagentRunIdSchema,
+  reason: z.string().trim().min(1).max(512).optional(),
+  discardWorktree: z.boolean().optional()
+}) satisfies z.ZodType<StopAgentInput>
+
+const SubagentLaunchResultSchema = z.strictObject({
+  runId: SubagentRunIdSchema,
+  workerId: SubagentWorkerIdSchema,
+  role: SubagentRoleIdSchema,
+  state: SubagentRunStateSchema,
+  contextMode: SubagentContextModeSchema,
+  isolationMode: SubagentIsolationModeSchema,
+  sandboxMode: SandboxModeSchema,
+  approvalMode: ApprovalModeSchema,
+  worktreePath: z.string().trim().min(1).max(1024).optional(),
+  branchName: z.string().trim().min(1).max(256).optional()
+}) satisfies z.ZodType<SubagentLaunchResult>
+
 const DelegateTaskResultSchema = z.strictObject({
-  workerId: z.string().min(1).max(128),
+  workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   status: SubagentStatusSchema,
   summary: z.string(),
-  artifactHandle: z
-    .string()
-    .regex(/^[a-f0-9]{24}$/)
-    .optional(),
+  artifactHandle: artifactHandleSchema.optional(),
   structuredOutput: z.json().optional(),
   usage: SubagentUsageSchema,
   stepsUsed: z.number().int().nonnegative(),
@@ -176,14 +427,34 @@ export {
   DelegateTaskInputSchema,
   DelegateTaskResultSchema,
   parseDelegateTaskResult,
+  SendAgentInputSchema,
+  SpawnAgentInputSchema,
+  SpawnAgentSpecSchema,
+  StopAgentInputSchema,
+  SubagentBudgetSnapshotSchema,
   SubagentContextModeSchema,
+  SubagentControlCommandSchema,
   SubagentDelegationCapabilitySchema,
+  SubagentEventKindSchema,
+  SubagentEventRecordSchema,
   SubagentForkFallbackReasonSchema,
+  SubagentIsolationModeSchema,
+  SubagentLaunchResultSchema,
   SubagentMcpGateSchema,
+  SubagentMergeModeSchema,
   SubagentOutputFormatSchema,
   SubagentOwnedPathSchema,
+  SubagentPremiseKindSchema,
+  SubagentPremiseSchema,
   SubagentProfileSchema,
   SubagentRoleIdSchema,
+  SubagentRunRecordSchema,
+  SubagentRunStateSchema,
   SubagentStatusSchema,
-  SubagentUsageSchema
+  SubagentStreamEventSchema,
+  SubagentUsageSchema,
+  SubagentWorktreeDiffStatSchema,
+  SubagentWorktreeInfoSchema,
+  SubagentWorktreeStateSchema,
+  WaitAgentsInputSchema
 }

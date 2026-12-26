@@ -54,6 +54,12 @@ const TOOL_PRESENTATIONS = {
     activityLabel: 'Running code sequence',
     completedSummary: { group: 'code-program', unit: 'code sequence', verb: 'Ran' }
   },
+  RunCode: {
+    label: 'Code mode',
+    iconKind: 'command',
+    activityLabel: 'Running code program',
+    completedSummary: { group: 'code-program', unit: 'code program', verb: 'Ran' }
+  },
   DelegateResearch: {
     label: 'Parallel research',
     iconKind: 'research',
@@ -65,6 +71,30 @@ const TOOL_PRESENTATIONS = {
     iconKind: 'research',
     activityLabel: 'Delegating task',
     completedSummary: { group: 'delegate-task', unit: 'subagent task', verb: 'Delegated' }
+  },
+  SpawnAgent: {
+    label: 'Spawn agent',
+    iconKind: 'research',
+    activityLabel: 'Spawning subagent',
+    completedSummary: { group: 'subagent-spawn', unit: 'subagent', verb: 'Spawned' }
+  },
+  SendAgent: {
+    label: 'Message agent',
+    iconKind: 'research',
+    activityLabel: 'Messaging subagent',
+    completedSummary: { group: 'subagent-send', unit: 'subagent message', verb: 'Sent' }
+  },
+  WaitAgents: {
+    label: 'Wait for agents',
+    iconKind: 'research',
+    activityLabel: 'Waiting for subagents',
+    completedSummary: { group: 'subagent-wait', unit: 'subagent wait', verb: 'Waited' }
+  },
+  StopAgent: {
+    label: 'Stop agent',
+    iconKind: 'research',
+    activityLabel: 'Stopping subagent',
+    completedSummary: { group: 'subagent-stop', unit: 'subagent', verb: 'Stopped' }
   },
   RecordTaskProgress: {
     label: 'Save handoff',

@@ -1,4 +1,5 @@
 import type { ChatMessage, ThinkingSelection } from './chat'
+import type { ApprovalMode, SandboxMode } from './permissions'
 import type { TurnFailure } from './turn-failure'
 
 const MAX_STEERING_LENGTH = 8_192
@@ -42,6 +43,8 @@ type SessionSummary = {
   projectId?: string | null
   cwd?: string | null
   defaultProfile: ExecutionProfileSnapshot | null
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
   createdAt: number
   updatedAt: number
   lastActivityAt: number
@@ -64,6 +67,8 @@ type PersistedSession = {
   projectId?: string | null
   cwd?: string | null
   defaultProfile: ExecutionProfileSnapshot | null
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
   createdAt: number
   updatedAt: number
   lastActivityAt: number
