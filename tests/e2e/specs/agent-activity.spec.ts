@@ -5,6 +5,34 @@ import { resizeToMinimum, selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { openProjectConversation, selectWorkspace } from '../utils/workspace'
 
+test('user reopens a delegated report when it exceeds the inline limit, then the saved text remains readable', async ({
+  app,
+  provider
+}) => {
+  await selectWorkspace(app)
+  provider.enqueue({
+    type: 'tool',
+    name: 'SpawnAgent',
+    id: 'long-report',
+    input: { task: 'Review the import path', role: 'explorer' }
+  })
+  const lastLine = 'Final finding: the import is reversible.'
+  provider.enqueue({
+    type: 'text',
+    text: `Review notes\n${'The input passes validation.\n'.repeat(320)}${lastLine}`
+  })
+  provider.enqueue({ type: 'text', text: 'Review completed.' })
+  await sendUserMessage(app.window, 'Delegate the import review.')
+  await app.relaunch()
+  await openProjectConversation(app.window)
+  const card = app.window.getByRole('region', { name: 'Spawn agent subagent activity' })
+  await expect(card.getByText('Completed', { exact: true })).toBeVisible()
+  await card.getByRole('button', { name: 'Inspect' }).click()
+  const report = app.window.getByRole('region', { name: 'Saved full report' })
+  await report.getByRole('button', { name: 'Load full output' }).click()
+  await expect(report).toContainText(lastLine)
+})
+
 test('user reviews parallel research, handoff, and a read chain when restarting, then findings and filtered output persist', async ({
   app,
   provider
@@ -55,6 +83,9 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
     await expect(tasks.getByText('Explorer', { exact: true })).toHaveCount(2)
     await expect(tasks.getByText('Running', { exact: true }).first()).toBeVisible()
     await expect(tasks.getByText('Failed', { exact: true })).toBeVisible()
+    const progress = tasks.getByRole('status', { name: 'Batch progress' })
+    await expect(progress).toContainText('1 running')
+    await expect(progress).toContainText('1 failed')
   } finally {
     report.finish()
   }
@@ -117,6 +148,9 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
     exact: true
   })
   await expect(restored.getByText('Completed', { exact: true })).toBeVisible()
+  await expect(restored.getByRole('status', { name: 'Batch progress' })).toContainText(
+    '1 completed'
+  )
   await expect(restored.getByText('Failed', { exact: true })).toBeVisible()
   await expect(restored).toContainText('Session loading starts in sessions.ts.')
   await selectTheme(app.window, 'Dark')
@@ -132,6 +166,14 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
     .getByRole('button', { name: /^Report for / })
     .first()
     .click()
+  await restored.getByRole('button', { name: 'Inspect' }).first().click()
+  const savedAgent = app.window.getByRole('complementary', { name: 'Workspace inspector' })
+  await expect(savedAgent).toContainText('Send a message in the main chat to reconnect agents')
+  await expect(
+    savedAgent.getByRole('textbox', { name: 'Resume agent with follow-up' })
+  ).toBeDisabled()
+  await app.window.keyboard.press('Escape')
+  await expect(savedAgent).toBeHidden()
   await app.window.getByRole('button', { name: /^Save handoff / }).click()
   const handoff = app.window.getByRole('region', { name: 'Task progress' })
   await expect(handoff.getByRole('list', { name: 'Next steps' })).toContainText(
