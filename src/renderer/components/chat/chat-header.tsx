@@ -1,12 +1,5 @@
 import type { ContextMeasurement } from '@mico/protocol'
-import {
-  Button,
-  EnsureTooltipProvider,
-  IconTooltipButton,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger
-} from '@mico/ui'
+import { Button, EnsureTooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import { isMacPlatform } from '@renderer/api'
 import {
@@ -16,7 +9,6 @@ import {
 } from '@renderer/hooks/chat'
 import { useSessionSubagentSummary } from '@renderer/stores'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { BotIcon, FileDiffIcon, FolderTreeIcon, ListChecksIcon, TerminalIcon } from 'lucide-react'
 import * as React from 'react'
 import { ProjectSelector } from './composer/project-selector'
 import { SessionControls } from './conversation/session-controls'
@@ -26,59 +18,17 @@ import {
   WorkspaceExternalControls
 } from './workspace-dock/external-app-menu'
 import { extractLatestTaskProgress } from './workspace-dock/plan-tab'
-import type { WorkspaceDockTab } from './workspace-dock/workspace-dock'
-
-const CONTEXT_GAUGE_SHOW_PCT = 70
-const CONTEXT_RING_RADIUS = 6
-const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS
-
-const HEADER_ICON_BUTTON_CLASS =
-  'relative size-7 shrink-0 rounded-[7px] text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none'
-
-function ContextMicroRing({ budgetPct }: { readonly budgetPct: number | null }): React.JSX.Element {
-  const clampedPct = budgetPct !== null ? Math.max(0, Math.min(100, budgetPct)) : 0
-  const strokeDashoffset = CONTEXT_RING_CIRCUMFERENCE * (1 - clampedPct / 100)
-  const progressClass =
-    budgetPct !== null && budgetPct >= 95
-      ? 'text-destructive'
-      : budgetPct !== null && budgetPct >= 80
-        ? 'text-warning'
-        : 'text-text-secondary'
-
-  return (
-    <svg
-      aria-hidden="true"
-      className="size-3.5 shrink-0 -rotate-90"
-      fill="none"
-      viewBox="0 0 16 16"
-    >
-      <circle
-        className="text-border-default"
-        cx="8"
-        cy="8"
-        r={CONTEXT_RING_RADIUS}
-        stroke="currentColor"
-        strokeWidth="1.75"
-      />
-      {clampedPct > 0 && (
-        <circle
-          className={progressClass}
-          cx="8"
-          cy="8"
-          r={CONTEXT_RING_RADIUS}
-          stroke="currentColor"
-          strokeDasharray={CONTEXT_RING_CIRCUMFERENCE}
-          strokeDashoffset={strokeDashoffset}
-          strokeLinecap="round"
-          strokeWidth="1.75"
-        />
-      )}
-    </svg>
-  )
-}
+import {
+  computeContextBudgetPct,
+  CONTEXT_BUDGET_BADGE_THRESHOLD,
+  getContextBudgetToneClass,
+  WORKSPACE_DOCK_TABS,
+  type WorkspaceDockTab
+} from './workspace-dock/workspace-dock-helpers'
+import { fitPanelItems, getPanelItem, PanelOverflow } from './workspace-dock/workspace-panel-items'
 
 interface ConversationWorkspaceControlsProps {
-  readonly sessionId: string
+  readonly sessionId: string | null
   readonly source: ConversationTranscriptSource | null
   readonly activeProject: WorkspaceProject | null
   readonly externalApps: WorkspaceExternalAppsController
@@ -117,44 +67,53 @@ function ConversationWorkspaceControls({
     [messages]
   )
 
-  const budget = contextMeasurement?.applicationInputBudgetTokens
-  const budgetPct =
-    contextMeasurement && budget && budget > 0
-      ? Math.round((contextMeasurement.estimatedInputTokens * 100) / budget)
-      : null
-  const showContextPct = budgetPct !== null && budgetPct >= CONTEXT_GAUGE_SHOW_PCT
-  const pctClass =
-    budgetPct !== null && budgetPct >= 95
-      ? 'font-medium text-destructive'
-      : budgetPct !== null && budgetPct >= 80
-        ? 'font-medium text-warning'
-        : 'text-text-tertiary'
+  const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
+  const controlsRef = React.useRef<HTMLDivElement>(null)
+  const [headerWidth, setHeaderWidth] = React.useState(Infinity)
+  React.useLayoutEffect(() => {
+    const header = controlsRef.current?.closest('header')
+    if (!header || !window.ResizeObserver) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry?.contentRect.width) setHeaderWidth(Math.floor(entry.contentRect.width))
+    })
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [])
 
-  const showContextControl = hasMessages || Boolean(contextMeasurement)
-  const showPlanControl = hasMessages || blockerCount > 0
-  const agentsActiveCount = subagentSummary.runningCount + subagentSummary.wrappingUpCount
-  const agentsShortcut = isMacPlatform() ? '⌘⌥A' : 'Ctrl+Alt+A'
-  const agentsLabel =
-    subagentSummary.waitingApprovalCount > 0
-      ? `Agents (${subagentSummary.waitingApprovalCount} waiting approval)`
-      : agentsActiveCount > 0
-        ? `Agents (${agentsActiveCount} active)`
-        : subagentSummary.totalCount > 0
-          ? `Agents (${subagentSummary.totalCount})`
-          : 'Agents'
-  const agentsTooltip = `${agentsLabel} (${agentsShortcut})`
-  const terminalTooltip = isMacPlatform() ? 'Terminal (⌘⌥T)' : 'Terminal (Ctrl+Alt+T)'
-  const changesTooltip = editedCount > 0 ? `Changes (${editedCount})` : 'Changes'
-  const contextLabel = budgetPct !== null ? `Context ${budgetPct}%` : 'Context'
-  const contextTooltip = budgetPct !== null ? `Context (${budgetPct}%)` : 'Context'
-  const planLabel =
-    blockerCount > 0
-      ? `Plan (${blockerCount} ${blockerCount === 1 ? 'blocker' : 'blockers'})`
-      : 'Plan'
+  const prefix = isMacPlatform() ? '⌘⌥' : 'Ctrl+Alt+'
+  const items = WORKSPACE_DOCK_TABS.filter(({ id }) => {
+    if (id === 'files' || id === 'terminal') return Boolean(activeProject)
+    if (!sessionId) return false
+    if (id === 'plan') return hasMessages || blockerCount > 0
+    if (id === 'context') return hasMessages || Boolean(contextMeasurement)
+    return true
+  }).map(({ id, label }) =>
+    getPanelItem(
+      id,
+      label,
+      {
+        editedCount,
+        blockerCount,
+        contextBudgetPct,
+        terminalRunningCount,
+        subagentSummary
+      },
+      id === 'agents' ? prefix + 'A' : id === 'terminal' ? prefix + 'T' : undefined
+    )
+  )
+
+  // The content box already excludes OS caption buttons. Preserve room for the
+  // title and session controls before spending the rest on workspace actions.
+  const available = headerWidth - (activeProject ? 48 : 0) - (sessionId ? 200 : 0)
+  const { shown, hidden } = fitPanelItems(items, available)
+  const showPercent =
+    contextBudgetPct !== null &&
+    contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD &&
+    available >= items.length * 30 + 36
 
   return (
     <EnsureTooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div ref={controlsRef} className="ml-auto flex shrink-0 items-center gap-0.5">
         {activeProject && (
           <WorkspaceExternalControls
             externalApps={externalApps}
@@ -162,177 +121,70 @@ function ConversationWorkspaceControls({
             projectRootPath={activeProject.rootPath}
           />
         )}
-
         {!showDesktopDock && (
           <>
             {activeProject && (
-              <span
-                aria-hidden="true"
-                className="mx-0.5 h-[13px] w-px shrink-0 bg-border-hairline"
-              />
+              <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-border-hairline" />
             )}
-
-            <div className="flex shrink-0 items-center gap-0.5">
-              <IconTooltipButton
-                ref={(node) => onRegisterTrigger('changes', node)}
-                aria-pressed={dockOpen && activeTab === 'changes'}
-                className={HEADER_ICON_BUTTON_CLASS}
-                icon={
-                  <>
-                    <FileDiffIcon aria-hidden="true" className="size-3.5" />
-                    {editedCount > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-1 right-1 size-1.5 rounded-full bg-brand"
-                      />
-                    )}
-                  </>
-                }
-                ink={false}
-                label="Changes"
-                size="icon-sm"
-                tooltip={changesTooltip}
-                tooltipSide="bottom"
-                type="button"
-                onClick={() => onOpenTab('changes')}
-              />
-
-              {activeProject && (
-                <IconTooltipButton
-                  ref={(node) => onRegisterTrigger('files', node)}
-                  aria-pressed={dockOpen && activeTab === 'files'}
-                  className={HEADER_ICON_BUTTON_CLASS}
-                  icon={<FolderTreeIcon aria-hidden="true" className="size-3.5" />}
-                  ink={false}
-                  label="Files"
-                  size="icon-sm"
-                  tooltip="Files"
-                  tooltipSide="bottom"
-                  type="button"
-                  onClick={() => onOpenTab('files')}
-                />
-              )}
-
-              {activeProject && (
-                <IconTooltipButton
-                  ref={(node) => onRegisterTrigger('terminal', node)}
-                  aria-pressed={dockOpen && activeTab === 'terminal'}
-                  className={HEADER_ICON_BUTTON_CLASS}
-                  icon={
-                    <>
-                      <TerminalIcon aria-hidden="true" className="size-3.5" />
-                      {terminalRunningCount > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
-                        />
-                      )}
-                    </>
-                  }
-                  ink={false}
-                  label="Terminal"
-                  size="icon-sm"
-                  tooltip={terminalTooltip}
-                  tooltipSide="bottom"
-                  type="button"
-                  onClick={() => onOpenTab('terminal')}
-                />
-              )}
-
-              <IconTooltipButton
-                ref={(node) => onRegisterTrigger('agents', node)}
-                aria-pressed={dockOpen && activeTab === 'agents'}
-                className={HEADER_ICON_BUTTON_CLASS}
-                icon={
-                  <>
-                    <BotIcon aria-hidden="true" className="size-3.5" />
-                    {(subagentSummary.waitingApprovalCount > 0 ||
-                      agentsActiveCount > 0 ||
-                      subagentSummary.waitingMergeCount > 0 ||
-                      subagentSummary.failedOrPartialCount > 0) && (
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'absolute top-1 right-1 size-1.5 rounded-full',
-                          subagentSummary.waitingApprovalCount > 0
-                            ? 'bg-warning'
-                            : agentsActiveCount > 0 || subagentSummary.waitingMergeCount > 0
-                              ? 'bg-brand'
-                              : 'bg-destructive'
-                        )}
-                      />
-                    )}
-                  </>
-                }
-                ink={false}
-                label={agentsLabel}
-                size="icon-sm"
-                tooltip={agentsTooltip}
-                tooltipSide="bottom"
-                type="button"
-                onClick={() => onOpenTab('agents')}
-              />
-
-              {showPlanControl && (
-                <IconTooltipButton
-                  ref={(node) => onRegisterTrigger('plan', node)}
-                  aria-pressed={dockOpen && activeTab === 'plan'}
-                  className={HEADER_ICON_BUTTON_CLASS}
-                  icon={
-                    <>
-                      <ListChecksIcon aria-hidden="true" className="size-3.5" />
-                      {blockerCount > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute top-1 right-1 size-1.5 rounded-full bg-destructive"
-                        />
-                      )}
-                    </>
-                  }
-                  ink={false}
-                  label={planLabel}
-                  size="icon-sm"
-                  tooltip="Plan"
-                  tooltipSide="bottom"
-                  type="button"
-                  onClick={() => onOpenTab('plan')}
-                />
-              )}
-
-              {showContextControl && (
-                <Tooltip disableHoverableContent>
+            {shown.map((item) => {
+              const withPercent = item.id === 'context' && showPercent
+              const name =
+                item.id === 'context' && contextBudgetPct !== null
+                  ? `Context ${contextBudgetPct}%`
+                  : item.id === 'changes' || item.id === 'terminal'
+                    ? item.label
+                    : item.description
+              return (
+                <Tooltip key={item.id} disableHoverableContent>
                   <TooltipTrigger asChild>
                     <Button
-                      ref={(node) => onRegisterTrigger('context', node)}
-                      aria-label={contextLabel}
-                      aria-pressed={dockOpen && activeTab === 'context'}
+                      ref={(node) => onRegisterTrigger(item.id, node)}
+                      aria-label={name}
+                      aria-pressed={dockOpen && activeTab === item.id}
                       className={cn(
-                        'shrink-0 rounded-[7px] text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none',
-                        showContextPct ? 'h-7 gap-1.5 px-1.5' : 'size-7 justify-center px-0'
+                        'relative shrink-0 rounded-[7px] text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none',
+                        withPercent ? 'h-7 gap-1.5 px-1.5' : 'size-7 px-0'
                       )}
                       ink={false}
-                      size={showContextPct ? 'sm' : 'icon-sm'}
+                      size={withPercent ? 'sm' : 'icon-sm'}
                       type="button"
                       variant="ghost"
-                      onClick={() => onOpenTab('context')}
+                      onClick={() => onOpenTab(item.id)}
                     >
-                      <ContextMicroRing budgetPct={budgetPct} />
-                      {showContextPct && (
+                      {item.icon}
+                      {item.dot && (
                         <span
                           aria-hidden="true"
-                          className={cn('text-[11px] tabular-nums', pctClass)}
+                          className={cn('absolute top-1 right-1 size-1.5 rounded-full', item.dot)}
+                        />
+                      )}
+                      {withPercent && (
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'text-[11px] tabular-nums',
+                            getContextBudgetToneClass(contextBudgetPct)
+                          )}
                         >
-                          {budgetPct}%
+                          {contextBudgetPct}%
                         </span>
                       )}
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" sideOffset={6}>
-                    {contextTooltip}
+                    {item.description}
+                    {item.shortcut && (
+                      <kbd className="ml-2 font-mono text-[10px] opacity-75">{item.shortcut}</kbd>
+                    )}
                   </TooltipContent>
                 </Tooltip>
-              )}
-            </div>
+              )
+            })}
+            <PanelOverflow
+              items={hidden}
+              onRegisterTrigger={onRegisterTrigger}
+              onSelect={onOpenTab}
+            />
           </>
         )}
       </div>
@@ -427,68 +279,24 @@ function ChatHeader({
   }
 
   if (session.activeProject) {
-    const terminalTooltip = isMacPlatform() ? 'Terminal (⌘⌥T)' : 'Terminal (Ctrl+Alt+T)'
     return (
       <header
         aria-label="Conversation workspace"
         className="workspace-header-safe flex h-12 shrink-0 items-center justify-end gap-3 px-4 sm:px-5"
         role="group"
       >
-        <EnsureTooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <WorkspaceExternalControls
-              externalApps={externalApps}
-              projectId={session.activeProject.id}
-              projectRootPath={session.activeProject.rootPath}
-            />
-            {!showDesktopDock && (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="mx-0.5 h-[13px] w-px shrink-0 bg-border-hairline"
-                />
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <IconTooltipButton
-                    ref={(node) => onRegisterTrigger('files', node)}
-                    aria-pressed={dockOpen && activeTab === 'files'}
-                    className={HEADER_ICON_BUTTON_CLASS}
-                    icon={<FolderTreeIcon aria-hidden="true" className="size-3.5" />}
-                    ink={false}
-                    label="Files"
-                    size="icon-sm"
-                    tooltip="Files"
-                    tooltipSide="bottom"
-                    type="button"
-                    onClick={() => onOpenTab('files')}
-                  />
-                  <IconTooltipButton
-                    ref={(node) => onRegisterTrigger('terminal', node)}
-                    aria-pressed={dockOpen && activeTab === 'terminal'}
-                    className={HEADER_ICON_BUTTON_CLASS}
-                    icon={
-                      <>
-                        <TerminalIcon aria-hidden="true" className="size-3.5" />
-                        {terminalRunningCount > 0 && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
-                          />
-                        )}
-                      </>
-                    }
-                    ink={false}
-                    label="Terminal"
-                    size="icon-sm"
-                    tooltip={terminalTooltip}
-                    tooltipSide="bottom"
-                    type="button"
-                    onClick={() => onOpenTab('terminal')}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        </EnsureTooltipProvider>
+        <ConversationWorkspaceControls
+          activeProject={session.activeProject}
+          activeTab={activeTab}
+          dockOpen={dockOpen}
+          externalApps={externalApps}
+          sessionId={null}
+          showDesktopDock={showDesktopDock}
+          source={null}
+          terminalRunningCount={terminalRunningCount}
+          onOpenTab={onOpenTab}
+          onRegisterTrigger={onRegisterTrigger}
+        />
       </header>
     )
   }

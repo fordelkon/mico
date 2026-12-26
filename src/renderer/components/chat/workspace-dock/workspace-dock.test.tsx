@@ -199,6 +199,26 @@ afterEach(() => {
 })
 
 describe('WorkspaceDock', () => {
+  it('user switches panels when Windows caption buttons leave room for one tab, then the active tab stays visible', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '280')
+    render(
+      <div data-platform="win32">
+        <ControlledWorkspaceDock initialTab="changes" />
+      </div>
+    )
+    const tabs = within(screen.getByRole('tablist', { name: 'Workspace panels' }))
+    expect(tabs.getAllByRole('tab')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'More workspace panels' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Plan (1 blocker)' }))
+    expect(tabs.getByRole('tab', { name: 'Plan (1 blocker)' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    fireEvent.keyDown(window, { key: '1', code: 'Digit1', ctrlKey: true, altKey: true })
+    expect(tabs.getByRole('tab', { name: 'Changes (1)' })).toHaveFocus()
+  })
+
   it('user passes Terminal when browsing tabs, then no shell starts', async () => {
     const user = userEvent.setup()
     const list = vi.fn<TerminalAPI['list']>().mockResolvedValue({ sessions: [] })

@@ -169,13 +169,17 @@ function WorkspaceDock({
 
   const platform = domPlatform ?? parseDesktopPlatform(getDesktopApi()?.windowControls?.platform)
   const isWin32 = platform === 'win32'
-  const effectiveTabStripWidth = effectiveWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
+  const effectiveTabStripWidth = isNarrowViewport
+    ? Math.min(576, (availableWidth ?? window.innerWidth) * 0.94)
+    : effectiveWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
+  // Reserve padding, the action gap and the fixed expand/close controls.
+  const stripWidth = effectiveTabStripWidth - (isNarrowViewport ? 56 : isWin32 ? 78 : 88)
   const compactTabsThreshold = !projectId
     ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
     : visibleTabs.length >= 6
       ? COMPACT_TABS_WIDTH_THRESHOLD + 56
       : COMPACT_TABS_WIDTH_THRESHOLD
-  const isIconOnlyTabs = !isNarrowViewport && effectiveTabStripWidth < compactTabsThreshold
+  const isIconOnlyTabs = effectiveTabStripWidth < compactTabsThreshold
   const selectedFilePath = selectedFileState.sessionId === fileScope ? selectedFileState.path : null
   const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
   const desktopOpen = open && !isNarrowViewport
@@ -196,7 +200,15 @@ function WorkspaceDock({
     }
   }, [activeTab, onTabChange, resolvedActiveTab])
 
-  // Direct keyboard shortcuts (⌘⌥1–⌘⌥6 on macOS, Ctrl+Alt+1–6 on Windows/Linux) while Dock is open.
+  const shortcutTarget = React.useRef<WorkspaceDockTab | null>(null)
+  React.useLayoutEffect(() => {
+    if (shortcutTarget.current === resolvedActiveTab) {
+      tabRefs.current[resolvedActiveTab]?.focus()
+      shortcutTarget.current = null
+    }
+  }, [resolvedActiveTab])
+
+  // Keep shortcut numbers stable even when a panel moves into the overflow menu.
   React.useEffect(() => {
     if (!open) return
 
@@ -216,6 +228,7 @@ function WorkspaceDock({
       if (!targetTab) return
 
       event.preventDefault()
+      shortcutTarget.current = tabRefs.current[targetTab.id] ? null : targetTab.id
       onTabChange(targetTab.id)
       tabRefs.current[targetTab.id]?.focus()
     }
@@ -258,23 +271,26 @@ function WorkspaceDock({
   const handleTabListKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>): void => {
       // Moving focus must not start a terminal. Native button activation handles Enter and Space.
-      const currentIndex = visibleTabs.findIndex((tab) => tabRefs.current[tab.id] === event.target)
+      const availableTabs = visibleTabs.filter((tab) => tabRefs.current[tab.id])
+      const currentIndex = availableTabs.findIndex(
+        (tab) => tabRefs.current[tab.id] === event.target
+      )
       if (currentIndex < 0) return
 
       let nextIndex: number | null = null
       if (event.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1) % visibleTabs.length
+        nextIndex = (currentIndex + 1) % availableTabs.length
       } else if (event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length
+        nextIndex = (currentIndex - 1 + availableTabs.length) % availableTabs.length
       } else if (event.key === 'Home') {
         nextIndex = 0
       } else if (event.key === 'End') {
-        nextIndex = visibleTabs.length - 1
+        nextIndex = availableTabs.length - 1
       }
 
       if (nextIndex === null) return
       event.preventDefault()
-      const nextTab = visibleTabs[nextIndex].id
+      const nextTab = availableTabs[nextIndex].id
       tabRefs.current[nextTab]?.focus()
     },
     [visibleTabs]
@@ -307,6 +323,7 @@ function WorkspaceDock({
         panelId={panelId}
         platform={platform}
         resolvedActiveTab={resolvedActiveTab}
+        stripWidth={stripWidth}
         subagentSummary={effectiveSubagentSummary}
         terminalRunningCount={terminalRunningCount}
         visibleTabs={visibleTabs}
