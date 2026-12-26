@@ -1,4 +1,5 @@
 import type { ThinkingSelection } from '@mico/protocol'
+import { getCodeModeRun, resetCodeModeStoreForTests } from '@renderer/stores'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
@@ -37,6 +38,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetCodeModeStoreForTests()
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -129,6 +131,66 @@ describe('ElectronChatTransport', () => {
     api.emit({ type: 'context-measurement', requestId, measurement })
     expect(observed).toEqual([42])
   })
+
+  it('user receives live code-mode turn events when RunCode executes, then events route to the store without closing the stream', async () => {
+    const { api, transport } = createTransport()
+    const reader = (await transport.sendMessages(sendOptions)).getReader()
+    const readPromise = reader.read()
+
+    api.emit({
+      type: 'code-mode',
+      requestId: 'other-request',
+      event: {
+        type: 'epoch_start',
+        toolCallId: 'tc-ignored',
+        epoch: 1,
+        phase: 'running',
+        timestamp: 100
+      }
+    })
+    expect(getCodeModeRun('tc-ignored')).toBeUndefined()
+
+    api.emit({
+      type: 'code-mode',
+      requestId,
+      event: {
+        type: 'inner_call',
+        toolCallId: 'tc-run-code-1',
+        epoch: 1,
+        call: {
+          seq: 1,
+          toolCallId: 'inner-1',
+          namespace: 'ws',
+          method: 'read',
+          toolName: 'Read',
+          status: 'completed',
+          startedAt: 100,
+          finishedAt: 120,
+          durationMs: 20
+        },
+        timestamp: 120
+      }
+    })
+    expect(getCodeModeRun('tc-run-code-1')?.innerCalls).toHaveLength(1)
+    expect(getCodeModeRun('tc-run-code-1')?.innerCalls[0]).toMatchObject({
+      toolName: 'Read',
+      status: 'completed',
+      durationMs: 20
+    })
+
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'text-delta', id: 'part-1', delta: 'Done' }
+    })
+    api.emit({ type: 'finish', requestId })
+
+    await expect(readPromise).resolves.toEqual({
+      done: false,
+      value: { type: 'text-delta', id: 'part-1', delta: 'Done' }
+    })
+    await expect(reader.read()).resolves.toEqual({ done: true, value: undefined })
+  })
   it('user selects automatic edits when sending, then the turn retains that permission mode', async () => {
     const api = new FakeChatAPI()
     const transport = new ElectronChatTransport(api, {
@@ -139,6 +201,66 @@ describe('ElectronChatTransport', () => {
     const stream = await transport.sendMessages(sendOptions)
     expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits')
     await stream.cancel()
+  })
+
+  it('user configures sandbox and approval modes when sending, then TurnStartRequest includes both orthogonal modes and derived permission mode', async () => {
+    const api = new FakeChatAPI()
+    const transport = new ElectronChatTransport(api, {
+      sessionId: 'conversation-1',
+      getThinkingEffort: () => 'default',
+      getExecutionModes: () => ({ sandboxMode: 'workspace-write', approvalMode: 'auto' })
+    })
+    const stream = await transport.sendMessages(sendOptions)
+    expect(api.startedRequests[0]).toMatchObject({
+      sandboxMode: 'workspace-write',
+      approvalMode: 'auto',
+      permissionMode: 'acceptEdits'
+    })
+    await stream.cancel()
+  })
+
+  it('user receives an approval chunk with grant, containment, and classifier rationale when streaming, then decoder preserves governance metadata', async () => {
+    const api = new FakeChatAPI()
+    const events: ApprovalTransportEvent[] = []
+    const transport = new ElectronChatTransport(api, {
+      sessionId: 'conversation-1',
+      getThinkingEffort: () => 'default',
+      onApproval: (event) => events.push(event)
+    })
+    const reader = (await transport.sendMessages(sendOptions)).getReader()
+    const approvalId = '00000000-0000-4000-8000-000000000005'
+    const richPermission = {
+      approvalId,
+      toolCallId: 'bash-gov-1',
+      toolName: 'Bash',
+      cwd: '/project',
+      reason: 'Command requires review.',
+      input: { command: 'pnpm test' },
+      suggestedGrant: {
+        scope: 'workspace' as const,
+        matcherKind: 'bash_prefix' as const,
+        matcherValue: 'pnpm test',
+        label: 'Allow "pnpm test" in this workspace'
+      },
+      containment: {
+        backend: 'seatbelt' as const,
+        active: true,
+        networkPolicy: 'deny' as const
+      },
+      classifierVerdict: {
+        decision: 'escalate' as const,
+        rationale: 'Command modifies test snapshots.'
+      },
+      state: 'pending' as const
+    }
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'data-tool-permission', id: approvalId, data: richPermission }
+    })
+    api.emit({ type: 'finish', requestId })
+    await reader.read()
+    expect(events[0]).toEqual({ type: 'permission', data: richPermission })
   })
   it.each(['submit-message', 'regenerate-message'] as const)(
     'user invokes a skill when %s, then its identity and arguments reach the turn',

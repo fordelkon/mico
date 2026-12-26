@@ -1,0 +1,1319 @@
+import type {
+  SubagentEventRecord,
+  SubagentRunRecord,
+  SubagentRunState,
+  ToolPermissionData
+} from '@mico/protocol'
+import { getDesktopApi, useIpcEvent } from '@renderer/api'
+import type {
+  AgentsAbortRequest,
+  AgentsDiscardWorktreeRequest,
+  AgentsDiscardWorktreeResponse,
+  AgentsGetRunDetailRequest,
+  AgentsMergeWorktreeRequest,
+  AgentsMergeWorktreeResponse,
+  AgentsSteerResponse,
+  AgentsStopResponse,
+  AgentsWorktreeDiffRequest,
+  AgentsWorktreeDiffResponse,
+  AgentsWrapUpRequest,
+  SubagentDeltaStream,
+  SubagentIpcEvent
+} from '@shared/ipc/schemas/agents'
+import * as React from 'react'
+
+const MAX_HYDRATED_DETAILS = 24
+const MAX_DETAIL_EVENTS = 500
+const MAX_DELTA_STREAM_CHARS = 128 * 1024
+
+type SubagentDetailDeltas = {
+  readonly text: string
+  readonly reasoning: string
+  readonly output: string
+  readonly stdout: string
+  readonly stderr: string
+  readonly lastStep: number
+  readonly updatedAt: number
+}
+
+type SubagentDetailEntry = {
+  readonly sessionId: string
+  readonly runId: string
+  readonly run: SubagentRunRecord | null
+  readonly events: readonly SubagentEventRecord[]
+  readonly deltas: SubagentDetailDeltas
+  readonly hasHistory: boolean
+  readonly loading: boolean
+  readonly loaded: boolean
+  readonly error: string | null
+  readonly worktreeDiff: AgentsWorktreeDiffResponse | null
+  readonly worktreeDiffLoading: boolean
+  readonly worktreeDiffError: string | null
+}
+
+type BubbledSubagentApproval = {
+  readonly approvalId: string
+  readonly sessionId: string
+  readonly subagentRunId: string
+  readonly workerId: string
+  readonly role: string
+  readonly permission?: ToolPermissionData
+}
+
+type SubagentSessionSummary = {
+  readonly totalCount: number
+  readonly runningCount: number
+  readonly wrappingUpCount: number
+  readonly waitingApprovalCount: number
+  readonly failedOrPartialCount: number
+  readonly waitingMergeCount: number
+  readonly firstAttentionRunId: string | null
+}
+
+type SubagentTreeNode = {
+  readonly run: SubagentRunRecord
+  readonly depth: number
+  readonly children: readonly SubagentTreeNode[]
+  readonly effectivePriority: number
+}
+
+const EMPTY_DELTAS: SubagentDetailDeltas = Object.freeze({
+  text: '',
+  reasoning: '',
+  output: '',
+  stdout: '',
+  stderr: '',
+  lastStep: 0,
+  updatedAt: 0
+})
+
+const EMPTY_SUBAGENT_SUMMARY: SubagentSessionSummary = Object.freeze({
+  totalCount: 0,
+  runningCount: 0,
+  wrappingUpCount: 0,
+  waitingApprovalCount: 0,
+  failedOrPartialCount: 0,
+  waitingMergeCount: 0,
+  firstAttentionRunId: null
+})
+
+const EMPTY_TREE: readonly SubagentTreeNode[] = Object.freeze([])
+const EMPTY_RUNS: readonly SubagentRunRecord[] = Object.freeze([])
+const EMPTY_EVENTS: readonly SubagentEventRecord[] = Object.freeze([])
+const EMPTY_BUBBLED_APPROVALS: readonly BubbledSubagentApproval[] = Object.freeze([])
+const EMPTY_SESSION_ID_SET: ReadonlySet<string> = new Set<string>()
+
+const runsBySession = new Map<string, ReadonlyMap<string, SubagentRunRecord>>()
+const runIdByToolCallId = new Map<string, string>()
+const runIdsByToolCallId = new Map<string, readonly string[]>()
+const runsByToolCallCache = new Map<string, readonly SubagentRunRecord[]>()
+const detailsByRunId = new Map<string, SubagentDetailEntry>()
+const livePermissionsBySession = new Map<string, readonly ToolPermissionData[]>()
+const bubbledApprovalsBySession = new Map<string, readonly BubbledSubagentApproval[]>()
+const selectedRunIdBySession = new Map<string, string | null>()
+
+const summaryCacheBySession = new Map<string, SubagentSessionSummary>()
+const treeCacheBySession = new Map<string, readonly SubagentTreeNode[]>()
+let awaitingApprovalSessionIdsCache: ReadonlySet<string> = EMPTY_SESSION_ID_SET
+
+const inFlightListBySession = new Map<string, Promise<readonly SubagentRunRecord[]>>()
+const inFlightDetailByRunId = new Map<string, Promise<SubagentDetailEntry | null>>()
+const inFlightWorktreeDiffByRunId = new Map<string, Promise<AgentsWorktreeDiffResponse | null>>()
+
+const sessionSummaryListeners = new Map<string, Set<() => void>>()
+const sessionTreeListeners = new Map<string, Set<() => void>>()
+const toolCallListeners = new Map<string, Set<() => void>>()
+const runListeners = new Map<string, Set<() => void>>()
+const detailListeners = new Map<string, Set<() => void>>()
+const selectedRunListeners = new Map<string, Set<() => void>>()
+const bubbledApprovalListeners = new Map<string, Set<() => void>>()
+const awaitingApprovalSessionListeners = new Set<() => void>()
+
+function toolCallKey(sessionId: string, toolCallId: string): string {
+  return `${sessionId}\0${toolCallId}`
+}
+
+function runKey(sessionId: string, runId: string): string {
+  return `${sessionId}\0${runId}`
+}
+
+function emitKeyed(map: Map<string, Set<() => void>>, key: string): void {
+  const listeners = map.get(key)
+  if (!listeners) return
+  for (const listener of Array.from(listeners)) {
+    if (listeners.has(listener)) {
+      listener()
+    }
+  }
+}
+
+function subscribeKeyed(
+  map: Map<string, Set<() => void>>,
+  key: string | null,
+  listener: () => void
+): () => void {
+  if (!key) return () => undefined
+  let listeners = map.get(key)
+  if (!listeners) {
+    listeners = new Set()
+    map.set(key, listeners)
+  }
+  listeners.add(listener)
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    const current = map.get(key)
+    if (current) {
+      current.delete(listener)
+      if (current.size === 0) {
+        map.delete(key)
+      }
+    }
+  }
+}
+
+function isRunWaitingMerge(run: SubagentRunRecord): boolean {
+  if (run.state === 'waiting_merge') return true
+  if (run.state === 'merged' || run.state === 'discarded') return false
+  return run.worktree?.state === 'ready_for_merge' || run.worktree?.state === 'conflict'
+}
+
+function isRunActive(state: SubagentRunState): boolean {
+  return (
+    state === 'queued' ||
+    state === 'running' ||
+    state === 'waiting_approval' ||
+    state === 'wrapping_up'
+  )
+}
+
+function getRunTriagePriority(run: SubagentRunRecord): number {
+  if (run.state === 'waiting_approval') return 0
+  if (run.state === 'running' || run.state === 'wrapping_up' || run.state === 'queued') return 1
+  if (isRunWaitingMerge(run)) return 2
+  if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 3
+  return 4
+}
+
+function getRunAttentionTier(run: SubagentRunRecord): number | null {
+  if (run.state === 'waiting_approval') return 0
+  if (isRunWaitingMerge(run)) return 1
+  if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 2
+  return null
+}
+
+function computeSessionSummary(
+  runs: ReadonlyMap<string, SubagentRunRecord> | undefined
+): SubagentSessionSummary {
+  if (!runs || runs.size === 0) return EMPTY_SUBAGENT_SUMMARY
+  let runningCount = 0
+  let wrappingUpCount = 0
+  let waitingApprovalCount = 0
+  let failedOrPartialCount = 0
+  let waitingMergeCount = 0
+  let firstAttentionRun: SubagentRunRecord | null = null
+  let firstAttentionTier = Number.POSITIVE_INFINITY
+
+  for (const run of runs.values()) {
+    if (run.state === 'running' || run.state === 'queued') {
+      runningCount += 1
+    } else if (run.state === 'wrapping_up') {
+      wrappingUpCount += 1
+    } else if (run.state === 'waiting_approval') {
+      waitingApprovalCount += 1
+    } else if (
+      run.state === 'partial_budget' ||
+      run.state === 'failed' ||
+      run.state === 'timeout'
+    ) {
+      failedOrPartialCount += 1
+    }
+    if (isRunWaitingMerge(run)) {
+      waitingMergeCount += 1
+    }
+
+    const tier = getRunAttentionTier(run)
+    if (tier !== null) {
+      if (
+        tier < firstAttentionTier ||
+        (tier === firstAttentionTier &&
+          firstAttentionRun !== null &&
+          (run.updatedAt > firstAttentionRun.updatedAt ||
+            (run.updatedAt === firstAttentionRun.updatedAt &&
+              run.runId.localeCompare(firstAttentionRun.runId) < 0)))
+      ) {
+        firstAttentionTier = tier
+        firstAttentionRun = run
+      }
+    }
+  }
+
+  return Object.freeze({
+    totalCount: runs.size,
+    runningCount,
+    wrappingUpCount,
+    waitingApprovalCount,
+    failedOrPartialCount,
+    waitingMergeCount,
+    firstAttentionRunId: firstAttentionRun ? firstAttentionRun.runId : null
+  })
+}
+
+function areSummariesEqual(left: SubagentSessionSummary, right: SubagentSessionSummary): boolean {
+  return (
+    left.totalCount === right.totalCount &&
+    left.runningCount === right.runningCount &&
+    left.wrappingUpCount === right.wrappingUpCount &&
+    left.waitingApprovalCount === right.waitingApprovalCount &&
+    left.failedOrPartialCount === right.failedOrPartialCount &&
+    left.waitingMergeCount === right.waitingMergeCount &&
+    left.firstAttentionRunId === right.firstAttentionRunId
+  )
+}
+
+function compareTreeNodes(left: SubagentTreeNode, right: SubagentTreeNode): number {
+  if (left.effectivePriority !== right.effectivePriority) {
+    return left.effectivePriority - right.effectivePriority
+  }
+  if (left.run.updatedAt !== right.run.updatedAt) {
+    return right.run.updatedAt - left.run.updatedAt
+  }
+  return left.run.runId.localeCompare(right.run.runId)
+}
+
+function buildSessionTree(
+  runs: ReadonlyMap<string, SubagentRunRecord> | undefined
+): readonly SubagentTreeNode[] {
+  if (!runs || runs.size === 0) return EMPTY_TREE
+
+  const childrenByParentId = new Map<string, SubagentRunRecord[]>()
+  const rootRuns: SubagentRunRecord[] = []
+
+  for (const run of runs.values()) {
+    const parentId = run.parentRunId
+    if (parentId && parentId !== run.runId && runs.has(parentId)) {
+      let children = childrenByParentId.get(parentId)
+      if (!children) {
+        children = []
+        childrenByParentId.set(parentId, children)
+      }
+      children.push(run)
+    } else {
+      rootRuns.push(run)
+    }
+  }
+
+  const visited = new Set<string>()
+
+  const buildNode = (run: SubagentRunRecord, depth: number): SubagentTreeNode => {
+    visited.add(run.runId)
+    const ownPriority = getRunTriagePriority(run)
+    const rawChildren = childrenByParentId.get(run.runId)
+    const children: SubagentTreeNode[] = []
+    let effectivePriority = ownPriority
+
+    if (rawChildren && rawChildren.length > 0) {
+      for (const child of rawChildren) {
+        if (visited.has(child.runId)) continue
+        const childNode = buildNode(child, depth + 1)
+        children.push(childNode)
+        if (childNode.effectivePriority < effectivePriority) {
+          effectivePriority = childNode.effectivePriority
+        }
+      }
+      children.sort(compareTreeNodes)
+    }
+
+    return Object.freeze({
+      run,
+      depth,
+      children: Object.freeze(children),
+      effectivePriority
+    })
+  }
+
+  const roots = rootRuns.map((run) => buildNode(run, 0))
+  // Include any cyclic orphan runs defensively so nothing is silently lost.
+  for (const run of runs.values()) {
+    if (!visited.has(run.runId)) {
+      roots.push(buildNode(run, 0))
+    }
+  }
+  roots.sort(compareTreeNodes)
+  return Object.freeze(roots)
+}
+
+function rebuildToolCallIndexForSession(
+  sessionId: string,
+  previousRuns: ReadonlyMap<string, SubagentRunRecord> | undefined,
+  nextRuns: ReadonlyMap<string, SubagentRunRecord> | undefined
+): ReadonlySet<string> {
+  const affectedKeys = new Set<string>()
+  if (previousRuns) {
+    for (const run of previousRuns.values()) {
+      if (run.parentToolCallId) {
+        const key = toolCallKey(sessionId, run.parentToolCallId)
+        affectedKeys.add(key)
+        runIdByToolCallId.delete(key)
+        runIdsByToolCallId.delete(key)
+        runsByToolCallCache.delete(key)
+      }
+    }
+  }
+  if (nextRuns) {
+    const grouped = new Map<string, SubagentRunRecord[]>()
+    for (const run of nextRuns.values()) {
+      if (!run.parentToolCallId) continue
+      const key = toolCallKey(sessionId, run.parentToolCallId)
+      affectedKeys.add(key)
+      let bucket = grouped.get(key)
+      if (!bucket) {
+        bucket = []
+        grouped.set(key, bucket)
+      }
+      bucket.push(run)
+    }
+    for (const [key, list] of grouped.entries()) {
+      list.sort((a, b) => a.createdAt - b.createdAt || a.runId.localeCompare(b.runId))
+      const frozenRuns = Object.freeze([...list])
+      runIdByToolCallId.set(key, frozenRuns[0].runId)
+      runIdsByToolCallId.set(key, Object.freeze(frozenRuns.map((item) => item.runId)))
+      runsByToolCallCache.set(key, frozenRuns)
+    }
+  }
+  return affectedKeys
+}
+
+function areBubbledApprovalsEqual(
+  left: readonly BubbledSubagentApproval[],
+  right: readonly BubbledSubagentApproval[]
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]
+    const b = right[index]
+    if (
+      a.approvalId !== b.approvalId ||
+      a.sessionId !== b.sessionId ||
+      a.subagentRunId !== b.subagentRunId ||
+      a.workerId !== b.workerId ||
+      a.role !== b.role ||
+      a.permission !== b.permission
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function rebuildBubbledApprovalsForSession(sessionId: string): void {
+  const previous = bubbledApprovalsBySession.get(sessionId) ?? EMPTY_BUBBLED_APPROVALS
+  const livePermissions = livePermissionsBySession.get(sessionId) ?? []
+  const sessionRuns = runsBySession.get(sessionId)
+  const merged: BubbledSubagentApproval[] = []
+  const seenRunIds = new Set<string>()
+  const seenApprovalIds = new Set<string>()
+
+  for (const permission of livePermissions) {
+    if (permission.state !== 'pending' || !permission.sourceSubagent) continue
+    seenRunIds.add(permission.sourceSubagent.subagentRunId)
+    seenApprovalIds.add(permission.approvalId)
+    merged.push({
+      approvalId: permission.approvalId,
+      sessionId,
+      subagentRunId: permission.sourceSubagent.subagentRunId,
+      workerId: permission.sourceSubagent.workerId,
+      role: permission.sourceSubagent.role,
+      permission
+    })
+  }
+
+  if (sessionRuns) {
+    for (const run of sessionRuns.values()) {
+      if (run.state !== 'waiting_approval') continue
+      if (seenRunIds.has(run.runId)) continue
+      const approvalId = run.pendingApprovalId ?? `pending:${run.runId}`
+      if (seenApprovalIds.has(approvalId)) continue
+      seenRunIds.add(run.runId)
+      seenApprovalIds.add(approvalId)
+      merged.push({
+        approvalId,
+        sessionId,
+        subagentRunId: run.runId,
+        workerId: run.workerId,
+        role: run.role
+      })
+    }
+  }
+
+  const next = merged.length === 0 ? EMPTY_BUBBLED_APPROVALS : Object.freeze(merged)
+  if (areBubbledApprovalsEqual(previous, next)) return
+  if (next.length === 0) {
+    bubbledApprovalsBySession.delete(sessionId)
+  } else {
+    bubbledApprovalsBySession.set(sessionId, next)
+  }
+  emitKeyed(bubbledApprovalListeners, sessionId)
+}
+
+function areSetsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left === right) return true
+  if (left.size !== right.size) return false
+  for (const item of left) {
+    if (!right.has(item)) return false
+  }
+  return true
+}
+
+function recomputeAwaitingApprovalSessions(): void {
+  const next = new Set<string>()
+  for (const [sessionId, approvals] of bubbledApprovalsBySession.entries()) {
+    if (approvals.length > 0) next.add(sessionId)
+  }
+  for (const [sessionId, runs] of runsBySession.entries()) {
+    if (next.has(sessionId)) continue
+    for (const run of runs.values()) {
+      if (run.state === 'waiting_approval') {
+        next.add(sessionId)
+        break
+      }
+    }
+  }
+  const stabilized: ReadonlySet<string> = next.size === 0 ? EMPTY_SESSION_ID_SET : next
+  if (areSetsEqual(awaitingApprovalSessionIdsCache, stabilized)) return
+  awaitingApprovalSessionIdsCache = stabilized
+  for (const listener of Array.from(awaitingApprovalSessionListeners)) {
+    if (awaitingApprovalSessionListeners.has(listener)) {
+      listener()
+    }
+  }
+}
+
+function isRunSelectedAnywhere(runId: string): boolean {
+  for (const selected of selectedRunIdBySession.values()) {
+    if (selected === runId) return true
+  }
+  return false
+}
+
+function setDetailEntryLru(runId: string, entry: SubagentDetailEntry): void {
+  detailsByRunId.delete(runId)
+  detailsByRunId.set(runId, entry)
+
+  const evictedIds: string[] = []
+  while (detailsByRunId.size > MAX_HYDRATED_DETAILS) {
+    let victim: string | undefined
+    for (const candidate of detailsByRunId.keys()) {
+      if (candidate === runId) continue
+      if (!isRunSelectedAnywhere(candidate)) {
+        victim = candidate
+        break
+      }
+    }
+    if (victim === undefined) {
+      for (const candidate of detailsByRunId.keys()) {
+        if (candidate !== runId) {
+          victim = candidate
+          break
+        }
+      }
+    }
+    if (victim === undefined) break
+    detailsByRunId.delete(victim)
+    evictedIds.push(victim)
+  }
+
+  emitKeyed(detailListeners, runId)
+  for (const evictedId of evictedIds) {
+    emitKeyed(detailListeners, evictedId)
+  }
+}
+
+function appendBoundedText(base: string, chunk: string): string {
+  if (!chunk) return base
+  const combined = base + chunk
+  if (combined.length <= MAX_DELTA_STREAM_CHARS) return combined
+  return combined.slice(combined.length - MAX_DELTA_STREAM_CHARS)
+}
+
+function applyDeltaToDeltas(
+  current: SubagentDetailDeltas,
+  stream: SubagentDeltaStream,
+  delta: string,
+  step: number,
+  timestamp: number
+): SubagentDetailDeltas {
+  const nextStep = Math.max(current.lastStep, step)
+  const nextUpdatedAt = Math.max(current.updatedAt, timestamp)
+  return Object.freeze({
+    text: stream === 'text' ? appendBoundedText(current.text, delta) : current.text,
+    reasoning:
+      stream === 'reasoning' ? appendBoundedText(current.reasoning, delta) : current.reasoning,
+    output: stream === 'output' ? appendBoundedText(current.output, delta) : current.output,
+    stdout: stream === 'stdout' ? appendBoundedText(current.stdout, delta) : current.stdout,
+    stderr: stream === 'stderr' ? appendBoundedText(current.stderr, delta) : current.stderr,
+    lastStep: nextStep,
+    updatedAt: nextUpdatedAt
+  })
+}
+
+function commitSessionRuns(
+  sessionId: string,
+  nextMap: ReadonlyMap<string, SubagentRunRecord>,
+  changedRunIds: ReadonlySet<string>
+): void {
+  const previousMap = runsBySession.get(sessionId)
+  if (nextMap.size === 0) {
+    runsBySession.delete(sessionId)
+  } else {
+    runsBySession.set(sessionId, nextMap)
+  }
+
+  const affectedToolCallKeys = rebuildToolCallIndexForSession(sessionId, previousMap, nextMap)
+
+  const prevSummary = summaryCacheBySession.get(sessionId) ?? EMPTY_SUBAGENT_SUMMARY
+  const nextSummary = computeSessionSummary(nextMap)
+  const summaryChanged = !areSummariesEqual(prevSummary, nextSummary)
+  if (nextMap.size === 0) {
+    summaryCacheBySession.delete(sessionId)
+  } else if (summaryChanged) {
+    summaryCacheBySession.set(sessionId, nextSummary)
+  }
+
+  if (nextMap.size === 0) {
+    treeCacheBySession.delete(sessionId)
+  } else {
+    treeCacheBySession.set(sessionId, buildSessionTree(nextMap))
+  }
+
+  rebuildBubbledApprovalsForSession(sessionId)
+  recomputeAwaitingApprovalSessions()
+
+  if (summaryChanged) {
+    emitKeyed(sessionSummaryListeners, sessionId)
+  }
+  emitKeyed(sessionTreeListeners, sessionId)
+  for (const key of affectedToolCallKeys) {
+    emitKeyed(toolCallListeners, key)
+  }
+  for (const runId of changedRunIds) {
+    emitKeyed(runListeners, runKey(sessionId, runId))
+  }
+}
+
+function upsertRunRecord(sessionId: string, run: SubagentRunRecord): void {
+  const previousMap = runsBySession.get(sessionId)
+  const nextMap = new Map(previousMap)
+  nextMap.set(run.runId, run)
+  commitSessionRuns(sessionId, nextMap, new Set([run.runId]))
+
+  const hydrated = detailsByRunId.get(run.runId)
+  if (hydrated) {
+    setDetailEntryLru(
+      run.runId,
+      Object.freeze({
+        ...hydrated,
+        sessionId,
+        run
+      })
+    )
+  }
+}
+
+/** Pure reducer applying coalesced main-process `agents:event` frames to store state. */
+function applySubagentEvent(event: SubagentIpcEvent): void {
+  switch (event.type) {
+    case 'subagent.upsert': {
+      upsertRunRecord(event.sessionId, event.run)
+      return
+    }
+    case 'subagent.event': {
+      const hydrated = detailsByRunId.get(event.event.runId)
+      if (!hydrated) return
+      if (hydrated.events.some((existing) => existing.id === event.event.id)) return
+      const appended = [...hydrated.events, event.event]
+      const bounded =
+        appended.length > MAX_DETAIL_EVENTS
+          ? appended.slice(appended.length - MAX_DETAIL_EVENTS)
+          : appended
+      setDetailEntryLru(
+        event.event.runId,
+        Object.freeze({
+          ...hydrated,
+          events: Object.freeze(bounded)
+        })
+      )
+      return
+    }
+    case 'subagent.delta': {
+      const hydrated = detailsByRunId.get(event.subagentRunId)
+      if (!hydrated) return
+      const nextDeltas = applyDeltaToDeltas(
+        hydrated.deltas,
+        event.stream,
+        event.delta,
+        event.step,
+        event.timestamp
+      )
+      setDetailEntryLru(
+        event.subagentRunId,
+        Object.freeze({
+          ...hydrated,
+          deltas: nextDeltas
+        })
+      )
+      return
+    }
+    case 'subagent.removed': {
+      const previousMap = runsBySession.get(event.sessionId)
+      if (previousMap?.has(event.subagentRunId)) {
+        const nextMap = new Map(previousMap)
+        nextMap.delete(event.subagentRunId)
+        commitSessionRuns(event.sessionId, nextMap, new Set([event.subagentRunId]))
+      }
+      if (detailsByRunId.delete(event.subagentRunId)) {
+        emitKeyed(detailListeners, event.subagentRunId)
+      }
+      if (selectedRunIdBySession.get(event.sessionId) === event.subagentRunId) {
+        selectedRunIdBySession.set(event.sessionId, null)
+        emitKeyed(selectedRunListeners, event.sessionId)
+      }
+      return
+    }
+  }
+}
+
+/** Synchronizes live pending tool approvals from the active turn into bubbled subagent approvals. */
+function syncBubbledSubagentApprovals(
+  sessionId: string,
+  permissions: readonly ToolPermissionData[]
+): void {
+  const filtered = permissions.filter(
+    (permission) => permission.state === 'pending' && Boolean(permission.sourceSubagent)
+  )
+  if (filtered.length === 0) {
+    livePermissionsBySession.delete(sessionId)
+  } else {
+    livePermissionsBySession.set(sessionId, Object.freeze([...filtered]))
+  }
+  rebuildBubbledApprovalsForSession(sessionId)
+  recomputeAwaitingApprovalSessions()
+}
+
+/** Subscribes once to main-process `agents.onEvent` push frames (mounted in `App.tsx`). */
+function useSubagentEventSync(enabled = true): void {
+  useIpcEvent(getDesktopApi()?.agents?.onEvent, applySubagentEvent, enabled)
+}
+
+/** Loads all live and persisted subagent runs for a session with in-flight deduplication. */
+function loadSessionSubagents(sessionId: string): Promise<readonly SubagentRunRecord[]> {
+  const listRunsApi = getDesktopApi()?.agents?.listRuns
+  if (!listRunsApi) {
+    const existing = runsBySession.get(sessionId)
+    return Promise.resolve(existing ? [...existing.values()] : EMPTY_RUNS)
+  }
+
+  const inFlight = inFlightListBySession.get(sessionId)
+  if (inFlight) return inFlight
+
+  const request = listRunsApi({ sessionId })
+    .then((runs) => {
+      const previousMap = runsBySession.get(sessionId)
+      const nextMap = new Map<string, SubagentRunRecord>()
+      const changedRunIds = new Set<string>()
+      if (previousMap) {
+        for (const runId of previousMap.keys()) {
+          changedRunIds.add(runId)
+        }
+      }
+      for (const run of runs) {
+        nextMap.set(run.runId, run)
+        changedRunIds.add(run.runId)
+      }
+      commitSessionRuns(sessionId, nextMap, changedRunIds)
+      for (const run of runs) {
+        const hydrated = detailsByRunId.get(run.runId)
+        if (hydrated) {
+          setDetailEntryLru(
+            run.runId,
+            Object.freeze({
+              ...hydrated,
+              sessionId,
+              run
+            })
+          )
+        }
+      }
+      return runs
+    })
+    .finally(() => {
+      if (inFlightListBySession.get(sessionId) === request) {
+        inFlightListBySession.delete(sessionId)
+      }
+    })
+
+  inFlightListBySession.set(sessionId, request)
+  return request
+}
+
+/** Hydrates full milestone events and resumable history metadata for one subagent worker. */
+function hydrateSubagentDetail(
+  sessionId: string,
+  runId: string,
+  options?: { readonly force?: boolean; readonly eventLimit?: number }
+): Promise<SubagentDetailEntry | null> {
+  const getDetailApi = getDesktopApi()?.agents?.getRunDetail
+  const existing = detailsByRunId.get(runId) ?? null
+  if (!getDetailApi) return Promise.resolve(existing)
+  if (!options?.force && existing?.loaded && !existing.error) {
+    setDetailEntryLru(runId, existing)
+    return Promise.resolve(existing)
+  }
+
+  const inFlight = inFlightDetailByRunId.get(runId)
+  if (inFlight) return inFlight
+
+  const cachedRun = runsBySession.get(sessionId)?.get(runId) ?? existing?.run ?? null
+  const pendingEntry: SubagentDetailEntry = Object.freeze({
+    sessionId,
+    runId,
+    run: cachedRun,
+    events: existing?.events ?? EMPTY_EVENTS,
+    deltas: existing?.deltas ?? EMPTY_DELTAS,
+    hasHistory: existing?.hasHistory ?? false,
+    loading: true,
+    loaded: existing?.loaded ?? false,
+    error: null,
+    worktreeDiff: existing?.worktreeDiff ?? null,
+    worktreeDiffLoading: existing?.worktreeDiffLoading ?? false,
+    worktreeDiffError: existing?.worktreeDiffError ?? null
+  })
+  setDetailEntryLru(runId, pendingEntry)
+
+  const payload: AgentsGetRunDetailRequest = { sessionId, runId }
+  if (options?.eventLimit !== undefined) {
+    payload.eventLimit = options.eventLimit
+  }
+
+  const request = getDetailApi(payload)
+    .then(
+      (response) => {
+        upsertRunRecord(sessionId, response.run)
+        const latest = detailsByRunId.get(runId)
+        const nextEntry: SubagentDetailEntry = Object.freeze({
+          sessionId,
+          runId,
+          run: response.run,
+          events: Object.freeze([...response.events]),
+          deltas: latest?.deltas ?? EMPTY_DELTAS,
+          hasHistory: response.hasHistory,
+          loading: false,
+          loaded: true,
+          error: null,
+          worktreeDiff: latest?.worktreeDiff ?? null,
+          worktreeDiffLoading: latest?.worktreeDiffLoading ?? false,
+          worktreeDiffError: latest?.worktreeDiffError ?? null
+        })
+        setDetailEntryLru(runId, nextEntry)
+        return nextEntry
+      },
+      (cause: Error | string) => {
+        const latest = detailsByRunId.get(runId) ?? pendingEntry
+        const message =
+          cause instanceof Error ? cause.message : 'Could not load subagent details. Try again.'
+        const failedEntry: SubagentDetailEntry = Object.freeze({
+          ...latest,
+          loading: false,
+          error: message
+        })
+        setDetailEntryLru(runId, failedEntry)
+        return failedEntry
+      }
+    )
+    .finally(() => {
+      if (inFlightDetailByRunId.get(runId) === request) {
+        inFlightDetailByRunId.delete(runId)
+      }
+    })
+
+  inFlightDetailByRunId.set(runId, request)
+  return request
+}
+
+/** Selects the active subagent worker to inspect in the right sidebar for `sessionId`. */
+function selectSubagent(sessionId: string, runId: string | null): void {
+  const current = selectedRunIdBySession.get(sessionId) ?? null
+  if (current === runId) return
+  if (runId === null) {
+    selectedRunIdBySession.delete(sessionId)
+  } else {
+    selectedRunIdBySession.set(sessionId, runId)
+  }
+  emitKeyed(selectedRunListeners, sessionId)
+}
+
+/** Steers a running subagent mid-run with a new instruction. */
+async function steerSubagent(
+  sessionId: string,
+  runId: string,
+  message: string
+): Promise<AgentsSteerResponse> {
+  const steerApi = getDesktopApi()?.agents?.steer
+  if (!steerApi) {
+    throw new Error('Subagent steering is unavailable.')
+  }
+  const response = await steerApi({ sessionId, runId, message })
+  if (response.run) {
+    upsertRunRecord(sessionId, response.run)
+  }
+  return response
+}
+
+/** Requests a graceful tool-free wrap-up synthesis turn on a running subagent. */
+async function wrapUpSubagent(
+  sessionId: string,
+  runId: string,
+  reason?: string
+): Promise<AgentsStopResponse> {
+  const wrapUpApi = getDesktopApi()?.agents?.wrapUp
+  if (!wrapUpApi) {
+    throw new Error('Subagent wrap-up is unavailable.')
+  }
+  const request: AgentsWrapUpRequest = { sessionId, runId }
+  if (reason !== undefined) request.reason = reason
+  const response = await wrapUpApi(request)
+  const existing = runsBySession.get(sessionId)?.get(runId)
+  if (existing && existing.state !== response.state) {
+    upsertRunRecord(sessionId, {
+      ...existing,
+      state: response.state,
+      summary: response.summary ?? existing.summary,
+      updatedAt: Date.now()
+    })
+  }
+  return response
+}
+
+/** Immediately aborts a running subagent, optionally discarding its worktree. */
+async function abortSubagent(
+  sessionId: string,
+  runId: string,
+  options?: { readonly reason?: string; readonly discardWorktree?: boolean }
+): Promise<AgentsStopResponse> {
+  const abortApi = getDesktopApi()?.agents?.abort
+  if (!abortApi) {
+    throw new Error('Subagent abort is unavailable.')
+  }
+  const request: AgentsAbortRequest = { sessionId, runId }
+  if (options?.reason !== undefined) request.reason = options.reason
+  if (options?.discardWorktree !== undefined) request.discardWorktree = options.discardWorktree
+  const response = await abortApi(request)
+  const existing = runsBySession.get(sessionId)?.get(runId)
+  if (existing) {
+    const nextWorktree =
+      response.worktreeDiscarded && existing.worktree
+        ? { ...existing.worktree, state: 'discarded' as const }
+        : existing.worktree
+    upsertRunRecord(sessionId, {
+      ...existing,
+      state: response.state,
+      summary: response.summary ?? existing.summary,
+      worktree: nextWorktree,
+      updatedAt: Date.now()
+    })
+  }
+  return response
+}
+
+/** Resumes a settled subagent with a follow-up prompt using its persisted history. */
+async function resumeSubagent(
+  sessionId: string,
+  runId: string,
+  message: string
+): Promise<AgentsSteerResponse> {
+  const resumeApi = getDesktopApi()?.agents?.resume
+  if (!resumeApi) {
+    throw new Error('Subagent resume is unavailable.')
+  }
+  const response = await resumeApi({ sessionId, runId, message })
+  if (response.run) {
+    upsertRunRecord(sessionId, response.run)
+  }
+  return response
+}
+
+/** Loads the redacted unified diff for a subagent's isolated worktree with deduplication. */
+function loadSubagentWorktreeDiff(
+  sessionId: string,
+  runId: string,
+  filePath?: string
+): Promise<AgentsWorktreeDiffResponse | null> {
+  const diffApi = getDesktopApi()?.agents?.worktreeDiff
+  if (!diffApi) {
+    return Promise.resolve(detailsByRunId.get(runId)?.worktreeDiff ?? null)
+  }
+
+  const inFlightKey = filePath ? `${runId}\0${filePath}` : runId
+  const inFlight = inFlightWorktreeDiffByRunId.get(inFlightKey)
+  if (inFlight) return inFlight
+
+  const existing = detailsByRunId.get(runId)
+  const cachedRun = runsBySession.get(sessionId)?.get(runId) ?? existing?.run ?? null
+  const loadingEntry: SubagentDetailEntry = Object.freeze({
+    sessionId,
+    runId,
+    run: cachedRun,
+    events: existing?.events ?? EMPTY_EVENTS,
+    deltas: existing?.deltas ?? EMPTY_DELTAS,
+    hasHistory: existing?.hasHistory ?? false,
+    loading: existing?.loading ?? false,
+    loaded: existing?.loaded ?? false,
+    error: existing?.error ?? null,
+    worktreeDiff: existing?.worktreeDiff ?? null,
+    worktreeDiffLoading: true,
+    worktreeDiffError: null
+  })
+  setDetailEntryLru(runId, loadingEntry)
+
+  const payload: AgentsWorktreeDiffRequest = { sessionId, runId }
+  if (filePath !== undefined) payload.filePath = filePath
+
+  const request = diffApi(payload)
+    .then(
+      (diff) => {
+        const latest = detailsByRunId.get(runId) ?? loadingEntry
+        setDetailEntryLru(
+          runId,
+          Object.freeze({
+            ...latest,
+            worktreeDiff: diff,
+            worktreeDiffLoading: false,
+            worktreeDiffError: null
+          })
+        )
+        return diff
+      },
+      (cause: Error | string) => {
+        const latest = detailsByRunId.get(runId) ?? loadingEntry
+        const message =
+          cause instanceof Error ? cause.message : 'Could not load worktree diff. Try again.'
+        setDetailEntryLru(
+          runId,
+          Object.freeze({
+            ...latest,
+            worktreeDiffLoading: false,
+            worktreeDiffError: message
+          })
+        )
+        return null
+      }
+    )
+    .finally(() => {
+      if (inFlightWorktreeDiffByRunId.get(inFlightKey) === request) {
+        inFlightWorktreeDiffByRunId.delete(inFlightKey)
+      }
+    })
+
+  inFlightWorktreeDiffByRunId.set(inFlightKey, request)
+  return request
+}
+
+/** Executes a transactional merge of a subagent's isolated worktree into the main workspace. */
+async function mergeSubagentWorktree(
+  sessionId: string,
+  runId: string,
+  options?: { readonly verifyCommand?: string; readonly requiredChecks?: string[] }
+): Promise<AgentsMergeWorktreeResponse> {
+  const mergeApi = getDesktopApi()?.agents?.mergeWorktree
+  if (!mergeApi) {
+    throw new Error('Subagent worktree merge is unavailable.')
+  }
+  const request: AgentsMergeWorktreeRequest = { sessionId, runId }
+  if (options?.verifyCommand !== undefined) request.verifyCommand = options.verifyCommand
+  if (options?.requiredChecks !== undefined) request.requiredChecks = options.requiredChecks
+  const response = await mergeApi(request)
+  upsertRunRecord(sessionId, response.run)
+  return response
+}
+
+/** Discards a subagent's isolated worktree without modifying the main workspace. */
+async function discardSubagentWorktree(
+  sessionId: string,
+  runId: string,
+  reason?: string
+): Promise<AgentsDiscardWorktreeResponse> {
+  const discardApi = getDesktopApi()?.agents?.discardWorktree
+  if (!discardApi) {
+    throw new Error('Subagent worktree discard is unavailable.')
+  }
+  const request: AgentsDiscardWorktreeRequest = { sessionId, runId }
+  if (reason !== undefined) request.reason = reason
+  const response = await discardApi(request)
+  upsertRunRecord(sessionId, response.run)
+  const hydrated = detailsByRunId.get(runId)
+  if (hydrated) {
+    setDetailEntryLru(
+      runId,
+      Object.freeze({
+        ...hydrated,
+        worktreeDiff: null,
+        worktreeDiffLoading: false,
+        worktreeDiffError: null
+      })
+    )
+  }
+  return response
+}
+
+function getSessionSubagentSummary(sessionId: string | null | undefined): SubagentSessionSummary {
+  if (!sessionId) return EMPTY_SUBAGENT_SUMMARY
+  return summaryCacheBySession.get(sessionId) ?? EMPTY_SUBAGENT_SUMMARY
+}
+
+function getSessionSubagentTree(sessionId: string | null | undefined): readonly SubagentTreeNode[] {
+  if (!sessionId) return EMPTY_TREE
+  return treeCacheBySession.get(sessionId) ?? EMPTY_TREE
+}
+
+function getSubagentRun(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentRunRecord | null {
+  if (!sessionId || !runId) return null
+  return runsBySession.get(sessionId)?.get(runId) ?? null
+}
+
+function getSubagentDetail(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentDetailEntry | null {
+  if (!sessionId || !runId) return null
+  const entry = detailsByRunId.get(runId)
+  if (!entry || entry.sessionId !== sessionId) return null
+  return entry
+}
+
+function getSubagentByToolCall(
+  sessionId: string | null | undefined,
+  toolCallId: string | null | undefined
+): SubagentRunRecord | null {
+  if (!sessionId || !toolCallId) return null
+  const key = toolCallKey(sessionId, toolCallId)
+  const runId = runIdByToolCallId.get(key)
+  if (!runId) return null
+  return runsBySession.get(sessionId)?.get(runId) ?? null
+}
+
+function getSubagentsByToolCall(
+  sessionId: string | null | undefined,
+  toolCallId: string | null | undefined
+): readonly SubagentRunRecord[] {
+  if (!sessionId || !toolCallId) return EMPTY_RUNS
+  return runsByToolCallCache.get(toolCallKey(sessionId, toolCallId)) ?? EMPTY_RUNS
+}
+
+function getSelectedSubagentId(sessionId: string | null | undefined): string | null {
+  if (!sessionId) return null
+  return selectedRunIdBySession.get(sessionId) ?? null
+}
+
+function getSessionBubbledApprovals(
+  sessionId: string | null | undefined
+): readonly BubbledSubagentApproval[] {
+  if (!sessionId) return EMPTY_BUBBLED_APPROVALS
+  return bubbledApprovalsBySession.get(sessionId) ?? EMPTY_BUBBLED_APPROVALS
+}
+
+function getSubagentAwaitingApprovalSessionIds(): ReadonlySet<string> {
+  return awaitingApprovalSessionIdsCache
+}
+
+function subscribeAwaitingApprovalSessions(listener: () => void): () => void {
+  awaitingApprovalSessionListeners.add(listener)
+  return () => {
+    awaitingApprovalSessionListeners.delete(listener)
+  }
+}
+
+function useSessionSubagentSummary(sessionId: string | null | undefined): SubagentSessionSummary {
+  const key = sessionId || null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(sessionSummaryListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(() => getSessionSubagentSummary(key), [key])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSessionSubagentTree(sessionId: string | null | undefined): readonly SubagentTreeNode[] {
+  const key = sessionId || null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(sessionTreeListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(() => getSessionSubagentTree(key), [key])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSubagentRun(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentRunRecord | null {
+  const key = sessionId && runId ? runKey(sessionId, runId) : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(runListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(() => getSubagentRun(sessionId, runId), [sessionId, runId])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSubagentDetail(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentDetailEntry | null {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentDetail(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSubagentByToolCall(
+  sessionId: string | null | undefined,
+  toolCallId: string | null | undefined
+): SubagentRunRecord | null {
+  const key = sessionId && toolCallId ? toolCallKey(sessionId, toolCallId) : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(toolCallListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentByToolCall(sessionId, toolCallId),
+    [sessionId, toolCallId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSubagentsByToolCall(
+  sessionId: string | null | undefined,
+  toolCallId: string | null | undefined
+): readonly SubagentRunRecord[] {
+  const key = sessionId && toolCallId ? toolCallKey(sessionId, toolCallId) : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(toolCallListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentsByToolCall(sessionId, toolCallId),
+    [sessionId, toolCallId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSelectedSubagentId(sessionId: string | null | undefined): string | null {
+  const key = sessionId || null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(selectedRunListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(() => getSelectedSubagentId(key), [key])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSessionBubbledApprovals(
+  sessionId: string | null | undefined
+): readonly BubbledSubagentApproval[] {
+  const key = sessionId || null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(bubbledApprovalListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(() => getSessionBubbledApprovals(key), [key])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+function useSubagentAwaitingApprovalSessionIds(): ReadonlySet<string> {
+  return React.useSyncExternalStore(
+    subscribeAwaitingApprovalSessions,
+    getSubagentAwaitingApprovalSessionIds
+  )
+}
+
+/** Test-only seam to isolate subagent store state across Vitest cases without vi.mock. */
+function resetSubagentStoreForTests(): void {
+  runsBySession.clear()
+  runIdByToolCallId.clear()
+  runIdsByToolCallId.clear()
+  runsByToolCallCache.clear()
+  detailsByRunId.clear()
+  livePermissionsBySession.clear()
+  bubbledApprovalsBySession.clear()
+  selectedRunIdBySession.clear()
+  summaryCacheBySession.clear()
+  treeCacheBySession.clear()
+  awaitingApprovalSessionIdsCache = EMPTY_SESSION_ID_SET
+  inFlightListBySession.clear()
+  inFlightDetailByRunId.clear()
+  inFlightWorktreeDiffByRunId.clear()
+  sessionSummaryListeners.clear()
+  sessionTreeListeners.clear()
+  toolCallListeners.clear()
+  runListeners.clear()
+  detailListeners.clear()
+  selectedRunListeners.clear()
+  bubbledApprovalListeners.clear()
+  awaitingApprovalSessionListeners.clear()
+}
+
+export {
+  abortSubagent,
+  applySubagentEvent,
+  type BubbledSubagentApproval,
+  discardSubagentWorktree,
+  EMPTY_SUBAGENT_SUMMARY,
+  getRunTriagePriority,
+  getSelectedSubagentId,
+  getSessionBubbledApprovals,
+  getSessionSubagentSummary,
+  getSessionSubagentTree,
+  getSubagentAwaitingApprovalSessionIds,
+  getSubagentByToolCall,
+  getSubagentDetail,
+  getSubagentRun,
+  getSubagentsByToolCall,
+  hydrateSubagentDetail,
+  isRunActive,
+  isRunWaitingMerge,
+  loadSessionSubagents,
+  loadSubagentWorktreeDiff,
+  MAX_HYDRATED_DETAILS,
+  mergeSubagentWorktree,
+  resetSubagentStoreForTests,
+  resumeSubagent,
+  selectSubagent,
+  steerSubagent,
+  type SubagentDetailDeltas,
+  type SubagentDetailEntry,
+  type SubagentSessionSummary,
+  type SubagentTreeNode,
+  syncBubbledSubagentApprovals,
+  useSelectedSubagentId,
+  useSessionBubbledApprovals,
+  useSessionSubagentSummary,
+  useSessionSubagentTree,
+  useSubagentAwaitingApprovalSessionIds,
+  useSubagentByToolCall,
+  useSubagentDetail,
+  useSubagentEventSync,
+  useSubagentRun,
+  useSubagentsByToolCall,
+  wrapUpSubagent
+}

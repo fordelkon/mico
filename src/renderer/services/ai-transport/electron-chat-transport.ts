@@ -1,12 +1,15 @@
-import type {
-  ChatUserMessage,
-  ContextMeasurement,
-  PermissionMode,
-  SteeringReceipt,
-  ThinkingSelection,
-  ToolPermissionData,
-  TurnStartRequest
+import {
+  type ChatUserMessage,
+  type ContextMeasurement,
+  type PermissionMode,
+  type SessionExecutionModes,
+  type SteeringReceipt,
+  type ThinkingSelection,
+  type ToolPermissionData,
+  toLegacyPermissionMode,
+  type TurnStartRequest
 } from '@mico/protocol'
+import { applyCodeModeEvent } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import type { ChatTransport, UIMessageChunk } from 'ai'
@@ -55,6 +58,7 @@ type ElectronChatTransportOptions = {
   sessionId: string
   getThinkingEffort: () => ThinkingSelection
   getPermissionMode?: () => PermissionMode
+  getExecutionModes?: () => SessionExecutionModes | undefined
   getRetryRunId?: () => string | undefined
   onStatusChange?: (status: TurnTransportStatus) => void
   onApproval?: (event: ApprovalTransportEvent) => void
@@ -74,7 +78,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   readonly #api: ChatAPI
   readonly #sessionId: string
   readonly #getThinkingEffort: () => ThinkingSelection
-  readonly #getPermissionMode: () => PermissionMode
+  readonly #getPermissionMode?: () => PermissionMode
+  readonly #getExecutionModes?: () => SessionExecutionModes | undefined
   readonly #getRetryRunId: () => string | undefined
   readonly #onStatusChange?: ElectronChatTransportOptions['onStatusChange']
   readonly #onApproval?: ElectronChatTransportOptions['onApproval']
@@ -89,7 +94,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     {
       sessionId,
       getThinkingEffort,
-      getPermissionMode = () => 'default',
+      getPermissionMode,
+      getExecutionModes,
       getRetryRunId = () => undefined,
       onStatusChange,
       onApproval,
@@ -104,6 +110,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     this.#sessionId = sessionId
     this.#getThinkingEffort = getThinkingEffort
     this.#getPermissionMode = getPermissionMode
+    this.#getExecutionModes = getExecutionModes
     this.#getRetryRunId = getRetryRunId
     this.#onStatusChange = onStatusChange
     this.#onApproval = onApproval
@@ -135,7 +142,12 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
         ? FOLLOW_UP_PREFIX + parseFollowUpId(options.body.followUpId)
         : crypto.randomUUID()
     const thinkingEffort = this.#getThinkingEffort()
-    const permissionMode = this.#getPermissionMode()
+    const executionModes = this.#getExecutionModes?.()
+    const permissionMode = this.#getPermissionMode
+      ? this.#getPermissionMode()
+      : executionModes
+        ? toLegacyPermissionMode(executionModes)
+        : 'default'
     let stop: (() => void) | undefined
 
     return new ReadableStream<UIMessageChunk>({
@@ -207,6 +219,10 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           if (event.type === 'context-measurement') {
             this.#onRequestChange?.(requestId)
             this.#onContextMeasurement?.(event.measurement)
+            return
+          }
+          if (event.type === 'code-mode') {
+            applyCodeModeEvent(event.event)
             return
           }
           if (event.type === 'chunk') {
@@ -282,6 +298,10 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             userMessage: toLatestUserMessage(options.messages),
             thinkingEffort,
             permissionMode
+          }
+          if (executionModes) {
+            request.sandboxMode = executionModes.sandboxMode
+            request.approvalMode = executionModes.approvalMode
           }
           if (options.trigger === 'regenerate-message') {
             const retryRunId = this.#getRetryRunId()

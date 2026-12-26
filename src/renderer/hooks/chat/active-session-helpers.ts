@@ -1,4 +1,11 @@
-import type { ModelReasoningCapabilities, PermissionMode, ThinkingSelection } from '@mico/protocol'
+import type {
+  ApprovalMode,
+  ModelReasoningCapabilities,
+  PermissionMode,
+  SandboxMode,
+  SessionExecutionModes,
+  ThinkingSelection
+} from '@mico/protocol'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { ConversationTranscriptSource } from './conversation-transcript'
@@ -10,10 +17,10 @@ type ActiveChatSession = {
   project: WorkspaceProject | null
 }
 
-// Only an untouched draft follows changes to the default permission mode.
+// Only an untouched draft follows changes to the default execution modes.
 type SessionSelection =
-  | { activeSession: null; permissionMode?: PermissionMode }
-  | { activeSession: ActiveChatSession; permissionMode: PermissionMode }
+  | { activeSession: null; sandboxMode?: SandboxMode; approvalMode?: ApprovalMode }
+  | { activeSession: ActiveChatSession; sandboxMode: SandboxMode; approvalMode: ApprovalMode }
 
 function selectSession(session: ChatSessionView): SessionSelection {
   return {
@@ -22,7 +29,8 @@ function selectSession(session: ChatSessionView): SessionSelection {
       transcript: session.transcript,
       project: session.project
     },
-    permissionMode: session.requestConfig.permissionMode
+    sandboxMode: session.requestConfig.sandboxMode,
+    approvalMode: session.requestConfig.approvalMode
   }
 }
 
@@ -32,6 +40,9 @@ type ChatActiveSessionSlice = {
   activeConversation: Conversation | null
   activeSession: ActiveChatSession | null
   transcript: ConversationTranscriptSource | null
+  sandboxMode: SandboxMode
+  approvalMode: ApprovalMode
+  setExecutionModes: (patch: Partial<SessionExecutionModes>) => void
   permissionMode: PermissionMode
   setPermissionMode: (mode: PermissionMode) => void
   thinkingEffort: ThinkingSelection

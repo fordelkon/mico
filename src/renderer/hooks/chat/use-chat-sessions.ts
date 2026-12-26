@@ -114,7 +114,8 @@ function useChatSessions(): ChatSessionsStore {
       if (!instance) return
       if (config.modelEntryId !== undefined) instance.modelEntryId = config.modelEntryId
       if (config.thinkingEffort !== undefined) instance.thinkingEffort = config.thinkingEffort
-      if (config.permissionMode !== undefined) instance.permissionMode = config.permissionMode
+      if (config.sandboxMode !== undefined) instance.sandboxMode = config.sandboxMode
+      if (config.approvalMode !== undefined) instance.approvalMode = config.approvalMode
     },
     []
   )
@@ -172,7 +173,8 @@ function useChatSessions(): ChatSessionsStore {
       selection: SessionRequestConfig = {
         modelEntryId: null,
         thinkingEffort: null,
-        permissionMode: 'default'
+        sandboxMode: 'workspace-write',
+        approvalMode: 'ask'
       },
       project: WorkspaceProject | null = null,
       recovery?: SessionRecovery | null,

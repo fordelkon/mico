@@ -1,6 +1,11 @@
 import { Button, InkProvider, SidebarInset, SidebarProvider, TooltipProvider } from '@mico/ui'
 import { getDesktopApi, getDesktopPlatform, useIpcEvent } from '@renderer/api'
 import { isEditableElement } from '@renderer/lib'
+import {
+  useApprovalGrantsSync,
+  useSubagentAwaitingApprovalSessionIds,
+  useSubagentEventSync
+} from '@renderer/stores'
 import { runPaperTransition } from '@renderer/utils/paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
@@ -111,6 +116,16 @@ function AppContent(): React.JSX.Element {
   } = workspace.session
 
   const { registerTaskConversation } = workspace
+  useApprovalGrantsSync()
+  useSubagentEventSync()
+  const subagentAwaitingApprovalIds = useSubagentAwaitingApprovalSessionIds()
+  const awaitingApprovalIds = React.useMemo(() => {
+    if (subagentAwaitingApprovalIds.size === 0) return workspace.awaitingApprovalIds
+    if (workspace.awaitingApprovalIds.size === 0) return subagentAwaitingApprovalIds
+    const merged = new Set(workspace.awaitingApprovalIds)
+    for (const id of subagentAwaitingApprovalIds) merged.add(id)
+    return merged
+  }, [subagentAwaitingApprovalIds, workspace.awaitingApprovalIds])
   useIpcEvent(getDesktopApi()?.tasks?.onTriggered, (event) => {
     if (!event.sessionId) return
     setTaskNotification({ title: event.title, sessionId: event.sessionId })
@@ -274,7 +289,7 @@ function AppContent(): React.JSX.Element {
     >
       <div aria-hidden="true" className="home-workspace__titlebar" />
       <AppSidebar
-        awaitingApprovalIds={workspace.awaitingApprovalIds}
+        awaitingApprovalIds={awaitingApprovalIds}
         compactingConversationIds={workspace.compactions.compactingConversationIds}
         activeConversationId={workspace.session.activeConversation?.id ?? null}
         conversations={workspace.conversations}

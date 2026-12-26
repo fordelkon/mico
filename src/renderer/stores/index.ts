@@ -1,4 +1,22 @@
 export {
+  type ApprovalGrantsSnapshot,
+  clearSessionModes,
+  DEFAULT_SESSION_EXECUTION_MODES,
+  getApprovalGrantsSnapshot,
+  getSessionModes,
+  hydrateSessionModes,
+  loadApprovalGrants,
+  resetApprovalGrantsStoreForTests,
+  revokeAllApprovalGrants,
+  revokeApprovalGrant,
+  subscribeApprovalGrants,
+  subscribeSessionModes,
+  updateSessionModes,
+  useApprovalGrants,
+  useApprovalGrantsSync,
+  useSessionModes
+} from './approval-grants-store'
+export {
   type AppearanceStoreSnapshot,
   applyThemeToDocument,
   connectAppearanceSync,
@@ -14,6 +32,17 @@ export {
   useAppearanceState
 } from './appearance-store'
 export {
+  applyCodeModeEvent,
+  type CodeModeApprovalPause,
+  type CodeModeConsoleLine,
+  type CodeModeRunState,
+  getCodeModeRun,
+  MAX_CODE_MODE_RUNS,
+  resetCodeModeStoreForTests,
+  subscribeCodeModeRun,
+  useCodeModeRun
+} from './code-mode-store'
+export {
   enqueueSectionPatch,
   fetchPreferences,
   getPreferenceSectionSnapshot,
@@ -26,6 +55,50 @@ export {
   subscribePreferenceSection,
   usePreferences
 } from './preferences-store'
+export {
+  abortSubagent,
+  applySubagentEvent,
+  type BubbledSubagentApproval,
+  discardSubagentWorktree,
+  EMPTY_SUBAGENT_SUMMARY,
+  getRunTriagePriority,
+  getSelectedSubagentId,
+  getSessionBubbledApprovals,
+  getSessionSubagentSummary,
+  getSessionSubagentTree,
+  getSubagentAwaitingApprovalSessionIds,
+  getSubagentByToolCall,
+  getSubagentDetail,
+  getSubagentRun,
+  getSubagentsByToolCall,
+  hydrateSubagentDetail,
+  isRunActive,
+  isRunWaitingMerge,
+  loadSessionSubagents,
+  loadSubagentWorktreeDiff,
+  MAX_HYDRATED_DETAILS,
+  mergeSubagentWorktree,
+  resetSubagentStoreForTests,
+  resumeSubagent,
+  selectSubagent,
+  steerSubagent,
+  type SubagentDetailDeltas,
+  type SubagentDetailEntry,
+  type SubagentSessionSummary,
+  type SubagentTreeNode,
+  syncBubbledSubagentApprovals,
+  useSelectedSubagentId,
+  useSessionBubbledApprovals,
+  useSessionSubagentSummary,
+  useSessionSubagentTree,
+  useSubagentAwaitingApprovalSessionIds,
+  useSubagentByToolCall,
+  useSubagentDetail,
+  useSubagentEventSync,
+  useSubagentRun,
+  useSubagentsByToolCall,
+  wrapUpSubagent
+} from './subagent-store'
 export {
   getProjectRunningTerminalCount,
   getProjectTerminalSessions,
