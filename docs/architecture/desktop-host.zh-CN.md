@@ -110,7 +110,7 @@ flowchart LR
 - **Auto Mode & Classifier** 可设置首阶段快速模型、审批模型、规则、超时与拒绝次数限制。分类器开关默认关闭。选择 **Auto** 后，符合条件的操作仍可能调用审批模型并产生费用。模型可能收到保留的用户指令、近期决策和操作上下文。[权限策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)逐项判断。普通命令要获得直接自动批准，需有生效的操作系统隔离并限制网络访问。
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) 控制隔离不可用时的处理方式及网络策略（Deny all、Allowlist only 或 Unrestricted）。`approvals.getContainmentStatus` 报告实际后端和降级原因。单凭选定的工作区模式无法证明内核隔离已生效。
 - [审批卡片](../../src/renderer/components/chat/conversation/tools/tool-permission-card.tsx)提供单次决策，若有建议还可按作用域授权。[Approval grants](../../src/renderer/components/settings/agents/permissions-grants-section.tsx) 列出已保存的权限，支持通过[授权状态仓库](../../src/renderer/stores/approval-grants-store.ts)单独或批量撤销。
-- 只读研究目标和[定时运行](../../src/main/desktop/task-scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode 和委派，跳过模型审批。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。
+- 只读研究目标和[定时运行](../../src/main/desktop/task-scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode 和委派，跳过模型审批。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。定时任务页订阅当前运行的任务 ID。运行期间暂时禁止手动发起其他只读任务，仍可发送提醒。
 
 ## 渲染端聊天与输入框
 
@@ -139,11 +139,13 @@ flowchart LR
 | 切换会话时的后台回复与摘要 | [useChatActivity](../../src/renderer/hooks/chat/use-chat-activity.ts) |
 | 节流读取消息，恢复文档、技能、纠偏与工具片段，单独订阅先进先出审批队列 | [对话记录钩子](../../src/renderer/hooks/chat/conversation-transcript.ts) |
 
-[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) 在发送前订阅事件，按请求 ID 过滤，并在渲染端单独按 16 毫秒或 4,096 个字符合并文本增量。其他片段和终态事件到达前先发送已有文本。本地中止会丢弃待发批次、移除监听并向主进程请求取消。再次发送及删除需等待取消确认。取消失败可按请求 ID 重试。
+[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) 在发送前订阅事件，按请求 ID 过滤，并在渲染端单独按 16 毫秒或 4,096 个字符合并文本增量。其他片段和终态事件到达前先发送已有文本。本地中止会丢弃待发批次、移除监听并向主进程请求取消。再次发送及删除需等待取消确认。取消失败可按请求 ID 重试。可用 **Retry stop** 重新请求确认。等待时可以编辑草稿，暂时不能发送。
 
 ### 导航与输入框草稿
 
-[useActiveSession](../../src/renderer/hooks/chat/use-active-session.ts) 在应用加载结果或模型能力前检查导航修订号。首次发送时捕获项目与选项。若用户在创建期间切换页面，已接受的回复会在后台运行。明确选中的项目消失后，需要重新选择。
+[useActiveSession](../../src/renderer/hooks/chat/use-active-session.ts) 在应用加载结果或模型能力前检查导航修订号。首次发送时捕获项目与选项。若用户在创建期间切换页面，已接受的回复会在后台运行。明确选中的项目消失后，需要重新选择。侧栏立即标记目标会话。历史消息加载不等待工作区可用性检查，切换完成前暂时禁止发送。
+
+在工作区面板中，用方向键移动标签焦点，按回车或空格打开面板。浏览经过 Terminal 不会启动终端。切换面板时，Files 和 Changes 保留筛选条件。在设置中选择搜索结果可展开并定位相应控件。**Cancel discovery** 停止 MCP 发现请求并保留正在编辑的草稿。
 
 [草稿](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)按会话和分支保存在内存中。新聊天跨项目共用一份草稿。发送成功仅清除捕获的草稿。`admissionRejected` 会恢复文本、粘贴标记与附件，通过 **Switch drafts** 保留后续编辑。准入后发生的失败会保留已记录的提示词。
 
@@ -161,7 +163,7 @@ flowchart LR
 
 [跟进消息](../../src/main/ai/session/follow-ups.ts)保存在 `session_follow_ups`，排队时不进入模型历史。[上限](../../src/shared/ipc/schemas/follow-ups.ts)为十条，每条最多 65,536 个 UTF-16 码元。请求 ID `follow-up:<item.id>` 同时用于队列和已记录运行的去重。准入时在同一事务内复核队首 ID 与完整文本、移除队首并记录轮次。准入被拒时保留队首。
 
-[FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) 派发时采用当前会话选项。编辑期间暂缓派发。成功后可继续下一条。取消、失败或重新打开会话时暂停队列，等待用户恢复。参见 [FollowUpQueue.tla](../../packages/coding-agent/models/FollowUpQueue.tla)。
+[FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) 派发时采用当前会话选项。编辑期间暂缓派发。切换会话后，未保存的编辑内容保留在内存中。**Save** 写入修改，**Cancel** 放弃修改。成功后可继续下一条。取消、失败或重新打开会话时暂停队列，等待用户恢复。参见 [FollowUpQueue.tla](../../packages/coding-agent/models/FollowUpQueue.tla)。
 
 ### 实时轮次纠偏
 

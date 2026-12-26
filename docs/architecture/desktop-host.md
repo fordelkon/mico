@@ -110,7 +110,7 @@ The [composer](../../src/renderer/components/chat/composer/composer-permission-s
 - **Auto Mode & Classifier** supports a fast first model, an approval model, rules, a timeout and denial limits. The classifier toggle starts off. Choosing **Auto** can still enable model review for eligible calls and incur charges. The model can receive retained user instructions, recent decisions and operation context. [Permission policy](../../packages/coding-agent/src/governance/policy/permission-policy.ts) evaluates each operation. Standard commands need active OS containment with restricted network access for direct automatic approval.
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) controls handling of unavailable isolation and network policy (Deny all, Allowlist only or Unrestricted). `approvals.getContainmentStatus` reports the effective backend and any degradation reason. The selected workspace mode alone does not prove kernel isolation.
 - [Approval cards](../../src/renderer/components/chat/conversation/tools/tool-permission-card.tsx) offer a one-time decision and, when suggested, a scoped grant. [Approval grants](../../src/renderer/components/settings/agents/permissions-grants-section.tsx) lists saved permissions and supports individual or bulk revocation through the [grant store](../../src/renderer/stores/approval-grants-store.ts).
-- Read-only research goals and [scheduled runs](../../src/main/desktop/task-scheduler.ts) pin `read-only` and `dont-ask`, disable Code Mode and delegation, and skip model approval. A task without a project uses the default workspace at execution time. A concurrent background run can cause a task to be skipped.
+- Read-only research goals and [scheduled runs](../../src/main/desktop/task-scheduler.ts) pin `read-only` and `dont-ask`, disable Code Mode and delegation, and skip model approval. A task without a project uses the default workspace at execution time. A concurrent background run can cause a task to be skipped. The Scheduled tasks page subscribes to the running task ID. While it runs, manual read-only starts are disabled and reminders remain available.
 
 ## Renderer Chat and Composer
 
@@ -139,11 +139,13 @@ Use the [chat barrel](../../src/renderer/hooks/chat/index.ts) from product compo
 | Background replies and summaries across navigation | [useChatActivity](../../src/renderer/hooks/chat/use-chat-activity.ts) |
 | Throttled message reads, restored document, skill, steering and tool parts, independent FIFO approval subscriptions | [Transcript hooks](../../src/renderer/hooks/chat/conversation-transcript.ts) |
 
-[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) subscribes before sending, filters by request ID and batches text deltas separately from main at 16 ms or 4,096 characters. It flushes before other chunks and terminal events. Local abort drops the pending batch, detaches listeners and requests cancellation in main. Sending and deletion wait for cancellation acknowledgement. A failed cancellation can be retried by request ID.
+[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) subscribes before sending, filters by request ID and batches text deltas separately from main at 16 ms or 4,096 characters. It flushes before other chunks and terminal events. Local abort drops the pending batch, detaches listeners and requests cancellation in main. Sending and deletion wait for cancellation acknowledgement. A failed cancellation can be retried by request ID. Use **Retry stop** to request acknowledgement again. You can edit the draft while waiting, but cannot send it.
 
 ### Navigation and Composer Drafts
 
-[useActiveSession](../../src/renderer/hooks/chat/use-active-session.ts) checks navigation revisions before applying a load or model capability response. First send captures the project and selections. If the user navigates away during creation, the accepted reply runs in the background. A missing explicitly selected project requires a new choice.
+[useActiveSession](../../src/renderer/hooks/chat/use-active-session.ts) checks navigation revisions before applying a load or model capability response. First send captures the project and selections. If the user navigates away during creation, the accepted reply runs in the background. A missing explicitly selected project requires a new choice. The sidebar marks the target immediately. History loads independently of workspace availability checks, and sending stays blocked during the handoff.
+
+In the workspace panel, arrow keys move focus across tabs. Enter or Space opens a panel. Browsing past Terminal does not start a shell. Files and Changes keep their filters when switching panels. In Settings, a search result reveals the matching controls. **Cancel discovery** stops an MCP discovery request and keeps the draft open.
 
 [Drafts](../../src/renderer/components/chat/composer/draft/composer-drafts.ts) live in memory by conversation and branch. New chats share one draft across project selections. Acceptance clears only the captured draft. `admissionRejected` restores text, paste tokens and attachments, preserving later edits through **Switch drafts**. Failures after admission keep the recorded prompt.
 
@@ -161,7 +163,7 @@ The [editor](../../src/renderer/components/chat/composer/draft/composer-draft-ed
 
 [Follow-ups](../../src/main/ai/session/follow-ups.ts) persist in `session_follow_ups` outside model history. [Limits](../../src/shared/ipc/schemas/follow-ups.ts) allow ten items of up to 65,536 UTF-16 code units each. The request ID `follow-up:<item.id>` deduplicates queued and recorded work. Admission rechecks the head ID and exact text in the transaction that consumes the row and records the turn. A rejected admission leaves the item queued.
 
-[FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) uses current session selections at dispatch. Editing holds dispatch. Success permits the next item. Cancellation, failure and reopening a saved conversation pause the queue until resumed. See [FollowUpQueue.tla](../../packages/coding-agent/models/FollowUpQueue.tla).
+[FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) uses current session selections at dispatch. Editing holds dispatch. Unsaved edits remain in memory across chat switches. **Save** persists the edit and **Cancel** drops it. Success permits the next item. Cancellation, failure and reopening a saved conversation pause the queue until resumed. See [FollowUpQueue.tla](../../packages/coding-agent/models/FollowUpQueue.tla).
 
 ### Live Turn Steering
 
