@@ -12,6 +12,7 @@ import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react'
 import * as React from 'react'
 import {
+  moreSettings,
   primarySettings,
   type SettingsDeepHit,
   type SettingsPage,
@@ -83,7 +84,7 @@ function SidebarSettingsHeader({
           aria-controls={hasResults ? resultsId : undefined}
           aria-expanded={hasResults}
           aria-label="Search settings"
-          className="h-full text-xs md:text-xs placeholder:text-text-tertiary/80"
+          className="h-full text-[13px] md:text-[13px] placeholder:text-text-tertiary"
           onChange={(event) => onFilterChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.defaultPrevented) return
@@ -123,6 +124,12 @@ function SidebarSettingsHeader({
           type="text"
           value={filter}
         />
+        {hasResults && (
+          <span className="shrink-0 text-xs text-text-tertiary tabular-nums" role="status">
+            <span className="sr-only">Result </span>
+            {boundedResultIndex + 1} / {flatSearchResults.length}
+          </span>
+        )}
         {filter ? (
           <InputGroupAddon align="inline-end" className="pr-1">
             <InputGroupButton
@@ -170,18 +177,23 @@ function SidebarSettingsNav({
   onSelectSettings,
   onToggleShowMore
 }: SidebarSettingsNavProps): React.JSX.Element {
-  const browsingItems = React.useMemo(
-    () => (showMore ? settingsItems : primarySettings),
-    [showMore]
-  )
+  const activeExtra = moreSettings.find(({ page }) => page === settingsPage)
+  const browsingItems = showMore ? settingsItems : primarySettings
   const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
+  const selectedPageRef = React.useRef<HTMLButtonElement>(null)
+  React.useLayoutEffect(() => {
+    if (!isFilteringSettings) selectedPageRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [isFilteringSettings, settingsPage])
 
   if (isFilteringSettings) {
     if (flatSearchResults.length === 0) {
       return (
-        <p className="px-3 py-6 text-center text-xs text-text-tertiary" role="status">
-          No matching settings.
-        </p>
+        <div className="space-y-1 px-4 py-5 text-[13px]" role="status">
+          <p className="font-medium text-text-primary">No matching settings.</p>
+          <p className="text-text-secondary">
+            Try a shorter term or press Esc to clear the search.
+          </p>
+        </div>
       )
     }
 
@@ -310,6 +322,7 @@ function SidebarSettingsNav({
             >
               <SidebarMenuButton
                 aria-current={settingsPage === page ? 'page' : undefined}
+                ref={settingsPage === page ? selectedPageRef : undefined}
                 className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-medium data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
                 isActive={settingsPage === page}
                 onClick={() => onSelectSettings(page)}
@@ -337,7 +350,12 @@ function SidebarSettingsNav({
                         : 'size-3.75 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
                     }
                   />
-                  More
+                  <span>{showMore ? 'Show less' : 'More settings'}</span>
+                  {!showMore && (
+                    <span className="ml-auto truncate text-xs tabular-nums">
+                      {activeExtra?.label ?? moreSettings.length}
+                    </span>
+                  )}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ) : null}

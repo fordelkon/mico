@@ -679,6 +679,25 @@ describe('AppSidebar', () => {
     }
   )
 
+  it('user searches from chat when looking for MXC, then opens the exact sandbox control', async () => {
+    const user = userEvent.setup()
+    const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
+    renderSidebar({ onSelectSettingsPage })
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
+    const query = screen.getByRole('combobox')
+    expect(screen.queryByText('OS sandbox & network allowlist')).not.toBeInTheDocument()
+    await user.type(query, 'mxc')
+    await user.click(screen.getByRole('option', { name: /OS sandbox & network allowlist/ }))
+    expect(onSelectSettingsPage).toHaveBeenCalledWith(
+      'permissions',
+      expect.objectContaining({
+        id: 'permissions-sandbox',
+        anchor: 'settings-permissions-sandbox'
+      })
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('user picks New chat when opening command search, then a new chat starts', async () => {
     const user = userEvent.setup()
     const onNewChat = vi.fn<() => void>()

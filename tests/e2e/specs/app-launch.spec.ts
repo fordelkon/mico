@@ -8,7 +8,9 @@ test.describe('App launch', () => {
     await waitForAppReady(mainWindow)
     await mainWindow.emulateMedia({ reducedMotion: 'reduce' })
     await mainWindow.keyboard.press('ControlOrMeta+k')
-    await mainWindow.getByPlaceholder('Search chats and actions...').fill('Appearance settings')
+    await mainWindow
+      .getByPlaceholder('Search chats, actions and settings…')
+      .fill('Appearance settings')
     await mainWindow.getByText('Appearance settings', { exact: true }).click()
     await expect(mainWindow.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
     const search = mainWindow.getByRole('combobox', { name: 'Search settings' })

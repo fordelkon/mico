@@ -14,7 +14,12 @@ import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { Moon, Settings, SquarePen } from 'lucide-react'
 import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
-import { type SettingsPage, settingsItems } from '../settings/settings-catalog'
+import {
+  searchSettings,
+  type SettingsDeepHit,
+  type SettingsPage,
+  settingsItems
+} from '../settings/settings-catalog'
 
 const DEFAULT_COMMAND_CHATS_LIMIT = 6
 
@@ -42,7 +47,7 @@ type SidebarCommandDialogProps = {
   onSelectConversation: (conversationId: string) => void
   onNewChat: () => void
   onOpenSettings: () => void
-  onSelectSettings: (page: SettingsPage) => void
+  onSelectSettings: (page: SettingsPage, hit?: SettingsDeepHit) => void
 }
 
 function SidebarCommandDialog({
@@ -61,12 +66,15 @@ function SidebarCommandDialog({
 }: SidebarCommandDialogProps): React.JSX.Element {
   const { preference, setPreference } = useAppearance()
 
-  const commandConversations = React.useMemo(() => {
-    const sorted = [...conversations].sort(
-      (a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)
-    )
-    return searchQuery.trim() ? sorted : sorted.slice(0, DEFAULT_COMMAND_CHATS_LIMIT)
-  }, [conversations, searchQuery])
+  const sortedChats = React.useMemo(
+    () => [...conversations].sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)),
+    [conversations]
+  )
+  const query = searchQuery.trim()
+  const commandConversations = query
+    ? sortedChats
+    : sortedChats.slice(0, DEFAULT_COMMAND_CHATS_LIMIT)
+  const matches = query.length >= 2 ? searchSettings(query).deepHits : []
 
   return (
     <CommandDialog
@@ -80,7 +88,7 @@ function SidebarCommandDialog({
         <>
           <CommandInput
             onValueChange={onSearchQueryChange}
-            placeholder="Search chats and actions..."
+            placeholder="Search chats, actions and settings…"
             value={searchQuery}
           />
           <CommandList>
@@ -177,6 +185,31 @@ function SidebarCommandDialog({
               </CommandItem>
             </CommandGroup>
             <CommandSeparator />
+            {matches.length > 0 && (
+              <CommandGroup heading="Settings controls">
+                {matches.map((hit) => {
+                  const page = settingsItems.find((item) => item.page === hit.page)
+                  if (!page) return null
+                  return (
+                    <CommandItem
+                      key={hit.id}
+                      keywords={[page.label, page.group, hit.keywords]}
+                      value={`${page.label} / ${hit.title}`}
+                      onSelect={() => {
+                        onOpenChange(false)
+                        onSelectSettings(hit.page, hit)
+                      }}
+                    >
+                      <page.Icon aria-hidden="true" />
+                      <span className="min-w-0 truncate">{hit.title}</span>
+                      <span className="ml-auto shrink-0 text-xs text-text-tertiary">
+                        {page.label}
+                      </span>
+                    </CommandItem>
+                  )
+                })}
+              </CommandGroup>
+            )}
             <CommandGroup heading="Settings">
               {settingsItems.map(({ page, label, keywords, Icon, group }) => {
                 const itemLabel = page === 'mcp' ? 'MCP settings' : `${label} settings`
