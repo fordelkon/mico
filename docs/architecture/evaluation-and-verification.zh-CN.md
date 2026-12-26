@@ -17,7 +17,7 @@
 | [ModelStepRetry](../../packages/agent-core/models/ModelStepRetry.tla) | 多步共享重试预算、非确定性重试等待上限、输出/不可重试错误/取消后禁止重试、重试计数单调不减与最终结算活性（`WF_vars`） | 服务商错误分类、部分响应流与计时器调度 |
 | [RepeatedToolFailures](../../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败、滑动窗口振荡（`WindowSize > StopAfter`）、混合批次按目标清除失败记录、增量计数表一致性与工具单向停用 | 工具调用与结果配对、目标提取与恢复提示 |
 
-### 编程代理模型（`packages/coding-agent/models/`，11 个模型）
+### 编程代理模型（`packages/coding-agent/models/`，12 个模型）
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
@@ -30,15 +30,16 @@
 | [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 污点不静默降级、日志只追加、崩溃后清除待处理状态、重放轮数耗尽时不再请求审批 | 桥接副作用与重放存储 |
 | [CodeModeReplyOrder](../../packages/coding-agent/models/CodeModeReplyOrder.tla) | 重放保持原始结果的交付顺序，后续调用依赖先前结果时也能完成 | 工作线程调度、回调交付与取消 |
 | [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 子代理权限受直接上级约束，恢复时不能扩权。前台转后台后继续执行，停机时禁止派生并等待工作者退出。 | [嵌套 Shell 限制](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、具体权限模式与超时 |
+| [SubagentTurnBudget](../../packages/coding-agent/models/SubagentTurnBudget.tla) | 两个回合共享会话并发槽位。批量预留要么全部成功，要么全部撤销。建档失败只退还失败成员的配额。关停时等待已预留和运行中的工作者。 | [审批和存储写入延迟](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、Token 计量和连续失败顺序 |
 | [ToolBatchWindow](../../packages/coding-agent/models/ToolBatchWindow.tla) | 4 个调用、2 个读槽。按先入先出顺序授锁，写操作独占。取消或派发失败后不再启动新调用，在公平结算假设下等待在途调用结束后返回。 | [钩子改写与实际释放锁](../../packages/coding-agent/src/tools/execution/batch.test.ts)、[结果顺序](../../packages/coding-agent/src/tools/registry.test.ts)和回调 |
-| [WorktreeMergeGate](../../packages/coding-agent/models/WorktreeMergeGate.tla) | 检查和丢弃不影响父工作区，基线漂移时阻止合并。手动合并遇到冲突或验证回滚后保留补丁和文件租约以供审查。验证结束释放合并锁。 | [磁盘回滚与持久化审查状态](../../src/main/ai/session/session-host.test.ts)、Git 冲突与清理失败 |
+| [WorktreeMergeGate](../../packages/coding-agent/models/WorktreeMergeGate.tla) | 并发丢弃不能中断手动合并或覆盖合并结果。验证或写库失败时恢复父工作区并保留补丁。 | [SQLite 写入故障和重试](../../src/main/ai/session/session-host.test.ts)、[并发决策](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、Git 和清理失败 |
 
 ### 桌面宿主模型（`src/main/`，6 个模型）
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
 | [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) | 双窗口隔离（`NoCrossWindowInterference`）、拒绝/中止/发送异常下的审批默认拒绝（`FailClosedApproval`）、`SingleTerminalEvent`、已结算提交抗迟到取消与销毁（`SettledCommitIrreversible`）、`NoLeakedPendingApprovals` 与 `TurnsEventuallyFinish`（`WF_vars`） | Electron `WebContents` 生命周期事件、IPC 预加载桥接与渲染进程流状态 |
-| [DurableApprovalExpiry](../../src/main/ai/session/models/DurableApprovalExpiry.tla) | 窗口归属交接、检测到漂移时拒绝批准、过期后禁止批准或写入见证、终态不可逆。重启可能留下已批准但丢失回调的记录。 | [SQLite 截止时间](../../src/main/ai/session/durable-approvals.test.ts)、[窗口送达](../../src/main/ai/session/approvals.test.ts)和工具副作用 |
+| [DurableApprovalExpiry](../../src/main/ai/session/models/DurableApprovalExpiry.tla) | 窗口归属、漂移与到期校验。结算到期时保留已知结果，两处授权见证均留空，重放也不能补写。事务失败时保留待恢复的启动记录。 | [SQLite 故障注入和重启](../../src/main/ai/session/sqlite-session-store.test.ts)、[窗口送达](../../src/main/ai/session/approvals.test.ts)和实际工具副作用 |
 | [GoalLifecycle](../../src/main/ai/session/models/GoalLifecycle.tla) | 启动前已有未知结果时阻止准入且不消耗预算。回合内发现未知结果时计一次。人工等待时间不计入时限，在公平推进假设下最终暂停或终止。 | [持久化尝试记录](../../src/main/ai/session/goal-runner.test.ts)、时钟、验证器重试与重启 |
 | [McpCallRevalidation](../../src/main/ai/mcp/models/McpCallRevalidation.tla) | 干净的非破坏性调用走 60 秒热连接 TTL（`DEFAULT_CATALOG_TTL_MS = 60_000`）快路径（`warm ∧ verified ∧ !poolCatalogDirty ∧ !poolTtlExpired`），破坏性、冷连接、脏目录（`notifications/tools/list_changed`）或 TTL 过期调用强制执行实时 `readCatalog` 复验；检查 `SingleFlightTransport`、`AtMostOnceSideEffect`、`DiscoverySaveConsistency`、`ShutdownClosesAllPooled`、`NoStaleDispatch`、`NoWarmBypassWhenDirtyOrExpired`、`NoRetryAfterDispatch`、`ReconnectOnlyWhenWarmAndUndispatched`、`QueuedCallersNeverDeadlock` 与 `CloseClosesAllPooled`（`WF_vars`） | Stdio/HTTP 传输、JSON-RPC 编解码、参数校验与 Presenter 出站脱敏 |
 | [MemoryStoreMvcc](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) | 两个键和两个固定快照跨越写入、墓碑和回滚。延迟写入必须拒绝旧修订号，其他键的更新不应阻止本键提交。已提交的历史内容不可变。 | [并发编辑、过期还原和重启后删除状态](../../src/main/ai/memory/memories.test.ts)、来源、检索与证据 |
@@ -46,9 +47,9 @@
 
 ### 模型的验证边界
 
-- [工具结算](../../src/main/ai/session/stores/turn-handle.ts)先收到结果，再写入见证。见证过期无法说明副作用是否已发生。审批模型只覆盖存储层事务，外层事务仍可能回滚。
-- 工作树模型假定单个运行中的工作树池串行处理决策。补丁提交后、[保存运行状态](../../src/main/ai/session/session-host.ts)前崩溃，或同时收到丢弃请求，需要单独验证恢复协议。
-- 工作者生命周期模型限制调用次数。[回合预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)和会话并发槽位的生命周期不同。改动准入时需联合验证批量预留、取消和释放。
+- [审批结算模型](../../src/main/ai/session/models/DurableApprovalExpiry.tla)覆盖带持久化审批和授权账本决策的顶层调用。批准和结算时分别检查到期时间。工具在返回结果之前就可能产生外部副作用。
+- 工作树模型覆盖同一运行池内每个工作者的一代工作树。[手动审查](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts)能在进程运行期间回滚写库失败的合并。进程突然退出时，文件系统更新和 SQLite 提交仍无法保证跨系统原子性。
+- 预算模型将 Token 耗尽和连续失败抽象为停止准入信号。计数逻辑由[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)负责。活性检查假定挂起的写入和运行中的工作者最终会结束。
 - MCP 缓存读取依赖变更通知或到期刷新。[stdio 测试](../../src/main/ai/mcp/servers.test.ts)检查收到变更通知后、派发前是否重新读取工具列表。服务端静默变更可能直到下次刷新才被发现。
 
 ## 离线上下文评测

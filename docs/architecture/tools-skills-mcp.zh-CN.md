@@ -121,9 +121,13 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 | `WaitAgents` | 等待指定运行中的任意一个或全部完成。等待超时不会取消子代理。 |
 | `StopAgent` | 请求禁用工具并收尾，或直接中止。 |
 
+异步审查结束后，协调器再次检查取消信号、回合配额和共享并发槽位，再统一预留整批任务。ID 冲突时释放本批已取得的槽位。若有工作者建档失败，只退还失败成员的配额。关停时停止准入，先等待建档中的工作者完成注册或退出，再等待已注册的工作者结束。
+
 [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)扣除等待审批的时间，达到 80% 时警告，触及上限时可请求一次禁用工具的最终答复。`partial_budget` 保留部分结果供审核或恢复。
 
-只读角色包括 explorer、planner、verifier 和 adversary。只有工作区和沙箱支持时，桌面才会加入可写的 coder 角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)使用隔离的工作树与独占文件租约。自动合并经[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)处理，手动合并则停留在 `waiting_merge`，等待[查看差异、合并或丢弃](../../src/main/ai/session/worktree-manager.ts)。
+只读角色包括 explorer、planner、verifier 和 adversary。只有工作区和沙箱支持时，桌面才会加入可写的 coder 角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)使用隔离的工作树与独占文件租约。自动合并经[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)处理，手动合并则停留在 `waiting_merge`，等待[审查](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts)。
+
+当前工作树路径必须与工作者记录一致。处理决策时拒绝对同一工作树发起另一次合并、丢弃或可写续跑。手动合并保留回滚快照直至验证和运行状态写入完成。若写入失败，恢复父工作区并保留补丁。丢弃决定须先落库再删除文件。重启后仅凭保存的运行记录无法授权合并或丢弃。
 
 ## 技能发现、静态检查与信任分级
 

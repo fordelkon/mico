@@ -64,6 +64,8 @@ These [session migrations](../../src/main/data/sessions/migrations.ts) separate 
 2. [`SessionEventLog`](../../src/main/ai/session/journal/event-log.ts) appends ordered `session_nodes` linked to the branch head. [Writers](../../src/main/ai/session/journal/event-log-writers.ts) maintain the normalized records. [Replay](../../src/main/ai/session/journal/replay.ts) rebuilds model history. The [transcript](../../src/main/ai/session/journal/transcript.ts) assembles display data separately.
 3. [Steering](../../src/main/ai/session/journal/steering.ts) records corrections to an active turn. [Follow-ups](../../src/main/ai/session/follow-ups.ts) queue separate turns. [Checkpoints](../../src/main/ai/session/journal/checkpoints.ts) verify coverage and source digest. Mid-turn acceptance additionally rejects any `accepted`, `started` or `unknown_pending_reconcile` tool in the session.
 
+For a top-level call with a durable approval, [settlement](../../src/main/ai/session/stores/turn-handle.ts) records the known result and trace even if the approval expires before settlement. The approval becomes `expired`. Both authorization witnesses remain empty on replay. A storage error rolls back the transaction, so recovery still requires review of an unsettled start.
+
 ### 8-State Tool Ledger and Explicit Crash Reconciliation
 
 [`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) tracks every tool call in `tool_ledger` (`PRIMARY KEY (run_id, step_index, tool_call_id)`) across **8 explicit states**:

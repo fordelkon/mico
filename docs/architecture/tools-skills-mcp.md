@@ -121,9 +121,13 @@ The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `ready
 | `WaitAgents` | Waits for any or all requested runs. A wait timeout leaves the workers running. |
 | `StopAgent` | Requests tool-free wrap-up or aborts execution. |
 
+After asynchronous review, the coordinator checks cancellation, the turn allowance and the shared slot limit again. It reserves the batch together. An ID collision releases the partial reservation. If one worker fails to register, only that worker gets its allowance back. Shutdown stops admission and waits for the workers still registering before draining the live handles.
+
 The [coordinator](../../packages/coding-agent/src/agents/orchestration/coordinator.ts) records requested and effective context modes. A warm fork depends on compatible models, permitted sharing and available context. [Budget tracking](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) excludes time waiting for approval, warns at 80% and can request one final tool-free response at the limit. `partial_budget` preserves partial work for review or resumption.
 
-Read-only roles include explorer, planner, verifier and adversary. The desktop adds the writable coder profile only when the workspace and sandbox support it. [Writable workers](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) use isolated worktrees and exclusive file leases. Automatic merging uses a [patch transaction](../../packages/coding-agent/src/agents/isolation/patch-transaction/). Manual merging leaves the run in `waiting_merge` for [diff review, merge or discard](../../src/main/ai/session/worktree-manager.ts).
+Read-only roles include explorer, planner, verifier and adversary. The desktop adds the writable coder profile only when the workspace and sandbox support it. [Writable workers](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) use isolated worktrees and exclusive file leases. Automatic merging uses a [patch transaction](../../packages/coding-agent/src/agents/isolation/patch-transaction/). Manual merging leaves the run in `waiting_merge` for [review](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts).
+
+The live worktree must match the path recorded for the worker. A competing merge, discard or writable resume is refused during a decision. A manual merge retains its rollback snapshot through verification and the run state write. If the write fails, the parent is restored and the patch remains available. A discard must be recorded before deletion. After a restart the saved run alone cannot authorize a merge or discard.
 
 ## Skills Discovery, Lint, and Trust
 

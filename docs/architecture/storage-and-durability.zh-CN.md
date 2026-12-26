@@ -64,6 +64,8 @@
 2. [`SessionEventLog`](../../src/main/ai/session/journal/event-log.ts) 向分支头追加有序的 `session_nodes`。[写入器](../../src/main/ai/session/journal/event-log-writers.ts)维护规范化记录。[重放](../../src/main/ai/session/journal/replay.ts)重建模型历史，[会话记录](../../src/main/ai/session/journal/transcript.ts)单独组装展示数据。
 3. [引导消息](../../src/main/ai/session/journal/steering.ts)记录对当前回合的更正，[后续消息](../../src/main/ai/session/follow-ups.ts)排队等待独立回合。[检查点](../../src/main/ai/session/journal/checkpoints.ts)校验覆盖范围与源摘要。回合内提交还需确保会话中没有处于 `accepted`、`started` 或 `unknown_pending_reconcile` 的工具。
 
+带有持久化审批的顶层工具调用在[结算](../../src/main/ai/session/stores/turn-handle.ts)时，即使审批已到期，仍记录已知结果和轨迹。审批变为 `expired`，重放后两处授权见证仍为空。若存储写入出错，事务整体回滚，恢复时仍需人工核对已启动但未结算的调用。
+
 ### 8 状态工具账本与显式崩溃和解
 
 [`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) 在 `tool_ledger`（`PRIMARY KEY (run_id, step_index, tool_call_id)`）中以 **8 种显式状态** 追踪每次工具调用：
