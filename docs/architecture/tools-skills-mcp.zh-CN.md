@@ -29,7 +29,7 @@
 
 ### 沙箱与审批模式
 
-[协议](../../packages/protocol/src/types/permissions.ts)将沙箱访问与审批拆为两个独立设置。[桌面默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。[准入](../../packages/coding-agent/src/runtime/turn/admission.ts)优先处理宿主强制设置，再考虑请求和会话默认值。旧输入 `default` 和 `acceptEdits` 分别映射到 `ask` 和 `accept-edits`。可请求的操作仍由工具配置决定。
+[协议](../../packages/protocol/src/types/permissions.ts)将沙箱访问与审批拆为两个独立设置。[桌面默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。[准入](../../packages/coding-agent/src/runtime/turn/admission.ts)优先处理宿主强制设置，再考虑请求和会话默认值。可请求的操作仍由工具配置决定。
 
 - `sandboxMode` 指定文件系统访问范围。`read-only` 禁用普通编辑的自动批准，`workspace-write` 允许按策略修改工作区，`full-access` 绕过操作系统 Shell 沙箱并放开 Shell 网络访问。还应检查实际启用的后端。
 - `approvalMode` 决定符合条件的调用如何继续。[确定性策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)在所有模式下都可放行普通读取。敏感、禁止或由钩子升级的请求另受检查。
@@ -38,8 +38,8 @@
 | --- | --- |
 | `plan` | 直接策略可放行只读命令，不使用分类器。 |
 | `ask` | 未解决的调用交给用户判断，可单独允许安全命令。 |
-| `accept-edits` | 非只读模式下还可放行普通工作区写入。 |
-| `auto` | 还可放行只读和验证命令。普通命令需满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)才能直接批准。 |
+| `auto` | 可放行非只读模式下的普通工作区写入、只读命令，以及满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)的验证命令。 |
+| `turbo` | 在允许工作区写入且满足内核隔离条件时，还可放行普通命令和符合条件的可写委派。 |
 | `dont-ask` | 拒绝仍需人工批准的请求。 |
 
 按执行顺序查看[策略求值器](../../packages/coding-agent/src/governance/policy/evaluator.ts)。
@@ -75,7 +75,9 @@
 
 [沙箱解析器](../../packages/coding-agent/src/tools/operations/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts) 或 Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts)。Windows 没有这两种后端。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
 
-`auto` 审批模式直接放行普通 Bash 命令需要实际启用的隔离后端、受限文件系统模式和 `deny` 或 `allowlist-proxy` 网络策略。代理模式下，[出站代理](../../packages/coding-agent/src/governance/sandbox/egress-proxy.ts)按域名列表检查目标。仅有设置值无法证明操作系统隔离已生效。
+解析失败时，`unavailableBackend` 记录原始请求，`engine` 保持为 `none`。重建本地执行器时会保留这一差别，直接 Bash 和 `RunCode` 内嵌调用遵循相同规则。显式关闭后端或选择 `full-access` 仍会关闭隔离。
+
+`turbo` 审批模式直接放行普通 Bash 命令需要实际启用的隔离后端、`workspace-write` 访问权限和 `deny` 或 `allowlist-proxy` 网络策略。代理模式下，[出站代理](../../packages/coding-agent/src/governance/sandbox/egress-proxy.ts)按域名列表检查目标。仅有设置值无法证明操作系统隔离已生效。
 
 [`Bash`](../../packages/coding-agent/src/tools/bash-tool.ts) 内联输出上限为 256 KiB。接入观察存储时，溢出句柄最多可找回 512 KiB 捕获内容。超出上限时应缩小命令范围。
 
@@ -95,9 +97,10 @@
 [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在 [QuickJS-WASM 工作线程](../../packages/coding-agent/src/governance/sandbox/code-mode/worker-host.ts)中执行 JavaScript 或可擦除类型的 TypeScript。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
 
 - `off` 不挂载执行器。默认的 `hybrid` 同时提供执行器及符合条件的工具。使用 `code-only` 且执行器已注册时，外层只可出现 `RunCode`、`ReadToolResult` 和 `FoldContext`。
-- [SDK 生成器](../../packages/coding-agent/src/governance/sandbox/code-mode/sdk-generator.ts)从可用工具描述生成异步绑定。可用 `api()`、`searchTools()` 或 `describe()` 查询。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)检查内部调用的权限，内部注册表排除 `RunCode` 自身。[编辑计划](../../packages/coding-agent/src/tools/code-mode/edit-plan-tools.ts)将规划 `PlanEdits` 与提交改动 `ApplyEditPlan` 分开。
-- 需要审批时，[重放执行器](../../packages/coding-agent/src/governance/sandbox/code-mode/replay-runner.ts)释放工作线程，等待决定后可按已记录的 RPC 前缀重新运行。请求摘要不匹配时停止重放。`store` 缓冲变更只在成功完成后提交，已经发生的工具操作独立结算。
-- 内联结果上限 16 KiB。接入观察存储时，更大的结果可提供 `ReadToolResult` 句柄。实时事件区分控制台输出、内部调用、暂停、重放与完成。参见[桌面存储](storage-and-durability.zh-CN.md#会话日志与工具账本)。
+- 在混合模式下，单次调用只返回少量结果时优先直接使用工具。过滤大结果、汇总多份数据或串联相互依赖的调用时使用程序。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查权限，禁止递归调用 `RunCode`。[编辑计划](../../packages/coding-agent/src/tools/code-mode/edit-plan-tools.ts)将规划与提交改动分开。
+- [SDK 生成器](../../packages/coding-agent/src/governance/sandbox/code-mode/sdk-generator.ts)在筛选和分页前分配可调用的路径。使用 `await searchTools('read', { page: true, readOnly: true })` 分页查找只读工具，默认每页最多五条。结果含 `results`、`total` 和可选的 `nextOffset`。按原筛选条件将其作为 `offset` 继续查询，每页上限 50 条。省略 `page: true` 时仍返回数组。把命中项的 `path` 传给 `describe()` 可区分重名工具。需要全部声明时再使用 `api()`。
+- [重放执行器](../../packages/coding-agent/src/governance/sandbox/code-mode/replay-runner.ts)在等待审批前释放工作线程。宿主主动唤醒等待 RPC 的线程，保留强制终止兜底。重放按请求顺序校验参数，按原始结算顺序交付结果。请求不匹配或重放轮数耗尽时停止执行。`store` 缓冲变更只在成功完成后提交，已经发生的工具操作独立结算。
+- 内联结果上限 16 KiB。单独返回的对象或数组超限时，仍返回合法 JSON，包含 `truncated`、`originalBytes`、`preview` 和 `hint`。观察存储接收完整结果后还会提供 `handle`，可用 `ReadToolResult` 读取。包含控制台输出或附加提示时沿用文本处理方式。参见[桌面存储](storage-and-durability.zh-CN.md#会话日志与工具账本)。
 
 ### 子代理编排
 
@@ -188,7 +191,9 @@
 
 ### 搜索与结果限制
 
-服务摘要先为完整服务名、读写计数和省略提示预留空间，剩余字节再分给工具名示例。[桌面连接](../../src/main/ai/mcp/connection.ts)先遮盖已绑定的凭据值和能识别的敏感信息，再将成功输出限制在 64 KiB 内、错误详情限制在 1,536 字节内（含省略号）。[脱敏器](../../packages/coding-agent/src/governance/sandbox/secret-redactor.ts)合并重叠匹配区间，单个视图内的绑定值匹配超过 4,096 次时遮盖整个视图。短凭据可能误遮普通文本。主进程以 `[REDACTED_SECRET]` 标记替换位置，`redactedSecrets` 只统计工具层新增的替换。
+服务摘要先为完整服务名、读写计数和省略提示预留空间，剩余字节再分给工具名示例。[桌面连接](../../src/main/ai/mcp/connection.ts)先遮盖已绑定的凭据值和能识别的敏感信息，再将成功响应的文本预览限制在 64 KiB 内、错误详情限制在 1,536 字节内（含省略号）。[脱敏器](../../packages/coding-agent/src/governance/sandbox/secret-redactor.ts)合并重叠匹配区间，单个视图内的绑定值匹配超过 4,096 次时遮盖整个视图。短凭据可能误遮普通文本。主进程以 `[REDACTED_SECRET]` 标记替换位置，`redactedSecrets` 只统计工具层新增的替换。
+
+在 `RunCode` 中，MCP 方法返回对象。宿主可将最多 1 MiB 的脱敏 JSON 单独保留在 `data` 中，服务同时提供文本和结构化数据时也会保留。JSON 的 null 是有效值，需检查 `data` 属性是否存在。`isTruncated` 表示内联文本是否被截断。
 
 - [`SearchMcpTools`](../../packages/coding-agent/src/tools/mcp-tools.ts) 按服务器、命名空间和工具注解筛选并排序。目录超过 16 个工具或模式总量超过 12 KiB 时，多项匹配默认暂缓返回 `inputSchema`，显示 `requiredParams` 和 `schemaBytes`。此类目录的排序查询默认每页五项，显式请求 `includeSchema: true` 时同样适用。按原筛选条件将 `nextOffset` 作为 `offset` 继续查询，也可指定 `limit`。浏览、精确查找和内联模式的小目录仅保留 32 KiB 字节上限。[`buildL0McpServerMap`](../../packages/coding-agent/src/tools/mcp-tools.ts) 为前缀提供 1,536 字节的能力摘要。
 - [`CallMcpTool`](../../packages/coding-agent/src/tools/mcp-tools.ts) 接受最多 16 KiB 的参数。并发调度要求同时具备只读和幂等注解。工具先脱敏，再按需提取 JSON 字段并清理空值，最后限制为 12 KiB 内联结果。溢出句柄指向留存的脱敏文本。[错误](../../packages/protocol/src/types/mcp.ts)含类别、重试提示、建议操作及有界详情。重试提示仅供参考，再次调用前应检查是否已有部分操作生效。

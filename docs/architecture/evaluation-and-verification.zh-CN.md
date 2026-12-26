@@ -17,7 +17,7 @@
 | [ModelStepRetry](../../packages/agent-core/models/ModelStepRetry.tla) | 多步共享重试预算、非确定性重试等待上限、输出/不可重试错误/取消后禁止重试、重试计数单调不减与最终结算活性（`WF_vars`） | 服务商错误分类、部分响应流与计时器调度 |
 | [RepeatedToolFailures](../../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败、滑动窗口振荡（`WindowSize > StopAfter`）、混合批次按目标清除失败记录、增量计数表一致性与工具单向停用 | 工具调用与结果配对、目标提取与恢复提示 |
 
-### 编程代理模型（`packages/coding-agent/models/`，9 个模型）
+### 编程代理模型（`packages/coding-agent/models/`，10 个模型）
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
@@ -27,7 +27,8 @@
 | [FollowUpQueue](../../packages/coding-agent/models/FollowUpQueue.tla) | 交错编辑/删除/相邻交换下的两阶段队首预览与事务提交/过期队首拒绝/回滚、已接纳集合单调增长与按快照消费 | SQLite 事务、请求身份与跨进程队列界面 |
 | [SessionTree](../../packages/coding-agent/models/SessionTree.tla) | `message`、`compaction`（`firstKeptEntryId`）、`context_edit`（`targetId`）及级联回滚下的引用完整性、分支无环与全节点对父链追溯最近公共祖先唯一性 | 消息内容、JSONL 解析、压缩回放与服务商元数据 |
 | [SteeringQueue](../../packages/coding-agent/models/SteeringQueue.tla) | 交错到达下的两阶段快照与前缀批次应用、应用前/后重复投递幂等与冲突拒绝、已应用前缀单调增长、结束后禁止写入及快照收敛活性（`WF_vars`） | SQLite 事件、请求校验与渲染进程投递 |
-| [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 污点不静默降级、日志只追加、崩溃后清除待处理状态 | 桥接副作用与重放存储 |
+| [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 污点不静默降级、日志只追加、崩溃后清除待处理状态、重放轮数耗尽时不再请求审批 | 桥接副作用与重放存储 |
+| [CodeModeReplyOrder](../../packages/coding-agent/models/CodeModeReplyOrder.tla) | 重放保持原始结果的交付顺序，后续调用依赖先前结果时也能完成 | 工作线程调度、回调交付与取消 |
 | [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 转入前台保留执行状态，停机后禁止派生并等待前后台工作者退出 | 工作者隔离、超时与取消 |
 | [WorktreeMergeGate](../../packages/coding-agent/models/WorktreeMergeGate.tla) | 只读检查和丢弃不影响父工作区，基线漂移时禁止合并，回滚后恢复并释放锁 | 实际 Git 冲突与清理失败 |
 
@@ -59,7 +60,7 @@ pnpm eval --suite negative-control
 - `memory-planfence-offline`（[memory-planfence-offline.mjs](../../scripts/eval/memory-planfence-offline.mjs)）：真实 SQLite 双时态 MVCC（`asOf` 时间旅行、墓碑防复活守卫、无损回滚）、噪声下的污点守卫锚定，以及 30 场景 PlanFence 推导现时性基准（25 项漂移检出 + 5 项负向对照）。
 - `mcp-offline`（[mcp-offline.mjs](../../scripts/eval/mcp-offline.mjs)）：32/100/300 异构多服务器工具检索饱和压测、RFC-005 混沌测试与覆盖 6 类凭据的 Presenter 脱敏防火墙，以及字节一致 Token-0 Schema 下的只读 `McpAnnotationGate` 强制拦截。
 - `subsystem-offline`：在单次 CI 流程中汇总执行 `context-offline`、`skills-offline`、`memory-planfence-offline` 与 `mcp-offline`（输出 `subsystem-offline.json`）。
-- `code-mode-offline`（[独立探针](../../scripts/eval/code-mode-offline.mjs)）检查 SDK 与并行读取、MCP 循环与重放、拒绝时不写入和分支存储的原子提交、忙循环中断与宿主响应性。运行此套件将写入 `code-mode-offline.json`（设置 `--out-dir` 时）。
+- `code-mode-offline`（[独立探针](../../scripts/eval/code-mode-offline.mjs)）检查 SDK 与并行读取、MCP 循环与重放、拒绝时不写入和分支存储的原子提交、忙循环中断与宿主响应性。在 32、100、300 个工具的目录上，对比完整搜索与分页搜索的序列化字符数，核对前两页与完整排序是否一致，并验证返回的路径可以调用。字符数衡量工作线程内部的数据量。设置 `--out-dir` 时保留 `code-mode-offline.json`。
 - `harness-lint`（[harness-lint.ts](../../packages/eval/src/harness-lint.ts)）：8 条确定性静态规则（`HL001-hidden-unicode` 至 `HL008-skill-trust-reject`），分属 4 个类别（`instructions`、`settings`、`hooks`、`skills`），扫描 `AGENTS.md`、`CLAUDE.md`、`.claude/` 与 `SKILL.md`，输出 `harness-lint.json` 与排序后的 SARIF 2.1.0（`harness-lint.sarif`）及确定性 SHA-256 行指纹（`computeHarnessLintFingerprint`）。严格区分未扫描类别（`status: 'not_run'`、`score: null`）与失分零分（`status: 'scored'`、`score: 0`），存在任意 `error` 级问题即以非零退出码终止。
 
 [离线脚本](../../scripts/eval/context-offline.mjs)使用生成的测试数据、临时用户目录和预设模型回复。全部**五项**试验断言通过后才写出 `context-offline.json`。下表为 `c34dc45` 在 Windows、Node v26.15.1 下的实测值。
