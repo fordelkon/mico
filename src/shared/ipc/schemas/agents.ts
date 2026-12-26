@@ -1,5 +1,6 @@
 import {
   MAX_VERIFY_COMMAND_CHARS,
+  SendAgentInputSchema,
   SessionIdSchema,
   SubagentEventRecordSchema,
   SubagentOwnedPathSchema,
@@ -13,7 +14,6 @@ import * as z from 'zod'
 const SubagentRunIdSchema = z.string().trim().min(1).max(128)
 const SubagentWorkerIdSchema = z.string().trim().min(1).max(128)
 
-const MAX_AGENT_MESSAGE_CHARS = 4_096
 const MAX_AGENT_REASON_CHARS = 512
 const MAX_AGENT_EVENT_LIMIT = 500
 const MAX_WORKTREE_DIFF_BYTES = 2 * 1024 * 1024
@@ -36,6 +36,7 @@ const AgentsGetRunDetailRequestSchema = z.strictObject({
 const SubagentTranscriptPartSchema = z.strictObject({
   kind: z.enum(['text', 'reasoning', 'tool', 'instruction']),
   text: z.string().max(32_768),
+  toolCallId: z.string().optional(),
   isError: z.boolean().optional()
 })
 type SubagentTranscriptPart = z.output<typeof SubagentTranscriptPartSchema>
@@ -47,13 +48,7 @@ const AgentsGetRunDetailResponseSchema = z.strictObject({
   hasHistory: z.boolean()
 })
 
-const AgentsSteerRequestSchema = z.strictObject({
-  sessionId: SessionIdSchema,
-  runId: SubagentRunIdSchema,
-  message: z.string().trim().min(1).max(MAX_AGENT_MESSAGE_CHARS),
-  wait: z.boolean().optional(),
-  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
-})
+const AgentsSteerRequestSchema = SendAgentInputSchema.extend({ sessionId: SessionIdSchema })
 
 const AgentsSteerResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
@@ -88,13 +83,7 @@ const AgentsStopResponseSchema = z.strictObject({
   worktreeDiscarded: z.boolean().optional()
 })
 
-const AgentsResumeRequestSchema = z.strictObject({
-  sessionId: SessionIdSchema,
-  runId: SubagentRunIdSchema,
-  message: z.string().trim().min(1).max(MAX_AGENT_MESSAGE_CHARS),
-  wait: z.boolean().optional(),
-  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
-})
+const AgentsResumeRequestSchema = AgentsSteerRequestSchema
 
 const AgentsWorktreeDiffRequestSchema = z.strictObject({
   sessionId: SessionIdSchema,

@@ -45,7 +45,7 @@ function subagentTranscript(
       remaining -= text.length
       parts.push(
         part.type === 'tool-result'
-          ? { kind: 'tool', text, isError: part.isError }
+          ? { kind: 'tool', text, isError: part.isError, toolCallId: part.toolCallId }
           : { kind: part.type, text }
       )
     }

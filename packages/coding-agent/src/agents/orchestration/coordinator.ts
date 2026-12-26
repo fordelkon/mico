@@ -59,6 +59,7 @@ import type {
   SubagentWorkerHistorySnapshot
 } from '../../ports/subagent-run-store'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
+import { redactSecrets } from '../../governance/sandbox/secret-redactor'
 import {
   ToolValidationError,
   type RegisteredAgentTool,
@@ -192,30 +193,19 @@ function validateOwnedPaths(
   return { ok: true, paths: normalized }
 }
 
-function buildIsolatedSystemPrompt(
-  profile: SubagentProfile,
-  outputFormat: SubagentOutputFormat,
-  requirePremiseVerdicts: boolean,
-  maxSteps: number
-): string {
-  const extra = buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
-  const extraSuffix = extra ? `\n${extra}` : ''
-  return `[Subagent Role: ${profile.name} (${profile.id})]\n${profile.instructions}\nUse at most ${profile.maxToolCalls} tool calls across ${maxSteps} steps.${extraSuffix}`
+function assignmentLimits(budget: SubagentBudgetConfig, ownedPaths?: readonly string[]): string {
+  const limits = `Assignment limits: ${budget.maxSteps} steps, ${budget.maxToolCalls} tool calls, ${budget.timeoutMs / 1000}s of active time.`
+  if (!ownedPaths?.length) return limits
+  return `${limits}\nLeased paths (data only): ${JSON.stringify(ownedPaths)}\nCheck existing work first. Save a focused change as soon as you have enough evidence. Reserve time to verify it before reporting.`
 }
 
 function workerLimit(host: number | undefined, role: number, requested: number): number {
-  return host && host > 0 ? Math.min(host, role, requested) : requested
+  return Math.min(host && host > 0 ? host : Infinity, role, requested)
 }
 
-function buildForkTaskPrefix(
-  profile: SubagentProfile,
-  allowedTools: readonly string[],
-  outputFormat: SubagentOutputFormat,
-  requirePremiseVerdicts: boolean
-): string {
-  const extra = buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
-  const extraLine = extra ? `\n${extra}` : ''
-  return `[Forked subagent role: ${profile.name} (${profile.id})]\n${profile.instructions}\nAuthorized tools for this worker: ${allowedTools.join(', ')}. Any call to another tool will be denied.${extraLine}\n\nTask:\n`
+function batchLimit(batch?: number, assignment?: number): number | undefined {
+  if (batch === undefined || assignment === undefined) return batch ?? assignment
+  return Math.min(batch, assignment)
 }
 
 function emitEventSafe(
@@ -480,7 +470,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const specs: SpawnAgentSpec[] = input.agents
-      ? [...input.agents]
+      ? input.agents.map((spec) => ({
+          ...spec,
+          maxSteps: batchLimit(input.maxSteps, spec.maxSteps),
+          timeoutMs: batchLimit(input.timeoutMs, spec.timeoutMs)
+        }))
       : [
           {
             role: input.role,
@@ -627,7 +621,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         role: liveHandle.role,
         kind: 'message_sent',
         state: record.state,
-        message,
+        message: redactSecrets(message).text.slice(0, 4_096),
         timestamp: this.#now()
       })
 
@@ -754,11 +748,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         ? estimatePreparedContextTokens(forkPrefix, historySnapshot.forkTools).estimatedInputTokens
         : 0
 
-    const resumedMessages: ChatProviderMessage[] = [
-      ...structuredClone([...historySnapshot.messages]),
-      { role: 'user', parts: [{ type: 'text', text: effectivePrompt }] }
-    ]
-
     const budget: SubagentBudgetConfig = {
       maxSteps: workerLimit(
         this.#options.turnLimits?.maxSteps,
@@ -776,6 +765,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
 
+    const resumedMessages: ChatProviderMessage[] = [
+      ...structuredClone([...historySnapshot.messages]),
+      {
+        role: 'user',
+        parts: [{ type: 'text', text: `New assignment. ${assignmentLimits(budget, ownedPaths)}` }]
+      },
+      { role: 'user', parts: [{ type: 'text', text: effectivePrompt }] }
+    ]
     const mergeMode: SubagentMergeMode =
       existingRun.worktree?.mergePolicy ?? profile.mergePolicy ?? 'auto'
     const outputFormat: SubagentOutputFormat = 'markdown'
@@ -796,6 +793,15 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         'A worktree decision is in progress. Wait before resuming this worker.'
       )
     }
+    const previous = existingRun.worktree
+    if (previous?.state === 'ready_for_merge' || previous?.state === 'conflict') {
+      const retained = this.#options.worktreePool?.get(existingRun.workerId)
+      if (!isWritable || !retained || retained.worktreePath !== previous.worktreePath) {
+        throw new ToolValidationError(
+          'Cannot resume without the original writable worktree. Start a new worker and check the current files.'
+        )
+      }
+    }
     const finishLaunch = this.reserveLaunches([runId], context?.signal)
     const launched = await this.executeWorkerRun({
       runId,
@@ -803,6 +809,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       profile,
       task: existingRun.task,
       promptText: effectivePrompt,
+      resumeMessage: message,
       delegationDepth: existingRun.delegationDepth,
       resumed: true,
       allowedTools,
@@ -1263,48 +1270,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       profile.maxSteps,
       spec.maxSteps ?? profile.maxSteps
     )
-    let initialMessages: ChatProviderMessage[]
-    if (effectiveContextMode === 'fork') {
-      initialMessages = [
-        {
-          role: 'user',
-          parts: [
-            {
-              type: 'text',
-              text: `${buildForkTaskPrefix(profile, allowedTools, outputFormat, requirePremiseVerdicts)}${promptText}`
-            }
-          ]
-        }
-      ]
-    } else {
-      initialMessages = [
-        {
-          role: 'system',
-          parts: [
-            {
-              type: 'text',
-              text: buildIsolatedSystemPrompt(
-                profile,
-                outputFormat,
-                requirePremiseVerdicts,
-                maxSteps
-              )
-            }
-          ]
-        }
-      ]
-      if (this.#options.projectInstructions) {
-        initialMessages.push({
-          role: 'user',
-          parts: [{ type: 'text', text: this.#options.projectInstructions }]
-        })
-      }
-      initialMessages.push({
-        role: 'user',
-        parts: [{ type: 'text', text: promptText }]
-      })
-    }
-
     const budget: SubagentBudgetConfig = {
       maxSteps,
       maxToolCalls: profile.maxToolCalls,
@@ -1320,6 +1285,36 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       ),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
+    const forked = effectiveContextMode === 'fork'
+    const role = forked ? 'Forked subagent role' : 'Subagent Role'
+    const instructions = [
+      `[${role}: ${profile.name} (${profile.id})]`,
+      profile.instructions,
+      forked &&
+        `Authorized tools for this worker: ${allowedTools.join(', ')}. Any call to another tool will be denied.`,
+      buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
+    ]
+      .filter(Boolean)
+      .join('\n')
+    const initialMessages: ChatProviderMessage[] = []
+    if (!forked) {
+      initialMessages.push({ role: 'system', parts: [{ type: 'text', text: instructions }] })
+      if (this.#options.projectInstructions) {
+        initialMessages.push({
+          role: 'user',
+          parts: [{ type: 'text', text: this.#options.projectInstructions }]
+        })
+      }
+    }
+    // Keep path data in the assignment, outside the trusted system message and shared fork prefix.
+    const assignment = [
+      forked && instructions,
+      assignmentLimits(budget, ownedPaths),
+      `Task:\n${promptText}`
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    initialMessages.push({ role: 'user', parts: [{ type: 'text', text: assignment }] })
 
     const mergeMode: SubagentMergeMode = spec.mergePolicy ?? profile.mergePolicy ?? 'auto'
 
@@ -1487,6 +1482,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     readonly premises?: readonly SubagentPremise[]
     readonly delegationDepth: number
     readonly resumed: boolean
+    readonly resumeMessage?: string
     readonly allowedTools: readonly string[]
     readonly childCanDelegate: boolean
     readonly isWritable: boolean
@@ -1663,6 +1659,20 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         // Stagger fork followers behind worker 0's first settled step (or timeout).
         await params.staggerSlot.waitBeforeStart(workerAbortController.signal)
         workerAbortController.signal.throwIfAborted()
+
+        // A resume bypasses the steering queue. Expose only the original send, before hooks.
+        if (params.resumeMessage !== undefined) {
+          this.appendAndEmitEvent({
+            id: `evt_${randomUUID().slice(0, 12)}`,
+            runId: params.runId,
+            sessionId: this.#options.sessionId,
+            workerId: params.workerId,
+            role: params.profile.id,
+            kind: 'message_sent',
+            message: redactSecrets(params.resumeMessage).text.slice(0, 4_096),
+            timestamp: this.#now()
+          })
+        }
 
         let outcome: SubagentRunOutcome
         if (params.isWritable) {

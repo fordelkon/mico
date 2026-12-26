@@ -359,14 +359,25 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     })
     expect(subagentStream.type).toBe('subagent')
 
+    const assignment = {
+      role: 'coder',
+      task: 'Implement feature X',
+      maxSteps: 64,
+      timeoutMs: 1_800_000
+    }
+    expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(true)
+    expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(true)
+    expect(SpawnAgentInputSchema.safeParse({ ...assignment, maxSteps: 65 }).success).toBe(false)
     expect(
-      SpawnAgentInputSchema.safeParse({ role: 'coder', task: 'Implement feature X' }).success
-    ).toBe(true)
+      SpawnAgentInputSchema.safeParse({ agents: [{ ...assignment, timeoutMs: 1_800_001 }] }).success
+    ).toBe(false)
     expect(
-      SpawnAgentInputSchema.safeParse({
-        agents: [{ role: 'explorer', task: 'Map callers' }]
-      }).success
+      SendAgentInputSchema.safeParse({ runId: 'r', message: 'Continue', timeoutMs: 600_000 })
+        .success
     ).toBe(true)
+    expect(WaitAgentsInputSchema.safeParse({ runIds: ['r'], timeoutMs: 600_000 }).success).toBe(
+      false
+    )
     expect(SpawnAgentInputSchema.safeParse({}).success).toBe(false)
     expect(
       SpawnAgentInputSchema.safeParse({

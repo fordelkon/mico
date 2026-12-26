@@ -30,6 +30,12 @@ const StopAgentToolInputSchema = StopAgentInputSchema.extend({
     )
 })
 
+function serializeWorktreeStatus(
+  worktree: NonNullable<SubagentSpawnEntryResult['worktree']>
+): JsonObject {
+  return { state: worktree.state, mergePolicy: worktree.mergePolicy }
+}
+
 function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
   const out: JsonObject = {
     runId: entry.runId,
@@ -55,10 +61,7 @@ function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
     out.forkFallbackReason = entry.forkFallbackReason
   }
   if (entry.worktree !== undefined) {
-    const worktreeJson: JsonObject = {
-      state: entry.worktree.state,
-      mergePolicy: entry.worktree.mergePolicy
-    }
+    const worktreeJson = serializeWorktreeStatus(entry.worktree)
     if (entry.worktree.worktreePath !== undefined) {
       worktreeJson.worktreePath = entry.worktree.worktreePath
     }
@@ -95,6 +98,7 @@ function serializeSendResult(result: SubagentSendResult): JsonObject {
   if (result.error !== undefined) out.error = result.error
   if (result.usage !== undefined) out.usage = { ...result.usage }
   if (result.stepsUsed !== undefined) out.stepsUsed = result.stepsUsed
+  if (result.worktree) out.worktree = serializeWorktreeStatus(result.worktree)
   return out
 }
 
@@ -122,6 +126,7 @@ function serializeWaitResult(result: SubagentWaitResult): JsonObject {
     if (run.artifactHandle !== undefined) entry.artifactHandle = run.artifactHandle
     if (run.structuredOutput !== undefined) entry.structuredOutput = run.structuredOutput
     if (run.error !== undefined) entry.error = run.error
+    if (run.worktree) entry.worktree = serializeWorktreeStatus(run.worktree)
     return entry
   }
   return {
@@ -182,7 +187,7 @@ function createSendAgentTool(orchestrator: AgentOrchestrationPort) {
   return defineAgentTool({
     name: 'SendAgent',
     description:
-      'Send a mid-run steering message to a live subagent, OR resume any settled subagent (completed, partial_budget, failed, timeout, aborted, waiting_merge) with its full persisted conversation history.',
+      'Steer a live subagent or resume a settled subagent with persisted history. Changes in a ready_for_merge worktree remain isolated and require manual review. Resume these changes only while the original worktree is available.',
     promptSnippet: 'Steer a live subagent mid-run or resume a settled subagent with full history.',
     inputSchema: SendAgentInputSchema,
     isConcurrencySafe: () => true,

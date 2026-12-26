@@ -2119,9 +2119,8 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     ).toThrow('Invalid approval grant revocation request')
   })
 
-  it('user invokes agent lifecycle and worktree IPC channels when managing subagents, then requests validate and delegate cleanly', async () => {
-    const { handlers, agents, event } = createHarness()
-    const runRecord: SubagentRunRecord = {
+  function createSubagentRun(): SubagentRunRecord {
+    return {
       runId: 'srun-1',
       sessionId: 'session-1',
       workerId: 'worker-1',
@@ -2160,6 +2159,68 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       createdAt: 1_000,
       updatedAt: 2_000
     }
+  }
+
+  it('user inspects and resumes a worker when a report contains credentials, then snapshots, responses and milestones show the same redaction', async () => {
+    const { handlers, agents } = createHarness()
+    const { event, sender } = createEvent({ id: 206 })
+    const secret = 'https://api.example.com?api_key=Ab3dEf9gHi2jKl8m'
+    const safe = 'https://api.example.com?api_key=[REDACTED_SECRET]'
+    const run = { ...createSubagentRun(), summary: `Checked ${secret}`, error: `Failed ${secret}` }
+    const display = { ...run, summary: `Checked ${safe}`, error: `Failed ${safe}` }
+    const { sessionId, runId, workerId, role } = run
+    const milestone = {
+      id: 'evt-1',
+      sessionId,
+      runId,
+      workerId,
+      role,
+      kind: 'failed' as const,
+      message: run.error,
+      timestamp: 2_000
+    }
+    agents.listSubagentRuns.mockResolvedValue([run])
+    agents.getSubagentRunDetail.mockResolvedValue({ run, events: [milestone], hasHistory: true })
+    agents.resumeSubagent.mockResolvedValue({
+      runId,
+      workerId,
+      role,
+      state: run.state,
+      delivery: 'resumed',
+      summary: run.summary,
+      error: run.error,
+      run
+    })
+
+    await expect(handlers.get(IpcChannel.Agents_ListRuns)?.(event, { sessionId })).resolves.toEqual(
+      [display]
+    )
+    await expect(
+      handlers.get(IpcChannel.Agents_GetRunDetail)?.(event, { sessionId, runId })
+    ).resolves.toMatchObject({ run: display, events: [{ message: display.error }] })
+    await expect(
+      handlers.get(IpcChannel.Agents_Resume)?.(event, { sessionId, runId, message: 'Retry' })
+    ).resolves.toMatchObject({ summary: display.summary, error: display.error, run: display })
+
+    agents.emitSubagentEvent(sessionId, { type: 'run_snapshot', run })
+    agents.emitSubagentEvent(sessionId, { type: 'event', event: milestone })
+    expect(sender.send).toHaveBeenCalledWith(IpcChannel.Agents_Event, {
+      type: 'subagent.upsert',
+      sessionId,
+      run: display
+    })
+    expect(sender.send).toHaveBeenCalledWith(IpcChannel.Agents_Event, {
+      type: 'subagent.event',
+      sessionId,
+      event: { ...milestone, message: display.error }
+    })
+    expect(run.summary).toContain(secret)
+    expect(milestone.message).toContain(secret)
+  })
+
+  it('user invokes agent lifecycle and worktree IPC channels when managing subagents, then requests validate and delegate cleanly', async () => {
+    const { handlers, agents, event } = createHarness()
+    const runRecord = createSubagentRun()
     const mergedRun: SubagentRunRecord = {
       ...runRecord,
       state: 'merged',
@@ -2265,7 +2326,8 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       handlers.get(IpcChannel.Agents_Resume)?.(event, {
         sessionId: 'session-1',
         runId: 'srun-1',
-        message: 'Continue'
+        message: 'Continue',
+        timeoutMs: 600_000
       })
     ).resolves.toMatchObject({ delivery: 'resumed', state: 'completed' })
     await expect(

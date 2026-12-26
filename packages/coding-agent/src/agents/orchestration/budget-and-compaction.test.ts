@@ -72,6 +72,62 @@ function buildRegistry(cwd: string, options: ToolRegistryOptions = {}) {
 }
 
 describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and validation', () => {
+  it('user sets a deadline when a final report is slow, then the worker releases its slot', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-wrap-timeout-')
+    await writeFile(join(cwd, 'sample.txt'), 'sample data')
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'wrap-timeout',
+      parentRegistry: buildRegistry(cwd).registry,
+      provider: makeProvider(async (request) => {
+        if (request.toolChoice === 'none') {
+          await vi.advanceTimersByTimeAsync(1_500)
+          request.signal.throwIfAborted()
+          return streamParts(textChunk('Late report'), finishPart())
+        }
+        await vi.advanceTimersByTimeAsync(1_000)
+        return streamParts(
+          toolCallChunk('read', 'Read', { file_path: 'sample.txt' }),
+          finishPart('tool-calls')
+        )
+      })
+    })
+    const { runs } = await coordinator.spawn({
+      task: 'Read and summarize.',
+      timeoutMs: 2_000,
+      maxSteps: 1
+    })
+    expect(runs[0].state).toBe('timeout')
+    expect(runs[0].error).toContain('2000ms')
+    expect(coordinator.activeWorkerCount).toBe(0)
+  })
+
+  it('user sets an output cap when reasoning is included, then tools stay available until the cap', async () => {
+    const cwd = await createTemporaryWorkspace('mico-reasoning-budget-')
+    await writeFile(join(cwd, 'sample.txt'), 'sample data')
+    const requests: ChatProviderStreamInput[] = []
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'reasoning-budget',
+      parentRegistry: buildRegistry(cwd).registry,
+      defaultMaxOutputTokens: 100,
+      provider: makeProvider(async (request) => {
+        requests.push(request)
+        if (request.toolChoice === 'none' || requests.length > 2) {
+          return streamParts(textChunk('Summary'), finishPart())
+        }
+        return streamParts(
+          toolCallChunk(`read-${requests.length}`, 'Read', { file_path: 'sample.txt' }),
+          finishPart('tool-calls', { outputTokens: 60, reasoningTokens: 45 })
+        )
+      })
+    })
+    const { runs } = await coordinator.spawn({ task: 'Read twice and summarize.' })
+    expect(runs[0].state).toBe('partial_budget')
+    expect(requests).toHaveLength(3)
+    expect(requests[1].toolChoice).not.toBe('none')
+    expect(requests[2].toolChoice).toBe('none')
+  })
+
   it('user continues a worker when a read finishes, then the checkpoint includes the full exchange', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-checkpoint-')
     await writeFile(join(cwd, 'example.txt'), 'checkpoint evidence')
@@ -225,6 +281,16 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     expect(
       streamedEvents.some((e) => e.type === 'event' && e.event.kind === 'budget_warning')
     ).toBe(true)
+    expect(streamedEvents).toContainEqual(
+      expect.objectContaining({
+        type: 'event',
+        event: expect.objectContaining({
+          kind: 'state_changed',
+          state: 'wrapping_up',
+          payload: { reason: 'step_limit' }
+        })
+      })
+    )
 
     // Verify Layer 4 full history persisted in store.
     const persistedHistory = runStore.loadWorkerHistory(first.runId)

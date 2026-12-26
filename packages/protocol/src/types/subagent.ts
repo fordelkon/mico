@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_SETTINGS, type AgentResearchDefaults } from './agent-defaults'
 import type { ThinkingSelection } from './chat'
 import type { JsonObject, JsonValue } from './json'
 import type { ApprovalMode, SandboxMode } from './permissions'
@@ -6,6 +7,9 @@ import type { ApprovalMode, SandboxMode } from './permissions'
 const MAX_DELEGATION_DEPTH = 4
 /** Bounded per-session LRU capacity for resumable subagent worker snapshots. */
 const MAX_RESUMABLE_WORKERS = 8
+/** Upper bounds for a single assignment, including overrides requested by the model. */
+const MAX_SUBAGENT_STEPS = 64
+const MAX_SUBAGENT_TIMEOUT_SECONDS = 1_800
 /** Outputs exceeding 8 KiB spill to CAS via an artifact handle with a bounded preview. */
 const SUBAGENT_SPILL_BYTES = 8 * 1024
 /** Inline preview ceiling when a worker report spills to CAS. */
@@ -359,10 +363,10 @@ const DEFAULT_SUBAGENT_PROFILES = {
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
     approvalMode: 'ask',
-    maxSteps: 6,
-    maxToolCalls: 16,
+    maxSteps: 12,
+    maxToolCalls: 32,
     maxInputTokens: 48_000,
-    timeoutMs: 120_000,
+    timeoutMs: 300_000,
     canDelegate: false
   },
   planner: {
@@ -376,10 +380,10 @@ const DEFAULT_SUBAGENT_PROFILES = {
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
     approvalMode: 'ask',
-    maxSteps: 5,
-    maxToolCalls: 12,
+    maxSteps: 10,
+    maxToolCalls: 24,
     maxInputTokens: 48_000,
-    timeoutMs: 120_000,
+    timeoutMs: 300_000,
     canDelegate: false
   },
   verifier: {
@@ -393,10 +397,10 @@ const DEFAULT_SUBAGENT_PROFILES = {
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
     approvalMode: 'ask',
-    maxSteps: 6,
-    maxToolCalls: 16,
+    maxSteps: 12,
+    maxToolCalls: 32,
     maxInputTokens: 48_000,
-    timeoutMs: 120_000,
+    timeoutMs: 300_000,
     canDelegate: false
   },
   adversary: {
@@ -410,10 +414,10 @@ const DEFAULT_SUBAGENT_PROFILES = {
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
     approvalMode: 'ask',
-    maxSteps: 6,
-    maxToolCalls: 16,
+    maxSteps: 12,
+    maxToolCalls: 32,
     maxInputTokens: 48_000,
-    timeoutMs: 120_000,
+    timeoutMs: 300_000,
     canDelegate: false
   },
   coder: {
@@ -426,10 +430,10 @@ const DEFAULT_SUBAGENT_PROFILES = {
     allowedTools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'ReadToolResult', 'RunCode'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    maxSteps: 10,
-    maxToolCalls: 32,
+    maxSteps: DEFAULT_AGENT_SETTINGS.research.steps,
+    maxToolCalls: 64,
     maxInputTokens: 64_000,
-    timeoutMs: 180_000,
+    timeoutMs: DEFAULT_AGENT_SETTINGS.research.timeout * 1_000,
     canDelegate: false
   }
 } satisfies Readonly<Record<BuiltInSubagentRole, SubagentProfile>>
@@ -445,6 +449,20 @@ const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
   ...READONLY_BUILTIN_SUBAGENT_PROFILES,
   DEFAULT_SUBAGENT_PROFILES.coder
 ]
+
+/** Desktop coding assignments use the configured budget. Read-only roles retain shorter caps. */
+function resolveDesktopWorkerLimits(
+  profile: SubagentProfile,
+  research: Pick<AgentResearchDefaults, 'steps' | 'timeout'>
+): Pick<SubagentProfile, 'maxSteps' | 'timeoutMs'> {
+  const maxSteps = Math.min(research.steps, MAX_SUBAGENT_STEPS)
+  const timeoutMs = Math.min(research.timeout, MAX_SUBAGENT_TIMEOUT_SECONDS) * 1_000
+  if (profile.id === 'coder') return { maxSteps, timeoutMs }
+  return {
+    maxSteps: Math.min(profile.maxSteps, maxSteps),
+    timeoutMs: Math.min(profile.timeoutMs, timeoutMs)
+  }
+}
 
 function hasMutatingSubagentTool(allowedTools: readonly string[]): boolean {
   return allowedTools.some((tool) => MUTATING_SUBAGENT_TOOLS.includes(tool))
@@ -561,9 +579,12 @@ export {
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   MAX_RESUMABLE_WORKERS,
+  MAX_SUBAGENT_STEPS,
+  MAX_SUBAGENT_TIMEOUT_SECONDS,
   MAX_VERIFY_COMMAND_CHARS,
   MUTATING_SUBAGENT_TOOLS,
   READONLY_BUILTIN_SUBAGENT_PROFILES,
+  resolveDesktopWorkerLimits,
   resolveEffectiveMaxDelegationDepth,
   SUBAGENT_CONTEXT_MODES,
   SUBAGENT_EVENT_KINDS,

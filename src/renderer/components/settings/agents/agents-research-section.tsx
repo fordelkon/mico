@@ -1,4 +1,4 @@
-import { Toggle } from '@mico/ui'
+import { Button, Toggle } from '@mico/ui'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import * as React from 'react'
 
@@ -163,6 +163,28 @@ function ResearchWorkersSection({
               onCheckedChange={(delegateTask) => void patch({ delegateTask })}
             />
           </SettingsRow>
+          {research.steps === 5 && research.timeout === 120 && (
+            <SettingsRow
+              title="Longer assignments"
+              description={`Raise the limits from 5 steps and 120s to ${DEFAULT_AGENTS.research.steps} steps and ${DEFAULT_AGENTS.research.timeout}s. Workers may use more tokens.`}
+            >
+              <Button
+                disabled={saving}
+                ink={false}
+                size="sm"
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  void onChangeResearch({
+                    steps: DEFAULT_AGENTS.research.steps,
+                    timeout: DEFAULT_AGENTS.research.timeout
+                  })
+                }
+              >
+                Use longer limits
+              </Button>
+            </SettingsRow>
+          )}
           <ResearchLimitsDisclosure onSave={onChangeResearch} research={research} saving={saving} />
         </>
       ) : null}

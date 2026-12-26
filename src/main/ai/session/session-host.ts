@@ -967,7 +967,7 @@ class SessionHost {
   }
 
   async resumeSubagent(input: AgentsResumeRequest): Promise<AgentsSteerResponse> {
-    const run = await this.requireOwnedSubagentRun(input.sessionId, input.runId)
+    await this.requireOwnedSubagentRun(input.sessionId, input.runId)
     const outcome = await this.agent.controlSubagent({
       action: 'resume',
       sessionId: input.sessionId,
@@ -978,24 +978,6 @@ class SessionHost {
     })
     if (outcome.action !== 'resume') {
       throw new IpcError('INTERNAL', 'Unexpected subagent resume response.')
-    }
-    if (outcome.result.delivery === 'resumed') {
-      const event: SubagentEventRecord = {
-        id: `evt_${this.createId().slice(0, 12)}`,
-        runId: run.runId,
-        sessionId: run.sessionId,
-        workerId: run.workerId,
-        role: run.role,
-        kind: 'message_sent',
-        message: redactSecrets(input.message).text.slice(0, 4_096),
-        timestamp: Date.now()
-      }
-      try {
-        await this.runtime.subagentRuns.appendEvent(event)
-        this.emitSubagentEvent(run.sessionId, { type: 'event', event })
-      } catch {
-        console.warn('Could not save the follow-up message for the resumed agent.')
-      }
     }
     return this.toSteerResponse(outcome.result)
   }

@@ -1,5 +1,10 @@
 import { redactSecrets } from '@mico/coding-agent'
-import { IpcError, type SubagentStreamEvent } from '@mico/protocol'
+import {
+  IpcError,
+  type SubagentEventRecord,
+  type SubagentRunRecord,
+  type SubagentStreamEvent
+} from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { SubagentIpcEvent } from '@shared/ipc/schemas/agents'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -41,6 +46,24 @@ function getActiveSenders(senderGate: RendererSenderGate): Set<number> {
   return active
 }
 
+// A control reply can carry a report both directly and inside its run snapshot.
+// Keep the renderer's copy consistent with the redacted transcript, leaving stored history intact.
+function redactAgentReport<T extends { summary?: string; error?: string; run?: SubagentRunRecord }>(
+  value: T
+): T {
+  const result = { ...value }
+  if (value.summary) result.summary = redactSecrets(value.summary).text
+  if (value.error) result.error = redactSecrets(value.error).text
+  if (value.run) result.run = redactAgentReport(value.run)
+  return result
+}
+
+function redactMilestone(event: SubagentEventRecord): SubagentEventRecord {
+  return event.message
+    ? { ...event, message: redactSecrets(event.message).text.slice(0, 4_096) }
+    : event
+}
+
 function toSubagentIpcEvent(
   sessionId: string,
   event: SubagentStreamEvent,
@@ -56,16 +79,13 @@ function toSubagentIpcEvent(
       return {
         type: 'subagent.upsert',
         sessionId,
-        run: event.run
+        run: redactAgentReport(event.run)
       }
     case 'event':
       return {
         type: 'subagent.event',
         sessionId,
-        event:
-          event.event.kind === 'message_sent' && event.event.message
-            ? { ...event.event, message: redactSecrets(event.event.message).text.slice(0, 4_096) }
-            : event.event
+        event: redactMilestone(event.event)
       }
     case 'output_delta':
       return {
@@ -154,42 +174,46 @@ function createAgentHandlers({
         throw new IpcError('UNAVAILABLE', 'Subagent run listing is unavailable.')
       }
       attach(event)
-      return sessionHost.listSubagentRuns(input)
+      return sessionHost.listSubagentRuns(input).then((runs) => runs.map(redactAgentReport))
     },
     [IpcChannel.Agents_GetRunDetail]: (input, { event }) => {
       if (!sessionHost.getSubagentRunDetail) {
         throw new IpcError('UNAVAILABLE', 'Subagent run inspection is unavailable.')
       }
       attach(event)
-      return sessionHost.getSubagentRunDetail(input)
+      return sessionHost.getSubagentRunDetail(input).then((detail) => ({
+        ...detail,
+        run: redactAgentReport(detail.run),
+        events: detail.events.map(redactMilestone)
+      }))
     },
     [IpcChannel.Agents_Steer]: (input, { event }) => {
       if (!sessionHost.steerSubagent) {
         throw new IpcError('UNAVAILABLE', 'Subagent steering is unavailable.')
       }
       attach(event)
-      return sessionHost.steerSubagent(input)
+      return sessionHost.steerSubagent(input).then(redactAgentReport)
     },
     [IpcChannel.Agents_WrapUp]: (input, { event }) => {
       if (!sessionHost.wrapUpSubagent) {
         throw new IpcError('UNAVAILABLE', 'Subagent wrap-up is unavailable.')
       }
       attach(event)
-      return sessionHost.wrapUpSubagent(input)
+      return sessionHost.wrapUpSubagent(input).then(redactAgentReport)
     },
     [IpcChannel.Agents_Abort]: (input, { event }) => {
       if (!sessionHost.abortSubagent) {
         throw new IpcError('UNAVAILABLE', 'Subagent abort is unavailable.')
       }
       attach(event)
-      return sessionHost.abortSubagent(input)
+      return sessionHost.abortSubagent(input).then(redactAgentReport)
     },
     [IpcChannel.Agents_Resume]: (input, { event }) => {
       if (!sessionHost.resumeSubagent) {
         throw new IpcError('UNAVAILABLE', 'Subagent resume is unavailable.')
       }
       attach(event)
-      return sessionHost.resumeSubagent(input)
+      return sessionHost.resumeSubagent(input).then(redactAgentReport)
     },
     [IpcChannel.Agents_WorktreeDiff]: (input, { event }) => {
       if (!sessionHost.inspectSubagentWorktreeDiff) {
@@ -203,14 +227,14 @@ function createAgentHandlers({
         throw new IpcError('UNAVAILABLE', 'Subagent worktree merge is unavailable.')
       }
       attach(event)
-      return sessionHost.mergeSubagentWorktree(input)
+      return sessionHost.mergeSubagentWorktree(input).then(redactAgentReport)
     },
     [IpcChannel.Agents_DiscardWorktree]: (input, { event }) => {
       if (!sessionHost.discardSubagentWorktree) {
         throw new IpcError('UNAVAILABLE', 'Subagent worktree discard is unavailable.')
       }
       attach(event)
-      return sessionHost.discardSubagentWorktree(input)
+      return sessionHost.discardSubagentWorktree(input).then(redactAgentReport)
     }
   }
 }

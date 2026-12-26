@@ -8,7 +8,12 @@ import {
   type ProviderStreamPart
 } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { DEFAULT_SUBAGENT_PROFILES, type SubagentProfile } from '@mico/protocol'
+import {
+  DEFAULT_AGENT_SETTINGS,
+  DEFAULT_SUBAGENT_PROFILES,
+  type SubagentProfile,
+  type SubagentStreamEvent
+} from '@mico/protocol'
 import * as z from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TurnObservations } from '../../context/observations'
@@ -22,6 +27,7 @@ import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
+import { FileLeaseRegistry } from '../isolation/file-leases'
 import { computeWorkspaceTreeHash, WorktreePool } from '../isolation/worktree-pool'
 import { createSubagentTools, InMemorySubagentRunStore, SubagentCoordinator } from './index'
 
@@ -86,6 +92,93 @@ function buildParentRegistry(
 }
 
 describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, background/promotion, steering, and worktree lifecycle', () => {
+  it('user delegates a long edit when reads span three minutes, then the coder can still write', async () => {
+    vi.useFakeTimers()
+    const mainCwd = await createTemporaryWorkspace('mico-long-edit-')
+    const poolRootDir = await createTemporaryWorkspace('mico-long-pool-')
+    await writeFile(join(mainCwd, 'sample.txt'), 'sample data')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const { steps, timeout } = DEFAULT_AGENT_SETTINGS.research
+    let step = 0
+    const provider = makeProvider(async (request) => {
+      await vi.advanceTimersByTimeAsync(20_000)
+      request.signal.throwIfAborted()
+      step += 1
+      if (request.toolChoice === 'none') return streamParts(textChunk('Partial'), finishPart())
+      if (step <= 10) {
+        return streamParts(
+          toolCallChunk(`read-${step}`, 'Read', { file_path: 'sample.txt' }),
+          finishPart('tool-calls')
+        )
+      }
+      if (step === 11) {
+        return streamParts(
+          toolCallChunk('write', 'Write', { file_path: 'result.txt', content: 'Complete.' }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('Done'), finishPart())
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'long-edit',
+      provider,
+      parentRegistry: registry,
+      worktreePool: pool,
+      turnLimits: { maxSteps: steps, timeoutMs: timeout * 1_000 }
+    })
+    try {
+      const { runs } = await coordinator.spawn({
+        role: 'coder',
+        task: 'Write result.txt after ten reads.',
+        ownedPaths: ['result.txt'],
+        mergePolicy: 'manual'
+      })
+      expect(runs[0].state).toBe('waiting_merge')
+      const diff = await coordinator.inspectWorktreeDiff(runs[0].runId)
+      expect(diff.diffStat.paths).toEqual(['result.txt'])
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user caps a batch when workers request different budgets, then the tighter limits hold', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-batch-limits-'))
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'batch-limits',
+      parentRegistry: registry,
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+    })
+    const { runs } = await coordinator.spawn({
+      maxSteps: 4,
+      timeoutMs: 30_000,
+      agents: [
+        { task: 'First', maxSteps: 8, timeoutMs: 10_000 },
+        { task: 'Second', maxSteps: 2 }
+      ]
+    })
+    expect((await coordinator.runStore.getRun(runs[0].runId))?.budget).toMatchObject({
+      maxSteps: 4,
+      timeoutMs: 10_000
+    })
+    expect((await coordinator.runStore.getRun(runs[1].runId))?.budget).toMatchObject({
+      maxSteps: 2,
+      timeoutMs: 30_000
+    })
+    const [run] = (
+      await coordinator.spawn({
+        role: 'planner',
+        task: 'Plan implementation',
+        maxSteps: 64,
+        timeoutMs: 1_800_000
+      })
+    ).runs
+    expect((await coordinator.runStore.getRun(run.runId))?.budget).toMatchObject({
+      maxSteps: 10,
+      timeoutMs: 300_000
+    })
+  })
+
   it('user exceeds the turn quota when batching and resuming, then only admitted workers run', async () => {
     const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-turn-quota-'))
     const reviewed: string[] = []
@@ -374,6 +467,35 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect((await pending).runs[0]).toMatchObject({ status: 'settled', summary: 'Done' })
     const resumed = await coordinator.send({ runId: 'fg-run', message: 'Again', wait: false })
     expect(resumed).toMatchObject({ delivery: 'resumed', state: 'completed', summary: 'Done' })
+    expect(await coordinator.runStore.listEvents('fg-run')).toContainEqual(
+      expect.objectContaining({ kind: 'message_sent', message: 'Again' })
+    )
+  })
+
+  it('user watches when a worker thinks, then sees one status without private text', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-thinking-'))
+    const events: SubagentStreamEvent[] = []
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'thinking',
+      parentRegistry: registry,
+      eventSink: { emit: (event) => events.push(event) },
+      provider: makeProvider(async () =>
+        streamParts(
+          { type: 'reasoning-start', id: 'r' },
+          { type: 'reasoning-delta', id: 'r', delta: 'private thought' },
+          { type: 'reasoning-delta', id: 'r', delta: 'more private thought' },
+          { type: 'reasoning-end', id: 'r', providerMetadata: { test: { redacted: true } } },
+          textChunk('Ready'),
+          finishPart()
+        )
+      )
+    })
+    const [worker] = (await coordinator.spawn({ task: 'Inspect' })).runs
+    expect(worker.summary).toBe('Ready')
+    expect(JSON.stringify(events)).not.toContain('private thought')
+    expect(
+      events.filter((frame) => frame.type === 'event' && frame.event.payload?.phase === 'thinking')
+    ).toHaveLength(1)
   })
 
   it('user spawns a fork batch when leader step 1 is slow, then worker 0 starts immediately and followers wait for 5s stagger', async () => {
@@ -794,6 +916,8 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(JSON.stringify(seenStep2Messages[0]?.messages)).toContain(
       'Focus specifically on export x.'
     )
+    const activity = await coordinator.runStore.listEvents(bg1.runs[0].runId)
+    expect(activity.filter((event) => event.kind === 'message_sent')).toHaveLength(1)
 
     // Launch a second background worker and verify drain() cleanly aborts & settles it.
     const bg2 = await coordinator.spawn({
@@ -975,6 +1099,167 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     }
   })
 
+  it.each([
+    ['partial_budget', 'auto'],
+    ['partial_budget', 'manual'],
+    ['timeout', 'auto'],
+    ['timeout', 'manual']
+  ] as const)(
+    'user resumes a coder when it hits %s with %s merge, then the isolated edit requires manual review',
+    async (state, mergePolicy) => {
+      vi.useFakeTimers()
+      const mainCwd = await createTemporaryWorkspace('mico-interrupted-')
+      const poolRootDir = await createTemporaryWorkspace('mico-interrupted-pool-')
+      const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+      const fileLeases = new FileLeaseRegistry()
+      const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
+      const before = await computeWorkspaceTreeHash(mainCwd)
+      let step = 0
+      const provider = makeProvider(async (request) => {
+        step += 1
+        if (step === 1) {
+          return streamParts(
+            toolCallChunk('write', 'Write', { file_path: 'draft.txt', content: 'draft' }),
+            finishPart('tool-calls')
+          )
+        }
+        if (step === 2 && state === 'timeout') {
+          await vi.advanceTimersByTimeAsync(5_001)
+          request.signal.throwIfAborted()
+        }
+        return streamParts(textChunk(step === 2 ? 'Partial' : 'Reviewed'), finishPart())
+      })
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'interrupted',
+        parentRegistry: registry,
+        provider,
+        worktreePool: pool,
+        fileLeases
+      })
+      try {
+        const [run] = (
+          await coordinator.spawn({
+            role: 'coder',
+            task: 'Draft a file',
+            ownedPaths: ['draft.txt'],
+            mergePolicy,
+            maxSteps: state === 'partial_budget' ? 1 : 3,
+            timeoutMs: 5_000
+          })
+        ).runs
+        const { runId, workerId } = run
+        const retained = { state: 'ready_for_merge', mergePolicy: 'manual' }
+        expect(run).toMatchObject({ state, worktree: retained })
+        expect(fileLeases.ownerOf('draft.txt')).toBe(workerId)
+        expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
+        expect((await coordinator.inspectWorktreeDiff(runId)).diffText).toContain('+draft')
+        const tools = new ToolRegistry(mainCwd, createSubagentTools(coordinator), {
+          requestApproval: async () => true
+        })
+        const waited = await tools.execute(
+          { toolCallId: 'wait', toolName: 'WaitAgents', input: { runIds: [runId] } },
+          new AbortController().signal
+        )
+        expect(JSON.parse(waited.result.output)).toMatchObject({
+          completed: [{ state, worktree: retained }]
+        })
+
+        const reopened = new SubagentCoordinator({
+          sessionId: 'interrupted',
+          provider,
+          parentRegistry: registry,
+          runStore: coordinator.runStore,
+          worktreePool: new WorktreePool({ mainCwd, poolRootDir })
+        })
+        await expect(reopened.send({ runId, message: 'Resume' })).rejects.toThrow(
+          /original writable worktree/
+        )
+        const resumed = await tools.execute(
+          {
+            toolCallId: 'resume',
+            toolName: 'SendAgent',
+            input: { runId, message: 'Review the draft.' }
+          },
+          new AbortController().signal
+        )
+        expect(JSON.parse(resumed.result.output)).toMatchObject({
+          state: 'waiting_merge',
+          worktree: retained
+        })
+        const lease = pool.get(workerId)
+        if (!lease) throw new Error('Expected a retained worktree')
+        expect(lease.worktreePath).toBe(run.worktree?.worktreePath)
+        expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
+        const after = await computeWorkspaceTreeHash(lease.worktreePath)
+        const decision =
+          mergePolicy === 'manual'
+            ? await coordinator.discardWorktree(runId)
+            : await coordinator.mergeWorktree(runId)
+        expect(decision.run.state).toBe(mergePolicy === 'manual' ? 'discarded' : 'merged')
+        expect(await computeWorkspaceTreeHash(mainCwd)).toBe(
+          mergePolicy === 'manual' ? before : after
+        )
+        expect(pool.get(workerId)).toBeUndefined()
+        expect(fileLeases.getLeases(workerId)).toEqual([])
+      } finally {
+        await pool.cleanupAll()
+      }
+    }
+  )
+
+  it.each(['empty', 'unleased', 'denied manifest'])(
+    'user interrupts a worker when the patch is %s, then no worktree or file leases are retained',
+    async (scenario) => {
+      const mainCwd = await createTemporaryWorkspace('mico-no-retention-')
+      const poolRootDir = await createTemporaryWorkspace('mico-no-retention-pool-')
+      const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+      const fileLeases = new FileLeaseRegistry()
+      const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
+      const before = await computeWorkspaceTreeHash(mainCwd)
+      const authorize = vi.fn<() => { allowed: false; reason: string }>(() => ({
+        allowed: false,
+        reason: 'Manifest denied'
+      }))
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'no-retention',
+        parentRegistry: registry,
+        worktreePool: pool,
+        fileLeases,
+        authorizeTier1Manifests: authorize,
+        provider: makeProvider(async (request) => {
+          if (request.toolChoice === 'none') return streamParts(textChunk('Partial'), finishPart())
+          if (scenario !== 'empty') {
+            const file = scenario === 'unleased' ? 'unleased.txt' : 'Cargo.toml'
+            await writeFile(join(pool.listActive()[0].worktreePath, file), 'draft')
+          }
+          return streamParts(
+            toolCallChunk('glob', 'Glob', { pattern: '*' }),
+            finishPart('tool-calls')
+          )
+        })
+      })
+      try {
+        const [run] = (
+          await coordinator.spawn({
+            role: 'coder',
+            task: 'Inspect the manifest',
+            ownedPaths: ['Cargo.toml'],
+            maxSteps: 1,
+            mergePolicy: 'manual'
+          })
+        ).runs
+        expect(run.worktree?.state).toBe('discarded')
+        expect(run.state).toBe(scenario === 'denied manifest' ? 'failed' : 'partial_budget')
+        expect(authorize).toHaveBeenCalledTimes(scenario === 'denied manifest' ? 1 : 0)
+        expect(pool.listActive()).toEqual([])
+        expect(fileLeases.listActiveWorkers()).toEqual([])
+        expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
+      } finally {
+        await pool.cleanupAll()
+      }
+    }
+  )
+
   it('user runs coder subagents with manual mergePolicy when reviewing diff, then mainCwd changes only on explicit mergeWorktree', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-orch-wt-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-orch-wt-pool-')
@@ -987,9 +1272,11 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     })
     const worktreePool = new WorktreePool({ mainCwd, poolRootDir })
 
+    const assignments: string[] = []
     const provider = makeProvider(async (request) => {
       const serialized = JSON.stringify(request.messages)
       if (!serialized.includes('tool-result')) {
+        assignments.push(collectTextFromRequest(request))
         const targetFile = serialized.includes('UPDATE_FEATURE') ? 'feature.ts' : 'other.ts'
         const content =
           targetFile === 'feature.ts'
@@ -1023,11 +1310,16 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     // Run 1: manual merge -> waiting_merge -> inspectWorktreeDiff -> mergeWorktree.
     const run1 = await coordinator.spawn({
       role: 'coder',
-      task: 'UPDATE_FEATURE in feature.ts',
+      task: 'UPDATE_FEATURE in the leased file',
+      maxSteps: 4,
+      timeoutMs: 45_000,
       ownedPaths: ['feature.ts'],
       mergePolicy: 'manual'
     })
     expect(run1.runs[0].state).toBe('waiting_merge')
+    expect(assignments[0]).toContain('["feature.ts"]')
+    expect(assignments[0]).toContain('4 steps')
+    expect(assignments[0]).toContain('45s')
     expect(run1.runs[0].worktree?.state).toBe('ready_for_merge')
     expect(await computeWorkspaceTreeHash(mainCwd)).toBe(initialTreeHash)
 

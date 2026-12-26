@@ -1,4 +1,9 @@
-import { DEFAULT_AGENT_SETTINGS, type ThinkingSelection } from '@mico/protocol'
+import {
+  DEFAULT_AGENT_SETTINGS,
+  MAX_SUBAGENT_STEPS,
+  MAX_SUBAGENT_TIMEOUT_SECONDS,
+  type ThinkingSelection
+} from '@mico/protocol'
 import type { AgentSettings, PromptPresetSetting } from '@shared/ipc/schemas/agent-settings'
 
 import type { SegmentedOption } from '../settings-controls'
@@ -89,21 +94,20 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'steps',
     label: 'Steps per worker',
-    tooltip:
-      'Limit model steps per assignment. A final report may use one extra step without tools.',
+    tooltip: 'Role limits can be lower. A final report may use one extra step without tools.',
     min: 2,
-    max: 5,
+    max: MAX_SUBAGENT_STEPS,
     step: 1,
     unit: 'steps'
   },
   {
     key: 'timeout',
     label: 'Seconds per worker',
-    tooltip: '5–120 seconds for each assignment.',
+    tooltip: 'Limit active time per assignment. Waiting for approval pauses the timer.',
     min: 5,
-    max: 120,
+    max: MAX_SUBAGENT_TIMEOUT_SECONDS,
     step: 5,
-    coarseStep: 15,
+    coarseStep: 60,
     unit: 'sec'
   }
 ]

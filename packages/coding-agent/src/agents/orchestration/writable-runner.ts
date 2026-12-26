@@ -19,6 +19,7 @@ import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import { composeRegistryInterceptors } from '../../tools/registry'
 import { getPathProtectionTier } from '../../workspace/fs/path-policy'
 import { createFileLeaseInterceptor, type FileLeaseRegistry } from '../isolation/file-leases'
+import { runExtractAndSecurityGate } from '../isolation/patch-transaction/security-gate'
 import type { PatchTransactionResult } from '../isolation/patch-transaction/types'
 import {
   createBulkheadGuardInterceptor,
@@ -86,9 +87,8 @@ function emitSink(
  * 1. Acquires exclusive `FileLeaseRegistry` leases + `WorktreePool` sandbox + `worktreeBash`.
  * 2. Runs the unified `SubagentRunner` strictly inside the isolated worktree.
  * 3. Runs Tier-1 manifest exit authorization check when modified files touch Tier-1 paths.
- * 4. Either auto-commits (`mergeMode: 'auto'` via `executePatchTransaction`) OR transitions
- *    to `'waiting_merge'` (`mergeMode: 'manual'`, retaining worktree + leases for explicit
- *    `inspectWorktreeDiff` / `mergeWorktree` / `discardWorktree`).
+ * 4. Auto-merges completed work when requested. Retains manual and recoverable interrupted
+ *    changes with their leases for explicit review, resumption or discard.
  */
 async function runWritableSubagent(input: RunWritableSubagentInput): Promise<SubagentRunOutcome> {
   const now = input.now ?? (() => Date.now())
@@ -226,7 +226,28 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
     let patchCommitted: boolean | undefined
     let patchRolledBack: boolean | undefined
 
-    if (runnerOutcome.state === 'completed') {
+    const interrupted =
+      runnerOutcome.state === 'partial_budget' || runnerOutcome.state === 'timeout'
+    let recoverable = false
+    if (interrupted && diff.files.length > 0 && !input.signal.aborted) {
+      // A shell command can write outside its assigned paths. Check the entire patch before
+      // offering it for review. A later manual merge repeats the gate against the live tree.
+      const gate = await runExtractAndSecurityGate(
+        worktreeLease.mainCwd,
+        worktreeLease.worktreePath,
+        {
+          baseFileHashes: worktreeLease.baseFileHashes,
+          ownedPaths
+        }
+      )
+      if (gate.ok) {
+        recoverable = gate.touchedFiles.length > 0
+      } else {
+        finalError = [finalError, gate.rejection.reason].filter(Boolean).join(' ')
+      }
+    }
+
+    if (runnerOutcome.state === 'completed' || recoverable) {
       // Optional Tier-1 manifest exit authorization gate before commit or ready_for_merge.
       if (tier1Touched.length > 0 && input.authorizeTier1Manifests) {
         const decision = await input.authorizeTier1Manifests({
@@ -252,19 +273,18 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
         }
       }
 
-      if (finalState === 'completed' && mergeMode === 'manual') {
-        input.worktreePool.markReadyForMerge(workerId)
-        retainWorktreeAndLeases = true
-        finalState = 'waiting_merge'
+      if (finalState !== 'failed' && (recoverable || mergeMode === 'manual')) {
+        input.signal.throwIfAborted()
+        if (!input.worktreePool.markReadyForMerge(workerId)) {
+          throw new Error('The isolated worktree is no longer available for review.')
+        }
+        if (!recoverable) finalState = 'waiting_merge'
         finalWorktreeInfo = {
           ...finalWorktreeInfo,
-          state: 'ready_for_merge'
+          state: 'ready_for_merge',
+          // A resumed worker must not auto-merge edits carried over from an unfinished run.
+          mergePolicy: 'manual'
         }
-        emitWorktreeEvent(
-          'worktree_updated',
-          'waiting_merge',
-          `Worktree ready for manual review (${diff.diffStat.filesChanged} file(s) changed).`
-        )
       } else if (finalState === 'completed' && mergeMode === 'auto') {
         const patchResult: PatchTransactionResult = await input.worktreePool.merge(workerId, {
           ownedPaths,
@@ -309,15 +329,6 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
           emitWorktreeEvent('worktree_updated', 'failed', patchResult.reason)
         }
       }
-    } else if (runnerOutcome.state === 'partial_budget' && mergeMode === 'manual') {
-      // Keep the worktree alive on manual merge mode if partial progress was made so the
-      // worker can be resumed via SendAgent or inspected/discarded cleanly.
-      input.worktreePool.markReadyForMerge(workerId)
-      retainWorktreeAndLeases = true
-      finalWorktreeInfo = {
-        ...finalWorktreeInfo,
-        state: 'ready_for_merge'
-      }
     } else {
       finalWorktreeInfo = {
         ...finalWorktreeInfo,
@@ -352,6 +363,21 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       updatedAt: finishedAt,
       history: input.buildHistorySnapshot(finalOutcome, finishedAt)
     })
+    if (
+      finalWorktreeInfo.state === 'ready_for_merge' &&
+      finalWorktreeInfo.mergePolicy === 'manual'
+    ) {
+      if (!settledRecord)
+        throw new Error('The worker was removed before its changes could be saved.')
+      retainWorktreeAndLeases = true
+      emitWorktreeEvent(
+        'worktree_updated',
+        finalState,
+        recoverable
+          ? 'Unfinished changes retained for manual review. Resume with SendAgent or review the diff.'
+          : `Worktree ready for manual review (${diff.diffStat.filesChanged} file(s) changed).`
+      )
+    }
     if (settledRecord) {
       input.onRecordUpdated?.(settledRecord)
       emitSink(input.eventSink, { type: 'run_snapshot', run: settledRecord })

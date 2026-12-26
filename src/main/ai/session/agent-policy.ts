@@ -18,6 +18,7 @@ import {
   BUILTIN_SUBAGENT_PROFILES,
   type CodeModeLoadout,
   READONLY_BUILTIN_SUBAGENT_PROFILES,
+  resolveDesktopWorkerLimits,
   type SandboxMode,
   type SubagentProfile,
   usesAutomaticReview
@@ -101,7 +102,7 @@ function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): 
     sandboxMode: 'read-only',
     modelKey: role.model ? `profile:${role.model}` : undefined,
     maxSteps: research.steps,
-    maxToolCalls: 16,
+    maxToolCalls: Math.min(64, Math.max(16, research.steps * 2)),
     maxInputTokens: 48_000,
     timeoutMs: research.timeout * 1_000,
     canDelegate: false
@@ -124,7 +125,12 @@ function reportWorkers(
   spareSteps: number,
   durationMs: number
 ): SubagentWiringOptions {
-  const limits = workerLimits(settings.research)
+  // Unattended reports keep their own short ceilings even with a long interactive budget.
+  const limits = workerLimits({
+    ...settings.research,
+    steps: Math.min(5, settings.research.steps),
+    timeout: Math.min(120, settings.research.timeout)
+  })
   // Leave room for the parent and the worker's final tool-free synthesis.
   const maxTasks = Math.min(2, limits.maxTasks, Math.floor(spareSteps / (limits.maxSteps + 1)))
   if (maxTasks < 1 || !settings.research.enabled || settings.toolAccess !== 'default') {
@@ -138,6 +144,7 @@ function reportWorkers(
     replaceBuiltInProfiles: true,
     profiles: READONLY_BUILTIN_SUBAGENT_PROFILES.map((profile) => ({
       ...profile,
+      maxToolCalls: profile.id === 'planner' ? 12 : 16,
       approvalMode: 'dont-ask',
       sandboxMode: 'read-only',
       allowedTools: ['Read', 'Grep', 'Glob', 'ReadToolResult'],
@@ -219,9 +226,13 @@ function buildSubagentPolicy(
     }
   }
 
-  const baseProfiles = writableSupported
+  const builtIns = writableSupported
     ? BUILTIN_SUBAGENT_PROFILES
     : READONLY_BUILTIN_SUBAGENT_PROFILES
+  const baseProfiles = builtIns.map((profile) => ({
+    ...profile,
+    ...resolveDesktopWorkerLimits(profile, research)
+  }))
   const customProfiles = mapCustomResearchRolesToProfiles(research)
   const profiles = customProfiles.length > 0 ? [...baseProfiles, ...customProfiles] : baseProfiles
 

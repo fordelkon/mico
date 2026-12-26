@@ -309,16 +309,11 @@ class SubagentBudgetGuard {
       this.#inputTokensUsed = Math.max(this.#inputTokensUsed, Math.round(estimatedInputTokens))
     }
 
-    const reportedOutput =
-      (usage?.outputTokens !== undefined && Number.isFinite(usage.outputTokens)
-        ? Math.max(0, Math.round(usage.outputTokens))
-        : 0) +
-      (usage?.reasoningTokens !== undefined && Number.isFinite(usage.reasoningTokens)
-        ? Math.max(0, Math.round(usage.reasoningTokens))
-        : 0)
+    // Provider output totals already include reasoning. Use the detail only as a fallback.
+    const reportedOutput = usage?.outputTokens ?? usage?.reasoningTokens
 
-    if (reportedOutput > 0) {
-      this.#outputTokensUsed += reportedOutput
+    if (reportedOutput !== undefined && Number.isFinite(reportedOutput) && reportedOutput > 0) {
+      this.#outputTokensUsed += Math.round(reportedOutput)
     } else {
       const fallbackChars = Math.max(this.#stepStreamChars, 0)
       const fallbackFromStep = estimateAssistantOutputTokens(step)
@@ -374,10 +369,8 @@ class SubagentBudgetGuard {
     if (reason !== undefined && this.#wrapUpReason === undefined) {
       this.#wrapUpReason = reason
     }
+    // The extra step can summarize work, but remains subject to the active-time ceiling.
     this.#wrapUpStarted = true
-    // Pause active timer while the single wrap-up synthesis step finishes so
-    // an already-triggered soft wrap-up is not abruptly aborted mid-synthesis.
-    this.#timer.pause()
   }
 
   markWrapUpCompleted(): void {
@@ -420,7 +413,7 @@ class SubagentBudgetGuard {
     this.#softWarningEmitted = true
     const stepsLeft = Math.max(0, this.#config.maxSteps - this.#stepsUsed)
     const callsLeft = this.getRemainingToolCalls()
-    return `[Budget warning: >=${Math.round(this.#softWarningRatio * 100)}% used (${reasons.join(', ')})] You have ${stepsLeft} step(s) and ${callsLeft} tool call(s) remaining. Avoid broad new exploration and begin converging on a concise, evidence-backed final answer.`
+    return `[Budget warning: >=${Math.round(this.#softWarningRatio * 100)}% used (${reasons.join(', ')})] You have ${stepsLeft} step(s) and ${callsLeft} tool call(s) remaining. Finish the assigned work now. Prioritize any requested edits and focused verification. Report results and remaining gaps briefly. The final wrap-up cannot use tools.`
   }
 
   /**

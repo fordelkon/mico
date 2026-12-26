@@ -252,6 +252,28 @@ describe('Settings alignment UI', () => {
     }
   )
 
+  it('user upgrades short worker limits when other budgets are customized, then only steps and time change', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({
+        research: { steps: 5, timeout: 120, tasks: 3, workerTokens: 90000 }
+      })
+    })
+    stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
+    render(<AgentsSettings />)
+    await user.click(await screen.findByRole('button', { name: /Worker limits/ }))
+    await user.click(screen.getByRole('button', { name: 'Use longer limits' }))
+    expect(getState().agents.research).toMatchObject({
+      steps: 24,
+      timeout: 600,
+      tasks: 3,
+      workerTokens: 90000
+    })
+    expect(await screen.findByText(/24 steps · 600s ·/)).toBeVisible()
+    expect(screen.getByText(/10 steps · 300s ·/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Use longer limits' })).not.toBeInTheDocument()
+  })
+
   it('user selects read-only access when MXC is available, then Coder still requires write access', async () => {
     const { preferences } = createPreferencesFake({
       agents: AgentSettingsSchema.parse({ defaultSandboxMode: 'read-only' })

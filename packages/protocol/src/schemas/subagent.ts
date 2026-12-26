@@ -5,6 +5,8 @@ import {
   type DelegateTaskResult,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
+  MAX_SUBAGENT_STEPS,
+  MAX_SUBAGENT_TIMEOUT_SECONDS,
   MAX_VERIFY_COMMAND_CHARS,
   type SendAgentInput,
   type SpawnAgentInput,
@@ -42,6 +44,12 @@ const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
 const SubagentRunIdSchema = z.string().trim().min(1).max(128)
 const SubagentWorkerIdSchema = z.string().trim().min(1).max(128)
 const SubagentSessionIdSchema = z.string().trim().min(1)
+const workerSteps = z.number().int().min(1).max(MAX_SUBAGENT_STEPS)
+const workerTimeoutMs = z
+  .number()
+  .int()
+  .min(1_000)
+  .max(MAX_SUBAGENT_TIMEOUT_SECONDS * 1_000)
 const artifactHandleSchema = z.string().regex(/^[a-f0-9]{24}$/)
 
 const BuiltInSubagentRoleSchema = z.enum(BUILTIN_SUBAGENT_ROLES)
@@ -107,10 +115,10 @@ const SubagentProfileSchema = z.strictObject({
   mergePolicy: SubagentMergeModeSchema.optional(),
   modelKey: z.string().trim().min(1).max(128).optional(),
   thinkingEffort: ThinkingSelectionSchema.optional(),
-  maxSteps: z.number().int().min(1).max(20),
+  maxSteps: workerSteps,
   maxToolCalls: z.number().int().min(1).max(64),
   maxInputTokens: z.number().int().min(4_096).max(256_000),
-  timeoutMs: z.number().int().min(1_000).max(300_000),
+  timeoutMs: workerTimeoutMs,
   canDelegate: SubagentDelegationCapabilitySchema.optional()
 }) satisfies z.ZodType<SubagentProfile>
 
@@ -319,8 +327,8 @@ const SpawnAgentSpecSchema = z.strictObject({
   outputFormat: SubagentOutputFormatSchema.optional(),
   ownedPaths: z.array(SubagentOwnedPathSchema).min(1).max(MAX_OWNED_PATHS).optional(),
   verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
-  maxSteps: z.number().int().min(1).max(20).optional(),
-  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
+  maxSteps: workerSteps.optional(),
+  timeoutMs: workerTimeoutMs.optional()
 }) satisfies z.ZodType<SpawnAgentSpec>
 
 const SpawnAgentInputSchema = z
@@ -337,8 +345,8 @@ const SpawnAgentInputSchema = z
     outputFormat: SubagentOutputFormatSchema.optional(),
     ownedPaths: z.array(SubagentOwnedPathSchema).min(1).max(MAX_OWNED_PATHS).optional(),
     verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
-    maxSteps: z.number().int().min(1).max(20).optional(),
-    timeoutMs: z.number().int().min(1_000).max(300_000).optional(),
+    maxSteps: workerSteps.optional(),
+    timeoutMs: workerTimeoutMs.optional(),
     agents: z.array(SpawnAgentSpecSchema).min(1).max(8).optional(),
     background: z.boolean().optional()
   })
@@ -365,7 +373,7 @@ const SendAgentInputSchema = z.strictObject({
   runId: SubagentRunIdSchema,
   message: z.string().trim().min(1).max(4_096),
   wait: z.boolean().optional(),
-  timeoutMs: z.number().int().min(1_000).max(300_000).optional()
+  timeoutMs: workerTimeoutMs.optional()
 }) satisfies z.ZodType<SendAgentInput>
 
 const WaitAgentsInputSchema = z.strictObject({

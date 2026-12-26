@@ -7,7 +7,12 @@ import { BUILTIN_SUBAGENT_PROFILES, READONLY_BUILTIN_SUBAGENT_PROFILES } from '@
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { describe, expect, it } from 'vitest'
 
-import { buildDeniedReadPaths, buildWorkerSandboxPolicy, createAgentPolicy } from './agent-policy'
+import {
+  buildDeniedReadPaths,
+  buildWorkerSandboxPolicy,
+  createAgentPolicy,
+  reportWorkers
+} from './agent-policy'
 import { WorktreeManager } from './worktree-manager'
 
 const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = async () => ({
@@ -16,6 +21,22 @@ const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> 
 })
 
 describe('createAgentPolicy', () => {
+  it('user allows long assignments when scheduling a report, then short reads still fit', () => {
+    const settings = AgentSettingsSchema.parse({ research: { steps: 64, timeout: 1_800 } })
+    expect(reportWorkers(settings, 5, 180_000).enabled).toBe(false)
+    expect(reportWorkers(settings, 6, 180_000).turnLimits).toMatchObject({
+      maxTasks: 1,
+      maxSteps: 5,
+      timeoutMs: 120_000
+    })
+    const stricter = AgentSettingsSchema.parse({ research: { steps: 2, timeout: 30 } })
+    expect(reportWorkers(stricter, 6, 15_000).turnLimits).toMatchObject({
+      maxTasks: 2,
+      maxSteps: 2,
+      timeoutMs: 15_000
+    })
+  })
+
   it('user tightens sandbox access when a worker awaits verification, then the stale policy cannot run a command', async () => {
     const original = AgentSettingsSchema.parse({
       sandbox: {

@@ -45,7 +45,7 @@ describe('subagentTranscript', () => {
     expect(parts).toEqual([
       { kind: 'instruction', text: 'Verify the paths' },
       { kind: 'reasoning', text: 'Comparing the two paths' },
-      { kind: 'tool', text: 'Read', isError: true },
+      { kind: 'tool', text: 'Read', toolCallId: 'call', isError: true },
       { kind: 'text', text: expect.stringContaining('Checked') }
     ])
     expect(parts.at(-1)?.text).not.toContain('Ab3dEf9gHi2jKl8m')

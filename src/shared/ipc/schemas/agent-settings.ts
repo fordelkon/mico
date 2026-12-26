@@ -1,4 +1,11 @@
-import { type CodeModeLoadout, EXCLUDABLE_TOOL_NAMES, OS_SANDBOX_BACKENDS } from '@mico/protocol'
+import {
+  type CodeModeLoadout,
+  DEFAULT_AGENT_SETTINGS,
+  EXCLUDABLE_TOOL_NAMES,
+  MAX_SUBAGENT_STEPS,
+  MAX_SUBAGENT_TIMEOUT_SECONDS,
+  OS_SANDBOX_BACKENDS
+} from '@mico/protocol'
 import {
   ApprovalModeSchema,
   CodeModeLoadoutSchema,
@@ -231,13 +238,15 @@ const role = z.strictObject({
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(2000)
 })
+const workerSteps = z.int().min(2).max(MAX_SUBAGENT_STEPS)
+const workerSeconds = z.int().min(5).max(MAX_SUBAGENT_TIMEOUT_SECONDS)
 const AgentResearchSchema = z.strictObject({
   workerTokens: z.int().min(0).max(2000000).default(0),
   consecutiveFailures: z.int().min(0).max(6).default(0),
   enabled: z.boolean().default(true),
   tasks: z.int().min(1).max(6).default(6),
-  steps: z.int().min(2).max(5).default(5),
-  timeout: z.int().min(5).max(120).default(120),
+  steps: workerSteps.default(DEFAULT_AGENT_SETTINGS.research.steps),
+  timeout: workerSeconds.default(DEFAULT_AGENT_SETTINGS.research.timeout),
   allowFork: z.boolean().default(true),
   roles: z.array(role).max(20).default([]),
   selected: z.uuid().nullable().default(null)
@@ -248,8 +257,8 @@ const AgentResearchPatchSchema = z.strictObject({
   consecutiveFailures: z.int().min(0).max(6).optional(),
   enabled: z.boolean().optional(),
   tasks: z.int().min(1).max(6).optional(),
-  steps: z.int().min(2).max(5).optional(),
-  timeout: z.int().min(5).max(120).optional(),
+  steps: workerSteps.optional(),
+  timeout: workerSeconds.optional(),
   allowFork: z.boolean().optional(),
   roles: z.array(role).max(20).optional(),
   selected: z.uuid().nullable().optional()

@@ -37,7 +37,11 @@ import type {
   SubagentRunStorePort,
   SubagentWorkerHistorySnapshot
 } from '../../ports/subagent-run-store'
-import { SubagentBudgetGuard, spillOversizedTextToCas } from './budget-guard'
+import {
+  SubagentBudgetGuard,
+  spillOversizedTextToCas,
+  type WrapUpTriggerReason
+} from './budget-guard'
 import type { ChildDispatcherHandle } from './child-dispatch'
 import { maybeCompactSubagentHistory } from './compaction'
 import {
@@ -200,6 +204,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   let jsonRepairPendingPrompt: string | undefined
   let premiseRepairUsed = false
   let firstStepNotified = false
+  let lastThinkingStep = 0
   let compactionsPerformed = 0
   let consecutiveCompactionFailures = 0
   let activeLoopElapsedMs = 0
@@ -310,9 +315,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       })
   }
 
-  const transitionToWrapUp = (
-    reason: Parameters<SubagentBudgetGuard['markWrapUpStarted']>[0]
-  ): string => {
+  const transitionToWrapUp = (reason: WrapUpTriggerReason): string => {
     input.budgetGuard.markWrapUpStarted(reason)
     // Remove any wrap-up markers already queued so we never double-inject the wrap-up prompt.
     for (let i = input.steeringQueue.length - 1; i >= 0; i -= 1) {
@@ -324,6 +327,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
     void pushProgress('wrapping_up')
     persistEvent('state_changed', {
       state: 'wrapping_up',
+      payload: { reason },
       message: 'Transitioning to final tool-free wrap-up synthesis turn.'
     })
     return prompt
@@ -530,6 +534,14 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         }
         if (event.type === 'thinking_delta') {
           input.budgetGuard.observeStreamDeltaChars(event.delta.length)
+          // Redaction metadata can arrive at the end of the block. Publish only activity.
+          if (lastThinkingStep !== event.step) {
+            lastThinkingStep = event.step
+            persistEvent('progress', {
+              message: 'Thinking',
+              payload: { phase: 'thinking', step: event.step }
+            })
+          }
           return
         }
         if (event.type === 'tool_execution_start') {
@@ -578,8 +590,9 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return
         }
         if (event.type === 'steering_applied') {
-          persistEvent('message_sent', {
-            message: event.texts.join('\n'),
+          // User sends are recorded on admission. This batch can include internal prompts.
+          persistEvent('progress', {
+            message: 'Applied pending instructions.',
             payload: { step: event.step, steeringCount: event.texts.length }
           })
           return

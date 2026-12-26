@@ -17,6 +17,22 @@ import { AgentSettingsPatchSchema } from './preferences'
 import { SystemSettingsResultSchema } from './system-settings'
 
 describe('AgentSettingsSchema safe defaults', () => {
+  it('user saves longer worker limits when editing settings, then both paths enforce the caps', () => {
+    const defaults = AgentSettingsSchema.parse({})
+    expect(defaults.research).toMatchObject({ steps: 24, timeout: 600 })
+    const research = { steps: 64, timeout: 1_800 }
+    const patch = AgentSettingsPatchSchema.parse({ research })
+    expect(AgentSettingsSchema.parse(patch).research).toMatchObject(research)
+    for (const schema of [AgentSettingsSchema, AgentSettingsPatchSchema]) {
+      expect(schema.safeParse({ research: { steps: 65 } }).success).toBe(false)
+      expect(schema.safeParse({ research: { timeout: 1_801 } }).success).toBe(false)
+      expect(schema.parse({ research: { steps: 5, timeout: 120 } }).research).toMatchObject({
+        steps: 5,
+        timeout: 120
+      })
+    }
+  })
+
   it('user selects MXC when Windows reports support, then preferences and diagnostics preserve the backend', () => {
     const about = SystemSettingsResultSchema.parse({
       kind: 'about',

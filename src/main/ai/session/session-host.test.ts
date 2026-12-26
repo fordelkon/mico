@@ -3385,6 +3385,15 @@ describe('SessionHost', () => {
       expect(resumed.delivery).toBe('resumed')
       expect(resumed.state).toBe('completed')
       expect(resumedPromptSeen.some((entry) => entry.includes('Check one more detail.'))).toBe(true)
+      const detail = await host.getSubagentRunDetail({ sessionId: session.id, runId })
+      const followUps = detail.events.filter(
+        (event) => event.kind === 'message_sent' && event.message === 'Check one more detail.'
+      )
+      expect(followUps).toHaveLength(1)
+      expect(detail.transcript).toContainEqual({
+        kind: 'instruction',
+        text: 'Check one more detail.'
+      })
 
       const aborted = await host.abortSubagent({
         sessionId: session.id,

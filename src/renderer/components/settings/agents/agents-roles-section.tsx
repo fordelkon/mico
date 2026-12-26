@@ -1,6 +1,7 @@
 import {
   BUILTIN_SUBAGENT_PROFILES,
   hasMutatingSubagentTool,
+  resolveDesktopWorkerLimits,
   type SubagentProfile
 } from '@mico/protocol'
 import {
@@ -298,14 +299,15 @@ function ProfileRow({
 
 function BuiltInRoleRow({
   profile,
-  maxSteps,
+  research,
   coderLabel
 }: {
   profile: SubagentProfile
-  maxSteps: number
+  research: ResearchSettings
   coderLabel: string
 }): React.JSX.Element {
   const isWritable = hasMutatingSubagentTool(profile.allowedTools)
+  const { maxSteps, timeoutMs } = resolveDesktopWorkerLimits(profile, research)
   const tokenBudget = profile.maxInputTokens.toLocaleString('en-US')
 
   return (
@@ -333,7 +335,7 @@ function BuiltInRoleRow({
             )}
           </Badge>
           <span className="ml-auto text-xs text-text-secondary tabular-nums">
-            {Math.min(profile.maxSteps, maxSteps)} steps · {tokenBudget} input tokens
+            {maxSteps} steps · {timeoutMs / 1000}s · {tokenBudget} input tokens
           </span>
         </div>
         <p className="text-[12.5px] leading-relaxed text-text-secondary">{profile.description}</p>
@@ -416,7 +418,7 @@ function ResearchProfilesSection({
         <BuiltInRoleRow
           key={profile.id}
           profile={profile}
-          maxSteps={research.steps}
+          research={research}
           coderLabel={coderLabel}
         />
       ))}

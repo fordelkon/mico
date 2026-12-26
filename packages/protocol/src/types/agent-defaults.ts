@@ -270,8 +270,8 @@ const DEFAULT_AGENT_SETTINGS: AgentSettingsDefaults = {
     consecutiveFailures: 0,
     enabled: true,
     tasks: 6,
-    steps: 5,
-    timeout: 120,
+    steps: 24,
+    timeout: 600,
     allowFork: true,
     roles: [],
     selected: null
