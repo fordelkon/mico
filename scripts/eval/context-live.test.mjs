@@ -1,11 +1,11 @@
 import * as core from '@mico/agent-core'
+import { ProviderError } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
   fauxError,
   fauxResponse,
-  fauxToolCall,
-  ProviderError
-} from '@mico/ai-providers'
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import * as coding from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import * as mcp from '../../packages/coding-agent/src/tools/mcp-tools'

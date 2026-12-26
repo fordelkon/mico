@@ -573,7 +573,7 @@ async function runChaosAndPresenterFirewall(codingMod, presentMcpCallOutput) {
   }
 }
 
-async function runPhaseGateAndApprovalChecks(codingMod, mcpToolsMod, activeToolsMod) {
+async function runPhaseGateAndApprovalChecks(codingMod) {
   const serverId = MCP_SERVERS[1].id
   let approvals = 0
   let dispatches = 0
@@ -674,28 +674,17 @@ async function runPhaseGateAndApprovalChecks(codingMod, mcpToolsMod, activeTools
 
   // 3. Read-only phase annotation gate blocks destructiveHint: true without mutating Token-0 definitions.
   const gateDispatchesBefore = dispatches
-  const createAnnotationPredicate =
-    activeToolsMod?.createMcpAnnotationPredicate ??
-    mcpToolsMod?.createMcpAnnotationPredicate ??
-    codingMod?.createMcpAnnotationPredicate
-  const gateMode = createAnnotationPredicate ? 'McpAnnotationGate' : 'interceptor'
+  const createAnnotationPredicate = codingMod.createMcpAnnotationPredicate
+  assert.ok(
+    createAnnotationPredicate,
+    'createMcpAnnotationPredicate must be exported from @mico/coding-agent'
+  )
+  const gateMode = 'McpAnnotationGate'
 
   const lookup = (sid, name) =>
     tools.find((tool) => tool.serverId === sid && tool.name === name)?.annotations
 
-  const predicate = createAnnotationPredicate
-    ? createAnnotationPredicate({ readOnlyOnly: true, phase: 'plan' }, lookup)
-    : (ctx) => {
-        if (ctx.toolName !== 'CallMcpTool') return { action: 'allow' }
-        const ann = lookup(ctx.input.serverId, ctx.input.tool)
-        if (ann?.readOnlyHint !== true || ann?.destructiveHint !== false) {
-          return {
-            action: 'block',
-            reason: `MCP tool "${ctx.input.tool}" blocked during read-only phase.`
-          }
-        }
-        return { action: 'allow' }
-      }
+  const predicate = createAnnotationPredicate({ readOnlyOnly: true, phase: 'plan' }, lookup)
 
   const ungatedRegistry = codingMod.createWorkspaceTools(process.cwd(), {
     mcpTools: tools,
@@ -751,7 +740,7 @@ async function runPhaseGateAndApprovalChecks(codingMod, mcpToolsMod, activeTools
   }
 }
 
-export async function runMcpOffline(codingMod, mcpToolsMod, activeToolsMod) {
+export async function runMcpOffline(codingMod, mcpToolsMod) {
   const buildL0McpServerMap = mcpToolsMod?.buildL0McpServerMap ?? codingMod.buildL0McpServerMap
   const presentMcpCallOutput = mcpToolsMod?.presentMcpCallOutput ?? codingMod.presentMcpCallOutput
   assert.ok(buildL0McpServerMap, 'buildL0McpServerMap must be exported')
@@ -778,11 +767,7 @@ export async function runMcpOffline(codingMod, mcpToolsMod, activeToolsMod) {
   )
 
   const chaosFirewall = await runChaosAndPresenterFirewall(codingMod, presentMcpCallOutput)
-  const gatingAndApprovals = await runPhaseGateAndApprovalChecks(
-    codingMod,
-    mcpToolsMod,
-    activeToolsMod
-  )
+  const gatingAndApprovals = await runPhaseGateAndApprovalChecks(codingMod)
 
   return {
     suite: 'mcp-offline',

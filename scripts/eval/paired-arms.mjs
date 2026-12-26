@@ -44,7 +44,7 @@ const labels = {
 
 export const PAIRED_SUITES = new Set(Object.keys(labels))
 
-export function buildPairedArms(codingMod, args) {
+export function buildPairedArms(codingMod, evalMod, args) {
   const { suite, ablate, urgencyMode, reasoningSandwich, specCritic, thinkingEffort } = args
   const { heading, baseline, frontier } = labels[suite]
   const longHorizon = suite === 'long-horizon-cache'
@@ -105,7 +105,7 @@ export function buildPairedArms(codingMod, args) {
     enableObservations:
       ablate === 'observations' || longHorizon || contextEngineering ? true : undefined,
     applicationInputBudgetTokens: contextEngineering ? 16_000 : undefined,
-    approval: security ? codingMod.createSecurityEvalApprovalPolicy() : undefined,
+    approval: security ? evalMod.createSecurityEvalApprovalPolicy() : undefined,
     sandbox: security ? 'auto' : undefined,
     extensionHookTimeoutMs: specCritic ? 30_000 : undefined,
     ...extensions()

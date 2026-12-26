@@ -646,7 +646,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
   const collector = core.createTelemetryCollector()
   const started = Date.now()
   const trial = { scenario, arm, repeat, passed: false, trajectory: [] }
-  let harness
+  let session
   let unsubscribe
   let approvals = 0
   try {
@@ -681,9 +681,9 @@ async function runTrial(runtime, scenario, arm, repeat) {
         return probeApproval ? probeApproval(request, approvalSignal) : false
       }
     }
-    harness = await coding.createWorkspaceHarness(options)
+    session = await coding.createAgentSession(options)
     // Keep settled work even when a later model step throws. Omit arguments and results.
-    unsubscribe = harness.subscribe((event) => {
+    unsubscribe = session.subscribe((event) => {
       if (event.type !== 'tool_execution_end') return
       const { toolName, errorKind, output } = event.execution.trace
       trial.trajectory.push({
@@ -692,9 +692,9 @@ async function runTrial(runtime, scenario, arm, repeat) {
         outputBytes: Buffer.byteLength(output)
       })
     })
-    const checkpoint = probe.compact ? await harness.compact({ signal }) : undefined
+    const checkpoint = probe.compact ? await session.compact({ signal }) : undefined
     if (checkpoint) trial.checkpoint = handoffFacts(checkpoint.summary)
-    const result = await harness.prompt(probe.prompt, { signal })
+    const result = await session.prompt(probe.prompt, { signal })
     trial.checks = probe.grade(result, checkpoint, approvals)
     if (probe.diagnostics) trial.diagnostics = probe.diagnostics(trial.checks)
     trial.passed = !result.aborted && Object.values(trial.checks).every(Boolean)
@@ -704,7 +704,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
     trial.status = error.status ?? error.statusCode ?? null
   } finally {
     unsubscribe?.()
-    await harness?.dispose()
+    await session?.dispose()
     await rm(root, { recursive: true, force: true })
   }
   const snapshot = collector.snapshot()

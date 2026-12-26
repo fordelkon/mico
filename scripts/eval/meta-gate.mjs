@@ -9,14 +9,11 @@ const DEFAULT_ALLOWED_HARNESS_PREFIXES = Object.freeze([
   'packages/coding-agent/src/extensions/builtin/',
   'packages/coding-agent/src/tools/',
   'packages/coding-agent/src/skills/',
-  'packages/coding-agent/src/harness/',
+  'packages/coding-agent/src/presets/',
   'packages/coding-agent/src/search/'
 ])
 
-const DEFAULT_EVAL_PROTECTED_PREFIXES = Object.freeze([
-  'packages/coding-agent/src/eval/',
-  'scripts/eval/'
-])
+const DEFAULT_EVAL_PROTECTED_PREFIXES = Object.freeze(['packages/eval/', 'scripts/eval/'])
 
 const HARD_PROTECTED_PREFIXES = Object.freeze(['.github/workflows/'])
 
@@ -361,6 +358,12 @@ async function runMetaGate(rawOptions) {
       'Typecheck @mico/coding-agent',
       'pnpm',
       ['--filter', '@mico/coding-agent', 'typecheck']
+    ],
+    [
+      'step1_typecheck_eval',
+      'Typecheck @mico/eval',
+      'pnpm',
+      ['--filter', '@mico/eval', 'typecheck']
     ],
     [
       'step1_negative_control',

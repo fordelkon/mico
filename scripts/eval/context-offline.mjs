@@ -73,7 +73,7 @@ async function skillTrial({ createTestHarness }, { fauxResponse, fauxToolCall })
       assert.deepEqual(second.messages.slice(0, first.messages.length), first.messages)
       assert.match(JSON.stringify(second.messages), /BODY_z-invoice-audit/)
       assert.deepEqual(discovery(third), [rows[0]])
-      assert.doesNotMatch(JSON.stringify(trial.harness.getMessages()), /Skill discovery data/)
+      assert.doesNotMatch(JSON.stringify(trial.session.getMessages()), /Skill discovery data/)
       return {
         eligible: descriptions.length,
         baselineBytes: Buffer.byteLength(baseline),
@@ -313,7 +313,7 @@ async function compactionTrial(
   })
   try {
     await trial.prompt('Do not change src/api.ts.')
-    const checkpoint = await trial.harness.compact()
+    const checkpoint = await trial.session.compact()
     const batches = trial.provider.getState().requests.slice(1)
     const estimates = batches.map(
       (batch) => estimatePreparedContextTokens(batch.messages, batch.tools).estimatedInputTokens
@@ -327,12 +327,12 @@ async function compactionTrial(
   }
 }
 
-export async function runContextOffline(coding, providers, memory, estimator) {
+export async function runContextOffline(coding, evalMod, providers, memory, estimator) {
   return {
-    skills: await skillTrial(coding, providers),
+    skills: await skillTrial(evalMod, providers),
     mcp: await mcpTrial(coding),
     memory: memoryTrial(memory),
     routingAndCrusher: routingAndCrusherTrial(coding),
-    compaction: await compactionTrial(coding, providers, estimator)
+    compaction: await compactionTrial(evalMod, providers, estimator)
   }
 }

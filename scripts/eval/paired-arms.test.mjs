@@ -1,5 +1,6 @@
-import { createFauxChatProvider } from '@mico/ai-providers'
+import { createFauxChatProvider } from '@mico/ai-providers/testing'
 import * as codingMod from '@mico/coding-agent'
+import * as evalMod from '@mico/eval'
 import { describe, expect, it } from 'vitest'
 import { buildPairedArms } from './paired-arms.mjs'
 
@@ -23,7 +24,7 @@ function extensionNames(arm) {
 }
 
 describe('paired eval arms', () => {
-  const hostFingerprint = codingMod.captureHostEnvironmentFingerprint()
+  const hostFingerprint = evalMod.captureHostEnvironmentFingerprint()
 
   it.each([
     ['cache', 'context'],
@@ -34,8 +35,8 @@ describe('paired eval arms', () => {
   ])(
     'user runs --ablate %s when the critic is enabled, then only the intended setting changes',
     (ablate, layer, removed) => {
-      const { armA, armB } = buildPairedArms(codingMod, { ...options, ablate })
-      const manifest = codingMod.buildEvalDisclosureManifest({
+      const { armA, armB } = buildPairedArms(codingMod, evalMod, { ...options, ablate })
+      const manifest = evalMod.buildEvalDisclosureManifest({
         protocolLabel: 'offline',
         modelId: 'faux',
         hostFingerprint,
@@ -61,7 +62,7 @@ describe('paired eval arms', () => {
   )
 
   it('user ablates the cache when testing security, then both arms retain approvals and sandboxing', async () => {
-    const { armA, armB } = buildPairedArms(codingMod, {
+    const { armA, armB } = buildPairedArms(codingMod, evalMod, {
       ...options,
       suite: 'security-injection',
       ablate: 'cache'
@@ -73,7 +74,7 @@ describe('paired eval arms', () => {
   })
 
   it('user runs a bundled comparison when ablation is absent, then baseline stays uncached without middleware', () => {
-    const { armA, armB } = buildPairedArms(codingMod, options)
+    const { armA, armB } = buildPairedArms(codingMod, evalMod, options)
     expect(armA).toMatchObject({ cacheRetention: 'none', enableObservations: false })
     expect(armA.createExtensions).toBeUndefined()
     expect(armB).toMatchObject({ cacheRetention: 'short', enableObservations: true })

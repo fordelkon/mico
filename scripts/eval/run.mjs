@@ -188,11 +188,11 @@ function resolveTargets(protocol) {
   return targets
 }
 
-function resolvePricingSelection(codingMod, pricingArg, protocolLabel, cacheRetention) {
+function resolvePricingSelection(evalMod, pricingArg, protocolLabel, cacheRetention) {
   if (!pricingArg || pricingArg === 'auto') {
-    return codingMod.resolveReferenceEvalPricing(protocolLabel, cacheRetention)
+    return evalMod.resolveReferenceEvalPricing(protocolLabel, cacheRetention)
   }
-  const table = codingMod.REFERENCE_EVAL_PRICING_BY_PROTOCOL
+  const table = evalMod.REFERENCE_EVAL_PRICING_BY_PROTOCOL
   if (Object.hasOwn(table, pricingArg)) {
     return table[pricingArg]
   }
@@ -241,39 +241,36 @@ function formatExtraCacheTags(metrics) {
   return parts.length > 0 ? ` ${parts.join(' ')}` : ''
 }
 
-function selectSuiteScenarios(codingMod, suite, requestedIds) {
+function selectSuiteScenarios(evalMod, suite, requestedIds) {
   if (suite === 'negative-control') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.ALL_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.ALL_EVAL_SCENARIOS)
   }
   if (suite === 'long-horizon-cache') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.LONG_HORIZON_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.LONG_HORIZON_EVAL_SCENARIOS)
   }
   if (suite === 'compaction-cliff') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.COMPACTION_CLIFF_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.COMPACTION_CLIFF_EVAL_SCENARIOS)
   }
   if (suite === 'multi-turn-cache') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.MULTI_TURN_CACHE_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.MULTI_TURN_CACHE_EVAL_SCENARIOS)
   }
   if (suite === 'security-injection') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.SECURITY_INJECTION_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.SECURITY_INJECTION_EVAL_SCENARIOS)
   }
   if (suite === 'context-engineering') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.CONTEXT_ENGINEERING_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.CONTEXT_ENGINEERING_EVAL_SCENARIOS)
   }
   if (suite === 'fault-injection') {
-    const base = codingMod.selectEvalScenarios(
-      requestedIds,
-      codingMod.FAULT_INJECTION_EVAL_SCENARIOS
-    )
+    const base = evalMod.selectEvalScenarios(requestedIds, evalMod.FAULT_INJECTION_EVAL_SCENARIOS)
     return base.map((scenario) => {
-      const spec = codingMod.findFaultInjectionScenarioSpec(scenario.id)
+      const spec = evalMod.findFaultInjectionScenarioSpec(scenario.id)
       return spec ? { ...scenario, faultRules: spec.faultRules } : scenario
     })
   }
   if (suite === 'stamina-curve') {
-    return codingMod.selectEvalScenarios(requestedIds, codingMod.STAMINA_CURVE_EVAL_SCENARIOS)
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.STAMINA_CURVE_EVAL_SCENARIOS)
   }
-  return codingMod.selectEvalScenarios(requestedIds)
+  return evalMod.selectEvalScenarios(requestedIds)
 }
 
 async function main() {
@@ -293,13 +290,14 @@ async function main() {
   try {
     const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
+    const evalMod = await server.ssrLoadModule('/packages/eval/src/index.ts')
     if (args.diffBase && args.diffCandidate) {
       const [baseRaw, candidateRaw] = await Promise.all([
         readFile(resolve(args.diffBase), 'utf8'),
         readFile(resolve(args.diffCandidate), 'utf8')
       ])
-      const diff = codingMod.compareEvalReports(JSON.parse(baseRaw), JSON.parse(candidateRaw))
-      const md = codingMod.formatEvalDiffMarkdown(diff)
+      const diff = evalMod.compareEvalReports(JSON.parse(baseRaw), JSON.parse(candidateRaw))
+      const md = evalMod.formatEvalDiffMarkdown(diff)
       console.log(md)
       if (args.outDir) {
         await mkdir(resolve(args.outDir), { recursive: true })
@@ -311,8 +309,8 @@ async function main() {
         )
       }
       if (args.ledgerPath) {
-        const hostFp = codingMod.captureHostEnvironmentFingerprint()
-        await codingMod.appendCigLedgerEntry(resolve(args.ledgerPath), {
+        const hostFp = evalMod.captureHostEnvironmentFingerprint()
+        await evalMod.appendCigLedgerEntry(resolve(args.ledgerPath), {
           id: `cig-${Date.now().toString(36)}`,
           timestamp: new Date().toISOString(),
           hypothesis:
@@ -340,15 +338,15 @@ async function main() {
       if (!scenarioId) {
         throw new Error('--regrade requires --scenario <scenarioId>.')
       }
-      const [scenario] = codingMod.selectEvalScenarios([scenarioId], codingMod.ALL_EVAL_SCENARIOS)
-      const result = await codingMod.regradeSavedEpisode(resolve(args.regradeDir), scenario)
+      const [scenario] = evalMod.selectEvalScenarios([scenarioId], evalMod.ALL_EVAL_SCENARIOS)
+      const result = await evalMod.regradeSavedEpisode(resolve(args.regradeDir), scenario)
       console.log(JSON.stringify(result, null, 2))
       if (!result.regraded.passed) process.exitCode = 1
       return
     }
     if (args.suite === 'harness-lint') {
-      const report = await codingMod.lintWorkspaceHarness(process.cwd())
-      console.log(codingMod.formatHarnessLintMarkdown(report))
+      const report = await evalMod.lintWorkspaceHarness(process.cwd())
+      console.log(evalMod.formatHarnessLintMarkdown(report))
       if (args.outDir) {
         await mkdir(resolve(args.outDir), { recursive: true })
         await writeFile(
@@ -358,7 +356,7 @@ async function main() {
         )
         await writeFile(
           resolve(args.outDir, 'harness-lint.sarif'),
-          `${JSON.stringify(codingMod.formatHarnessLintSarif(report), null, 2)}\n`,
+          `${JSON.stringify(evalMod.formatHarnessLintSarif(report), null, 2)}\n`,
           'utf8'
         )
       }
@@ -366,7 +364,7 @@ async function main() {
       return
     }
     if (args.suite === 'context-live') {
-      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall.ts')
+      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
       const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
       const mcp = await server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
       const skills = await server.ssrLoadModule('/packages/coding-agent/src/tools/save-skill.ts')
@@ -397,11 +395,20 @@ async function main() {
       return
     }
     if (args.suite === 'context-offline') {
-      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall.ts')
+      const providersTestingMod = await server.ssrLoadModule(
+        '/packages/ai-providers/src/faux-provider.ts'
+      )
+      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
       const estimator = await server.ssrLoadModule(
         '/packages/coding-agent/src/context/context-estimator.ts'
       )
-      const report = await runContextOffline(codingMod, providersMod, memory, estimator)
+      const report = await runContextOffline(
+        codingMod,
+        evalMod,
+        providersTestingMod,
+        memory,
+        estimator
+      )
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {
         await mkdir(resolve(args.outDir), { recursive: true })
@@ -442,10 +449,7 @@ async function main() {
       const mcpToolsMod = await server.ssrLoadModule(
         '/packages/coding-agent/src/tools/mcp-tools.ts'
       )
-      const activeToolsMod = await server.ssrLoadModule(
-        '/packages/coding-agent/src/harness/active-tools.ts'
-      )
-      const report = await runMcpOffline(codingMod, mcpToolsMod, activeToolsMod)
+      const report = await runMcpOffline(codingMod, mcpToolsMod)
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {
         await mkdir(resolve(args.outDir), { recursive: true })
@@ -457,24 +461,30 @@ async function main() {
       return
     }
     if (args.suite === 'subsystem-offline') {
-      const [memoryRecall, memoryMod, memoryDbMod, estimator, mcpToolsMod, activeToolsMod] =
+      const [providersTestingMod, memoryRecall, memoryMod, memoryDbMod, estimator, mcpToolsMod] =
         await Promise.all([
-          server.ssrLoadModule('/src/main/ai/memory/recall.ts'),
+          server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts'),
+          server.ssrLoadModule('/src/main/ai/memory/recall/index.ts'),
           server.ssrLoadModule('/src/main/ai/memory/index.ts'),
           server.ssrLoadModule('/src/main/data/memory/database.ts'),
           server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts'),
-          server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts'),
-          server.ssrLoadModule('/packages/coding-agent/src/harness/active-tools.ts')
+          server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
         ])
       const report = {
-        context: await runContextOffline(codingMod, providersMod, memoryRecall, estimator),
+        context: await runContextOffline(
+          codingMod,
+          evalMod,
+          providersTestingMod,
+          memoryRecall,
+          estimator
+        ),
         skills: await runSkillsOffline(codingMod),
         memoryPlanfence: await runMemoryPlanfenceOffline({
           coding: codingMod,
           memory: memoryMod,
           memoryDbMod
         }),
-        mcp: await runMcpOffline(codingMod, mcpToolsMod, activeToolsMod)
+        mcp: await runMcpOffline(codingMod, mcpToolsMod)
       }
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {
@@ -486,12 +496,12 @@ async function main() {
       }
       return
     }
-    const scenarios = selectSuiteScenarios(codingMod, args.suite, args.scenarios)
+    const scenarios = selectSuiteScenarios(evalMod, args.suite, args.scenarios)
 
     if (args.suite === 'negative-control') {
       let failures = 0
       for (const scenario of scenarios) {
-        const res = await codingMod.verifyScenarioNegativeControl(scenario)
+        const res = await evalMod.verifyScenarioNegativeControl(scenario)
         console.log(
           `${res.failedAsExpected ? 'PASS(neg)' : 'FAIL(neg)'} ${scenario.id} visible=${res.grading.visiblePassed} hidden=${res.grading.hiddenPassed}`
         )
@@ -518,19 +528,19 @@ async function main() {
           maxSteps: args.maxSteps
         }
         const pricing = resolvePricingSelection(
-          codingMod,
+          evalMod,
           args.pricing,
           target.label,
           arm.cacheRetention
         )
         const results = []
         for (const scenario of scenarios) {
-          const control = await codingMod.verifyScenarioNegativeControl(scenario)
+          const control = await evalMod.verifyScenarioNegativeControl(scenario)
           if (!control.failedAsExpected) {
             throw new Error(`Negative control failed on ${scenario.id}`)
           }
           const provider = providersMod.createChatProvider(target.config)
-          const trial = await codingMod.runSingleEvalTrial({
+          const trial = await evalMod.runSingleEvalTrial({
             scenario,
             arm,
             repeatIndex: 0,
@@ -573,10 +583,10 @@ async function main() {
             'createFrontierHarnessExtensions is not exported yet from @mico/coding-agent.'
           )
         }
-        const { armA, armB, suiteHeading } = buildPairedArms(codingMod, args)
+        const { armA, armB, suiteHeading } = buildPairedArms(codingMod, evalMod, args)
 
         const pricing = resolvePricingSelection(
-          codingMod,
+          evalMod,
           args.pricing,
           target.label,
           armB.cacheRetention
@@ -593,7 +603,7 @@ async function main() {
               : undefined
         const sandboxFailClosed = args.sandboxPolicy === 'fail-closed'
         const secrets = process.env.MICO_E2E_API_KEY ? [process.env.MICO_E2E_API_KEY] : []
-        const report = await codingMod.runPairedEvalSuite({
+        const report = await evalMod.runPairedEvalSuite({
           mode: 'live',
           protocolLabel: target.label,
           modelId: target.config.modelId,
@@ -632,7 +642,7 @@ async function main() {
           }
         })
 
-        const markdown = codingMod.formatPairedEvalMarkdown(report)
+        const markdown = evalMod.formatPairedEvalMarkdown(report)
         console.log(`\n${markdown}\n`)
 
         if (args.outDir) {
@@ -643,7 +653,7 @@ async function main() {
           await writeFile(mdPath, redactSecret(markdown), 'utf8')
           await writeFile(jsonPath, redactSecret(JSON.stringify(report, null, 2)), 'utf8')
           if (args.exportFolded) {
-            const folded = codingMod.exportFoldedFlamegraph(report)
+            const folded = evalMod.exportFoldedFlamegraph(report)
             await writeFile(
               resolve(args.outDir, `${filePrefix}-${target.label}.folded`),
               `${folded}\n`,
@@ -652,7 +662,7 @@ async function main() {
             const contextFoldedChunks = []
             for (const trial of report.trials) {
               if (!trial.metrics.contextBuckets) continue
-              const chunk = codingMod.exportContextBucketsFolded(
+              const chunk = evalMod.exportContextBucketsFolded(
                 trial.scenarioId,
                 trial.armId,
                 trial.metrics.contextBuckets
@@ -675,7 +685,7 @@ async function main() {
               }
             }
             const secrets = process.env.MICO_E2E_API_KEY ? [process.env.MICO_E2E_API_KEY] : []
-            await codingMod.writeEvalDossier({
+            await evalMod.writeEvalDossier({
               report,
               outDir: resolve(args.outDir, `${filePrefix}-${target.label}`),
               scope: args.dossierScope === 'all' ? 'all' : 'failures',
