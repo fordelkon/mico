@@ -1,6 +1,5 @@
 ---- MODULE MemoryStoreMvcc ----
-\* Maps to: src/main/ai/memory/memories.ts (Memories.initialize, #mutate,
-\*          openContext, asOf, rollback, getVersionHistory),
+\* Maps to: src/main/ai/memory/{memories,mutations,write-guard}.ts,
 \*          src/main/data/memory/migrations.ts (memory_commits, memory_entries,
 \*          memory_versions, memory_tombstones)
 EXTENDS Integers, FiniteSets, TLC
@@ -17,12 +16,13 @@ OpKinds == {"init", "remember", "forget", "rollback", "turn"}
 VARIABLES commitSeq, status, headVer, headRev, rejectedFp,
           verKey, verRev, verVal, supersededBy, supersededAt,
           turnOpen, turnSnap, turnObserved,
-          lastOp, lastOpKey, lastWriteVerified
+          lastOp, lastOpKey, lastWriteVerified, expectedRevision
 
-vars == <<commitSeq, status, headVer, headRev, rejectedFp,
+store == <<commitSeq, status, headVer, headRev, rejectedFp,
           verKey, verRev, verVal, supersededBy, supersededAt,
           turnOpen, turnSnap, turnObserved,
           lastOp, lastOpKey, lastWriteVerified>>
+vars == <<store, expectedRevision>>
 
 VisibleVersions(k, s) ==
   {v \in 1..commitSeq :
@@ -51,8 +51,9 @@ Init ==
   /\ lastOp = "init"
   /\ lastOpKey = 0
   /\ lastWriteVerified = FALSE
+  /\ expectedRevision = -1
 
-(* Bi-temporal Remember with CAS revision check and tombstone rejectedFingerprint guard. *)
+(* Successful write after the revision check and tombstone guard. *)
 Remember(k, val, verified) ==
   /\ commitSeq < MaxCommits
   /\ k \in Keys
@@ -166,13 +167,37 @@ Terminated ==
   /\ \A t \in Turns : ~turnOpen[t]
   /\ UNCHANGED vars
 
-Next ==
+WriteNow ==
   \/ (\E k \in Keys, val \in Values, verified \in BOOLEAN : Remember(k, val, verified))
   \/ (\E k \in Keys : Forget(k))
   \/ (\E k \in Keys, targetV \in 1..commitSeq : Rollback(k, targetV))
-  \/ (\E t \in Turns : OpenTurnSnapshot(t))
-  \/ (\E t \in Turns : CloseTurnSnapshot(t))
-  \/ Terminated
+
+(* A second writer reads one representative key. Other keys may advance the
+   global clock without invalidating this writer's per-key revision. *)
+ReadForWrite ==
+  /\ expectedRevision = -1
+  /\ commitSeq < MaxCommits
+  /\ expectedRevision' = headRev[1]
+  /\ UNCHANGED store
+
+SubmitWrite ==
+  /\ expectedRevision >= 0
+  /\ expectedRevision' = -1
+  /\ IF expectedRevision # headRev[1]
+     THEN UNCHANGED store
+     ELSE \/ Remember(1, 1, TRUE)
+          \/ Forget(1)
+          \/ (status[1] = "active" /\ \E v \in 1..commitSeq : Rollback(1, v))
+
+Next ==
+  \/ ReadForWrite
+  \/ SubmitWrite
+  \/ /\ UNCHANGED expectedRevision
+     \* Reserve space for the delayed writer within the finite commit bound.
+     /\ \/ ((expectedRevision = -1 \/ commitSeq + 1 < MaxCommits) /\ WriteNow)
+        \/ (\E t \in Turns : OpenTurnSnapshot(t))
+        \/ (\E t \in Turns : CloseTurnSnapshot(t))
+        \/ Terminated
 
 Spec ==
   /\ Init
@@ -180,6 +205,7 @@ Spec ==
 
 TypeInvariant ==
   /\ commitSeq \in 0..MaxCommits
+  /\ expectedRevision \in (-1)..headRev[1]
   /\ \A k \in Keys :
        /\ status[k] \in Statuses
        /\ headVer[k] \in 0..commitSeq
@@ -239,9 +265,17 @@ StrictlyMonotonicCommitSeq ==
   [][ /\ commitSeq' >= commitSeq
       /\ ((commitSeq' # commitSeq) => commitSeq' = commitSeq + 1) ]_vars
 
-(* CAS revision exclusion: each key's head revision advances by at most 1 per commit and never regresses. *)
+HeadRevisionStep ==
+  [][\A k \in Keys :
+      headRev'[k] = (IF commitSeq' > commitSeq /\ lastOpKey' = k THEN headRev[k] + 1 ELSE headRev[k])]_vars
+
+(* A stale submission changes nothing. An eligible submission must commit
+   even if a writer updated a different key after the read. *)
 CasRevisionExclusion ==
-  [][\A k \in Keys : headRev'[k] = headRev[k] \/ headRev'[k] = headRev[k] + 1]_vars
+  [][(expectedRevision >= 0 /\ expectedRevision' = -1) =>
+      (IF expectedRevision = headRev[1]
+       THEN headRev'[1] = expectedRevision + 1
+       ELSE UNCHANGED store)]_vars
 
 (* Recreating a deleted key via Remember with the identical rejectedFingerprint requires verified=TRUE. *)
 TombstoneRejectedFingerprintGuard ==

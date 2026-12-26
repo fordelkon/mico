@@ -47,6 +47,23 @@ describe('MVCC clock and session leases', () => {
     expect(MvccClock.currentTx(db)).toBe(tx3)
   })
 
+  it('user reacquires a lease when it expires, then the same owner cannot reuse the previous epoch', async () => {
+    const database = await openSessionDb()
+    seedSession(database)
+    const leases = new SessionLeaseManager(database.connection)
+    const key = { sessionId: 'session-1', leaseKind: 'compaction', ownerId: 'owner-a' } as const
+    const first = leases.acquireOrThrow({ ...key, now: 100, ttlMs: 10 })
+    expect(() => leases.assertFencing(key.sessionId, key.leaseKind, first.leaseEpoch, 110)).toThrow(
+      /expired/i
+    )
+
+    const current = leases.acquireOrThrow({ ...key, now: 110, ttlMs: 10 })
+    const stale = { ...key, leaseEpoch: first.leaseEpoch }
+    expect(leases.renew({ ...stale, now: 111, ttlMs: 50 })).toBeNull()
+    expect(leases.release(stale)).toBe(false)
+    expect(leases.getActive(key.sessionId, key.leaseKind, 111)).toEqual(current)
+  })
+
   it('user acquires a session lease when another holder is active, then contention blocks until expiry and fences stale epochs', async () => {
     const database = await openSessionDb()
     seedSession(database, 'session-1')
