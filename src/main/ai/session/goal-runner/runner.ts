@@ -299,17 +299,32 @@ class GoalRunner {
       goal,
       attemptNumber,
       claimedTreeSha: turnResult.claimedTreeSha,
+      availableMs: goal.budget.maxWallClockMs - goal.spentDurationMs - activeTurnDurationMs,
       driver,
       signal,
       now: this.now
     })
-    if (outcome.kind === 'aborted') {
-      const cancelled = this.store.cancelGoal(goalId, 'Goal cancelled during verification.')
+    if (outcome.kind !== 'completed') {
+      const cancelled = outcome.kind === 'aborted'
+      const status = cancelled ? 'cancelled' : 'waiting_reconciliation'
+      const committed = this.store.commitAttemptTurnDelta({
+        goal,
+        attemptId,
+        runId,
+        attemptStatus: status,
+        goalStatus: status,
+        stepsDelta,
+        durationDeltaMs: activeTurnDurationMs,
+        costDelta,
+        summary: cancelled
+          ? 'Goal cancelled during verification.'
+          : 'Reconcile unknown tool outcomes before verifying again.'
+      })
       return buildGoalStepResult({
-        goal: cancelled,
-        attempt: this.store.getAttempt(attemptId),
+        goal: committed.goal,
+        attempt: committed.attempt,
         stopped: true,
-        stopReason: 'cancelled'
+        stopReason: status
       })
     }
 
@@ -353,6 +368,7 @@ class GoalRunner {
 
     const nextFailures = goal.consecutiveFailures + 1
     const failureSummary = formatVerificationFailureSummary(verification, receiptVerification)
+    const unavailable = verification.verdict === 'UNMEASURABLE'
     const postBudgetReason = evaluateBudgetOrStagnation(
       nextSpentTurns,
       nextSpentSteps,
@@ -361,7 +377,7 @@ class GoalRunner {
       nextFailures,
       goal.budget
     )
-    const nextStatus: GoalStatus = postBudgetReason !== null ? 'paused' : 'active'
+    const nextStatus: GoalStatus = unavailable || postBudgetReason !== null ? 'paused' : 'active'
 
     const committed = this.store.commitVerificationResult({
       goal,
@@ -386,8 +402,9 @@ class GoalRunner {
       attempt: committed.attempt,
       receipt,
       receiptVerification,
-      stopped: postBudgetReason !== null,
-      stopReason: postBudgetReason !== null ? 'budget_exceeded' : 'continue',
+      stopped: nextStatus === 'paused',
+      stopReason:
+        postBudgetReason !== null ? 'budget_exceeded' : unavailable ? 'paused' : 'continue',
       budgetReason: postBudgetReason ?? undefined
     })
   }

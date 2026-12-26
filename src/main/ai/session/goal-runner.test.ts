@@ -40,6 +40,90 @@ function insertSession(database: SessionDatabase, sessionId: string): void {
 }
 
 describe('GoalRunner', () => {
+  it('user stops a goal when verification is interrupted, then the completed work is counted once', async () => {
+    const database = await createDatabase()
+    insertSession(database, 'sess')
+    const runner = new GoalRunner({ database })
+    const goal = runner.createGoal({
+      sessionId: 'sess',
+      title: 'Verify',
+      prompt: 'Inspect files',
+      requiredChecks: ['check']
+    })
+    const controller = new AbortController()
+    const result = await runner.runGoalUntilStop(
+      goal.id,
+      {
+        hasUnknownToolOutcomes: () => false,
+        executeTurn: async () => ({
+          outcome: 'completed',
+          stepsUsed: 2,
+          durationMs: 100,
+          costUsd: 0.1
+        }),
+        verifyChecks: async () => {
+          controller.abort()
+          throw new Error('Check stopped')
+        }
+      },
+      controller.signal
+    )
+    expect(result.goal).toMatchObject({
+      status: 'cancelled',
+      spentTurns: 1,
+      spentSteps: 2,
+      spentCostUsd: 0.1
+    })
+    expect(result.attempts).toMatchObject([{ status: 'cancelled', stepsUsed: 2 }])
+  })
+
+  it.each([true, false])(
+    'user checks a completed candidate when the verifier goes offline, then only verification retries (recovery %s)',
+    async (recovers) => {
+      const database = await createDatabase()
+      insertSession(database, 'sess-1')
+      const runner = new GoalRunner({ database })
+      const goal = runner.createGoal({
+        sessionId: 'sess-1',
+        title: 'Check',
+        prompt: 'Check work',
+        requiredChecks: ['unit']
+      })
+      const executeTurn = vi.fn<GoalExecutionDriver['executeTurn']>(async () => ({
+        outcome: 'completed',
+        stepsUsed: 1,
+        durationMs: 50,
+        claimedTreeSha: 'candidate'
+      }))
+      const verifyChecks = vi.fn<GoalExecutionDriver['verifyChecks']>(async () => {
+        throw new Error('Verifier offline')
+      })
+      if (recovers) {
+        verifyChecks.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+          verdict: 'PASS',
+          claimedTreeSha: 'candidate',
+          testedTreeSha: 'candidate',
+          observedChecks: [{ name: 'unit', status: 'pass' }],
+          tamperedFiles: []
+        })
+      }
+      const result = await runner.runGoalUntilStop(
+        goal.id,
+        {
+          hasUnknownToolOutcomes: () => false,
+          executeTurn,
+          verifyChecks
+        },
+        new AbortController().signal
+      )
+      expect(executeTurn).toHaveBeenCalledTimes(1)
+      expect(verifyChecks).toHaveBeenCalledTimes(recovers ? 2 : 3)
+      expect(result.goal.spentTurns).toBe(1)
+      expect(result.goal.status).toBe(recovers ? 'completed' : 'paused')
+      expect(result.goal.lastError?.includes('Verifier offline') ?? false).toBe(!recovers)
+    }
+  )
+
   it('user runs a goal when attempt 1 fails and attempt 2 passes, then feedback drives retry and a valid verdict receipt completes it', async () => {
     const database = await createDatabase()
     insertSession(database, 'sess-1')
