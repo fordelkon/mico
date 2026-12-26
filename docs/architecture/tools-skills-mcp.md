@@ -116,9 +116,11 @@ The coordinator limits control, results and worktree inspection to the owning se
 
 The [orchestration tools](../../packages/coding-agent/src/agents/orchestration/tools.ts) require a workspace, an enabled coordinator or provider, and an eligible depth and tool set. Desktop research settings and [role profiles](../../packages/protocol/src/types/subagent.ts) determine the available workers. Child registries can narrow the parent's tool and permission bounds. The desktop defaults to eight active workers and a maximum depth of two. Built-in roles cannot delegate further.
 
-The [turn budget](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) counts starts and resumes across batches, nested workers and Code Mode. The desktop defaults to six starts or resumes per turn. Steering a running worker uses no new slot. New work stops when reported tokens or consecutive failures reach a configured limit. Already active workers retain their own limits. A worker can have one final tool-free step. The worker [checkpoints](../../packages/coding-agent/src/agents/orchestration/runner.ts) each complete tool exchange before the next model request.
+Interactive desktop sessions allow eight active workers. Finishing a task releases its slot. The optional [turn budget](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) counts starts and resumes across batches, nested workers and Code Mode. Steering a live worker costs no start. New work stops when reported tokens or consecutive failures reach a configured limit. The [runner](../../packages/coding-agent/src/agents/orchestration/runner.ts) saves each complete tool exchange before the next model request.
 
-In **Settings → Agents → Worker limits**, new desktop configurations allow 24 steps and 600 seconds of active time per assignment, adjustable up to 64 steps and 1,800 seconds. **Use longer limits** updates a saved 5-step, 120-second pair without resetting other budgets. Coder uses the configured limits. Built-in readers stop at 12 steps (Planner at 10) or 300 seconds, and automatic report workers at 5 steps or 120 seconds. Lower batch or assignment limits still apply. Cumulative step counts include previous attempts and tool-free reports.
+In **Settings → Agents → Worker limits**, **Limit worker starts per turn** and **Limit Coder steps and tool calls** default to off, including on upgrade. Saved counts stay available if you turn the limits back on. The first switch sets a total of 1–500 starts and resumes. The second applies the configured step cap and 64 tool calls to Coder. With both off, Coder can continue until it finishes, subject to explicit assignment limits, active time and token budgets. Longer runs can use more tokens. Resuming starts a new assignment under the current count policy. Cumulative usage includes earlier attempts and the final tool-free report.
+
+New configurations allow 600 seconds of active time, adjustable up to 1,800. Approval pauses this clock. The configured step limit (default 24, maximum 64) still applies to read-only roles. Built-in readers allow at most 12 steps (Planner 10) or 300 seconds. Automatic reports retain their separate bounds of two workers, five steps and 120 seconds.
 
 The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `readyNodeIds` for planning and [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) for unattended candidates. A changed check, scope, attempt or dependency invalidates stale evidence downstream. Without a trusted host verifier for node receipts, only pending nodes without prerequisites qualify for unattended work. The planner still owns interactive delegation. Updating a graph does not launch workers.
 
@@ -126,8 +128,15 @@ The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `ready
 | --- | --- |
 | `SpawnAgent` | Starts one worker or a batch in the foreground or background. A long foreground job can return a background run ID. |
 | `SendAgent` | Steers a live worker or resumes a settled worker using saved history. |
-| `WaitAgents` | Waits for any or all requested runs. A wait timeout leaves the workers running. |
+| `WaitAgents` | Waits for any or all requested runs. A live update or user correction can return control early. |
+| `MessageParent` | An eligible background worker shares a finding or blocker with its parent and continues working. |
 | `StopAgent` | Requests tool-free wrap-up or aborts execution. |
+
+Use `task` for one worker or `agents` for a batch. Put each role, title, task and any owned paths on its assignment. Only `background`, `sandboxMode`, `approvalMode`, `maxSteps` and `timeoutMs` apply across a batch. The model tool adapter accepts quoted JSON arrays and simple string forms of step limits, timeouts, `background` and `wait` before normal validation and authorization.
+
+If some registrations fail, `runs` contains the registered workers in request order. Each `launchErrors` entry identifies an unstarted assignment by its zero-based index in `agents`. Retry only those assignments. For pending workers, pass their `runId` values to `WaitAgents`. A rejected batch or a batch with no successful registrations still returns a tool error.
+
+Interactive desktop profiles enable `MessageParent` for directly assigned background workers when the parent has both wait and send controls and no exit review hook. The worker can queue up to four unread updates of 1,024 characters each. A model wait returns `messages` with their originating run IDs. The final report supersedes unread live updates. Nested coordinators can control only their direct children.
 
 After asynchronous review, the coordinator checks cancellation, the turn allowance and the shared slot limit again. It reserves the batch together. An ID collision releases the partial reservation. If one worker fails to register, only that worker gets its allowance back. Shutdown stops admission and waits for the workers still registering before draining the live handles.
 

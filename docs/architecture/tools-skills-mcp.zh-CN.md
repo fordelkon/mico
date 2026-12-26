@@ -116,9 +116,11 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 [编排工具](../../packages/coding-agent/src/agents/orchestration/tools.ts)需要工作区、已启用的协调器或供应商，并满足深度和工具筛选要求。桌面研究设置与[角色配置](../../packages/protocol/src/types/subagent.ts)决定可用角色。子注册表只能在父级工具和权限范围内缩小能力。桌面默认最多八个活跃子代理，最大深度为二。内置角色不能继续委派。
 
-[轮次预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。桌面默认每轮共六次。向运行中的工作者发送引导不占新名额。上报 token 或连续失败次数达到配置上限后停止新派发，已运行的工作者仍按自身限额执行。工作者可额外使用一次无工具收尾步骤。[运行器](../../packages/coding-agent/src/agents/orchestration/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
+桌面交互会话允许同时运行 8 个子代理。任务结束即释放并发名额。可选的[轮次预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。向运行中的子代理发送引导不占启动次数。上报 token 或连续失败次数达到配置上限后停止新派发。[运行器](../../packages/coding-agent/src/agents/orchestration/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
 
-桌面端新配置在 **Settings → Agents → Worker limits** 中默认每次分派 24 步、600 秒活跃时间，最多可调至 64 步、1,800 秒。已保存 5 步、120 秒的用户可点 **Use longer limits** 更新这两项，保留其他预算。Coder 使用配置的限额。内置只读角色最多 12 步（Planner 为 10 步）、300 秒，自动报告的工作者最多 5 步、120 秒。批次或单项任务的更低限额仍然生效。累计步数包括之前的尝试和禁用工具的报告步骤。
+在 **Settings → Agents → Worker limits** 中，**Limit worker starts per turn** 和 **Limit Coder steps and tool calls** 默认关闭，升级时也一样。重新开启后可沿用已保存的数值。前者可将每轮启动和恢复总次数设为 1–500，后者让 Coder 遵守配置的步数上限和 64 次工具调用上限。两项关闭时，Coder 可持续工作到完成，仍受显式任务限额、活动时间及 token 预算约束，可能消耗更多 token。恢复任务时按当前计数策略开始新分派。累计用量包括之前的尝试和最后一步无工具报告。
+
+桌面端新配置默认允许 600 秒活动时间，最多可调至 1,800 秒，等待审批时暂停计时。配置的步数上限（默认 24 步，最多 64 步）仍适用于只读角色。内置只读角色最多 12 步（Planner 为 10 步）、300 秒。自动报告仍独立限制为最多 2 个子代理、5 步、120 秒。
 
 [任务图](../../packages/protocol/src/types/task-graph.ts)用 `readyNodeIds` 展示计划就绪项，用 [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) 展示无人值守候选项。验收条件、范围、尝试或依赖变化时，相关下游旧证据失效。宿主没有可信的节点凭证验证器时，只有无前置条件的待办可进入无人值守候选。交互分派仍由主代理决定，更新任务图本身不会启动工作者。
 
@@ -126,8 +128,15 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 | --- | --- |
 | `SpawnAgent` | 在前台或后台启动一个或一批子代理。长时间运行的前台任务可返回后台运行 ID。 |
 | `SendAgent` | 引导运行中的子代理，或使用已保存的历史恢复已结算的子代理。 |
-| `WaitAgents` | 等待指定运行中的任意一个或全部完成。等待超时不会取消子代理。 |
+| `WaitAgents` | 等待指定任务中的任意一个或全部完成。收到进度消息或用户纠正时可提前返回。 |
+| `MessageParent` | 符合条件的后台子代理可向父代理报告发现或阻碍，然后继续工作。 |
 | `StopAgent` | 请求禁用工具并收尾，或直接中止。 |
+
+单项任务用 `task`，批量任务用 `agents`。每个成员的角色、标题、任务和独占路径都写在对应项内。只有 `background`、`sandboxMode`、`approvalMode`、`maxSteps` 和 `timeoutMs` 可用于整批。模型工具适配层可将字符串形式的 JSON 数组、步数、超时时间及 `background` 和 `wait` 的布尔值还原后，再执行常规校验与授权。
+
+部分成员建档失败时，`runs` 按请求顺序保留已注册的成员。`launchErrors` 通过 `agents` 中从零开始的索引标出未启动的任务。只重试这些任务。仍在运行的成员可用其 `runId` 调用 `WaitAgents` 等待。整批准入被拒或全部建档失败时，工具仍会报错。
+
+在桌面交互会话中，主代理具备等待和发送权限且未配置结果审查钩子时，直接分派的后台子代理可使用 `MessageParent`。每个子代理最多可排队 4 条未读消息，每条最多 1,024 个字符。模型调用等待工具时通过 `messages` 收到消息和来源运行 ID。任务结束后，最终报告取代未读的即时消息。嵌套协调器只能管理自己的直属子任务。
 
 异步审查结束后，协调器再次检查取消信号、回合配额和共享并发槽位，再统一预留整批任务。ID 冲突时释放本批已取得的槽位。若有工作者建档失败，只退还失败成员的配额。关停时停止准入，先等待建档中的工作者完成注册或退出，再等待已注册的工作者结束。
 
