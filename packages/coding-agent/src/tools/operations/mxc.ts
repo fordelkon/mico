@@ -2,9 +2,10 @@ import { existsSync, realpathSync } from 'node:fs'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, parse } from 'node:path'
+import { dirname, isAbsolute, join, parse } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
+import { resolveMxcTools } from './mxc-tools'
 import {
   isTier0ProtectedFileName,
   PROTECTED_FILES,
@@ -85,31 +86,6 @@ async function workspaceRequest(
   }
   const system = join(windows, 'System32')
   const shell = join(system, 'cmd.exe')
-  const tools = new Set([system, windows, join(system, 'WindowsPowerShell', 'v1.0')])
-  const readable = new Set([windows])
-  const installed = process.env.ProgramFiles
-  if (installed && existsSync(join(installed, 'Git', 'cmd', 'git.exe'))) {
-    tools.add(join(installed, 'Git', 'cmd'))
-    readable.add(realpathSync.native(join(installed, 'Git')))
-  }
-  // Electron's executable directory is the app, not the Node toolchain. Only
-  // expose the selected installation, never the entire host PATH or user home.
-  const nodeDir =
-    basename(process.execPath).toLowerCase() === 'node.exe'
-      ? dirname(process.execPath)
-      : process.env.PATH?.split(';').find(
-          (dir) =>
-            /^[a-z]:[\\/]/i.test(dir) &&
-            basename(dir).toLowerCase() === 'nodejs' &&
-            existsSync(join(dir, 'node.exe'))
-        )
-  if (nodeDir) {
-    const location = realpathSync.native(nodeDir)
-    if (location !== parse(location).root) {
-      tools.add(location)
-      readable.add(location)
-    }
-  }
   const denied = new Set(
     resolveDeniedReadTargets(
       [...resolveDefaultDeniedHostReadPaths(), ...(policy.deniedReadPaths ?? [])],
@@ -121,22 +97,32 @@ async function workspaceRequest(
   for (const name of await readdir(root)) {
     if (isTier0ProtectedFileName(name)) denied.add(join(root, name))
   }
+  const deniedPaths = [...new Set([...denied].map(denyTarget))]
+  const tools = await resolveMxcTools(deniedPaths, process)
+  const readable = new Set([windows, ...tools.readonlyPaths])
   const writable = [scratch]
   if (policy.readOnly) readable.add(root)
   else writable.push(root)
   return {
     containment: { type: 'processcontainer' },
     workingDirectory: root,
-    command: `"${shell}" /d /s /c "${command}"`,
+    // MXC redirects TEMP to a per-container path that may not exist yet.
+    // Create it inside the sandbox before compilers and linkers need it.
+    command: `"${shell}" /d /s /c "if not exist "%TEMP%" md "%TEMP%" & ${command}"`,
     timeoutMs,
     environment: {
       SystemRoot: windows,
       WINDIR: windows,
       ComSpec: shell,
+      HOME: scratch,
+      USERPROFILE: scratch,
+      APPDATA: scratch,
       LOCALAPPDATA: scratch,
       TEMP: scratch,
       TMP: scratch,
-      PATH: [...tools].join(';'),
+      CARGO_HOME: join(scratch, 'cargo'),
+      ...tools.env,
+      PATH: [system, windows, join(system, 'WindowsPowerShell', 'v1.0'), ...tools.paths].join(';'),
       PATHEXT: '.COM;.EXE;.BAT;.CMD',
       NO_COLOR: '1',
       GIT_TERMINAL_PROMPT: '0'
@@ -145,7 +131,7 @@ async function workspaceRequest(
     filesystem: {
       readwritePaths: writable,
       readonlyPaths: [...readable],
-      deniedPaths: [...new Set([...denied].map(denyTarget))]
+      deniedPaths
     },
     network: { egress: { default: 'deny' }, ingress: { default: 'deny', hostLoopback: 'deny' } },
     // Console programs like Node need Win32k for DLL initialization.

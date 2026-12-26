@@ -51,6 +51,14 @@ describe('bash tool', () => {
     }
   }
 
+  it('user delegates a shell task when MXC is active, then the tool advertises cmd.exe', () => {
+    const ops = createLocalBashOperations({ sandbox: 'none' })
+    const tool = createBashTool({ operations: { ...ops, shell: 'cmd' } })
+    expect(tool.description).toContain('cmd.exe')
+    expect(tool.description).toContain('--version')
+    expect(createBashTool({ operations: ops }).description).not.toContain('cmd.exe')
+  })
+
   it('user commands run when executed, then they start in the session cwd', async () => {
     const context = await createContext()
     const command = 'node -e "console.log(process.cwd())"'

@@ -192,7 +192,7 @@ function ExecutionSandboxSection({
       <SettingsRow
         help={
           usesMxc
-            ? 'Microsoft MXC isolates commands for Read-only and Workspace access. A failed launch blocks the command.'
+            ? 'Microsoft MXC runs cmd.exe with selected tool directories for Read-only and Workspace access. Check a tool inside the sandbox with a command like cargo --version. A failed launch blocks the command.'
             : 'Applies to Read-only and Workspace access.'
         }
         title="OS isolation"

@@ -47,6 +47,25 @@ describe('Microsoft MXC', () => {
   })
 
   describe.runIf(isMxcAvailable())('native ProcessContainer', () => {
+    it('user runs tools when MXC is active, then children find rg and writable scratch', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-tools-')
+      await writeFile(
+        join(cwd, 'check.cjs'),
+        [
+          "const fs = require('node:fs')",
+          "const path = require('node:path')",
+          "fs.writeFileSync(path.join(require('node:os').tmpdir(), 'test.tmp'), 'ok')",
+          "if (process.env.CARGO_HOME !== path.join(process.env.HOME, 'cargo')) process.exit(2)",
+          "require('node:child_process').execFileSync('rg', ['--version'], { stdio: 'inherit' })"
+        ].join('\n')
+      )
+      const out = capture()
+      const ops = createLocalBashOperations({ sandbox: 'mxc', sandboxMode: 'read-only' })
+      const result = await ops.exec('node check.cjs', cwd, out.options)
+      expect(out.output()).toContain('ripgrep')
+      expect(result.exitCode).toBe(0)
+    })
+
     it('user runs a command when the workspace is writable, then child processes cannot write outside it or read protected files', async () => {
       const parent = await createTemporaryWorkspace('mico-mxc-test-')
       const cwd = join(parent, 'project with spaces')
