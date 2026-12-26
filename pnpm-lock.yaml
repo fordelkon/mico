@@ -220,8 +220,8 @@ catalogs:
       specifier: 31.3.0
       version: 31.3.0
     lucide-react:
-      specifier: ^1.95.0
-      version: 1.95.0
+      specifier: ^1.96.0
+      version: 1.96.0
     quickjs-emscripten:
       specifier: ^0.32.0
       version: 0.32.0
@@ -403,7 +403,7 @@ importers:
         version: 0.19.1
       lucide-react:
         specifier: 'catalog:'
-        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+        version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
       oxlint:
         specifier: ^1.99.0
         version: 1.99.0(oxlint-tsgolint@7.1.2000)
@@ -432,8 +432,8 @@ importers:
         specifier: ^0.3.2
         version: 0.3.2(react@19.3.1)
       tla:
-        specifier: 0.0.22
-        version: 0.0.22
+        specifier: 0.0.24
+        version: 0.0.24
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -609,7 +609,7 @@ importers:
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: 'catalog:'
-        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+        version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
       radix-ui:
         specifier: ^1.9.0
         version: 1.9.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -5211,8 +5211,8 @@ packages:
     resolution: {integrity: sha512-Jo6dJ04CmSjuznwJSS3pUeWmd/H0ffTlkXXgwZi+eq1UCmqQwCh+eLsYOYCwY991i2Fah4h1BEMCx4qThGbsiA==}
     engines: {node: '>=10'}
 
-  lucide-react@1.95.0:
-    resolution: {integrity: sha512-fPg1dm4dSJH0dxfjPSm08KfAXWxOm4p/uUJABiN4usg3fYueVD7pMkp7ndtHigv84aKGSTQFnpdN41f8cP0Bfg==}
+  lucide-react@1.96.0:
+    resolution: {integrity: sha512-ctA7nWIg+xWPGZZDZbvoQuwelmaE0jFLu4NDujKRCLvIH49gV7K/IC0ed+B45YeKo3Gxkd7cEnbups/9k07hhw==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -6473,8 +6473,8 @@ packages:
     resolution: {integrity: sha512-r3yUlyWK2Y942xGPwo7OOb0Qsb6/XtFfcyZxbCbvHjhg5BsyjbWwaWIrubnOprzT22aJQo5JgC4ChRlg6AscgA==}
     engines: {node: '>=14.0.0'}
 
-  tla@0.0.22:
-    resolution: {integrity: sha512-uQfnqeSJRuQrx47RytYnSRiyPpDk0AaV0y92c1+YB8H1eFX+PufhAMy5bCsnuogHrEtKE10LThpQFSq4l+pRKg==}
+  tla@0.0.24:
+    resolution: {integrity: sha512-s02uOpbVp5R1N9en4KEKn+vpHTewPT5D1Ik/lwcE/l7OZkUYPYjw5Y4h+zY4bjoKi8QlYiGaV7EtmV3nblLx9A==}
     hasBin: true
 
   tldts-core@7.4.10:
@@ -11475,7 +11475,7 @@ snapshots:
     dependencies:
       yallist: 4.0.0
 
-  lucide-react@1.95.0(@types/react@19.3.4)(react@19.3.1):
+  lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1):
     dependencies:
       react: 19.3.1
     optionalDependencies:
@@ -13223,7 +13223,7 @@ snapshots:
 
   tinyrainbow@3.2.1: {}
 
-  tla@0.0.22:
+  tla@0.0.24:
     dependencies:
       '@typescript/typescript6': 6.0.2
 
