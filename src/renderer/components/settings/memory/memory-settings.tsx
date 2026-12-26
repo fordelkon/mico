@@ -27,6 +27,7 @@ import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { Plus, RefreshCw } from 'lucide-react'
 import * as React from 'react'
 
+import { useSettingsSearchState } from '../settings-search-target'
 import {
   SettingsAlert,
   SettingsPageShell,
@@ -113,6 +114,9 @@ function MemorySettings({ initialProjectId }: { initialProjectId?: string }): Re
 
 function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.Element {
   const projectId = project?.id
+  const [tab, setTab] = useSettingsSearchState<string>('memories', (id) =>
+    id === 'memory-recall' ? 'preferences' : id === 'memory-catalog' ? 'memories' : undefined
+  )
   const {
     state,
     busy,
@@ -180,9 +184,11 @@ function MemoryCatalog({ project }: { project?: WorkspaceProject }): React.JSX.E
         data-settings-anchor="settings-memory-catalog"
         id="settings-memory-catalog"
       >
-        <Tabs className="gap-5" defaultValue="memories" ink={false}>
+        <Tabs className="gap-5" value={tab} onValueChange={setTab} ink={false}>
           <TabsList variant="segmented">
-            <TabsTrigger value="memories">Memories</TabsTrigger>
+            <TabsTrigger data-settings-hit="memory-catalog" value="memories">
+              Memories
+            </TabsTrigger>
             <TabsTrigger value="preferences">Preferences</TabsTrigger>
           </TabsList>
 

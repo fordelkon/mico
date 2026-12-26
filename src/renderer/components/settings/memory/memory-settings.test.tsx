@@ -1,12 +1,50 @@
 import { resetWorkspaceStoreForTests } from '@renderer/stores'
+import { stubWindowApi } from '@renderer/test/window-api'
 import type { MemoryResult, ParsedMemoryRequest } from '@shared/ipc/schemas/memory'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { settingsDeepHits } from '../settings-catalog'
+import { SettingsMain } from '../settings-main'
 import { MemorySettings } from './memory-settings'
 
 beforeEach(() => {
   resetWorkspaceStoreForTests()
+})
+
+it('user alternates recall and catalog search results when on Memory, then the right tab and controls are available', async () => {
+  stubWindowApi({
+    workspaces: { list: async () => [] },
+    memory: {
+      manage: async () => ({
+        kind: 'page',
+        records: [],
+        settings: { automatic: true, project: true, fileReminders: true, topics: 3 },
+        totalCount: 0,
+        scopeCounts: { user: 0, project: 0 },
+        offset: 0,
+        limit: 15,
+        hasMore: false
+      })
+    }
+  })
+  const { rerender } = render(
+    <SettingsMain
+      page="memory"
+      target={settingsDeepHits.find((hit) => hit.id === 'memory-recall')}
+    />
+  )
+  const recall = await screen.findByRole('switch', { name: 'Include memories in new turns' })
+  expect(recall).toHaveFocus()
+  expect(screen.getByRole('switch', { name: 'File-targeted reminders' })).toBeVisible()
+  rerender(
+    <SettingsMain
+      page="memory"
+      target={settingsDeepHits.find((hit) => hit.id === 'memory-catalog')}
+    />
+  )
+  expect(screen.getByRole('tab', { name: 'Memories' })).toHaveFocus()
+  expect(screen.getByText('No memories yet')).toBeVisible()
 })
 
 it('user edits a project note when another revision exists, then the draft and error stay visible', async () => {
@@ -34,6 +72,24 @@ it('user edits a project note when another revision exists, then the draft and e
       hasMore: false
     })
     .mockRejectedValueOnce(new Error('This memory changed. Refresh and retry.'))
+    .mockResolvedValueOnce({
+      kind: 'history',
+      key: 'manager',
+      scope: 'project',
+      currentRevision: 5,
+      versions: [
+        {
+          category: 'project',
+          revision: 5,
+          commitSeq: 6,
+          summary: 'Updated guidance',
+          content: 'Check the package manager.',
+          recordedAt: 1,
+          supersededAt: null
+        }
+      ]
+    })
+    .mockRejectedValueOnce(new Error('Another change arrived.'))
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: {
@@ -62,6 +118,21 @@ it('user edits a project note when another revision exists, then the draft and e
       expectedRevision: 4
     })
   )
+  await user.click(dialog.getByRole('button', { name: 'Compare saved version' }))
+  expect(await dialog.findByText('Check the package manager.')).toBeVisible()
+  expect(input).toHaveValue('Install with pnpm. Use the lockfile.')
+  expect(manage).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'history', limit: 1 }))
+  await user.click(dialog.getByRole('button', { name: 'Save over version 5' }))
+  expect(manage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      action: 'save',
+      expectedRevision: 5,
+      content: 'Install with pnpm. Use the lockfile.'
+    })
+  )
+  expect(await dialog.findByText('Another change arrived.')).toBeVisible()
+  expect(input).toHaveValue('Install with pnpm. Use the lockfile.')
+  expect(dialog.queryByText('Check the package manager.')).toBeNull()
 })
 
 it('user creates a memory when catalog is empty, then unified empty state shows and key auto-derives without clobbering category', async () => {
@@ -94,7 +165,7 @@ it('user creates a memory when catalog is empty, then unified empty state shows 
   expect(screen.queryByText('No user memories yet')).not.toBeInTheDocument()
   expect(screen.queryByText('No project memories yet')).not.toBeInTheDocument()
 
-  await user.click(screen.getAllByRole('button', { name: 'Add memory' })[0])
+  await user.click(screen.getByRole('button', { name: 'Add memory' }))
   const dialog = within(screen.getByRole('dialog'))
 
   await user.click(dialog.getByRole('button', { name: 'Category' }))

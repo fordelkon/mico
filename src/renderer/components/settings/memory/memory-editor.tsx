@@ -19,17 +19,21 @@ import {
   Textarea,
   Toggle
 } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import {
   MemoryClauseListSchema,
   type MemoryItem,
-  type MemoryRequest
+  type MemoryRequest,
+  type MemoryVersionView
 } from '@shared/ipc/schemas/memory'
 import * as React from 'react'
 
+import { cleanIpcMessage } from '../ipc-error'
 import { type SegmentedOption, SettingsSegmentedControl } from '../settings-controls'
 import { SettingsAlert, SettingsHelpTip } from '../settings-shell'
 import { MemoryEditorDetails } from './memory-editor-details'
 import { formatTimestamp, MemoryEvidence } from './memory-evidence'
+import { MemoryConditions } from './memory-record-card'
 
 const MAX_CONTENT_BYTES = 4096
 
@@ -110,6 +114,9 @@ function MemoryEditor({
   const [conditionsText, setConditionsText] = React.useState((item?.conditions ?? []).join('\n'))
   const [exceptionsText, setExceptionsText] = React.useState((item?.exceptions ?? []).join('\n'))
   const [sourceQuote, setSourceQuote] = React.useState(item?.sourceQuote ?? '')
+  const [comparing, setComparing] = React.useState(false)
+  const [comparisonError, setComparisonError] = React.useState<string>()
+  const [savedVersion, setSavedVersion] = React.useState<MemoryVersionView>()
 
   const pinnedToggleId = React.useId()
 
@@ -122,6 +129,7 @@ function MemoryEditor({
   const { lines: parsedExceptions, error: exceptionsError } = parseClauses(exceptionsText)
   const canSubmit =
     !busy &&
+    !comparing &&
     Boolean(key.trim()) &&
     Boolean(summary.trim()) &&
     Boolean(content.trim()) &&
@@ -135,8 +143,34 @@ function MemoryEditor({
     (parsedExceptions.length > 0 ? 1 : 0) +
     (sourceQuote.trim().length > 0 ? 1 : 0)
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
-    event.preventDefault()
+  const compareSaved = async (): Promise<void> => {
+    if (!item || comparing) return
+    setComparing(true)
+    setComparisonError(undefined)
+    try {
+      const result = await desktopApi.memory.manage({
+        action: 'history',
+        projectId,
+        scope: item.scope,
+        key: item.key,
+        limit: 1
+      })
+      const latest = result.kind === 'history' ? result.versions[0] : undefined
+      if (!latest || latest.supersededAt !== null) {
+        setComparisonError('This memory is no longer active. Your draft is still here.')
+      } else if (latest.revision <= item.revision) {
+        setComparisonError('No newer version was found. Your draft is still here.')
+      } else {
+        setSavedVersion(latest)
+      }
+    } catch (reason) {
+      setComparisonError(cleanIpcMessage(reason, 'Could not load the saved version. Try again.'))
+    } finally {
+      setComparing(false)
+    }
+  }
+
+  const saveDraft = (expectedRevision: number): void => {
     if (!canSubmit) return
     const trimmedQuote = sourceQuote.trim()
     const request: Extract<MemoryRequest, { action: 'save' }> = {
@@ -146,7 +180,7 @@ function MemoryEditor({
       category,
       summary: summary.trim(),
       content,
-      expectedRevision: item?.revision ?? 0,
+      expectedRevision,
       pinned,
       verificationState,
       knowledgeClass: knowledgeClass || null,
@@ -155,7 +189,14 @@ function MemoryEditor({
       exceptions: parsedExceptions,
       sourceQuote: trimmedQuote.length > 0 ? trimmedQuote : null
     }
+    setComparisonError(undefined)
+    setSavedVersion(undefined)
     onSave(request)
+  }
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    if (!savedVersion) saveDraft(item?.revision ?? 0)
   }
 
   return (
@@ -412,7 +453,40 @@ function MemoryEditor({
             ) : null}
           </DialogBody>
 
-          {error ? <SettingsAlert className="mt-3 shrink-0">{error}</SettingsAlert> : null}
+          {savedVersion ? (
+            <section
+              aria-label="Saved version"
+              className="mt-3 max-h-40 shrink-0 space-y-1.5 overflow-y-auto border-t border-border-hairline pt-3 text-xs text-text-secondary wrap-anywhere select-text"
+              tabIndex={0}
+            >
+              <p className="font-medium text-text-primary" role="status">
+                Version {savedVersion.revision} · {savedVersion.summary}
+              </p>
+              <p className="whitespace-pre-wrap">{savedVersion.content}</p>
+              <MemoryConditions record={savedVersion} />
+              <p>Saving replaces this version with your draft. You can restore it from history.</p>
+            </section>
+          ) : error ? (
+            <SettingsAlert
+              action={
+                item ? (
+                  <Button
+                    disabled={busy || comparing}
+                    ink={false}
+                    onClick={() => void compareSaved()}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    {comparing ? 'Loading…' : 'Compare saved version'}
+                  </Button>
+                ) : undefined
+              }
+              className="mt-3 shrink-0"
+            >
+              {comparisonError ?? error}
+            </SettingsAlert>
+          ) : null}
 
           <DialogFooter className="mt-4">
             <Button
@@ -425,9 +499,21 @@ function MemoryEditor({
             >
               Cancel
             </Button>
-            <Button disabled={!canSubmit} ink={true} size="sm" type="submit">
-              Save memory
-            </Button>
+            {savedVersion ? (
+              <Button
+                disabled={!canSubmit}
+                ink={true}
+                onClick={() => saveDraft(savedVersion.revision)}
+                size="sm"
+                type="button"
+              >
+                Save over version {savedVersion.revision}
+              </Button>
+            ) : (
+              <Button disabled={!canSubmit} ink={true} size="sm" type="submit">
+                Save memory
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

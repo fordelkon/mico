@@ -142,10 +142,12 @@ function MemoryToolbar({
           </Button>
         ) : null}
         {refreshButton}
-        <Button disabled={busy} ink={true} onClick={onAddMemory} size="sm" type="button">
-          <Plus aria-hidden="true" />
-          Add memory
-        </Button>
+        {totalMemories > 0 || scope !== 'all' || !pageCurrent ? (
+          <Button disabled={busy} ink={true} onClick={onAddMemory} size="sm" type="button">
+            <Plus aria-hidden="true" />
+            Add memory
+          </Button>
+        ) : null}
       </div>
     </div>
   )

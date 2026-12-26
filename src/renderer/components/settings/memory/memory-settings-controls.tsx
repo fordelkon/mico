@@ -56,6 +56,7 @@ function MemorySettingsControls({
         <SettingsRow
           help="Automatically include relevant user preferences and rules at the start of a new turn."
           htmlFor={autoRecallId}
+          searchHit="memory-recall"
           title="Include memories in new turns"
         >
           <Toggle
@@ -84,6 +85,7 @@ function MemorySettingsControls({
               />
             </SettingsRow>
             <SettingsAdvancedDisclosure
+              revealFor={['memory-recall']}
               customizedCount={recallAdvancedCount}
               onReset={() => onConfigure({ fileReminders: true, topics: MAX_RECALLED_TOPICS })}
               resetDisabled={busy}
