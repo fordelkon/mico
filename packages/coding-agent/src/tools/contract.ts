@@ -3,6 +3,7 @@ import type { ToolErrorKind } from '@mico/agent-core'
 import type { CodeModeNamespace } from '@mico/protocol'
 
 import * as z from 'zod'
+import { toToolOutputJsonSchema } from '../governance/sandbox/code-mode/schema-to-ts'
 import type {
   BashCommandClassification,
   BashCommandIntent,
@@ -43,6 +44,8 @@ type CodeModeToolMetadata = {
   readonly namespace?: CodeModeNamespace
   readonly method?: string
   readonly hidden?: boolean
+  /** Discovery hint for tools whose read-only status is independent of input. Never grants access. */
+  readonly readOnly?: boolean
 }
 
 class ToolValidationError extends Error {
@@ -136,13 +139,6 @@ function defineAgentTool<Input, Output = JsonValue>(
  */
 function toProviderInputSchema<Input>(schema: z.ZodType<Input>): JsonObject {
   const { $schema: _omitted, ...jsonSchema } = z.toJSONSchema(schema, { io: 'input' })
-  // SAFETY: z.record(z.string(), z.json()) parsed every value as JSON before this boundary.
-  return z.record(z.string(), z.json()).parse(jsonSchema) as JsonObject
-}
-
-/** Projects an optional Zod output schema onto a plain JSON Schema object for Code Mode SDK generation. */
-function toToolOutputJsonSchema<Output>(schema: z.ZodType<Output>): JsonObject {
-  const { $schema: _omitted, ...jsonSchema } = z.toJSONSchema(schema, { io: 'output' })
   // SAFETY: z.record(z.string(), z.json()) parsed every value as JSON before this boundary.
   return z.record(z.string(), z.json()).parse(jsonSchema) as JsonObject
 }

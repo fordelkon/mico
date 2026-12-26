@@ -41,11 +41,7 @@ import type {
   CodeModeUnifiedRpcRequest
 } from '../governance/sandbox/code-mode'
 import type { MemoryContext } from '../memory/schema'
-import type {
-  CodeModeReplayStorePort,
-  CodeModeStorePort,
-  CodeModeToolDescriptor
-} from '../ports/code-mode'
+import type { CodeModeReplayStorePort, CodeModeStorePort } from '../ports/code-mode'
 import type { ToolProfile } from '../ports/execution-policy'
 import type { SubagentEventSink } from '../ports/subagent-events'
 import type { AgentOrchestrationPort } from '../ports/subagent-orchestrator'
@@ -69,7 +65,7 @@ import { createGlobTool, createGrepTool } from '../tools/filesystem/search-tool'
 import { createWriteTool } from '../tools/filesystem/write-tool'
 import { createFoldContextTool, type FoldContextOptions } from '../tools/fold-context-tool'
 import {
-  computeMcpToolSchemaDigest,
+  buildMcpCodeModeDescriptors,
   createMcpTools,
   type McpSpillObservationHook,
   type McpTool
@@ -349,29 +345,6 @@ function mergeCustomTools(
     }
   }
   return merged
-}
-
-function buildMcpCodeModeDescriptors(
-  mcpTools: readonly McpTool[] | undefined
-): CodeModeToolDescriptor[] {
-  if (!mcpTools?.length) return []
-  return mcpTools.map((tool) => ({
-    name: `${tool.serverName}:${tool.name}`,
-    namespace: 'mcp',
-    method: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    readOnly: tool.annotations?.readOnlyHint,
-    destructive: tool.annotations?.destructiveHint,
-    idempotent: tool.annotations?.idempotentHint,
-    openWorld: tool.annotations?.openWorldHint,
-    mcp: {
-      serverId: tool.serverId,
-      serverName: tool.serverName,
-      toolName: tool.name,
-      schemaDigest: computeMcpToolSchemaDigest(tool)
-    }
-  }))
 }
 
 function createDeferredOrchestrationPort(

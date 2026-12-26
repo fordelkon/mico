@@ -108,6 +108,66 @@ async function runSdkAndParallelReadsProbe(codingMod, cwd) {
   }
 }
 
+async function runDiscoveryProbe(codingMod, cwd) {
+  const results = []
+  for (const size of [32, 100, 300]) {
+    const mcpTools = Array.from({ length: size }, (_, i) => ({
+      serverId: TRACKER_SERVER_ID,
+      serverName: 'tracker',
+      target: 'https://tracker.mcp.invalid',
+      name: `ticket_${String(i).padStart(3, '0')}`,
+      description: 'Lookup one example ticket',
+      inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false
+      },
+      call: async () => {
+        throw new Error('Discovery must not dispatch a ticket lookup.')
+      }
+    }))
+    const registry = codingMod.createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      codeMode: { loadout: 'code-only' },
+      mcpTools
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: `cm-discovery-${size}`,
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const filter = { namespace: 'mcp', readOnly: true };
+            const all = await searchTools('ticket', filter);
+            const page = await searchTools('ticket', { ...filter, page: true });
+            const second = await searchTools('ticket', { ...filter, page: true, offset: page.nextOffset });
+            const first = page.results[0];
+            const info = await describe(first.path);
+            return {
+              total: page.total, firstPageSize: page.results.length,
+              fullChars: JSON.stringify(all).length, pageChars: JSON.stringify(page).length,
+              sameRanking: [...page.results, ...second.results].every((hit, i) => hit.path === all[i].path),
+              callable: info?.path === first.path && typeof mcp.tracker[info.method] === 'function'
+            };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    assert.equal(execution.result.isError, false, execution.result.output)
+    const metrics = JSON.parse(execution.result.output)
+    assert.equal(metrics.total, size)
+    assert.equal(metrics.firstPageSize, 5)
+    assert.equal(metrics.sameRanking, true)
+    assert.equal(metrics.callable, true)
+    assert.ok(metrics.pageChars < metrics.fullChars)
+    results.push(metrics)
+  }
+  return results
+}
+
 async function runMcpLoopAndReplayProbe(codingMod, cwd) {
   await writeFile(join(cwd, 'private.txt'), 'ticket_ids=1,2,3\n', 'utf8')
   const readCalls = []
@@ -349,6 +409,7 @@ export async function runCodeModeOffline(codingMod) {
   const cwd = await mkdtemp(join(tmpdir(), 'mico-code-mode-offline-'))
   try {
     const sdkAndParallelReads = await runSdkAndParallelReadsProbe(codingMod, cwd)
+    const discovery = await runDiscoveryProbe(codingMod, cwd)
     const mcpLoopAndReplay = await runMcpLoopAndReplayProbe(codingMod, cwd)
     const branchStore = await runBranchStoreProbe(codingMod, cwd)
     const workerBusyLoop = await runBusyLoopTerminationProbe(codingMod, cwd)
@@ -356,6 +417,7 @@ export async function runCodeModeOffline(codingMod) {
     return {
       suite: 'code-mode-offline',
       sdkAndParallelReads,
+      discovery,
       mcpLoopAndReplay,
       branchStore,
       workerBusyLoop

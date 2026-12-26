@@ -387,6 +387,7 @@ type MutableCodeModeToolDescriptor = {
   inputSchema: CodeModeToolDescriptor['inputSchema']
   outputSchema?: CodeModeToolDescriptor['outputSchema']
   hidden?: boolean
+  readOnly?: boolean
 }
 
 type MutablePreflightClassificationRequest = {
@@ -552,6 +553,7 @@ class ToolRegistry {
       if (tool.codeMode?.hidden !== undefined) {
         descriptor.hidden = tool.codeMode.hidden
       }
+      if (tool.codeMode?.readOnly !== undefined) descriptor.readOnly = tool.codeMode.readOnly
       return descriptor
     })
   }

@@ -699,7 +699,7 @@ function createTaskProgressTools(
         'Read the latest saved handoff in this conversation after a pause or compaction. Returns null before the first handoff. Check historical notes against current evidence and later user corrections before resuming.',
       inputSchema: emptyInput,
       outputSchema: ReadTaskProgressOutputSchema,
-      codeMode: { namespace: 'tools', method: 'readTaskProgress' },
+      codeMode: { namespace: 'tools', method: 'readTaskProgress', readOnly: true },
       isConcurrencySafe: () => true,
       operation: () => ({ kind: 'read-only' }),
       execute: async (_input, context) => {

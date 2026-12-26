@@ -196,6 +196,178 @@ describe('createWorkspaceTools', () => {
     expect(observations.get(parsedMcp.handle)).toBe(bigMcpPayload)
   })
 
+  it('user pages a filtered catalog when many tools match, then can follow every path and still request an array', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mcp-pages-')
+    const mcpTools = Array.from(
+      { length: 63 },
+      (_, i): McpTool => ({
+        serverId:
+          i === 0 ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222',
+        serverName: i === 0 ? 'Other' : 'Tracker',
+        target: 'https://tracker.example/mcp',
+        name: `ticket_${i}`,
+        description: 'Fetch a ticket.',
+        inputSchema: { type: 'object' },
+        annotations: {
+          readOnlyHint: i !== 1,
+          destructiveHint: i === 1,
+          idempotentHint: true,
+          openWorldHint: true
+        },
+        call: async () => 'ticket'
+      })
+    )
+    const registry = createWorkspaceTools(cwd, { mcpTools })
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'mcp-pages',
+        input: {
+          code: `
+            const filter = { namespace: 'mcp', serverName: 'tracker', readOnly: true };
+            const all = await searchTools('ticket', filter);
+            const page = (offset, limit) => searchTools('ticket', { ...filter, page: true, offset, limit });
+            const first = await page(0);
+            const second = await page(first.nextOffset, 500);
+            const last = await page(second.nextOffset, 10);
+            const hits = [...first.results, ...second.results, ...last.results];
+            return {
+              total: first.total, counts: [first.results.length, second.results.length, last.results.length],
+              noMore: last.nextOffset === undefined,
+              paths: hits.map(hit => hit.path),
+              legacyCount: all.length,
+              legacyLimit: (await searchTools('ticket', { ...filter, limit: 2 })).length
+            };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    const { value } = z
+      .object({ value: z.object({ paths: z.array(z.string()) }) })
+      .parse(execution.structuredContent)
+    expect(execution.structuredContent).toMatchObject({
+      value: { total: 61, counts: [5, 50, 6], noMore: true, legacyCount: 61, legacyLimit: 2 }
+    })
+    expect(value.paths.toSorted()).toEqual(
+      mcpTools
+        .slice(2)
+        .map((tool) => `mcp.tracker.${tool.name}`)
+        .sort()
+    )
+  })
+
+  it('user filters read-only tools when searching, then finds file readers and excludes input-dependent tools', async () => {
+    const cwd = await createTemporaryWorkspace('mico-sdk-read-only-')
+    const registry = createWorkspaceTools(cwd)
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'sdk-read-only',
+        input: {
+          code: `
+          const filter = { namespace: 'tools', readOnly: true };
+          const hits = await searchTools('Read', filter);
+          const readers = await searchTools('', filter);
+          return { first: hits[0]?.path, paths: readers.map(hit => hit.path) };
+        `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.structuredContent).toMatchObject({
+      value: {
+        first: 'tools.read',
+        paths: expect.arrayContaining(['tools.read', 'tools.glob', 'tools.grep'])
+      }
+    })
+    const { value } = z
+      .object({ value: z.object({ paths: z.array(z.string()) }) })
+      .parse(execution.structuredContent)
+    expect(value.paths).not.toContain('tools.bash')
+    expect(value.paths).not.toContain('tools.write')
+  })
+
+  it('user discovers colliding MCP names when paging, then each SDK path calls the advertised tool', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mcp-bindings-')
+    const tracker: McpTool = {
+      serverId: '11111111-1111-4111-8111-111111111111',
+      serverName: 'Tracker',
+      target: 'https://tracker.example/mcp',
+      name: 'find-ticket',
+      description: 'Fetch an issue.',
+      inputSchema: { type: 'object' },
+      call: async () => 'plain text'
+    }
+    const registry = createWorkspaceTools(cwd, {
+      mcpTools: [
+        tracker,
+        { ...tracker, name: 'find_ticket', call: async () => '{"id":2}' },
+        {
+          ...tracker,
+          serverId: '22222222-2222-4222-8222-222222222222',
+          call: async () => '{"id":3}'
+        }
+      ],
+      requestApproval: async () => true
+    })
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'mcp-bindings',
+        input: {
+          code: `
+            const hits = await searchTools('', { namespace: 'mcp' });
+            const original = await describe('mcp.tracker.find_ticket');
+            const info = await describe('mcp.tracker.find_ticket_2');
+            const other = await describe('mcp.tracker_2.find_ticket');
+            const page = await tools.searchMcpTools({ format: 'ts_stub', offset: 1, limit: 1 });
+            const filtered = await tools.searchMcpTools({
+              format: 'ts_stub', serverId: '22222222-2222-4222-8222-222222222222'
+            });
+            const sdk = await api();
+            const first = await mcp.tracker.find_ticket();
+            const second = await mcp.tracker.find_ticket_2();
+            const third = await mcp.tracker_2.find_ticket();
+            return {
+              paths: hits.map(hit => hit.path), original: original?.name, info, other,
+              page: page.stubs, filtered: filtered.stubs,
+              api: sdk.slice(sdk.indexOf('declare namespace mcp {')),
+              values: [first.text, second.data.id, third.data.id]
+            };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    expect(execution.structuredContent).toMatchObject({
+      value: {
+        paths: [
+          'mcp.tracker.find_ticket',
+          'mcp.tracker.find_ticket_2',
+          'mcp.tracker_2.find_ticket'
+        ],
+        original: 'Tracker:find-ticket',
+        info: {
+          name: 'Tracker:find_ticket',
+          method: 'find_ticket_2',
+          path: 'mcp.tracker.find_ticket_2',
+          dts: expect.stringMatching(
+            /type McpToolResult = .*data\?:[\s\S]*function find_ticket_2\(.*Promise<McpToolResult>/
+          ),
+          outputSchema: { required: ['serverName', 'text', 'isTruncated'] }
+        },
+        other: { dts: expect.stringContaining('namespace tracker_2 {') },
+        page: expect.stringContaining('function find_ticket_2('),
+        filtered: expect.stringContaining('namespace tracker_2 {'),
+        api: expect.stringMatching(/function find_ticket_2\(.*Promise<McpToolResult>/),
+        values: ['plain text', 2, 3]
+      }
+    })
+  })
+
   it('user enables RunCode hybrid and code-only loadouts, subagent tools, and TaskGraph when creating tools, then all wire end-to-end', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-tier23-')
     await writeFile(join(cwd, 'alpha.txt'), 'alpha-secret-token\n', 'utf8')
@@ -279,8 +451,8 @@ describe('createWorkspaceTools', () => {
       },
       signal
     )
-    expect(codeExec.result.isError).toBe(false)
     expect(codeExec.result.output).toContain('"hasAlpha": true')
+    expect(codeExec.result.isError).toBe(false)
     expect(codeExec.result.output).toContain('v2-contract')
     expect(observedTaints.at(-1)).toEqual({
       privateDataRead: true,

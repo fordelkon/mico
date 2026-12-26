@@ -121,7 +121,7 @@ function createTaskGraphTools(
       'Inspect the structured Task DAG and identify ready nodes whose dependencies are verified.',
     inputSchema: ReadTaskGraphInputSchema,
     outputSchema: TaskGraphToolOutputSchema,
-    codeMode: { namespace: 'tools', method: 'readTaskGraph' },
+    codeMode: { namespace: 'tools', method: 'readTaskGraph', readOnly: true },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute(_input, { signal }) {

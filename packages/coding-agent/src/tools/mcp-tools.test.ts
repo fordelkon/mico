@@ -969,8 +969,13 @@ describe('MCP tools', () => {
     expect(stubPayload.stubs).toContain('declare namespace mcp {')
     expect(stubPayload.stubs).toContain('@readOnly @idempotent @openWorld')
     expect(stubPayload.stubs).toContain(
-      'function issue_query_0(args: { owner: string; repo: string; state?: "open" | "closed" | "all"; cursor?: string | null; labels?: string[] }): Promise<string>;'
+      'function issue_query_0(args: { owner: string; repo: string; state?: "open" | "closed" | "all"; cursor?: string | null; labels?: string[] }): Promise<McpToolResult>;'
     )
+    expect(stubPayload.stubs).toContain(
+      'type McpToolResult = { serverName: string; text: string; isTruncated: boolean;'
+    )
+    expect(stubPayload.stubs).toContain('handle?: string')
+    expect(stubPayload.stubs).toContain('data?:')
 
     const jsonBytes = Buffer.byteLength(jsonSchemaRes.result.output, 'utf8')
     const stubBytes = Buffer.byteLength(tsStubRes.result.output, 'utf8')

@@ -89,7 +89,7 @@ function createReadToolResult(observations: TurnObservations) {
       'Recover content from a shortened workspace result, archived edit arguments, or durable session observation without repeating the action. Pass handle to page by UTF-16 offset/limit/find, slice by 1-based lineStart/lineEnd, or filter lines by regex. Pass query (with optional handle) to search across session observations via FTS5.',
     inputSchema: pageInput,
     outputSchema: ReadToolResultOutputSchema,
-    codeMode: { namespace: 'tools', method: 'readToolResult' },
+    codeMode: { namespace: 'tools', method: 'readToolResult', readOnly: true },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async validateInput(input) {

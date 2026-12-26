@@ -14,13 +14,12 @@ import * as z from 'zod'
 import type { TurnObservations } from '../../context/observations'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
-import type { CodeModeToolDescriptor } from '../../ports/code-mode'
 import { createRunCodeTool, createStepApprovalBridge } from '../../tools/code-mode/run-code-tool'
 import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
 import { executeToolBatch } from '../../tools/execution/batch'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import { createNestedToolCallRunner } from '../../tools/execution/nested-runner'
-import { computeMcpToolSchemaDigest, type McpTool } from '../../tools/mcp-tools'
+import { buildMcpCodeModeDescriptors, type McpTool } from '../../tools/mcp-tools'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { composeRegistryInterceptors, type ToolRegistry } from '../../tools/registry'
 import { spillOversizedTextToCas } from './budget-guard'
@@ -328,28 +327,9 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     const childInnerRegistry = initialRegistry.withActiveTools(childInnerToolNames, [
       ...workerBoundByName.values()
     ])
-    const childMcpDescriptors: CodeModeToolDescriptor[] =
-      allowedSet.has('CallMcpTool') && options.mcpToolCatalog
-        ? options.mcpToolCatalog
-            .filter((tool) => !mcpGatePredicate || mcpGatePredicate(tool.serverId, tool.name))
-            .map((tool) => ({
-              name: `${tool.serverName}:${tool.name}`,
-              namespace: 'mcp',
-              method: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-              readOnly: tool.annotations?.readOnlyHint,
-              destructive: tool.annotations?.destructiveHint,
-              idempotent: tool.annotations?.idempotentHint,
-              openWorld: tool.annotations?.openWorldHint,
-              mcp: {
-                serverId: tool.serverId,
-                serverName: tool.serverName,
-                toolName: tool.name,
-                schemaDigest: computeMcpToolSchemaDigest(tool)
-              }
-            }))
-        : []
+    const childMcpDescriptors = allowedSet.has('CallMcpTool')
+      ? buildMcpCodeModeDescriptors(options.mcpToolCatalog, mcpGatePredicate)
+      : []
     const childRunner = createNestedToolCallRunner({
       dispatch: {
         listDescriptors: () => [...childInnerRegistry.codeModeDescriptors, ...childMcpDescriptors],

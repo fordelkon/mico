@@ -132,12 +132,15 @@ type CodeModeToolSearchOptions = {
  */
 interface NestedToolCallRunner {
   listDescriptors(): readonly CodeModeToolDescriptor[] | Promise<readonly CodeModeToolDescriptor[]>
+  /** Search the invoking script's binding snapshot. Invocation still revalidates permissions. */
   searchTools(
     query?: string,
-    options?: CodeModeToolSearchOptions
+    options?: CodeModeToolSearchOptions,
+    catalog?: readonly CodeModeToolDescriptor[]
   ): readonly CodeModeToolDescriptor[] | Promise<readonly CodeModeToolDescriptor[]>
   describeTool(
-    nameOrRef: string
+    nameOrRef: string,
+    catalog?: readonly CodeModeToolDescriptor[]
   ): CodeModeToolDescriptor | undefined | Promise<CodeModeToolDescriptor | undefined>
   preflight(request: NestedToolCallRequest): Promise<CodeModeApprovalPreflight>
   invoke(request: NestedToolCallRequest): Promise<NestedToolCallResult>

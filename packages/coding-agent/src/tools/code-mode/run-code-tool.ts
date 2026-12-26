@@ -10,6 +10,7 @@ import type {
 import { CodeModeInputSchema, MAX_CODE_PROGRAM_RESULT_BYTES } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
+import { previewStructuredJson } from '../../context/smart-crusher'
 import {
   evaluateIfcSinkPolicy,
   observeIfcTaintUpdate,
@@ -25,6 +26,7 @@ import {
   type CodeModeSandboxExecutor,
   type CodeModeStepApprovalOutcome,
   type CodeModeUnifiedRpcRequest,
+  codeModeToolPath,
   createCodeModeReplayLog,
   DEFAULT_CODE_MODE_TIMEOUT_MS,
   executeWithApprovalReplay,
@@ -48,6 +50,7 @@ import type {
   NestedToolCallRunner
 } from '../../ports/code-mode'
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
+import { isJsonObject } from '../projection'
 import type { ToolRegistry } from '../registry'
 import {
   defineAgentTool,
@@ -61,6 +64,12 @@ const JsonValueSchema = z.json()
 const NonEmptyStringSchema = z.string().min(1)
 const OptionalBooleanSchema = z.boolean().optional()
 const OptionalPositiveIntSchema = z.number().int().positive().optional()
+const SearchPageSchema = z.object({
+  offset: z.number().int().nonnegative().optional(),
+  limit: OptionalPositiveIntSchema
+})
+const DEFAULT_SEARCH_PAGE_SIZE = 5
+const MAX_SEARCH_PAGE_SIZE = 50
 const NamespaceSchema = z
   .enum(['tools', 'ws', 'obs', 'mem', 'skills', 'mcp', 'agents', 'tasks', 'store'])
   .optional()
@@ -200,9 +209,11 @@ function createStepApprovalBridge(
 
 function finalizeRunCodeOutput(
   combinedOutput: string,
-  onSpillObservation: RunCodeToolOptions['onSpillObservation']
+  onSpillObservation: RunCodeToolOptions['onSpillObservation'],
+  standaloneValue?: JsonValue
 ): FinalizedRunCodeOutput {
-  if (Buffer.byteLength(combinedOutput, 'utf8') <= MAX_CODE_PROGRAM_RESULT_BYTES) {
+  const originalBytes = Buffer.byteLength(combinedOutput, 'utf8')
+  if (originalBytes <= MAX_CODE_PROGRAM_RESULT_BYTES) {
     return { output: combinedOutput }
   }
   let spillHandle: string | undefined
@@ -212,6 +223,23 @@ function finalizeRunCodeOutput(
     if (candidate !== undefined && SPILL_HANDLE_PATTERN.test(candidate)) {
       spillHandle = candidate
     }
+  }
+  if (
+    standaloneValue !== undefined &&
+    (Array.isArray(standaloneValue) || isJsonObject(standaloneValue))
+  ) {
+    const metadata = {
+      truncated: true,
+      originalBytes,
+      handle: spillHandle,
+      hint: spillHandle
+        ? `Some content omitted. Call ReadToolResult(handle="${spillHandle}") for the full result.`
+        : 'Some content omitted. Return fewer fields or a smaller sample to see more.'
+    }
+    const reserved = Buffer.byteLength(JSON.stringify({ ...metadata, preview: null }))
+    const preview = previewStructuredJson(standaloneValue, MAX_CODE_PROGRAM_RESULT_BYTES - reserved)
+    const output = JSON.stringify({ ...metadata, preview })
+    return spillHandle ? { output, spillHandle } : { output }
   }
   const suffix =
     spillHandle !== undefined
@@ -262,6 +290,54 @@ function extractRequiredParamNames(inputSchema: JsonObject): string[] | undefine
   const parsed = z.array(z.string().min(1)).safeParse(inputSchema.required)
   if (!parsed.success || parsed.data.length === 0) return undefined
   return parsed.data
+}
+
+function summarizeTool(item: CodeModeToolDescriptor): JsonObject {
+  const entry: JsonObject = {
+    name: item.name,
+    namespace: item.namespace,
+    method: item.method,
+    path: codeModeToolPath(item),
+    description: item.description
+  }
+  if (item.readOnly !== undefined) entry.readOnly = item.readOnly
+  if (item.openWorld !== undefined) entry.openWorld = item.openWorld
+  if (item.mcp?.serverName !== undefined) entry.serverName = item.mcp.serverName
+  const requiredParams = extractRequiredParamNames(item.inputSchema)
+  if (requiredParams !== undefined) entry.requiredParams = requiredParams
+  return entry
+}
+
+async function searchSdkTools(
+  runner: NestedToolCallRunner,
+  catalog: readonly CodeModeToolDescriptor[],
+  args: JsonObject
+): Promise<JsonValue> {
+  const query = NonEmptyStringSchema.safeParse(args.query)
+  const namespace = NamespaceSchema.safeParse(args.namespace)
+  const server = NonEmptyStringSchema.safeParse(args.serverName)
+  const readOnly = OptionalBooleanSchema.safeParse(args.readOnly)
+  const limit = OptionalPositiveIntSchema.safeParse(args.limit)
+  const page = args.page === true ? SearchPageSchema.safeParse(args) : undefined
+  if (page && !page.success) {
+    throw new Error(
+      'searchTools page requires a nonnegative integer offset and positive integer limit.'
+    )
+  }
+  const filter: CodeModeToolSearchOptions = {
+    namespace: namespace.success ? namespace.data : undefined,
+    serverName: server.success ? server.data : undefined,
+    readOnly: readOnly.success ? readOnly.data : undefined,
+    limit: !page && limit.success ? limit.data : undefined
+  }
+  const matches = await runner.searchTools(query.success ? query.data : undefined, filter, catalog)
+  if (!page) return matches.map(summarizeTool)
+  const offset = page.data.offset ?? 0
+  const size = Math.min(page.data.limit ?? DEFAULT_SEARCH_PAGE_SIZE, MAX_SEARCH_PAGE_SIZE)
+  const results = matches.slice(offset, offset + size).map(summarizeTool)
+  const response: JsonObject = { results, total: matches.length }
+  if (offset + results.length < matches.length) response.nextOffset = offset + results.length
+  return response
 }
 
 const AGENT_TOOLS = {
@@ -629,57 +705,23 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 return sdk.dts
               }
               if (request.op === 'searchTools') {
-                const queryParsed = NonEmptyStringSchema.safeParse(request.args.query)
-                const nsParsed = NamespaceSchema.safeParse(request.args.namespace)
-                const serverParsed = NonEmptyStringSchema.safeParse(request.args.serverName)
-                const readOnlyParsed = OptionalBooleanSchema.safeParse(request.args.readOnly)
-                const limitParsed = OptionalPositiveIntSchema.safeParse(request.args.limit)
-                const searchOpts: {
-                  -readonly [K in keyof CodeModeToolSearchOptions]: CodeModeToolSearchOptions[K]
-                } = {}
-                if (nsParsed.success && nsParsed.data !== undefined) {
-                  searchOpts.namespace = nsParsed.data
-                }
-                if (serverParsed.success) searchOpts.serverName = serverParsed.data
-                if (readOnlyParsed.success && readOnlyParsed.data !== undefined) {
-                  searchOpts.readOnly = readOnlyParsed.data
-                }
-                if (limitParsed.success && limitParsed.data !== undefined) {
-                  searchOpts.limit = limitParsed.data
-                }
-                const matches = await options.runner.searchTools(
-                  queryParsed.success ? queryParsed.data : undefined,
-                  searchOpts
-                )
-                const summarized = matches.map((item) => {
-                  const entry: JsonObject = {
-                    name: item.name,
-                    namespace: item.namespace,
-                    method: item.method,
-                    description: item.description
-                  }
-                  if (item.readOnly !== undefined) entry.readOnly = item.readOnly
-                  if (item.openWorld !== undefined) entry.openWorld = item.openWorld
-                  if (item.mcp?.serverName !== undefined) entry.serverName = item.mcp.serverName
-                  const requiredParams = extractRequiredParamNames(item.inputSchema)
-                  if (requiredParams !== undefined) entry.requiredParams = requiredParams
-                  return entry
-                })
+                const results = await searchSdkTools(options.runner, descriptors, request.args)
                 emitInnerCall('completed', { durationMs: Date.now() - startedAt })
-                return summarized
+                return results
               }
 
               const nameParsed = NonEmptyStringSchema.safeParse(request.args.name)
               if (!nameParsed.success) {
                 throw new Error('describe(nameOrRef) requires a non-empty tool name or reference.')
               }
-              const found = await options.runner.describeTool(nameParsed.data)
+              const found = await options.runner.describeTool(nameParsed.data, descriptors)
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
               if (found === undefined) return null
               const described: JsonObject = {
                 name: found.name,
                 namespace: found.namespace,
                 method: found.method,
+                path: codeModeToolPath(found),
                 description: found.description,
                 dts: renderSingleToolDeclaration(found),
                 inputSchema: found.inputSchema
@@ -930,7 +972,11 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             ? `${baseCombinedOutput}\n${collectedHints.join('\n')}`
             : collectedHints.join('\n')
           : baseCombinedOutput
-      const finalized = finalizeRunCodeOutput(combinedOutput, options.onSpillObservation)
+      const finalized = finalizeRunCodeOutput(
+        combinedOutput,
+        options.onSpillObservation,
+        collectedHints.length === 0 && !replayResult.consoleOutput ? replayResult.value : undefined
+      )
       const returnedBytes = Buffer.byteLength(finalized.output, 'utf8')
       const rawCombinedBytes = Buffer.byteLength(combinedOutput, 'utf8')
       const totalRawObservedBytes = Math.max(innerRawBytes, rawCombinedBytes)

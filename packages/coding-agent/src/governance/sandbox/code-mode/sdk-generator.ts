@@ -1,10 +1,11 @@
 import type { JsonObject } from '@mico/ai-providers'
-import type { McpToolAnnotations } from '@mico/protocol'
+import { McpCallResultSchema } from '@mico/protocol/schemas'
+import * as z from 'zod'
 
 import type { CodeModeToolDescriptor } from '../../../ports/code-mode'
 import {
   jsonSchemaToTypeScript,
-  type JsonSchemaToTsOptions,
+  toToolOutputJsonSchema,
   type McpStubToolDescriptor
 } from './schema-to-ts'
 import type {
@@ -18,6 +19,11 @@ import type {
 } from './types'
 
 const MAX_DOC_SUMMARY_CHARS = 200
+
+// The SDK receives the same envelope as CallMcpTool, plus optional structured data.
+const CallMcpToolOutputSchema = McpCallResultSchema.extend({ data: z.json().optional() })
+const MCP_OUTPUT_SCHEMA = toToolOutputJsonSchema(CallMcpToolOutputSchema)
+const MCP_RESULT_DECLARATION = `type McpToolResult = ${jsonSchemaToTypeScript(MCP_OUTPUT_SCHEMA)};`
 
 const RESERVED_TS_KEYWORDS = new Set([
   'break',
@@ -148,21 +154,9 @@ function formatAnnotationTags(annotations?: {
   const tags: string[] = []
   if (annotations?.readOnly === true) tags.push('@readOnly')
   if (annotations?.idempotent === true) tags.push('@idempotent')
-  if (annotations?.destructive === true) tags.push('@destructive')
   if (annotations?.openWorld === true) tags.push('@openWorld')
+  if (annotations?.destructive === true) tags.push('@destructive')
   return tags.join(' ')
-}
-
-function formatMcpAnnotationTags(annotations?: McpToolAnnotations): string {
-  if (annotations === undefined) {
-    return '@openWorld @destructive'
-  }
-  return formatAnnotationTags({
-    readOnly: annotations.readOnlyHint,
-    idempotent: annotations.idempotentHint,
-    destructive: annotations.destructiveHint,
-    openWorld: annotations.openWorldHint
-  })
 }
 
 function renderToolBindingDoc(
@@ -181,235 +175,203 @@ function renderToolBindingDoc(
   return lines
 }
 
-type MutableJsonSchemaToTsOptions = {
-  maxDepth?: number
-  maxNodes?: number
-  includePropertyDescriptions?: boolean
+function uniqueIdentifier(base: string, used: Set<string>): string {
+  let name = base
+  for (let suffix = 2; used.has(name); suffix++) name = `${base}_${suffix}`
+  used.add(name)
+  return name
 }
 
-type MutableCodeModeMcpMethodBinding = {
-  namespace: 'mcp'
-  serverSlug: string
-  serverId: string
-  serverName: string
-  method: string
-  toolName: string
-  callToolName: string
-  description: string
-  inputTs: string
-  outputTs: string
-  requiredArgs: boolean
-  readOnly?: boolean
-  destructive?: boolean
-  idempotent?: boolean
-  openWorld?: boolean
+/** Resolve collisions across the full catalog before ranking, filtering or paging. */
+function bindCodeModeDescriptors(
+  descriptors: readonly CodeModeToolDescriptor[]
+): CodeModeToolDescriptor[] {
+  const usedToolMethods = new Set<string>()
+  const usedSlugs = new Set<string>()
+  const servers = new Map<string, { slug: string; methods: Set<string> }>()
+  return descriptors
+    .filter((item) => !item.hidden)
+    .map((descriptor) => {
+      const { mcp } = descriptor
+      if (!mcp) {
+        const base = sanitizeIdentifier(
+          descriptor.method || toCamelCaseMethodName(descriptor.name),
+          'tool'
+        )
+        return { ...descriptor, method: uniqueIdentifier(base, usedToolMethods) }
+      }
+      let server = servers.get(mcp.serverId)
+      if (!server) {
+        const base = sanitizeIdentifier(mcp.serverSlug ?? toServerSlug(mcp.serverName), 'server')
+        server = { slug: uniqueIdentifier(base, usedSlugs), methods: new Set() }
+        servers.set(mcp.serverId, server)
+      }
+      const base = sanitizeIdentifier(descriptor.method || mcp.toolName, 'call')
+      return {
+        ...descriptor,
+        method: uniqueIdentifier(base, server.methods),
+        mcp: { ...mcp, serverSlug: server.slug },
+        outputSchema: descriptor.outputSchema ?? MCP_OUTPUT_SCHEMA
+      }
+    })
 }
 
-type MutableCodeModeToolMethodBinding = {
-  namespace: 'tools'
-  method: string
-  toolName: string
-  description: string
-  inputTs: string
-  outputTs: string
-  requiredArgs: boolean
-  readOnly?: boolean
-  openWorld?: boolean
+function codeModeToolPath(descriptor: CodeModeToolDescriptor): string {
+  return descriptor.mcp
+    ? `mcp.${descriptor.mcp.serverSlug ?? toServerSlug(descriptor.mcp.serverName)}.${descriptor.method}`
+    : `tools.${descriptor.method}`
 }
 
-function buildSchemaOptions(options?: GenerateCodeModeSdkOptions): JsonSchemaToTsOptions {
-  const result: MutableJsonSchemaToTsOptions = {}
-  if (options?.maxDepth !== undefined) result.maxDepth = options.maxDepth
-  if (options?.maxNodes !== undefined) result.maxNodes = options.maxNodes
-  if (options?.includePropertyDescriptions !== undefined) {
-    result.includePropertyDescriptions = options.includePropertyDescriptions
+function mcpToolDescriptor(tool: McpStubToolDescriptor): CodeModeToolDescriptor {
+  return {
+    name: `${tool.serverName}:${tool.name}`,
+    namespace: 'mcp',
+    method: tool.name,
+    description: tool.description || tool.title || tool.name,
+    inputSchema: tool.inputSchema,
+    readOnly: tool.annotations?.readOnlyHint,
+    destructive: tool.annotations?.destructiveHint ?? true,
+    idempotent: tool.annotations?.idempotentHint,
+    openWorld: tool.annotations?.openWorldHint ?? true,
+    mcp: {
+      serverId: tool.serverId,
+      serverName: tool.serverName,
+      toolName: tool.name,
+      schemaDigest: tool.schemaDigest
+    }
   }
-  return result
+}
+
+/** Public manifests retain their enumerable type strings without walking unused schemas. */
+function withDeclarationTypes<const T extends object>(
+  binding: T,
+  { inputSchema, outputSchema }: CodeModeToolDescriptor,
+  options?: GenerateCodeModeSdkOptions
+) {
+  let inputTs: string | undefined
+  let outputTs: string | undefined
+  return {
+    ...binding,
+    get inputTs() {
+      inputTs ??= jsonSchemaToTypeScript(inputSchema, options)
+      return inputTs
+    },
+    get outputTs() {
+      if (outputSchema === MCP_OUTPUT_SCHEMA) return 'McpToolResult'
+      if (!outputSchema) return 'unknown'
+      outputTs ??= jsonSchemaToTypeScript(outputSchema, options)
+      return outputTs
+    }
+  }
+}
+
+function buildBindings(
+  descriptors: readonly CodeModeToolDescriptor[],
+  options?: GenerateCodeModeSdkOptions
+) {
+  const tools: CodeModeToolMethodBinding[] = []
+  const groups = new Map<string, CodeModeMcpMethodBinding[]>()
+  for (const descriptor of bindCodeModeDescriptors(descriptors)) {
+    const { mcp, method } = descriptor
+    const binding = {
+      method,
+      description: descriptor.description || descriptor.name,
+      requiredArgs: hasRequiredInputProperties(descriptor.inputSchema),
+      readOnly: descriptor.readOnly,
+      openWorld: descriptor.openWorld
+    }
+    if (!mcp) {
+      tools.push(
+        withDeclarationTypes(
+          { ...binding, namespace: 'tools', toolName: descriptor.name },
+          descriptor,
+          options
+        )
+      )
+      continue
+    }
+    const methods = groups.get(mcp.serverId) ?? []
+    methods.push(
+      withDeclarationTypes(
+        {
+          ...binding,
+          namespace: 'mcp',
+          serverSlug: mcp.serverSlug ?? toServerSlug(mcp.serverName),
+          serverId: mcp.serverId,
+          serverName: mcp.serverName,
+          toolName: mcp.toolName,
+          callToolName: 'CallMcpTool',
+          destructive: descriptor.destructive,
+          idempotent: descriptor.idempotent
+        },
+        descriptor,
+        options
+      )
+    )
+    groups.set(mcp.serverId, methods)
+  }
+  const mcpServers: CodeModeMcpServerBinding[] = [...groups.values()].map((methods) => ({
+    serverSlug: methods[0].serverSlug,
+    serverId: methods[0].serverId,
+    serverName: methods[0].serverName,
+    methods
+  }))
+  return { tools, mcpServers }
+}
+
+function renderMethod(binding: CodeModeToolMethodBinding | CodeModeMcpMethodBinding): string {
+  const indent = binding.namespace === 'mcp' ? '    ' : '  '
+  const tags: string[] = []
+  if (binding.namespace === 'mcp') {
+    tags.push(`@server ${sanitizeDocText(binding.serverName, 64)} (${binding.serverId})`)
+    if (binding.method !== binding.toolName)
+      tags.push(`@tool ${sanitizeDocText(binding.toolName, 128)}`)
+  }
+  tags.push(formatAnnotationTags(binding))
+  const optionalMark = binding.requiredArgs ? '' : '?'
+  return [
+    ...renderToolBindingDoc(indent, binding.description, tags),
+    `${indent}function ${binding.method}(args${optionalMark}: ${binding.inputTs}): Promise<${binding.outputTs}>;`
+  ].join('\n')
+}
+
+function renderTools(tools: readonly CodeModeToolMethodBinding[]): string {
+  if (tools.length === 0) return 'declare namespace tools {}'
+  return `declare namespace tools {\n${tools.map(renderMethod).join('\n\n')}\n}`
+}
+
+function renderMcpServers(servers: readonly CodeModeMcpServerBinding[]): string {
+  if (servers.length === 0) return 'declare namespace mcp {}'
+  const blocks = servers.map(
+    (server) =>
+      `  namespace ${server.serverSlug} {\n${server.methods.map(renderMethod).join('\n\n')}\n  }`
+  )
+  const usesEnvelope = servers.some((server) =>
+    server.methods.some((method) => method.outputTs === 'McpToolResult')
+  )
+  const alias = usesEnvelope ? `${MCP_RESULT_DECLARATION}\n` : ''
+  return `${alias}declare namespace mcp {\n${blocks.join('\n\n')}\n}`
 }
 
 function renderSingleToolDeclaration(
   descriptor: CodeModeToolDescriptor,
   options?: GenerateCodeModeSdkOptions
 ): string {
-  const schemaOptions = buildSchemaOptions(options)
-  const inputTs = jsonSchemaToTypeScript(descriptor.inputSchema, schemaOptions)
-  const outputTs =
-    descriptor.outputSchema !== undefined
-      ? jsonSchemaToTypeScript(descriptor.outputSchema, schemaOptions)
-      : 'unknown'
-  const optionalMark = hasRequiredInputProperties(descriptor.inputSchema) ? '' : '?'
-  const annotationLine = formatAnnotationTags(descriptor)
-  if (descriptor.mcp !== undefined) {
-    const slug = sanitizeIdentifier(
-      descriptor.mcp.serverSlug ?? toServerSlug(descriptor.mcp.serverName),
-      'server'
-    )
-    const ident = sanitizeIdentifier(descriptor.mcp.toolName, 'call')
-    const extraTags = [
-      `@server ${sanitizeDocText(descriptor.mcp.serverName, 64)} (${descriptor.mcp.serverId})`,
-      ...(ident !== descriptor.mcp.toolName
-        ? [`@tool ${sanitizeDocText(descriptor.mcp.toolName, 128)}`]
-        : []),
-      ...(annotationLine.length > 0 ? [annotationLine] : [])
-    ]
-    const doc = renderToolBindingDoc('    ', descriptor.description || descriptor.name, extraTags)
-    return [
-      'declare namespace mcp {',
-      `  namespace ${slug} {`,
-      ...doc,
-      `    function ${ident}(args${optionalMark}: ${inputTs}): Promise<${outputTs}>;`,
-      '  }',
-      '}'
-    ].join('\n')
-  }
-  const method = sanitizeIdentifier(
-    descriptor.method || toCamelCaseMethodName(descriptor.name),
-    'tool'
-  )
-  const extraTags = annotationLine.length > 0 ? [annotationLine] : []
-  const doc = renderToolBindingDoc('  ', descriptor.description || descriptor.name, extraTags)
-  return [
-    'declare namespace tools {',
-    ...doc,
-    `  function ${method}(args${optionalMark}: ${inputTs}): Promise<${outputTs}>;`,
-    '}'
-  ].join('\n')
+  const { tools, mcpServers } = buildBindings([descriptor], options)
+  return descriptor.mcp ? renderMcpServers(mcpServers) : renderTools(tools)
 }
 
-/**
- * Single source of truth generating BOTH compact `.d.ts` SDK declarations AND the
- * matching 1:1 `CodeModeSdkBindingManifest` used by QuickJS Worker runtime bindings.
- * Every function declared in `.d.ts` is guaranteed to exist 1:1 in `manifest` (zero drift).
- */
+/** Both the SDK declarations and the worker manifest use the same bindings. */
 function generateCodeModeSdk(
   descriptors: readonly CodeModeToolDescriptor[],
   options: GenerateCodeModeSdkOptions = {}
 ): GeneratedCodeModeSdk {
-  const schemaOptions = buildSchemaOptions(options)
   const includeAgents = options.includeAgents ?? false
   const agentOps = includeAgents === true ? AGENT_OPS : includeAgents || []
   const includeStore = options.includeStore !== false
   const includeDiscovery = options.includeDiscovery !== false
 
-  const visible = descriptors.filter((descriptor) => descriptor.hidden !== true)
-
-  const usedToolMethods = new Set<string>()
-  const toolBindings: CodeModeToolMethodBinding[] = []
-
-  const serverSlugById = new Map<string, string>()
-  const usedServerSlugs = new Set<string>()
-  const serverGroups = new Map<
-    string,
-    {
-      readonly serverSlug: string
-      readonly serverId: string
-      readonly serverName: string
-      readonly usedMethods: Set<string>
-      readonly methods: CodeModeMcpMethodBinding[]
-    }
-  >()
-
-  for (const descriptor of visible) {
-    const inputTs = jsonSchemaToTypeScript(descriptor.inputSchema, schemaOptions)
-    const outputTs =
-      descriptor.outputSchema !== undefined
-        ? jsonSchemaToTypeScript(descriptor.outputSchema, schemaOptions)
-        : 'unknown'
-    const requiredArgs = hasRequiredInputProperties(descriptor.inputSchema)
-
-    if (descriptor.mcp !== undefined) {
-      const { serverId, serverName, toolName } = descriptor.mcp
-      let serverSlug = serverSlugById.get(serverId)
-      if (serverSlug === undefined) {
-        const baseSlug = sanitizeIdentifier(
-          descriptor.mcp.serverSlug ?? toServerSlug(serverName),
-          'server'
-        )
-        serverSlug = baseSlug
-        let slugSuffix = 2
-        while (usedServerSlugs.has(serverSlug)) {
-          serverSlug = `${baseSlug}_${slugSuffix}`
-          slugSuffix += 1
-        }
-        usedServerSlugs.add(serverSlug)
-        serverSlugById.set(serverId, serverSlug)
-      }
-
-      let group = serverGroups.get(serverId)
-      if (group === undefined) {
-        group = {
-          serverSlug,
-          serverId,
-          serverName,
-          usedMethods: new Set<string>(),
-          methods: []
-        }
-        serverGroups.set(serverId, group)
-      }
-
-      const baseIdent = sanitizeIdentifier(toolName, 'call')
-      let method = baseIdent
-      let methodSuffix = 2
-      while (group.usedMethods.has(method)) {
-        method = `${baseIdent}_${methodSuffix}`
-        methodSuffix += 1
-      }
-      group.usedMethods.add(method)
-
-      const hydrated: MutableCodeModeMcpMethodBinding = {
-        namespace: 'mcp',
-        serverSlug,
-        serverId,
-        serverName,
-        method,
-        toolName,
-        callToolName: 'CallMcpTool',
-        description: descriptor.description || toolName,
-        inputTs,
-        outputTs,
-        requiredArgs
-      }
-      if (descriptor.readOnly !== undefined) hydrated.readOnly = descriptor.readOnly
-      if (descriptor.destructive !== undefined) hydrated.destructive = descriptor.destructive
-      if (descriptor.idempotent !== undefined) hydrated.idempotent = descriptor.idempotent
-      if (descriptor.openWorld !== undefined) hydrated.openWorld = descriptor.openWorld
-      group.methods.push(hydrated)
-      continue
-    }
-
-    const baseMethod = sanitizeIdentifier(
-      descriptor.method || toCamelCaseMethodName(descriptor.name),
-      'tool'
-    )
-    let method = baseMethod
-    let suffix = 2
-    while (usedToolMethods.has(method)) {
-      method = `${baseMethod}_${suffix}`
-      suffix += 1
-    }
-    usedToolMethods.add(method)
-
-    const binding: MutableCodeModeToolMethodBinding = {
-      namespace: 'tools',
-      method,
-      toolName: descriptor.name,
-      description: descriptor.description || descriptor.name,
-      inputTs,
-      outputTs,
-      requiredArgs
-    }
-    if (descriptor.readOnly !== undefined) binding.readOnly = descriptor.readOnly
-    if (descriptor.openWorld !== undefined) binding.openWorld = descriptor.openWorld
-    toolBindings.push(binding)
-  }
-
-  const mcpServers: CodeModeMcpServerBinding[] = [...serverGroups.values()].map((group) => ({
-    serverSlug: group.serverSlug,
-    serverId: group.serverId,
-    serverName: group.serverName,
-    methods: group.methods
-  }))
-
+  const { tools: toolBindings, mcpServers } = buildBindings(descriptors, options)
   const manifest: CodeModeSdkBindingManifest = {
     version: 1,
     tools: toolBindings,
@@ -419,60 +381,36 @@ function generateCodeModeSdk(
     discovery: includeDiscovery ? [...DISCOVERY_OPS] : []
   }
 
+  // Most programs never call api(). Keep its rendered catalog local to this invocation.
+  let declarations: string | undefined
+  return {
+    manifest,
+    get dts() {
+      declarations ??= renderSdkDeclarations(manifest)
+      return declarations
+    }
+  }
+}
+
+function renderSdkDeclarations(manifest: CodeModeSdkBindingManifest): string {
   const sections: string[] = [
     'type JsonPrimitive = string | number | boolean | null;',
     'type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };'
   ]
 
-  if (toolBindings.length > 0) {
-    const memberDecls = toolBindings.map((binding) => {
-      const optionalMark = binding.requiredArgs ? '' : '?'
-      const tags = formatAnnotationTags(binding)
-      const doc = renderToolBindingDoc('  ', binding.description, tags.length > 0 ? [tags] : [])
-      return [
-        ...doc,
-        `  function ${binding.method}(args${optionalMark}: ${binding.inputTs}): Promise<${binding.outputTs}>;`
-      ].join('\n')
-    })
-    sections.push(`declare namespace tools {\n${memberDecls.join('\n\n')}\n}`)
-  } else {
-    sections.push('declare namespace tools {}')
-  }
+  sections.push(renderTools(manifest.tools), renderMcpServers(manifest.mcpServers))
 
-  if (mcpServers.length > 0) {
-    const serverBlocks = mcpServers.map((server) => {
-      const methodBlocks = server.methods.map((method) => {
-        const optionalMark = method.requiredArgs ? '' : '?'
-        const tags = formatAnnotationTags(method)
-        const extraTags = [
-          `@server ${sanitizeDocText(method.serverName, 64)} (${method.serverId})`,
-          ...(method.method !== method.toolName
-            ? [`@tool ${sanitizeDocText(method.toolName, 128)}`]
-            : []),
-          ...(tags.length > 0 ? [tags] : [])
-        ]
-        const doc = renderToolBindingDoc('    ', method.description, extraTags)
-        return [
-          ...doc,
-          `    function ${method.method}(args${optionalMark}: ${method.inputTs}): Promise<${method.outputTs}>;`
-        ].join('\n')
-      })
-      return `  namespace ${server.serverSlug} {\n${methodBlocks.join('\n\n')}\n  }`
-    })
-    sections.push(`declare namespace mcp {\n${serverBlocks.join('\n\n')}\n}`)
-  } else {
-    sections.push('declare namespace mcp {}')
-  }
-
-  if (agentOps.length > 0) {
+  if (manifest.agents.length > 0) {
     sections.push(
-      ['declare namespace agents {', ...agentOps.map((op) => AGENT_DECLARATIONS[op]), '}'].join(
-        '\n'
-      )
+      [
+        'declare namespace agents {',
+        ...manifest.agents.map((op) => AGENT_DECLARATIONS[op]),
+        '}'
+      ].join('\n')
     )
   }
 
-  if (includeStore) {
+  if (manifest.store.length > 0) {
     sections.push(
       [
         'declare namespace store {',
@@ -485,20 +423,20 @@ function generateCodeModeSdk(
     )
   }
 
-  if (includeDiscovery) {
+  if (manifest.discovery.length > 0) {
     sections.push(
       [
         'declare function api(): Promise<string>;',
-        'declare function searchTools(query?: string, options?: { namespace?: string; serverName?: string; readOnly?: boolean; limit?: number }): Promise<Array<{ name: string; namespace: string; method: string; description: string; readOnly?: boolean; openWorld?: boolean; serverName?: string; requiredParams?: string[] }>>;',
-        'declare function describe(nameOrRef: string): Promise<{ name: string; namespace: string; method: string; description: string; dts: string; inputSchema: Record<string, JsonValue>; outputSchema?: Record<string, JsonValue> } | null>;'
+        'type ToolSearchOptions = { namespace?: string; serverName?: string; readOnly?: boolean; limit?: number };',
+        'type ToolSearchHit = { name: string; namespace: string; method: string; path: string; description: string; readOnly?: boolean; openWorld?: boolean; serverName?: string; requiredParams?: string[] };',
+        'declare function searchTools(query?: string, options?: ToolSearchOptions & { page?: false }): Promise<ToolSearchHit[]>;',
+        'declare function searchTools(query: string | undefined, options: ToolSearchOptions & { page: true; offset?: number }): Promise<{ results: ToolSearchHit[]; total: number; nextOffset?: number }>;',
+        'declare function describe(nameOrRef: string): Promise<{ name: string; namespace: string; method: string; path: string; description: string; dts: string; inputSchema: Record<string, JsonValue>; outputSchema?: Record<string, JsonValue> } | null>;'
       ].join('\n')
     )
   }
 
-  return {
-    dts: `${sections.join('\n\n')}\n`,
-    manifest
-  }
+  return `${sections.join('\n\n')}\n`
 }
 
 /**
@@ -509,81 +447,23 @@ function renderMcpStubDeclarations(
   tools: readonly McpStubToolDescriptor[],
   options?: GenerateCodeModeSdkOptions
 ): string {
-  if (tools.length === 0) return 'declare namespace mcp {}\n'
-  const schemaOptions = buildSchemaOptions(options)
+  return renderMcpCatalogPage(tools.map(mcpToolDescriptor), options)
+}
 
-  const serverSlugById = new Map<string, string>()
-  const usedServerSlugs = new Set<string>()
-  const groups = new Map<
-    string,
-    {
-      readonly slug: string
-      readonly usedMethods: Set<string>
-      readonly declarations: string[]
-    }
-  >()
-
-  for (const tool of tools) {
-    let slug = serverSlugById.get(tool.serverId)
-    if (slug === undefined) {
-      const baseSlug = toServerSlug(tool.serverName)
-      slug = baseSlug
-      let suffix = 2
-      while (usedServerSlugs.has(slug)) {
-        slug = `${baseSlug}_${suffix}`
-        suffix += 1
-      }
-      usedServerSlugs.add(slug)
-      serverSlugById.set(tool.serverId, slug)
-    }
-
-    let group = groups.get(tool.serverId)
-    if (group === undefined) {
-      group = { slug, usedMethods: new Set<string>(), declarations: [] }
-      groups.set(tool.serverId, group)
-    }
-
-    const baseIdent = sanitizeIdentifier(tool.name, 'call')
-    let ident = baseIdent
-    let suffix = 2
-    while (group.usedMethods.has(ident)) {
-      ident = `${baseIdent}_${suffix}`
-      suffix += 1
-    }
-    group.usedMethods.add(ident)
-
-    const summary = sanitizeDocText(
-      tool.description || tool.title || tool.name,
-      MAX_DOC_SUMMARY_CHARS
-    )
-    const serverLabel = sanitizeDocText(tool.serverName, 64)
-    const annotationLine = formatMcpAnnotationTags(tool.annotations)
-    const argsType = jsonSchemaToTypeScript(tool.inputSchema, schemaOptions)
-
-    const docLines = [
-      '    /**',
-      `     * ${summary}`,
-      `     * @server ${serverLabel} (${tool.serverId})`
-    ]
-    if (ident !== tool.name) {
-      docLines.push(`     * @tool ${sanitizeDocText(tool.name, 128)}`)
-    }
-    if (annotationLine.length > 0) {
-      docLines.push(`     * ${annotationLine}`)
-    }
-    docLines.push('     */')
-    docLines.push(`    function ${ident}(args: ${argsType}): Promise<string>;`)
-    group.declarations.push(docLines.join('\n'))
-  }
-
-  const serverBlocks = [...groups.values()].map(
-    (group) => `  namespace ${group.slug} {\n${group.declarations.join('\n\n')}\n  }`
-  )
-  return `declare namespace mcp {\n${serverBlocks.join('\n\n')}\n}\n`
+function renderMcpCatalogPage(
+  descriptors: readonly CodeModeToolDescriptor[],
+  options?: GenerateCodeModeSdkOptions
+): string {
+  return `${renderMcpServers(buildBindings(descriptors, options).mcpServers)}\n`
 }
 
 export {
+  bindCodeModeDescriptors,
+  CallMcpToolOutputSchema,
+  codeModeToolPath,
   generateCodeModeSdk,
+  mcpToolDescriptor,
+  renderMcpCatalogPage,
   renderMcpStubDeclarations,
   renderSingleToolDeclaration,
   sanitizeIdentifier,

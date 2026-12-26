@@ -4,7 +4,13 @@ import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import { McpCallInputSchema, type McpToolAnnotations } from '@mico/protocol/schemas'
 import { canonicalizeJson } from '../governance/policy/approval-format'
-import { renderMcpStubDeclarations } from '../governance/sandbox/code-mode/sdk-generator'
+import {
+  bindCodeModeDescriptors,
+  CallMcpToolOutputSchema,
+  mcpToolDescriptor,
+  renderMcpCatalogPage
+} from '../governance/sandbox/code-mode/sdk-generator'
+import type { CodeModeToolDescriptor } from '../ports/code-mode'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
 import { applyJsonFieldProjection, parseStructuredJson } from './projection'
@@ -80,17 +86,6 @@ const SearchMcpToolsOutputSchema = z.union([
     disambiguationHints: z.array(z.string()).optional()
   })
 ])
-
-const CallMcpToolOutputSchema = z.object({
-  serverName: z.string(),
-  text: z.string(),
-  isTruncated: z.boolean(),
-  redactedSecrets: z.number().int().optional(),
-  handle: z.string().optional(),
-  spillHint: z.string().optional(),
-  extractedPaths: z.array(z.string()).optional(),
-  data: z.json().optional()
-})
 
 const SearchInput = z.strictObject({
   query: z.string().trim().max(256).optional(),
@@ -228,6 +223,7 @@ interface McpL0ServerMap {
 }
 
 type IndexedMcpTool = McpTool & {
+  readonly sdkDescriptor: CodeModeToolDescriptor
   readonly computedSchemaBytes: number
   readonly computedSchemaDigest: string
   readonly computedNamespace: string
@@ -416,6 +412,21 @@ function matchesSearchFacets(
   return true
 }
 
+/** Reserve names against the entire snapshot, including entries hidden by a child profile. */
+function buildMcpCodeModeDescriptors(
+  tools: readonly McpTool[] = [],
+  allow?: (serverId: string, toolName: string) => boolean
+): CodeModeToolDescriptor[] {
+  const descriptors = bindCodeModeDescriptors(
+    tools.map((tool) =>
+      mcpToolDescriptor({ ...tool, schemaDigest: computeMcpToolSchemaDigest(tool) })
+    )
+  )
+  return allow
+    ? descriptors.filter((entry) => entry.mcp && allow(entry.mcp.serverId, entry.mcp.toolName))
+    : descriptors
+}
+
 function buildStubSearchPageObject(
   tools: readonly IndexedMcpTool[],
   nextOffset?: number,
@@ -423,7 +434,7 @@ function buildStubSearchPageObject(
 ): McpStubSearchResultPage {
   const page: McpStubSearchResultPage = {
     format: 'ts_stub',
-    stubs: renderMcpStubDeclarations(tools),
+    stubs: renderMcpCatalogPage(tools.map((tool) => tool.sdkDescriptor)),
     toolCount: tools.length
   }
   if (nextOffset !== undefined) page.nextOffset = nextOffset
@@ -1076,12 +1087,14 @@ function createMcpTools(
   const maxInlineBytes = options?.maxInlineBytes ?? MAX_MCP_INLINE_BYTES
   const onSpillObservation = options?.onSpillObservation
   // Pin the exact catalog, precompute schema sizes, and clone schemas before a potentially long approval.
-  const tools: IndexedMcpTool[] = snapshot.map((tool) => {
+  const descriptors = bindCodeModeDescriptors(snapshot.map(mcpToolDescriptor))
+  const tools: IndexedMcpTool[] = snapshot.map((tool, index) => {
     const clonedSchema = structuredClone(tool.inputSchema)
     const properties = clonedSchema.properties
     const topLevelParams = isJsonObject(properties) ? Object.keys(properties) : []
     return {
       ...tool,
+      sdkDescriptor: { ...descriptors[index], inputSchema: clonedSchema },
       inputSchema: clonedSchema,
       computedSchemaBytes: computeSchemaBytes({
         schemaBytes: tool.schemaBytes,
@@ -1113,7 +1126,7 @@ function createMcpTools(
       'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Multi-result searches defer full input schemas regardless of catalog size; use exactTool for one full schema, includeSchema: true (capped at 5 matches per page), or format: "ts_stub" for compact TypeScript stubs. Inspect the full schema or stub before calling CallMcpTool.',
     inputSchema: SearchInput,
     outputSchema: SearchMcpToolsOutputSchema,
-    codeMode: { namespace: 'tools', method: 'searchMcpTools' },
+    codeMode: { namespace: 'tools', method: 'searchMcpTools', readOnly: true },
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
@@ -1202,6 +1215,7 @@ export {
   MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
   MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
   buildL0McpServerMap,
+  buildMcpCodeModeDescriptors,
   computeMcpToolSchemaDigest,
   createMcpTools,
   presentMcpCallOutput,

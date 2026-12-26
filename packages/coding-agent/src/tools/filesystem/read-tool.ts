@@ -266,7 +266,7 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput, Rea
     operation: ({ file_path }) => ({ kind: 'file-read', path: file_path }),
     inputSchema: ReadInputSchema,
     outputSchema: ReadOutputSchema,
-    codeMode: { namespace: 'tools', method: 'read' },
+    codeMode: { namespace: 'tools', method: 'read', readOnly: true },
     async execute(input, context) {
       context.signal.throwIfAborted()
       const { file_path } = input

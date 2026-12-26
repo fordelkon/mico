@@ -49,6 +49,7 @@ export {
 export {
   type GenerateCodeModeSdkOptions,
   type GeneratedCodeModeSdk,
+  codeModeToolPath,
   generateCodeModeSdk,
   renderMcpStubDeclarations,
   renderSingleToolDeclaration,

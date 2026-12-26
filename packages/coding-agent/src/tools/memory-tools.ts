@@ -402,7 +402,7 @@ function createMemoryTools(memory: MemoryContext): MemoryTools {
         'Read full saved records by key or query terms. Exact keys and highest-relevance matches rank first across both user and current project scopes by default. Deleted records are excluded. Returns structured abstention (`abstained`, `corpusMissing`, `unmatchedTerms`) when terms are absent from memory, plus evidence drift metadata (`driftState`, `resolvedFilePath`, `resolvedSymbol`) and actionable hints when bound code moved or changed. Narrow the query or scope if truncated, and verify changeable claims against current sources.',
       inputSchema: MemorySearchInputSchema,
       outputSchema: SearchMemoryOutputSchema,
-      codeMode: { namespace: 'tools', method: 'searchMemory' },
+      codeMode: { namespace: 'tools', method: 'searchMemory', readOnly: true },
       maxHistoryOutputBytes: MAX_MEMORY_SEARCH_BYTES,
       isConcurrencySafe: () => true,
       operation: () => ({ kind: 'read-only' }),

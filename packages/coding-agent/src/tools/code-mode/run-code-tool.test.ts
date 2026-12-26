@@ -5,18 +5,15 @@ import type { CodeModeExecutionEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import type {
-  CodeModeStoreMutation,
-  CodeModeStorePort,
-  CodeModeToolDescriptor
-} from '../../ports/code-mode'
+import { TurnObservations } from '../../context/observations'
+import type { CodeModeStoreMutation, CodeModeStorePort } from '../../ports/code-mode'
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
 import { createBashTool } from '../bash-tool'
 import { registerTool } from '../contract'
 import { createNestedToolCallRunner } from '../execution/nested-runner'
 import { createReadTool } from '../filesystem/read-tool'
 import { createWriteTool } from '../filesystem/write-tool'
-import { createMcpTools, type McpTool } from '../mcp-tools'
+import { buildMcpCodeModeDescriptors, createMcpTools, type McpTool } from '../mcp-tools'
 import { ToolRegistry } from '../registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createEditPlanTools } from './edit-plan-tools'
@@ -50,22 +47,7 @@ function createStore(initial: Record<string, JsonValue> = {}): CodeModeStorePort
 }
 
 function buildRunnerFromRegistry(registry: ToolRegistry, mcpTools: readonly McpTool[] = []) {
-  const mcpDescriptors: CodeModeToolDescriptor[] = mcpTools.map((tool) => ({
-    name: `${tool.serverName}:${tool.name}`,
-    namespace: 'mcp',
-    method: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    readOnly: tool.annotations?.readOnlyHint,
-    destructive: tool.annotations?.destructiveHint,
-    idempotent: tool.annotations?.idempotentHint,
-    openWorld: tool.annotations?.openWorldHint,
-    mcp: {
-      serverId: tool.serverId,
-      serverName: tool.serverName,
-      toolName: tool.name
-    }
-  }))
+  const mcpDescriptors = buildMcpCodeModeDescriptors(mcpTools)
 
   return createNestedToolCallRunner({
     dispatch: {
@@ -238,6 +220,97 @@ describe('RunCode unified Code Mode tool', () => {
     expect(spilled.result.output).toContain('ReadToolResult(handle="abcdef0123456789abcdef01")')
     expect(Buffer.byteLength(spilled.result.output, 'utf8')).toBeLessThanOrEqual(16 * 1024)
     expect(spilledPayloads).toHaveLength(1)
+  })
+
+  it('user returns a large JSON array when running code, then samples and the full result survive', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-json-')
+    const observations = new TurnObservations()
+    const tool = createRunCodeTool({
+      runner: buildRunnerFromRegistry(new ToolRegistry(cwd, [])),
+      onSpillObservation: (text) => ({ handle: observations.storeExternal(text) })
+    })
+    const registry = new ToolRegistry(cwd, [registerTool(tool)])
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'array',
+        input: {
+          code: 'return Array.from({length: 500}, (_, id) => ({id, note: "界".repeat(50)}));'
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    const output = execution.result.output
+    const preview = JSON.parse(output)
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(16 * 1024)
+    expect(preview.truncated).toBe(true)
+    expect(preview.preview[0].id).toBe(0)
+    expect(preview.preview.at(-1).id).toBe(499)
+    expect(output).toContain('omitted')
+    expect(preview.hint).toContain('ReadToolResult')
+    const stored = observations.get(preview.handle) ?? ''
+    expect(preview.originalBytes).toBe(Buffer.byteLength(stored))
+    const full = JSON.parse(stored)
+    expect(full).toHaveLength(500)
+    expect(full[250]).toEqual({ id: 250, note: '界'.repeat(50) })
+    expect(execution.structuredContent).toMatchObject({ value: full, spillHandle: preview.handle })
+  })
+
+  it('user returns a large object when storage is unavailable, then JSON explains omitted content', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-preview-')
+    const tool = createRunCodeTool({ runner: buildRunnerFromRegistry(new ToolRegistry(cwd, [])) })
+    const registry = new ToolRegistry(cwd, [registerTool(tool)])
+    const { result } = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'record',
+        input: {
+          code: `return {
+            ok: false, empty: {}, note: "🟢".repeat(8000),
+            ["x".repeat(20000)]: "large key", tail: 0
+          };`
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(16 * 1024)
+    const preview = JSON.parse(result.output)
+    expect(preview).toMatchObject({
+      truncated: true,
+      preview: { ok: false, empty: {}, tail: 0 },
+      hint: expect.stringContaining('omitted')
+    })
+    expect(preview.preview.note).toMatch(/^🟢+…$/u)
+    expect(preview).not.toHaveProperty('handle')
+    expect(result.output).not.toContain('ReadToolResult')
+  })
+
+  it('user mixes JSON with console output or hints when running code, then text survives in storage', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-mixed-')
+    const observations = new TurnObservations()
+    const tool = createRunCodeTool({
+      runner: buildRunnerFromRegistry(new ToolRegistry(cwd, [])),
+      drainCollectedHints: (id) => (id === 'hint' ? ['Check the log.'] : []),
+      onSpillObservation: (text) => ({ handle: observations.storeExternal(text) })
+    })
+    const registry = new ToolRegistry(cwd, [registerTool(tool)])
+    for (const id of ['console', 'hint']) {
+      const prefix = id === 'console' ? 'console.log("Summary");' : ''
+      const { result, trace } = await registry.execute(
+        {
+          toolName: 'RunCode',
+          toolCallId: id,
+          input: { code: prefix + 'return { message: "界".repeat(6000) };' }
+        },
+        new AbortController().signal
+      )
+      const { spillHandle } = z.object({ spillHandle: z.string() }).parse(trace.details)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(16 * 1024)
+      expect(result.output).toContain(`ReadToolResult(handle="${spillHandle}")`)
+      expect(observations.get(spillHandle)).toContain(id === 'hint' ? 'Check the log.' : 'Summary')
+    }
   })
 
   it('user loops read-only MCP calls under dual taint when running RunCode, then the second call asks instead of blocking', async () => {

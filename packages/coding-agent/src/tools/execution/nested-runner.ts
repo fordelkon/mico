@@ -10,6 +10,10 @@ import {
   type ToolOutputDelta
 } from '@mico/agent-core'
 
+import {
+  bindCodeModeDescriptors,
+  codeModeToolPath
+} from '../../governance/sandbox/code-mode/sdk-generator'
 import type {
   CodeModeApprovalPreflight,
   CodeModePreApprovedDecision,
@@ -138,7 +142,7 @@ function createNestedToolCallRunner(
 
   const listDescriptors = async (): Promise<readonly CodeModeToolDescriptor[]> => {
     const all = await options.dispatch.listDescriptors()
-    return all.filter((descriptor) => descriptor.hidden !== true)
+    return bindCodeModeDescriptors(all)
   }
 
   return {
@@ -151,9 +155,10 @@ function createNestedToolCallRunner(
 
     async searchTools(
       query?: string,
-      searchOptions?: CodeModeToolSearchOptions
+      searchOptions?: CodeModeToolSearchOptions,
+      catalog?: readonly CodeModeToolDescriptor[]
     ): Promise<readonly CodeModeToolDescriptor[]> {
-      const descriptors = await listDescriptors()
+      const descriptors = catalog ?? (await listDescriptors())
       const filtered = descriptors.filter((descriptor) => {
         if (
           searchOptions?.namespace !== undefined &&
@@ -182,14 +187,15 @@ function createNestedToolCallRunner(
         const result = searchHybridBm25(
           filtered.map((descriptor) => ({
             item: descriptor,
-            id: `${descriptor.namespace}:${descriptor.name}`,
-            name: descriptor.name,
+            id: codeModeToolPath(descriptor),
+            // Keep the raw tool prefix searchable even when every hit shares a server.
+            name: descriptor.mcp?.toolName ?? descriptor.name,
             identifiers: [
               descriptor.namespace,
               descriptor.method,
               descriptor.mcp?.serverName,
               descriptor.mcp?.serverSlug,
-              descriptor.mcp?.toolName
+              descriptor.name
             ],
             description: descriptor.description
           })),
@@ -206,11 +212,21 @@ function createNestedToolCallRunner(
       return ordered
     },
 
-    async describeTool(nameOrRef: string): Promise<CodeModeToolDescriptor | undefined> {
-      const normalizedRef = nameOrRef.trim().toLowerCase()
-      if (!normalizedRef) return undefined
-      const descriptors = await listDescriptors()
-      return descriptors.find((descriptor) => matchDescriptorRef(descriptor, normalizedRef))
+    async describeTool(
+      nameOrRef: string,
+      catalog?: readonly CodeModeToolDescriptor[]
+    ): Promise<CodeModeToolDescriptor | undefined> {
+      const ref = nameOrRef.trim()
+      if (!ref) return undefined
+      const descriptors = catalog ?? (await listDescriptors())
+      // An executable path takes precedence over a raw MCP alias with the same spelling.
+      const exact = descriptors.find((descriptor) => codeModeToolPath(descriptor) === ref)
+      if (exact) return exact
+      const normalizedRef = ref.toLowerCase()
+      const matches = descriptors.filter((descriptor) =>
+        matchDescriptorRef(descriptor, normalizedRef)
+      )
+      return matches.length === 1 ? matches[0] : undefined
     },
 
     async preflight(request: NestedToolCallRequest): Promise<CodeModeApprovalPreflight> {
