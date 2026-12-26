@@ -1,0 +1,280 @@
+/* Shared styles for gliding highlight pills, segmented controls, and numeric steppers. */
+
+@layer components {
+  .gliding-highlight-pill {
+    transition:
+      transform var(--list-highlight-motion-duration, 150ms)
+      var(--list-highlight-motion-easing, var(--ll-ease-out)),
+      opacity var(--list-highlight-fade-duration, 150ms) ease;
+  }
+
+  .gliding-highlight-pill[data-instant="true"] {
+    transition: opacity var(--list-highlight-fade-duration, 150ms) ease;
+  }
+
+  .ui-segmented {
+    position: relative;
+  }
+
+  .ui-segmented__thumb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 6px;
+    background: var(--surface-primary);
+    box-shadow: var(--shadow-hairline);
+    will-change: transform, width, height;
+  }
+
+  .ui-segmented__thumb[data-animate="true"] {
+    transition:
+      transform 180ms var(--ll-ease-out),
+      width 180ms var(--ll-ease-out),
+      height 180ms var(--ll-ease-out);
+  }
+
+  .ui-number {
+    display: inline-flex;
+    height: 2rem;
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 0;
+    align-items: stretch;
+    overflow: hidden;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-primary);
+    box-shadow: var(--shadow-hairline);
+    transition:
+      border-color 150ms var(--ll-ease-out),
+      box-shadow 150ms var(--ll-ease-out),
+      background-color 150ms var(--ll-ease-out);
+  }
+
+  .dark .ui-number {
+    background: color-mix(in srgb, var(--surface-primary) 72%, var(--surface-tertiary));
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ui-number:not([data-disabled="true"]):not([data-invalid="true"]):not(:focus-within):hover {
+      border-color: var(--border-strong);
+    }
+  }
+
+  .ui-number:has(.ui-number__input:focus-visible) {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 26%, transparent);
+  }
+
+  .ui-number[data-invalid="true"] {
+    border-color: var(--destructive);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 20%, transparent);
+  }
+
+  .dark .ui-number[data-invalid="true"] {
+    border-color: color-mix(in srgb, var(--destructive) 75%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 36%, transparent);
+  }
+
+  .ui-number[data-disabled="true"] {
+    cursor: not-allowed;
+    background: var(--surface-well);
+    opacity: 0.55;
+    box-shadow: none;
+  }
+
+  .ui-number__step {
+    display: inline-flex;
+    width: 1.75rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: color-mix(in srgb, var(--surface-well) 68%, transparent);
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    outline: none;
+    transition:
+      background-color 140ms var(--ll-ease-out),
+      color 140ms var(--ll-ease-out),
+      opacity 140ms var(--ll-ease-out);
+  }
+
+  .ui-number__step--dec {
+    border-right: 1px solid var(--border-hairline);
+  }
+
+  .ui-number__step--inc {
+    border-left: 1px solid var(--border-hairline);
+  }
+
+  .ui-number__step svg {
+    width: 0.75rem;
+    height: 0.75rem;
+    transition: transform 120ms var(--ll-ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ui-number__step:not(:disabled):hover {
+      background: var(--surface-hover);
+      color: var(--text-primary);
+    }
+  }
+
+  .ui-number__step:not(:disabled):active {
+    background: var(--surface-active);
+    color: var(--text-primary);
+  }
+
+  .ui-number__step:not(:disabled):active svg {
+    transform: scale(0.84);
+  }
+
+  .ui-number__step:disabled {
+    cursor: not-allowed;
+    opacity: 0.34;
+  }
+
+  .ui-number__field {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.5rem;
+    cursor: text;
+  }
+
+  .ui-number[data-disabled="true"] .ui-number__field {
+    cursor: not-allowed;
+  }
+
+  .ui-number__input {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--text-primary);
+    font-size: var(--type-caption, 0.75rem);
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+
+  .ui-number__input::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
+  }
+
+  .ui-number__input:disabled {
+    cursor: not-allowed;
+  }
+
+  .ui-number__unit {
+    flex-shrink: 0;
+    color: var(--text-tertiary);
+    font-size: var(--type-micro, 0.6875rem);
+    font-weight: 400;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .ui-number__clear {
+    display: inline-flex;
+    width: 1.125rem;
+    height: 1.125rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    outline: none;
+    transition:
+      background-color 140ms var(--ll-ease-out),
+      color 140ms var(--ll-ease-out),
+      transform 120ms var(--ll-ease-out);
+  }
+
+  .ui-number__clear svg {
+    width: 0.6875rem;
+    height: 0.6875rem;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ui-number__clear:not(:disabled):hover {
+      background: var(--surface-hover);
+      color: var(--text-primary);
+    }
+  }
+
+  .ui-number__clear:not(:disabled):active {
+    background: var(--surface-active);
+    transform: scale(0.9);
+  }
+
+  .ui-number__clear:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gliding-highlight-pill,
+  .gliding-highlight-pill[data-instant="true"],
+  .ui-segmented__thumb,
+  .ui-segmented__thumb[data-animate="true"],
+  .ui-number,
+  .ui-number__step,
+  .ui-number__step svg,
+  .ui-number__clear {
+    transition: none;
+  }
+
+  .gliding-highlight-pill,
+  .gliding-highlight-pill[data-instant="true"],
+  .ui-segmented__thumb {
+    will-change: auto;
+  }
+
+  .ui-number__step:not(:disabled):active svg,
+  .ui-number__clear:not(:disabled):active {
+    transform: none;
+  }
+}
+
+[data-motion="reduced"] {
+  .gliding-highlight-pill,
+  .gliding-highlight-pill[data-instant="true"],
+  .ui-segmented__thumb,
+  .ui-segmented__thumb[data-animate="true"],
+  .ui-number,
+  .ui-number__step,
+  .ui-number__step svg,
+  .ui-number__clear {
+    transition: none;
+  }
+
+  .gliding-highlight-pill,
+  .gliding-highlight-pill[data-instant="true"],
+  .ui-segmented__thumb {
+    will-change: auto;
+  }
+
+  .ui-number__step:not(:disabled):active svg,
+  .ui-number__clear:not(:disabled):active {
+    transform: none;
+  }
+}

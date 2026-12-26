@@ -2,6 +2,7 @@
 @import "../src/styles/theme.css";
 
 @source "../src/components";
+@source "../src/hooks";
 @source "./components";
 
 @layer base {

@@ -1,4 +1,6 @@
 export * from './components'
+export * from './hooks/use-gliding-highlight'
+export * from './hooks/use-list-reorder-animation'
 export {
   InkDefs,
   InkLayer,

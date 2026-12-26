@@ -9,6 +9,7 @@
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 @import "./looseleaf-ink.css";
+@import "./controls.css";
 
 @custom-variant dark (&:is(.dark *));
 

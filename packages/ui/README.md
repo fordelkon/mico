@@ -20,7 +20,11 @@ Import the shared theme once from the application stylesheet:
   tokens (`--surface-*`, `--text-*`, `--border-*`, `--brand`, `--danger`,
   `--success`, `--warning`), Tailwind v4 `@theme inline` utility mappings,
   bundled `@fontsource/*` fonts (`Noto Sans SC`, `Noto Serif SC`,
-  `JetBrains Mono Variable`), and `@import "./looseleaf-ink.css"`.
+  `JetBrains Mono Variable`), `@import "./looseleaf-ink.css"`, and
+  `@import "./controls.css"`.
+- [`src/styles/controls.css`](src/styles/controls.css): shared component styles
+  for gliding list highlights (`.gliding-highlight-pill`), `SegmentedControl`,
+  and `NumberField`/`NumberInput`, including reduced-motion fallbacks.
 - [`src/styles/looseleaf-ink.css`](src/styles/looseleaf-ink.css) (also exported
   as `@mico/ui/styles/looseleaf-ink.css`): bundles `Kevin Sans`
   (`KevinSans-*.woff2`, `--font-family-stamp`), derives `--ll-*` paper/ink
@@ -71,8 +75,11 @@ export const Example = () => (
   nonnegative, and below `minWidth`; otherwise resizing clamps, skips
   `collapsible="none"`, and retains the expanded width.
 - **Composites** ([`src/components/composites/index.ts`](src/components/composites/index.ts)):
-  6 primitive compositions (`IconSwap`, `IconMenuButton`, `IconTooltipButton`,
-  `RadioSelect`, `SearchPopover`, `Toggle`).
+  10 composite modules (`IconSwap`, `IconMenuButton`, `IconTooltipButton`,
+  `NumberField`, `NumberInput`, `RadioSelect`, `SearchPopover`,
+  `SearchableListbox`, `SearchableSelectListbox`, `SegmentedControl`, `Toggle`).
+- **Hooks** ([`src/hooks/`](src/hooks/)): shared React hooks (`useIsMobile`,
+  `useGlidingHighlight`, `useListReorderAnimation`).
 
 ## Project Structure
 
