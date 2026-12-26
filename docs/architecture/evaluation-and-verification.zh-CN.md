@@ -17,30 +17,39 @@
 | [ModelStepRetry](../../packages/agent-core/models/ModelStepRetry.tla) | 多步共享重试预算、非确定性重试等待上限、输出/不可重试错误/取消后禁止重试、重试计数单调不减与最终结算活性（`WF_vars`） | 服务商错误分类、部分响应流与计时器调度 |
 | [RepeatedToolFailures](../../packages/agent-core/models/RepeatedToolFailures.tla) | 连续失败、滑动窗口振荡（`WindowSize > StopAfter`）、混合批次按目标清除失败记录、增量计数表一致性与工具单向停用 | 工具调用与结果配对、目标提取与恢复提示 |
 
-### 编程代理模型（`packages/coding-agent/models/`，10 个模型）
+### 编程代理模型（`packages/coding-agent/models/`，11 个模型）
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
 | [CompactionTurnAdmission](../../packages/coding-agent/models/CompactionTurnAdmission.tla) | 手动压缩/活跃回合/删除会话互斥、单次压缩不同时产出检查点与失败/取消通知、未知结果/中止/配置漂移下检查点完整性、自动压缩熔断器、跨重试回合检查点锚定不可变与门控释放活性（`WF_vars`） | 摘要分批、Token 估算、SQLite 锁与关闭排空 |
-| [DurableJournal](../../packages/coding-agent/models/DurableJournal.tla) | 已接纳调用顺序（含未启动即结算的校验失败/拒绝调用）、回合级未知结果阻止重试、事件序号单调递增、终止后禁止写入与全结算后方可完成 | SQLite 事务、载荷摘要、崩溃恢复与外部副作用 |
+| [DurableJournal](../../packages/coding-agent/models/DurableJournal.tla) | 调用须先接纳才能启动，拒绝的调用可以不启动就结算。终止后每次只核对一个未知结果，保留原执行历史。未核对完或归属目标任务时禁止直接重试。 | [SQLite 回放顺序](../../src/main/ai/session/sqlite-session-store.test.ts)、[目标归属](../../src/main/ai/session/research-goal.test.ts)、摘要与实际副作用 |
 | [FileMutationQueue](../../packages/coding-agent/models/FileMutationQueue.tla) | 基于队尾 Promise 链的同键互斥、同键先入先出、静默时队尾无泄漏清理与入队任务完成活性（`WF_vars`） | 规范路径、符号链接、大小写处理与实际写盘 |
 | [FollowUpQueue](../../packages/coding-agent/models/FollowUpQueue.tla) | 交错编辑/删除/相邻交换下的两阶段队首预览与事务提交/过期队首拒绝/回滚、已接纳集合单调增长与按快照消费 | SQLite 事务、请求身份与跨进程队列界面 |
 | [SessionTree](../../packages/coding-agent/models/SessionTree.tla) | `message`、`compaction`（`firstKeptEntryId`）、`context_edit`（`targetId`）及级联回滚下的引用完整性、分支无环与全节点对父链追溯最近公共祖先唯一性 | 消息内容、JSONL 解析、压缩回放与服务商元数据 |
 | [SteeringQueue](../../packages/coding-agent/models/SteeringQueue.tla) | 交错到达下的两阶段快照与前缀批次应用、应用前/后重复投递幂等与冲突拒绝、已应用前缀单调增长、结束后禁止写入及快照收敛活性（`WF_vars`） | SQLite 事件、请求校验与渲染进程投递 |
 | [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 污点不静默降级、日志只追加、崩溃后清除待处理状态、重放轮数耗尽时不再请求审批 | 桥接副作用与重放存储 |
 | [CodeModeReplyOrder](../../packages/coding-agent/models/CodeModeReplyOrder.tla) | 重放保持原始结果的交付顺序，后续调用依赖先前结果时也能完成 | 工作线程调度、回调交付与取消 |
-| [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 转入前台保留执行状态，停机后禁止派生并等待前后台工作者退出 | 工作者隔离、超时与取消 |
-| [WorktreeMergeGate](../../packages/coding-agent/models/WorktreeMergeGate.tla) | 只读检查和丢弃不影响父工作区，基线漂移时禁止合并，回滚后恢复并释放锁 | 实际 Git 冲突与清理失败 |
+| [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 子代理权限受直接上级约束，恢复时不能扩权。前台转后台后继续执行，停机时禁止派生并等待工作者退出。 | [嵌套 Shell 限制](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、具体权限模式与超时 |
+| [ToolBatchWindow](../../packages/coding-agent/models/ToolBatchWindow.tla) | 4 个调用、2 个读槽。按先入先出顺序授锁，写操作独占。取消或派发失败后不再启动新调用，在公平结算假设下等待在途调用结束后返回。 | [钩子改写与实际释放锁](../../packages/coding-agent/src/tools/execution/batch.test.ts)、[结果顺序](../../packages/coding-agent/src/tools/registry.test.ts)和回调 |
+| [WorktreeMergeGate](../../packages/coding-agent/models/WorktreeMergeGate.tla) | 检查和丢弃不影响父工作区，基线漂移时阻止合并。手动合并遇到冲突或验证回滚后保留补丁和文件租约以供审查。验证结束释放合并锁。 | [磁盘回滚与持久化审查状态](../../src/main/ai/session/session-host.test.ts)、Git 冲突与清理失败 |
 
-### 桌面宿主模型（`src/main/ai/{session,mcp,memory}/models/`，5 个模型）
+### 桌面宿主模型（`src/main/`，6 个模型）
 
 | 模型 | 验证的不变量与性质 | 仍需运行时验证 |
 | --- | --- | --- |
 | [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) | 双窗口隔离（`NoCrossWindowInterference`）、拒绝/中止/发送异常下的审批默认拒绝（`FailClosedApproval`）、`SingleTerminalEvent`、已结算提交抗迟到取消与销毁（`SettledCommitIrreversible`）、`NoLeakedPendingApprovals` 与 `TurnsEventuallyFinish`（`WF_vars`） | Electron `WebContents` 生命周期事件、IPC 预加载桥接与渲染进程流状态 |
-| [DurableApprovalExpiry](../../src/main/ai/session/models/DurableApprovalExpiry.tla) | 过期后禁止执行，目标漂移后禁止批准，终态不可逆 | 窗口归属、持久化与真实时钟 |
-| [GoalLifecycle](../../src/main/ai/session/models/GoalLifecycle.tla) | 未知结果阻止恢复，等待人工响应不计入时限，最终暂停或终止 | 重启、预算计量与审批送达 |
+| [DurableApprovalExpiry](../../src/main/ai/session/models/DurableApprovalExpiry.tla) | 窗口归属交接、检测到漂移时拒绝批准、过期后禁止批准或写入见证、终态不可逆。重启可能留下已批准但丢失回调的记录。 | [SQLite 截止时间](../../src/main/ai/session/durable-approvals.test.ts)、[窗口送达](../../src/main/ai/session/approvals.test.ts)和工具副作用 |
+| [GoalLifecycle](../../src/main/ai/session/models/GoalLifecycle.tla) | 启动前已有未知结果时阻止准入且不消耗预算。回合内发现未知结果时计一次。人工等待时间不计入时限，在公平推进假设下最终暂停或终止。 | [持久化尝试记录](../../src/main/ai/session/goal-runner.test.ts)、时钟、验证器重试与重启 |
 | [McpCallRevalidation](../../src/main/ai/mcp/models/McpCallRevalidation.tla) | 干净的非破坏性调用走 60 秒热连接 TTL（`DEFAULT_CATALOG_TTL_MS = 60_000`）快路径（`warm ∧ verified ∧ !poolCatalogDirty ∧ !poolTtlExpired`），破坏性、冷连接、脏目录（`notifications/tools/list_changed`）或 TTL 过期调用强制执行实时 `readCatalog` 复验；检查 `SingleFlightTransport`、`AtMostOnceSideEffect`、`DiscoverySaveConsistency`、`ShutdownClosesAllPooled`、`NoStaleDispatch`、`NoWarmBypassWhenDirtyOrExpired`、`NoRetryAfterDispatch`、`ReconnectOnlyWhenWarmAndUndispatched`、`QueuedCallersNeverDeadlock` 与 `CloseClosesAllPooled`（`WF_vars`） | Stdio/HTTP 传输、JSON-RPC 编解码、参数校验与 Presenter 出站脱敏 |
-| [MemoryStoreMvcc](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) | 双时态 `Remember` / `Forget` / 无损 `Rollback` 与回合固定快照（`OpenTurnSnapshot` / `CloseTurnSnapshot`）；检查 `UniqueActiveVersionPerKey`、`SnapshotIsolation`、`AcyclicSupersededBy`、`StrictlyMonotonicCommitSeq`、`CasRevisionExclusion`、`TombstoneRejectedFingerprintGuard` 与 `ImmutableVersions` | SQLite WAL/FTS5 查询、宿主来源/污点强制校验与证据过时检查 |
+| [MemoryStoreMvcc](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) | 两个键和两个固定快照跨越写入、墓碑和回滚。延迟写入必须拒绝旧修订号，其他键的更新不应阻止本键提交。已提交的历史内容不可变。 | [并发编辑、过期还原和重启后删除状态](../../src/main/ai/memory/memories.test.ts)、来源、检索与证据 |
+| [SessionLeaseFencing](../../src/main/data/models/SessionLeaseFencing.tla) | 单会话、单类租约、两个持有者、三代凭证。用发放历史和剩余时间核对租约行。未被清理或接管的过期记录仍可匹配续租。被替代的旧凭证不能续租、释放或通过带时间检查的提交。 | [截止时刻同一持有者重新获取](../../src/main/data/mvcc.test.ts)、[检查点代次校验](../../src/main/ai/session/sqlite-session-store.test.ts)、SQLite 锁和不带代次的维护操作 |
+
+### 模型的验证边界
+
+- [工具结算](../../src/main/ai/session/stores/turn-handle.ts)先收到结果，再写入见证。见证过期无法说明副作用是否已发生。审批模型只覆盖存储层事务，外层事务仍可能回滚。
+- 工作树模型假定单个运行中的工作树池串行处理决策。补丁提交后、[保存运行状态](../../src/main/ai/session/session-host.ts)前崩溃，或同时收到丢弃请求，需要单独验证恢复协议。
+- 工作者生命周期模型限制调用次数。[回合预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)和会话并发槽位的生命周期不同。改动准入时需联合验证批量预留、取消和释放。
+- MCP 缓存读取依赖变更通知或到期刷新。[stdio 测试](../../src/main/ai/mcp/servers.test.ts)检查收到变更通知后、派发前是否重新读取工具列表。服务端静默变更可能直到下次刷新才被发现。
 
 ## 离线上下文评测
 

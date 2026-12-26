@@ -66,6 +66,19 @@
 
 区分运行时、存储和评测的验证目标。[RunCode 测试](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts)验证审批重放、嵌套调用和存储提交。[编排测试](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)及[预算测试](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts)验证委派、收尾和等待。跨重启断言归属 [SQLite 存储测试](../src/main/ai/session/stores/)。[代码模式评测](../packages/eval/src/code-mode.test.ts)与[多代理评测](../packages/eval/src/multi-agent.test.ts)覆盖组合场景。
 
+### 哪一层能发现回归
+
+| 层次 | 可发现的故障 | 应保留的验证 |
+| --- | --- | --- |
+| 静态检查 | 非法导入、禁用测试、测试写法不符合约束 | [Lint 规则](../tools/oxlint/anti-slop)和架构检查。额外照抄名称清单收益很小。 |
+| 有界协议模型 | 特定交错让两个持有者同时生效、结果丢失或等待者无法退出 | [TLA+ 模型](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)写清边界与公平性假设。可在临时副本中故意破坏一次转移，检查相应性质能否捕获反例。 |
+| 模块或组件 | 分类、排序、焦点或键盘交互错误 | [工具注册表测试](../packages/coding-agent/src/tools/registry.test.ts)用一次调用同时检查结果和轨迹。[NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx)负责步进、上下限、长按和重置。渲染层直接转导出不会增加新行为。 |
+| 存储或进程集成 | 协议正确，但 SQL 条件、事务边界或传输事件出错 | 分开保留[租约代次](../src/main/data/mvcc.test.ts)和[检查点准入与回放](../src/main/ai/session/sqlite-session-store.test.ts)验证。通过[真实 stdio](../src/main/ai/mcp/servers.test.ts)检查工具目录失效。 |
+| 桌面用户流程 | 功能跨 IPC、窗口归属或重启后失效 | [Electron 场景](../tests/e2e/README.zh-CN.md)检查用户能看到的结果。[设置行点击区域](../src/renderer/components/settings/settings-controls.test.tsx)等局部交互仍由渲染层负责。 |
+| 评测 | 工具规模增大后漏检，或代理在多步任务中选错操作 | 确定性场景使用[离线探针](architecture/evaluation-and-verification.zh-CN.md#离线上下文评测)。真实模型选择需单独运行付费评测。 |
+
+**以中断恢复为例。** 模型枚举待核对调用的数量和确认顺序。SQLite 验证确认第一项后仍不能重试、最后一项确认后符合条件的聊天回合才解锁，并按调用顺序回放。[目标恢复测试](../src/main/ai/session/research-goal.test.ts)仍需保留，因为目标任务完成核对后必须回到 Goals。复制一条强制使用索引的查询，无法检查调用方是否传错了回合 ID。
+
 ## 审计现有测试
 
 发现阶段只读，编辑前报告证据。按归属模块分批检查指令、入口、调用方、被调用方、相邻测试、重叠范围、CI 路由及历史。

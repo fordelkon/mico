@@ -66,6 +66,19 @@ Both temporary-workspace helpers call `createAgentSession` with minimal tools an
 
 Separate runtime, persistence and evaluation risks. [RunCode tests](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts) exercise approval replay, nested calls and store commits. [Orchestration tests](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts) and [budget tests](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts) cover delegation, wrap-up and waiting. Cross-restart assertions belong in the [SQLite repository tests](../src/main/ai/session/stores/). [Code Mode](../packages/eval/src/code-mode.test.ts) and [multi-agent](../packages/eval/src/multi-agent.test.ts) evaluations exercise combined scenarios.
 
+### Which layer would catch the regression?
+
+| Layer | Failure it can expose | What to keep |
+| --- | --- | --- |
+| Static checks | Invalid imports, disabled tests, unsafe test setup | [Lint rules](../tools/oxlint/anti-slop) and the architecture checks. A second inventory of names adds little. |
+| Bounded protocol model | A rare ordering admits a second owner, loses a result or leaves a waiter stuck | [TLA+ models](architecture/evaluation-and-verification.md#formal-verification-tla) with explicit bounds and fairness assumptions. Check a broken transition in a disposable copy to see whether the property rejects it. |
+| Module or component | Wrong classification, ordering, focus or keyboard interaction | [Registry tests](../packages/coding-agent/src/tools/registry.test.ts) check the result and trace from one call. [NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx) owns step, clamp, repeat and reset. A renderer re-export adds no new behavior. |
+| Storage or process integration | A correct protocol is implemented with the wrong SQL predicate, transaction boundary or transport event | Keep [lease epochs](../src/main/data/mvcc.test.ts) separate from [checkpoint admission and replay](../src/main/ai/session/sqlite-session-store.test.ts). Exercise catalog invalidation over [real stdio](../src/main/ai/mcp/servers.test.ts). |
+| Desktop journey | A working feature fails across IPC, window ownership or relaunch | [Electron scenarios](../tests/e2e/README.md) cover visible outcomes. Renderer tests still own local interactions such as [row click targets](../src/renderer/components/settings/settings-controls.test.tsx). |
+| Evaluation | Retrieval loses a relevant tool at scale or the agent chooses the wrong action across steps | Use [offline probes](architecture/evaluation-and-verification.md#offline-context-evaluation) for deterministic fixtures. Live model choices require a separate, billable run. |
+
+**Example.** For an interrupted turn, vary how many calls still need review and in which order they resolve in the model. Use SQLite to confirm that the first answer leaves retry blocked, the last one unlocks eligible chat turns and replay preserves call order. Keep [goal recovery](../src/main/ai/session/research-goal.test.ts) because its resolved attempts must return through Goals. A copied query with a forced index cannot detect a wrong turn ID supplied by the caller.
+
 ## Audit Existing Tests
 
 Keep discovery read-only. Report evidence before editing. Inspect instructions, owners, entries, callers, callees, siblings, overlap, CI routing, and history. Batch by owner.
