@@ -16,6 +16,7 @@ import {
 import {
   type ApprovalMode,
   BUILTIN_SUBAGENT_PROFILES,
+  DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
   READONLY_BUILTIN_SUBAGENT_PROFILES,
   resolveDesktopWorkerLimits,
   type SandboxMode,
@@ -40,7 +41,6 @@ type MutableSubagentWiringOptions = {
 }
 
 const DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH = 2
-const DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS = 8
 
 type AgentPolicyContext = {
   desktop?: DesktopSettings
@@ -95,7 +95,7 @@ function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): 
     name: role.name,
     description: `Read-only research role (${role.name}).`,
     instructions: role.instructions,
-    allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult'],
+    allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult', 'MessageParent'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
     approvalMode: 'ask',
@@ -239,6 +239,7 @@ function buildSubagentPolicy(
     : READONLY_BUILTIN_SUBAGENT_PROFILES
   const baseProfiles = builtIns.map((profile) => ({
     ...profile,
+    allowedTools: [...profile.allowedTools, 'MessageParent'],
     ...resolveDesktopWorkerLimits(profile, research)
   }))
   const customProfiles = mapCustomResearchRolesToProfiles(research)
@@ -246,13 +247,18 @@ function buildSubagentPolicy(
 
   const subagents: MutableSubagentWiringOptions = {
     enabled: true,
+    ...context.network?.retry,
     noticePermissionKey: createHash('sha256')
       .update(JSON.stringify([settings.permissions, settings.hooks, sandbox, deniedReadPaths]))
       .digest('hex'),
     maxDelegationDepth: context.maxDelegationDepth ?? DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH,
     maxActiveWorkers: DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
     delegationMode: settings.delegateTask ? 'auto' : 'explicit',
-    turnLimits: workerLimits(research),
+    turnLimits: {
+      ...workerLimits(research),
+      maxTasks: research.limitWorkerStarts ? research.tasks : undefined,
+      unlimitedCoderSteps: !research.limitCoderSteps
+    },
     allowFork: research.allowFork,
     profiles,
     replaceBuiltInProfiles: true
@@ -375,6 +381,7 @@ function createAgentPolicy(
     inWorktree: sandboxPosture.inWorktree
   })
 
+  const subagents = buildSubagentPolicy(settings, effectiveSandboxMode, deniedReadPaths, context)
   const policy: TurnPolicy = {
     defaultSandboxMode: settings.defaultSandboxMode,
     defaultApprovalMode,
@@ -402,13 +409,13 @@ function createAgentPolicy(
         editPlan: { enabled: true }
       }
     })(),
-    subagents: buildSubagentPolicy(settings, effectiveSandboxMode, deniedReadPaths, context),
+    subagents,
     maxTotalWorkerTokens: research.workerTokens || undefined,
     maxConsecutiveResearchFailures: research.consecutiveFailures || undefined,
     researchLimits: {
       allowFork: research.allowFork,
       maxSteps: research.steps,
-      maxTasks: research.tasks,
+      maxTasks: subagents.turnLimits?.maxTasks,
       timeoutMs: research.timeout * 1000,
       instructions: research.roles.find((item) => item.id === research.selected)?.instructions
     },

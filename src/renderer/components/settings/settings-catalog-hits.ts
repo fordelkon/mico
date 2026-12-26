@@ -169,7 +169,7 @@ const settingsDeepHits = [
     page: 'agents',
     anchor: 'settings-agents-research',
     keywords:
-      'automatic delegation parallel workers shared context fork worker limits steps timeout'
+      'automatic delegation parallel workers shared context fork worker limits starts resumes per turn concurrency coder steps tool calls active time timeout'
   },
   {
     id: 'agents-profiles',

@@ -24,7 +24,9 @@ describe('createAgentPolicy', () => {
   it('user allows long assignments when scheduling a report, then short reads still fit', () => {
     const settings = AgentSettingsSchema.parse({ research: { steps: 64, timeout: 1_800 } })
     expect(reportWorkers(settings, 5, 180_000).enabled).toBe(false)
-    expect(reportWorkers(settings, 6, 180_000).turnLimits).toMatchObject({
+    const report = reportWorkers(settings, 6, 180_000)
+    expect(report.turnLimits?.unlimitedCoderSteps).toBeUndefined()
+    expect(report.turnLimits).toMatchObject({
       maxTasks: 1,
       maxSteps: 5,
       timeoutMs: 120_000
@@ -179,6 +181,7 @@ describe('createAgentPolicy', () => {
       },
       research: {
         enabled: true,
+        limitWorkerStarts: true,
         tasks: 2,
         workerTokens: 3000,
         consecutiveFailures: 1,
@@ -208,6 +211,7 @@ describe('createAgentPolicy', () => {
     expect(policy.subagents?.maxDelegationDepth).toBe(2)
     expect(policy.subagents?.maxActiveWorkers).toBe(8)
     expect(policy.subagents?.turnLimits).toEqual({
+      unlimitedCoderSteps: true,
       maxTasks: 2,
       maxSteps: 4,
       timeoutMs: 45_000,
@@ -250,6 +254,19 @@ describe('createAgentPolicy', () => {
           }
         : undefined
     )
+  })
+
+  it('user enables the coder step limit when starting a chat, then the selected worker ceiling applies to coders too', () => {
+    const settings = AgentSettingsSchema.parse({
+      research: { limitCoderSteps: true, steps: 3, timeout: 45 }
+    })
+    const policy = createAgentPolicy(settings, 'proj-1', { cwd: process.cwd() })
+    expect(policy.subagents?.turnLimits).toMatchObject({
+      unlimitedCoderSteps: false,
+      maxTasks: undefined,
+      maxSteps: 3,
+      timeoutMs: 45_000
+    })
   })
 
   it('user disables OS sandbox or omits workspace cwd when resolving turn policy, then writable coder profile is excluded', () => {

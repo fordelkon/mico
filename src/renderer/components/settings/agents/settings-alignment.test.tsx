@@ -243,11 +243,12 @@ describe('Settings alignment UI', () => {
       expect(
         await screen.findByText(backend === 'mxc' ? 'Isolated worktree' : 'Unavailable')
       ).toBeVisible()
-      expect(screen.getAllByText(/3 steps ·/)).toHaveLength(5)
+      expect(screen.getAllByText(/3 steps ·/)).toHaveLength(4)
+      expect(screen.getByText(/No default step or tool call limit ·/)).toBeVisible()
       expect(screen.queryByText(/10 steps ·/)).not.toBeInTheDocument()
       const limits = screen.getByRole('button', { name: /Worker limits/ })
       await userEvent.setup().click(limits)
-      expect(limits).toHaveTextContent(/3 steps, \d+s per worker/)
+      expect(limits).toHaveTextContent(/Up to 3 steps for read-only workers · \d+s active time/)
       expect(limits).toHaveTextContent('1 changed')
     }
   )
@@ -261,7 +262,12 @@ describe('Settings alignment UI', () => {
     })
     stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
     render(<AgentsSettings />)
-    await user.click(await screen.findByRole('button', { name: /Worker limits/ }))
+    const limits = await screen.findByRole('button', { name: /Worker limits/ })
+    const timeHelp = screen.getByText(/Workers stop when the task is done/)
+    expect(timeHelp).toBeVisible()
+    expect(timeHelp).toHaveTextContent('Waiting for approval pauses the timer.')
+    expect(timeHelp).toHaveTextContent('A wait request that times out does not cancel the worker.')
+    await user.click(limits)
     await user.click(screen.getByRole('button', { name: 'Use longer limits' }))
     expect(getState().agents.research).toMatchObject({
       steps: 24,
@@ -269,9 +275,68 @@ describe('Settings alignment UI', () => {
       tasks: 3,
       workerTokens: 90000
     })
-    expect(await screen.findByText(/24 steps · 600s ·/)).toBeVisible()
+    expect(await screen.findByText(/No default step or tool call limit · 600s ·/)).toBeVisible()
     expect(screen.getByText(/10 steps · 300s ·/)).toBeVisible()
+    expect(limits).toHaveTextContent('Up to 24 steps for read-only workers · 600s active time')
     expect(screen.queryByRole('button', { name: 'Use longer limits' })).not.toBeInTheDocument()
+  })
+
+  it('user enables Coder limits when using a saved step count, then reset removes the caps', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({ research: { steps: 17, timeout: 420 } })
+    })
+    stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
+    render(<AgentsSettings />)
+    const toggle = await screen.findByRole('switch', { name: 'Limit Coder steps and tool calls' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText('Steps per read-only worker')).toBeVisible()
+    expect(screen.getByText(/No default step or tool call limit · 420s/)).toBeVisible()
+    await user.click(toggle)
+    expect(getState().agents.research).toMatchObject({
+      limitCoderSteps: true,
+      steps: 17,
+      timeout: 420
+    })
+    expect(screen.getByText('Steps per worker')).toBeVisible()
+    expect(screen.getByText(/17 steps · 64 tool calls · 420s/)).toBeVisible()
+    expect(screen.getByText(/10 steps · 300s/)).toBeVisible()
+    const limits = screen.getByRole('button', { name: /Worker limits/ })
+    await user.click(limits)
+    expect(limits).toHaveTextContent('Up to 17 steps per worker · 420s active time')
+    expect(limits).toHaveTextContent('3 changed')
+    await user.click(limits)
+    await user.click(screen.getByRole('button', { name: 'Reset worker limits' }))
+    expect(getState().agents.research.limitCoderSteps).toBe(false)
+    expect(
+      screen.getByRole('switch', { name: 'Limit Coder steps and tool calls' })
+    ).not.toBeChecked()
+    expect(screen.getByText(/No default step or tool call limit · 600s/)).toBeVisible()
+  })
+
+  it('user enables a per-turn start limit when a previous value exists, then can edit or remove it', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({ research: { tasks: 3 } })
+    })
+    stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
+    render(<AgentsSettings />)
+    const toggle = await screen.findByRole('switch', { name: 'Limit worker starts per turn' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText(/Up to 8 workers can run at once/)).toBeVisible()
+    expect(screen.queryByLabelText('Starts per turn')).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(getState().agents.research).toMatchObject({ limitWorkerStarts: true, tasks: 3 })
+    const starts = screen.getByLabelText('Starts per turn')
+    await user.clear(starts)
+    await user.type(starts, '12{Enter}')
+    expect(getState().agents.research.tasks).toBe(12)
+    await user.click(toggle)
+    expect(getState().agents.research).toMatchObject({ limitWorkerStarts: false, tasks: 12 })
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Reset worker limits' }))
+    expect(getState().agents.research).toMatchObject({ limitWorkerStarts: false, tasks: 6 })
+    expect(screen.queryByLabelText('Starts per turn')).not.toBeInTheDocument()
   })
 
   it('user selects read-only access when MXC is available, then Coder still requires write access', async () => {

@@ -519,6 +519,7 @@ class SessionHost {
         options.getExtensionRunner ??
         (harnessCache && agentSettings ? () => harnessCache.getRunner(agentSettings()) : undefined),
       resolveTurnPolicy: (projectId, sessionId) => {
+        const network = networkSettings?.()
         const isScheduledReadonly =
           sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)
         const sessionMeta = sessionId ? this.readSessionMeta(sessionId) : null
@@ -540,6 +541,7 @@ class SessionHost {
         if (!agentSettings && !isScheduledReadonly) {
           const defaultSettings = AgentSettingsSchema.parse({})
           const minimalPolicy: ReturnType<NonNullable<CodingAgentOptions['resolveTurnPolicy']>> = {
+            ...network?.retry,
             approvalGrants: this.notifyingApprovalGrants
           }
           if (grantContext !== undefined) minimalPolicy.grantContext = grantContext
@@ -560,6 +562,7 @@ class SessionHost {
             buildDeniedReadPaths(userDataDir, []),
             {
               cwd: sessionMeta?.cwd,
+              network,
               worktrees: this.worktrees,
               getRootEvidence
             }
@@ -621,7 +624,7 @@ class SessionHost {
           desktop: desktopSettings?.(),
           getAgentSettings: agentSettings,
           workspace: workspaceSettings?.(),
-          network: networkSettings?.(),
+          network,
           userDataDir,
           cwd: sessionMeta?.cwd,
           worktrees: this.worktrees,
@@ -664,7 +667,7 @@ class SessionHost {
               (name) => !base.onlyBuiltInTools || base.onlyBuiltInTools.includes(name)
             ),
             codeMode: { loadout: 'off' },
-            subagents,
+            subagents: { ...subagents, ...network?.retry },
             delegateTask: undefined,
             disableResearch: !subagents.enabled,
             classifyPermission: undefined,
@@ -882,7 +885,8 @@ class SessionHost {
             )
           )
         : [],
-      hasHistory: history !== null
+      hasHistory: history !== null,
+      resumeUnavailableReason: history ? this.resumeUnavailableReason(input.sessionId) : undefined
     }
   }
 
@@ -969,6 +973,8 @@ class SessionHost {
 
   async resumeSubagent(input: AgentsResumeRequest): Promise<AgentsSteerResponse> {
     await this.requireOwnedSubagentRun(input.sessionId, input.runId)
+    const reason = this.resumeUnavailableReason(input.sessionId)
+    if (reason) throw new IpcError('UNAVAILABLE', reason)
     const outcome = await this.agent.controlSubagent({
       action: 'resume',
       sessionId: input.sessionId,
@@ -1525,6 +1531,17 @@ class SessionHost {
       throw new IpcError('NOT_FOUND', `Unknown subagent run "${runId}" for session "${sessionId}".`)
     }
     return run
+  }
+
+  private resumeUnavailableReason(sessionId: string): string | undefined {
+    const settings = this.getAgentSettings()
+    if (!settings.research.enabled || settings.toolAccess !== 'default') {
+      return 'Enable delegation and set available tools to Default to resume this agent.'
+    }
+    if (!this.agent.getSubagentCoordinator(sessionId)) {
+      return 'Send a message in the main chat to reconnect agents before resuming.'
+    }
+    return undefined
   }
 
   private async toSteerResponse(result: SubagentSendResult): Promise<AgentsSteerResponse> {

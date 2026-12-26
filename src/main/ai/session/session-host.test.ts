@@ -1,11 +1,18 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { computeArtifactHandle } from '@main/data/cas-blob-store'
 import {
+  ProviderError,
   providerFinish,
   type ChatProviderStreamInput,
   type ProviderStreamPart
 } from '@mico/ai-providers'
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/coding-agent'
 import type { SubagentStreamEvent } from '@mico/protocol'
 import {
@@ -14,6 +21,8 @@ import {
   TurnStreamEventSchema
 } from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
+import { AgentsGetRunDetailResponseSchema } from '@shared/ipc/schemas/agents'
+import { DEFAULT_TIMEOUTS } from '@shared/ipc/schemas/system-settings'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readUsage, SessionHost, type SessionHostOptions, WorktreeManager } from './index'
 import { SqliteSessionStore } from './sqlite-session-store'
@@ -1342,6 +1351,343 @@ describe('SessionHost', () => {
     } finally {
       await host.agent.drain()
       host.agent.dispose()
+    }
+  })
+
+  it.each([
+    { setting: 'off by default', research: {}, started: 7, assignments: 9, latest: 'Finding 9.' },
+    {
+      setting: 'set to six',
+      research: { limitWorkerStarts: true, tasks: 6 },
+      started: 6,
+      assignments: 6,
+      latest: 'Finding 1.'
+    }
+  ])(
+    'user launches workers when the start limit is $setting, then $assignments assignments run in the same turn',
+    async ({ research, started, assignments, latest }) => {
+      const { database } = await createSessionStore()
+      const parent = createFauxChatProvider({
+        responses: [
+          ...Array.from({ length: 7 }, (_, i) =>
+            fauxResponse([fauxToolCall('SpawnAgent', { task: `Check module ${i + 1}.` })])
+          ),
+          ...['Check the tests.', 'Verify the docs.'].map((message) =>
+            fauxResponse([fauxToolCall('SendAgent', { runId: 'run_1', message, wait: true })])
+          ),
+          fauxResponse('Done.')
+        ]
+      })
+      const worker = createFauxChatProvider({
+        responses: Array.from({ length: 9 }, (_, i) => fauxResponse(`Finding ${i + 1}.`))
+      })
+      let sequence = 0
+      const host = createHost({
+        database,
+        models: await createModels(() => parent),
+        agentSettings: () => AgentSettingsSchema.parse({ research }),
+        subagents: { provider: worker, createRunId: () => `run_${++sequence}` }
+      })
+      try {
+        const { id: sessionId } = host.sessions.createSession({
+          title: 'Worker starts',
+          defaultProfile: null,
+          projectId: 'project',
+          cwd: await createTemporaryWorkspace('mico-worker-starts-')
+        })
+        const events = await runTurn(host.agent, {
+          sessionId,
+          requestId: 'review',
+          userMessage: userMessage('Delegate a separate review for each module.')
+        })
+        expect(events.at(-1)?.type).toBe('finish')
+        expect(worker.getState().callCount).toBe(assignments)
+        const runs = await host.listSubagentRuns({ sessionId })
+        expect(runs).toHaveLength(started)
+        expect(runs.find((run) => run.runId === 'run_1')?.summary).toBe(latest)
+      } finally {
+        await host.dispose()
+      }
+    }
+  )
+
+  it('user delegates work when a background agent asks for direction, then the parent can answer before completion', async () => {
+    const { database } = await createSessionStore()
+    const cwd = await createTemporaryWorkspace('mico-worker-message-')
+    await writeFile(join(cwd, 'notes.txt'), 'Two entries.')
+    const runId = 'run_review'
+    const question = 'Which file should I check?'
+    const reply = 'Check notes.txt for the number of entries.'
+    const release = Promise.withResolvers<void>()
+    const wait = fauxToolCall('WaitAgents', { runIds: [runId], timeoutMs: 1_000 })
+    const parent = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('SpawnAgent', { task: 'Review the notes.', background: true })]),
+        fauxResponse([wait]),
+        fauxResponse([fauxToolCall('SendAgent', { runId, message: reply, wait: false })]),
+        () => {
+          release.resolve()
+          return fauxResponse([wait])
+        },
+        fauxResponse('Review complete.')
+      ]
+    })
+    const worker = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('MessageParent', { message: question })]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'notes.txt' })]),
+        fauxResponse('Found two entries.')
+      ]
+    })
+    const host = createHost({
+      database,
+      models: await createModels(() => parent),
+      agentSettings: () => AgentSettingsSchema.parse({}),
+      subagents: {
+        createRunId: () => runId,
+        provider: {
+          getModelCapabilities: async () => null,
+          stream: async (input) => {
+            // Keep the worker live until SendAgent settles. The next step applies the reply.
+            if (worker.getState().callCount === 1) await release.promise
+            return worker.stream(input)
+          }
+        }
+      }
+    })
+    try {
+      const { id: sessionId } = host.sessions.createSession({
+        title: 'Worker messages',
+        defaultProfile: null,
+        projectId: 'project',
+        cwd
+      })
+      const events = await runTurn(host.agent, {
+        sessionId,
+        requestId: 'review',
+        userMessage: userMessage('Delegate the notes review.')
+      })
+      expect(events.at(-1)?.type).toBe('finish')
+      const parentHistory = parent.getState().requests.at(-1)?.messages ?? []
+      const results = parentHistory.flatMap((item) => (item.role === 'tool' ? item.parts : []))
+      const waits = results.filter((part) => part.toolName === 'WaitAgents')
+      expect(JSON.parse(waits[0].output)).toMatchObject({
+        messages: [{ runId, message: question }],
+        pending: [{ runId, state: 'running' }],
+        completed: [],
+        timedOut: false
+      })
+      const delivery = results.find((part) => part.toolName === 'SendAgent')
+      expect(JSON.parse(delivery?.output ?? 'null')).toMatchObject({ runId, delivery: 'steered' })
+      const workerRequests = worker.getState().requests
+      expect(workerRequests[0].tools?.map((tool) => tool.name)).toContain('MessageParent')
+      const workerHistory = workerRequests.at(-1)?.messages ?? []
+      const replies = workerHistory.flatMap((item) =>
+        item.role === 'user' ? item.parts.filter((part) => part.text === reply) : []
+      )
+      expect(replies).toHaveLength(1)
+      expect(JSON.parse(waits[1].output)).toMatchObject({
+        pending: [],
+        completed: [{ runId, state: 'completed', summary: 'Found two entries.' }],
+        timedOut: false
+      })
+      expect(waits[1].output).not.toContain(question)
+    } finally {
+      release.resolve()
+      await host.agent.drain()
+      await host.dispose()
+    }
+  })
+
+  it.each([
+    { source: 'foreground report', background: false, call: undefined },
+    {
+      source: 'background file read',
+      background: true,
+      call: fauxToolCall('Read', { file_path: 'evidence.txt', limit: 800 })
+    },
+    {
+      source: 'background RunCode output',
+      background: true,
+      call: fauxToolCall('RunCode', {
+        code: 'return (await tools.read({ file_path: "evidence.txt", limit: 800 })).content;'
+      })
+    }
+  ])(
+    'user delegates a task when the $source exceeds 8 KiB, then the full result stays available under the parent turn',
+    async ({ background, call }) => {
+      const { database, runtime } = await createSessionStore()
+      const cwd = await createTemporaryWorkspace('mico-worker-artifact-')
+      const content = 'Evidence in the workspace.\n'.repeat(700) + 'End of evidence.'
+      await writeFile(join(cwd, 'evidence.txt'), content)
+      const parent = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('SpawnAgent', { task: 'Review evidence.', background })]),
+          fauxResponse('Done.')
+        ]
+      })
+      const worker = createFauxChatProvider({
+        responses: call
+          ? [fauxResponse([call]), fauxResponse('Read the file.')]
+          : [fauxResponse(content)]
+      })
+      const release = Promise.withResolvers<void>()
+      const host = createHost({
+        database,
+        models: await createModels(() => parent),
+        subagents: {
+          provider: {
+            getModelCapabilities: async () => null,
+            stream: async (input) => {
+              if (background) await release.promise
+              return worker.stream(input)
+            }
+          }
+        }
+      })
+      const { id: sessionId } = host.sessions.createSession({
+        title: 'Worker evidence',
+        defaultProfile: null,
+        projectId: 'project',
+        cwd
+      })
+      try {
+        const events = await runTurn(host.agent, {
+          sessionId,
+          requestId: 'review',
+          userMessage: userMessage('Delegate the evidence review.')
+        })
+        expect(events.at(-1)?.type).toBe('finish')
+        const [{ runId }] = await host.listSubagentRuns({ sessionId })
+        release.resolve()
+        await host.agent.getSubagentCoordinator(sessionId)?.wait({ runIds: [runId] })
+        const [run] = await host.listSubagentRuns({ sessionId })
+        expect(run.error).toBeUndefined()
+        expect(run.state).toBe('completed')
+        const handle = computeArtifactHandle(content)
+        const link = database.connection
+          .prepare<[string, string], { run_id: string; tool_name: string }>(
+            'SELECT run_id, tool_name FROM artifact_run_links WHERE session_id = ? AND handle = ?'
+          )
+          .get(sessionId, handle)
+        expect(link).toEqual({ run_id: run.parentRunId, tool_name: call?.toolName ?? 'SpawnAgent' })
+        expect(runtime.getObservationBackingStore(sessionId).get(handle)).toBe(content)
+      } finally {
+        release.resolve()
+        await host.agent.drain()
+        await host.dispose()
+      }
+    }
+  )
+
+  it.each([
+    { maxAttempts: 1, state: 'failed', retries: [] },
+    {
+      maxAttempts: 3,
+      state: 'completed',
+      retries: [fauxError(new ProviderError('rate_limit')), fauxResponse('Worker report.')]
+    }
+  ])(
+    'user sets the attempt limit to $maxAttempts when a worker loses its connection, then the worker reports $state',
+    async ({ maxAttempts, state, retries }) => {
+      const { database } = await createSessionStore()
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('SpawnAgent', { task: 'Inspect the project.' })]),
+          fauxError(new ProviderError('transport')),
+          ...retries,
+          fauxResponse('Done.')
+        ]
+      })
+      const host = createHost({
+        database,
+        models: await createModels(() => provider),
+        agentSettings: () => AgentSettingsSchema.parse({}),
+        networkSettings: () => ({ ...DEFAULT_TIMEOUTS, retry: { maxAttempts, retryDelayMs: 0 } })
+      })
+      try {
+        const { id: sessionId } = host.sessions.createSession({
+          title: 'Retry limits',
+          defaultProfile: null,
+          projectId: 'project',
+          cwd: await createTemporaryWorkspace('mico-worker-retry-')
+        })
+        const events = await runTurn(host.agent, {
+          sessionId,
+          requestId: 'inspect',
+          userMessage: userMessage('Delegate an inspection.')
+        })
+        expect(events.at(-1)?.type).toBe('finish')
+        expect(await host.listSubagentRuns({ sessionId })).toMatchObject([{ state }])
+        expect(provider.getState().callCount).toBe(2 + maxAttempts)
+      } finally {
+        await host.dispose()
+      }
+    }
+  )
+
+  it('user reopens a worker when the app restarts, then history stays visible and a new chat turn restores resume', async () => {
+    const { database } = await createSessionStore()
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('SpawnAgent', { task: 'Inspect the project.' })]),
+        fauxResponse('Initial report.'),
+        fauxResponse('Done.'),
+        fauxResponse('Ready.'),
+        fauxResponse('Updated report.')
+      ]
+    })
+    const models = await createModels(() => provider)
+    const host = createHost({ database, models })
+    const { id: sessionId } = host.sessions.createSession({
+      title: 'Worker history',
+      defaultProfile: null,
+      projectId: 'project',
+      cwd: await createTemporaryWorkspace('mico-worker-reopen-')
+    })
+    try {
+      await runTurn(host.agent, {
+        sessionId,
+        requestId: 'inspect',
+        userMessage: userMessage('Delegate an inspection.')
+      })
+    } finally {
+      await host.dispose()
+    }
+    let settings = AgentSettingsSchema.parse({})
+    const reopened = createHost({ database, models, agentSettings: () => settings })
+    try {
+      const [{ runId }] = await reopened.listSubagentRuns({ sessionId })
+      const request = { sessionId, runId }
+      const detail = AgentsGetRunDetailResponseSchema.parse(
+        await reopened.getSubagentRunDetail(request)
+      )
+      expect(detail.hasHistory).toBe(true)
+      expect(detail.transcript).toContainEqual({ kind: 'text', text: 'Initial report.' })
+      expect(detail.resumeUnavailableReason).toMatch(/main chat/i)
+      const followUp = { ...request, message: 'Update the report.', wait: true }
+      await expect(reopened.resumeSubagent(followUp)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        message: detail.resumeUnavailableReason
+      })
+      await runTurn(reopened.agent, {
+        sessionId,
+        requestId: 'continue',
+        userMessage: userMessage('Continue.')
+      })
+      expect((await reopened.getSubagentRunDetail(request)).resumeUnavailableReason).toBeUndefined()
+      expect(await reopened.resumeSubagent(followUp)).toMatchObject({
+        delivery: 'resumed',
+        state: 'completed',
+        summary: 'Updated report.'
+      })
+      settings = { ...settings, toolAccess: 'none' }
+      await expect(reopened.resumeSubagent(followUp)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        message: expect.stringContaining('Default')
+      })
+    } finally {
+      await reopened.dispose()
     }
   })
 

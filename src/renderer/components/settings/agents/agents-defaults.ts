@@ -10,7 +10,7 @@ import type { SegmentedOption } from '../settings-controls'
 
 type ResearchSettings = AgentSettings['research']
 type ExecutionLimitKey = 'maxSteps' | 'maxTools' | 'maxMinutes'
-type ResearchLimitKey = 'tasks' | 'steps' | 'timeout' | 'workerTokens' | 'consecutiveFailures'
+type ResearchLimitKey = 'steps' | 'timeout' | 'workerTokens' | 'consecutiveFailures'
 
 interface LimitSpec<K extends string> {
   key: K
@@ -64,6 +64,27 @@ const EXECUTION_LIMITS: readonly LimitSpec<ExecutionLimitKey>[] = [
 
 const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
+    key: 'steps',
+    label: 'Steps per worker',
+    tooltip:
+      'Role and assignment limits can be lower. A final report may use one extra step without tools.',
+    min: 2,
+    max: MAX_SUBAGENT_STEPS,
+    step: 1,
+    unit: 'steps'
+  },
+  {
+    key: 'timeout',
+    label: 'Active time per worker',
+    tooltip:
+      'Workers stop when the task is done. Waiting for approval pauses the timer. A wait request that times out does not cancel the worker.',
+    min: 5,
+    max: MAX_SUBAGENT_TIMEOUT_SECONDS,
+    step: 5,
+    coarseStep: 60,
+    unit: 'sec'
+  },
+  {
     key: 'workerTokens',
     label: 'Research token budget',
     tooltip:
@@ -81,34 +102,6 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
     max: 6,
     step: 1,
     unit: 'failures'
-  },
-  {
-    key: 'tasks',
-    label: 'Workers per turn',
-    tooltip: 'Limit starts and resumes across all delegations in a turn, including nested workers.',
-    min: 1,
-    max: 6,
-    step: 1,
-    unit: 'workers'
-  },
-  {
-    key: 'steps',
-    label: 'Steps per worker',
-    tooltip: 'Role limits can be lower. A final report may use one extra step without tools.',
-    min: 2,
-    max: MAX_SUBAGENT_STEPS,
-    step: 1,
-    unit: 'steps'
-  },
-  {
-    key: 'timeout',
-    label: 'Seconds per worker',
-    tooltip: 'Limit active time per assignment. Waiting for approval pauses the timer.',
-    min: 5,
-    max: MAX_SUBAGENT_TIMEOUT_SECONDS,
-    step: 5,
-    coarseStep: 60,
-    unit: 'sec'
   }
 ]
 

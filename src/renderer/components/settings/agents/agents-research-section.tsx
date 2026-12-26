@@ -1,3 +1,4 @@
+import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS } from '@mico/protocol'
 import { Button, Toggle } from '@mico/ui'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import * as React from 'react'
@@ -58,17 +59,28 @@ function ResearchLimitsDisclosure({
   saving: boolean
   onSave: (next: Partial<ResearchSettings>) => Promise<boolean>
 }): React.JSX.Element {
-  const customizedCount = RESEARCH_LIMITS.filter(
-    ({ key }) => research[key] !== DEFAULT_AGENTS.research[key]
-  ).length
+  const startsId = React.useId()
+  const coderStepsId = React.useId()
+  const defaults = DEFAULT_AGENTS.research
+  const customizedCount =
+    RESEARCH_LIMITS.filter(({ key }) => research[key] !== defaults[key]).length +
+    Number(research.tasks !== defaults.tasks) +
+    Number(research.limitWorkerStarts !== defaults.limitWorkerStarts) +
+    Number(research.limitCoderSteps !== defaults.limitCoderSteps)
+  const stepScope = research.limitCoderSteps ? 'per worker' : 'for read-only workers'
+  const startLimit = research.limitWorkerStarts
+    ? `${research.tasks} ${research.tasks === 1 ? 'start' : 'starts'} per turn`
+    : 'No per-turn cap on starts'
 
   const handleResetDefaults = (): void => {
     void onSave({
-      workerTokens: DEFAULT_AGENTS.research.workerTokens,
-      consecutiveFailures: DEFAULT_AGENTS.research.consecutiveFailures,
-      tasks: DEFAULT_AGENTS.research.tasks,
-      steps: DEFAULT_AGENTS.research.steps,
-      timeout: DEFAULT_AGENTS.research.timeout
+      workerTokens: defaults.workerTokens,
+      consecutiveFailures: defaults.consecutiveFailures,
+      limitWorkerStarts: defaults.limitWorkerStarts,
+      tasks: defaults.tasks,
+      limitCoderSteps: defaults.limitCoderSteps,
+      steps: defaults.steps,
+      timeout: defaults.timeout
     })
   }
 
@@ -79,15 +91,61 @@ function ResearchLimitsDisclosure({
       onReset={handleResetDefaults}
       resetDisabled={saving}
       resetLabel="Reset worker limits"
-      summary={`${research.steps} steps, ${research.timeout}s per worker`}
+      summary={`${startLimit} · Up to ${research.steps} steps ${stepScope} · ${research.timeout}s active time`}
       title="Worker limits"
     >
+      <SettingsRow
+        title="Limit worker starts per turn"
+        htmlFor={startsId}
+        help={`Up to ${DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS} workers can run at once. Turn this on to cap total starts and resumes, including nested workers.`}
+      >
+        {research.limitWorkerStarts && (
+          <SettingsNumberInput
+            aria-label="Starts per turn"
+            disabled={saving}
+            min={1}
+            max={500}
+            invalidMessage="Enter 1 to 500 starts."
+            coarseStep={10}
+            step={1}
+            unit="starts"
+            value={research.tasks}
+            onCommit={(tasks) => (tasks === null ? undefined : onSave({ tasks }))}
+          />
+        )}
+        <Toggle
+          aria-label="Limit worker starts per turn"
+          checked={research.limitWorkerStarts}
+          disabled={saving}
+          id={startsId}
+          ink={false}
+          onCheckedChange={(limitWorkerStarts) => void onSave({ limitWorkerStarts })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Limit Coder steps and tool calls"
+        htmlFor={coderStepsId}
+        help="Turn on to apply the worker step limit and Coder’s tool call limit. Active time, token budgets and limits set for individual assignments always apply."
+      >
+        <Toggle
+          aria-label="Limit Coder steps and tool calls"
+          checked={research.limitCoderSteps}
+          disabled={saving}
+          id={coderStepsId}
+          ink={false}
+          onCheckedChange={(limitCoderSteps) => void onSave({ limitCoderSteps })}
+        />
+      </SettingsRow>
       {RESEARCH_LIMITS.map((spec) => (
         <ResearchLimitRow
           disabled={saving}
           key={spec.key}
           onCommit={(nextValue) => onSave({ [spec.key]: nextValue })}
-          spec={spec}
+          spec={
+            spec.key === 'steps' && !research.limitCoderSteps
+              ? { ...spec, label: 'Steps per read-only worker' }
+              : spec
+          }
           value={research[spec.key]}
         />
       ))}
@@ -188,7 +246,7 @@ function ResearchWorkersSection({
           {research.steps === 5 && research.timeout === 120 && (
             <SettingsRow
               title="Longer assignments"
-              description={`Raise the limits from 5 steps and 120s to ${DEFAULT_AGENTS.research.steps} steps and ${DEFAULT_AGENTS.research.timeout}s. Workers may use more tokens.`}
+              description={`Raise active time to ${DEFAULT_AGENTS.research.timeout}s and the step limit to ${DEFAULT_AGENTS.research.steps} for ${research.limitCoderSteps ? 'all workers' : 'read-only workers'}. Workers may use more tokens.`}
             >
               <Button
                 disabled={saving}

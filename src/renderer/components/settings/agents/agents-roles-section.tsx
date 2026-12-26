@@ -308,6 +308,12 @@ function BuiltInRoleRow({
 }): React.JSX.Element {
   const isWritable = hasMutatingSubagentTool(profile.allowedTools)
   const { maxSteps, timeoutMs } = resolveDesktopWorkerLimits(profile, research)
+  const stepLimit =
+    profile.id !== 'coder'
+      ? `${maxSteps} steps`
+      : research.limitCoderSteps
+        ? `${maxSteps} steps · ${profile.maxToolCalls} tool calls`
+        : 'No default step or tool call limit'
   const tokenBudget = profile.maxInputTokens.toLocaleString('en-US')
 
   return (
@@ -335,7 +341,7 @@ function BuiltInRoleRow({
             )}
           </Badge>
           <span className="ml-auto text-xs text-text-secondary tabular-nums">
-            {maxSteps} steps · {timeoutMs / 1000}s · {tokenBudget} input tokens
+            {stepLimit} · {timeoutMs / 1000}s · {tokenBudget} input tokens
           </span>
         </div>
         <p className="text-[12.5px] leading-relaxed text-text-secondary">{profile.description}</p>
