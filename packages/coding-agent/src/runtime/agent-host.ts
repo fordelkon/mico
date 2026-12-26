@@ -14,6 +14,7 @@ import type {
   ExecutionProfileSnapshot,
   PermissionMode,
   SteeringReceipt,
+  SubagentStreamEvent,
   TurnStartRequest,
   TurnStreamEvent
 } from '@mico/protocol'
@@ -28,7 +29,12 @@ import type {
   ToolCallPredicate
 } from '../tools/active-tools'
 import { type WorkspaceSnapshotRecord, WorkspaceSnapshotStore } from '../workspace/snapshot'
-import { CodingAgent, type CodingAgentOptions } from './coding-agent'
+import {
+  CodingAgent,
+  type CodingAgentOptions,
+  type SubagentControlRequest,
+  type SubagentControlResult
+} from './coding-agent'
 import {
   type CompactionAcceptedDetails,
   CompactionRefused,
@@ -104,6 +110,9 @@ type AgentHostCommand =
       readonly sessionId: string
       readonly thinkingEffort: ExecutionProfileSnapshot['thinkingEffort']
     }
+  | ({
+      readonly type: 'subagent.control'
+    } & SubagentControlRequest)
 
 type AgentHostSubmitResult =
   | { readonly type: 'turn.started'; readonly sessionId: string; readonly requestId: string }
@@ -111,6 +120,7 @@ type AgentHostSubmitResult =
   | { readonly type: 'turn.aborted'; readonly requestId: string }
   | { readonly type: 'session.compacted'; readonly outcome: SessionCompactionOutcome }
   | { readonly type: 'session.compact_cancelled'; readonly sessionId: string }
+  | { readonly type: 'subagent.controlled'; readonly outcome: SubagentControlResult }
   | { readonly type: 'ok' }
 
 type AgentHostEvent =
@@ -129,6 +139,13 @@ type AgentHostEvent =
       readonly sessionId: string
       readonly requestId: string
       readonly event: AgentEvent
+    }
+  | {
+      readonly seq: number
+      readonly timestamp: number
+      readonly type: 'subagent.event'
+      readonly sessionId: string
+      readonly event: SubagentStreamEvent
     }
   | {
       readonly seq: number
@@ -372,6 +389,16 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
     })
   }
 
+  const unsubscribeSubagentEvents = agent.subscribeSubagentEvents((sessionId, event) => {
+    emitHostEvent({
+      seq: nextSeq(),
+      timestamp: now(),
+      type: 'subagent.event',
+      sessionId,
+      event
+    })
+  })
+
   const ensureMemoryStore = (): InMemorySessionStore => {
     if (!memoryStore) {
       throw new Error(
@@ -510,6 +537,12 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
         case 'session.set_thinking': {
           agent.setSessionThinkingEffort(command.sessionId, command.thinkingEffort)
           return { type: 'ok' }
+        }
+
+        case 'subagent.control': {
+          const { type: _type, ...controlRequest } = command
+          const outcome = await agent.controlSubagent(controlRequest)
+          return { type: 'subagent.controlled', outcome }
         }
       }
     },
@@ -1102,6 +1135,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
       try {
         await agent.drain()
       } finally {
+        unsubscribeSubagentEvents()
         agent.dispose()
         emitHostEvent({
           seq: nextSeq(),

@@ -1,30 +1,100 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import type { ChatProvider, ModelReasoningCapabilities } from '@mico/ai-providers'
 import type {
+  CodeModeExecutionEvent,
   ExecutionProfileSnapshot,
   SteeringReceipt,
+  SubagentRunRecord,
+  SubagentStreamEvent,
   TurnStartRequest,
   TurnSteerRequest,
   TurnStreamEvent
 } from '@mico/protocol'
+import type { SubagentCoordinator } from '../agents/orchestration'
 import { createLazyExtensionRunner } from '../extensions/runner'
-import type { SessionStore } from '../ports'
 import { SessionModelProfile, type SessionModels } from '../models/model-profile'
+import type { ModelSelection } from '../models/model-selection'
+import type {
+  DiscardWorktreeResult,
+  InspectWorktreeDiffRequest,
+  ListSubagentRunsFilter,
+  MergeWorktreeResult,
+  SessionStore,
+  SubagentRunStorePort,
+  SubagentSendResult,
+  SubagentStopResult,
+  SubagentWorktreeDiffResult
+} from '../ports'
 import type {
   McpAnnotationGate,
   McpToolAnnotationLookup,
   SetActiveToolsOptions,
   ToolCallPredicate
 } from '../tools/active-tools'
-import { TurnExecutor, type TurnExecutionHooks, type TurnExecutorOptions } from './turn/executor'
-import { SessionRuntime } from './session-runtime'
 import {
-  SessionCompactor,
   type CompactionOptions,
-  type SessionCompactionOutcome
+  type SessionCompactionOutcome,
+  SessionCompactor
 } from './compaction/compactor'
+import { SessionRuntime } from './session-runtime'
 import type { SessionTitleUpdate } from './title-generator'
-import type { ModelSelection } from '../models/model-selection'
+import { type TurnExecutionHooks, TurnExecutor, type TurnExecutorOptions } from './turn/executor'
+
+type SubagentControlAction =
+  'steer' | 'wrap_up' | 'abort' | 'resume' | 'merge_worktree' | 'discard_worktree'
+
+type SubagentControlRequest =
+  | {
+      readonly action: 'steer'
+      readonly sessionId: string
+      readonly runId: string
+      readonly message: string
+      readonly wait?: boolean
+      readonly timeoutMs?: number
+    }
+  | {
+      readonly action: 'resume'
+      readonly sessionId: string
+      readonly runId: string
+      readonly message: string
+      readonly wait?: boolean
+      readonly timeoutMs?: number
+    }
+  | {
+      readonly action: 'wrap_up'
+      readonly sessionId: string
+      readonly runId: string
+      readonly reason?: string
+      readonly discardWorktree?: boolean
+    }
+  | {
+      readonly action: 'abort'
+      readonly sessionId: string
+      readonly runId: string
+      readonly reason?: string
+      readonly discardWorktree?: boolean
+    }
+  | {
+      readonly action: 'merge_worktree'
+      readonly sessionId: string
+      readonly runId: string
+      readonly verifyCommand?: string
+      readonly requiredChecks?: readonly string[]
+    }
+  | {
+      readonly action: 'discard_worktree'
+      readonly sessionId: string
+      readonly runId: string
+      readonly reason?: string
+    }
+
+type SubagentControlResult =
+  | { readonly action: 'steer'; readonly result: SubagentSendResult }
+  | { readonly action: 'resume'; readonly result: SubagentSendResult }
+  | { readonly action: 'wrap_up'; readonly result: SubagentStopResult }
+  | { readonly action: 'abort'; readonly result: SubagentStopResult }
+  | { readonly action: 'merge_worktree'; readonly result: MergeWorktreeResult }
+  | { readonly action: 'discard_worktree'; readonly result: DiscardWorktreeResult }
 
 interface CodingAgentOptions
   extends Omit<TurnExecutorOptions, 'runtime' | 'profiles' | 'compactor' | 'getSessionState'> {
@@ -34,12 +104,19 @@ interface CodingAgentOptions
   maxSummaryChars?: number
 }
 
-/** Coordinates session admission, active turns, summaries, and graceful shutdown. */
+/** Coordinates session admission, active turns, multi-agent orchestration, summaries, and graceful shutdown. */
 class CodingAgent {
+  private readonly runtimeStore: SessionStore
   private readonly profiles: SessionModelProfile
   private readonly executor: TurnExecutor
   private readonly compactor: SessionCompactor
   private readonly sessionStates = new SessionRuntime()
+  private readonly subagentEventListeners = new Set<
+    (sessionId: string, event: SubagentStreamEvent) => void
+  >()
+  private readonly codeModeEventListeners = new Set<
+    (sessionId: string, event: CodeModeExecutionEvent) => void
+  >()
 
   constructor({
     runtime,
@@ -47,8 +124,11 @@ class CodingAgent {
     maxSummaryChars,
     resolveCompactionModel,
     getExtensionRunner: customGetExtensionRunner,
+    onSubagentEvent: upstreamOnSubagentEvent,
+    onCodeModeEvent: upstreamOnCodeModeEvent,
     ...options
   }: CodingAgentOptions) {
+    this.runtimeStore = runtime
     const extensionOptions =
       options.onExtensionError !== undefined || options.extensionHookTimeoutMs !== undefined
         ? {
@@ -87,8 +167,147 @@ class CodingAgent {
       profiles: this.profiles,
       compactor: this.compactor,
       getExtensionRunner,
-      getSessionState: (sessionId) => this.sessionStates.forTurn(sessionId)
+      getSessionState: (sessionId) => this.sessionStates.forTurn(sessionId),
+      onSubagentEvent: (sessionId, event) => {
+        if (upstreamOnSubagentEvent) {
+          try {
+            upstreamOnSubagentEvent(sessionId, event)
+          } catch {
+            // Observer failures must never disrupt subagent execution.
+          }
+        }
+        for (const listener of this.subagentEventListeners) {
+          try {
+            listener(sessionId, event)
+          } catch {
+            // Observer failures must never disrupt subagent execution.
+          }
+        }
+      },
+      onCodeModeEvent: (sessionId, event) => {
+        if (upstreamOnCodeModeEvent) {
+          try {
+            upstreamOnCodeModeEvent(sessionId, event)
+          } catch {
+            // Observer failures must never disrupt Code Mode execution.
+          }
+        }
+        for (const listener of this.codeModeEventListeners) {
+          try {
+            listener(sessionId, event)
+          } catch {
+            // Observer failures must never disrupt Code Mode execution.
+          }
+        }
+      }
     })
+  }
+
+  subscribeCodeModeEvents(
+    listener: (sessionId: string, event: CodeModeExecutionEvent) => void
+  ): () => void {
+    this.codeModeEventListeners.add(listener)
+    return () => {
+      this.codeModeEventListeners.delete(listener)
+    }
+  }
+
+  subscribeSubagentEvents(
+    listener: (sessionId: string, event: SubagentStreamEvent) => void
+  ): () => void {
+    this.subagentEventListeners.add(listener)
+    return () => {
+      this.subagentEventListeners.delete(listener)
+    }
+  }
+
+  getSubagentCoordinator(sessionId: string): SubagentCoordinator | undefined {
+    return this.sessionStates.getSubagentCoordinator(sessionId)
+  }
+
+  getSubagentRunStore(sessionId: string): SubagentRunStorePort | undefined {
+    return this.sessionStates.get(sessionId)?.subagentRunStore ?? this.runtimeStore.subagentRuns
+  }
+
+  async listSubagentRuns(
+    sessionId: string,
+    filter?: Omit<ListSubagentRunsFilter, 'sessionId'>
+  ): Promise<readonly SubagentRunRecord[]> {
+    const coordinator = this.getSubagentCoordinator(sessionId)
+    if (coordinator) {
+      return coordinator.list({ ...filter, sessionId })
+    }
+    const runStore = this.getSubagentRunStore(sessionId)
+    if (!runStore) return []
+    return runStore.listRuns({ ...filter, sessionId })
+  }
+
+  promoteSubagentToBackground(sessionId: string, runId: string): boolean {
+    const coordinator = this.getSubagentCoordinator(sessionId)
+    if (!coordinator) return false
+    return coordinator.promoteToBackground(runId)
+  }
+
+  async inspectSubagentWorktreeDiff(
+    sessionId: string,
+    runId: string,
+    options?: InspectWorktreeDiffRequest
+  ): Promise<SubagentWorktreeDiffResult> {
+    const coordinator = this.requireSubagentCoordinator(sessionId)
+    return coordinator.inspectWorktreeDiff(runId, options)
+  }
+
+  async controlSubagent(request: SubagentControlRequest): Promise<SubagentControlResult> {
+    const coordinator = this.requireSubagentCoordinator(request.sessionId)
+    switch (request.action) {
+      case 'steer': {
+        const result = await coordinator.send({
+          runId: request.runId,
+          message: request.message,
+          wait: request.wait ?? false,
+          timeoutMs: request.timeoutMs
+        })
+        return { action: 'steer', result }
+      }
+      case 'resume': {
+        const result = await coordinator.send({
+          runId: request.runId,
+          message: request.message,
+          wait: request.wait,
+          timeoutMs: request.timeoutMs
+        })
+        return { action: 'resume', result }
+      }
+      case 'wrap_up': {
+        const result = await coordinator.stop({
+          runId: request.runId,
+          mode: 'wrap_up',
+          reason: request.reason,
+          discardWorktree: request.discardWorktree
+        })
+        return { action: 'wrap_up', result }
+      }
+      case 'abort': {
+        const result = await coordinator.stop({
+          runId: request.runId,
+          mode: 'abort',
+          reason: request.reason,
+          discardWorktree: request.discardWorktree
+        })
+        return { action: 'abort', result }
+      }
+      case 'merge_worktree': {
+        const result = await coordinator.mergeWorktree(request.runId, {
+          verifyCommand: request.verifyCommand,
+          requiredChecks: request.requiredChecks
+        })
+        return { action: 'merge_worktree', result }
+      }
+      case 'discard_worktree': {
+        const result = await coordinator.discardWorktree(request.runId, request.reason)
+        return { action: 'discard_worktree', result }
+      }
+    }
   }
 
   clearSessionState(sessionId: string): void {
@@ -215,20 +434,25 @@ class CodingAgent {
     this.stopCompactions()
   }
 
-  /** Stops turns and settles all persistence before storage can close. */
+  /** Stops turns, drains all active subagent coordinators, and settles persistence before storage closes. */
   async drain(timeoutMs?: number): Promise<void> {
+    const subagentDrain = this.sessionStates.drainAllSubagents('CodingAgent drained.')
     try {
       this.executor.dispose()
     } finally {
       try {
         await this.executor.drain(timeoutMs)
       } finally {
-        await this.compactor.drain()
+        try {
+          await this.compactor.drain()
+        } finally {
+          await subagentDrain
+        }
       }
     }
   }
 
-  /** Idempotent cancellation of both work owners; drain settles their writes. */
+  /** Idempotent cancellation of foreground turns, compactions, and active subagent coordinators. */
   dispose(): void {
     try {
       this.executor.dispose()
@@ -236,11 +460,26 @@ class CodingAgent {
       try {
         this.compactor.dispose()
       } finally {
+        this.subagentEventListeners.clear()
+        this.codeModeEventListeners.clear()
         this.sessionStates.clear()
       }
     }
   }
+
+  private requireSubagentCoordinator(sessionId: string): SubagentCoordinator {
+    const coordinator = this.getSubagentCoordinator(sessionId)
+    if (!coordinator) {
+      throw new Error(`No active subagent coordinator for session "${sessionId}".`)
+    }
+    return coordinator
+  }
 }
 
 export { CodingAgent }
-export type { CodingAgentOptions }
+export type {
+  CodingAgentOptions,
+  SubagentControlAction,
+  SubagentControlRequest,
+  SubagentControlResult
+}

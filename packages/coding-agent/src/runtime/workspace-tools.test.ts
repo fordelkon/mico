@@ -4,7 +4,9 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import type { CodeModeExecutionEvent } from '@mico/protocol'
 import { TurnObservations } from '../context/observations'
+import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import {
   FileContentTracker,
@@ -16,7 +18,7 @@ import type { McpTool } from '../tools/mcp-tools'
 import type { ClassifyPermissionFn } from '../governance/policy'
 import { createInMemoryTaskGraphStore } from '../tools/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
-import type { ProgramTaintSummary } from '../tools/code-mode/tool-program'
+import { createInMemoryCodeModeStore } from './session-runtime'
 import { createWorkspaceTools } from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
@@ -194,12 +196,13 @@ describe('createWorkspaceTools', () => {
     expect(observations.get(parsedMcp.handle)).toBe(bigMcpPayload)
   })
 
-  it('user enables RunToolProgram ecosystem, RunCodeProgram, DelegateTask, and TaskGraph when creating tools, then all wire end-to-end', async () => {
+  it('user enables RunCode hybrid and code-only loadouts, subagent tools, and TaskGraph when creating tools, then all wire end-to-end', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-tier23-')
     await writeFile(join(cwd, 'alpha.txt'), 'alpha-secret-token\n', 'utf8')
     const observations = new TurnObservations()
     const taskGraphStore = createInMemoryTaskGraphStore()
-    const observedTaints: ProgramTaintSummary[] = []
+    const observedTaints: IfcTaintFlags[] = []
+    const codeModeEvents: CodeModeExecutionEvent[] = []
     const readOnlyMcp: McpTool = {
       serverId: '22222222-2222-4222-8222-222222222222',
       serverName: 'ext-docs',
@@ -216,7 +219,10 @@ describe('createWorkspaceTools', () => {
       call: async () => JSON.stringify({ spec: 'v2-contract' })
     }
     const subagentProvider = createFauxChatProvider({
-      responses: [fauxResponse('Explorer verified alpha.txt.')]
+      responses: [
+        fauxResponse('Explorer verified alpha.txt.'),
+        fauxResponse('Code Mode spawned explorer cleanly.')
+      ]
     })
 
     const registry = createWorkspaceTools(cwd, {
@@ -224,9 +230,11 @@ describe('createWorkspaceTools', () => {
       observations,
       mcpTools: [readOnlyMcp],
       taskGraphStore,
-      codeMode: { enabled: true },
-      delegateTask: {
-        enabled: true,
+      codeMode: {
+        loadout: 'hybrid',
+        onCodeModeEvent: (event) => codeModeEvents.push(event)
+      },
+      subagents: {
         provider: subagentProvider
       },
       onProgramTaintObserved: (summary) => observedTaints.push(summary),
@@ -234,51 +242,38 @@ describe('createWorkspaceTools', () => {
     })
 
     const toolNames = registry.definitions.map((tool) => tool.name)
-    expect(toolNames).toContain('RunToolProgram')
-    expect(toolNames).toContain('RunCodeProgram')
+    expect(toolNames).toContain('RunCode')
+    expect(toolNames).toContain('PlanEdits')
+    expect(toolNames).toContain('ApplyEditPlan')
     expect(toolNames).toContain('ReadTaskGraph')
     expect(toolNames).toContain('UpdateTaskGraph')
-    expect(toolNames).toContain('DelegateTask')
+    expect(toolNames).toContain('SpawnAgent')
+    expect(toolNames).toContain('SendAgent')
+    expect(toolNames).toContain('WaitAgents')
+    expect(toolNames).toContain('StopAgent')
+    expect(toolNames).not.toContain('RunToolProgram')
+    expect(toolNames).not.toContain('RunCodeProgram')
+    expect(toolNames).not.toContain('DelegateResearch')
+    expect(toolNames).not.toContain('DelegateTask')
 
     const signal = new AbortController().signal
 
-    // 1. RunToolProgram read-only ecosystem: Read + read-only idempotent CallMcpTool + taint sync.
-    const progExec = await registry.execute(
-      {
-        toolName: 'RunToolProgram',
-        toolCallId: 'prog-1',
-        input: {
-          steps: [
-            { tool: 'Read', input: { file_path: 'alpha.txt' } },
-            {
-              tool: 'CallMcpTool',
-              input: {
-                serverId: readOnlyMcp.serverId,
-                tool: readOnlyMcp.name,
-                arguments: { topic: 'v2' }
-              }
-            }
-          ]
-        }
-      },
-      signal
-    )
-    expect(progExec.result.isError).toBe(false)
-    expect(progExec.result.output).toContain('v2-contract')
-    expect(observedTaints.at(-1)).toEqual({
-      privateDataRead: true,
-      untrustedExternalIngested: true
-    })
-
-    // 2. RunCodeProgram executes inside QuickJS-WASM and calls ws.read through ToolRegistry.
+    // 1. RunCode executes in QuickJS Worker calling tools.read, mcp.ext_docs.get_spec, store.set, and agents.list.
     const codeExec = await registry.execute(
       {
-        toolName: 'RunCodeProgram',
+        toolName: 'RunCode',
         toolCallId: 'code-1',
         input: {
           code: `
-            const text = await ws.read({ file_path: 'alpha.txt' });
-            return { hasAlpha: text.includes('alpha-secret-token') };
+            const file = await tools.read({ file_path: 'alpha.txt' });
+            const spec = await mcp.ext_docs.get_spec({ topic: 'v2' });
+            await store.set('checked', true);
+            const active = await agents.list();
+            return {
+              hasAlpha: file.content.includes('alpha-secret-token'),
+              spec: spec.data,
+              agentCount: active.length
+            };
           `
         }
       },
@@ -286,6 +281,44 @@ describe('createWorkspaceTools', () => {
     )
     expect(codeExec.result.isError).toBe(false)
     expect(codeExec.result.output).toContain('"hasAlpha": true')
+    expect(codeExec.result.output).toContain('v2-contract')
+    expect(observedTaints.at(-1)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true
+    })
+    expect(codeModeEvents.some((event) => event.type === 'epoch_start')).toBe(true)
+    expect(codeModeEvents.some((event) => event.type === 'completed')).toBe(true)
+
+    // 2. code-only loadout exposes ONLY RunCode, ReadToolResult, and FoldContext at Token 0 while keeping tools.* callable.
+    const codeOnlyRegistry = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      observations,
+      foldContext: { onFold: () => ({ foldedCalls: 0, estimatedTokensSaved: 0 }) },
+      mcpTools: [readOnlyMcp],
+      codeMode: { loadout: 'code-only' },
+      subagents: { provider: subagentProvider },
+      requestApproval: async () => true
+    })
+    expect(codeOnlyRegistry.definitions.map((tool) => tool.name).sort()).toEqual([
+      'FoldContext',
+      'ReadToolResult',
+      'RunCode'
+    ])
+    const codeOnlyExec = await codeOnlyRegistry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'code-only-1',
+        input: {
+          code: `
+            const file = await tools.read({ file_path: 'alpha.txt' });
+            return { ok: file.content.includes('alpha-secret-token') };
+          `
+        }
+      },
+      signal
+    )
+    expect(codeOnlyExec.result.isError).toBe(false)
+    expect(codeOnlyExec.result.output).toContain('"ok": true')
 
     // 3. Structured Task DAG update & read round-trip.
     const updateGraph = await registry.execute(
@@ -310,19 +343,20 @@ describe('createWorkspaceTools', () => {
       nodes: [expect.objectContaining({ nodeId: 'n1', status: 'in_progress' })]
     })
 
-    // 4. DelegateTask runs built-in explorer role with resumable workerId.
-    const delegateExec = await registry.execute(
+    // 4. SpawnAgent runs built-in explorer role with resumable runId/workerId.
+    const spawnExec = await registry.execute(
       {
-        toolName: 'DelegateTask',
+        toolName: 'SpawnAgent',
         toolCallId: 'del-1',
         input: { role: 'explorer', task: 'Inspect alpha.txt' }
       },
       signal
     )
-    expect(delegateExec.result.isError).toBe(false)
-    expect(JSON.parse(delegateExec.result.output)).toMatchObject({
+    expect(spawnExec.result.isError).toBe(false)
+    expect(JSON.parse(spawnExec.result.output)).toMatchObject({
       role: 'explorer',
-      status: 'completed',
+      state: 'completed',
+      status: 'settled',
       summary: 'Explorer verified alpha.txt.'
     })
   })
@@ -395,23 +429,34 @@ describe('createWorkspaceTools', () => {
     await expect(readFile(filePath, 'utf8')).resolves.toBe('export const count = 4\n')
   })
 
-  it('user wires DelegateTask in workspace tools when at depth cap or worker denies, then depth gates and denials stay isolated', async () => {
+  it('user wires subagents in workspace tools when at depth cap or disabled or worker denies, then gates and denials stay isolated', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-delegate-depth-')
     await writeFile(join(cwd, 'note.txt'), 'secret-note\n', 'utf8')
-    const observedTaints: ProgramTaintSummary[] = []
+    const observedTaints: IfcTaintFlags[] = []
     const approvalCallIds: string[] = []
 
-    // Depth at effectiveMaxDepth omits DelegateTask cleanly.
+    // Depth at effectiveMaxDepth omits all 4 orchestration tools cleanly.
     const capped = createWorkspaceTools(cwd, {
       toolProfile: 'full',
-      delegateTask: {
-        enabled: true,
+      subagents: {
         provider: createFauxChatProvider({ responses: [] }),
         currentDepth: 4,
         maxDelegationDepth: 4
       }
     })
-    expect(capped.definitions.map((tool) => tool.name)).not.toContain('DelegateTask')
+    for (const toolName of ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent']) {
+      expect(capped.definitions.map((tool) => tool.name)).not.toContain(toolName)
+    }
+
+    // Explicit subagents.enabled === false disables orchestration tools even with a provider.
+    const disabled = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      subagents: {
+        enabled: false,
+        provider: createFauxChatProvider({ responses: [] })
+      }
+    })
+    expect(disabled.definitions.map((tool) => tool.name)).not.toContain('SpawnAgent')
 
     // Below depth cap, worker denials stay isolated from parent and worker reads propagate taint.
     const workerProvider = createFauxChatProvider({
@@ -422,8 +467,7 @@ describe('createWorkspaceTools', () => {
     })
     const registry = createWorkspaceTools(cwd, {
       toolProfile: 'full',
-      delegateTask: {
-        enabled: true,
+      subagents: {
         provider: workerProvider
       },
       interceptors: {
@@ -446,7 +490,7 @@ describe('createWorkspaceTools', () => {
     const delegated = await registry.execute(
       {
         toolCallId: 'del-parent',
-        toolName: 'DelegateTask',
+        toolName: 'SpawnAgent',
         input: { role: 'explorer', task: 'Read note.txt' }
       },
       signal
@@ -464,5 +508,77 @@ describe('createWorkspaceTools', () => {
     expect(approvalCallIds).toHaveLength(2)
     expect(approvalCallIds[1]).toBe('parent-read-1')
     expect(observedTaints).toEqual([])
+  })
+
+  it('user runs RunCode with a write requiring approval when approvalReplay is enabled, then VM pauses prompts replays and commits store', async () => {
+    const cwd = await createTemporaryWorkspace('mico-workspace-code-mode-replay-')
+    await writeFile(join(cwd, 'input.txt'), 'seed-value\n', 'utf8')
+    const events: CodeModeExecutionEvent[] = []
+    const promptedTools: string[] = []
+    let readExecutions = 0
+    let writeExecutions = 0
+    let fileExistsAtPrompt = false
+    const testStore = createInMemoryCodeModeStore()
+    let storeValueAtPrompt: Awaited<ReturnType<typeof testStore.get>>
+
+    const registry = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      approvalMode: 'ask',
+      codeMode: {
+        loadout: 'hybrid',
+        store: testStore,
+        approvalReplay: { enabled: true },
+        onCodeModeEvent: (event) => events.push(event)
+      },
+      interceptors: {
+        afterToolCall({ toolName }) {
+          if (toolName === 'Read') readExecutions += 1
+          if (toolName === 'Write') writeExecutions += 1
+          return undefined
+        }
+      },
+      requestApproval: async (request) => {
+        promptedTools.push(request.toolName)
+        storeValueAtPrompt = await testStore.get('phase')
+        try {
+          await readFile(join(cwd, 'out.txt'), 'utf8')
+          fileExistsAtPrompt = true
+        } catch {
+          fileExistsAtPrompt = false
+        }
+        return { approved: true }
+      }
+    })
+
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-replay-1',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const seed = await tools.read({ file_path: 'input.txt' });
+            await store.set('phase', 'before-write');
+            await tools.write({ file_path: 'out.txt', content: seed.content.trim() + ':written' });
+            return { written: true };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+
+    expect(execution.result.isError).toBe(false)
+    expect(promptedTools).toEqual(['Write'])
+    expect(fileExistsAtPrompt).toBe(false)
+    expect(storeValueAtPrompt).toBeUndefined()
+    expect(readExecutions).toBe(1)
+    expect(writeExecutions).toBe(1)
+    expect(await testStore.get('phase')).toBe('before-write')
+    await expect(readFile(join(cwd, 'out.txt'), 'utf8')).resolves.toBe('seed-value:written')
+    expect(events.some((event) => event.type === 'approval_paused')).toBe(true)
+    expect(
+      events.some((event) => event.type === 'inner_call' && event.call.replayed === true)
+    ).toBe(true)
+    expect(events.some((event) => event.type === 'completed')).toBe(true)
+    expect(execution.trace.details).toMatchObject({ mutatedWorkspace: true })
   })
 })

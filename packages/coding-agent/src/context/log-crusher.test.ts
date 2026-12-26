@@ -154,4 +154,21 @@ describe('crushLogOrDiffObservation', () => {
       })
     ).toBeUndefined()
   })
+
+  it('user crushes bulky RunCode command output when it exceeds budget, then causal failure and ReadToolResult handle survive', () => {
+    const rawLog = [
+      ...Array.from({ length: 50 }, (_, i) => ` ✓ case ${i} passed`),
+      'FAIL src/run-code.test.ts > verifies worker',
+      'AssertionError: expected 1 to be 2',
+      'Tests  1 failed | 50 passed (51)'
+    ].join('\n')
+    const crushed = crushLogOrDiffObservation(rawLog, {
+      toolName: 'RunCode',
+      handle: SAMPLE_HANDLE,
+      maxBytes: 420
+    })
+    expect(crushed).toBeDefined()
+    expect(crushed).toContain('AssertionError: expected 1 to be 2')
+    expect(crushed).toContain(`ReadToolResult handle=${SAMPLE_HANDLE}`)
+  })
 })

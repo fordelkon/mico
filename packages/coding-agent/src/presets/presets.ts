@@ -1,3 +1,4 @@
+import type { CodeModeLoadout } from '@mico/protocol'
 import type { PromptPreset } from '../prompt/system-prompt'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/policy'
 import type { ToolProfile } from '../ports/execution-policy'
@@ -25,6 +26,7 @@ interface AgentSessionPreset {
   readonly discoverSkills: boolean
   readonly enableObservations: boolean
   readonly approval: AgentSessionApprovalPolicy
+  readonly codeMode?: CodeModeLoadout
 }
 
 /**
@@ -50,7 +52,8 @@ const workspacePreset: AgentSessionPreset = {
   discoverGuidance: true,
   discoverSkills: true,
   enableObservations: true,
-  approval: 'deny-all'
+  approval: 'deny-all',
+  codeMode: 'hybrid'
 }
 
 export { minimalPreset, workspacePreset }

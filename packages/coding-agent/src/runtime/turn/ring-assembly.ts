@@ -21,7 +21,8 @@ import {
   buildSystemPromptSections,
   type BuildSystemPromptOptions,
   type PromptPreset,
-  type PromptSection
+  type PromptSection,
+  type SystemPromptCodeModeContext
 } from '../../prompt/system-prompt'
 import type { SkillPreferences } from '../../skills/snapshot'
 import { buildL0McpServerMap, type McpTool } from '../../tools/mcp-tools'
@@ -66,6 +67,7 @@ function latchTailNotices(input: {
   readonly guidance: readonly ChatProviderMessage[]
   readonly asyncNotice: string | undefined
   readonly activeToolNotice: string | null | undefined
+  readonly backgroundSubagentNotices?: readonly string[]
   readonly latchedScopedGuidance: LatchedScopedGuidance[]
   readonly latchedTailNotices: LatchedScopedGuidance[]
 }): void {
@@ -84,6 +86,18 @@ function latchTailNotices(input: {
       insertAt: safeTail,
       message: textMessage('user', input.activeToolNotice)
     })
+  }
+  if (input.backgroundSubagentNotices && input.backgroundSubagentNotices.length > 0) {
+    for (const notice of input.backgroundSubagentNotices) {
+      const trimmed = notice.trim()
+      if (!trimmed) continue
+      input.latchedTailNotices.push({
+        insertAt: safeTail,
+        message: textMessage('user', trimmed),
+        label: 'Background subagent completion',
+        detail: 'Tail-latched background subagent completion notice'
+      })
+    }
   }
 }
 
@@ -199,6 +213,7 @@ interface PrepareRing1PrefixInput {
   readonly persistedConstraints: readonly StoredSessionConstraint[]
   readonly effectivePreset: PromptPreset
   readonly toolPromptDescriptors: NonNullable<BuildSystemPromptOptions['tools']>
+  readonly codeMode?: SystemPromptCodeModeContext
   readonly extensionPromptSections: readonly PromptSection[]
   readonly appendSystemPrompt: string | undefined
   readonly overrideSystemPrompt: string | undefined
@@ -223,6 +238,7 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
     preset: input.effectivePreset,
     cwd: input.cwd,
     tools: input.toolPromptDescriptors,
+    codeMode: input.codeMode,
     customSections: input.extensionPromptSections
   }
   const trimmedAppend = input.appendSystemPrompt?.trim()
@@ -382,13 +398,13 @@ function assembleRingContext({
     if (bucket) bucket.push(entry.message)
     else guidanceByIndex.set(slot, [entry.message])
   }
-  const noticesByIndex = new Map<number, ChatProviderMessage[]>()
+  const noticesByIndex = new Map<number, LatchedScopedGuidance[]>()
   for (const entry of tailNotices) {
     const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
     const slot = resolveSafeGuidanceSlot(history, remappedSlot)
     const bucket = noticesByIndex.get(slot)
-    if (bucket) bucket.push(entry.message)
-    else noticesByIndex.set(slot, [entry.message])
+    if (bucket) bucket.push(entry)
+    else noticesByIndex.set(slot, [entry])
   }
   for (let index = 0; index <= history.length; index += 1) {
     if (index === clampedBoundary) {
@@ -405,14 +421,14 @@ function assembleRingContext({
     }
     const noticesAtSlot = noticesByIndex.get(index)
     if (noticesAtSlot) {
-      for (const msg of noticesAtSlot) {
+      for (const entry of noticesAtSlot) {
         builder.add({
-          message: msg,
+          message: entry.message,
           ring: 'tail',
           source: 'runtime_warning',
           bucket: 'conversationText',
-          label: 'PlanFence currency warning',
-          detail: 'Tail-latched derivation currency notice'
+          label: entry.label ?? 'PlanFence currency warning',
+          detail: entry.detail ?? 'Tail-latched derivation currency notice'
         })
       }
     }

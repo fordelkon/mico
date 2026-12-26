@@ -14,7 +14,7 @@ import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { ToolRegistry } from '../../tools/registry'
-import type { ResearchForkContext } from '../workspace-tools'
+import type { SubagentForkContext } from '../../agents/orchestration'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { PlanFenceGate } from './plan-fence-gate'
@@ -58,6 +58,7 @@ interface TurnStepContextDeps {
   readonly persistedConstraintCount: number
   readonly taskPhase: MemoryTaskPhase
   readonly foldContextAvailable: boolean
+  readonly mutatedCodeModeCallIds?: ReadonlySet<string>
   readonly getStepsSinceLastVerify: () => number
   readonly getCompactionDecision:
     | (() => ContextProjectionCompactionDecision | undefined)
@@ -86,7 +87,7 @@ interface TurnStepContextDeps {
     mapHistoryIndex?: (originalIndex: number) => number
   ) => ChatProviderMessage[]
   readonly setLatestFoldHistory: (history: readonly ChatProviderMessage[]) => void
-  readonly setLatestForkContext: (context: ResearchForkContext) => void
+  readonly setLatestForkContext: (context: SubagentForkContext) => void
 }
 
 function createPreparedTurnContext(
@@ -154,12 +155,30 @@ function createPreparedTurnContext(
     return input
   }
 
+  const drainBackgroundNotices = (history: readonly ChatProviderMessage[]): void => {
+    const pending = deps.sessionState?.backgroundCompletionNotices
+    if (!pending || pending.length === 0) return
+    const drained = pending.splice(0, pending.length)
+    latchTailNotices({
+      history,
+      guidance: [],
+      asyncNotice: undefined,
+      activeToolNotice: undefined,
+      backgroundSubagentNotices: drained,
+      latchedScopedGuidance: deps.latchedScopedGuidance,
+      latchedTailNotices
+    })
+  }
+
   const preparedContext: PreparedTurnContext = {
     registry: deps.registry,
     history: initial,
     boundary: currentBoundary,
     enableMidTurnSnip() {
       midTurnSnipEnabled = true
+    },
+    latchBackgroundSubagentNotices(history) {
+      drainBackgroundNotices(history)
     },
     estimateMidTurnBudget(history, thinkingEffort, toolsAllowed, stepBoundary) {
       const effectiveBoundary = Math.max(
@@ -230,11 +249,17 @@ function createPreparedTurnContext(
       else localLastStepAtMs = now
 
       const activeToolStep = activeTools?.prepareStep(deps.effectiveCacheRetention)
+      const pendingBackground = deps.sessionState?.backgroundCompletionNotices
+      const drainedBackground =
+        pendingBackground && pendingBackground.length > 0
+          ? pendingBackground.splice(0, pendingBackground.length)
+          : undefined
       latchTailNotices({
         history,
         guidance: deps.activity.takeGuidance(),
         asyncNotice: deps.planFence.takePendingAsyncNotice(),
         activeToolNotice: activeToolStep?.notice,
+        backgroundSubagentNotices: drainedBackground,
         latchedScopedGuidance: deps.latchedScopedGuidance,
         latchedTailNotices
       })
@@ -362,6 +387,7 @@ function createPreparedTurnContext(
           workspace: deps.workspace,
           activeFolds: deps.activeFolds,
           foldContextAvailable: deps.foldContextAvailable,
+          mutatedCodeModeCallIds: deps.mutatedCodeModeCallIds,
           captureProjection,
           runtimeMeterEnabled: deps.runtimeMeter !== false,
           suppressRuntimeMeter: diagnostics?.suppressRuntimeMeter,

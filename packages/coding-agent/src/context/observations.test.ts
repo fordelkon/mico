@@ -139,6 +139,13 @@ describe('TurnObservations durable CAS and in-memory operations', () => {
       output: '{"serverName":"github","text":"payload","isTruncated":false}',
       isError: false
     }
+    const runCodeResult: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 'rc-1',
+      toolName: 'RunCode',
+      output: 'RunCode structured summary output',
+      isError: false
+    }
     const loadSkill: ChatProviderToolResultPart = {
       type: 'tool-result',
       toolCallId: 's-1',
@@ -149,10 +156,13 @@ describe('TurnObservations durable CAS and in-memory operations', () => {
 
     const bashHandle = observations.index(bashError)
     const mcpHandle = observations.index(mcpResult)
+    const runCodeHandle = observations.index(runCodeResult)
     expect(bashHandle).toMatch(/^[a-f0-9]{24}$/)
     expect(mcpHandle).toMatch(/^[a-f0-9]{24}$/)
+    expect(runCodeHandle).toMatch(/^[a-f0-9]{24}$/)
     expect(observations.get(bashHandle ?? '')).toBe(bashError.output)
     expect(observations.get(mcpHandle ?? '')).toBe(mcpResult.output)
+    expect(observations.get(runCodeHandle ?? '')).toBe(runCodeResult.output)
     expect(observations.index(loadSkill)).toBeUndefined()
   })
 

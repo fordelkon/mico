@@ -19,7 +19,7 @@ import {
 } from '../../context/optional-input'
 import type { ActiveContextFold, PreparedProviderInput } from '../../context/provider-input'
 import { computeYoungDalyOptimalInterval } from '../../context/young-daly'
-import type { ResearchForkContext } from '../workspace-tools'
+import type { SubagentForkContext } from '../../agents/orchestration'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import { collectFoldedCallIds, type Ring1PrefixBundle } from './ring-assembly'
@@ -119,17 +119,23 @@ function buildHotCacheCompactionContext(input: {
   return hotCacheContext
 }
 
-function buildResearchForkContext(input: {
+interface MutableSubagentForkContext {
+  messages: readonly ChatProviderMessage[]
+  tools?: readonly ChatProviderTool[]
+  sessionId?: string
+  inputBudgetTokens?: number
+  idleTtlExpired: boolean
+}
+
+function buildSubagentForkContext(input: {
   readonly messages: readonly ChatProviderMessage[]
   readonly tools: readonly ChatProviderTool[] | undefined
-  readonly cacheRetention: CacheRetention
   readonly idleTtlExpired: boolean
   readonly sessionId: string | undefined
   readonly applicationInputBudgetTokens: number | false | undefined
-}): ResearchForkContext {
-  const nextForkContext: ResearchForkContext = {
+}): SubagentForkContext {
+  const nextForkContext: MutableSubagentForkContext = {
     messages: [...input.messages],
-    cacheRetention: input.cacheRetention,
     idleTtlExpired: input.idleTtlExpired
   }
   if (input.tools !== undefined) {
@@ -299,6 +305,7 @@ interface FinalizeStepMeteringInput {
   readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
   readonly activeFolds: readonly ActiveContextFold[]
   readonly foldContextAvailable: boolean
+  readonly mutatedCodeModeCallIds?: ReadonlySet<string>
   readonly captureProjection: boolean
   readonly runtimeMeterEnabled: boolean
   readonly suppressRuntimeMeter: boolean | undefined
@@ -309,7 +316,7 @@ interface FinalizeStepMeteringInput {
 }
 
 interface FinalizeStepMeteringResult {
-  readonly forkContext: ResearchForkContext
+  readonly forkContext: SubagentForkContext
   readonly foldableSpans: readonly FoldableSpan[] | undefined
   readonly runtimeMeterDecision: ContextProjectionOptionalDecision
   readonly recommendedVerifyInterval: number | undefined
@@ -330,11 +337,10 @@ function finalizeStepMetering(input: FinalizeStepMeteringInput): FinalizeStepMet
     sessionState.lastReclaimedObservationTokens = prepared.reclaimedObservationTokens
   }
   // Snapshot settled warm prefix before appending any transient tail runtime meter so
-  // forked read-only research workers inherit parent KV-cache bytes without parent meter noise.
-  const forkContext = buildResearchForkContext({
+  // forked subagent workers inherit parent KV-cache bytes without parent meter noise.
+  const forkContext = buildSubagentForkContext({
     messages: prepared.request.messages,
     tools: prepared.request.tools,
-    cacheRetention: input.effectiveCacheRetention,
     idleTtlExpired: input.idleTtlExpired,
     sessionId: input.sessionId,
     applicationInputBudgetTokens: input.applicationInputBudgetTokens
@@ -354,7 +360,13 @@ function finalizeStepMetering(input: FinalizeStepMeteringInput): FinalizeStepMet
   }
   const foldableSpans =
     input.foldContextAvailable && (input.runtimeMeterEnabled || input.captureProjection)
-      ? computeFoldableSpans(input.history, collectFoldedCallIds(input.activeFolds))
+      ? computeFoldableSpans(
+          input.history,
+          collectFoldedCallIds(input.activeFolds),
+          input.mutatedCodeModeCallIds !== undefined
+            ? { mutatedToolCallIds: input.mutatedCodeModeCallIds }
+            : undefined
+        )
       : undefined
   const { decision: runtimeMeterDecision, recommendedVerifyInterval } = applyRuntimeMeterToStep({
     prepared,
@@ -381,7 +393,7 @@ export {
   applyRuntimeMeterToStep,
   applyVerifyNudge,
   buildHotCacheCompactionContext,
-  buildResearchForkContext,
+  buildSubagentForkContext,
   extractReportedUsageMetrics,
   finalizeStepMetering,
   LONG_CACHE_TTL_MS,

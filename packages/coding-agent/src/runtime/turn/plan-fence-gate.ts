@@ -121,6 +121,8 @@ function createPlanFenceGate({
       if (context.toolName === 'Edit' || context.toolName === 'Write') {
         const parsed = FileTargetInputSchema.safeParse(context.input)
         if (parsed.success) targetPaths = [parsed.data.file_path]
+      } else if (context.toolName === 'ApplyEditPlan') {
+        targetPaths = []
       } else if (context.toolName === 'Bash') {
         const parsed = BashCommandInputSchema.safeParse(context.input)
         if (

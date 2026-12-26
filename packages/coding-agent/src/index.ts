@@ -1,5 +1,100 @@
-export { assertSafeKnowledgeText, unsafeKnowledgeReason } from '@mico/protocol'
-export { isProtectedRelativePath } from './agents/isolation/patch-transaction'
+export {
+  assertSafeKnowledgeText,
+  type CodeModeLoadout,
+  unsafeKnowledgeReason
+} from '@mico/protocol'
+export {
+  applyWorktreeInclude,
+  assertWritableWorkerSandboxSupported,
+  computeWorkspaceFileHashes,
+  computeWorkspaceTreeHash,
+  createBulkheadGuardInterceptor,
+  createFileLeaseInterceptor,
+  createWorktreeWorkerBashOperations,
+  DEFAULT_MAX_DIFF_BYTES,
+  detectBulkheadBashHazard,
+  executePatchTransaction,
+  FileLeaseConflictError,
+  FileLeaseRegistry,
+  inspectWorktreeDiff,
+  isGitMetadataPath,
+  isProtectedRelativePath,
+  matchesAnyLeasePattern,
+  matchesWorktreeInclude,
+  normalizeWorkspaceRelativePath,
+  parseWorktreeIncludeLines,
+  resolveWorktreeProtectedPaths,
+  withWorkspaceMergeLock,
+  WORKTREE_INCLUDE_FILENAME,
+  WorktreePool,
+  type ApplyWorktreeIncludeOptions,
+  type ExecutePatchTransactionInput,
+  type FileLeaseAcquireResult,
+  type FileLeaseConflict,
+  type FileLeaseInterceptorOptions,
+  type InspectWorktreeDiffOptions,
+  type PatchTransactionFailureStage,
+  type PatchTransactionResult,
+  type PatchVerifyCommandResult,
+  type WorktreeAcquireOptions,
+  type WorktreeDiffFileEntry,
+  type WorktreeDiffFileStatus,
+  type WorktreeDiffResult,
+  type WorktreeIncludeResult,
+  type WorktreeIncludeRule,
+  type WorktreeIncludeSkippedEntry,
+  type WorktreeLease,
+  type WorktreeLeaseLifecycleState,
+  type WorktreeMergeOptions,
+  type WorktreePoolOptions,
+  type WorktreeProtectedPaths,
+  type WorktreePruneReport,
+  type WorktreeWorkerBashOperationsOptions,
+  type WritableWorkerSandboxSupportOptions
+} from './agents/isolation'
+export {
+  addSubagentUsage,
+  buildSettledForkPrefix,
+  createActiveWorkerSemaphore,
+  createSendAgentTool,
+  createSpawnAgentTool,
+  createStopAgentTool,
+  createSubagentTools,
+  createWaitAgentsTool,
+  DEFAULT_FORK_STAGGER_MS,
+  DEFAULT_MAX_ACTIVE_WORKERS,
+  DEFAULT_MAX_DELEGATION_DEPTH,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  emptySubagentUsage,
+  InMemorySubagentRunStore,
+  isActiveSubagentState,
+  isSettledSubagentState,
+  spillOversizedTextToCas,
+  StopAgentToolInputSchema,
+  SubagentBudgetGuard,
+  SubagentCoordinator,
+  truncateUtf16Safe,
+  type ActiveWorkerSemaphore,
+  type ChildRegistryBuildRequest,
+  type DelayFn,
+  type LiveSubagentHandle,
+  type OrchestratedSubagentProvider,
+  type OrchestrationAfterDelegateContext,
+  type OrchestrationAfterDelegateDecision,
+  type OrchestrationArtifactSpillMeta,
+  type OrchestrationBeforeDelegateContext,
+  type OrchestrationBeforeDelegateDecision,
+  type OrchestrationRootEvidence,
+  type SharedOrchestrationTreeState,
+  type SubagentBudgetConfig,
+  type SubagentCoordinatorOptions,
+  type SubagentForkContext,
+  type SubagentOutputValidator,
+  type SubagentPatchOptions,
+  type SubagentRunOutcome,
+  type Tier1AuthorizationContext,
+  type Tier1AuthorizationDecision
+} from './agents/orchestration'
 export {
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection
@@ -32,12 +127,80 @@ export {
   isVerificationSuiteCommand
 } from './extensions/builtin/verification-command'
 export {
+  AutoClassifierCircuitBreaker,
+  type AutoClassifierCircuitBreakerOptions,
+  type AutoClassifierCircuitBreakerSnapshot,
+  type AutoClassifierContext,
+  type AutoClassifierPolicyRules,
+  type AutoClassifierSandboxContext,
+  type AutoPermissionClassifier,
+  type AutoPermissionClassifierOptions,
+  buildClassifierSharedPrefix,
+  canAutoApprove,
+  canDelegateToClassifier,
+  type ClassifierToolHistoryEntry,
+  createAttenuatedSessionRules,
+  createAutoPermissionClassifier,
+  createPausableBudgetTimer,
+  createReadOnlyGrantView,
+  declassifyOnHumanBoundary,
+  type EvaluateTaintSinkGateInput,
+  evaluateTaintSinkGate,
+  observeTaintAfterTool,
+  type ObserveTaintAfterToolInput,
+  type PausableBudgetTimer,
+  type PausableBudgetTimerOptions,
+  type ReadOnlyGrantViewOptions,
+  resolveApprovalMode,
+  type RetainedIntentEntry,
+  type RetainedIntentKind,
+  type ScopedTaintState,
+  SessionApprovalRules,
+  suggestApprovalGrant,
   suggestSessionRule,
+  type TaintSinkGateDecision,
+  type ToolApprovalDecision,
+  type ToolApprovalOutcome,
   type ToolApprovalRequest,
+  ToolClassifierBlockedError,
+  ToolPermissionDeniedError,
+  type ToolPermissionGrantContext,
   type ToolPermissionOptions
 } from './governance/policy'
-export { redactSecrets } from './governance/sandbox/secret-redactor'
-export { classifyBashCommandIntent } from './governance/shell'
+export {
+  createEgressProxy,
+  DEFAULT_DEV_ALLOWLIST_DOMAINS,
+  type EgressProxy,
+  type EgressProxyDecision,
+  type EgressProxyOptions,
+  isBlockedIpAddress,
+  isDomainAllowed,
+  isKernelContainedForWorkspaceBash,
+  isNetworkContained,
+  redactSecrets,
+  type SandboxPosture
+} from './governance/sandbox'
+export {
+  type CodeModeDeterministicConfig,
+  type CodeModeExecutionLimits,
+  type CodeModeReplayLog,
+  type CodeModeSandboxExecutor,
+  type CodeModeUnifiedRpcRequest,
+  generateCodeModeSdk,
+  renderMcpStubDeclarations,
+  stripCodeModeTypeScript,
+  WorkerQuickJsCodeExecutor,
+  type WorkerQuickJsCodeExecutorOptions
+} from './governance/sandbox/code-mode'
+export {
+  classifyBashCommandIntent,
+  extractBashNetworkDirection,
+  isDestructiveBashCommand,
+  isDestructiveBashProgram,
+  isHarmlessRedirection,
+  isSafeEnvAssignment,
+  parseShellProgram
+} from './governance/shell'
 export {
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
@@ -53,16 +216,66 @@ export {
   MemoryVerificationStateSchema
 } from './memory/schema'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
+export {
+  MAX_CODE_MODE_STORE_KEY_BYTES,
+  MAX_CODE_MODE_STORE_KEYS,
+  MAX_CODE_MODE_STORE_TOTAL_BYTES
+} from './ports'
 export type {
   ActiveBashSandbox,
+  AgentCallContext,
+  AgentOrchestrationPort,
+  ApprovalGrantStorePort,
+  CodeModeApprovalPreflight,
+  CodeModePreApprovedDecision,
+  CodeModeReplayStorePort,
+  CodeModeStoredReplayEntry,
+  CodeModeStoredReplayRecord,
+  CodeModeStoreMutation,
+  CodeModeStorePort,
+  CodeModeToolDescriptor,
+  CodeModeToolSearchOptions,
+  CreateApprovalGrantPortInput,
+  DeclassifySessionTaintPortOptions,
+  DiscardWorktreeResult,
+  FindApprovalGrantPortInput,
+  InspectWorktreeDiffRequest,
+  ListApprovalGrantsPortOptions,
+  ListSubagentEventsOptions,
+  ListSubagentRunsFilter,
+  MergeWorktreeRequest,
+  MergeWorktreeResult,
+  NestedToolCallRequest,
+  NestedToolCallResult,
+  NestedToolCallRunner,
   PendingTurnContext,
   ProviderUserMessage,
+  RevokeAllApprovalGrantsPortInput,
   SessionAuthorizationAuditRecord,
+  SessionSensitivityTier,
   SessionStore,
   SessionTaskGraphPort,
+  SpawnAgentRequest,
+  StopAgentRequest,
+  StoredApprovalGrant,
   StoredSessionTaint,
   StoredSessionTaintUpdate,
+  SubagentEventSink,
+  SubagentRunProgressUpdate,
+  SubagentRunSettlement,
+  SubagentRunStorePort,
+  SubagentSendResult,
+  SubagentSpawnEntryResult,
+  SubagentSpawnResult,
+  SubagentSteeringEntry,
+  SubagentStopResult,
+  SubagentWaitResult,
+  SubagentWorkerHistorySnapshot,
+  SubagentWorktreeDiffFile,
+  SubagentWorktreeDiffResult,
+  SubagentWorktreeStateUpdate,
   ToolProfile,
+  TurnExecutionPolicy,
   TurnRunHandle
 } from './ports'
 export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
@@ -79,15 +292,37 @@ export {
   createAgentSession
 } from './presets'
 export type { PromptPreset } from './prompt/system-prompt'
-export type {
-  AgentSession,
-  AgentSessionCompactionResult,
-  AgentSessionPromptOptions,
-  AgentSessionTurnResult
+export {
+  createAgentHost,
+  type AgentHost,
+  type AgentHostCommand,
+  type AgentHostEvent,
+  type AgentHostOptions,
+  type AgentHostSubmitResult,
+  type AgentSession,
+  type AgentSessionCompactionResult,
+  type AgentSessionPromptOptions,
+  type AgentSessionTurnResult,
+  type OpenAgentSessionOptions,
+  type WorkspaceCheckpoint
 } from './runtime/agent-host'
-export { CodingAgent, type CodingAgentOptions } from './runtime/coding-agent'
+export {
+  CodingAgent,
+  type CodingAgentOptions,
+  type SubagentControlAction,
+  type SubagentControlRequest,
+  type SubagentControlResult
+} from './runtime/coding-agent'
 export type { SessionTitleUpdate } from './runtime/title-generator'
-export { createWorkspaceTools } from './runtime/workspace-tools'
+export {
+  createWorkspaceTools,
+  resolveEffectiveCodeModeLoadout,
+  type SubagentWiringOptions,
+  type WorkspaceCodeModeApprovalReplayOptions,
+  type WorkspaceCodeModeEditPlanOptions,
+  type WorkspaceCodeModeOptions,
+  type WorkspaceToolOptions
+} from './runtime/workspace-tools'
 export { searchHybridBm25 } from './search/hybrid-bm25'
 export { SessionTree } from './session'
 export { replayToolResults } from './session/tool-replay'
@@ -104,13 +339,33 @@ export {
 } from './skills/snapshot'
 export { gradeSkillTrust } from './skills/trust'
 export { createMcpAnnotationPredicate, type McpAnnotationGate } from './tools/active-tools'
+export {
+  CodeModeEditPlanStore,
+  createEditPlanTools,
+  createRunCodeTool,
+  type EditPlanTools,
+  type EditPlanToolsOptions,
+  type RunCodeApprovalRequest,
+  type RunCodeInput,
+  type RunCodeOutput,
+  type RunCodeSpillResult,
+  type RunCodeToolOptions
+} from './tools/code-mode'
 export { defineAgentTool, registerTool } from './tools/contract'
 export {
+  createNestedToolCallRunner,
+  type ManagedNestedToolCallRunner,
+  type NestedToolCallDispatch,
+  type NestedToolCallRunnerOptions
+} from './tools/execution/nested-runner'
+export {
   buildL0McpServerMap,
+  computeMcpToolSchemaDigest,
   type McpTool,
   type McpToolSource,
   presentMcpCallOutput
 } from './tools/mcp-tools'
+export { resolveSandboxPosture } from './tools/operations/bash'
 export {
   type BashOperations,
   createLocalBashOperations,
@@ -145,6 +400,12 @@ export {
   type VerdictReceiptVerification,
   verifyVerdictReceipt
 } from './verification/receipt'
+export {
+  getPathProtectionTier,
+  isSensitiveCredentialPath,
+  isTier0ProtectedRelativePath,
+  type PathProtectionTier
+} from './workspace/fs/path-policy'
 export {
   extractSymbolOutline,
   extractSymbolSourceBlock,

@@ -5,6 +5,7 @@ import {
   type ChatToolTracePart,
   getToolTracePresentation,
   getWriteOperation,
+  MAX_CODE_PROGRAM_CHARS,
   McpCallInputSchema,
   parseResearchResults,
   type StoredToolTrace,
@@ -30,6 +31,126 @@ const ReadDetailsSchema = z.object({
 const EditDetailsSchema = z.object({
   replacements: z.number().int().positive()
 })
+const SpawnRunSummarySchema = z.object({
+  runId: z.string().optional(),
+  workerId: z.string().optional(),
+  role: z.string(),
+  state: z.string(),
+  status: z.enum(['settled', 'running_in_background']).optional(),
+  promotedToBackground: z.boolean().optional()
+})
+const SpawnAgentDetailsSchema = z.object({
+  runs: z.array(SpawnRunSummarySchema).min(1)
+})
+const SendAgentDetailsSchema = z.object({
+  role: z.string(),
+  delivery: z.enum(['steered', 'resumed']),
+  state: z.string()
+})
+const WaitAgentsDetailsSchema = z.object({
+  completed: z.array(z.unknown()),
+  pending: z.array(z.unknown()),
+  timedOut: z.boolean()
+})
+const StopAgentDetailsSchema = z.object({
+  workerId: z.string().optional(),
+  mode: z.enum(['wrap_up', 'abort']),
+  state: z.string(),
+  worktreeDiscarded: z.boolean().optional()
+})
+const RunCodeInputCodeSchema = z.object({
+  code: z.string().min(1)
+})
+const RunCodeDetailsSummarySchema = z.object({
+  rpcCalls: z.number().int().nonnegative().optional(),
+  replayedRpcCalls: z.number().int().nonnegative().optional(),
+  estimatedTokensSaved: z.number().int().nonnegative().optional()
+})
+
+function parseTraceDetails<T>(
+  schema: z.ZodType<T>,
+  details: ToolExecutionTrace['details'],
+  output: string
+): T | undefined {
+  if (details !== undefined) {
+    const fromDetails = schema.safeParse(details)
+    if (fromDetails.success) return fromDetails.data
+  }
+  try {
+    const fromOutput = schema.safeParse(JSON.parse(output))
+    return fromOutput.success ? fromOutput.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function summarizeSpawnAgent(
+  details: ToolExecutionTrace['details'],
+  output: string
+): string | null {
+  const data = parseTraceDetails(SpawnAgentDetailsSchema, details, output)
+  if (!data) return null
+  const { runs } = data
+  if (runs.length === 1) {
+    const run = runs[0]
+    if (run.status === 'running_in_background') {
+      return run.promotedToBackground
+        ? `Promoted ${run.role} agent to background.`
+        : `Spawned ${run.role} agent in background.`
+    }
+    return `Spawned ${run.role} agent · ${run.state}.`
+  }
+  const backgroundCount = runs.filter((run) => run.status === 'running_in_background').length
+  if (backgroundCount === runs.length) {
+    return `Spawned ${runs.length} agents in background.`
+  }
+  const settledCount = runs.length - backgroundCount
+  if (backgroundCount > 0) {
+    return `Spawned ${runs.length} agents · ${settledCount} settled, ${backgroundCount} running.`
+  }
+  const completedCount = runs.filter(
+    (run) => run.state === 'completed' || run.state === 'merged' || run.state === 'waiting_merge'
+  ).length
+  const failedCount = runs.filter(
+    (run) => run.state === 'failed' || run.state === 'timeout' || run.state === 'aborted'
+  ).length
+  if (failedCount > 0) {
+    return `Spawned ${runs.length} agents · ${completedCount} completed, ${failedCount} failed.`
+  }
+  return `Spawned ${runs.length} agents · ${completedCount}/${runs.length} completed.`
+}
+
+function summarizeSendAgent(details: ToolExecutionTrace['details'], output: string): string | null {
+  const data = parseTraceDetails(SendAgentDetailsSchema, details, output)
+  if (!data) return null
+  const verb = data.delivery === 'steered' ? 'Steered' : 'Resumed'
+  return `${verb} ${data.role} agent · ${data.state}.`
+}
+
+function summarizeWaitAgents(
+  details: ToolExecutionTrace['details'],
+  output: string
+): string | null {
+  const data = parseTraceDetails(WaitAgentsDetailsSchema, details, output)
+  if (!data) return null
+  const { completed, pending, timedOut } = data
+  if (timedOut) {
+    return `Waited for agents · ${completed.length} settled, ${pending.length} pending (timed out).`
+  }
+  if (pending.length > 0) {
+    return `Waited for agents · ${completed.length} settled, ${pending.length} pending.`
+  }
+  return `Waited for ${completed.length} ${completed.length === 1 ? 'agent' : 'agents'} · all settled.`
+}
+
+function summarizeStopAgent(details: ToolExecutionTrace['details'], output: string): string | null {
+  const data = parseTraceDetails(StopAgentDetailsSchema, details, output)
+  if (!data) return null
+  const verb = data.mode === 'wrap_up' ? 'Wrapped up' : 'Stopped'
+  const suffix = data.worktreeDiscarded ? ' (worktree discarded)' : ''
+  const target = data.workerId ? ` (${data.workerId})` : ''
+  return `${verb} agent${target} · ${data.state}${suffix}.`
+}
 
 const ToolTracePayloadSchema = z.object({ trace: StoredToolTraceSchema })
 
@@ -45,6 +166,12 @@ function toStoredToolTrace(trace: ToolExecutionTrace): StoredToolTrace {
   if (toolName === 'RunToolProgram') {
     const steps = ChatToolTraceInputSchema.safeParse(trace.input).data?.steps
     if (steps) input.steps = steps
+  }
+  if (toolName === 'RunCode') {
+    const parsedCode = RunCodeInputCodeSchema.safeParse(trace.input)
+    if (parsedCode.success) {
+      input.code = parsedCode.data.code.slice(0, MAX_CODE_PROGRAM_CHARS)
+    }
   }
   const status = trace.isError ? 'failed' : 'completed'
   const startedAt = Math.max(0, Math.trunc(trace.startedAt))
@@ -140,6 +267,10 @@ function toToolTracePresentation(
     input ? { ...input, edits: input.edits ?? [] } : undefined,
     output
   )
+  if (!presentation && toolName === 'RunCode') {
+    const preview = truncateToolPresentationText(output)
+    return { type: 'code-program', content: preview.text, isTruncated: preview.isTruncated }
+  }
   if (!presentation) return undefined
   if (presentation.type === 'edit') {
     const isTruncated =
@@ -195,6 +326,23 @@ function toolTraceSummary(
     }
     case 'Bash':
       return 'Command completed.'
+    case 'RunCode': {
+      const parsed = RunCodeDetailsSummarySchema.safeParse(details)
+      if (parsed.success && parsed.data.rpcCalls !== undefined) {
+        const calls = parsed.data.rpcCalls
+        const callWord = calls === 1 ? 'call' : 'calls'
+        return `Ran code · ${calls} ${callWord}.`
+      }
+      return `${toolLabel(toolName)} completed.`
+    }
+    case 'SpawnAgent':
+      return summarizeSpawnAgent(details, output) ?? `${toolLabel(toolName)} completed.`
+    case 'SendAgent':
+      return summarizeSendAgent(details, output) ?? `${toolLabel(toolName)} completed.`
+    case 'WaitAgents':
+      return summarizeWaitAgents(details, output) ?? `${toolLabel(toolName)} completed.`
+    case 'StopAgent':
+      return summarizeStopAgent(details, output) ?? `${toolLabel(toolName)} completed.`
     default:
       return `${toolLabel(toolName)} completed.`
   }

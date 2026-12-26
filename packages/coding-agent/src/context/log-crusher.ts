@@ -115,6 +115,7 @@ function classifyObservation(
   }
   if (
     options.toolName === 'Bash' ||
+    options.toolName === 'RunCode' ||
     options.toolName === 'RunToolProgram' ||
     options.isError === true ||
     noiseOrErrorSignals >= 2

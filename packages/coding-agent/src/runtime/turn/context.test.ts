@@ -1145,12 +1145,12 @@ describe('Turn context skill admission', () => {
     })
   })
 
-  it('user delegates research in fork mode when parent cache is warm, then fork inherits prefix tools cacheRetention and trace schema', async () => {
+  it('user spawns a subagent in fork mode when parent cache is warm, then fork inherits prefix tools cacheRetention and trace schema', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-fork-')
     await writeFile(join(cwd, 'AGENTS.md'), 'Fork rule alpha.', 'utf8')
     await writeFile(join(cwd, 'target.ts'), 'export const answer = 42\n', 'utf8')
 
-    const researchProvider = createFauxChatProvider({
+    const subagentProvider = createFauxChatProvider({
       responses: [fauxResponse('Found answer = 42 in target.ts.')]
     })
     const signal = new AbortController().signal
@@ -1163,7 +1163,7 @@ describe('Turn context skill admission', () => {
         sessionState,
         toolProfile: 'full',
         cacheRetention: 'long',
-        researchProvider,
+        subagents: { provider: subagentProvider },
         requestApproval: async () => true
       },
       signal
@@ -1179,16 +1179,20 @@ describe('Turn context skill admission', () => {
 
     const exec = await prepared.registry?.execute(
       {
-        toolCallId: 'dr-fork',
-        toolName: 'DelegateResearch',
-        input: { tasks: ['Check target.ts'], mode: 'fork' }
+        toolCallId: 'spawn-fork',
+        toolName: 'SpawnAgent',
+        input: { role: 'explorer', task: 'Check target.ts', contextMode: 'fork' }
       },
       signal
     )
     expect(exec?.result.isError).toBe(false)
-    expect(exec?.trace.details).toMatchObject({ mode: 'fork', completedTasks: 1 })
+    expect(exec?.trace.details).toMatchObject({
+      role: 'explorer',
+      state: 'completed',
+      effectiveContextMode: 'fork'
+    })
 
-    const forkReq = researchProvider.getState().requests[0]
+    const forkReq = subagentProvider.getState().requests[0]
     expect(forkReq).toBeDefined()
     expect(forkReq?.cacheRetention).toBe('long')
     expect(forkReq?.sessionId).toBe('sess-fork-1')
@@ -1198,7 +1202,7 @@ describe('Turn context skill admission', () => {
     expect(forkReq?.messages.slice(0, settledParentMessages.length)).toEqual(settledParentMessages)
     expect(JSON.stringify(forkReq?.messages)).not.toContain('[Runtime meter:')
 
-    // Trace schemas accept DelegateResearch modes 'fork' and 'isolated' while keeping Grep modes intact.
+    // Trace schemas accept fork/isolated modes while keeping Grep modes intact.
     expect(ToolTraceSourceInputSchema.safeParse({ mode: 'fork' }).success).toBe(true)
     expect(ToolTraceSourceInputSchema.safeParse({ mode: 'isolated' }).success).toBe(true)
     expect(ToolTraceInputSchema.safeParse({ mode: 'fork' }).success).toBe(true)
@@ -1650,7 +1654,7 @@ describe('Turn context skill admission', () => {
     expect(sessionState.untrustedExternalIngested).toBe(true)
   })
 
-  it('user chains Read steps in RunToolProgram when memory hints exist, then from_step stays clean and hints append once on outer output', async () => {
+  it('user chains Read steps in RunCode when memory hints exist, then inner values stay clean and hints append once on outer output', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-program-hints-')
     await writeFile(join(cwd, 'index.txt'), 'target.ts', 'utf8')
     await writeFile(join(cwd, 'target.ts'), 'export const value = 7\n', 'utf8')
@@ -1693,15 +1697,30 @@ describe('Turn context skill admission', () => {
     )
 
     const prepared = captured.accept(createMockHandle(cwd))
+
+    // Pure RunCode computation must NOT unconditionally latch privateDataRead.
+    const pureExec = await prepared.registry?.execute(
+      {
+        toolCallId: 'prog-pure',
+        toolName: 'RunCode',
+        input: { code: 'return 21 * 2;' }
+      },
+      signal
+    )
+    expect(pureExec?.result.isError).toBe(false)
+    expect(sessionState.privateDataRead).toBe(false)
+
+    // Chained reads keep inner structuredContent clean while appending memory hints once on outer output.
     const exec = await prepared.registry?.execute(
       {
         toolCallId: 'prog-1',
-        toolName: 'RunToolProgram',
+        toolName: 'RunCode',
         input: {
-          steps: [
-            { tool: 'Read', input: { file_path: 'index.txt' }, select: { trim: true } },
-            { tool: 'Read', input: { file_path: { from_step: 1 } } }
-          ]
+          code: `
+            const idx = await tools.read({ file_path: 'index.txt' });
+            const target = await tools.read({ file_path: idx.content.trim() });
+            return target.content;
+          `
         }
       },
       signal
@@ -2029,7 +2048,8 @@ describe('Turn context skill admission', () => {
     expect(sessionState.untrustedExternalIngested).toBe(false)
     expect(persistedTaints).toContainEqual({
       privateDataRead: true,
-      untrustedExternalIngested: false
+      untrustedExternalIngested: false,
+      sensitivityTier: 'workspace_source'
     })
 
     // First open-world read-only MCP call latches Leg 2 (`untrustedExternalIngested = true`).
