@@ -132,7 +132,8 @@ function PermissionsGrantsSection(): React.JSX.Element {
   const handleRevoke = React.useCallback(async (grantId: string): Promise<void> => {
     setRevokingIds((current) => new Set(current).add(grantId))
     try {
-      await revokeApprovalGrant(grantId, 'Revoked in Settings')
+      const revoked = await revokeApprovalGrant(grantId, 'Revoked in Settings')
+      if (!revoked) await loadApprovalGrants()
     } catch {
       // Store surfaces the user-facing error message in snapshot.error.
     } finally {
@@ -194,7 +195,7 @@ function PermissionsGrantsSection(): React.JSX.Element {
                   type="button"
                   variant="outline"
                 >
-                  Retry
+                  Reload approvals
                 </Button>
               }
             >
@@ -212,7 +213,7 @@ function PermissionsGrantsSection(): React.JSX.Element {
               revoking={revokingAll || revokingIds.has(grant.id)}
             />
           ))
-        ) : loading && !loaded ? (
+        ) : error ? null : loading || !loaded ? (
           <p className="text-xs text-text-tertiary">Loading approvals…</p>
         ) : (
           <p className="text-xs text-text-tertiary">No active approval grants.</p>

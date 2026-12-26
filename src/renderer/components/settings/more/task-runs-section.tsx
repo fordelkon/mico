@@ -20,6 +20,7 @@ interface TaskRunsSectionProps {
   busy: boolean
   copiedId: string | null
   runningId: string | null
+  pendingRuns: ReadonlySet<string>
   showAllTasks: boolean
   onToggleShowAll: () => void
   onOpenNewTask: () => void
@@ -38,6 +39,7 @@ function TaskRunsSection({
   busy,
   copiedId,
   runningId,
+  pendingRuns,
   showAllTasks,
   onToggleShowAll,
   onOpenNewTask,
@@ -56,7 +58,11 @@ function TaskRunsSection({
     <SettingsSectionCard
       anchorId="settings-tasks-list"
       contentClassName={tasks.length > 0 ? settingsEntityListClass : undefined}
-      description="Tasks run locally while Mico is open. Background runs use read-only tools only."
+      description={
+        runningId
+          ? 'One background task is running. You can still send reminders.'
+          : 'Tasks run locally while Mico is open. Background runs use read-only tools only.'
+      }
       padded={false}
       title="Tasks"
     >
@@ -109,7 +115,8 @@ function TaskRunsSection({
               onRunNow={() => onRunNow(task)}
               onToggle={(enabled) => onToggle(task.id, enabled)}
               projects={projects}
-              running={runningId === task.id}
+              running={runningId === task.id || pendingRuns.has(task.id)}
+              runBlocked={task.mode === 'run-readonly' && runningId !== null}
               task={task}
             />
           ))}

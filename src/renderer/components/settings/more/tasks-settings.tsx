@@ -35,6 +35,7 @@ function TasksSettings({
     tasks,
     busy,
     runningId,
+    pendingRuns,
     error,
     dialogError,
     notice,
@@ -129,6 +130,7 @@ function TasksSettings({
           onRunNow={(task) => void runTaskNow(task)}
           onToggle={(taskId, enabled) => void toggleTask(taskId, enabled)}
           onToggleShowAll={toggleShowAllTasks}
+          pendingRuns={pendingRuns}
           projects={projects}
           runningId={runningId}
           showAllTasks={showAllTasks}

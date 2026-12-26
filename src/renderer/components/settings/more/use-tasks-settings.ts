@@ -16,7 +16,13 @@ function useTasksSettings() {
   const { projects, error: projectsError } = useWorkspaceCatalog()
   const [tasks, setTasks] = React.useState<ScheduledTaskView[]>()
   const [busy, setBusy] = React.useState(true)
-  const [runningId, setRunningId] = React.useState<string | null>(null)
+  const [hostRunningId, setHostRunningId] = React.useState<string | null>(null)
+  const [pendingRuns, setPendingRuns] = React.useState<ReadonlySet<string>>(() => new Set())
+  const runningRevision = React.useRef(0)
+  const runningId =
+    hostRunningId ??
+    tasks?.find((item) => item.mode === 'run-readonly' && pendingRuns.has(item.id))?.id ??
+    null
   const [error, setError] = React.useState<string | null>(null)
   const [dialogError, setDialogError] = React.useState<string | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -30,8 +36,14 @@ function useTasksSettings() {
   const [revision, reload] = React.useReducer((value: number) => value + 1, 0)
   const copyTimerRef = React.useRef<number | undefined>(undefined)
 
+  useIpcEvent(getDesktopApi()?.tasks?.onRunningChanged, (taskId) => {
+    runningRevision.current += 1
+    setHostRunningId(taskId)
+  })
+
   React.useEffect(() => {
     let active = true
+    const atRevision = runningRevision.current
     const manageTasks = getDesktopApi()?.tasks?.manage
     if (!manageTasks) {
       queueMicrotask(() => {
@@ -49,6 +61,7 @@ function useTasksSettings() {
         (view) => {
           if (active) {
             setTasks(view.tasks)
+            if (atRevision === runningRevision.current) setHostRunningId(view.runningTaskId ?? null)
             setError(null)
           }
         },
@@ -155,7 +168,7 @@ function useTasksSettings() {
   }, [])
 
   const runTaskNow = React.useCallback(async (task: ScheduledTaskView): Promise<void> => {
-    setRunningId(task.id)
+    setPendingRuns((current) => new Set(current).add(task.id))
     setError(null)
     setNotice(null)
     try {
@@ -177,7 +190,11 @@ function useTasksSettings() {
     } catch (reason) {
       setError(cleanIpcMessage(reason, 'Could not trigger task.'))
     } finally {
-      setRunningId(null)
+      setPendingRuns((current) => {
+        const next = new Set(current)
+        next.delete(task.id)
+        return next
+      })
     }
   }, [])
 
@@ -214,6 +231,7 @@ function useTasksSettings() {
     tasks,
     busy,
     runningId,
+    pendingRuns,
     error,
     dialogError,
     notice,

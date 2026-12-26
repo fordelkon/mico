@@ -27,6 +27,7 @@ interface TaskCardProps {
   projects: readonly WorkspaceProject[]
   copied: boolean
   running: boolean
+  runBlocked: boolean
   disabled: boolean
   onCopy: () => void
   onRunNow: () => void
@@ -41,6 +42,7 @@ function TaskCard({
   projects,
   copied,
   running,
+  runBlocked,
   disabled,
   onCopy,
   onRunNow,
@@ -124,7 +126,7 @@ function TaskCard({
           </Button>
         ) : null}
         <Button
-          disabled={disabled || running}
+          disabled={disabled || running || runBlocked}
           ink={false}
           onClick={onRunNow}
           size="xs"
@@ -132,7 +134,7 @@ function TaskCard({
           variant="outline"
         >
           {running ? <Spinner /> : <PlayIcon className="size-3" />}
-          Run now
+          {running ? 'Running…' : 'Run now'}
         </Button>
         <Toggle
           aria-label={`Enable ${task.title}`}

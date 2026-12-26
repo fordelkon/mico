@@ -339,6 +339,21 @@ function loadApprovalGrants(filter?: ListApprovalGrantsRequest): Promise<readonl
   return request
 }
 
+function applyRevocation(matches: (grant: ApprovalGrant) => boolean): void {
+  // The change event may start a list read before the revoke acknowledgement arrives.
+  // Retire that read and its loading state together, then reconcile any concurrent grants.
+  const refreshing = grantsSnapshot.loading
+  grantsEpoch += 1
+  inFlightGrantLoads.clear()
+  setGrantsSnapshot({
+    ...grantsSnapshot,
+    grants: grantsSnapshot.grants.filter((grant) => !matches(grant)),
+    loading: false,
+    error: null
+  })
+  if (refreshing) void loadApprovalGrants(lastGrantsFilter)
+}
+
 /** Revokes a single persisted SQLite approval grant and updates the active store snapshot. */
 async function revokeApprovalGrant(grantId: string, reason?: string): Promise<boolean> {
   const revokeGrantApi = getDesktopApi()?.approvals?.revokeGrant
@@ -353,14 +368,7 @@ async function revokeApprovalGrant(grantId: string, reason?: string): Promise<bo
   try {
     const request = reason !== undefined ? { grantId, reason } : { grantId }
     const result = await revokeGrantApi(request)
-    if (result.revoked) {
-      grantsEpoch += 1
-      setGrantsSnapshot({
-        ...grantsSnapshot,
-        grants: grantsSnapshot.grants.filter((grant) => grant.id !== grantId),
-        error: null
-      })
-    }
+    if (result.revoked) applyRevocation((grant) => grant.id === grantId)
     return result.revoked
   } catch (error) {
     setGrantsSnapshot({
@@ -384,12 +392,7 @@ async function revokeAllApprovalGrants(filter?: RevokeAllGrantsRequest): Promise
 
   try {
     const result = await revokeAllGrantsApi(filter)
-    grantsEpoch += 1
-    setGrantsSnapshot({
-      ...grantsSnapshot,
-      grants: grantsSnapshot.grants.filter((grant) => !matchesRevokeFilter(grant, filter)),
-      error: null
-    })
+    applyRevocation((grant) => matchesRevokeFilter(grant, filter))
     return result.revokedCount
   } catch (error) {
     setGrantsSnapshot({

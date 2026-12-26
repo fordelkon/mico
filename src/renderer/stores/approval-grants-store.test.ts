@@ -164,6 +164,47 @@ describe('approval-grants-store', () => {
     expect(result.current.grants).toEqual([])
   })
 
+  it.each(['one', 'all'])(
+    'user revokes %s when a refresh is pending, then the list settles',
+    async (scope) => {
+      const oldRead = Promise.withResolvers<ApprovalGrant[]>()
+      const grant = makeGrant()
+      const listGrants = vi
+        .fn<ApprovalsAPI['listGrants']>()
+        .mockResolvedValueOnce([grant])
+        .mockReturnValueOnce(oldRead.promise)
+        .mockResolvedValue([])
+      const revokeGrant = vi.fn<ApprovalsAPI['revokeGrant']>().mockResolvedValue({ revoked: true })
+      const revokeAllGrants = vi
+        .fn<ApprovalsAPI['revokeAllGrants']>()
+        .mockResolvedValue({ revokedCount: 1 })
+      stubWindowApi({ approvals: { listGrants, revokeGrant, revokeAllGrants } })
+      const { result } = renderHook(() => useApprovalGrants())
+      await act(async () => {
+        await loadApprovalGrants()
+      })
+      let pending: Promise<readonly ApprovalGrant[]>
+      act(() => {
+        pending = loadApprovalGrants()
+      })
+      expect(result.current.loading).toBe(true)
+      await act(async () => {
+        if (scope === 'one') await revokeApprovalGrant(grant.id)
+        else await revokeAllApprovalGrants()
+      })
+      await act(async () => {
+        oldRead.resolve([grant])
+        await pending
+      })
+      expect(result.current).toMatchObject({
+        grants: [],
+        loaded: true,
+        loading: false,
+        error: null
+      })
+    }
+  )
+
   it('user receives an approval grants changed event when sync is mounted, then active grants refresh automatically', async () => {
     let listener: ((event: ApprovalGrantsChangedEvent) => void) | undefined
     const refreshedGrant = makeGrant({ id: 'grant-fresh', matcherValue: 'git status' })
