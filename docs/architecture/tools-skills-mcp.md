@@ -110,6 +110,8 @@ Direct approval for standard Bash under `turbo` requires an active backend, `wor
 
 The [orchestration tools](../../packages/coding-agent/src/agents/orchestration/tools.ts) require a workspace, an enabled coordinator or provider, and an eligible depth and tool set. Desktop research settings and [role profiles](../../packages/protocol/src/types/subagent.ts) determine the available workers. Child registries can narrow the parent's tool and permission bounds. The desktop defaults to eight active workers and a maximum depth of two. Built-in roles cannot delegate further.
 
+The [turn budget](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) counts starts and resumes across batches, nested workers and Code Mode. The desktop defaults to six starts or resumes per turn. Steering a running worker uses no new slot. New work stops when reported tokens or consecutive failures reach a configured limit. Already active workers retain their own limits. A worker can have one final tool-free step. The worker [checkpoints](../../packages/coding-agent/src/agents/orchestration/runner.ts) each complete tool exchange before the next model request.
+
 The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `readyNodeIds` for planning and [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) for unattended candidates. A changed check, scope, attempt or dependency invalidates stale evidence downstream. Without a trusted host verifier for node receipts, only pending nodes without prerequisites qualify for unattended work. The planner still owns interactive delegation. Updating a graph does not launch workers.
 
 | Tool | Observable outcome |

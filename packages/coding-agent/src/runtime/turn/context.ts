@@ -275,7 +275,7 @@ async function captureTurnContext(
     foldContextAvailable,
     getStepsSinceLastVerify,
     mutatedCodeModeCallIds,
-    hasActiveSubagents
+    codeModeAgentTools
   } = buildTurnToolRegistry({
     cwd,
     projectId,
@@ -333,7 +333,18 @@ async function captureTurnContext(
   )
   const codeModePromptContext: SystemPromptCodeModeContext = {
     hasMcp: Boolean(mcpTools?.length),
-    hasAgents: hasActiveSubagents,
+    hasAgents: codeModeAgentTools.length > 0,
+    codeModeAgentTools,
+    delegationMode: toolOptions.subagents?.delegationMode,
+    foregroundOnly: toolOptions.subagents?.foregroundOnly,
+    workerLimit: toolOptions.subagents?.turnLimits?.maxTasks,
+    parentReadOnly: toolOptions.sandboxMode === 'read-only' || toolOptions.approvalMode === 'plan',
+    writableWorkers: Boolean(
+      toolOptions.subagents?.worktreePool && toolOptions.subagents.fileLeases
+    ),
+    workerRoles: toolOptions.subagents?.replaceBuiltInProfiles
+      ? toolOptions.subagents.profiles?.map((role) => role.id)
+      : undefined,
     loadout: effectiveCodeModeLoadout
   }
   const ring1 = prepareRing1Prefix({

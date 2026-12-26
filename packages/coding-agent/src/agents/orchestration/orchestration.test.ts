@@ -85,6 +85,182 @@ function buildParentRegistry(
 }
 
 describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, background/promotion, steering, and worktree lifecycle', () => {
+  it('user exceeds the turn quota when batching and resuming, then only admitted workers run', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-turn-quota-'))
+    const reviewed: string[] = []
+    const forkContext = vi.fn<() => undefined>(() => undefined)
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'turn-quota',
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
+      parentRegistry: registry,
+      getForkContext: forkContext,
+      onBeforeDelegate: ({ task }) => {
+        reviewed.push(task)
+      },
+      turnLimits: { maxTasks: 2, maxSteps: 2, timeoutMs: 5_000 }
+    })
+    const task = { task: 'Inspect', contextMode: 'fork', maxSteps: 20, timeoutMs: 300_000 } as const
+    await expect(coordinator.spawn({ agents: [task, task, task] })).rejects.toThrow(
+      /worker limit.*at most 2/
+    )
+    expect(reviewed).toEqual([])
+    expect(forkContext).not.toHaveBeenCalled()
+    expect(coordinator.activeWorkerCount).toBe(0)
+    const [{ runId }] = (await coordinator.spawn(task)).runs
+    expect((await coordinator.runStore.getRun(runId))?.budget).toMatchObject({
+      maxSteps: 2,
+      timeoutMs: 5_000
+    })
+    await coordinator.send({ runId, message: 'Check again', timeoutMs: 300_000 })
+    expect((await coordinator.runStore.getRun(runId))?.budget.timeoutMs).toBe(5_000)
+    await expect(coordinator.send({ runId, message: 'Continue' })).rejects.toThrow(/worker limit/)
+    await expect(coordinator.spawn(task)).rejects.toThrow(/worker limit/)
+    expect(reviewed).toEqual(['Inspect', 'Check again'])
+    expect(forkContext).toHaveBeenCalledOnce()
+    expect(coordinator.activeWorkerCount).toBe(0)
+  })
+
+  it('user starts another worker when batch review is pending, then the whole batch rechecks remaining capacity', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-batch-race-'))
+    const reviewing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'batch-race',
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
+      parentRegistry: registry,
+      turnLimits: { maxTasks: 2 },
+      onBeforeDelegate: async ({ task }) => {
+        if (task === 'Second') {
+          reviewing.resolve()
+          await release.promise
+        }
+      }
+    })
+    const pending = coordinator.spawn({ agents: [{ task: 'First' }, { task: 'Second' }] })
+    await reviewing.promise
+    try {
+      await coordinator.spawn({ task: 'Other' })
+    } finally {
+      release.resolve()
+    }
+    await expect(pending).rejects.toThrow(/worker limit.*at most 1/)
+    await coordinator.spawn({ task: 'Last' })
+    expect((await coordinator.list()).map((run) => run.task).sort()).toEqual(['Last', 'Other'])
+  })
+
+  it('user resumes a worker when its prior tokens were charged, then only new usage is counted', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-turn-tokens-'))
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'turn-tokens',
+      provider: makeProvider(async () =>
+        streamParts(
+          textChunk('Done'),
+          providerFinish({
+            reason: 'stop',
+            usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 }
+          })
+        )
+      ),
+      parentRegistry: registry,
+      turnLimits: { maxTotalWorkerTokens: 30 }
+    })
+    const [{ runId }] = (await coordinator.spawn({ task: 'Inspect' })).runs
+    await coordinator.send({ runId, message: 'Check one more file' })
+    await coordinator.send({ runId, message: 'Verify findings' })
+    await expect(coordinator.send({ runId, message: 'Continue' })).rejects.toThrow(/token limit/)
+    await expect(coordinator.spawn({ task: 'Check again' })).rejects.toThrow(/token limit/)
+  })
+
+  it('user starts background work when usage omits totals, then reported parts block new launches mid-run', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-live-usage-'))
+    const advanced = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'live-usage',
+      parentRegistry: registry,
+      turnLimits: { maxTotalWorkerTokens: 10 },
+      provider: makeProvider(async ({ messages }) => {
+        if (messages.some((message) => message.role === 'tool')) {
+          advanced.resolve()
+          await release.promise
+          return streamParts(textChunk('Finished review'), finishPart())
+        }
+        return streamParts(
+          toolCallChunk('files', 'Glob', { pattern: '*.ts' }),
+          providerFinish({
+            reason: 'tool-calls',
+            usage: { inputTokens: 3, cachedInputTokens: 4, cacheWriteTokens: 2, outputTokens: 1 }
+          })
+        )
+      })
+    })
+    const [{ runId }] = (await coordinator.spawn({ task: 'Inspect files', background: true })).runs
+    await advanced.promise
+    try {
+      await expect(coordinator.spawn({ task: 'Inspect again', background: true })).rejects.toThrow(
+        /token limit/
+      )
+      await coordinator.send({ runId, message: 'Finish your existing task' })
+    } finally {
+      release.resolve()
+    }
+    const result = await coordinator.wait({ runIds: [runId] })
+    expect(result.completed[0]?.summary).toBe('Finished review')
+  })
+
+  it('user delegates through a child when the turn is full, then nested launches are denied', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-turn-nested-'))
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'turn-nested',
+      parentRegistry: registry,
+      turnLimits: { maxTasks: 1 },
+      profiles: [
+        {
+          ...DEFAULT_SUBAGENT_PROFILES.explorer,
+          id: 'lead',
+          allowedTools: ['Read', 'SpawnAgent'],
+          canDelegate: { maxDepth: 2 }
+        }
+      ],
+      provider: makeProvider(async ({ messages }) => {
+        const result = messages.find((message) => message.role === 'tool')?.parts[0]
+        if (result) return streamParts(textChunk(result.output), finishPart())
+        return streamParts(
+          toolCallChunk('child', 'SpawnAgent', { task: 'Explore' }),
+          finishPart('tool-calls')
+        )
+      })
+    })
+    const [{ summary }] = (await coordinator.spawn({ role: 'lead', task: 'Investigate' })).runs
+    expect(summary).toContain('worker limit')
+    expect(await coordinator.runStore.listRuns({})).toHaveLength(1)
+  })
+
+  it('user requests background work when restricted to foreground, then promotion cannot detach it', async () => {
+    vi.useFakeTimers()
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-foreground-'))
+    const gate = Promise.withResolvers<void>()
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'foreground',
+      parentRegistry: registry,
+      foregroundOnly: true,
+      foregroundPromoteAfterMs: 10,
+      createRunId: () => 'fg-run',
+      provider: makeProvider(async () => {
+        await gate.promise
+        return streamParts(textChunk('Done'), finishPart())
+      })
+    })
+    const pending = coordinator.spawn({ task: 'Inspect', background: true })
+    await vi.advanceTimersByTimeAsync(20)
+    expect(coordinator.activeWorkerCount).toBe(1)
+    expect(coordinator.promoteToBackground('fg-run')).toBe(false)
+    gate.resolve()
+    expect((await pending).runs[0]).toMatchObject({ status: 'settled', summary: 'Done' })
+    const resumed = await coordinator.send({ runId: 'fg-run', message: 'Again', wait: false })
+    expect(resumed).toMatchObject({ delivery: 'resumed', state: 'completed', summary: 'Done' })
+  })
+
   it('user spawns a fork batch when leader step 1 is slow, then worker 0 starts immediately and followers wait for 5s stagger', async () => {
     vi.useFakeTimers()
     const cwd = await createTemporaryWorkspace('mico-orch-stagger-timeout-')
@@ -305,6 +481,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const { registry } = buildParentRegistry(cwd)
     const gate1 = Promise.withResolvers<void>()
     const gate2 = Promise.withResolvers<void>()
+    const reviewed: string[] = []
     let idx = 0
 
     const provider = makeProvider(async () => {
@@ -319,16 +496,24 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       sessionId: 'sess-cap',
       provider,
       parentRegistry: registry,
-      maxActiveWorkers: 2
+      maxActiveWorkers: 2,
+      onBeforeDelegate: ({ task }) => {
+        reviewed.push(task)
+      },
+      turnLimits: { maxTasks: 3 }
     })
 
     const run1 = await coordinator.spawn({ role: 'explorer', task: 'Worker 1', background: true })
+    await expect(
+      coordinator.spawn({ agents: [{ task: 'Extra 1' }, { task: 'Extra 2' }], background: true })
+    ).rejects.toThrow(/Global active subagent limit reached.*at most 1/)
     const run2 = await coordinator.spawn({ role: 'explorer', task: 'Worker 2', background: true })
     expect(coordinator.activeWorkerCount).toBe(2)
 
     await expect(
       coordinator.spawn({ role: 'explorer', task: 'Worker 3', background: true })
-    ).rejects.toThrow(/Global active subagent limit reached/)
+    ).rejects.toThrow(/Global active subagent limit reached.*0 workers can start/)
+    expect(reviewed).toEqual(['Worker 1', 'Worker 2'])
 
     gate1.resolve()
     await coordinator.wait({ runIds: [run1.runs[0].runId] })
@@ -340,6 +525,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     gate2.resolve()
     await coordinator.wait({ runIds: [run2.runs[0].runId] })
     expect(coordinator.activeWorkerCount).toBe(0)
+    await expect(coordinator.spawn({ task: 'Worker 4' })).rejects.toThrow(/worker limit/)
   })
 
   it('user runs a child emitting 3 Read calls in one step when parallel child dispatch is active, then all 3 execute concurrently', async () => {

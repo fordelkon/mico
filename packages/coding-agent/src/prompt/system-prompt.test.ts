@@ -405,6 +405,64 @@ describe('buildSystemPrompt', () => {
     expect(instructions).toContain('6000')
   })
 
+  it.each(['minimal', 'standard', 'frontier'] as const)(
+    'user enables automatic research when using %s, then the model sees its limits and available actions',
+    (preset) => {
+      const tools = [{ name: 'SpawnAgent' }]
+      const codeMode = {
+        foregroundOnly: true,
+        workerLimit: 2,
+        workerRoles: ['explorer', 'verifier']
+      }
+      const prompt = buildSystemPrompt({ preset, cwd: '/repo', tools, codeMode })
+      expect(prompt).toContain('Proactively delegate independent investigations')
+      expect(prompt).toContain('At most 2 worker starts')
+      expect(prompt).toContain('foreground workers only')
+      expect(prompt).not.toMatch(/WaitAgents|SendAgent|StopAgent|ownedPaths/)
+      const explicit = buildSystemPrompt({
+        preset,
+        tools,
+        codeMode: { ...codeMode, delegationMode: 'explicit' }
+      })
+      expect(explicit).toContain('only when the user explicitly requests')
+      expect(explicit).not.toContain('Proactively delegate')
+    }
+  )
+
+  it('user requests edits when assigned workers have different capabilities, then only eligible workers receive edit guidance', () => {
+    const tools = [{ name: 'Edit' }, { name: 'SpawnAgent' }]
+    const edit = buildSystemPrompt({
+      tools,
+      codeMode: { writableWorkers: true, workerRoles: ['coder'] }
+    })
+    expect(edit).toContain('disjoint ownedPaths')
+    const local = buildSystemPrompt({ tools, codeMode: { workerRoles: ['explorer'] } })
+    expect(local).toContain('Apply authorized edits yourself')
+    const readonly = buildSystemPrompt({ tools, codeMode: { parentReadOnly: true } })
+    expect(readonly).not.toMatch(/disjoint ownedPaths|Apply authorized edits yourself/)
+    const bridge = buildSystemPrompt({
+      tools: [{ name: 'RunCode' }],
+      codeMode: {
+        loadout: 'code-only',
+        hasAgents: true,
+        codeModeAgentTools: ['SpawnAgent', 'Edit', 'ReadTaskGraph']
+      }
+    })
+    expect(bridge).toContain('Apply authorized edits yourself')
+    expect(bridge).toContain('autoDispatchableNodeIds')
+  })
+
+  it('user excludes spawning when only waiting is available via Code Mode, then the prompt names only the available agent operation', () => {
+    const prompt = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [{ name: 'RunCode' }],
+      codeMode: { loadout: 'code-only', hasAgents: true, codeModeAgentTools: ['WaitAgents'] }
+    })
+    expect(prompt).toContain('agents.wait')
+    expect(prompt).not.toMatch(/agents\.spawn|SpawnAgent|Proactively delegate/)
+  })
+
   it('user enables subagent orchestration tools when building prompts, then SpawnAgent batch and lifecycle guidance appear across presets', () => {
     const subagentTools: readonly ToolPromptInfo[] = [
       ...CORE_FOUR_TOOLS,

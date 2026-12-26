@@ -168,7 +168,8 @@ const settingsDeepHits = [
     title: 'Research workers & delegation',
     page: 'agents',
     anchor: 'settings-agents-research',
-    keywords: 'delegation parallel workers shared context fork worker limits steps timeout'
+    keywords:
+      'automatic delegation parallel workers shared context fork worker limits steps timeout'
   },
   {
     id: 'agents-profiles',

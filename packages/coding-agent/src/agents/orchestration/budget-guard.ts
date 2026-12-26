@@ -3,14 +3,22 @@ import type { ProviderUsage } from '@mico/ai-providers'
 import {
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_SPILL_BYTES,
-  type SubagentBudgetSnapshot
+  type SubagentBudgetSnapshot,
+  type SubagentRunState
 } from '@mico/protocol'
 import { splitsPair, type TurnObservations } from '../../context/observations'
 import {
   createPausableBudgetTimer,
   type PausableBudgetTimer
 } from '../../governance/policy/pausable-clock'
-import { DEFAULT_SOFT_WARNING_RATIO, HANDLE_PATTERN, type SubagentBudgetConfig } from './types'
+import { ToolValidationError } from '../../tools/contract'
+import {
+  DEFAULT_SOFT_WARNING_RATIO,
+  HANDLE_PATTERN,
+  type ActiveWorkerSemaphore,
+  type SubagentBudgetConfig,
+  type SubagentCoordinatorOptions
+} from './types'
 
 type WrapUpTriggerReason =
   'step_limit' | 'tool_call_limit' | 'output_token_limit' | 'time_limit' | 'stop_wrap_up'
@@ -37,6 +45,88 @@ interface SubagentBudgetGuardOptions {
   readonly config: SubagentBudgetConfig
   readonly onTimeout: () => void
   readonly canStartTimer?: () => boolean
+  readonly onUsage?: (usage: ProviderUsage) => void
+}
+
+/** One root turn owns these counters. The session semaphore outlives the turn. */
+class SubagentTurnBudget {
+  readonly #limits: NonNullable<SubagentCoordinatorOptions['turnLimits']>
+  #tasks = 0
+  #tokens = 0
+  #failures = 0
+
+  constructor(limits: SubagentCoordinatorOptions['turnLimits']) {
+    this.#limits = limits ?? {}
+  }
+
+  assertAvailable(requested: number, semaphore: ActiveWorkerSemaphore): void {
+    const { maxTasks, maxTotalWorkerTokens, maxConsecutiveFailures } = this.#limits
+    if (maxTotalWorkerTokens && this.#tokens >= maxTotalWorkerTokens) {
+      throw new ToolValidationError(
+        `Turn worker token limit reached (${this.#tokens}/${maxTotalWorkerTokens}). 0 worker starts remain this turn. Finish directly.`
+      )
+    }
+    if (maxConsecutiveFailures && this.#failures >= maxConsecutiveFailures) {
+      throw new ToolValidationError(
+        `Delegation stopped after ${this.#failures} consecutive failures this turn. 0 worker starts remain. Finish directly.`
+      )
+    }
+
+    const active = semaphore.activeCount()
+    const slots = semaphore.maxActive - active
+    const remaining = maxTasks ? maxTasks - this.#tasks : Infinity
+    const available = Math.max(0, Math.min(slots, remaining))
+    if (requested <= available) return
+    const turnLimited = remaining <= slots
+    const reason = turnLimited
+      ? `Turn worker limit exceeded (${this.#tasks}/${maxTasks} used).`
+      : `Global active subagent limit reached (${active}/${semaphore.maxActive}).`
+    const next = turnLimited ? 'Finish directly.' : 'Wait for active workers to settle.'
+    const capacity =
+      available > 0
+        ? `Reduce the batch to at most ${available}.`
+        : `0 workers can start now. ${next}`
+    throw new ToolValidationError(`${reason} ${capacity}`)
+  }
+
+  reserve(runIds: readonly string[], semaphore: ActiveWorkerSemaphore): void {
+    // Async preparation can race other launches. Recheck and reserve without yielding.
+    this.assertAvailable(runIds.length, semaphore)
+    for (const [index, runId] of runIds.entries()) {
+      if (semaphore.tryAcquire(runId)) continue
+      for (const id of runIds.slice(0, index)) semaphore.release(id)
+      throw new ToolValidationError(
+        `Subagent run "${runId}" is already reserved. Wait for it to settle before resuming.`
+      )
+    }
+    this.#tasks += runIds.length
+  }
+
+  cancelReservation(runId: string, semaphore: ActiveWorkerSemaphore): void {
+    this.#tasks -= 1
+    semaphore.release(runId)
+  }
+
+  recordUsage(usage: ProviderUsage): void {
+    // Step deltas exclude the history restored on resume. Output includes reasoning.
+    const count = (value?: number) =>
+      value !== undefined && Number.isFinite(value) && value > 0 ? Math.round(value) : 0
+    this.#tokens +=
+      count(usage.totalTokens) ||
+      count(usage.inputTokens) +
+        count(usage.cachedInputTokens) +
+        count(usage.cacheWriteTokens) +
+        count(usage.outputTokens ?? usage.reasoningTokens)
+  }
+
+  recordSettlement(state: SubagentRunState): void {
+    // Count in settlement order. A late success cannot reopen a stopped turn.
+    const cap = this.#limits.maxConsecutiveFailures
+    if (!cap || this.#failures >= cap) return
+    if (state === 'failed' || state === 'timeout') this.#failures += 1
+    else if (state === 'completed' || state === 'merged' || state === 'waiting_merge')
+      this.#failures = 0
+  }
 }
 
 function truncateUtf16Safe(text: string, maxChars: number): string {
@@ -121,6 +211,7 @@ function estimateAssistantOutputTokens(step: AgentStep): number {
  */
 class SubagentBudgetGuard {
   readonly #config: SubagentBudgetConfig
+  readonly #onUsage?: SubagentBudgetGuardOptions['onUsage']
   readonly #softWarningRatio: number
   readonly #timer: PausableBudgetTimer
 
@@ -138,6 +229,7 @@ class SubagentBudgetGuard {
 
   constructor(options: SubagentBudgetGuardOptions) {
     this.#config = options.config
+    this.#onUsage = options.onUsage
     this.#softWarningRatio = options.config.softWarningRatio ?? DEFAULT_SOFT_WARNING_RATIO
     this.#timer = createPausableBudgetTimer({
       timeoutMs: options.config.timeoutMs,
@@ -206,6 +298,7 @@ class SubagentBudgetGuard {
     estimatedInputTokens?: number
   ): void {
     this.#stepsUsed += 1
+    if (usage) this.#onUsage?.(usage)
     if (
       usage?.inputTokens !== undefined &&
       Number.isFinite(usage.inputTokens) &&
@@ -379,6 +472,7 @@ class SubagentBudgetGuard {
 
 export {
   SubagentBudgetGuard,
+  SubagentTurnBudget,
   spillOversizedTextToCas,
   truncateUtf16Safe,
   type SpillToCasOptions,

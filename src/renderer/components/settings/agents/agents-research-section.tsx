@@ -149,12 +149,12 @@ function ResearchWorkersSection({
             />
           </SettingsRow>
           <SettingsRow
-            help="Enable SpawnAgent across built-in roles (Explorer, Planner, Verifier, Adversary, Coder) with worktree isolation for writable workers and depth-2 delegation. Requires default tool access."
+            help="Let the model split independent work in chat. When off, it delegates on request. Auto in Permissions controls approvals separately. Each worker uses model tokens."
             htmlFor={taskId}
-            title="Delegate by role"
+            title="Automatic delegation"
           >
             <Toggle
-              aria-label="Delegate by role"
+              aria-label="Automatic delegation"
               checked={value.delegateTask}
               disabled={saving || value.toolAccess !== 'default'}
               id={taskId}

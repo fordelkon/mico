@@ -5,7 +5,10 @@ export const PRIMARY_APPROVAL_MODES = ['ask', 'auto', 'turbo'] as const
 
 const APPROVAL_MODES = {
   ask: ['Request', 'Ask before changes unless preapproved.'],
-  auto: ['Auto', 'Edit files and let AI review other actions.'],
+  auto: [
+    'Auto',
+    'Approve routine edits and let AI review eligible actions. Set automatic delegation in Agents.'
+  ],
   turbo: ['Turbo', 'Automate sandboxed tasks and edits.'],
   plan: ['Plan', 'Read and inspect before making changes.'],
   'dont-ask': ['Deny', 'Reject requests that need confirmation.']

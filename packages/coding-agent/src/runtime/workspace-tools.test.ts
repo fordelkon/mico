@@ -1,6 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -815,6 +820,54 @@ describe('createWorkspaceTools', () => {
       })
     }
   )
+
+  it('user reaches the worker limit when switching to Code Mode, then the next turn has fresh capacity', async () => {
+    const cwd = await createTemporaryWorkspace('mico-worker-quota-')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('First'), fauxResponse('Next')]
+    })
+    const makeRegistry = () =>
+      createWorkspaceTools(cwd, {
+        subagents: { provider, turnLimits: { maxTasks: 1 } }
+      })
+    const registry = makeRegistry()
+    const signal = new AbortController().signal
+    const spawn = { toolName: 'SpawnAgent', toolCallId: 'one', input: { task: 'Inspect' } }
+    expect((await registry.execute(spawn, signal)).result.isError).toBe(false)
+    const blocked = await registry.execute(
+      {
+        toolCallId: 'two',
+        toolName: 'RunCode',
+        input: { code: "return await agents.spawn({ task: 'Inspect again' });" }
+      },
+      signal
+    )
+    expect(blocked.result.output).toContain('worker limit')
+    expect(provider.getState().callCount).toBe(1)
+    expect((await makeRegistry().execute(spawn, signal)).result.output).toContain('Next')
+  })
+
+  it('user limits consecutive failures when one task succeeds, then only a new streak stops launches', async () => {
+    const cwd = await createTemporaryWorkspace('mico-worker-failures-')
+    const fail = fauxError(new Error('Offline'))
+    const provider = createFauxChatProvider({
+      responses: [fail, fauxResponse('Success'), fail, fail]
+    })
+    const registry = createWorkspaceTools(cwd, {
+      maxConsecutiveResearchFailures: 2,
+      subagents: { provider, maxAttempts: 1 }
+    })
+    const signal = new AbortController().signal
+    const spawn = (id: string) =>
+      registry.execute(
+        { toolCallId: id, toolName: 'SpawnAgent', input: { task: 'Inspect' } },
+        signal
+      )
+    for (const id of ['a', 'b', 'c', 'd']) await spawn(id)
+    const blocked = await spawn('e')
+    expect(blocked.result.output).toContain('consecutive failures')
+    expect(provider.getState().callCount).toBe(4)
+  })
 
   it('user excludes SpawnAgent when keeping WaitAgents, then Code Mode cannot start workers', async () => {
     const cwd = await createTemporaryWorkspace('mico-code-agent-scope-')

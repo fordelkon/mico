@@ -64,7 +64,7 @@ function AgentsSettings(): React.JSX.Element {
             onEditProfile={openEditProfile}
             onSelectProfile={(selected) => void changeResearch({ selected })}
             onToggleShowAll={toggleShowAllProfiles}
-            research={value.research}
+            settings={value}
             saving={saving}
             showAllProfiles={showAllProfiles}
           />

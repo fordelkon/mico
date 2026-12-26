@@ -140,6 +140,11 @@ describe('createAgentPolicy', () => {
       },
       research: {
         enabled: true,
+        tasks: 2,
+        workerTokens: 3000,
+        consecutiveFailures: 1,
+        steps: 4,
+        timeout: 45,
         allowFork: true
       }
     })
@@ -163,6 +168,13 @@ describe('createAgentPolicy', () => {
     expect(policy.subagents?.enabled).toBe(true)
     expect(policy.subagents?.maxDelegationDepth).toBe(2)
     expect(policy.subagents?.maxActiveWorkers).toBe(8)
+    expect(policy.subagents?.turnLimits).toEqual({
+      maxTasks: 2,
+      maxSteps: 4,
+      timeoutMs: 45_000,
+      maxTotalWorkerTokens: 3000,
+      maxConsecutiveFailures: 1
+    })
     expect(policy.subagents?.allowFork).toBe(true)
     expect(policy.subagents?.replaceBuiltInProfiles).toBe(true)
     const profileIds = policy.subagents?.profiles?.map((profile) => profile.id) ?? []

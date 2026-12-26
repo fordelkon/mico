@@ -68,7 +68,7 @@ import { ToolInterceptorBlockedError } from '../../tools/registry'
 import { getPathProtectionTier } from '../../workspace/fs/path-policy'
 import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'
-import { SubagentBudgetGuard } from './budget-guard'
+import { SubagentBudgetGuard, SubagentTurnBudget } from './budget-guard'
 import { createParallelChildDispatcher } from './child-dispatch'
 import {
   computeForkPrefixDigest,
@@ -192,11 +192,16 @@ function validateOwnedPaths(
 function buildIsolatedSystemPrompt(
   profile: SubagentProfile,
   outputFormat: SubagentOutputFormat,
-  requirePremiseVerdicts: boolean
+  requirePremiseVerdicts: boolean,
+  maxSteps: number
 ): string {
   const extra = buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
   const extraSuffix = extra ? `\n${extra}` : ''
-  return `[Subagent Role: ${profile.name} (${profile.id})]\n${profile.instructions}\nUse at most ${profile.maxToolCalls} tool calls across ${profile.maxSteps} steps.${extraSuffix}`
+  return `[Subagent Role: ${profile.name} (${profile.id})]\n${profile.instructions}\nUse at most ${profile.maxToolCalls} tool calls across ${maxSteps} steps.${extraSuffix}`
+}
+
+function workerLimit(host: number | undefined, role: number, requested: number): number {
+  return host && host > 0 ? Math.min(host, role, requested) : requested
 }
 
 function buildForkTaskPrefix(
@@ -277,6 +282,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #runStore: SubagentRunStorePort
   readonly #eventSink?: SubagentEventSink
   readonly #treeState: SharedOrchestrationTreeState
+  readonly #turnBudget: SubagentTurnBudget
   readonly #currentDepth: number
   readonly #effectiveMaxDepth: number
   readonly #parentApprovalMode: ApprovalMode
@@ -288,8 +294,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #createRunId: (role: SubagentRoleId) => string
   readonly #createWorkerId: (role: SubagentRoleId) => string
 
-  constructor(options: SubagentCoordinatorOptions) {
+  constructor(
+    options: SubagentCoordinatorOptions,
+    turnBudget = new SubagentTurnBudget(options.turnLimits)
+  ) {
     this.#options = options
+    this.#turnBudget = turnBudget
     this.#profiles = mergeProfiles(options.profiles, options.replaceBuiltInProfiles)
     this.#runStore = options.runStore ?? new InMemorySubagentRunStore()
     this.#eventSink = options.eventSink
@@ -392,6 +402,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }
 
   spawnOperation(input: SpawnAgentRequest): ToolOperation {
+    this.#turnBudget.assertAvailable(input.agents?.length ?? 1, this.#treeState.semaphore)
     const roles = new Set<string>()
     const paths = new Set<string>()
     for (const spec of input.agents ?? [input]) {
@@ -410,6 +421,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const record = live?.getRecord() ?? (await this.#runStore.getRun(runId))
     if (!record || record.sessionId !== this.#options.sessionId) {
       throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
+    }
+    if (!live && isSettledSubagentState(record.state)) {
+      this.#turnBudget.assertAvailable(1, this.#treeState.semaphore)
     }
     const profile = findProfile(this.#profiles, record.role)
     if (!profile) return { kind: 'unknown' }
@@ -477,9 +491,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
 
-    const runInBackground = input.background === true || input.runInBackground === true
-    const promoteAfterMs = input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs
+    const runInBackground =
+      !this.#options.foregroundOnly && (input.background === true || input.runInBackground === true)
+    const promoteAfterMs = this.#options.foregroundOnly
+      ? undefined
+      : (input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs)
 
+    this.#turnBudget.assertAvailable(specs.length, this.#treeState.semaphore)
     // Prepare every spec (resolving profiles, tools, fork context, writable preconditions,
     // and running outbound onBeforeDelegate hooks).
     const prepared: PreparedLaunchSpec[] = []
@@ -492,20 +510,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         context?.signal
       )
       prepared.push(item)
-    }
-
-    // Atomically acquire global active-worker semaphore slots for the batch.
-    const acquiredRunIds: string[] = []
-    for (const item of prepared) {
-      if (!this.#treeState.semaphore.tryAcquire(item.runId)) {
-        for (const id of acquiredRunIds) {
-          this.#treeState.semaphore.release(id)
-        }
-        throw new ToolValidationError(
-          `Global active subagent limit reached (${this.#treeState.semaphore.activeCount()}/${this.#treeState.semaphore.maxActive}). Wait for or stop existing agents before spawning more.`
-        )
-      }
-      acquiredRunIds.push(item.runId)
     }
 
     // Build fork stagger plan (when >= 2 fork workers share a parent prefix digest).
@@ -522,6 +526,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     )
 
     // Launch all workers concurrently (stagger followers wait on leader step 1 or delay).
+    this.#turnBudget.reserve(
+      prepared.map((item) => item.runId),
+      this.#treeState.semaphore
+    )
     const launched = await Promise.all(
       prepared.map((item, idx) =>
         this.launchPreparedWorker(item, staggerPlan[idx], {
@@ -529,6 +537,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           promoteAfterMs,
           parentToolCallId: context?.parentToolCallId,
           parentSignal: context?.signal
+        }).catch((error) => {
+          this.#turnBudget.cancelReservation(item.runId, this.#treeState.semaphore)
+          throw error
         })
       )
     )
@@ -626,6 +637,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       )
     }
 
+    this.#turnBudget.assertAvailable(1, this.#treeState.semaphore)
     const historySnapshot = await this.#runStore.loadWorkerHistory(runId)
     if (!historySnapshot) {
       throw new ToolValidationError(
@@ -703,12 +715,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
 
-    if (!this.#treeState.semaphore.tryAcquire(runId)) {
-      throw new ToolValidationError(
-        `Global active subagent limit reached (${this.#treeState.semaphore.activeCount()}/${this.#treeState.semaphore.maxActive}).`
-      )
-    }
-
     const resolvedProvider = this.#options.resolveProvider?.(profile)
     const workerProvider = resolvedProvider?.provider ?? this.#options.provider
     const workerModelKey = resolvedProvider?.modelKey ?? profile.modelKey ?? existingRun.modelKey
@@ -727,11 +733,19 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     ]
 
     const budget: SubagentBudgetConfig = {
-      maxSteps: existingRun.budget.maxSteps,
+      maxSteps: workerLimit(
+        this.#options.turnLimits?.maxSteps,
+        profile.maxSteps,
+        existingRun.budget.maxSteps
+      ),
       maxToolCalls: existingRun.budget.maxToolCalls,
       maxInputTokens: existingRun.budget.maxInputTokens,
       maxOutputTokens: this.#options.defaultMaxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      timeoutMs: input.timeoutMs ?? existingRun.budget.timeoutMs,
+      timeoutMs: workerLimit(
+        this.#options.turnLimits?.timeoutMs,
+        Math.min(profile.timeoutMs, existingRun.budget.timeoutMs),
+        input.timeoutMs ?? existingRun.budget.timeoutMs
+      ),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
 
@@ -749,6 +763,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       markFirstStepSettled: () => {}
     }
 
+    const runInBackground = !this.#options.foregroundOnly && input.wait === false
+    this.#turnBudget.reserve([runId], this.#treeState.semaphore)
     const launched = await this.executeWorkerRun({
       runId,
       workerId: existingRun.workerId,
@@ -782,12 +798,15 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       priorStepsUsed: existingRun.budget.stepsUsed,
       existingRecord: existingRun,
       staggerSlot: noopStagger,
-      runInBackground: input.wait === false,
+      runInBackground,
       parentToolCallId: context?.parentToolCallId,
       parentSignal: context?.signal
+    }).catch((error) => {
+      this.#turnBudget.cancelReservation(runId, this.#treeState.semaphore)
+      throw error
     })
 
-    if (input.wait === false) {
+    if (runInBackground) {
       return {
         runId,
         workerId: existingRun.workerId,
@@ -799,7 +818,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
     const outcome = await this.awaitHandleWithTimeout(
       launched.handle,
-      input.timeoutMs,
+      this.#options.foregroundOnly ? undefined : input.timeoutMs,
       context?.signal
     )
     if (outcome) {
@@ -1375,6 +1394,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         forkResolution.forkContext.prefixDigest ?? computeForkPrefixDigest(forkPrefix)
     }
 
+    const maxSteps = workerLimit(
+      this.#options.turnLimits?.maxSteps,
+      profile.maxSteps,
+      spec.maxSteps ?? profile.maxSteps
+    )
     let initialMessages: ChatProviderMessage[]
     if (effectiveContextMode === 'fork') {
       initialMessages = [
@@ -1395,7 +1419,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           parts: [
             {
               type: 'text',
-              text: buildIsolatedSystemPrompt(profile, outputFormat, requirePremiseVerdicts)
+              text: buildIsolatedSystemPrompt(
+                profile,
+                outputFormat,
+                requirePremiseVerdicts,
+                maxSteps
+              )
             }
           ]
         }
@@ -1413,14 +1442,18 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const budget: SubagentBudgetConfig = {
-      maxSteps: spec.maxSteps ?? profile.maxSteps,
+      maxSteps,
       maxToolCalls: profile.maxToolCalls,
       maxInputTokens: profile.maxInputTokens,
       maxOutputTokens:
         maxOutputTokensOverride ??
         this.#options.defaultMaxOutputTokens ??
         DEFAULT_MAX_OUTPUT_TOKENS,
-      timeoutMs: spec.timeoutMs ?? profile.timeoutMs,
+      timeoutMs: workerLimit(
+        this.#options.turnLimits?.timeoutMs,
+        profile.timeoutMs,
+        spec.timeoutMs ?? profile.timeoutMs
+      ),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
 
@@ -1670,6 +1703,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
     const budgetGuard = new SubagentBudgetGuard({
       config: params.budget,
+      onUsage: (usage) => this.#turnBudget.recordUsage(usage),
       onTimeout: () => {
         if (!timeoutController.signal.aborted) {
           timeoutController.abort(
@@ -1731,29 +1765,32 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               dontAsk: this.#options.dontAsk
             })
 
-      const nestedCoordinator = new SubagentCoordinator({
-        ...this.#options,
-        provider: params.workerProvider,
-        parentRegistry: nestedParentRegistry,
-        parentOrchestrationTools: ORCHESTRATION_TOOL_NAMES.filter((name) =>
-          params.allowedTools.includes(name)
-        ),
-        runStore: this.#runStore,
-        eventSink: this.#eventSink,
-        parentObservations: workerObservations,
-        parentModelKey: params.workerModelKey ?? this.#options.parentModelKey,
-        parentApprovalMode: params.effectiveApprovalMode,
-        parentSandboxMode: params.effectiveSandboxMode,
-        currentDepth: params.delegationDepth,
-        maxDelegationDepth: nestedMaxDepth,
-        callerCanDelegate: params.profile.canDelegate,
-        telemetry: workerTelemetry,
-        textGeneration: this.#textGeneration,
-        getInitialTaint: () => workerTaint,
-        onTaintObserved: observeWorkerTaint,
-        parentRunId: params.runId,
-        sharedTreeState: this.#treeState
-      })
+      const nestedCoordinator = new SubagentCoordinator(
+        {
+          ...this.#options,
+          provider: params.workerProvider,
+          parentRegistry: nestedParentRegistry,
+          parentOrchestrationTools: ORCHESTRATION_TOOL_NAMES.filter((name) =>
+            params.allowedTools.includes(name)
+          ),
+          runStore: this.#runStore,
+          eventSink: this.#eventSink,
+          parentObservations: workerObservations,
+          parentModelKey: params.workerModelKey ?? this.#options.parentModelKey,
+          parentApprovalMode: params.effectiveApprovalMode,
+          parentSandboxMode: params.effectiveSandboxMode,
+          currentDepth: params.delegationDepth,
+          maxDelegationDepth: nestedMaxDepth,
+          callerCanDelegate: params.profile.canDelegate,
+          telemetry: workerTelemetry,
+          textGeneration: this.#textGeneration,
+          getInitialTaint: () => workerTaint,
+          onTaintObserved: observeWorkerTaint,
+          parentRunId: params.runId,
+          sharedTreeState: this.#treeState
+        },
+        this.#turnBudget
+      )
       return createSubagentTools(nestedCoordinator)
     }
 
@@ -1998,12 +2035,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           })
         }
 
+        this.#turnBudget.recordSettlement(outcome.state)
         return outcome
       } catch (error) {
         const ts = this.#now()
         const isAborted = workerAbortController.signal.aborted
         const errMessage = error instanceof Error ? error.message : 'Subagent failed unexpectedly.'
         const finalState: SubagentRunState = isAborted ? 'aborted' : 'failed'
+        this.#turnBudget.recordSettlement(finalState)
         const fallbackOutcome: SubagentRunOutcome = {
           runId: params.runId,
           workerId: params.workerId,
@@ -2101,7 +2140,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         })
       },
       promoteToBackground: () => {
-        if (settled || isBackground) return false
+        if (this.#options.foregroundOnly || settled || isBackground) return false
         isBackground = true
         promoted = true
         detachParentAbort()

@@ -143,6 +143,10 @@ type SubagentWiringOptions = {
   readonly currentDepth?: number
   readonly maxDelegationDepth?: number
   readonly maxActiveWorkers?: number
+  readonly turnLimits?: SubagentCoordinatorOptions['turnLimits']
+  readonly foregroundOnly?: boolean
+  /** Prompt guidance only. Tool availability is controlled by enabled and the tool allowlist. */
+  readonly delegationMode?: 'auto' | 'explicit'
   readonly callerCanDelegate?: SubagentCoordinatorOptions['callerCanDelegate']
   readonly profiles?: readonly SubagentProfile[]
   readonly replaceBuiltInProfiles?: boolean
@@ -247,6 +251,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   onSpillObservation?: McpSpillObservationHook
   foldContext?: FoldContextOptions
   subagents?: SubagentWiringOptions
+  onCodeModeAgentTools?: (names: readonly string[]) => void
   getForkContext?: () => SubagentForkContext | undefined
   /** @deprecated Pass `subagents.provider` instead. */
   researchProvider?: ChatProvider
@@ -257,9 +262,9 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   /** @deprecated Pass `subagents.resolveProvider` instead. */
   resolveResearchProvider?: (roleId?: string) => LegacyResolvedResearchProvider | undefined
   parentModelKey?: string
-  /** @deprecated Pass budget limits via `subagents` profiles instead. */
+  /** @deprecated Use `subagents.turnLimits.maxTotalWorkerTokens` instead. */
   maxTotalWorkerTokens?: number
-  /** @deprecated Retained temporarily for desktop host migration. */
+  /** @deprecated Use `subagents.turnLimits.maxConsecutiveFailures` instead. */
   maxConsecutiveResearchFailures?: number
   projectInstructions?: string
   cacheRetention?: CacheRetention
@@ -630,13 +635,15 @@ function createWorkspaceTools(
   const allWorkspaceTools: RegisteredAgentTool[] = [...baseTools]
   const parentOrchestrationTools: string[] = []
   if (orchestratorPort !== undefined) {
-    const subagentTools = createSubagentTools(orchestratorPort).filter((tool) => {
-      const name = tool.definition.name
-      if (existingNames.has(name)) return false
-      if (allowedSet && !allowedSet.has(name)) return false
-      if (excludedSet?.has(name)) return false
-      return true
-    })
+    const subagentTools = createSubagentTools(orchestratorPort, subagents?.foregroundOnly).filter(
+      (tool) => {
+        const name = tool.definition.name
+        if (existingNames.has(name)) return false
+        if (allowedSet && !allowedSet.has(name)) return false
+        if (excludedSet?.has(name)) return false
+        return true
+      }
+    )
     allWorkspaceTools.push(...subagentTools)
     parentOrchestrationTools.push(...subagentTools.map((tool) => tool.definition.name))
   }
@@ -653,6 +660,13 @@ function createWorkspaceTools(
 
   let runCodeTool: RegisteredAgentTool | undefined
   if (shouldWireRunCode && cwd) {
+    if (parentOrchestrationTools.length > 0) {
+      // In code-only mode the outer registry hides the parent's editing tools and task graph.
+      const parentTools = baseTools
+        .map((tool) => tool.definition.name)
+        .filter((name) => ['Write', 'Edit', 'ReadTaskGraph'].includes(name))
+      options.onCodeModeAgentTools?.([...parentOrchestrationTools, ...parentTools])
+    }
     // Inner registry carries the EXACT SAME governance/sandbox/interceptor options minus RunCode itself.
     const innerTools = allWorkspaceTools.filter((tool) => tool.definition.name !== 'RunCode')
     const innerRegistryOptions: ToolRegistryOptions = {
@@ -790,6 +804,15 @@ function createWorkspaceTools(
       currentDepth,
       maxDelegationDepth,
       maxActiveWorkers: subagents?.maxActiveWorkers,
+      foregroundOnly: subagents?.foregroundOnly,
+      turnLimits: {
+        maxTasks: options.researchLimits?.maxTasks,
+        maxSteps: options.researchLimits?.maxSteps,
+        timeoutMs: options.researchLimits?.timeoutMs,
+        maxTotalWorkerTokens: options.maxTotalWorkerTokens,
+        maxConsecutiveFailures: options.maxConsecutiveResearchFailures,
+        ...subagents?.turnLimits
+      },
       callerCanDelegate,
       projectInstructions: options.projectInstructions,
       cacheRetention: options.cacheRetention,

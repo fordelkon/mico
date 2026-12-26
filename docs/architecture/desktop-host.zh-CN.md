@@ -116,7 +116,7 @@ flowchart LR
 
 ### 子代理与 Code Mode
 
-[Settings → Agents](../../src/renderer/components/settings/agents/agents-settings.tsx) 集中管理委派、角色、工作线程限额和代码检查。[桌面策略](../../src/main/ai/session/agent-policy.ts)要求工具访问为默认模式才可使用委派和 Code Mode。**Enable delegation** 控制是否提供子代理，**Allow shared context** 控制能否继承上下文。Explorer、Planner、Verifier 与 Adversary 为只读角色。Coder 另需可写的工作区及[支持的操作系统沙箱](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)。原生 Windows 桌面会话不提供这个可写角色。
+[Settings → Agents](../../src/renderer/components/settings/agents/agents-settings.tsx) 集中管理委派、角色、工作线程限额和代码检查。[桌面策略](../../src/main/ai/session/agent-policy.ts)要求工具访问为默认模式才可使用委派和 Code Mode。**Enable delegation** 控制是否提供子代理，**Allow shared context** 控制能否继承上下文。**Automatic delegation** 控制聊天提示偏好，默认关闭。开启时鼓励并行调查与独立复核，关闭时提示模型仅在明确要求时委派。工具是否可用由 **Enable delegation** 控制。Explorer、Planner、Verifier 与 Adversary 为只读角色。Coder 另需可写的工作区及[支持的操作系统沙箱](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)。Windows 上需由 [MXC](../../packages/coding-agent/src/tools/operations/mxc.ts) 探测到原生 ProcessContainer 与拒绝路径能力。可写角色不可用时，其他角色仍可并行调查和复核，主代理可在授权范围内编辑。选择 Auto 审批不会改变隔离范围或开启委派。
 
 [切换对话](../../src/renderer/components/chat/chat-main.tsx)时预加载该会话已持久化的子运行，标题徽标和状态栏无需等待打开面板即可更新。右侧 [Agents 面板](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx)读取[会话独立的子代理树](../../src/renderer/stores/subagent-store.ts)，支持 **All**、**Active** 和 **Needs attention** 筛选。[Activity](../../src/renderer/components/chat/workspace-dock/agents-inspector-pane.tsx) 汇集实时输出、审批、时间线和报告。活动运行提供 **Steer**、**Force Wrap-Up** 与 **Cancel**。保留历史的已停止子代理可接收 **Resume** 请求。[Changes](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx) 展示分配的路径、文件差异和冲突。检查后再选择 **Merge worktree** 或确认 **Discard**。
 

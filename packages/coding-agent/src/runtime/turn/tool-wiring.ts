@@ -212,7 +212,7 @@ interface BuiltTurnTools {
   readonly foldContextAvailable: boolean
   readonly getStepsSinceLastVerify: () => number
   readonly mutatedCodeModeCallIds: ReadonlySet<string>
-  readonly hasActiveSubagents: boolean
+  readonly codeModeAgentTools: readonly string[]
 }
 
 function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTools {
@@ -550,6 +550,10 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   if (extensions !== undefined) {
     workspaceToolOptions.hookTimeoutMs = extensions.hookTimeoutMs
   }
+  let bridgeTools: readonly string[] = []
+  workspaceToolOptions.onCodeModeAgentTools = (names) => {
+    bridgeTools = names
+  }
   const baseRegistry =
     onlyBuiltInTools?.length !== 0 && (cwd || memory || combinedCustomTools.length)
       ? createWorkspaceTools(cwd, workspaceToolOptions)
@@ -566,13 +570,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       ? baseRegistry.withActiveTools(prefixToolNames)
       : baseRegistry
 
-  const hasActiveSubagents = Boolean(
-    workspaceToolOptions.subagents?.enabled !== false &&
-      (workspaceToolOptions.subagents?.coordinator !== undefined ||
-        workspaceToolOptions.subagents?.provider !== undefined ||
-        workspaceToolOptions.delegateTask?.provider !== undefined ||
-        workspaceToolOptions.researchProvider !== undefined)
-  )
+  const tools = registry?.definitions.map((tool) => tool.name).sort()
 
   return {
     registry,
@@ -580,7 +578,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     getStepsSinceLastVerify: () =>
       sessionState ? sessionState.stepsSinceLastVerify : localStepsSinceLastVerify,
     mutatedCodeModeCallIds,
-    hasActiveSubagents
+    codeModeAgentTools: tools?.includes('RunCode') ? bridgeTools : []
   }
 }
 

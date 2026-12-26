@@ -10,6 +10,7 @@ import type {
   WorkspacesAPI
 } from '@shared/ipc/contracts'
 import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
+import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import type { ScheduledTaskView } from '@shared/ipc/schemas/tasks'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -82,6 +83,20 @@ function createPreferencesFake(initial?: Partial<Preferences>) {
     onChange: vi.fn<PreferencesAPI['onChange']>(() => () => undefined)
   }
   return { preferences, getState: () => state }
+}
+
+function windowsDiagnostics(backend: 'mxc' | 'none'): DesktopApi['systemSettings'] {
+  return {
+    manage: async () => ({
+      kind: 'about',
+      version: '1',
+      platform: 'win32 · x64',
+      electron: '1',
+      chrome: '1',
+      node: '1',
+      bashSandbox: backend
+    })
+  }
 }
 
 describe('Settings alignment UI', () => {
@@ -159,6 +174,94 @@ describe('Settings alignment UI', () => {
     expect(getState().agents.permissions.autoClassify.rules.allow).toEqual([])
   })
 
+  it('user requires MXC when Windows lacks support, then commands stay blocked and offline', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({
+      preferences,
+      systemSettings: windowsDiagnostics('none'),
+      windowControls: { platform: 'win32' }
+    })
+    render(<PermissionsSettings />)
+    const isolation = await screen.findByRole('group', { name: 'OS isolation' })
+    await user.click(within(isolation).getByRole('button', { name: 'MXC' }))
+    expect(getState().agents.sandbox).toMatchObject({
+      mode: 'mxc',
+      networkPolicy: 'deny',
+      denyNetwork: true,
+      failClosed: true
+    })
+    expect(
+      await screen.findByText(/Microsoft MXC is unavailable. Commands are blocked/)
+    ).toBeVisible()
+    const block = screen.getByRole('switch', { name: 'Block commands if isolation fails' })
+    expect(block).toBeChecked()
+    expect(block).toBeDisabled()
+    const network = screen.getByRole('group', { name: 'Network access' })
+    expect(within(network).getByRole('button', { name: 'Unrestricted' })).toBeDisabled()
+    await user.click(within(isolation).getByRole('button', { name: 'Automatic' }))
+    expect(getState().agents.sandbox.mode).toBe('auto')
+    expect(block).toBeEnabled()
+  })
+
+  it('user opens Permissions when Automatic detects MXC, then network controls show the effective offline policy', async () => {
+    const { preferences, getState } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({ sandbox: { networkPolicy: 'allowlist-proxy' } })
+    })
+    stubWindowApi({
+      preferences,
+      systemSettings: windowsDiagnostics('mxc'),
+      windowControls: { platform: 'win32' }
+    })
+    render(<PermissionsSettings />)
+    expect(await screen.findByText('Microsoft MXC')).toBeVisible()
+    const network = screen.getByRole('group', { name: 'Network access' })
+    expect(within(network).getByRole('button', { name: 'Deny all' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(within(network).getByRole('button', { name: 'Allowlist only' })).toBeDisabled()
+    expect(screen.queryByLabelText('Allowed network domains')).not.toBeInTheDocument()
+    expect(getState().agents.sandbox.networkPolicy).toBe('allowlist-proxy')
+  })
+
+  it.each(['mxc', 'none'] as const)(
+    'user views Windows workers when the backend is %s, then Coder availability and effective step limits are shown',
+    async (backend) => {
+      const { preferences } = createPreferencesFake({
+        agents: AgentSettingsSchema.parse({ research: { steps: 3 } })
+      })
+      stubWindowApi({
+        preferences,
+        systemSettings: windowsDiagnostics(backend),
+        windowControls: { platform: 'win32' }
+      })
+      render(<AgentsSettings />)
+      expect(
+        await screen.findByText(/Coder requires Microsoft MXC and a writable workspace/)
+      ).toBeVisible()
+      expect(
+        await screen.findByText(backend === 'mxc' ? 'Isolated worktree' : 'Unavailable')
+      ).toBeVisible()
+      expect(screen.getAllByText(/3 steps ·/)).toHaveLength(5)
+      expect(screen.queryByText(/10 steps ·/)).not.toBeInTheDocument()
+    }
+  )
+
+  it('user selects read-only access when MXC is available, then Coder still requires write access', async () => {
+    const { preferences } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({ defaultSandboxMode: 'read-only' })
+    })
+    stubWindowApi({
+      preferences,
+      systemSettings: windowsDiagnostics('mxc'),
+      windowControls: { platform: 'win32' }
+    })
+    render(<AgentsSettings />)
+    expect(await screen.findByText('Requires write access')).toBeVisible()
+    expect(screen.queryByText('Isolated worktree')).not.toBeInTheDocument()
+  })
+
   it('user chooses a worker model when creating a research profile, then its model entry persists', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()
@@ -195,6 +298,8 @@ describe('Settings alignment UI', () => {
       name: 'Verify before finishing'
     })
     expect(verifyGate).toBeChecked()
+    await user.click(screen.getByRole('switch', { name: 'Automatic delegation' }))
+    expect(getState().agents.delegateTask).toBe(true)
 
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
     expect(screen.getByRole('heading', { level: 4, name: 'Phase thinking' })).toBeVisible()

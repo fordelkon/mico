@@ -80,7 +80,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'tasks',
     label: 'Workers per turn',
-    tooltip: '1–6 workers in total, with up to three per delegation.',
+    tooltip: 'Limit starts and resumes across all delegations in a turn, including nested workers.',
     min: 1,
     max: 6,
     step: 1,
@@ -89,7 +89,8 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'steps',
     label: 'Steps per worker',
-    tooltip: '2–5 steps, including the final report.',
+    tooltip:
+      'Limit model steps per assignment. A final report may use one extra step without tools.',
     min: 2,
     max: 5,
     step: 1,

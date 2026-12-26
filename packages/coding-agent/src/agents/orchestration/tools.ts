@@ -133,13 +133,15 @@ function serializeStopResult(result: SubagentStopResult): JsonObject {
   return out
 }
 
-function createSpawnAgentTool(orchestrator: AgentOrchestrationPort) {
+function createSpawnAgentTool(orchestrator: AgentOrchestrationPort, foregroundOnly = false) {
   return defineAgentTool({
     name: 'SpawnAgent',
-    description:
-      'Spawn one or a parallel batch of specialized subagents (built-in roles: explorer, planner, verifier, adversary, coder, or custom profiles). Supports isolated vs warm-fork KV-cache routing, foreground or background execution, exclusive worktree leases for writable roles, soft budget wrap-up, and structured JSON output.',
-    promptSnippet:
-      'Spawn one or a parallel batch of specialized subagents (foreground or background).',
+    description: foregroundOnly
+      ? 'Run one worker or a parallel batch in the foreground. All results return together. Background requests are treated as foreground.'
+      : 'Run one worker or a parallel batch using the available roles. Supports isolated or warm-fork context, foreground or background execution, and structured reports. Writable roles require worktree isolation and exclusive path leases.',
+    promptSnippet: foregroundOnly
+      ? 'Run one or more foreground workers and return their reports.'
+      : 'Spawn one or a parallel batch of specialized subagents (foreground or background).',
     inputSchema: SpawnAgentInputSchema,
     isConcurrencySafe: () => true,
     operation: (input) => orchestrator.spawnOperation?.(input) ?? { kind: 'unknown' },
@@ -238,9 +240,12 @@ function createStopAgentTool(orchestrator: AgentOrchestrationPort) {
   })
 }
 
-function createSubagentTools(orchestrator: AgentOrchestrationPort): RegisteredAgentTool[] {
+function createSubagentTools(
+  orchestrator: AgentOrchestrationPort,
+  foregroundOnly = false
+): RegisteredAgentTool[] {
   return [
-    registerTool(createSpawnAgentTool(orchestrator)),
+    registerTool(createSpawnAgentTool(orchestrator, foregroundOnly)),
     registerTool(createSendAgentTool(orchestrator)),
     registerTool(createWaitAgentsTool(orchestrator)),
     registerTool(createStopAgentTool(orchestrator))

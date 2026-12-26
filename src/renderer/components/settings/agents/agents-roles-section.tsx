@@ -19,7 +19,9 @@ import {
   Input,
   Textarea
 } from '@mico/ui'
-import type { ResearchRole } from '@shared/ipc/schemas/agent-settings'
+import { isWindowsPlatform } from '@renderer/api'
+import { useSandboxBackend } from '@renderer/hooks/use-sandbox-backend'
+import type { AgentSettings, ResearchRole } from '@shared/ipc/schemas/agent-settings'
 import { GitBranchIcon, PencilIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 
@@ -294,7 +296,15 @@ function ProfileRow({
   )
 }
 
-function BuiltInRoleRow({ profile }: { profile: SubagentProfile }): React.JSX.Element {
+function BuiltInRoleRow({
+  profile,
+  maxSteps,
+  coderLabel
+}: {
+  profile: SubagentProfile
+  maxSteps: number
+  coderLabel: string
+}): React.JSX.Element {
   const isWritable = hasMutatingSubagentTool(profile.allowedTools)
   const tokenBudgetK = Math.round(profile.maxInputTokens / 1_000)
 
@@ -309,7 +319,7 @@ function BuiltInRoleRow({ profile }: { profile: SubagentProfile }): React.JSX.El
             {isWritable ? (
               <>
                 <GitBranchIcon aria-hidden="true" className="size-3" />
-                Isolated worktree
+                {coderLabel}
               </>
             ) : (
               <>
@@ -319,14 +329,14 @@ function BuiltInRoleRow({ profile }: { profile: SubagentProfile }): React.JSX.El
             )}
           </Badge>
           <span className="text-[11px] text-text-tertiary tabular-nums">
-            {profile.maxSteps} steps · {tokenBudgetK}k tok
+            {Math.min(profile.maxSteps, maxSteps)} steps · {tokenBudgetK}k tok
           </span>
         </div>
         <p className="text-xs leading-relaxed text-text-tertiary">{profile.description}</p>
         <p className="text-[11px] text-text-tertiary/90">
           {isWritable
-            ? 'Runs in an isolated git worktree with exclusive owned-path leases and transactional merge verification.'
-            : 'Runs in clean isolated context (or warm fork when enabled) with read-only tools and monotonic attenuation.'}
+            ? 'Requires a writable workspace, an available sandbox and exclusive access to the assigned files.'
+            : 'Uses read-only tools in a separate context. A warm fork can share context when enabled.'}
         </p>
       </div>
     </div>
@@ -334,7 +344,7 @@ function BuiltInRoleRow({ profile }: { profile: SubagentProfile }): React.JSX.El
 }
 
 function ResearchProfilesSection({
-  research,
+  settings,
   saving,
   showAllProfiles,
   onToggleShowAll,
@@ -342,7 +352,7 @@ function ResearchProfilesSection({
   onEditProfile,
   onSelectProfile
 }: {
-  research: ResearchSettings
+  settings: AgentSettings
   saving: boolean
   showAllProfiles: boolean
   onToggleShowAll: () => void
@@ -350,7 +360,24 @@ function ResearchProfilesSection({
   onEditProfile: (role: ResearchRole) => void
   onSelectProfile: (selected: string | null) => void
 }): React.JSX.Element | null {
+  const detected = useSandboxBackend()
+  const { research, sandbox } = settings
   if (!research.enabled) return null
+
+  const windows = isWindowsPlatform() || detected === 'mxc' || sandbox.mode === 'mxc'
+  let coderLabel = 'Isolated worktree'
+  if (settings.toolAccess !== 'default' || sandbox.mode === 'none') coderLabel = 'Unavailable'
+  else if (!detected) coderLabel = 'Requires sandbox'
+  else if (
+    detected === 'none' ||
+    (sandbox.mode !== 'auto' && sandbox.mode !== detected) ||
+    (windows && detected !== 'mxc')
+  )
+    coderLabel = 'Unavailable'
+  else if (settings.defaultSandboxMode === 'read-only') coderLabel = 'Requires write access'
+  const roleSummary = windows
+    ? 'On Windows, Coder requires Microsoft MXC and a writable workspace. Otherwise, workers are read-only and the main agent can edit with permission.'
+    : 'Coder requires an available command sandbox and a writable workspace. Custom profiles have read-only access.'
 
   const visibleRoles = showAllProfiles
     ? research.roles
@@ -374,7 +401,7 @@ function ResearchProfilesSection({
       }
       anchorId="settings-agents-profiles"
       contentClassName={settingsEntityListClass}
-      description="Built-in SpawnAgent roles support read-only inspection, worktree-isolated coding, and up to depth-2 delegation. Add up to 20 custom profiles."
+      description={roleSummary}
       padded={false}
       title="Agent roles & profiles"
     >
@@ -382,7 +409,12 @@ function ResearchProfilesSection({
         Built-in roles
       </div>
       {BUILTIN_SUBAGENT_PROFILES.map((profile) => (
-        <BuiltInRoleRow key={profile.id} profile={profile} />
+        <BuiltInRoleRow
+          key={profile.id}
+          profile={profile}
+          maxSteps={research.steps}
+          coderLabel={coderLabel}
+        />
       ))}
 
       <div className="bg-surface-well/35 px-4 py-1.5 text-[11px] font-medium tracking-wide text-text-tertiary uppercase">

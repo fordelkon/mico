@@ -107,6 +107,16 @@ function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): 
   }))
 }
 
+function workerLimits(research: AgentSettings['research']) {
+  return {
+    maxTasks: research.tasks,
+    maxSteps: research.steps,
+    timeoutMs: research.timeout * 1_000,
+    maxTotalWorkerTokens: research.workerTokens || undefined,
+    maxConsecutiveFailures: research.consecutiveFailures || undefined
+  }
+}
+
 /** The worker and its later verification must enforce the same filesystem and egress policy. */
 function buildWorkerSandboxPolicy(
   settings: AgentSettings,
@@ -186,6 +196,8 @@ function buildSubagentPolicy(
     enabled: true,
     maxDelegationDepth: context.maxDelegationDepth ?? DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH,
     maxActiveWorkers: DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
+    delegationMode: settings.delegateTask ? 'auto' : 'explicit',
+    turnLimits: workerLimits(research),
     allowFork: research.allowFork,
     profiles,
     replaceBuiltInProfiles: true

@@ -266,6 +266,15 @@ interface SubagentCoordinatorOptions {
   readonly currentDepth?: number
   readonly maxDelegationDepth?: number
   readonly maxActiveWorkers?: number
+  /** Per parent turn, shared with all descendant coordinators. */
+  readonly turnLimits?: {
+    readonly maxTasks?: number
+    readonly maxSteps?: number
+    readonly timeoutMs?: number
+    readonly maxTotalWorkerTokens?: number
+    readonly maxConsecutiveFailures?: number
+  }
+  readonly foregroundOnly?: boolean
   readonly callerCanDelegate?: SubagentDelegationCapability
   readonly projectInstructions?: string
   readonly cacheRetention?: CacheRetention

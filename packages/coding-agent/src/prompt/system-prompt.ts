@@ -32,6 +32,13 @@ type ToolPromptInfo = {
 type SystemPromptCodeModeContext = {
   readonly hasMcp?: boolean
   readonly hasAgents?: boolean
+  readonly codeModeAgentTools?: readonly string[]
+  readonly delegationMode?: 'auto' | 'explicit'
+  readonly foregroundOnly?: boolean
+  readonly workerLimit?: number
+  readonly workerRoles?: readonly string[]
+  readonly parentReadOnly?: boolean
+  readonly writableWorkers?: boolean
   readonly loadout?: CodeModeLoadout
 }
 
@@ -184,6 +191,77 @@ function codeModeGuidance(
   })
 }
 
+function delegationGuidance(
+  tools: readonly ToolPromptInfo[],
+  context?: SystemPromptCodeModeContext
+): string {
+  const bridge =
+    context?.loadout === 'code-only' &&
+    tools.some((tool) => tool.name === 'RunCode') &&
+    context.hasAgents
+  const names = new Set(bridge ? context.codeModeAgentTools : tools.map((tool) => tool.name))
+  const lines: string[] = []
+  if (names.has('SpawnAgent')) {
+    lines.push(
+      context?.delegationMode === 'explicit'
+        ? 'Delegate only when the user explicitly requests subagents. Keep other work local.'
+        : SUBAGENT_POLICY
+    )
+    const spawn = bridge ? 'agents.spawn inside RunCode' : 'SpawnAgent'
+    lines.push(
+      `Use ${spawn} with one task or agents: [...] for parallel work. Example shape for a batch is agents: [{ role, task, contextMode? }].`
+    )
+    if (context?.workerRoles?.length) {
+      lines.push(`Available roles are ${context.workerRoles.join(', ')}.`)
+    } else {
+      lines.push(
+        'Use explorer for discovery, planner for decomposition, verifier for independent checks or adversary for a critical review.'
+      )
+    }
+    if (context?.delegationMode !== 'explicit' && names.has('ReadTaskGraph')) {
+      lines.push(
+        'When using a task graph, select unattended work only from autoDispatchableNodeIds. Inspect prerequisites yourself for other ready nodes.'
+      )
+    }
+    if (context?.workerLimit)
+      lines.push(
+        `At most ${context.workerLimit} worker starts or resumes this turn. Reserve time for synthesis.`
+      )
+    const canEdit = !context?.parentReadOnly && (names.has('Edit') || names.has('Write'))
+    if (
+      canEdit &&
+      context?.writableWorkers &&
+      (!context.workerRoles || context.workerRoles.includes('coder'))
+    ) {
+      lines.push(
+        'For independent implementation tasks use coder workers with disjoint ownedPaths and isolated worktrees. Keep shared interfaces with one owner. Inspect proposed changes and verify the integrated result.'
+      )
+    } else if (canEdit) {
+      lines.push(
+        'Use workers for independent investigation and review. Apply authorized edits yourself after checking their evidence, then verify the integrated result.'
+      )
+    }
+    if (context?.foregroundOnly || !names.has('WaitAgents')) {
+      lines.push('Use foreground workers only.')
+    } else {
+      lines.push(
+        'Use foreground batches by default. Set background only for an explicit request or while you have other independent work.'
+      )
+    }
+  }
+  if (names.has('WaitAgents'))
+    lines.push(
+      `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'}. Timeouts leave workers running.`
+    )
+  if (names.has('SendAgent'))
+    lines.push(
+      `Steer live workers or resume settled work with ${bridge ? 'agents.send' : 'SendAgent'}.`
+    )
+  if (names.has('StopAgent'))
+    lines.push(`Use ${bridge ? 'agents.stop' : 'StopAgent'} to abort or request wrap-up.`)
+  return lines.join('\n')
+}
+
 function buildMinimalBaseSections(
   cwd: string | null,
   tools: readonly ToolPromptInfo[],
@@ -270,11 +348,6 @@ function buildFrontierBaseSections(
     if (hasAnyTool(tools, MEMORY_TOOL_NAMES)) {
       toolLines.push(
         '- Memory: read full records via SearchMemory and verify changeable claims against current files.'
-      )
-    }
-    if (hasAnyTool(tools, SUBAGENT_TOOL_NAMES)) {
-      toolLines.push(
-        '- Subagents: spawn single or parallel agents: [...] via SpawnAgent, steer/resume via SendAgent, await via WaitAgents, and abort/wrap up via StopAgent.'
       )
     }
     if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
@@ -388,14 +461,6 @@ function buildStandardBaseSections(
     })
   }
 
-  if (hasAnyTool(tools, SUBAGENT_TOOL_NAMES)) {
-    sections.push({
-      id: 'subagents',
-      heading: 'Subagent orchestration',
-      content: SUBAGENT_POLICY
-    })
-  }
-
   if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
     sections.push({
       id: 'code_mode',
@@ -458,6 +523,19 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): Prom
         ? buildFrontierBaseSections(cwd, tools, options.codeMode)
         : buildStandardBaseSections(cwd, tools, options.codeMode)
 
+  if (
+    !overrideText &&
+    (hasAnyTool(tools, SUBAGENT_TOOL_NAMES) ||
+      (options.codeMode?.loadout === 'code-only' &&
+        options.codeMode.codeModeAgentTools?.length &&
+        tools.some((t) => t.name === 'RunCode')))
+  ) {
+    sections.push({
+      id: 'subagents',
+      heading: 'Subagent orchestration',
+      content: delegationGuidance(tools, options.codeMode)
+    })
+  }
   if (customSections.length > 0) {
     sections.push(...customSections)
   }
