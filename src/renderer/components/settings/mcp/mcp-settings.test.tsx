@@ -396,11 +396,17 @@ describe('McpSettings', () => {
     expect(await screen.findByText('No servers configured')).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Add server' }))
+    const save = screen.getByRole('button', { name: 'Save server' })
+    expect(save).toBeDisabled()
+    expect(screen.getByText('Discover tools first to save')).toBeVisible()
+    expect(save).toHaveAccessibleDescription('Discover tools first to save')
+
     await user.type(screen.getByLabelText('Server name'), 'Build service')
     await user.type(screen.getByLabelText('Server URL'), 'https://example.com/mcp')
     await user.click(screen.getByRole('button', { name: 'Discover tools' }))
 
     expect(await screen.findByRole('checkbox', { name: 'lookup' })).not.toBeChecked()
+    expect(screen.queryByText('Discover tools first to save')).not.toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Enable server' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Select all' }))
@@ -469,16 +475,6 @@ describe('McpSettings', () => {
     expect(await screen.findByText('Added tools: status')).toBeVisible()
     expect(screen.getByRole('checkbox', { name: 'lookup' })).toBeChecked()
     expect(screen.getByRole('switch', { name: 'Enable server' })).toBeChecked()
-  })
-
-  it('user opens Add server when tools are not discovered yet, then Save server shows a discovery hint', async () => {
-    const user = userEvent.setup()
-    render(<McpSettings />)
-
-    await user.click(await screen.findByRole('button', { name: 'Add server' }))
-
-    expect(screen.getByText('Discover tools first to save')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Save server' })).toBeDisabled()
   })
 
   it('user cancels when discovering tools, then late results cannot replace the draft', async () => {

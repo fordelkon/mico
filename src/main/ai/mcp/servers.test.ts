@@ -749,7 +749,50 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     expect(pid2).not.toBe(pid1)
   })
 
-  it('user calls non-destructive and destructive tools on a warm pool when TTL and list_changed change, then revalidation follows policy', async () => {
+  it('user repeats a read when an MCP server announces a change, then the removed tool is never called again', async () => {
+    const script = join(root, 'catalog-change.cjs')
+    const log = join(root, 'requests.txt')
+    const read = { ...lookup, annotations: { readOnlyHint: true, destructiveHint: false } }
+    await writeFile(
+      script,
+      `
+const send = payload => console.log(JSON.stringify({ jsonrpc: '2.0', ...payload }))
+let calls = 0
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  if (method === 'initialize') {
+    send({ id, result: { protocolVersion: params.protocolVersion, serverInfo: { name: 'notes', version: '1' }, capabilities: { tools: { listChanged: true } } } })
+  } else if (method === 'tools/list' || method === 'tools/call') {
+    require('node:fs').appendFileSync(${JSON.stringify(log)}, method + '\\n')
+    if (method === 'tools/list') {
+      send({ id, result: { tools: calls < 2 ? [${JSON.stringify(read)}] : [] } })
+      return
+    }
+    // Send the notification before the reply so the next request observes it.
+    if (++calls === 2) send({ method: 'notifications/tools/list_changed' })
+    send({ id, result: { content: [{ type: 'text', text: 'ok' }] } })
+  } else if (id !== undefined) send({ id, error: { code: -32601, message: 'Unknown method' } })
+})
+`
+    )
+    const server: McpServer = {
+      ...fields,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script]
+    }
+    const { catalogId } = await servers.discover(server)
+    await servers.save({ ...server, catalogId, enabled: true, allowedTools: ['lookup'] })
+    const [tool] = servers.snapshot()
+    await expect(tool.call({ key: 'first' }, signal)).resolves.toBe('ok')
+    await writeFile(log, '')
+    await expect(tool.call({ key: 'second' }, signal)).resolves.toBe('ok')
+    expect(servers.list()[0].connectionStatus).toBe('changed')
+    await expect(tool.call({ key: 'third' }, signal)).rejects.toThrow(/tool changed/i)
+    expect((await readFile(log, 'utf8')).trim().split('\n')).toEqual(['tools/call', 'tools/list'])
+  })
+
+  it('user reuses an MCP connection when reading and deleting, then deletion and cache expiry force a catalog refresh', async () => {
     let clock = 1_000_000
     let listCount = 0
     const safeLookup = {
