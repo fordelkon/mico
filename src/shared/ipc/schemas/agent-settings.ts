@@ -2,7 +2,6 @@ import { type CodeModeLoadout, EXCLUDABLE_TOOL_NAMES } from '@mico/protocol'
 import {
   ApprovalModeSchema,
   CodeModeLoadoutSchema,
-  PermissionModeSchema,
   SandboxModeSchema,
   SandboxNetworkPolicySchema,
   ThinkingSelectionSchema
@@ -39,7 +38,6 @@ const AutoClassifyRulesSchema = z.strictObject({
 })
 
 const AutoClassifySettingsSchema = z.strictObject({
-  enabled: z.boolean().default(false),
   model: BackgroundModelSchema.optional(),
   stage1Model: BackgroundModelSchema.optional(),
   timeoutMs: z.int().min(3_000).max(60_000).default(15_000),
@@ -61,7 +59,6 @@ const AutoClassifyRulesPatchSchema = z.strictObject({
 })
 
 const AutoClassifySettingsPatchSchema = z.strictObject({
-  enabled: z.boolean(),
   model: BackgroundModelSchema.optional(),
   stage1Model: BackgroundModelSchema.optional(),
   timeoutMs: z.int().min(3_000).max(60_000),
@@ -260,7 +257,6 @@ const AgentResearchPatchSchema = z.strictObject({
 
 const AgentSettingsSchema = z
   .strictObject({
-    defaultPermissionMode: PermissionModeSchema.default('default'),
     defaultSandboxMode: SandboxModeSchema.default('workspace-write'),
     defaultApprovalMode: ApprovalModeSchema.default('ask'),
     toolAccess: z.enum(['default', 'read-only', 'none']).default('default'),

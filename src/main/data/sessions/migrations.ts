@@ -11,6 +11,7 @@ type SessionMigrationId =
   | '0007_governance_modes_and_grants'
   | '0008_subagent_runs_and_events'
   | '0009_code_mode_store_and_replay'
+  | '0010_turbo_approval'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -1347,6 +1348,30 @@ const sessionMigrations: readonly SessionMigration[] = [
         WHEN OLD.log_blob_digest IS NOT NULL AND OLD.log_blob_digest IS NOT NEW.log_blob_digest BEGIN
         UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = OLD.log_blob_digest;
       END;
+    `
+  },
+  {
+    id: '0010_turbo_approval',
+    // Replace only the constrained columns so foreign keys and CAS triggers stay intact.
+    sql: `
+      ALTER TABLE sessions RENAME COLUMN approval_mode TO previous_mode;
+      ALTER TABLE sessions ADD COLUMN approval_mode TEXT NOT NULL DEFAULT 'ask'
+        CHECK(approval_mode IN ('plan', 'ask', 'auto', 'turbo', 'dont-ask'));
+      UPDATE sessions SET approval_mode = previous_mode WHERE previous_mode NOT IN ('ask', 'accept-edits');
+      ALTER TABLE sessions DROP COLUMN previous_mode;
+
+      -- Historical decisions include the original mode in the audit hash.
+      ALTER TABLE authorization_decisions RENAME COLUMN approval_mode TO previous_mode;
+      ALTER TABLE authorization_decisions ADD COLUMN approval_mode TEXT
+        CHECK(approval_mode IS NULL OR approval_mode IN ('plan', 'ask', 'accept-edits', 'auto', 'turbo', 'dont-ask'));
+      UPDATE authorization_decisions SET approval_mode = previous_mode WHERE previous_mode IS NOT NULL;
+      ALTER TABLE authorization_decisions DROP COLUMN previous_mode;
+
+      ALTER TABLE subagent_runs RENAME COLUMN approval_mode TO previous_mode;
+      ALTER TABLE subagent_runs ADD COLUMN approval_mode TEXT NOT NULL DEFAULT 'ask'
+        CHECK(approval_mode IN ('plan', 'ask', 'auto', 'turbo', 'dont-ask'));
+      UPDATE subagent_runs SET approval_mode = previous_mode WHERE previous_mode NOT IN ('ask', 'accept-edits');
+      ALTER TABLE subagent_runs DROP COLUMN previous_mode;
     `
   }
 ]

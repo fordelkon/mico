@@ -119,7 +119,7 @@ describe('tool permission card', () => {
     const user = userEvent.setup()
     const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
     render(<ToolPermissionCard permission={permission} isActive onRespond={respond} />)
-    await user.click(screen.getByText('Add a reason for denying'))
+    await user.click(screen.getByText('Add denial note'))
     await user.type(
       screen.getByRole('textbox', { name: 'Reason for denying' }),
       'Use the existing build'
@@ -308,13 +308,13 @@ describe('tool permission card', () => {
     expect(screen.getByText('High risk')).toBeVisible()
   })
 
-  it('user edits a Bash command when choosing Edit & allow, then modify_and_allow sends the updated command', async () => {
+  it('user edits a Bash command when choosing Edit, then modify_and_allow sends the updated command', async () => {
     const user = userEvent.setup()
     const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
 
     render(<ToolPermissionCard permission={permission} isActive onRespond={respond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Edit & allow' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
     const editor = screen.getByLabelText('Edit command')
     await user.clear(editor)
     await user.type(editor, 'echo safe-only')
@@ -343,7 +343,7 @@ describe('tool permission card', () => {
 
     render(<ToolPermissionCard permission={writePermission} isActive onRespond={respond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Edit & allow' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
     const editor = screen.getByLabelText('Edit tool arguments')
     await user.clear(editor)
     await user.type(editor, '{{invalid json')
@@ -483,6 +483,9 @@ describe('tool permission card', () => {
     render(<ToolPermissionCard permission={grantPermission} isActive onRespond={respond} />)
 
     expect(screen.getByText('Allow "deploy" in this workspace')).toBeVisible()
+    fireEvent.keyDown(window, { key: 'a' })
+    fireEvent.keyDown(window, { key: 'Enter', repeat: true })
+    expect(respond).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Allow in workspace' }))
 
     expect(respond).toHaveBeenCalledWith({
@@ -503,6 +506,7 @@ describe('tool permission card', () => {
     const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
     const escalatedPermission: ToolPermissionData = {
       ...permission,
+      approvalMode: 'turbo',
       containment: {
         backend: 'seatbelt',
         active: true,
@@ -529,8 +533,9 @@ describe('tool permission card', () => {
     )
 
     expect(screen.getByText('Sandboxed')).toBeVisible()
-    expect(screen.getByText('Auto Mode asked for your review')).toBeVisible()
-    expect(screen.getByText('Command touches release artifacts.')).toBeVisible()
+    expect(screen.getByText('Turbo')).toBeVisible()
+    expect(screen.getByText('Model review')).toBeVisible()
+    expect(screen.getByRole('note')).toHaveTextContent('Command touches release artifacts.')
     expect(screen.getByText('Worker 2')).toBeVisible()
     expect(screen.getByText('coder')).toBeVisible()
 

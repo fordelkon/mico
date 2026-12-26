@@ -28,10 +28,6 @@ function createFakePreferencesApi() {
     migrateLegacy: vi.fn<PreferencesAPI['migrateLegacy']>(async (legacy) => {
       state = PreferencesSchema.parse({
         ...state,
-        agents: {
-          ...state.agents,
-          defaultPermissionMode: legacy.defaultPermissionMode ?? state.agents.defaultPermissionMode
-        },
         desktop: {
           ...state.desktop,
           defaultThinkingDepth: legacy.thinkingDepth ?? state.desktop.defaultThinkingDepth
@@ -67,12 +63,12 @@ describe('usePreferences store', () => {
 
     await act(async () => {
       await Promise.all([
-        first.result.current.patch({ defaultPermissionMode: 'acceptEdits' }),
+        first.result.current.patch({ defaultApprovalMode: 'auto' }),
         second.result.current.patch({ promptPreset: 'frontier' })
       ])
     })
 
-    expect(first.result.current.value?.defaultPermissionMode).toBe('acceptEdits')
+    expect(first.result.current.value?.defaultApprovalMode).toBe('auto')
     expect(first.result.current.value?.promptPreset).toBe('frontier')
     expect(second.result.current.value?.promptPreset).toBe('frontier')
   })
@@ -120,11 +116,11 @@ describe('usePreferences store', () => {
     const baselineAgentsRenders = agentsRenders
 
     await act(async () => {
-      const ok = await agentsHook.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      const ok = await agentsHook.result.current.patch({ defaultApprovalMode: 'auto' })
       expect(ok).toBe(true)
     })
 
-    expect(agentsHook.result.current.value?.defaultPermissionMode).toBe('acceptEdits')
+    expect(agentsHook.result.current.value?.defaultApprovalMode).toBe('auto')
     expect(agentsRenders).toBeGreaterThan(baselineAgentsRenders)
     expect(desktopRenders).toBe(baselineDesktopRenders)
     expect(desktopHook.result.current.value).toBe(baselineDesktopValue)
@@ -205,7 +201,6 @@ describe('usePreferences store', () => {
     try {
       await runLegacyStorageMigrations()
       expect(fake.api.migrateLegacy).toHaveBeenCalledWith({
-        defaultPermissionMode: 'acceptEdits',
         thinkingDepth: 'high'
       })
       expect(tasksManage).toHaveBeenCalledWith(

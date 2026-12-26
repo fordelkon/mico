@@ -1,12 +1,10 @@
 import {
   type ChatUserMessage,
   type ContextMeasurement,
-  type PermissionMode,
   type SessionExecutionModes,
   type SteeringReceipt,
   type ThinkingSelection,
   type ToolPermissionData,
-  toLegacyPermissionMode,
   type TurnStartRequest
 } from '@mico/protocol'
 import { applyCodeModeEvent } from '@renderer/stores'
@@ -57,7 +55,6 @@ type ApprovalTransportEvent =
 type ElectronChatTransportOptions = {
   sessionId: string
   getThinkingEffort: () => ThinkingSelection
-  getPermissionMode?: () => PermissionMode
   getExecutionModes?: () => SessionExecutionModes | undefined
   getRetryRunId?: () => string | undefined
   onStatusChange?: (status: TurnTransportStatus) => void
@@ -78,7 +75,6 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   readonly #api: ChatAPI
   readonly #sessionId: string
   readonly #getThinkingEffort: () => ThinkingSelection
-  readonly #getPermissionMode?: () => PermissionMode
   readonly #getExecutionModes?: () => SessionExecutionModes | undefined
   readonly #getRetryRunId: () => string | undefined
   readonly #onStatusChange?: ElectronChatTransportOptions['onStatusChange']
@@ -94,7 +90,6 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     {
       sessionId,
       getThinkingEffort,
-      getPermissionMode,
       getExecutionModes,
       getRetryRunId = () => undefined,
       onStatusChange,
@@ -109,7 +104,6 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
     this.#api = api
     this.#sessionId = sessionId
     this.#getThinkingEffort = getThinkingEffort
-    this.#getPermissionMode = getPermissionMode
     this.#getExecutionModes = getExecutionModes
     this.#getRetryRunId = getRetryRunId
     this.#onStatusChange = onStatusChange
@@ -143,11 +137,6 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
         : crypto.randomUUID()
     const thinkingEffort = this.#getThinkingEffort()
     const executionModes = this.#getExecutionModes?.()
-    const permissionMode = this.#getPermissionMode
-      ? this.#getPermissionMode()
-      : executionModes
-        ? toLegacyPermissionMode(executionModes)
-        : 'default'
     let stop: (() => void) | undefined
 
     return new ReadableStream<UIMessageChunk>({
@@ -251,6 +240,10 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             return
           }
 
+          // Worker progress is delivered separately via agents.onEvent. Keep the
+          // parent subscribed for pending approvals and subsequent tool results.
+          if (event.type !== 'finish' && event.type !== 'error' && event.type !== 'cancelled')
+            return
           // Terminal events must not discard the last batched text delta.
           flushPendingTextDelta()
           stop?.()
@@ -296,8 +289,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             sessionId: this.#sessionId,
             requestId,
             userMessage: toLatestUserMessage(options.messages),
-            thinkingEffort,
-            permissionMode
+            thinkingEffort
           }
           if (executionModes) {
             request.sandboxMode = executionModes.sandboxMode

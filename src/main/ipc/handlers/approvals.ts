@@ -25,8 +25,7 @@ function createApprovalHandlers({
   const activeSenders = new Set<number>()
 
   const ensureGrantsSubscription = (event: IpcMainInvokeEvent): void => {
-    const subscribe = sessionHost.onApprovalGrantsChanged
-    if (!subscribe) return
+    if (!sessionHost.onApprovalGrantsChanged) return
     const { sender, senderFrame } = event
     if (!senderFrame || sender.isDestroyed() || senderFrame.isDestroyed()) return
     if (activeSenders.has(sender.id)) return
@@ -44,8 +43,7 @@ function createApprovalHandlers({
       stop?.()
     }
 
-    activeSenders.add(sender.id)
-    unsubscribe = subscribe((payload) => {
+    unsubscribe = sessionHost.onApprovalGrantsChanged((payload) => {
       if (sender.isDestroyed() || senderFrame.isDestroyed()) {
         detach()
         return
@@ -59,6 +57,7 @@ function createApprovalHandlers({
         detach()
       }
     })
+    activeSenders.add(sender.id)
     unregisterGateCleanup = senderGate.registerCleanup(sender, APPROVALS_CLEANUP_KEY, detach)
   }
 

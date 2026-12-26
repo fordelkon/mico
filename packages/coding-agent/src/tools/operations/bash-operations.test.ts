@@ -215,8 +215,13 @@ describe('local bash sandbox operations', () => {
     })
     await seatbeltProxyOps.exec('echo proxied', cwd, execOpts)
 
+    // Windows can verify the bwrap invocation with an injected endpoint, but cannot
+    // host the Linux filesystem socket through Node's named-pipe API.
+    const injectedSocket = process.platform === 'win32' ? join(cwd, 'egress.sock') : undefined
+    if (injectedSocket) await writeFile(injectedSocket, 'external endpoint')
     const bwrapProxyOps = createLocalBashOperations({
       sandbox: 'bwrap',
+      egressProxy: injectedSocket ? { unixSocketPath: injectedSocket } : undefined,
       networkPolicy: 'allowlist-proxy',
       allowlistDomains: ['api.github.com'],
       spawnProcess: spawnImmediateOk
@@ -257,7 +262,7 @@ describe('local bash sandbox operations', () => {
       `(allow network-outbound (remote ip "localhost:${socksPort}"))`
     )
 
-    // bwrap allowlist-proxy started an ephemeral UDS proxy, bind-mounted it, and cleaned it up after exit.
+    // bwrap mounts the endpoint. The host cleans up sockets it owns after exit.
     const bwrapProxyArgs = captured[3]?.args ?? []
     const bwrapSocketTargetIdx = bwrapProxyArgs.indexOf(BWRAP_EGRESS_SOCKET_PATH)
     const bwrapHostSocketPath = bwrapProxyArgs[bwrapSocketTargetIdx - 1] ?? ''
@@ -266,7 +271,15 @@ describe('local bash sandbox operations', () => {
     expect(bwrapSocketTargetIdx).toBeGreaterThan(1)
     expect(captured[3]?.options.env?.[BWRAP_EGRESS_SOCKET_ENV_VAR]).toBe(BWRAP_EGRESS_SOCKET_PATH)
     expect(captured[3]?.options.env?.NO_PROXY).toBe('localhost,127.0.0.1')
-    await expect(access(bwrapHostSocketPath)).rejects.toThrow('ENOENT')
+    const generatedSocket = expect.stringMatching(/egress\.sock$/)
+    expect(bwrapHostSocketPath).toEqual(injectedSocket ?? generatedSocket)
+    const endpoint = await readFile(bwrapHostSocketPath, 'utf8').catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      }
+    )
+    expect(endpoint).toBe(injectedSocket ? 'external endpoint' : undefined)
 
     // full-access bypassed OS sandbox cleanly even with sandbox='seatbelt' and failClosed=true.
     expect(captured[4]?.command).not.toBe(MACOS_SANDBOX_EXEC)

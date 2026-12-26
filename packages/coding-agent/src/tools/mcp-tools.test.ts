@@ -207,16 +207,16 @@ describe('MCP tools', () => {
     expect(entry.call).not.toHaveBeenCalled()
   })
 
-  it.each(['default', 'acceptEdits'] as const)(
+  it.each(['ask', 'auto', 'turbo'] as const)(
     'user declines an MCP action when using %s mode, then an identical request cannot call the server',
-    async (permissionMode) => {
+    async (approvalMode) => {
       const requestApproval = vi
         .fn<NonNullable<ToolPermissionOptions['requestApproval']>>()
         .mockResolvedValue(false)
       const registry = createWorkspaceTools('/project', {
         mcpTools: [entry],
         requestApproval,
-        permissionMode
+        approvalMode
       })
       const denied = await registry.executeBatch(
         [comment, { ...comment, toolCallId: 'again' }],
@@ -227,7 +227,7 @@ describe('MCP tools', () => {
       expect(requestApproval.mock.calls[0][0]).toMatchObject({
         input: comment.input,
         mcp: { serverName: entry.serverName, serverId: entry.serverId, target: entry.target },
-        reason: expect.stringMatching(/external/i)
+        reason: expect.stringMatching(/read or change data outside this workspace/i)
       })
       expect(entry.call).not.toHaveBeenCalled()
     }

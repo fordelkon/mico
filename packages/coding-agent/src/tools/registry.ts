@@ -17,13 +17,8 @@ import {
   type ApprovalGrantMatcherKind,
   type ApprovalMode,
   attenuateApprovalMode,
-  attenuatePermissionMode,
   attenuateSandboxMode,
-  fromLegacyPermissionMode,
-  type PermissionMode,
-  type SandboxContainmentStatus,
-  type SandboxMode,
-  toLegacyPermissionMode
+  type SandboxMode
 } from '@mico/protocol'
 import * as z from 'zod'
 import {
@@ -37,6 +32,7 @@ import { executeToolBatch } from './execution/batch'
 import {
   applyAfterToolCall,
   HOOK_SELECTOR_FIELDS,
+  jsonValuesEqual,
   preserveHookSelector,
   resolveBeforeToolCall,
   snapshotToolCall,
@@ -54,12 +50,15 @@ import {
   canDelegateToClassifier,
   createAttenuatedSessionRules,
   createReadOnlyGrantView,
+  formatClassifierEscalation,
+  getTurnDenials,
   normalizeBashPrefixGrantValue,
   rememberDenials,
+  requiresPerCallApproval,
   resolveApprovalMode,
   SessionApprovalRules,
-  suggestApprovalGrant,
-  suggestSessionRule,
+  buildToolApprovalRequest,
+  getMcpSchemaDigest,
   ToolClassifierBlockedError,
   ToolPermissionDeniedError,
   validateModifiedToolOperation,
@@ -104,6 +103,9 @@ type MutableToolPromptDescriptor = {
 
 type ToolRegistryOptions = ToolPermissionOptions &
   ToolHookOptions & {
+    /** Nested calls do not enter the outer model loop's execution journal. */
+    onNestedExecutionSettled?: ToolExecutionCallbacks['onExecutionSettled']
+    nestedApprovalId?: (toolCallId: string) => string
     /**
      * Optional unwrapped approval callback preserved alongside a parent's `rememberDenials(...)`
      * wrapper so `createAttenuatedChild()` wraps each child worker with its own isolated denial cache.
@@ -114,14 +116,14 @@ type ToolRegistryOptions = ToolPermissionOptions &
 type AttenuatedChildRegistryOptions = {
   /** Optional per-worker working directory (e.g., an isolated git worktree). Defaults to parent's cwd. */
   readonly cwd?: string
-  /** Requested child permission mode; monotonically attenuated against parent's permissionMode (never widened). */
-  readonly permissionMode?: PermissionMode
   /** Requested child approval mode; monotonically attenuated against parent's approvalMode (never widened). */
   readonly approvalMode?: ApprovalMode
   /** Requested child sandbox mode; monotonically attenuated against parent's sandboxPosture.mode (never widened). */
   readonly sandboxMode?: SandboxMode
   /** Optional MCP gate restricting which inherited `mcp_tool` grants are visible to this child. */
   readonly mcpGate?: (serverId: string, toolName: string) => boolean
+  /** Orchestrator identity for routing approval events to the requesting worker. */
+  readonly subagentRunId?: string
   /** Distinct worker identifier stamped onto approval requests and denial/rule isolation boundaries. */
   readonly workerId?: string
   /** Optional worker role name included in approval reason attribution. */
@@ -413,23 +415,6 @@ type ToolRegistryExecuteOptions = {
 
 const NonEmptyStringSchema = z.string().min(1)
 
-function getMcpSchemaDigestForPreflight(operation: ToolOperation): string | undefined {
-  if (operation.kind !== 'mcp') return undefined
-  return (operation.schemaDigest ?? operation.server.schemaDigest)?.trim() || undefined
-}
-
-function toPreflightContainment(
-  options: ToolPermissionOptions
-): SandboxContainmentStatus | undefined {
-  const posture = options.sandboxPosture
-  if (!posture) return undefined
-  return {
-    backend: posture.engine,
-    active: posture.engine !== 'none' && posture.mode !== 'full-access',
-    networkPolicy: posture.networkPolicy
-  }
-}
-
 async function resolveCanonicalCwdForPreflight(cwd: string): Promise<string> {
   const resolved = resolve(cwd)
   try {
@@ -483,7 +468,7 @@ async function hasMatchingDurableGrantReadOnly(
     const mcpToolName = parsedTool.success ? parsedTool.data : call.toolName
     matcherKind = 'mcp_tool'
     matcherValue = `${operation.server.serverId}:${mcpToolName}`
-    schemaDigest = getMcpSchemaDigestForPreflight(operation) ?? ''
+    schemaDigest = getMcpSchemaDigest(operation) ?? ''
   } else {
     return false
   }
@@ -530,10 +515,6 @@ class ToolRegistry {
 
   get cwd(): string {
     return this.#cwd
-  }
-
-  get permissionMode(): PermissionMode {
-    return this.#options.permissionMode ?? 'default'
   }
 
   get approvalMode(): ApprovalMode {
@@ -600,10 +581,8 @@ class ToolRegistry {
   }
 
   /**
-   * Pure read-only authorization check for a tool call.
-   * Evaluates interceptors, schema/semantic validation, workspace path containment,
-   * auto-approval rules, session rules, durable grants (read-only), and optional
-   * permission classifier WITHOUT popping `requestApproval` or mutating state.
+   * Check a nested call without prompting, executing or granting permissions.
+   * Denials are remembered across preflight and direct calls in the same scope.
    */
   async preflight(call: ToolCall, signal: AbortSignal): Promise<ToolRegistryPreflightResult> {
     signal.throwIfAborted()
@@ -718,7 +697,8 @@ class ToolRegistry {
       }
     }
 
-    if (interceptorAskReason === undefined && this.#options.sessionRules) {
+    const canReuse = !requiresPerCallApproval(operation, this.#options, interceptorAskReason)
+    if (canReuse && this.#options.sessionRules) {
       const matchedRule = await this.#options.sessionRules.matches(
         snapshot,
         this.#cwd,
@@ -736,7 +716,7 @@ class ToolRegistry {
       }
     }
 
-    if (interceptorAskReason === undefined && this.#options.approvalGrants) {
+    if (canReuse && this.#options.approvalGrants) {
       const matchedGrant = await hasMatchingDurableGrantReadOnly(
         snapshot,
         this.#cwd,
@@ -757,7 +737,9 @@ class ToolRegistry {
 
     const effectiveApprovalMode = resolveApprovalMode(this.#options)
     const requestKey = toolRequestKey(snapshot.toolName, snapshot.input)
-    const cachedClassifierDenial = this.#classifierDenials.get(requestKey)
+    const denials = getTurnDenials(this.#options.requestApproval)
+    const classifierDenials = denials?.classifierDenied ?? this.#classifierDenials
+    const cachedClassifierDenial = classifierDenials.get(requestKey)
     if (cachedClassifierDenial !== undefined) {
       return {
         status: 'block',
@@ -772,6 +754,7 @@ class ToolRegistry {
 
     if (
       this.#options.classifyPermission &&
+      !denials?.userDenied.has(requestKey) &&
       canDelegateToClassifier(operation, target, this.#options, interceptorAskReason)
     ) {
       const classificationRequest: MutablePreflightClassificationRequest = {
@@ -815,6 +798,7 @@ class ToolRegistry {
         }
         if (verdict?.decision === 'deny') {
           const denyReason = verdict.reason.trim()
+          classifierDenials.set(requestKey, denyReason)
           return {
             status: 'block',
             snapshot,
@@ -823,11 +807,9 @@ class ToolRegistry {
           }
         }
         if (verdict?.decision === 'escalate') {
-          const note = verdict.reason?.trim()
-          const rationale = verdict.rationale?.trim() ?? note
-          if (note) reason = `${reason} Classifier note: ${note}`
-          classifierVerdict =
-            rationale !== undefined ? { decision: 'escalate', rationale } : { decision: 'escalate' }
+          const escalation = formatClassifierEscalation(reason, verdict, this.#options)
+          reason = escalation.reason
+          classifierVerdict = escalation.classifierVerdict
         }
       } catch (error) {
         if (signal.aborted) throw error
@@ -844,54 +826,16 @@ class ToolRegistry {
       }
     }
 
-    const request: ToolApprovalRequest = {
-      ...snapshot,
+    const request = buildToolApprovalRequest({
+      call: snapshot,
       cwd: this.#cwd,
+      operation,
+      target,
+      options: this.#options,
       reason,
-      approvalMode: effectiveApprovalMode
-    }
-    if (this.#options.sandboxPosture !== undefined) {
-      request.sandboxMode = this.#options.sandboxPosture.mode
-      const containment = toPreflightContainment(this.#options)
-      if (containment !== undefined) request.containment = containment
-    }
-    if (classifierVerdict !== undefined) {
-      request.classifierVerdict = classifierVerdict
-    }
-    if (operation.kind === 'mcp') {
-      const digest = getMcpSchemaDigestForPreflight(operation)
-      request.mcp = digest ? { ...operation.server, schemaDigest: digest } : operation.server
-    }
-    if (operation.kind === 'command' && operation.intent !== undefined) {
-      request.intent = operation.intent
-    }
-    const suggestedRule = suggestSessionRule(
-      snapshot,
-      this.#cwd,
-      operation,
-      target,
-      interceptorAskReason
-    )
-    if (suggestedRule !== undefined) {
-      request.suggestedSessionRule = suggestedRule
-    }
-    const suggestedGrant = suggestApprovalGrant(
-      snapshot,
-      this.#cwd,
-      operation,
-      target,
-      interceptorAskReason
-    )
-    if (suggestedGrant !== undefined) {
-      request.suggestedGrant = suggestedGrant
-    }
-    if (
-      operation.kind === 'command' ||
-      operation.kind === 'file-write' ||
-      operation.kind === 'mcp'
-    ) {
-      request.allowEditInput = true
-    }
+      classifierVerdict,
+      canReuse
+    })
 
     return {
       status: 'needs_approval',
@@ -919,16 +863,31 @@ class ToolRegistry {
    * Returns a narrowed registry keeping only tools whose names appear in `names`,
    * preserving original registration order for prompt-cache stability.
    */
-  withActiveTools(names: readonly string[]): ToolRegistry {
-    const active = new Set(names)
-    const filtered = [...this.#tools.values()].filter((tool) => active.has(tool.definition.name))
+  withActiveTools(
+    names: readonly string[],
+    toolOverrides?: readonly RegisteredAgentTool[]
+  ): ToolRegistry {
+    const filtered = this.selectTools(names, toolOverrides)
     return new ToolRegistry(this.#cwd, filtered, this.#options, this.#classifierDenials)
+  }
+
+  private selectTools(
+    names: readonly string[],
+    toolOverrides?: readonly RegisteredAgentTool[]
+  ): RegisteredAgentTool[] {
+    const active = new Set(names)
+    const replacements = toolOverrides?.length
+      ? new Map(toolOverrides.map((tool) => [tool.definition.name, tool]))
+      : undefined
+    return [...this.#tools.values()]
+      .filter((tool) => active.has(tool.definition.name))
+      .map((tool) => replacements?.get(tool.definition.name) ?? tool)
   }
 
   /**
    * Derives a monotonically attenuated child `ToolRegistry` for a subagent worker:
    * - Intersects tools strictly with `activeToolNames` (preserving parent order).
-   * - Attenuates `permissionMode` via `attenuatePermissionMode` (never widens `'default'`).
+   * - Attenuates approval and sandbox modes independently.
    * - Isolates `SessionApprovalRules` and `rememberDenials(...)` per worker so worker approvals
    *   and denials never pollute the parent or sibling workers.
    * - Stamps worker-distinct attribution onto approval requests (`toolCallId` + reason prefix).
@@ -939,14 +898,7 @@ class ToolRegistry {
     activeToolNames: readonly string[],
     overrides: AttenuatedChildRegistryOptions = {}
   ): ToolRegistry {
-    const active = new Set(activeToolNames)
-    const overrideMap =
-      overrides.toolOverrides && overrides.toolOverrides.length > 0
-        ? new Map(overrides.toolOverrides.map((tool) => [tool.definition.name, tool]))
-        : undefined
-    const filtered = [...this.#tools.values()]
-      .filter((tool) => active.has(tool.definition.name))
-      .map((tool) => overrideMap?.get(tool.definition.name) ?? tool)
+    const filtered = this.selectTools(activeToolNames, overrides.toolOverrides)
     return this.buildChildRegistry(filtered, overrides, true)
   }
 
@@ -967,21 +919,10 @@ class ToolRegistry {
     overrides: AttenuatedChildRegistryOptions,
     enforceChildIsolation: boolean
   ): ToolRegistry {
-    const parentMode: PermissionMode = this.#options.permissionMode ?? 'default'
-    const parentApprovalMode = resolveApprovalMode(this.#options)
-    const requestedChildApprovalMode =
-      overrides.dontAsk === true
-        ? 'dont-ask'
-        : overrides.approvalMode !== undefined
-          ? overrides.approvalMode
-          : overrides.permissionMode !== undefined
-            ? fromLegacyPermissionMode(overrides.permissionMode).approvalMode
-            : undefined
-    const childApprovalMode =
-      enforceChildIsolation || requestedChildApprovalMode !== undefined
-        ? attenuateApprovalMode(parentApprovalMode, requestedChildApprovalMode)
-        : parentApprovalMode
-
+    const childApprovalMode = attenuateApprovalMode(
+      this.approvalMode,
+      overrides.dontAsk === true ? 'dont-ask' : overrides.approvalMode
+    )
     const childSandboxPosture: SandboxPosture | undefined =
       this.#options.sandboxPosture !== undefined
         ? {
@@ -989,26 +930,6 @@ class ToolRegistry {
             mode: attenuateSandboxMode(this.#options.sandboxPosture.mode, overrides.sandboxMode)
           }
         : undefined
-
-    const baseChildMode: PermissionMode =
-      enforceChildIsolation || overrides.permissionMode !== undefined
-        ? attenuatePermissionMode(parentMode, overrides.permissionMode)
-        : parentMode
-    const hasOrthogonalConstraint =
-      this.#options.approvalMode !== undefined ||
-      this.#options.sandboxPosture !== undefined ||
-      overrides.approvalMode !== undefined ||
-      overrides.sandboxMode !== undefined ||
-      overrides.dontAsk === true
-    const childMode: PermissionMode = hasOrthogonalConstraint
-      ? attenuatePermissionMode(
-          baseChildMode,
-          toLegacyPermissionMode({
-            sandboxMode: childSandboxPosture?.mode ?? overrides.sandboxMode ?? 'workspace-write',
-            approvalMode: childApprovalMode
-          })
-        )
-      : baseChildMode
 
     const childCwd = overrides.cwd ?? this.#cwd
     const composedInterceptors = composeRegistryInterceptors(
@@ -1018,14 +939,11 @@ class ToolRegistry {
 
     const childOptions: ToolRegistryOptions = {
       ...this.#options,
-      permissionMode: childMode
+      approvalMode: childApprovalMode
     }
-    if (
-      this.#options.approvalMode !== undefined ||
-      overrides.approvalMode !== undefined ||
-      overrides.dontAsk === true
-    ) {
-      childOptions.approvalMode = childApprovalMode
+    if (overrides.workerId || overrides.parentToolCallId) {
+      childOptions.nestedApprovalId = (id) =>
+        formatChildApprovalToolCallId(id, overrides.parentToolCallId, overrides.workerId)
     }
     if (childSandboxPosture !== undefined) {
       childOptions.sandboxPosture = childSandboxPosture
@@ -1081,12 +999,20 @@ class ToolRegistry {
         ) => {
           const attributedRequest: ToolApprovalRequest = {
             ...request,
-            toolCallId: formatChildApprovalToolCallId(
-              request.toolCallId,
-              overrides.parentToolCallId,
-              overrides.workerId
-            ),
-            reason: formatChildApprovalReason(request.reason, overrides.workerId, overrides.role)
+            toolCallId: childOptions.nestedApprovalId?.(request.toolCallId) ?? request.toolCallId
+          }
+          if (overrides.subagentRunId && overrides.workerId && overrides.role) {
+            attributedRequest.sourceSubagent = {
+              subagentRunId: overrides.subagentRunId,
+              workerId: overrides.workerId,
+              role: overrides.role
+            }
+          } else {
+            attributedRequest.reason = formatChildApprovalReason(
+              request.reason,
+              overrides.workerId,
+              overrides.role
+            )
           }
           return baseApprover(attributedRequest, signal)
         }
@@ -1147,6 +1073,11 @@ class ToolRegistry {
         this.#options.onApprovalWaitChange?.(waiting)
       }
     }
+    const nestedId = this.#options.nestedApprovalId?.(call.toolCallId)
+    const audit = this.#options.onAuthorizationDecision
+    if (nestedId && audit) {
+      callOptions.onAuthorizationDecision = (record) => audit({ ...record, toolCallId: nestedId })
+    }
     if (pauseTimer !== undefined) {
       callOptions.pauseTimer = pauseTimer
     }
@@ -1163,10 +1094,11 @@ class ToolRegistry {
       onOutputDelta,
       preResolvedBefore,
       callOptions,
-      pauseTimer
+      pauseTimer,
+      preApproved?.expectedInput
     )
     const outcome = await this.executePrepared(call, preparation, signal, callbacks)
-    return this.settleExecution(
+    const execution = await this.settleExecution(
       preparation.snapshot,
       outcome,
       signal,
@@ -1175,6 +1107,13 @@ class ToolRegistry {
       startedPerf,
       approvalWaitMs
     )
+    if (nestedId && this.#options.onNestedExecutionSettled) {
+      this.#options.onNestedExecutionSettled({
+        result: { ...execution.result, toolCallId: nestedId },
+        trace: { ...execution.trace, toolCallId: nestedId }
+      })
+    }
+    return execution
   }
 
   private async prepareToolCall(
@@ -1183,7 +1122,8 @@ class ToolRegistry {
     onOutputDelta?: (delta: ToolOutputDelta) => void,
     preResolvedBefore?: ResolvedBeforeToolCall,
     permissionOptions: ToolPermissionOptions = this.#options,
-    pauseTimer?: (reason: string) => () => void
+    pauseTimer?: (reason: string) => () => void,
+    approvedInput?: ToolInput
   ): Promise<ToolPreparation> {
     let snapshot: ToolCall = { ...call }
     const tool = this.#tools.get(call.toolName)
@@ -1218,6 +1158,17 @@ class ToolRegistry {
       interceptorAskReason = beforeDecision.askReason
     } else if (beforeDecision.kind === 'ask') {
       interceptorAskReason = beforeDecision.reason
+    }
+
+    if (approvedInput !== undefined && !jsonValuesEqual(snapshot.input, approvedInput)) {
+      return {
+        snapshot,
+        result: this.errorResult(
+          call,
+          'The tool input changed after approval. The operation was not executed.'
+        ),
+        errorKind: 'blocked'
+      }
     }
 
     const prepareContext = {

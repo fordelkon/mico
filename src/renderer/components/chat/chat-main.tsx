@@ -220,7 +220,6 @@ function ChatMain({
       mode={composerMode}
       approvalMode={session.approvalMode}
       sandboxMode={session.sandboxMode}
-      permissionMode={session.permissionMode}
       projectId={session.activeProject?.id ?? null}
       projectLabel={session.activeProject?.name ?? null}
       projectPath={session.activeProject?.rootPath ?? null}
@@ -236,7 +235,6 @@ function ChatMain({
       }
       onExecutionModesChange={session.setExecutionModes}
       onModelSelected={session.refreshCapabilities}
-      onPermissionModeChange={session.setPermissionMode}
       onProjectSelected={session.selectProjectForNewChat}
       onProjectsRefresh={session.refreshProjects}
       onQueue={responses.followUps?.add}

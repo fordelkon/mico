@@ -15,7 +15,7 @@ import {
 } from '../tools/filesystem/file-content-tracker'
 import type { FoldContextOutcome, FoldContextRequest } from '../tools/fold-context-tool'
 import type { McpTool } from '../tools/mcp-tools'
-import type { ClassifyPermissionFn } from '../governance/policy'
+import type { ClassifyPermissionFn, ToolApprovalRequest } from '../governance/policy'
 import { createInMemoryTaskGraphStore } from '../tools/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { createInMemoryCodeModeStore } from './session-runtime'
@@ -433,7 +433,7 @@ describe('createWorkspaceTools', () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-delegate-depth-')
     await writeFile(join(cwd, 'note.txt'), 'secret-note\n', 'utf8')
     const observedTaints: IfcTaintFlags[] = []
-    const approvalCallIds: string[] = []
+    const approvals: ToolApprovalRequest[] = []
 
     // Depth at effectiveMaxDepth omits all 4 orchestration tools cleanly.
     const capped = createWorkspaceTools(cwd, {
@@ -462,6 +462,13 @@ describe('createWorkspaceTools', () => {
     const workerProvider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { file_path: 'note.txt' }, 'wrk-r1')]),
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            { code: "return await tools.read({ file_path: 'note.txt' });" },
+            'wrk-r2'
+          )
+        ]),
         fauxResponse('Read completed or denied.')
       ]
     })
@@ -479,9 +486,9 @@ describe('createWorkspaceTools', () => {
         }
       },
       requestApproval: async (request) => {
-        approvalCallIds.push(request.toolCallId)
+        approvals.push(request)
         // Deny subagent worker call, approve parent's own direct Read call.
-        return !request.toolCallId.includes('::worker:')
+        return !request.sourceSubagent
       },
       onProgramTaintObserved: (summary) => observedTaints.push(summary)
     })
@@ -496,7 +503,23 @@ describe('createWorkspaceTools', () => {
       signal
     )
     expect(delegated.result.isError).toBe(false)
-    expect(approvalCallIds[0]).toMatch(/^del-parent::worker:/)
+    expect(workerProvider.getState().requests[2]?.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'tool',
+        parts: expect.arrayContaining([
+          expect.objectContaining({ toolCallId: 'wrk-r2', isError: true })
+        ])
+      })
+    )
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]?.sourceSubagent).toMatchObject({
+      subagentRunId: expect.any(String),
+      role: 'explorer',
+      workerId: expect.any(String)
+    })
+    expect(approvals[0]?.toolCallId).toContain(
+      `del-parent::worker:${approvals[0]?.sourceSubagent?.workerId}:`
+    )
 
     // Parent's own Read of note.txt is NOT blocked by the subagent worker's denial cache.
     const parentRead = await registry.execute(
@@ -505,9 +528,150 @@ describe('createWorkspaceTools', () => {
     )
     expect(parentRead.result.isError).toBe(false)
     expect(parentRead.result.output).toBe('secret-note\n')
-    expect(approvalCallIds).toHaveLength(2)
-    expect(approvalCallIds[1]).toBe('parent-read-1')
-    expect(observedTaints).toEqual([])
+    expect(approvals).toHaveLength(2)
+    expect(approvals[1]?.sourceSubagent).toBeUndefined()
+    expect(approvals[1]?.toolCallId).toBe('parent-read-1')
+    // RunCode reports its final taint even when permission was denied before the read.
+    expect(observedTaints).toEqual([{ privateDataRead: false, untrustedExternalIngested: false }])
+  })
+
+  it.each([
+    { first: 'RunCode', reviewer: 'classifier', prompts: 0 },
+    { first: 'Write', reviewer: 'classifier', prompts: 0 },
+    { first: 'Write', reviewer: 'human', prompts: 1 }
+  ])(
+    'user retries a $reviewer denial from $first when switching tool paths, then no second review runs',
+    async ({ first, reviewer, prompts }) => {
+      const cwd = await createTemporaryWorkspace('mico-code-review-denials-')
+      const classifyPermission = vi
+        .fn<ClassifyPermissionFn>()
+        .mockResolvedValueOnce(
+          reviewer === 'classifier'
+            ? { decision: 'deny', reason: 'Outside the requested task.' }
+            : { decision: 'escalate' }
+        )
+        .mockResolvedValue({ decision: 'escalate', reason: 'Reviewer unavailable.' })
+      const requestApproval = vi.fn<() => Promise<boolean>>().mockResolvedValue(false)
+      const registry = createWorkspaceTools(cwd, {
+        approvalMode: 'auto',
+        classifyPermission,
+        requestApproval
+      })
+      const signal = new AbortController().signal
+      const write = { toolName: 'Write', input: { file_path: 'package.json', content: '{}' } }
+      const script = {
+        toolName: 'RunCode',
+        input: { code: "await tools.write({ file_path: 'package.json', content: '{}' });" }
+      }
+      const calls = first === 'RunCode' ? [script, write, script] : [write, script]
+      for (const [index, call] of calls.entries()) {
+        const execution = await registry.execute(
+          { ...call, toolCallId: `attempt-${index}` },
+          signal
+        )
+        expect(execution.result.isError).toBe(true)
+      }
+      expect(classifyPermission).toHaveBeenCalledOnce()
+      expect(requestApproval).toHaveBeenCalledTimes(prompts)
+      await expect(readFile(join(cwd, 'package.json'), 'utf8')).rejects.toMatchObject({
+        code: 'ENOENT'
+      })
+    }
+  )
+
+  it('user excludes SpawnAgent when keeping WaitAgents, then Code Mode cannot start workers', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-scope-')
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Unexpected worker.')] })
+    const registry = createWorkspaceTools(cwd, {
+      excludeTools: ['SpawnAgent'],
+      subagents: { provider },
+      codeMode: { loadout: 'code-only' }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-filtered',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            if (typeof agents.spawn === 'function') {
+              await agents.spawn({ role: 'explorer', task: 'Inspect the workspace' });
+            }
+            const declarations = await api();
+            return [typeof agents.spawn, typeof agents.wait, declarations.includes('function spawn(')];
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(provider.getState().callCount).toBe(0)
+    expect(execution.result.isError).toBe(false)
+    expect(JSON.parse(execution.result.output)).toEqual(['undefined', 'function', false])
+  })
+
+  it('user denies SpawnAgent when called through agents.spawn, then no worker starts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-denial-')
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Unexpected worker.')] })
+    const approvals: string[] = []
+    const registry = createWorkspaceTools(cwd, {
+      subagents: { provider },
+      interceptors: {
+        beforeToolCall({ toolName }) {
+          if (toolName === 'SpawnAgent') return { action: 'ask', reason: 'Confirm delegation.' }
+          return undefined
+        }
+      },
+      requestApproval: async (request) => {
+        approvals.push(request.toolName)
+        return false
+      }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-denied',
+        toolName: 'RunCode',
+        input: { code: "return await agents.spawn({ role: 'explorer', task: 'Review files' });" }
+      },
+      new AbortController().signal
+    )
+    expect(approvals).toEqual(['SpawnAgent'])
+    expect(provider.getState().callCount).toBe(0)
+    expect(execution.trace.errorKind).toBe('denied')
+  })
+
+  it('user approves a Code Mode write when a hook changes it on replay, then neither version runs', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-approval-binding-')
+    const events: CodeModeExecutionEvent[] = []
+    let approved = false
+    const registry = createWorkspaceTools(cwd, {
+      codeMode: { onCodeModeEvent: (event) => events.push(event) },
+      interceptors: {
+        beforeToolCall({ toolName, input }) {
+          if (toolName === 'Write' && approved) {
+            return { action: 'modify', input: { ...input, content: 'changed' } }
+          }
+          return undefined
+        }
+      },
+      requestApproval: async (request) => {
+        approved = request.input.content === 'reviewed'
+        return approved
+      }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-hook-change',
+        toolName: 'RunCode',
+        input: { code: "await tools.write({ file_path: 'note.txt', content: 'reviewed' });" }
+      },
+      new AbortController().signal
+    )
+    expect(approved).toBe(true)
+    expect(execution.result.isError).toBe(true)
+    await expect(readFile(join(cwd, 'note.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    const statuses = events.flatMap((event) =>
+      event.type === 'inner_call' ? [event.call.status] : []
+    )
+    expect(statuses).toEqual(['running', 'blocked'])
   })
 
   it('user runs RunCode with a write requiring approval when approvalReplay is enabled, then VM pauses prompts replays and commits store', async () => {
@@ -515,6 +679,7 @@ describe('createWorkspaceTools', () => {
     await writeFile(join(cwd, 'input.txt'), 'seed-value\n', 'utf8')
     const events: CodeModeExecutionEvent[] = []
     const promptedTools: string[] = []
+    const promptedIds: string[] = []
     let readExecutions = 0
     let writeExecutions = 0
     let fileExistsAtPrompt = false
@@ -539,6 +704,7 @@ describe('createWorkspaceTools', () => {
       },
       requestApproval: async (request) => {
         promptedTools.push(request.toolName)
+        promptedIds.push(request.toolCallId)
         storeValueAtPrompt = await testStore.get('phase')
         try {
           await readFile(join(cwd, 'out.txt'), 'utf8')
@@ -568,6 +734,17 @@ describe('createWorkspaceTools', () => {
 
     expect(execution.result.isError).toBe(false)
     expect(promptedTools).toEqual(['Write'])
+    const calls = events.flatMap((event) => (event.type === 'inner_call' ? [event.call] : []))
+    expect(
+      calls
+        .filter((call) => call.toolName === 'Write' && call.status === 'completed')
+        .map((call) => call.toolCallId)
+    ).toEqual(promptedIds)
+    const readId = calls.find(
+      (call) => call.toolName === 'Read' && call.status === 'completed'
+    )?.toolCallId
+    expect(calls.find((call) => call.toolName === 'Read' && call.replayed)?.toolCallId).toBe(readId)
+    expect(promptedIds).not.toContain(readId)
     expect(fileExistsAtPrompt).toBe(false)
     expect(storeValueAtPrompt).toBeUndefined()
     expect(readExecutions).toBe(1)

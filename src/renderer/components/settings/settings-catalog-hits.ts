@@ -41,13 +41,6 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     keywords: 'new chats default model thinking depth reasoning last used'
   },
   {
-    id: 'chat-file-edits',
-    title: 'File edits in new chats',
-    page: 'chat',
-    anchor: 'settings-chat-new',
-    keywords: 'permission default mode auto approve accept edits ask'
-  },
-  {
     id: 'chat-compaction',
     title: 'Auto-compaction threshold',
     page: 'chat',
@@ -296,7 +289,7 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     page: 'permissions',
     anchor: 'settings-permissions-defaults',
     keywords:
-      'sandbox mode approval mode workspace read-only full access ask auto-edit auto mode plan'
+      'sandbox mode approval mode workspace read-only full access ask request file edits auto mode turbo plan'
   },
   {
     id: 'permissions-tools',
@@ -314,7 +307,7 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
   },
   {
     id: 'permissions-classifier',
-    title: 'Auto Mode & classifier',
+    title: 'Model review for Auto and Turbo',
     page: 'permissions',
     anchor: 'settings-permissions-classifier',
     keywords:
@@ -322,7 +315,7 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
   },
   {
     id: 'permissions-grants',
-    title: 'Approval grants',
+    title: 'Saved approvals',
     page: 'permissions',
     anchor: 'settings-permissions-grants',
     keywords: 'approval grants saved permissions revoke revoke all session workspace global'

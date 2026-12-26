@@ -41,7 +41,7 @@ function makeRequest(
     input: { file_path: 'src/app.ts', content: 'export const ok = true\n' },
     cwd: '/workspace/project',
     operation: { kind: 'file-write', path: 'src/app.ts', allowMissing: true },
-    reason: 'This operation changes workspace files and requires your approval.',
+    reason: 'Changes workspace files.',
     targetPath: '/workspace/project/src/app.ts',
     signal: new AbortController().signal,
     ...overrides
@@ -282,6 +282,88 @@ describe('auto-classifier', () => {
     )
   })
 
+  it.each([
+    { gap: 'missing intent', context: { retainedIntents: [] } },
+    { gap: 'missing root intent', context: { rootEvidence: [] } },
+    { gap: 'upstream truncation', context: { intentsTruncated: true } },
+    {
+      gap: 'clipped latest intent',
+      context: { retainedIntents: [makeIntent(1, 'x'.repeat(1_501))] }
+    },
+    {
+      gap: 'clipped restriction',
+      context: {
+        retainedIntents: [
+          makeIntent(1, 'x'.repeat(1_501), 'explicit_restriction'),
+          makeIntent(2, 'Edit the manifest.')
+        ]
+      }
+    },
+    {
+      gap: 'clipped policy',
+      context: { policyRules: { hardDeny: Array<string>(12).fill('x'.repeat(220)) } }
+    },
+    {
+      gap: 'clipped input',
+      context: {},
+      input: { file_path: 'src/app.ts', content: 'x'.repeat(2_000) }
+    }
+  ])(
+    'user requests an edit when evidence has $gap, then approval goes to a person',
+    async ({ context, input }) => {
+      const provider = createFauxChatProvider({ responses: [fauxResponse('ALLOW')] })
+      const classifier = createAutoPermissionClassifier({
+        provider,
+        getContext: () => ({ retainedIntents: [makeIntent(1, 'Edit the manifest.')], ...context })
+      })
+      try {
+        const verdict = await classifier.classifyPermission(makeRequest(input ? { input } : {}))
+        expect(verdict).toMatchObject({
+          decision: 'escalate',
+          reason: expect.stringContaining('review')
+        })
+        expect(provider.getState().callCount).toBe(0)
+        expect(classifier.breaker.getSnapshot().windowEntries).toBe(0)
+      } finally {
+        classifier.dispose()
+      }
+    }
+  )
+
+  it('user continues when history is clipped, then only authorized low-risk edits pass', async () => {
+    const stage1Provider = createFauxChatProvider({ responses: [fauxResponse('ALLOW')] })
+    const provider = createFauxChatProvider({
+      responses: ['low', 'medium'].map((risk) =>
+        fauxResponse(
+          JSON.stringify({
+            outcome: 'allow',
+            risk_level: risk,
+            user_authorization: 'high',
+            rationale: 'The latest message explicitly requests this change.'
+          })
+        )
+      )
+    })
+    const classifier = createAutoPermissionClassifier({
+      provider,
+      stage1Provider,
+      getContext: () => ({
+        retainedIntents: [
+          ...Array.from({ length: 10 }, (_, i) => makeIntent(i, 'x'.repeat(1_000))),
+          makeIntent(11, 'Edit src/app.ts.')
+        ]
+      })
+    })
+    try {
+      expect((await classifier.classifyPermission(makeRequest()))?.decision).toBe('allow')
+      expect((await classifier.classifyPermission(makeRequest()))?.decision).toBe('escalate')
+      expect(stage1Provider.getState().callCount).toBe(0)
+      expect(provider.getState().callCount).toBe(2)
+    } finally {
+      classifier.dispose()
+    }
+  })
+
   it('user encounters bad tokens, malformed JSON, provider errors, or tool calls when classifying, then every failure escalates fail-closed', async () => {
     const provider = createFauxChatProvider({
       responses: [
@@ -422,7 +504,7 @@ describe('auto-classifier', () => {
     }
   })
 
-  it('user triggers consecutive or sliding-window denials when classifying, then Deny-and-Continue holds until the breaker trips', async () => {
+  it('user sees a refusal when the limit is reached, then later requests need review', async () => {
     const denyStage2 = JSON.stringify({
       outcome: 'deny',
       risk_level: 'medium',
@@ -430,7 +512,7 @@ describe('auto-classifier', () => {
       rationale: 'Outside user-authorized directory.'
     })
 
-    // 1. Consecutive streak: 3rd consecutive denial trips breaker from deny -> escalate.
+    // The denial that trips the breaker must not become a new approval request.
     const streakProvider = createFauxChatProvider({
       responses: [
         fauxResponse('FLAG'),
@@ -453,16 +535,16 @@ describe('auto-classifier', () => {
       const third = await streakClassifier.classifyPermission(makeRequest({ toolCallId: 'd-3' }))
       expect(first?.decision).toBe('deny')
       expect(second?.decision).toBe('deny')
-      expect(third).toMatchObject({
-        decision: 'escalate',
-        reason: expect.stringContaining('Auto-classifier circuit breaker tripped')
-      })
+      expect(third?.decision).toBe('deny')
       expect(streakClassifier.breaker.isTripped()).toBe(true)
 
       // Subsequent call while tripped short-circuits without consuming the queued ALLOW response.
       const callsAtTrip = streakProvider.getState().callCount
       const fourth = await streakClassifier.classifyPermission(makeRequest({ toolCallId: 'd-4' }))
-      expect(fourth?.decision).toBe('escalate')
+      expect(fourth).toMatchObject({
+        decision: 'escalate',
+        reason: expect.stringContaining('Auto-classifier circuit breaker tripped')
+      })
       expect(streakProvider.getState().callCount).toBe(callsAtTrip)
 
       // Reset restores normal classification.
@@ -505,7 +587,7 @@ describe('auto-classifier', () => {
       const tenthDeny = await windowClassifier.classifyPermission(
         makeRequest({ toolCallId: 'w-deny-9' })
       )
-      expect(tenthDeny?.decision).toBe('escalate')
+      expect(tenthDeny?.decision).toBe('deny')
       expect(windowClassifier.breaker.isTripped()).toBe(true)
       expect(windowClassifier.breaker.getSnapshot().windowDenials).toBe(10)
     } finally {
@@ -550,7 +632,7 @@ describe('auto-classifier', () => {
     const classifier = createAutoPermissionClassifier({
       provider,
       getContext: () => ({
-        retainedIntents: [makeIntent(1, 'Write notes.txt and child.txt inside workspace.')],
+        retainedIntents: [makeIntent(1, 'Write notes.txt and package.json inside workspace.')],
         sandboxContext: { inWorktree: false, denyNetwork: false, sandboxActive: true }
       })
     })
@@ -648,7 +730,7 @@ describe('auto-classifier', () => {
       // 3. ToolRegistry.createAttenuatedChild monotonic auto-classifier narrowing.
       const parentApprover = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
       const parentRegistry = createWorkspaceTools(cwd, {
-        permissionMode: 'default',
+        approvalMode: 'auto',
         classifyPermission: classifier.classifyPermission,
         requestApproval: parentApprover
       })
@@ -661,7 +743,7 @@ describe('auto-classifier', () => {
         {
           toolCallId: 'child-allow',
           toolName: 'Write',
-          input: { file_path: 'child.txt', content: 'ok' }
+          input: { file_path: 'package.json', content: '{"name":"child"}' }
         },
         signal
       )
@@ -681,7 +763,7 @@ describe('auto-classifier', () => {
         {
           toolCallId: 'child-disabled-write',
           toolName: 'Write',
-          input: { file_path: 'blocked.txt', content: 'no' }
+          input: { file_path: 'package.json', content: '{"name":"blocked"}' }
         },
         signal
       )
@@ -689,7 +771,7 @@ describe('auto-classifier', () => {
         {
           toolCallId: 'grandchild-write',
           toolName: 'Write',
-          input: { file_path: 'blocked2.txt', content: 'no' }
+          input: { file_path: 'package.json', content: '{"name":"blocked2"}' }
         },
         signal
       )

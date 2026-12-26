@@ -11,6 +11,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
+import { SettingsMain, type SettingsPage } from '../settings-main'
 import { ChatSettings } from './chat-settings'
 
 it('user switches models when choosing thinking depth, then only compatible choices appear', async () => {
@@ -160,7 +161,7 @@ it('user adjusts custom input budget cap when opening advanced context settings,
   expect(budgetInput).toHaveValue('')
 })
 
-it('user opens chat settings when model lacks reasoning support, then thinking depth hides and file edits remain configurable', async () => {
+it('user opens chat settings when model lacks reasoning support, then thinking depth hides and Permissions is reachable', async () => {
   const user = userEvent.setup()
   let currentPrefs = PreferencesSchema.parse({
     desktop: {},
@@ -209,15 +210,15 @@ it('user opens chat settings when model lacks reasoning support, then thinking d
     }
   })
 
+  const navigate = vi.fn<(page: SettingsPage) => void>()
   render(
     <ProviderLibraryProvider>
-      <ChatSettings />
+      <SettingsMain onNavigatePage={navigate} page="chat" />
     </ProviderLibraryProvider>
   )
 
-  const acceptEdits = await screen.findByRole('button', { name: 'Accept edits' })
-  await user.click(acceptEdits)
-  expect(currentPrefs.agents.defaultPermissionMode).toBe('acceptEdits')
+  await user.click(await screen.findByRole('button', { name: 'Manage permissions' }))
+  expect(navigate).toHaveBeenCalledWith('permissions')
   expect(screen.queryByRole('button', { name: 'Thinking depth' })).toBeNull()
   expect(screen.queryByText('Not supported')).toBeNull()
 })

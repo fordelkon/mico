@@ -84,6 +84,8 @@ type CodeModeApprovalPreflight =
 
 type CodeModePreApprovedDecision = {
   readonly approved: true
+  /** Input shown to the user after preflight hooks, or their replacement if edited. */
+  readonly expectedInput?: ToolInput
   readonly modifiedInput?: ToolInput
   readonly sessionRule?: PermissionSessionRule
   readonly grant?: ApprovalGrantRequest

@@ -100,7 +100,7 @@ type AgentTool<Input, Output = JsonValue> = {
   /** Per-call parallel-safety. Receive the parsed input: the same tool can be safe for some inputs and not others. */
   isConcurrencySafe: (input: Input) => boolean
   /** Per-call effects for authorization; unclassified operations require approval. */
-  operation: (input: Input) => ToolOperation
+  operation: (input: Input) => ToolOperation | Promise<ToolOperation>
   /** Semantic validation beyond schema conformance; runs after safeParse, before execute. */
   validateInput?: (
     input: Input,
@@ -233,8 +233,9 @@ function registerTool<Input, Output = JsonValue>(
       if (failure) throw new ToolValidationError(failure.message)
       let operation: ToolOperation = { kind: 'unknown' }
       try {
-        operation = tool.operation(parsed.data)
-      } catch {
+        operation = await tool.operation(parsed.data)
+      } catch (error) {
+        if (context.signal.aborted || error instanceof ToolValidationError) throw error
         // Unknown classifications require approval.
       }
       return { operation, execute: () => tool.execute(parsed.data, context) }

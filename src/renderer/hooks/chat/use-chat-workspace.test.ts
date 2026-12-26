@@ -896,54 +896,54 @@ describe('useChatWorkspaceState', () => {
     expect(result.current.session.thinkingEffort).toBe('none')
   })
 
-  it('user enables automatic edits when a draft is open, then only the new chat accepts edits', async () => {
+  it('user chooses Auto when a draft is open, then only the new chat accepts edits', async () => {
     const { api, result } = renderWorkspaceState()
     const agentsPrefs = renderHook(() => usePreferences('agents'))
     await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
-    expect(result.current.session.permissionMode).toBe('default')
+    expect(result.current.session.approvalMode).toBe('ask')
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
-    await waitFor(() => expect(result.current.session.permissionMode).toBe('acceptEdits'))
+    await waitFor(() => expect(result.current.session.approvalMode).toBe('auto'))
     await act(async () => {
       await result.current.responses.sendMessage({ text: 'Update the notes', documents: [] })
     })
-    await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits'))
+    await waitFor(() => expect(api.startedRequests[0]?.approvalMode).toBe('auto'))
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'default' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'ask' })
     })
-    expect(result.current.session.permissionMode).toBe('acceptEdits')
+    expect(result.current.session.approvalMode).toBe('auto')
 
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
     act(() => result.current.session.selectConversation('session-1'))
     await waitFor(() =>
       expect(result.current.session.activeSession?.conversationId).toBe('session-1')
     )
-    expect(result.current.session.permissionMode).toBe('default')
+    expect(result.current.session.approvalMode).toBe('ask')
   })
 
-  it('user chooses Ask in a draft when defaults change, then the request still asks before edits', async () => {
+  it('user chooses Request in a draft when defaults change, then the request still asks before edits', async () => {
     const { api, result } = renderWorkspaceState()
     const agentsPrefs = renderHook(() => usePreferences('agents'))
     await waitFor(() => expect(agentsPrefs.result.current.value).toBeDefined())
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
-    act(() => result.current.session.setPermissionMode('default'))
+    act(() => result.current.session.setExecutionModes({ approvalMode: 'ask' }))
     await act(async () => {
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'default' })
-      await agentsPrefs.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'ask' })
+      await agentsPrefs.result.current.patch({ defaultApprovalMode: 'auto' })
     })
     await act(async () => {
       await result.current.responses.sendMessage({ text: 'Review the notes', documents: [] })
     })
-    await waitFor(() => expect(api.startedRequests[0]?.permissionMode).toBe('default'))
+    await waitFor(() => expect(api.startedRequests[0]?.approvalMode).toBe('ask'))
     act(() => result.current.session.startNewChat())
-    expect(result.current.session.permissionMode).toBe('acceptEdits')
+    expect(result.current.session.approvalMode).toBe('auto')
     act(() => result.current.session.selectConversation('session-new'))
-    expect(result.current.session.permissionMode).toBe('default')
+    expect(result.current.session.approvalMode).toBe('ask')
   })
 
   it('user reopens a saved chat when execution modes were persisted, then sandbox and approval modes hydrate without resetting', async () => {
@@ -983,8 +983,7 @@ describe('useChatWorkspaceState', () => {
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
     expect(api.startedRequests[0]).toMatchObject({
       sandboxMode: 'workspace-write',
-      approvalMode: 'auto',
-      permissionMode: 'acceptEdits'
+      approvalMode: 'auto'
     })
   })
 

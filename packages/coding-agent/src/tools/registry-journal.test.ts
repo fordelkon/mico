@@ -106,7 +106,7 @@ describe('Tool execution journal boundary', () => {
   })
   it('user cannot write when durable start fails, then no side effect occurs', async () => {
     const cwd = await createTemporaryWorkspace('mico-journal-')
-    const registry = createWorkspaceTools(cwd, { permissionMode: 'acceptEdits' })
+    const registry = createWorkspaceTools(cwd, { approvalMode: 'auto' })
     await expect(
       registry.execute(
         { toolCallId: 'write', toolName: 'Write', input: { file_path: 'a', content: 'data' } },
@@ -125,7 +125,7 @@ describe('Tool execution journal boundary', () => {
     const cwd = await createTemporaryWorkspace('mico-journal-')
     const observations: boolean[] = []
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: {
         afterToolCall: async () => {
           throw new Error('Hook failed')

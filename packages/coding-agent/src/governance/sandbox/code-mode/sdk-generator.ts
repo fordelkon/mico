@@ -69,11 +69,19 @@ const RESERVED_TS_KEYWORDS = new Set([
 ])
 
 const AGENT_OPS: readonly CodeModeAgentOp[] = ['spawn', 'send', 'wait', 'stop', 'list']
+const AGENT_DECLARATIONS = {
+  spawn:
+    '  function spawn(input: { role: string; task: string; background?: boolean; runInBackground?: boolean; ownedPaths?: string[] }): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; error?: string }> }>;',
+  send: '  function send(input: { runId: string; message: string }): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;',
+  wait: '  function wait(input: { runIds: string[]; timeoutMs?: number }): Promise<{ completed: unknown[]; pending: unknown[]; timedOut: boolean }>;',
+  stop: '  function stop(input: { runId: string; mode?: "wrap_up" | "abort"; reason?: string }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;',
+  list: '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;'
+} satisfies Record<CodeModeAgentOp, string>
 const STORE_OPS: readonly CodeModeStoreOp[] = ['get', 'set', 'delete', 'keys']
 const DISCOVERY_OPS: readonly CodeModeDiscoverOp[] = ['api', 'searchTools', 'describe']
 
 type GenerateCodeModeSdkOptions = {
-  readonly includeAgents?: boolean
+  readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
   readonly includeStore?: boolean
   readonly includeDiscovery?: boolean
   readonly maxDepth?: number
@@ -278,7 +286,8 @@ function generateCodeModeSdk(
   options: GenerateCodeModeSdkOptions = {}
 ): GeneratedCodeModeSdk {
   const schemaOptions = buildSchemaOptions(options)
-  const includeAgents = options.includeAgents === true
+  const includeAgents = options.includeAgents ?? false
+  const agentOps = includeAgents === true ? AGENT_OPS : includeAgents || []
   const includeStore = options.includeStore !== false
   const includeDiscovery = options.includeDiscovery !== false
 
@@ -405,7 +414,7 @@ function generateCodeModeSdk(
     version: 1,
     tools: toolBindings,
     mcpServers,
-    agents: includeAgents ? [...AGENT_OPS] : [],
+    agents: [...agentOps],
     store: includeStore ? [...STORE_OPS] : [],
     discovery: includeDiscovery ? [...DISCOVERY_OPS] : []
   }
@@ -455,17 +464,11 @@ function generateCodeModeSdk(
     sections.push('declare namespace mcp {}')
   }
 
-  if (includeAgents) {
+  if (agentOps.length > 0) {
     sections.push(
-      [
-        'declare namespace agents {',
-        '  function spawn(input: { role: string; task: string; background?: boolean; runInBackground?: boolean; ownedPaths?: string[] }): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; error?: string }> }>;',
-        '  function send(input: { runId: string; message: string }): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;',
-        '  function wait(input: { runIds: string[]; timeoutMs?: number }): Promise<{ completed: unknown[]; pending: unknown[]; timedOut: boolean }>;',
-        '  function stop(input: { runId: string; mode?: "wrap_up" | "abort"; reason?: string }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;',
-        '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;',
-        '}'
-      ].join('\n')
+      ['declare namespace agents {', ...agentOps.map((op) => AGENT_DECLARATIONS[op]), '}'].join(
+        '\n'
+      )
     )
   }
 

@@ -191,19 +191,7 @@ describe('ElectronChatTransport', () => {
     })
     await expect(reader.read()).resolves.toEqual({ done: true, value: undefined })
   })
-  it('user selects automatic edits when sending, then the turn retains that permission mode', async () => {
-    const api = new FakeChatAPI()
-    const transport = new ElectronChatTransport(api, {
-      sessionId: 'conversation-1',
-      getThinkingEffort: () => 'default',
-      getPermissionMode: () => 'acceptEdits'
-    })
-    const stream = await transport.sendMessages(sendOptions)
-    expect(api.startedRequests[0]?.permissionMode).toBe('acceptEdits')
-    await stream.cancel()
-  })
-
-  it('user configures sandbox and approval modes when sending, then TurnStartRequest includes both orthogonal modes and derived permission mode', async () => {
+  it('user configures sandbox and approval modes when sending, then TurnStartRequest includes both modes', async () => {
     const api = new FakeChatAPI()
     const transport = new ElectronChatTransport(api, {
       sessionId: 'conversation-1',
@@ -213,8 +201,7 @@ describe('ElectronChatTransport', () => {
     const stream = await transport.sendMessages(sendOptions)
     expect(api.startedRequests[0]).toMatchObject({
       sandboxMode: 'workspace-write',
-      approvalMode: 'auto',
-      permissionMode: 'acceptEdits'
+      approvalMode: 'auto'
     })
     await stream.cancel()
   })
@@ -229,8 +216,21 @@ describe('ElectronChatTransport', () => {
     })
     const reader = (await transport.sendMessages(sendOptions)).getReader()
     const approvalId = '00000000-0000-4000-8000-000000000005'
+    api.emit({
+      type: 'subagent',
+      requestId,
+      event: {
+        type: 'output_delta',
+        runId: 'worker-run',
+        workerId: 'w1',
+        delta: 'Working',
+        timestamp: 1
+      }
+    })
+    expect(api.unsubscribeCount).toBe(0)
     const richPermission = {
       approvalId,
+      sourceSubagent: { subagentRunId: 'worker-run', workerId: 'w1', role: 'coder' },
       toolCallId: 'bash-gov-1',
       toolName: 'Bash',
       cwd: '/project',
@@ -382,7 +382,6 @@ describe('ElectronChatTransport', () => {
       sessionId: 'conversation-1',
       requestId,
       thinkingEffort: 'default',
-      permissionMode: 'default',
       userMessage: {
         role: 'user',
         parts: [{ type: 'text', text: 'Current prompt' }]
@@ -414,8 +413,7 @@ describe('ElectronChatTransport', () => {
         sessionId: 'conversation-1',
         requestId,
         userMessage: { role: 'user', parts: [{ type: 'text', text: 'Hello' }] },
-        thinkingEffort: 'default',
-        permissionMode: 'default'
+        thinkingEffort: 'default'
       }
     ])
     expect(api.unsubscribeCount).toBe(1)

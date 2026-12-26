@@ -116,18 +116,21 @@ describe('permission requests', () => {
     expect(await pending).toEqual({ approved: false })
   })
 
-  it('user reviews a run when its policy withheld a session rule, then only a one-time choice is offered', async () => {
-    const approvals = new ToolApprovals()
-    const events: ToolPermissionData[] = []
-    const pending = approvals.requestOutcome(
-      { ...request, runId: 'run', input: { command: 'pnpm test' } },
-      new AbortController().signal,
-      (event) => events.push(event)
-    )
-    expect(events[0].suggestedSessionRule).toBeUndefined()
-    approvals.respond(request.ownerId, { approvalId: events[0].approvalId, decision: 'deny' })
-    expect(await pending).toEqual({ approved: false })
-  })
+  it.each([{ runId: 'run' }, { approvalMode: 'plan' }, { sandboxMode: 'read-only' }] as const)(
+    'user reviews a call when its policy withheld a session rule, then only a one-time choice is offered (%j)',
+    async (context) => {
+      const approvals = new ToolApprovals()
+      const events: ToolPermissionData[] = []
+      const pending = approvals.requestOutcome(
+        { ...request, ...context, input: { command: 'pnpm test' } },
+        new AbortController().signal,
+        (event) => events.push(event)
+      )
+      expect(events[0].suggestedSessionRule).toBeUndefined()
+      approvals.respond(request.ownerId, { approvalId: events[0].approvalId, decision: 'deny' })
+      expect(await pending).toEqual({ approved: false })
+    }
+  )
 
   it('user reviews a deep file when the rule label exceeds its limit, then one-time approval remains possible', async () => {
     const requests = new ToolApprovals()
@@ -482,6 +485,7 @@ describe('permission requests', () => {
           active: true,
           networkPolicy: 'deny'
         },
+        sourceSubagent: { subagentRunId: 'run-1', workerId: 'worker-1', role: 'explorer' },
         classifierVerdict: {
           decision: 'escalate',
           rationale: 'External MCP write needs human review.'
@@ -502,6 +506,7 @@ describe('permission requests', () => {
       sandboxMode: 'workspace-write',
       approvalMode: 'ask',
       containment: { backend: 'seatbelt', active: true, networkPolicy: 'deny' },
+      sourceSubagent: { subagentRunId: 'run-1', workerId: 'worker-1', role: 'explorer' },
       classifierVerdict: {
         decision: 'escalate',
         rationale: 'External MCP write needs human review.'

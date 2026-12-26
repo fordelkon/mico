@@ -18,6 +18,7 @@ function formatDuration(ms: number): string {
 
 type BackgroundModelProps = {
   title: string
+  defaultLabel?: string
   tooltip?: React.ReactNode
   help?: React.ReactNode
   value: string | null
@@ -27,6 +28,7 @@ type BackgroundModelProps = {
 
 function BackgroundModel({
   title,
+  defaultLabel = 'Follow conversation model',
   tooltip,
   help,
   value,
@@ -45,7 +47,7 @@ function BackgroundModel({
     | { status: 'failed' }
   >({ status: 'idle' })
   const options: Array<{ value: string; label: React.ReactNode }> = [
-    { value: '', label: 'Follow conversation model' }
+    { value: '', label: defaultLabel }
   ]
   if (unavailable && value) {
     options.push({

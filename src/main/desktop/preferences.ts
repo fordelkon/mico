@@ -33,6 +33,17 @@ function asString(value: z.infer<ReturnType<typeof z.json>> | undefined): string
 
 function normalizeLegacyPreferences(raw: JsonMap) {
   const next = { ...raw }
+  if (isJsonMap(next.agents)) {
+    const agents = { ...next.agents }
+    delete agents.defaultPermissionMode
+    if (agents.defaultApprovalMode === 'accept-edits') agents.defaultApprovalMode = 'ask'
+    if (isJsonMap(agents.permissions) && isJsonMap(agents.permissions.autoClassify)) {
+      const autoClassify = { ...agents.permissions.autoClassify }
+      delete autoClassify.enabled
+      agents.permissions = { ...agents.permissions, autoClassify }
+    }
+    next.agents = agents
+  }
   if (isJsonMap(next.desktop)) {
     const desktop = { ...next.desktop }
     const titleModel = asString(desktop.titleModel)
@@ -151,9 +162,7 @@ function mergePreferences(current: StoredPreferences, patch: PreferencePatch): S
     ? { ...current.workspace, ...patch.workspace }
     : current.workspace
 
-  const touchedMigratedKey =
-    patch.agents?.defaultPermissionMode !== undefined ||
-    patch.desktop?.defaultThinkingDepth !== undefined
+  const touchedMigratedKey = patch.desktop?.defaultThinkingDepth !== undefined
 
   return StoredPreferencesSchema.parse({
     desktop: nextDesktop,
@@ -225,13 +234,6 @@ class PreferencesStore {
     const saved = await this.document.update((current) => {
       if (current.migrations.legacyReadingV1) return current
       const nextDesktop = { ...current.desktop }
-      const nextAgents = { ...current.agents }
-      if (
-        payload.defaultPermissionMode !== undefined &&
-        nextAgents.defaultPermissionMode === 'default'
-      ) {
-        nextAgents.defaultPermissionMode = payload.defaultPermissionMode
-      }
       if (payload.thinkingDepth !== undefined && nextDesktop.defaultThinkingDepth === 'last') {
         nextDesktop.defaultThinkingDepth = payload.thinkingDepth
       }
@@ -239,7 +241,6 @@ class PreferencesStore {
       return StoredPreferencesSchema.parse({
         ...current,
         desktop: nextDesktop,
-        agents: nextAgents,
         migrations: { ...current.migrations, legacyReadingV1: true }
       })
     })

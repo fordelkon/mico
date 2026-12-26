@@ -10,7 +10,7 @@ describe('workspace tool protocol', () => {
 
   it('user creates and edits a file when using Claude Code arguments, then replacements preserve surrounding content', async () => {
     const cwd = await createTemporaryWorkspace('mico-protocol-')
-    const registry = createWorkspaceTools(cwd, { permissionMode: 'acceptEdits' })
+    const registry = createWorkspaceTools(cwd, { approvalMode: 'auto' })
     const signal = new AbortController().signal
     const file_path = join(cwd, 'file.txt')
     const results = (

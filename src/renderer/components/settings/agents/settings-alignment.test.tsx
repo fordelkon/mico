@@ -90,7 +90,7 @@ describe('Settings alignment UI', () => {
     resetApprovalGrantsStoreForTests()
   })
 
-  it('user enables Auto Mode classifier, Stage 1 model, and rules when configuring Permissions, then limits persist and reset restores defaults', async () => {
+  it('user changes review models and rules when configuring Auto, then limits persist and reset restores defaults', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()
     stubWindowApi({
@@ -122,24 +122,23 @@ describe('Settings alignment UI', () => {
         <PermissionsSettings />
       </ProviderLibraryProvider>
     )
-    const toggle = await screen.findByRole('switch', { name: 'Let a model decide tool requests' })
-    expect(toggle).not.toBeChecked()
+    const reviewDetails = await screen.findByRole('button', { name: /Models, rules and limits/ })
+    expect(reviewDetails).toHaveAttribute('aria-expanded', 'false')
+    await user.click(reviewDetails)
     expect(screen.getByText(/may incur charges/)).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Approval model' }))
     await user.click(screen.getByRole('menuitemradio', { name: /Qwen 3 8B/ }))
-    await user.click(screen.getByRole('button', { name: 'Stage 1 fast model' }))
+    await user.click(screen.getByRole('button', { name: 'Fast review model' }))
     await user.click(screen.getByRole('menuitemradio', { name: /Qwen 3 8B/ }))
-    expect(getState().agents.permissions.autoClassify.enabled).toBe(false)
-    await user.click(toggle)
     await user.click(screen.getByRole('button', { name: 'Increase Consecutive denials' }))
 
     await user.type(screen.getByLabelText('Allow rules'), 'Allow pnpm vitest')
     await user.click(screen.getByRole('button', { name: 'Add Allow rules' }))
-    await user.type(screen.getByLabelText('Block rules (hard deny)'), 'Never push to main')
-    await user.click(screen.getByRole('button', { name: 'Add Block rules (hard deny)' }))
-
+    await user.type(screen.getByLabelText('Block rules'), 'Never push to main')
+    await user.click(screen.getByRole('button', { name: 'Add Block rules' }))
+    await user.click(reviewDetails)
+    expect(screen.queryByRole('button', { name: 'Approval model' })).not.toBeInTheDocument()
     expect(getState().agents.permissions.autoClassify).toMatchObject({
-      enabled: true,
       model: 'ollama:qwen3',
       stage1Model: 'ollama:qwen3',
       maxConsecutiveDenials: 4,
@@ -151,7 +150,6 @@ describe('Settings alignment UI', () => {
       }
     })
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
-    expect(getState().agents.permissions.autoClassify.enabled).toBe(false)
     expect(getState().agents.permissions.autoClassify.model).toBeUndefined()
     expect(getState().agents.permissions.autoClassify.stage1Model).toBeUndefined()
     expect(getState().agents.permissions.autoClassify.rules.allow).toEqual([])
@@ -296,7 +294,7 @@ describe('Settings alignment UI', () => {
     render(<PermissionsSettings />)
 
     const autoAllow = await screen.findByRole('switch', {
-      name: 'Auto-allow safe read and test commands'
+      name: 'Skip prompts for routine checks'
     })
     expect(autoAllow).toBeChecked()
     expect(await screen.findByText('macOS Seatbelt')).toBeVisible()
@@ -308,9 +306,15 @@ describe('Settings alignment UI', () => {
     const defaultSandboxGroup = screen.getByRole('group', { name: 'Default sandbox mode' })
     await user.click(within(defaultSandboxGroup).getByRole('button', { name: 'Read-only' }))
     const defaultApprovalGroup = screen.getByRole('group', { name: 'Default approval mode' })
-    await user.click(within(defaultApprovalGroup).getByRole('button', { name: 'Plan' }))
+    await user.click(within(defaultApprovalGroup).getByRole('button', { name: 'Turbo' }))
+    expect(getState().agents.defaultApprovalMode).toBe('turbo')
+    expect(screen.getByText(/Turbo needs Workspace access/i)).toBeVisible()
+    await user.click(within(defaultApprovalGroup).getByRole('button', { name: 'Auto' }))
     expect(getState().agents.defaultSandboxMode).toBe('read-only')
-    expect(getState().agents.defaultApprovalMode).toBe('plan')
+    expect(getState().agents.defaultApprovalMode).toBe('auto')
+    const shellGroup = screen.getByRole('group', { name: 'Shell commands' })
+    await user.click(within(shellGroup).getByRole('button', { name: 'Always ask' }))
+    expect(getState().agents.permissions.shell).toBe('ask')
 
     const networkGroup = screen.getByRole('group', { name: 'Network access' })
     await user.click(within(networkGroup).getByRole('button', { name: 'Allowlist only' }))

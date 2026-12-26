@@ -353,7 +353,7 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     const denyRegistry = createWorkspaceTools(denyCwd, {
       toolProfile: 'full',
       codeMode: { loadout: 'hybrid' },
-      permissionMode: 'default',
+      approvalMode: 'ask',
       requestApproval: async () => false
     })
     const signal = new AbortController().signal

@@ -16,9 +16,14 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
 
   provider.enqueue({
     type: 'tool',
-    name: 'DelegateResearch',
+    name: 'SpawnAgent',
     id: 'investigate',
-    input: { tasks: ['Trace session loading', 'Check restart coverage'] }
+    input: {
+      agents: [
+        { role: 'explorer', contextMode: 'isolated', task: 'Trace session loading' },
+        { role: 'explorer', contextMode: 'isolated', task: 'Check restart coverage' }
+      ]
+    }
   })
   // Hold one worker so the other can finish before the parent resumes.
   const report = provider.enqueue({
@@ -41,25 +46,29 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   provider.enqueue({ type: 'text', text: 'Saved the findings for the next review.' })
   await composer(page).fill('Review session restoration and record a handoff.')
   await page.getByRole('button', { name: 'Send message' }).click()
-  await report.received
-  const research = page.getByRole('button', { name: /Parallel research 1 running, 1 failed/ })
-  await research.focus()
-  await page.keyboard.press('Enter')
-  const tasks = page.getByRole('region', { name: 'Research tasks' })
-  await expect(tasks.getByRole('listitem')).toHaveCount(2)
-  await expect(tasks.getByText('Running', { exact: true })).toBeVisible()
-  await expect(tasks.getByText('Failed', { exact: true })).toBeVisible()
-  report.finish()
+  const tasks = page.getByRole('region', { name: 'Spawn agent subagent activity', exact: true })
+  try {
+    await report.received
+    await expect.poll(() => provider.requests.length).toBe(3)
+    await expect(tasks.getByText('Explorer', { exact: true })).toHaveCount(2)
+    await expect(tasks.getByText('Running', { exact: true }).first()).toBeVisible()
+    await expect(tasks.getByText('Failed', { exact: true })).toBeVisible()
+  } finally {
+    report.finish()
+  }
   await waitForReply(page, assistantMessages(page).last())
   await expect(tasks).toContainText('Session loading starts in sessions.ts.')
-  await expect(tasks).toContainText('could not complete the provider request')
-  const showReport = tasks.getByRole('button', { name: /Show full report/ })
-  await showReport.focus()
-  await page.keyboard.press('Space')
-  await expect(tasks).toContainText('index.ts')
+  await expect(tasks.getByText('Failed', { exact: true })).toBeVisible()
+  await expect(tasks.getByText('Completed', { exact: true })).toBeVisible()
+  await expect(tasks.getByRole('button', { name: 'Inspect' })).toHaveCount(2)
+  const inspect = tasks.getByRole('button', { name: 'Inspect' }).first()
+  await inspect.focus()
+  await page.keyboard.press('Enter')
+  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' })
+  await expect(inspector.getByRole('region', { name: 'Agent summary' })).toContainText('index.ts')
   expect(await tasks.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
-  await page.keyboard.press('Space')
-  await expect(showReport).toHaveAttribute('aria-expanded', 'false')
+  await page.keyboard.press('Escape')
+  await expect(inspector).toBeHidden()
   await page.getByRole('button', { name: /^Save handoff / }).click()
   await expect(page.getByRole('list', { name: 'Blockers' })).toContainText(
     'One research request failed'
@@ -67,13 +76,15 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
 
   provider.enqueue({
     type: 'tool',
-    name: 'RunToolProgram',
+    name: 'RunCode',
     id: 'read-sequence',
     input: {
-      steps: [
-        { tool: 'Read', input: { file_path: 'manifest.txt' }, select: { skip: 1, take: 1 } },
-        { tool: 'Read', input: { file_path: { from_step: 1 } }, select: { contains: 'Public' } }
-      ]
+      code: `
+        const manifest = await tools.read({ file_path: 'manifest.txt' });
+        const path = manifest.content.split('\\n')[1];
+        const report = await tools.read({ file_path: path });
+        return report.content.split('\\n')[0];
+      `
     }
   })
   provider.enqueue({ type: 'text', text: 'Read the report.' })
@@ -86,8 +97,12 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
   await sidebar.getByRole('button', { name: 'E2E conversation', exact: true }).click()
 
-  await app.window.getByRole('button', { name: /Parallel research 1 completed, 1 failed/ }).click()
-  const restored = app.window.getByRole('region', { name: 'Research tasks' })
+  const restored = app.window.getByRole('region', {
+    name: 'Spawn agent subagent activity',
+    exact: true
+  })
+  await expect(restored.getByText('Completed', { exact: true })).toBeVisible()
+  await expect(restored.getByText('Failed', { exact: true })).toBeVisible()
   await expect(restored).toContainText('Session loading starts in sessions.ts.')
   await app.window.getByRole('button', { name: /^Save handoff / }).click()
   const handoff = app.window.getByRole('region', { name: 'Task progress' })
@@ -111,11 +126,13 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
   await expect(panel).toBeHidden()
   await expect(planButton).toBeFocused()
 
-  await app.window.getByRole('button', { name: /^Read sequence 2 steps/ }).click()
-  const sequence = app.window.getByRole('region', { name: 'Read sequence' })
-  await expect(sequence.getByRole('listitem')).toHaveCount(2)
+  await app.window.getByRole('button', { name: /^Code Mode 2 calls/ }).click()
+  const sequence = app.window.getByRole('region', { name: 'Code Mode execution' })
+  await sequence.getByRole('button', { name: /^Program code/ }).click()
   await expect(sequence).toContainText('manifest.txt')
-  await expect(sequence).toContainText('From step 1')
-  await expect(sequence).toContainText('Public result')
-  await expect(sequence).not.toContainText(/Internal manifest|Filtered line/)
+  await expect(sequence).toContainText('manifest.content')
+  await expect(sequence).toContainText('file_path: path')
+  const output = sequence.getByRole('log', { name: 'Code Mode output' })
+  await expect(output).toContainText('Public result')
+  await expect(output).not.toContainText(/Internal manifest|Filtered line/)
 })

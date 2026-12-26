@@ -545,48 +545,52 @@ describe('host egress allowlist proxy', () => {
     }
   })
 
-  it('user runs a Unix socket egress proxy when tunneling CONNECT and closing, then mode is 0600 and temp dir cleans up', async () => {
-    const echo = await startTcpEchoServer()
-    activeClosers.push(echo.close)
+  // The Linux sandbox transport needs a filesystem socket and POSIX permissions.
+  it.runIf(process.platform !== 'win32')(
+    'user runs a Unix socket egress proxy when tunneling CONNECT and closing, then mode is 0600 and temp dir cleans up',
+    async () => {
+      const echo = await startTcpEchoServer()
+      activeClosers.push(echo.close)
 
-    const decisions: EgressProxyDecision[] = []
-    const proxy: EgressProxy = await createEgressProxy({
-      transport: 'unix',
-      allowlistDomains: ['api.github.com'],
-      resolveHost: async () => [{ address: '93.184.216.34', family: 4 }],
-      connectTarget: () => netConnect(echo.port, '127.0.0.1'),
-      onDecision: (decision) => decisions.push(decision)
-    })
-    activeClosers.push(() => proxy.close())
+      const decisions: EgressProxyDecision[] = []
+      const proxy: EgressProxy = await createEgressProxy({
+        transport: 'unix',
+        allowlistDomains: ['api.github.com'],
+        resolveHost: async () => [{ address: '93.184.216.34', family: 4 }],
+        connectTarget: () => netConnect(echo.port, '127.0.0.1'),
+        onDecision: (decision) => decisions.push(decision)
+      })
+      activeClosers.push(() => proxy.close())
 
-    expect(proxy.transport).toBe('unix')
-    const socketPath = proxy.socketPath
-    const socketDir = dirname(socketPath)
-    const socketStat = await stat(socketPath)
-    expect(socketStat.mode & 0o777).toBe(0o600)
+      expect(proxy.transport).toBe('unix')
+      const socketPath = proxy.socketPath
+      const socketDir = dirname(socketPath)
+      const socketStat = await stat(socketPath)
+      expect(socketStat.mode & 0o777).toBe(0o600)
 
-    const allowed = await sendRawSocketExchange(
-      () => netConnect(socketPath),
-      'CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n',
-      'hello-uds'
-    )
-    expect(allowed.statusLine).toBe('HTTP/1.1 200 Connection Established')
-    expect(allowed.body).toBe('echo:hello-uds')
+      const allowed = await sendRawSocketExchange(
+        () => netConnect(socketPath),
+        'CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n',
+        'hello-uds'
+      )
+      expect(allowed.statusLine).toBe('HTTP/1.1 200 Connection Established')
+      expect(allowed.body).toBe('echo:hello-uds')
 
-    const denied = await sendRawSocketExchange(
-      () => netConnect(socketPath),
-      'CONNECT blocked.example.com:443 HTTP/1.1\r\nHost: blocked.example.com:443\r\n\r\n'
-    )
-    expect(denied.statusLine).toBe('HTTP/1.1 403 Forbidden')
+      const denied = await sendRawSocketExchange(
+        () => netConnect(socketPath),
+        'CONNECT blocked.example.com:443 HTTP/1.1\r\nHost: blocked.example.com:443\r\n\r\n'
+      )
+      expect(denied.statusLine).toBe('HTTP/1.1 403 Forbidden')
 
-    await proxy.close()
-    await proxy.close()
+      await proxy.close()
+      await proxy.close()
 
-    await expect(access(socketPath)).rejects.toThrow('ENOENT')
-    await expect(access(socketDir)).rejects.toThrow('ENOENT')
-    expect(decisions.map((d) => ({ host: d.host, allowed: d.allowed }))).toEqual([
-      { host: 'api.github.com', allowed: true },
-      { host: 'blocked.example.com', allowed: false }
-    ])
-  })
+      await expect(access(socketPath)).rejects.toThrow('ENOENT')
+      await expect(access(socketDir)).rejects.toThrow('ENOENT')
+      expect(decisions.map((d) => ({ host: d.host, allowed: d.allowed }))).toEqual([
+        { host: 'api.github.com', allowed: true },
+        { host: 'blocked.example.com', allowed: false }
+      ])
+    }
+  )
 })

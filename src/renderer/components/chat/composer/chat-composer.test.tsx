@@ -1,4 +1,4 @@
-import type { ApprovalMode, ChatDocumentPart, PermissionMode, SandboxMode } from '@mico/protocol'
+import type { ApprovalMode, ChatDocumentPart, SandboxMode } from '@mico/protocol'
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
@@ -8,9 +8,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubBrowserEditCommands } from './__tests__/test-helpers/browser-edit-commands'
 import { ChatComposer } from './chat-composer'
 import { chatComposerDrafts, composerDraftKey } from './draft/composer-drafts'
-import { stubBrowserEditCommands } from './__tests__/test-helpers/browser-edit-commands'
 
 const skillCatalog = {
   skills: [
@@ -1014,7 +1014,7 @@ describe('ChatComposer', () => {
     expect(screen.queryByRole('listbox', { name: 'Commands and skills' })).toBeNull()
   })
 
-  it.each(['Qwen 3 8B', 'Thinking effort: Medium', 'Tool permissions: Workspace · Ask'])(
+  it.each(['Qwen 3 8B', 'Thinking effort: Medium', 'Tool permissions: Workspace · Request'])(
     'user opens %s when the command menu is open, then the menus do not stack',
     async (name) => {
       const user = userEvent.setup()
@@ -1022,7 +1022,7 @@ describe('ChatComposer', () => {
         <ChatComposer
           {...props}
           projectPath="/projects/mico"
-          onPermissionModeChange={() => undefined}
+          onExecutionModesChange={() => undefined}
           reasoningCapabilities={{
             selectableEfforts: ['none', 'low', 'high'],
             defaultEffort: 'low'
@@ -1110,31 +1110,28 @@ describe('ChatComposer', () => {
     renderWithLibrary(<PermissionComposer />)
     await waitForModelButton('Qwen 3 8B')
 
-    const askButton = screen.getByRole('button', { name: 'Tool permissions: Workspace · Ask' })
+    const askButton = screen.getByRole('button', { name: 'Tool permissions: Workspace · Request' })
     expect(askButton).toHaveAttribute('data-sandbox-mode', 'workspace-write')
     expect(askButton).toHaveAttribute('data-approval-mode', 'ask')
-    expect(askButton).toHaveAttribute('data-permission-mode', 'default')
-    expect(askButton).toHaveTextContent('Workspace · Ask')
+    expect(askButton).toHaveTextContent('Workspace · Request')
 
     await user.click(askButton)
-    await user.click(screen.getByRole('menuitemradio', { name: 'Auto-edit' }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'Auto' }))
 
-    const autoEditButton = screen.getByRole('button', {
-      name: 'Tool permissions: Workspace · Auto-edit'
+    const autoButton = screen.getByRole('button', {
+      name: 'Tool permissions: Workspace · Auto'
     })
-    expect(autoEditButton).toBeVisible()
-    expect(autoEditButton).toHaveTextContent('Workspace · Auto-edit')
-    expect(autoEditButton).toHaveAttribute('data-approval-mode', 'accept-edits')
-    expect(autoEditButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
+    expect(autoButton).toBeVisible()
+    expect(autoButton).toHaveTextContent('Workspace · Auto')
+    expect(autoButton).toHaveAttribute('data-approval-mode', 'auto')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
 
-    await user.click(autoEditButton)
+    await user.click(autoButton)
     await user.click(screen.getByRole('menuitemradio', { name: 'Read-only' }))
     const readOnlyButton = screen.getByRole('button', {
-      name: 'Tool permissions: Read-only · Auto-edit'
+      name: 'Tool permissions: Read-only · Auto'
     })
     expect(readOnlyButton).toHaveAttribute('data-sandbox-mode', 'read-only')
-    expect(readOnlyButton).toHaveAttribute('data-permission-mode', 'default')
   })
 
   it('user starts a chat without a workspace when the composer mounts, then the workspace pill is clearly labeled', () => {
@@ -1158,7 +1155,7 @@ describe('ChatComposer', () => {
         <ChatComposer
           {...props}
           mode={mode}
-          onPermissionModeChange={vi.fn<(mode: PermissionMode) => void>()}
+          onExecutionModesChange={() => undefined}
           projectPath="/projects/mico"
         />
       )

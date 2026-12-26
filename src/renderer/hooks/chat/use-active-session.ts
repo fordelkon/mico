@@ -1,11 +1,9 @@
 import {
   type ApprovalMode,
   type ModelReasoningCapabilities,
-  type PermissionMode,
   type SandboxMode,
   type SessionExecutionModes,
-  type ThinkingSelection,
-  toLegacyPermissionMode
+  type ThinkingSelection
 } from '@mico/protocol'
 import { desktopApi } from '@renderer/api'
 import {
@@ -53,12 +51,7 @@ function useActiveSession(options: {
   const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
   const lastThinkingEffort = desktopPrefs?.lastThinkingEffort ?? 'default'
   const defaultSandboxMode: SandboxMode = agentPrefs?.defaultSandboxMode ?? 'workspace-write'
-  const defaultApprovalMode: ApprovalMode =
-    agentPrefs?.defaultApprovalMode && agentPrefs.defaultApprovalMode !== 'ask'
-      ? agentPrefs.defaultApprovalMode
-      : agentPrefs?.defaultPermissionMode === 'acceptEdits'
-        ? 'accept-edits'
-        : (agentPrefs?.defaultApprovalMode ?? 'ask')
+  const defaultApprovalMode: ApprovalMode = agentPrefs?.defaultApprovalMode ?? 'ask'
   const defaultModesRef = React.useRef<SessionExecutionModes>({
     sandboxMode: defaultSandboxMode,
     approvalMode: defaultApprovalMode
@@ -97,7 +90,6 @@ function useActiveSession(options: {
   const approvalMode = activeConversationId
     ? storedSessionModes.approvalMode
     : (selection.approvalMode ?? defaultApprovalMode)
-  const permissionMode = toLegacyPermissionMode({ sandboxMode, approvalMode })
   const [reasoningCapabilities, setReasoningCapabilities] =
     React.useState<ModelReasoningCapabilities | null>(null)
   const [thinkingEffort, setThinkingEffortState] = React.useState<ThinkingSelection>(initialDepth)
@@ -199,15 +191,6 @@ function useActiveSession(options: {
         })
     },
     [activeSession, approvalMode, sandboxMode, setRequestConfig]
-  )
-
-  const setPermissionMode = React.useCallback(
-    (mode: PermissionMode): void => {
-      setExecutionModes({
-        approvalMode: mode === 'acceptEdits' ? 'accept-edits' : 'ask'
-      })
-    },
-    [setExecutionModes]
   )
 
   const conversationId = activeSession?.conversationId
@@ -546,8 +529,6 @@ function useActiveSession(options: {
       sandboxMode,
       approvalMode,
       setExecutionModes,
-      permissionMode,
-      setPermissionMode,
       thinkingEffort,
       setThinkingEffort,
       reasoningCapabilities,
@@ -574,8 +555,6 @@ function useActiveSession(options: {
       sandboxMode,
       approvalMode,
       setExecutionModes,
-      permissionMode,
-      setPermissionMode,
       thinkingEffort,
       setThinkingEffort,
       reasoningCapabilities,

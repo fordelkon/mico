@@ -15,7 +15,8 @@ import {
   type CodeModeLoadout,
   READONLY_BUILTIN_SUBAGENT_PROFILES,
   type SandboxMode,
-  type SubagentProfile
+  type SubagentProfile,
+  usesAutomaticReview
 } from '@mico/protocol'
 import {
   type AgentSettings,
@@ -91,7 +92,7 @@ function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): 
     allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    permissionMode: 'default',
+    approvalMode: 'ask',
     sandboxMode: 'read-only',
     modelKey: role.model ? `profile:${role.model}` : undefined,
     maxSteps: research.steps,
@@ -253,12 +254,7 @@ function createAgentPolicy(
   const discoverGuidance =
     projectOverride?.discoverGuidance ?? context.workspace?.discoverGuidance ?? true
 
-  const defaultApprovalMode: ApprovalMode =
-    settings.defaultApprovalMode !== 'ask'
-      ? settings.defaultApprovalMode
-      : settings.defaultPermissionMode === 'acceptEdits'
-        ? 'accept-edits'
-        : 'ask'
+  const { defaultApprovalMode } = settings
   const effectiveSandboxMode: SandboxMode =
     context.sandboxModeOverride ?? context.sandboxMode ?? settings.defaultSandboxMode
   const effectiveApprovalMode: ApprovalMode =
@@ -291,7 +287,6 @@ function createAgentPolicy(
   })
 
   const policy: TurnPolicy = {
-    defaultPermissionMode: settings.defaultPermissionMode,
     defaultSandboxMode: settings.defaultSandboxMode,
     defaultApprovalMode,
     sandboxMode: effectiveSandboxMode,
@@ -363,11 +358,7 @@ function createAgentPolicy(
     policy.grantContext = context.grantContext
   }
 
-  const isPinnedNonAuto =
-    context.approvalModeOverride !== undefined && context.approvalModeOverride !== 'auto'
-  const autoClassifyUnlocked =
-    !isPinnedNonAuto && (permissions.autoClassify.enabled || effectiveApprovalMode === 'auto')
-  if (autoClassifyUnlocked && context.classifyPermission) {
+  if (usesAutomaticReview(effectiveApprovalMode) && context.classifyPermission) {
     policy.classifyPermission = context.classifyPermission
     policy.classifyPermissionTimeoutMs = permissions.autoClassify.timeoutMs
   }

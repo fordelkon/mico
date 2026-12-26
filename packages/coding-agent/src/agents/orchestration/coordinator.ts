@@ -8,7 +8,6 @@ import type {
 } from '@mico/ai-providers'
 import {
   attenuateApprovalMode,
-  attenuatePermissionMode,
   attenuateSandboxMode,
   BUILTIN_SUBAGENT_PROFILES,
   canDelegateAtDepth,
@@ -18,7 +17,6 @@ import {
   MAX_OWNED_PATHS,
   resolveEffectiveMaxDelegationDepth,
   type ApprovalMode,
-  type PermissionMode,
   type SandboxMode,
   type SendAgentInput,
   type SpawnAgentSpec,
@@ -61,7 +59,11 @@ import type {
   SubagentWorkerHistorySnapshot
 } from '../../ports/subagent-run-store'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
-import { ToolValidationError, type RegisteredAgentTool } from '../../tools/contract'
+import {
+  ToolValidationError,
+  type RegisteredAgentTool,
+  type ToolOperation
+} from '../../tools/contract'
 import { ToolInterceptorBlockedError } from '../../tools/registry'
 import { getPathProtectionTier } from '../../workspace/fs/path-policy'
 import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
@@ -253,7 +255,6 @@ interface PreparedLaunchSpec {
   readonly forkTools?: readonly ChatProviderTool[]
   readonly forkSessionId?: string
   readonly forkInputBudgetTokens?: number
-  readonly effectivePermissionMode: PermissionMode
   readonly effectiveApprovalMode: ApprovalMode
   readonly effectiveSandboxMode: SandboxMode
   readonly budget: SubagentBudgetConfig
@@ -278,7 +279,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #treeState: SharedOrchestrationTreeState
   readonly #currentDepth: number
   readonly #effectiveMaxDepth: number
-  readonly #parentPermissionMode: PermissionMode
   readonly #parentApprovalMode: ApprovalMode
   readonly #parentSandboxMode: SandboxMode
   readonly #cacheRetention: CacheRetention
@@ -298,11 +298,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       options.maxDelegationDepth ?? DEFAULT_MAX_DELEGATION_DEPTH,
       options.callerCanDelegate
     )
-    this.#parentPermissionMode =
-      options.parentPermissionMode ?? options.parentRegistry.permissionMode
-    this.#parentApprovalMode = options.parentApprovalMode ?? options.parentRegistry.approvalMode
-    this.#parentSandboxMode =
-      options.parentSandboxMode ?? options.parentRegistry.sandboxPosture?.mode ?? 'workspace-write'
+    this.#parentApprovalMode = attenuateApprovalMode(
+      options.parentRegistry.approvalMode,
+      options.parentApprovalMode
+    )
+    this.#parentSandboxMode = attenuateSandboxMode(
+      options.parentRegistry.sandboxPosture?.mode ?? 'workspace-write',
+      options.parentSandboxMode
+    )
     this.#cacheRetention = options.cacheRetention ?? 'short'
     this.#textGeneration = options.textGeneration ?? new TextGeneration()
     this.#now = options.now ?? (() => Date.now())
@@ -341,6 +344,79 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
   get effectiveMaxDepth(): number {
     return this.#effectiveMaxDepth
+  }
+
+  private resolveLaunchScope(spec: Pick<SpawnAgentSpec, 'role' | 'ownedPaths' | 'isolationMode'>) {
+    const requestedRole = spec.role ?? 'explorer'
+    const profile = findProfile(this.#profiles, requestedRole)
+    if (!profile) {
+      const available = [...this.#profiles.keys()].join(', ')
+      throw new ToolValidationError(
+        `Unknown subagent role "${requestedRole}". Available roles: ${available}.`
+      )
+    }
+
+    const childDepth = this.#currentDepth + 1
+    const { allowedTools, childCanDelegate } = this.resolveChildTools(profile, childDepth)
+    if (allowedTools.length === 0) {
+      throw new ToolValidationError(
+        `Subagent role "${profile.id}" has no tools authorized by the parent toolset.`
+      )
+    }
+
+    const isWritable = hasMutatingSubagentTool(allowedTools) || spec.isolationMode === 'worktree'
+    let ownedPaths: readonly string[] | undefined
+    if (isWritable) {
+      const ownedCheck = validateOwnedPaths(spec.ownedPaths, profile.id)
+      if (!ownedCheck.ok) {
+        throw new ToolValidationError(ownedCheck.message)
+      }
+      if (!this.#options.worktreePool) {
+        throw new ToolValidationError(
+          `Writable subagent role "${profile.id}" requires isolated worktree execution (configure worktreePool). Refusing to run against shared main workspace.`
+        )
+      }
+      const mainCwd = this.#options.parentRegistry.cwd
+      if (!mainCwd || mainCwd.startsWith('(')) {
+        throw new ToolValidationError(
+          `Writable subagent role "${profile.id}" requires a concrete workspace directory.`
+        )
+      }
+      ownedPaths = ownedCheck.paths
+    }
+    return { profile, childDepth, allowedTools, childCanDelegate, isWritable, ownedPaths }
+  }
+
+  spawnOperation(input: SpawnAgentRequest): ToolOperation {
+    const roles = new Set<string>()
+    const paths = new Set<string>()
+    for (const spec of input.agents ?? [input]) {
+      const { profile, ownedPaths } = this.resolveLaunchScope(spec)
+      if (!ownedPaths) continue
+      roles.add(profile.id)
+      for (const path of ownedPaths) paths.add(path)
+    }
+    return roles.size === 0
+      ? { kind: 'read-only' }
+      : { kind: 'delegate-writable', role: [...roles].join(', '), ownedPaths: [...paths] }
+  }
+
+  async sendOperation(runId: string): Promise<ToolOperation> {
+    const live = this.#treeState.liveHandles.get(runId)
+    const record = live?.getRecord() ?? (await this.#runStore.getRun(runId))
+    if (!record || record.sessionId !== this.#options.sessionId) {
+      throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
+    }
+    const profile = findProfile(this.#profiles, record.role)
+    if (!profile) return { kind: 'unknown' }
+    const { allowedTools } = this.resolveChildTools(profile, record.delegationDepth)
+    if (record.isolationMode !== 'worktree' && !hasMutatingSubagentTool(allowedTools)) {
+      return { kind: 'read-only' }
+    }
+    const history = live ? undefined : await this.#runStore.loadWorkerHistory(runId)
+    const owned = validateOwnedPaths(history?.ownedPaths ?? record.worktree?.ownedPaths, profile.id)
+    if (!owned.ok) return { kind: 'unknown' }
+    return { kind: 'delegate-writable', role: profile.id, ownedPaths: owned.paths }
   }
 
   async spawn(input: SpawnAgentRequest, context?: AgentCallContext): Promise<SubagentSpawnResult> {
@@ -590,16 +666,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
 
-    const effectivePermissionMode = attenuatePermissionMode(
-      this.#parentPermissionMode,
-      profile.permissionMode
-    )
     const effectiveApprovalMode = attenuateApprovalMode(
-      this.#parentApprovalMode,
+      attenuateApprovalMode(this.#parentApprovalMode, profile.approvalMode),
       existingRun.approvalMode
     )
     const effectiveSandboxMode = attenuateSandboxMode(
-      this.#parentSandboxMode,
+      attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode),
       existingRun.sandboxMode
     )
 
@@ -614,7 +686,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         isResume: true,
         delegationDepth: existingRun.delegationDepth,
         allowedTools,
-        permissionMode: effectivePermissionMode,
         approvalMode: effectiveApprovalMode,
         sandboxMode: effectiveSandboxMode,
         isWritable,
@@ -696,7 +767,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       forkTools: historySnapshot.forkTools,
       forkSessionId: historySnapshot.forkSessionId,
       forkInputBudgetTokens: historySnapshot.forkInputBudgetTokens,
-      effectivePermissionMode,
       effectiveApprovalMode,
       effectiveSandboxMode,
       budget,
@@ -1164,11 +1234,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       profile.canDelegate !== false &&
       canDelegateAtDepth(childDepth, this.#effectiveMaxDepth, profile.canDelegate)
 
-    const parentToolNames = this.#options.parentRegistry.definitions.map((def) => def.name)
-    const orchestrationSet = new Set<string>(ORCHESTRATION_TOOL_NAMES)
-    const effectiveParentTools = childCanDelegate
-      ? [...parentToolNames, ...ORCHESTRATION_TOOL_NAMES]
-      : parentToolNames.filter((name) => !orchestrationSet.has(name))
+    const parentToolNames = new Set(this.#options.parentRegistry.definitions.map((def) => def.name))
+    // Depth permits delegation, but never adds controls absent from the role or its parent.
+    const controls = this.#options.parentOrchestrationTools ?? ORCHESTRATION_TOOL_NAMES
+    for (const name of ORCHESTRATION_TOOL_NAMES) {
+      if (childCanDelegate && controls.includes(name)) parentToolNames.add(name)
+      else parentToolNames.delete(name)
+    }
 
     const normalizedProfileTools = Array.from(
       new Set(
@@ -1177,12 +1249,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         )
       )
     )
-    const requestedTools = childCanDelegate
-      ? [...normalizedProfileTools, ...ORCHESTRATION_TOOL_NAMES]
-      : normalizedProfileTools.filter((name) => !orchestrationSet.has(name))
-
     return {
-      allowedTools: intersectAllowedTools(effectiveParentTools, requestedTools),
+      allowedTools: intersectAllowedTools([...parentToolNames], normalizedProfileTools),
       childCanDelegate
     }
   }
@@ -1219,55 +1287,25 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     parentToolCallId: string | undefined,
     parentSignal: AbortSignal | undefined
   ): Promise<PreparedLaunchSpec> {
-    const requestedRole = spec.role ?? 'explorer'
-    const profile = findProfile(this.#profiles, requestedRole)
-    if (!profile) {
-      const available = [...this.#profiles.keys()].join(', ')
-      throw new ToolValidationError(
-        `Unknown subagent role "${requestedRole}". Available roles: ${available}.`
-      )
-    }
+    const {
+      profile,
+      childDepth,
+      allowedTools,
+      childCanDelegate,
+      isWritable,
+      ownedPaths: scope
+    } = this.resolveLaunchScope(spec)
+    let ownedPaths = scope
 
-    const childDepth = this.#currentDepth + 1
-    const { allowedTools, childCanDelegate } = this.resolveChildTools(profile, childDepth)
-    if (allowedTools.length === 0) {
-      throw new ToolValidationError(
-        `Subagent role "${profile.id}" has no tools authorized by the parent toolset.`
-      )
-    }
-
-    const isWritable = hasMutatingSubagentTool(allowedTools) || spec.isolationMode === 'worktree'
-    let ownedPaths: readonly string[] | undefined
-    if (isWritable) {
-      const ownedCheck = validateOwnedPaths(spec.ownedPaths, profile.id)
-      if (!ownedCheck.ok) {
-        throw new ToolValidationError(ownedCheck.message)
-      }
-      if (!this.#options.worktreePool) {
-        throw new ToolValidationError(
-          `Writable subagent role "${profile.id}" requires isolated worktree execution (configure worktreePool). Refusing to run against shared main workspace.`
-        )
-      }
-      const mainCwd = this.#options.parentRegistry.cwd
-      if (!mainCwd || mainCwd.startsWith('(')) {
-        throw new ToolValidationError(
-          `Writable subagent role "${profile.id}" requires a concrete workspace directory.`
-        )
-      }
-      ownedPaths = ownedCheck.paths
-    }
-
-    const effectivePermissionMode = attenuatePermissionMode(
-      this.#parentPermissionMode,
-      profile.permissionMode
-    )
     const effectiveApprovalMode = attenuateApprovalMode(
-      this.#parentApprovalMode,
-      spec.approvalMode ?? profile.approvalMode
+      attenuateApprovalMode(this.#parentApprovalMode, profile.approvalMode),
+      spec.approvalMode
     )
-    const requestedSandboxMode: SandboxMode | undefined =
-      spec.sandboxMode ?? profile.sandboxMode ?? (isWritable ? undefined : 'read-only')
-    const effectiveSandboxMode = attenuateSandboxMode(this.#parentSandboxMode, requestedSandboxMode)
+    const roleSandbox = attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode)
+    const effectiveSandboxMode = attenuateSandboxMode(
+      isWritable ? roleSandbox : 'read-only',
+      spec.sandboxMode
+    )
 
     const runId = this.#createRunId(profile.id)
     const workerId = this.#createWorkerId(profile.id)
@@ -1283,7 +1321,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         isResume: false,
         delegationDepth: childDepth,
         allowedTools,
-        permissionMode: effectivePermissionMode,
         approvalMode: effectiveApprovalMode,
         sandboxMode: effectiveSandboxMode,
         isWritable,
@@ -1408,7 +1445,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       forkTools,
       forkSessionId,
       forkInputBudgetTokens,
-      effectivePermissionMode,
       effectiveApprovalMode,
       effectiveSandboxMode,
       budget,
@@ -1525,7 +1561,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       forkTools: item.forkTools,
       forkSessionId: item.forkSessionId,
       forkInputBudgetTokens: item.forkInputBudgetTokens,
-      effectivePermissionMode: item.effectivePermissionMode,
       effectiveApprovalMode: item.effectiveApprovalMode,
       effectiveSandboxMode: item.effectiveSandboxMode,
       budget: item.budget,
@@ -1565,7 +1600,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     readonly forkTools?: readonly ChatProviderTool[]
     readonly forkSessionId?: string
     readonly forkInputBudgetTokens?: number
-    readonly effectivePermissionMode: PermissionMode
     readonly effectiveApprovalMode: ApprovalMode
     readonly effectiveSandboxMode: SandboxMode
     readonly budget: SubagentBudgetConfig
@@ -1682,13 +1716,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         childRegistryCwd !== undefined
           ? this.#options.parentRegistry.createAttenuatedChild(params.allowedTools, {
               cwd: childRegistryCwd,
-              permissionMode: params.effectivePermissionMode,
               approvalMode: params.effectiveApprovalMode,
               sandboxMode: params.effectiveSandboxMode,
               dontAsk: this.#options.dontAsk
             })
           : this.#options.parentRegistry.createAttenuatedChild(params.allowedTools, {
-              permissionMode: params.effectivePermissionMode,
               approvalMode: params.effectiveApprovalMode,
               sandboxMode: params.effectiveSandboxMode,
               dontAsk: this.#options.dontAsk
@@ -1698,11 +1730,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         ...this.#options,
         provider: params.workerProvider,
         parentRegistry: nestedParentRegistry,
+        parentOrchestrationTools: ORCHESTRATION_TOOL_NAMES.filter((name) =>
+          params.allowedTools.includes(name)
+        ),
         runStore: this.#runStore,
         eventSink: this.#eventSink,
         parentObservations: workerObservations,
         parentModelKey: params.workerModelKey ?? this.#options.parentModelKey,
-        parentPermissionMode: params.effectivePermissionMode,
         parentApprovalMode: params.effectiveApprovalMode,
         parentSandboxMode: params.effectiveSandboxMode,
         currentDepth: params.delegationDepth,
@@ -1782,7 +1816,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
                 parentRegistry: this.#options.parentRegistry,
                 createChildRegistry: this.#options.createChildRegistry,
                 allowedTools: params.allowedTools,
-                permissionMode: params.effectivePermissionMode,
                 approvalMode: params.effectiveApprovalMode,
                 sandboxMode: params.effectiveSandboxMode,
                 cwd: worktreeLease.worktreePath,
@@ -1862,7 +1895,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             parentRegistry: this.#options.parentRegistry,
             createChildRegistry: this.#options.createChildRegistry,
             allowedTools: params.allowedTools,
-            permissionMode: params.effectivePermissionMode,
             approvalMode: params.effectiveApprovalMode,
             sandboxMode: params.effectiveSandboxMode,
             nestedDelegationTools: buildNestedTools(undefined),
@@ -2174,7 +2206,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     readonly isResume: boolean
     readonly delegationDepth: number
     readonly allowedTools: readonly string[]
-    readonly permissionMode: PermissionMode
     readonly approvalMode: ApprovalMode
     readonly sandboxMode: SandboxMode
     readonly isWritable: boolean

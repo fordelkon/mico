@@ -3,7 +3,6 @@ import type {
   ApprovalGrantRequest,
   ApprovalMode,
   CommandIntent,
-  PermissionMode,
   PermissionSessionRule,
   ToolPermissionData
 } from '@mico/protocol'
@@ -47,7 +46,11 @@ type ToolApprovalRequest = Readonly<ToolCall> &
     | 'approvalMode'
     | 'containment'
     | 'classifierVerdict'
+    | 'sourceSubagent'
   > & {
+    /** Resolved by the host before review. Never derive policy from the display reason. */
+    isProtected?: boolean
+    isSensitiveCredential?: boolean
     cwd: string
     reason: string
   }
@@ -132,8 +135,7 @@ type ClassifyPermissionFn = (
 ) => Promise<PermissionClassificationVerdict | null>
 
 type ToolPermissionOptions = {
-  permissionMode?: PermissionMode
-  /** Orthogonal approval mode (`plan | ask | accept-edits | auto | dont-ask`). Defaults via legacy `permissionMode`. */
+  /** Controls how unresolved tool requests are reviewed. Defaults to `ask`. */
   approvalMode?: ApprovalMode
   /** Active kernel sandbox posture used for containment-first fast paths and taint gating. */
   sandboxPosture?: SandboxPosture
@@ -151,8 +153,8 @@ type ToolPermissionOptions = {
   /** Optional deadline in ms for `classifyPermission` (defaults to 15_000 ms). */
   classifyPermissionTimeoutMs?: number
   /**
-   * When true, strictly validated `read_only` and `workspace_verify` Bash commands run
-   * without prompting. Dangerous commands always require explicit approval (or block).
+   * Allows read-only commands and contained workspace checks without prompting.
+   * Dangerous commands always require explicit approval (or block).
    */
   autoAllowSafeCommands?: boolean
   /**

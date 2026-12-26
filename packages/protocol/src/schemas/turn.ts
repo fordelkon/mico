@@ -9,7 +9,7 @@ import type {
 import { ChatUserMessageSchema, ThinkingSelectionSchema } from './chat'
 import { CodeModeExecutionEventSchema } from './code-mode'
 import { ContextMeasurementSchema } from './context-measurement'
-import { ApprovalModeSchema, PermissionModeSchema, SandboxModeSchema } from './permissions'
+import { ApprovalModeSchema, SandboxModeSchema } from './permissions'
 import { SessionIdSchema, SteeringReceiptSchema, TurnRequestIdSchema } from './session'
 import { SubagentStreamEventSchema } from './subagent'
 
@@ -36,7 +36,6 @@ const TurnStartRequestSchema = z.object({
   sessionId: SessionIdSchema,
   userMessage: ChatUserMessageSchema,
   thinkingEffort: ThinkingSelectionSchema.optional(),
-  permissionMode: PermissionModeSchema.optional(),
   sandboxMode: SandboxModeSchema.optional(),
   approvalMode: ApprovalModeSchema.optional(),
   retry: z.boolean().optional(),

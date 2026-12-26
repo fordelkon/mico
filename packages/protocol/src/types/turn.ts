@@ -2,7 +2,7 @@ import type { UIMessageChunk } from 'ai'
 import type { ChatUserMessage, ThinkingSelection } from './chat'
 import type { CodeModeExecutionEvent } from './code-mode'
 import type { ContextMeasurement } from './context-measurement'
-import type { ApprovalMode, PermissionMode, SandboxMode } from './permissions'
+import type { ApprovalMode, SandboxMode } from './permissions'
 import type { SteeringReceipt } from './session'
 import type { SubagentStreamEvent } from './subagent'
 
@@ -50,7 +50,6 @@ type TurnStartRequest = {
   sessionId: string
   userMessage: ChatUserMessage
   thinkingEffort?: ThinkingSelection
-  permissionMode?: PermissionMode
   sandboxMode?: SandboxMode
   approvalMode?: ApprovalMode
   retry?: boolean

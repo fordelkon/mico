@@ -143,7 +143,7 @@ type DecisionRow = {
   reason: string
   intent: string | null
   sandbox_mode: string | null
-  approval_mode: ApprovalMode | null
+  approval_mode: ApprovalMode | 'accept-edits' | null
   grant_id: string | null
   actor: string
   rule_scope_json: string | null
@@ -213,7 +213,7 @@ type DecisionHashPayload = {
   reason: string
   intent: string | null
   sandboxMode: string | null
-  approvalMode: ApprovalMode | null
+  approvalMode: DecisionRow['approval_mode']
   grantId: string | null
   actor: string
   ruleScopeJson: string | null
@@ -280,7 +280,7 @@ function toDecisionRecord(row: DecisionRow): AuthorizationDecisionRecord {
     reason: row.reason,
     intent: row.intent,
     sandboxMode: row.sandbox_mode,
-    approvalMode: row.approval_mode,
+    approvalMode: row.approval_mode === 'accept-edits' ? null : row.approval_mode,
     grantId: row.grant_id,
     actor: row.actor,
     ruleScope: parseStoredRuleScope(row.rule_scope_json),

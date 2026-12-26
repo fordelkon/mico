@@ -166,7 +166,7 @@ async function runMcpLoopAndReplayProbe(codingMod, cwd) {
     toolProfile: 'full',
     codeMode: { loadout: 'hybrid' },
     mcpTools,
-    permissionMode: 'default',
+    approvalMode: 'ask',
     requestApproval: async (req) => {
       approvalReasons.push(req.reason ?? '')
       return true
@@ -221,7 +221,7 @@ async function runBranchStoreProbe(codingMod, cwd) {
   const registry = codingMod.createWorkspaceTools(cwd, {
     toolProfile: 'full',
     codeMode: { loadout: 'hybrid' },
-    permissionMode: 'default',
+    approvalMode: 'ask',
     requestApproval: async () => allowWrites
   })
   const signal = new AbortController().signal

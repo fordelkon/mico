@@ -77,7 +77,12 @@ function deriveSuggestedSessionRule(
   }
   // A live run has already checked the resolved target and any mandatory approval hook.
   // The desktop has insufficient information to synthesize a withheld session grant.
-  if (request.runId !== undefined) return undefined
+  if (
+    request.runId !== undefined ||
+    request.approvalMode !== undefined ||
+    request.sandboxMode !== undefined
+  )
+    return undefined
 
   if (request.mcp) {
     return suggestSessionRule(request, request.cwd, { kind: 'mcp', server: request.mcp })
@@ -151,6 +156,7 @@ class ToolApprovals {
     if (request.sandboxMode !== undefined) data.sandboxMode = request.sandboxMode
     if (request.approvalMode !== undefined) data.approvalMode = request.approvalMode
     if (request.containment !== undefined) data.containment = { ...request.containment }
+    if (request.sourceSubagent) data.sourceSubagent = { ...request.sourceSubagent }
     if (request.classifierVerdict !== undefined) {
       data.classifierVerdict = { ...request.classifierVerdict }
     }

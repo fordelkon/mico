@@ -11,7 +11,6 @@ import type {
 import type {
   ApprovalMode,
   McpToolAnnotations,
-  PermissionMode,
   SandboxMode,
   SubagentBudgetSnapshot,
   SubagentContextMode,
@@ -103,7 +102,6 @@ interface OrchestrationBeforeDelegateContext {
   readonly isResume: boolean
   readonly delegationDepth: number
   readonly allowedTools: readonly string[]
-  readonly permissionMode: PermissionMode
   readonly approvalMode: ApprovalMode
   readonly sandboxMode: SandboxMode
   readonly isWritable: boolean
@@ -229,7 +227,6 @@ interface ChildRegistryBuildRequest {
   readonly role: SubagentRoleId
   readonly parentToolCallId?: string
   readonly allowedTools: readonly string[]
-  readonly permissionMode: PermissionMode
   readonly approvalMode: ApprovalMode
   readonly sandboxMode: SandboxMode
   readonly profile: SubagentProfile
@@ -250,6 +247,8 @@ interface SubagentCoordinatorOptions {
   readonly sessionId: string
   readonly provider: ChatProvider
   readonly parentRegistry: ToolRegistry
+  /** Host-enabled agent controls, separate from the worker's workspace tool registry. */
+  readonly parentOrchestrationTools?: readonly string[]
   readonly createChildRegistry?: (request: ChildRegistryBuildRequest) => ToolRegistry
   readonly runStore?: SubagentRunStorePort
   readonly eventSink?: SubagentEventSink
@@ -262,7 +261,6 @@ interface SubagentCoordinatorOptions {
   readonly replaceBuiltInProfiles?: boolean
   readonly resolveProvider?: (profile: SubagentProfile) => OrchestratedSubagentProvider | undefined
   readonly parentModelKey?: string
-  readonly parentPermissionMode?: PermissionMode
   readonly parentApprovalMode?: ApprovalMode
   readonly parentSandboxMode?: SandboxMode
   readonly currentDepth?: number

@@ -14,6 +14,7 @@ import type {
   WaitAgentsInput
 } from '@mico/protocol'
 import type { ListSubagentRunsFilter } from './subagent-run-store'
+import type { ToolOperation } from './tool-contract'
 
 interface AgentCallContext {
   readonly parentToolCallId?: string
@@ -141,6 +142,9 @@ interface DiscardWorktreeResult {
  * depending on concrete orchestration internals.
  */
 interface AgentOrchestrationPort {
+  /** Resolve effects against the same role, tool set and stored run used for execution. */
+  spawnOperation?(input: SpawnAgentRequest): ToolOperation
+  sendOperation?(runId: string): Promise<ToolOperation>
   spawn(input: SpawnAgentRequest, context?: AgentCallContext): Promise<SubagentSpawnResult>
   send(input: SendAgentInput, context?: AgentCallContext): Promise<SubagentSendResult>
   wait(input: WaitAgentsInput, context?: AgentCallContext): Promise<SubagentWaitResult>

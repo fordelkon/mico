@@ -1,4 +1,5 @@
 import type { ApprovalMode, SandboxMode, SessionExecutionModes } from '@mico/protocol'
+import { stubWindowApi } from '@renderer/test/window-api'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
@@ -38,12 +39,12 @@ describe('ComposerPermissionSelector', () => {
     const onChange = vi.fn<(patch: Partial<SessionExecutionModes>) => void>()
     render(<SelectorHarness onChange={onChange} />)
 
-    const trigger = screen.getByRole('button', { name: 'Tool permissions: Workspace · Ask' })
-    expect(trigger).toHaveTextContent('Workspace · Ask')
+    const trigger = screen.getByRole('button', { name: 'Tool permissions: Workspace · Request' })
+    expect(trigger).toHaveTextContent('Workspace · Request')
 
     await user.click(trigger)
-    expect(screen.getByText('Containment')).toBeVisible()
-    expect(screen.getByText('Approval')).toBeVisible()
+    expect(screen.getByText('Access')).toBeVisible()
+    expect(screen.getByRole('group', { name: 'Approval' })).toBeVisible()
     await user.click(screen.getByRole('menuitemradio', { name: 'Auto' }))
     expect(onChange).toHaveBeenLastCalledWith({ approvalMode: 'auto' })
     expect(screen.getByRole('button', { name: 'Tool permissions: Workspace · Auto' })).toBeVisible()
@@ -58,7 +59,7 @@ describe('ComposerPermissionSelector', () => {
     expect(screen.getByRole('button', { name: 'Tool permissions: Read-only · Plan' })).toBeVisible()
   })
 
-  it('user chooses Full containment when changing modes, then the trigger applies a warning tone and warns about Auto fallback', async () => {
+  it('user selects Turbo when using Full access, then the menu explains the missing isolation', async () => {
     const user = userEvent.setup()
     render(<SelectorHarness initialApproval="auto" initialSandbox="workspace-write" />)
 
@@ -70,6 +71,36 @@ describe('ComposerPermissionSelector', () => {
     expect(fullTrigger.className).toContain('text-warning')
 
     await user.click(fullTrigger)
-    expect(screen.getByText(/Auto requires sandbox containment/i)).toBeVisible()
+    expect(screen.getByText(/without a sandbox/i)).toBeVisible()
+    const turbo = screen.getByRole('menuitemradio', { name: 'Turbo' })
+    expect(turbo).toHaveAccessibleDescription(/sandbox/i)
+    await user.click(turbo)
+    await user.click(screen.getByRole('button', { name: 'Tool permissions: Full · Turbo' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Turbo', checked: true })).toBeVisible()
+    expect(screen.getByText(/Turbo asks before running/i)).toBeVisible()
+  })
+
+  it('user opens Turbo when the OS sandbox is unavailable, then sees the limit and can switch back', async () => {
+    const user = userEvent.setup()
+    stubWindowApi({
+      systemSettings: {
+        manage: async () => ({
+          kind: 'about',
+          version: '1',
+          platform: 'win32',
+          electron: '1',
+          chrome: '1',
+          node: '1',
+          bashSandbox: 'none'
+        })
+      }
+    })
+    render(<SelectorHarness initialApproval="turbo" />)
+    await user.click(screen.getByRole('button', { name: 'Tool permissions: Workspace · Turbo' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(/Turbo asks before running/i)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Request' }))
+    expect(
+      screen.getByRole('button', { name: 'Tool permissions: Workspace · Request' })
+    ).toBeVisible()
   })
 })

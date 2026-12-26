@@ -43,50 +43,37 @@ describe('createAgentPolicy', () => {
     expect(policy.autoAllowSafeCommands).toBe(true)
   })
 
-  it('user switches a session to auto approval mode when autoClassify toggle is off, then classifier unlocks without double opt-in', () => {
-    const settings = AgentSettingsSchema.parse({
-      permissions: {
-        autoClassify: {
-          enabled: false,
-          timeoutMs: 11_000
+  it.each(['auto', 'turbo'] as const)(
+    'user can use model review when switching to %s, then Request disables it',
+    (approvalMode) => {
+      const settings = AgentSettingsSchema.parse({
+        permissions: {
+          autoClassify: {
+            timeoutMs: 11_000
+          }
         }
-      }
-    })
+      })
 
-    const askPolicy = createAgentPolicy(settings, 'proj-1', {
-      approvalMode: 'ask',
-      classifyPermission: dummyClassifier
-    })
-    expect(askPolicy.classifyPermission).toBeUndefined()
+      const askPolicy = createAgentPolicy(settings, 'proj-1', {
+        approvalMode: 'ask',
+        classifyPermission: dummyClassifier
+      })
+      expect(askPolicy.classifyPermission).toBeUndefined()
 
-    const autoPolicy = createAgentPolicy(settings, 'proj-1', {
-      approvalMode: 'auto',
-      classifyPermission: dummyClassifier
-    })
-    expect(autoPolicy.approvalMode).toBe('auto')
-    expect(autoPolicy.classifyPermission).toBe(dummyClassifier)
-    expect(autoPolicy.classifyPermissionTimeoutMs).toBe(11_000)
-
-    const optInSettings = AgentSettingsSchema.parse({
-      permissions: {
-        autoClassify: { enabled: true, timeoutMs: 9_000 }
-      }
-    })
-    const optInAskPolicy = createAgentPolicy(optInSettings, 'proj-1', {
-      approvalMode: 'ask',
-      classifyPermission: dummyClassifier
-    })
-    expect(optInAskPolicy.classifyPermission).toBe(dummyClassifier)
-    expect(optInAskPolicy.classifyPermissionTimeoutMs).toBe(9_000)
-  })
+      const autoPolicy = createAgentPolicy(settings, 'proj-1', {
+        approvalMode,
+        classifyPermission: dummyClassifier
+      })
+      expect(autoPolicy.approvalMode).toBe(approvalMode)
+      expect(autoPolicy.classifyPermission).toBe(dummyClassifier)
+      expect(autoPolicy.classifyPermissionTimeoutMs).toBe(11_000)
+    }
+  )
 
   it('user runs a scheduled or research turn when overrides pin read-only dont-ask, then sandbox and classifier stay locked down', () => {
     const settings = AgentSettingsSchema.parse({
       defaultSandboxMode: 'full-access',
       defaultApprovalMode: 'auto',
-      permissions: {
-        autoClassify: { enabled: true }
-      },
       sandbox: {
         mode: 'auto',
         networkPolicy: 'deny'

@@ -88,7 +88,7 @@ describe('Turn context skill admission', () => {
         { role: 'user', parts: [{ type: 'text', text: 'Fix the report' }] },
         { cwd, projectId: 'project', contextMessages: undefined },
         {
-          permissionMode: 'acceptEdits',
+          approvalMode: 'auto',
           skillPreferences: () => ({
             disabledSources: [],
             disabledSkills: [],
@@ -1813,7 +1813,7 @@ describe('Turn context skill admission', () => {
         sessionId: 'sess-fold-fence',
         sessionState,
         toolProfile: 'full',
-        permissionMode: 'acceptEdits',
+        approvalMode: 'auto',
         requestApproval: async (call) => {
           askReasons.push(call.reason)
           return false

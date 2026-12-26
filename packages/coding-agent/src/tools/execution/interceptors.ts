@@ -258,6 +258,7 @@ async function applyAfterToolCall(
 export {
   HOOK_SELECTOR_FIELDS,
   applyAfterToolCall,
+  jsonValuesEqual,
   preserveHookSelector,
   resolveBeforeToolCall,
   snapshotToolCall,

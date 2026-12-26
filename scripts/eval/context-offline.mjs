@@ -120,7 +120,7 @@ async function mcpTrial({ createWorkspaceTools }) {
   }))
   const registry = createWorkspaceTools(process.cwd(), {
     mcpTools,
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => {
       approvals++
       return false

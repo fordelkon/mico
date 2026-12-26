@@ -122,7 +122,7 @@ describe('RunCode unified Code Mode tool', () => {
         registerTool(applyTool)
       ],
       {
-        permissionMode: 'acceptEdits',
+        approvalMode: 'auto',
         autoAllowSafeCommands: true
       }
     )
@@ -274,7 +274,7 @@ describe('RunCode unified Code Mode tool', () => {
       cwd,
       [registerTool(createReadTool()), ...createMcpTools([getIssueTool])],
       {
-        permissionMode: 'default',
+        approvalMode: 'ask',
         requestApproval: async () => true
       }
     )
@@ -325,7 +325,7 @@ describe('RunCode unified Code Mode tool', () => {
     const innerRegistry = new ToolRegistry(
       cwd,
       [registerTool(createReadTool()), registerTool(createWriteTool())],
-      { permissionMode: 'default' }
+      { approvalMode: 'ask' }
     )
     const runCodeTool = createRunCodeTool({
       runner: buildRunnerFromRegistry(innerRegistry),

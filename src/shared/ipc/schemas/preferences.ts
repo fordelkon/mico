@@ -1,6 +1,5 @@
 import {
   ApprovalModeSchema,
-  PermissionModeSchema,
   SandboxModeSchema,
   ThinkingSelectionSchema
 } from '@mico/protocol/schemas'
@@ -100,7 +99,6 @@ const HarnessSettingsPatchSchema = z.strictObject({
 const AgentSettingsPatchSchema = z.strictObject({
   codeMode: CodeModeSettingSchema.optional(),
   delegateTask: z.boolean().optional(),
-  defaultPermissionMode: PermissionModeSchema.optional(),
   defaultSandboxMode: SandboxModeSchema.optional(),
   defaultApprovalMode: ApprovalModeSchema.optional(),
   toolAccess: z.enum(['default', 'read-only', 'none']).optional(),
@@ -136,7 +134,6 @@ const PreferencePatchSchema = z
   )
 
 const LegacyPreferencesMigrationSchema = z.strictObject({
-  defaultPermissionMode: PermissionModeSchema.optional(),
   thinkingDepth: ThinkingDepthPreferenceSchema.optional()
 })
 

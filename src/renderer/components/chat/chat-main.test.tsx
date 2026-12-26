@@ -62,8 +62,6 @@ function createSessionSlice(): ChatActiveSessionSlice {
     sandboxMode: 'workspace-write',
     approvalMode: 'ask',
     setExecutionModes: vi.fn<ChatActiveSessionSlice['setExecutionModes']>(),
-    permissionMode: 'default',
-    setPermissionMode: vi.fn<ChatActiveSessionSlice['setPermissionMode']>(),
     thinkingEffort: 'medium',
     setThinkingEffort: vi.fn<(thinkingEffort: ThinkingSelection) => void>(),
     reasoningCapabilities: null,

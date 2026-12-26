@@ -1,5 +1,11 @@
-import { type ApprovalMode, type SandboxMode, toLegacyPermissionMode } from '@mico/protocol'
+import type { SandboxMode } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
+import {
+  approvalModeDescription,
+  approvalModeLabel,
+  PRIMARY_APPROVAL_MODES,
+  sandboxNotice
+} from '@renderer/lib/permission-modes'
 import type {
   AgentSettings,
   AutoClassifyRules,
@@ -18,7 +24,11 @@ import {
 } from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
-import { SettingsSectionCard } from '../settings-shell'
+import {
+  SettingsAdvancedDisclosure,
+  SettingsCardAlert,
+  SettingsSectionCard
+} from '../settings-shell'
 import { useSystemSettings } from '../use-system-settings'
 import { DEFAULT_AGENTS } from './agents-defaults'
 import { PermissionsGrantsSection } from './permissions-grants-section'
@@ -33,7 +43,6 @@ interface ToolGroupSpec {
   key: ToolGroupKey
   label: string
   tooltip: string
-  required?: boolean
 }
 
 interface RuleBucketSpec {
@@ -49,57 +58,25 @@ const DEFAULT_SANDBOX_OPTIONS: readonly SegmentedOption<SandboxMode>[] = [
   { value: 'full-access', label: 'Full' }
 ]
 
-const DEFAULT_APPROVAL_OPTIONS: readonly SegmentedOption<Exclude<ApprovalMode, 'dont-ask'>>[] = [
-  { value: 'plan', label: 'Plan' },
-  { value: 'ask', label: 'Ask' },
-  { value: 'accept-edits', label: 'Auto-edit' },
-  { value: 'auto', label: 'Auto' }
-]
+const DEFAULT_APPROVAL_OPTIONS = PRIMARY_APPROVAL_MODES.map((mode) => ({
+  label: approvalModeLabel(mode),
+  value: mode
+}))
 
 const TOOL_GROUPS: readonly ToolGroupSpec[] = [
-  {
-    key: 'read',
-    label: 'Read and search',
-    tooltip: 'Read, Glob, and Grep, including delegated reads.'
-  },
-  {
-    key: 'change',
-    label: 'Edit and write',
-    tooltip: 'Ask overrides the chat Auto-edit mode.'
-  },
+  { key: 'read', label: 'Read and search', tooltip: 'Includes reads by subagents.' },
+  { key: 'change', label: 'Edit and write', tooltip: 'Applies to direct file edits.' },
   {
     key: 'shell',
     label: 'Shell commands',
-    tooltip: 'Shell commands can access files independently of other tool settings.',
-    required: true
+    tooltip: 'Commands can access files independently of file tools.'
   },
-  {
-    key: 'mcp',
-    label: 'MCP calls',
-    tooltip: 'Send arguments to an external MCP server.',
-    required: true
-  },
-  {
-    key: 'memory',
-    label: 'Memory changes',
-    tooltip: 'Save, update, or forget a memory.',
-    required: true
-  }
+  { key: 'mcp', label: 'MCP calls', tooltip: 'Send arguments to an external MCP server.' },
+  { key: 'memory', label: 'Memory changes', tooltip: 'Save, update or forget a memory.' }
 ]
 
 const STANDARD_OPTIONS: readonly SegmentedOption<PermissionChoice>[] = [
   { value: 'default', label: 'Follow chat' },
-  { value: 'ask', label: 'Ask' },
-  { value: 'block', label: 'Block' }
-]
-
-const REQUIRED_OPTIONS: readonly SegmentedOption<'default' | 'block'>[] = [
-  { value: 'default', label: 'Always ask' },
-  { value: 'block', label: 'Block' }
-]
-
-const CLASSIFIED_OPTIONS: readonly SegmentedOption<PermissionChoice>[] = [
-  { value: 'default', label: 'Automatic' },
   { value: 'ask', label: 'Always ask' },
   { value: 'block', label: 'Block' }
 ]
@@ -114,25 +91,25 @@ const AUTO_MODE_RULE_BUCKETS: readonly RuleBucketSpec[] = [
   {
     key: 'environment',
     label: 'Environment context',
-    help: 'Trusted workspace facts given to the classifier.',
+    help: 'Describe the workspace to the review model.',
     placeholder: 'Local development repo with disposable test fixtures'
   },
   {
     key: 'allow',
     label: 'Allow rules',
-    help: 'Patterns the classifier may approve automatically.',
+    help: 'Actions the model may approve.',
     placeholder: 'Allow running pnpm vitest and typecheck scripts'
   },
   {
     key: 'softDeny',
-    label: 'Escalate rules (soft deny)',
+    label: 'Ask rules',
     help: 'Actions that should pause and ask for your manual review.',
     placeholder: 'Ask before installing packages or changing lockfiles'
   },
   {
     key: 'hardDeny',
-    label: 'Block rules (hard deny)',
-    help: 'Actions the classifier should deny without asking.',
+    label: 'Block rules',
+    help: 'Actions the model should deny.',
     placeholder: 'Never push directly to main or drop database tables'
   }
 ]
@@ -142,12 +119,13 @@ const DEFAULT_PERMISSIONS = DEFAULT_AGENTS.permissions
 const DEFAULT_SANDBOX = DEFAULT_AGENTS.sandbox
 const DEFAULT_BASH_TIMEOUT = DEFAULT_AGENTS.bashTimeoutSeconds
 
-function areRulesEmpty(rules: AutoClassifyRules): boolean {
+function reviewChangeCount(classifier: AutoClassifySettings): number {
   return (
-    rules.environment.length === 0 &&
-    rules.allow.length === 0 &&
-    rules.softDeny.length === 0 &&
-    rules.hardDeny.length === 0
+    Number(Boolean(classifier.model)) +
+    Number(Boolean(classifier.stage1Model)) +
+    CLASSIFIER_LIMITS.filter(({ key }) => classifier[key] !== DEFAULT_PERMISSIONS.autoClassify[key])
+      .length +
+    Object.values(classifier.rules).filter((rules) => rules.length > 0).length
   )
 }
 
@@ -165,13 +143,7 @@ function isAtDefaults(value: AgentSettings): boolean {
     permissions.autoAllowSafeCommands === DEFAULT_PERMISSIONS.autoAllowSafeCommands &&
     permissions.protectSensitiveReads === DEFAULT_PERMISSIONS.protectSensitiveReads &&
     permissions.blockDangerousCommands === DEFAULT_PERMISSIONS.blockDangerousCommands &&
-    !permissions.autoClassify.enabled &&
-    !permissions.autoClassify.model &&
-    !permissions.autoClassify.stage1Model &&
-    areRulesEmpty(permissions.autoClassify.rules) &&
-    CLASSIFIER_LIMITS.every(
-      ({ key }) => permissions.autoClassify[key] === DEFAULT_PERMISSIONS.autoClassify[key]
-    ) &&
+    reviewChangeCount(permissions.autoClassify) === 0 &&
     sandbox.mode === DEFAULT_SANDBOX.mode &&
     sandbox.failClosed === DEFAULT_SANDBOX.failClosed &&
     sandbox.denyNetwork === DEFAULT_SANDBOX.denyNetwork &&
@@ -305,10 +277,7 @@ function PermissionsSettings(): React.JSX.Element {
   const classifierId = React.useId()
 
   return (
-    <PolicyPage
-      description="Control tool approval defaults, Auto Mode classifier rules, saved grants, and command sandboxing."
-      title="Permissions"
-    >
+    <PolicyPage title="Permissions">
       {(value, _update, saving, _error, patch) => {
         const {
           defaultSandboxMode,
@@ -338,8 +307,12 @@ function PermissionsSettings(): React.JSX.Element {
             }
           }))
         const atDefaults = isAtDefaults(value)
-        const selectedDefaultApproval: Exclude<ApprovalMode, 'dont-ask'> =
-          defaultApprovalMode === 'dont-ask' ? 'ask' : defaultApprovalMode
+        const notice = sandboxNotice(
+          defaultSandboxMode,
+          defaultApprovalMode,
+          sandbox,
+          detectedSandbox
+        )
 
         const changePermissions = (delta: Partial<typeof permissions>): void => {
           void patch((current) => ({
@@ -352,78 +325,69 @@ function PermissionsSettings(): React.JSX.Element {
             <SettingsSectionCard
               anchorId="settings-permissions-defaults"
               contentClassName={settingsRowListClass}
-              description="Default containment and approval posture applied when starting a new conversation."
               padded={false}
-              title="New chat defaults"
+              title="New chats"
             >
               <SettingsRow
-                help="Controls filesystem and command isolation bounds for new conversations."
-                title="Default sandbox mode"
-              >
-                <SettingsSegmentedControl
-                  aria-label="Default sandbox mode"
-                  disabled={saving}
-                  onValueChange={(nextSandboxMode: SandboxMode) => {
-                    void patch((current) => ({
-                      defaultSandboxMode: nextSandboxMode,
-                      defaultPermissionMode: toLegacyPermissionMode({
-                        sandboxMode: nextSandboxMode,
-                        approvalMode: current.defaultApprovalMode
-                      })
-                    }))
-                  }}
-                  options={DEFAULT_SANDBOX_OPTIONS}
-                  value={defaultSandboxMode}
-                />
-              </SettingsRow>
-              <SettingsRow
-                help="Controls how tool requests are reviewed in new conversations. Auto requires OS sandboxing."
-                title="Default approval mode"
+                help={approvalModeDescription(defaultApprovalMode)}
+                title="Approval"
+                badge={
+                  PRIMARY_APPROVAL_MODES.some((mode) => mode === defaultApprovalMode) ? null : (
+                    <Badge ink={false} size="sm" variant="secondary">
+                      {approvalModeLabel(defaultApprovalMode)}
+                    </Badge>
+                  )
+                }
               >
                 <SettingsSegmentedControl
                   aria-label="Default approval mode"
                   disabled={saving}
-                  onValueChange={(nextApprovalMode: Exclude<ApprovalMode, 'dont-ask'>) => {
-                    void patch((current) => ({
-                      defaultApprovalMode: nextApprovalMode,
-                      defaultPermissionMode: toLegacyPermissionMode({
-                        sandboxMode: current.defaultSandboxMode,
-                        approvalMode: nextApprovalMode
-                      })
-                    }))
-                  }}
+                  onValueChange={(defaultApprovalMode) => void patch({ defaultApprovalMode })}
                   options={DEFAULT_APPROVAL_OPTIONS}
-                  value={selectedDefaultApproval}
+                  value={defaultApprovalMode}
                 />
               </SettingsRow>
+              <SettingsRow
+                help={
+                  defaultSandboxMode === 'read-only'
+                    ? 'Pause automatic edits.'
+                    : defaultSandboxMode === 'workspace-write'
+                      ? 'Allow edits in the workspace.'
+                      : undefined
+                }
+                title="Access"
+              >
+                <SettingsSegmentedControl
+                  aria-label="Default sandbox mode"
+                  disabled={saving}
+                  onValueChange={(defaultSandboxMode) => void patch({ defaultSandboxMode })}
+                  options={DEFAULT_SANDBOX_OPTIONS}
+                  value={defaultSandboxMode}
+                />
+              </SettingsRow>
+              {notice ? (
+                <SettingsCardAlert role="status" variant="warning">
+                  {notice}
+                </SettingsCardAlert>
+              ) : null}
             </SettingsSectionCard>
 
             <SettingsSectionCard
               anchorId="settings-permissions-tools"
               contentClassName={settingsRowListClass}
-              description="Blocked tools stay blocked even if the chat allows edits."
+              description="Always ask and Block override the chat mode."
               padded={false}
-              title="Tool access"
+              title="Tool exceptions"
             >
-              {TOOL_GROUPS.map(({ key, label, tooltip, required }) => (
-                <SettingsRow help={tooltip} key={key} title={label}>
-                  {required && !classifier.enabled ? (
-                    <SettingsSegmentedControl
-                      aria-label={label}
-                      disabled={saving}
-                      onValueChange={(choice) => changePermissions({ [key]: choice })}
-                      options={REQUIRED_OPTIONS}
-                      value={permissions[key] === 'block' ? 'block' : 'default'}
-                    />
-                  ) : (
-                    <SettingsSegmentedControl
-                      aria-label={label}
-                      disabled={saving}
-                      onValueChange={(choice) => changePermissions({ [key]: choice })}
-                      options={required ? CLASSIFIED_OPTIONS : STANDARD_OPTIONS}
-                      value={permissions[key]}
-                    />
-                  )}
+              {TOOL_GROUPS.map(({ key, label, tooltip }) => (
+                <SettingsRow tooltip={tooltip} key={key} title={label}>
+                  <SettingsSegmentedControl
+                    aria-label={label}
+                    disabled={saving}
+                    onValueChange={(choice) => changePermissions({ [key]: choice })}
+                    options={STANDARD_OPTIONS}
+                    value={permissions[key]}
+                  />
                 </SettingsRow>
               ))}
             </SettingsSectionCard>
@@ -445,19 +409,18 @@ function PermissionsSettings(): React.JSX.Element {
               }
               anchorId="settings-permissions-guards"
               contentClassName={settingsRowListClass}
-              description="Applied before tools run regardless of chat approval mode."
               padded={false}
-              title="Safety guards"
+              title="Safeguards"
             >
-              {permissions.shell !== 'block' ? (
+              {permissions.shell === 'default' ? (
                 <SettingsRow
-                  help="Skip approval for read-only inspections and workspace test, lint, or typecheck runs."
+                  help="Request can run read-only commands and sandboxed checks. Other scripts need approval or a saved grant."
                   htmlFor={autoAllowId}
-                  title="Auto-allow safe read and test commands"
+                  title="Skip prompts for routine checks"
                   tooltip="Applies to commands like git status, diff, log, ls, and rg without redirections or chained writes. Hooks and Block rules still take precedence."
                 >
                   <Toggle
-                    aria-label="Auto-allow safe read and test commands"
+                    aria-label="Skip prompts for routine checks"
                     checked={permissions.autoAllowSafeCommands}
                     disabled={saving}
                     id={autoAllowId}
@@ -469,7 +432,7 @@ function PermissionsSettings(): React.JSX.Element {
                 </SettingsRow>
               ) : null}
               <SettingsRow
-                help="Require approval when reading recognized credential files such as .env or .npmrc."
+                help="Covers files such as .env and .npmrc."
                 htmlFor={credentialsId}
                 title="Ask before reading credentials"
               >
@@ -485,7 +448,7 @@ function PermissionsSettings(): React.JSX.Element {
                 />
               </SettingsRow>
               <SettingsRow
-                help="Reject shell commands classified as dangerous before asking for approval."
+                help="Reject destructive commands without prompting."
                 htmlFor={dangerousId}
                 title="Block dangerous commands"
               >
@@ -505,82 +468,78 @@ function PermissionsSettings(): React.JSX.Element {
             <SettingsSectionCard
               anchorId="settings-permissions-classifier"
               contentClassName={settingsRowListClass}
-              description="The approval model receives user instructions, recent tool decisions, workspace paths and a summary of the proposed tool input. Each review may incur charges."
+              description="If Auto or Turbo cannot finish a review, Mico asks you."
               padded={false}
-              title="Auto Mode & Classifier"
+              title="Model review"
             >
-              <SettingsRow
-                help="Eligible requests can be approved or denied without asking you. Model errors, timeouts and denial limits return decisions to you. Scheduled runs never use this setting."
-                htmlFor={classifierId}
-                title="Let a model decide tool requests"
+              <SettingsAdvancedDisclosure
+                title="Models, rules and limits"
+                defaultOpen={false}
+                customizedCount={reviewChangeCount(classifier)}
               >
-                <Toggle
-                  aria-label="Let a model decide tool requests"
-                  checked={classifier.enabled}
+                <p className="px-4 text-xs leading-relaxed text-text-secondary">
+                  Review models receive your instructions, recent decisions, workspace paths and
+                  proposed tool inputs. Each review may incur charges.
+                </p>
+                <BackgroundModel
                   disabled={saving}
-                  id={classifierId}
-                  ink={false}
-                  onCheckedChange={(enabled) => void changeClassifier({ enabled })}
+                  help="Reviews actions flagged by the fast model."
+                  key={`primary-${classifier.model ?? ''}`}
+                  onChange={(model) => void changeClassifier({ model: model ?? undefined })}
+                  title="Approval model"
+                  value={classifier.model ?? null}
                 />
-              </SettingsRow>
-              <BackgroundModel
-                disabled={saving}
-                help="If this model is unavailable, Mico asks you for approval."
-                key={`primary-${classifier.model ?? ''}`}
-                onChange={(model) => void changeClassifier({ model: model ?? undefined })}
-                title="Approval model"
-                value={classifier.model ?? null}
-              />
-              <BackgroundModel
-                disabled={saving}
-                help="Optional fast Stage 1 triage model run before escalating ambiguous actions to the primary approval model."
-                key={`stage1-${classifier.stage1Model ?? ''}`}
-                onChange={(stage1Model) =>
-                  void changeClassifier({ stage1Model: stage1Model ?? undefined })
-                }
-                title="Stage 1 fast model"
-                value={classifier.stage1Model ?? null}
-              />
-              {classifier.enabled
-                ? CLASSIFIER_LIMITS.map((limit) => (
-                    <SettingsRow
-                      htmlFor={classifierId + limit.key}
-                      key={limit.key}
-                      title={limit.title}
-                    >
-                      <SettingsNumberInput
-                        aria-label={limit.title}
-                        disabled={saving}
-                        id={classifierId + limit.key}
-                        max={limit.max}
-                        min={limit.min}
-                        onCommit={(next) =>
-                          next === null ? undefined : changeClassifier({ [limit.key]: next })
-                        }
-                        step={limit.step}
-                        unit={'unit' in limit ? limit.unit : undefined}
-                        value={classifier[limit.key]}
-                      />
-                    </SettingsRow>
-                  ))
-                : null}
-
-              <div className="space-y-4 border-t border-border-hairline pt-4">
-                <div className="px-4">
-                  <h4 className="text-xs font-medium tracking-wide text-text-tertiary uppercase">
-                    Auto Mode rules
-                  </h4>
-                </div>
-                {AUTO_MODE_RULE_BUCKETS.map((spec) => (
-                  <AutoModeRuleList
-                    items={classifier.rules[spec.key]}
-                    key={spec.key}
-                    onChange={(nextItems) => void changeClassifierRules(spec.key, nextItems)}
-                    saving={saving}
-                    spec={spec}
-                  />
+                <BackgroundModel
+                  disabled={saving}
+                  defaultLabel="Automatic"
+                  help="Uses a fast model from the same provider when available."
+                  key={`stage1-${classifier.stage1Model ?? ''}`}
+                  onChange={(stage1Model) =>
+                    void changeClassifier({ stage1Model: stage1Model ?? undefined })
+                  }
+                  title="Fast review model"
+                  value={classifier.stage1Model ?? null}
+                />
+                {CLASSIFIER_LIMITS.map((limit) => (
+                  <SettingsRow
+                    htmlFor={classifierId + limit.key}
+                    key={limit.key}
+                    title={limit.title}
+                  >
+                    <SettingsNumberInput
+                      aria-label={limit.title}
+                      disabled={saving}
+                      id={classifierId + limit.key}
+                      max={limit.max}
+                      min={limit.min}
+                      onCommit={(next) =>
+                        next === null ? undefined : changeClassifier({ [limit.key]: next })
+                      }
+                      step={limit.step}
+                      unit={'unit' in limit ? limit.unit : undefined}
+                      value={classifier[limit.key]}
+                    />
+                  </SettingsRow>
                 ))}
-              </div>
+
+                <div className="space-y-4 border-t border-border-hairline pt-4">
+                  <div className="px-4">
+                    <p className="text-xs leading-relaxed text-text-secondary">
+                      These rules guide the model. Use tool exceptions or hooks for mandatory
+                      checks.
+                    </p>
+                  </div>
+                  {AUTO_MODE_RULE_BUCKETS.map((spec) => (
+                    <AutoModeRuleList
+                      items={classifier.rules[spec.key]}
+                      key={spec.key}
+                      onChange={(nextItems) => void changeClassifierRules(spec.key, nextItems)}
+                      saving={saving}
+                      spec={spec}
+                    />
+                  ))}
+                </div>
+              </SettingsAdvancedDisclosure>
             </SettingsSectionCard>
 
             <PermissionsGrantsSection />
@@ -603,7 +562,6 @@ function PermissionsSettings(): React.JSX.Element {
                 onClick={() => {
                   setPathError(undefined)
                   void patch({
-                    defaultPermissionMode: DEFAULT_AGENTS.defaultPermissionMode,
                     defaultSandboxMode: DEFAULT_AGENTS.defaultSandboxMode,
                     defaultApprovalMode: DEFAULT_AGENTS.defaultApprovalMode,
                     permissions: {

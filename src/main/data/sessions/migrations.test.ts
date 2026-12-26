@@ -64,6 +64,51 @@ const EXPECTED_SCHEMA_TABLES = [
 ] as const
 
 describe('Session migrations', () => {
+  it('user upgrades when Turbo becomes available, then previous decisions and worker limits are preserved', () => {
+    const db = new Database(':memory:')
+    try {
+      db.pragma('foreign_keys = ON')
+      for (const migration of sessionMigrations) {
+        if (migration.id === '0010_turbo_approval') break
+        db.exec(migration.sql)
+      }
+      db.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at, approval_mode)
+          VALUES ('s', 'Existing session', 1, 1, 1, 'auto'), ('retired', 'Retired mode', 1, 1, 1, 'accept-edits');
+        INSERT INTO authorization_decisions (
+          id, tx_id, session_id, tool_call_id, tool_name, args_sha256,
+          decision, reason, actor, entry_hash, created_at, approval_mode
+        ) VALUES ('d', 1, 's', 'call', 'Read', hex(zeroblob(32)),
+          'auto_approved', 'Read', 'policy', hex(zeroblob(32)), 1, 'accept-edits');
+        INSERT INTO subagent_runs (
+          id, session_id, branch_id, worker_id, role, task, state, context_mode,
+          max_steps, max_tool_calls, max_input_tokens, timeout_ms, worktree_state,
+          created_tx, updated_tx, created_at, updated_at, approval_mode
+        ) VALUES ('w', 's', 'main', 'worker', 'explorer', 'Inspect', 'completed', 'isolated',
+          8, 24, 48000, 120000, 'none', 1, 1, 10, 10, 'dont-ask');
+      `)
+      const upgrade = sessionMigrations.find((migration) => migration.id === '0010_turbo_approval')
+      if (!upgrade) throw new Error('Missing Turbo migration')
+      db.exec(upgrade.sql)
+      expect(
+        db.prepare("SELECT approval_mode FROM sessions WHERE id = 'retired'").pluck().get()
+      ).toBe('ask')
+      db.exec("DELETE FROM sessions WHERE id = 'retired'")
+      for (const [table, mode] of [
+        ['sessions', 'auto'],
+        ['authorization_decisions', 'accept-edits'],
+        ['subagent_runs', 'dont-ask']
+      ]) {
+        expect(db.prepare(`SELECT approval_mode FROM ${table}`).pluck().get()).toBe(mode)
+        expect(db.prepare(`UPDATE ${table} SET approval_mode = 'turbo'`).run().changes).toBe(1)
+        expect(() => db.exec(`UPDATE ${table} SET approval_mode = 'invalid'`)).toThrow(/CHECK/i)
+      }
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+
   it('user initializes a fresh session database when opening v1, then only normalized MVCC and CAS tables exist without json_extract indexes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mico-v1-schema-'))
     paths.push(directory)
@@ -81,7 +126,8 @@ describe('Session migrations', () => {
       '0006_retained_intent_origins',
       '0007_governance_modes_and_grants',
       '0008_subagent_runs_and_events',
-      '0009_code_mode_store_and_replay'
+      '0009_code_mode_store_and_replay',
+      '0010_turbo_approval'
     ])
     expect(
       database.connection
@@ -98,7 +144,8 @@ describe('Session migrations', () => {
       '0006_retained_intent_origins',
       '0007_governance_modes_and_grants',
       '0008_subagent_runs_and_events',
-      '0009_code_mode_store_and_replay'
+      '0009_code_mode_store_and_replay',
+      '0010_turbo_approval'
     ])
 
     const tables = database.connection

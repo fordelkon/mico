@@ -8,7 +8,6 @@ import {
   COMMAND_INTENTS,
   OS_SANDBOX_BACKENDS,
   PERMISSION_DECISIONS,
-  PERMISSION_MODES,
   PERMISSION_SESSION_RULE_SCOPES,
   type PermissionResponse,
   type PermissionSessionRule,
@@ -27,7 +26,6 @@ import {
 
 const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/)
 
-const PermissionModeSchema = z.enum(PERMISSION_MODES)
 const SandboxModeSchema = z.enum(SANDBOX_MODES)
 const ApprovalModeSchema = z.enum(APPROVAL_MODES)
 const OsSandboxBackendSchema = z.enum(OS_SANDBOX_BACKENDS)
@@ -164,7 +162,6 @@ export {
   ApprovalModeSchema,
   CommandIntentSchema,
   OsSandboxBackendSchema,
-  PermissionModeSchema,
   PermissionResponseSchema,
   PermissionSessionRuleSchema,
   PermissionSessionRuleScopeSchema,

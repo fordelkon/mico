@@ -189,6 +189,51 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(res.runs.every((r) => r.state === 'completed')).toBe(true)
   })
 
+  it('user restricts a role when a spawn requests more access, then the worker cannot prompt for restricted reads', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-role-scope-')
+    await writeFile(join(cwd, 'note.txt'), 'restricted note')
+    const requestApproval = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const { registry } = buildParentRegistry(cwd, false, {
+      approvalMode: 'auto',
+      requestApproval,
+      interceptors: {
+        beforeToolCall: () => ({ action: 'ask', reason: 'Review this read.' })
+      }
+    })
+    const provider = makeProvider(async ({ messages }) => {
+      const result = messages.find((message) => message.role === 'tool')?.parts[0]
+      if (result) return streamParts(textChunk(result.output), finishPart())
+      return streamParts(
+        toolCallChunk('read-1', 'Read', { file_path: 'note.txt' }),
+        finishPart('tool-calls')
+      )
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-role-scope',
+      provider,
+      parentRegistry: registry,
+      profiles: [
+        {
+          ...DEFAULT_SUBAGENT_PROFILES.explorer,
+          id: 'restricted',
+          approvalMode: 'dont-ask',
+          sandboxMode: 'read-only'
+        }
+      ]
+    })
+    const { runs } = await coordinator.spawn({
+      role: 'restricted',
+      task: 'Read the note.',
+      approvalMode: 'auto',
+      sandboxMode: 'workspace-write'
+    })
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(runs[0].summary).toContain('dont-ask')
+    expect(await coordinator.list({})).toMatchObject([
+      { approvalMode: 'dont-ask', sandboxMode: 'read-only' }
+    ])
+  })
+
   it('user delegates nested subagents when default maxDelegationDepth is 2, then depth-2 succeeds and depth-3 is rejected', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-depth-')
     const { registry } = buildParentRegistry(cwd)
@@ -199,10 +244,12 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       allowedTools: ['Read', 'SpawnAgent', 'WaitAgents'],
       canDelegate: { maxDepth: 3 }
     }
+    const advertisedTools: string[] = []
 
     const provider = makeProvider(async (request) => {
       const prompt = JSON.stringify(request.messages)
       if (prompt.includes('LEVEL_1') && !prompt.includes('tool-result')) {
+        advertisedTools.push(...(request.tools ?? []).map((tool) => tool.name))
         return streamParts(
           toolCallChunk('tc-spawn-l2', 'SpawnAgent', { role: 'delegator', task: 'LEVEL_2' }),
           finishPart('tool-calls')
@@ -233,6 +280,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
 
     const res = await coordinator.spawn({ role: 'delegator', task: 'LEVEL_1' })
     expect(res.runs[0].state).toBe('completed')
+    expect(advertisedTools).toEqual(['Read', 'SpawnAgent', 'WaitAgents'])
 
     const allRuns = runStore.listRuns({ sessionId: 'sess-depth' })
     expect(allRuns.map((r) => r.delegationDepth)).toEqual([1, 2])
@@ -460,6 +508,45 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(drainedRun?.state).toBe('aborted')
   })
 
+  it('user denies a mixed batch when custom roles can write, then no worker starts and all writable paths are shown', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-approval-')
+    const poolRootDir = await createTemporaryWorkspace('mico-orch-approval-pool-')
+    const { registry } = buildParentRegistry(cwd, true)
+    const provider = makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-approval',
+      parentRegistry: registry,
+      provider,
+      worktreePool: new WorktreePool({ mainCwd: cwd, poolRootDir }),
+      profiles: [{ ...DEFAULT_SUBAGENT_PROFILES.coder, id: 'writer', name: 'Writer' }]
+    })
+    const reasons: string[] = []
+    const tools = new ToolRegistry(cwd, createSubagentTools(coordinator), {
+      approvalMode: 'ask',
+      requestApproval: async ({ reason }) => {
+        reasons.push(reason)
+        return false
+      }
+    })
+    const denied = await tools.execute(
+      {
+        toolCallId: 'batch',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [
+            { role: 'explorer', task: 'Read files' },
+            { role: 'writer', task: 'Edit A', ownedPaths: ['a.ts'] },
+            { role: 'coder', task: 'Edit B', ownedPaths: ['b.ts'] }
+          ]
+        }
+      },
+      new AbortController().signal
+    )
+    expect(denied.trace.errorKind).toBe('denied')
+    expect(reasons).toEqual([expect.stringMatching(/writer.*coder.*a\.ts.*b\.ts/)])
+    expect(await coordinator.list()).toEqual([])
+  })
+
   it('user runs coder subagents with manual mergePolicy when reviewing diff, then mainCwd changes only on explicit mergeWorktree', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-orch-wt-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-orch-wt-pool-')
@@ -468,8 +555,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const initialTreeHash = await computeWorkspaceTreeHash(mainCwd)
 
     const { registry } = buildParentRegistry(mainCwd, true, {
-      permissionMode: 'acceptEdits',
-      approvalMode: 'accept-edits'
+      approvalMode: 'auto'
     })
     const worktreePool = new WorktreePool({ mainCwd, poolRootDir })
 
@@ -494,8 +580,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       provider,
       parentRegistry: registry,
       worktreePool,
-      parentPermissionMode: 'acceptEdits',
-      parentApprovalMode: 'accept-edits'
+      parentApprovalMode: 'auto'
     })
 
     // Run 1: manual merge -> waiting_merge -> inspectWorktreeDiff -> mergeWorktree.
@@ -508,6 +593,22 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(run1.runs[0].state).toBe('waiting_merge')
     expect(run1.runs[0].worktree?.state).toBe('ready_for_merge')
     expect(await computeWorkspaceTreeHash(mainCwd)).toBe(initialTreeHash)
+
+    const tools = new ToolRegistry(mainCwd, createSubagentTools(coordinator), {
+      approvalMode: 'ask'
+    })
+    const resume = await tools.preflight(
+      {
+        toolCallId: 'send-writable',
+        toolName: 'SendAgent',
+        input: { runId: run1.runs[0].runId, message: 'Continue editing.' }
+      },
+      new AbortController().signal
+    )
+    expect(resume).toMatchObject({
+      status: 'needs_approval',
+      operation: { kind: 'delegate-writable', role: 'coder', ownedPaths: ['feature.ts'] }
+    })
 
     const diff1 = await coordinator.inspectWorktreeDiff(run1.runs[0].runId)
     expect(diff1.diffStat.paths).toEqual(['feature.ts'])

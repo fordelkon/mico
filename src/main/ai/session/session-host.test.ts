@@ -108,7 +108,7 @@ describe('SessionHost', () => {
         const events = await runTurn(host.agent, {
           sessionId,
           requestId: toolAccess,
-          permissionMode: 'acceptEdits',
+          approvalMode: 'auto',
           userMessage: userMessage('Review notes')
         })
         expect(events.at(-1)).toMatchObject({ type: 'finish' })
@@ -1039,7 +1039,7 @@ describe('SessionHost', () => {
       const interactiveEvents = await runTurn(host.agent, {
         sessionId: interactive.id,
         requestId: 'interactive-concurrent',
-        permissionMode: 'default',
+        approvalMode: 'ask',
         userMessage: userMessage('Interactive edit request')
       })
       expect(interactiveEvents.at(-1)?.type).toBe('finish')
@@ -1146,7 +1146,7 @@ describe('SessionHost', () => {
         {
           sessionId: session.id,
           requestId: 'auth-turn-1',
-          permissionMode: 'default',
+          approvalMode: 'ask',
           userMessage: userMessage('Read notes and run echo commands')
         },
         (event) => {
@@ -1579,7 +1579,7 @@ describe('SessionHost', () => {
         {
           sessionId: session.id,
           requestId: 'mod-policy-turn',
-          permissionMode: 'default',
+          approvalMode: 'ask',
           userMessage: userMessage('Run two bash commands')
         },
         (event) => {
@@ -1628,6 +1628,71 @@ describe('SessionHost', () => {
       expect(durableByCall.get('mod-ok-1')?.status).toBe('discharged')
       expect(durableByCall.get('mod-blocked-2')?.status).toBe('cancelled')
       expect(durableByCall.get('mod-blocked-2')?.witnessDigest).toBeNull()
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
+
+  it('user allows one write and denies another when a program pauses twice, then each decision remains independently traceable', async () => {
+    const cwd = await createTemporaryWorkspace('mico-program-decisions-')
+    const { database } = await createSessionStore()
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            {
+              code: `
+            await tools.write({ file_path: 'accepted.txt', content: 'ok' });
+            await tools.write({ file_path: 'denied.txt', content: 'no' });
+          `
+            },
+            'batch'
+          )
+        ]),
+        fauxResponse('Only the first write was approved.')
+      ]
+    })
+    const models = await createModels(() => provider)
+    const host = createHost({
+      database,
+      models,
+      agentSettings: () => AgentSettingsSchema.parse({ codeMode: 'hybrid' })
+    })
+    const session = host.sessions.createSession({
+      title: 'Two writes',
+      defaultProfile: null,
+      projectId: 'proj-program',
+      cwd
+    })
+    const decisions: string[] = []
+    try {
+      await runTurn(
+        host.agent,
+        {
+          sessionId: session.id,
+          requestId: 'two-writes',
+          approvalMode: 'ask',
+          userMessage: userMessage('Create both files.')
+        },
+        (event) => {
+          if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
+          const data = ToolPermissionDataSchema.parse(event.chunk.data)
+          if (data.state !== 'pending') return
+          decisions.push(data.approvalId)
+          host.respondToPermission('window', {
+            approvalId: data.approvalId,
+            decision: data.input.file_path === 'accepted.txt' ? 'allow' : 'deny'
+          })
+        }
+      )
+      expect(decisions).toHaveLength(2)
+      const records = decisions.map((id) => host.durableApprovals.get(id))
+      expect(records.map((item) => item?.status)).toEqual(['discharged', 'rejected'])
+      expect(records[0]?.toolCallId).not.toBe(records[1]?.toolCallId)
+      expect(await readFile(join(cwd, 'accepted.txt'), 'utf8')).toBe('ok')
+      await expect(access(join(cwd, 'denied.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {
       await host.agent.drain()
       host.agent.dispose()
@@ -1735,7 +1800,7 @@ describe('SessionHost', () => {
     }
   })
 
-  it('user enables autoClassify with a resolver hook when running a turn, then classifier approves writes and records attribution', async () => {
+  it('user uses Auto when creating a manifest, then records identify the classifier', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-autoclassify-')
     const { database } = await createSessionStore()
     let step = 0
@@ -1750,12 +1815,12 @@ describe('SessionHost', () => {
               type: 'tool-input-available',
               toolName: 'Write',
               toolCallId: 'ac-write-1',
-              input: { file_path: 'note.txt', content: 'classified write ok\n' }
+              input: { file_path: 'package.json', content: '{"name":"classified"}\n' }
             }
             yield providerFinish({ reason: 'tool-calls' })
           })()
         }
-        return textReply('Wrote note.txt.')
+        return textReply('Wrote package.json.')
       }
     }))
 
@@ -1766,7 +1831,6 @@ describe('SessionHost', () => {
     const settings = AgentSettingsSchema.parse({
       permissions: {
         autoClassify: {
-          enabled: true,
           timeoutMs: 12_000
         }
       }
@@ -1782,7 +1846,7 @@ describe('SessionHost', () => {
           classifiedCalls.push(request.toolName)
           return {
             decision: 'allow',
-            rationale: 'Matches user request to create note.txt'
+            rationale: 'Matches user request to create package.json'
           }
         }
       }
@@ -1800,8 +1864,8 @@ describe('SessionHost', () => {
         {
           sessionId: session.id,
           requestId: 'ac-turn-1',
-          permissionMode: 'default',
-          userMessage: userMessage('Create note.txt in the workspace.')
+          approvalMode: 'auto',
+          userMessage: userMessage('Create package.json in the workspace.')
         },
         (event) => {
           if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
@@ -1816,12 +1880,12 @@ describe('SessionHost', () => {
         { sessionId: session.id, ownerId: 'window', timeoutMs: 12_000 }
       ])
       expect(classifiedCalls).toEqual(['Write'])
-      expect(await readFile(join(cwd, 'note.txt'), 'utf8')).toBe('classified write ok\n')
+      expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"name":"classified"}\n')
 
       const retained = host.retainedIntents.list(session.id)
       expect(retained.integrityValid).toBe(true)
       expect(retained.entries.map((entry) => entry.content)).toEqual([
-        'Create note.txt in the workspace.'
+        'Create package.json in the workspace.'
       ])
 
       const decisions = host.authorizationLedger.listDecisions(session.id)
@@ -1830,7 +1894,7 @@ describe('SessionHost', () => {
         decision: 'auto_approved',
         actor: 'classifier',
         decisionSource: 'classifier',
-        rationale: 'Matches user request to create note.txt'
+        rationale: 'Matches user request to create package.json'
       })
       expect(host.authorizationLedger.verifyChain(session.id)).toEqual({
         valid: true,
@@ -1842,7 +1906,7 @@ describe('SessionHost', () => {
     }
   })
 
-  it('user disables autoClassify or runs as scheduler when resolving classifier, then SessionHost returns undefined and skips classifier', async () => {
+  it('user uses Auto when scheduling, then the scheduler and Request skip model review', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-autoclassify-guard-')
     const { database } = await createSessionStore()
     let step = 0
@@ -1867,11 +1931,7 @@ describe('SessionHost', () => {
     }))
 
     let resolverCalls = 0
-    let settings = AgentSettingsSchema.parse({
-      permissions: {
-        autoClassify: { enabled: true }
-      }
-    })
+    const settings = AgentSettingsSchema.parse({ defaultApprovalMode: 'auto' })
 
     const host = createHost({
       database,
@@ -1883,17 +1943,13 @@ describe('SessionHost', () => {
       }
     })
 
-    const enabledConfig = AgentSettingsSchema.parse({
-      permissions: { autoClassify: { enabled: true } }
-    }).permissions.autoClassify
-    const disabledConfig = AgentSettingsSchema.parse({}).permissions.autoClassify
-
-    expect(host.resolveAutoClassifier('any-session', 'scheduler', enabledConfig)).toBeUndefined()
-    expect(host.resolveAutoClassifier('any-session', 'window', disabledConfig)).toBeUndefined()
+    const config = settings.permissions.autoClassify
+    expect(host.resolveAutoClassifier('any-session', 'scheduler', config, 'auto')).toBeUndefined()
+    expect(host.resolveAutoClassifier('any-session', 'window', config, 'ask')).toBeUndefined()
     expect(resolverCalls).toBe(0)
 
     try {
-      // Scheduled read-only turn must never invoke the auto-classifier resolver even when enabled.
+      // Scheduled turns stay read-only even when Auto is the default.
       const scheduled = await host.runScheduledReadonlyTurn({
         projectId: 'proj-sched',
         cwd,
@@ -1903,10 +1959,7 @@ describe('SessionHost', () => {
       expect(scheduled.sessionId).toBeTruthy()
       expect(resolverCalls).toBe(0)
 
-      // Disabling autoClassify must skip resolver and fall through to manual approval.
-      settings = AgentSettingsSchema.parse({
-        permissions: { autoClassify: { enabled: false } }
-      })
+      // Request overrides the default for an interactive turn.
       const session = host.sessions.createSession({
         title: 'Disabled Classifier',
         defaultProfile: null,
@@ -1919,7 +1972,7 @@ describe('SessionHost', () => {
         {
           sessionId: session.id,
           requestId: 'disabled-turn-1',
-          permissionMode: 'default',
+          approvalMode: 'ask',
           userMessage: userMessage('Create guarded.txt.')
         },
         (event) => {
@@ -1951,7 +2004,7 @@ describe('SessionHost', () => {
     }
   })
 
-  it('user enables default autoClassify with background model when Write runs, then Stage 1 allows and records classifier_step usage', async () => {
+  it('user uses Auto when writing a manifest, then background usage is recorded', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-default-autoclassify-')
     const { database } = await createSessionStore()
     let mainStep = 0
@@ -1967,12 +2020,12 @@ describe('SessionHost', () => {
               type: 'tool-input-available',
               toolName: 'Write',
               toolCallId: 'default-ac-write-1',
-              input: { file_path: 'generated.txt', content: 'auto allowed via stage 1\n' }
+              input: { file_path: 'package.json', content: '{"name":"approved"}\n' }
             }
             yield providerFinish({ reason: 'tool-calls' })
           })()
         }
-        return textReply('Created generated.txt.')
+        return textReply('Created package.json.')
       }
     }))
 
@@ -1993,7 +2046,6 @@ describe('SessionHost', () => {
     const settings = AgentSettingsSchema.parse({
       permissions: {
         autoClassify: {
-          enabled: true,
           model: 'bg-classifier',
           timeoutMs: 12_000
         }
@@ -2032,8 +2084,8 @@ describe('SessionHost', () => {
         {
           sessionId: session.id,
           requestId: 'default-ac-turn-1',
-          permissionMode: 'default',
-          userMessage: userMessage('Create generated.txt in the workspace.')
+          approvalMode: 'auto',
+          userMessage: userMessage('Create package.json in the workspace.')
         },
         (event) => {
           if (event.type === 'chunk' && event.chunk.type === 'data-tool-permission') {
@@ -2046,8 +2098,8 @@ describe('SessionHost', () => {
       expect(promptedForApproval).toBe(false)
       expect(classifierPrompts).toHaveLength(1)
       expect(classifierPrompts[0]).toContain('<retained_user_intent>')
-      expect(classifierPrompts[0]).toContain('Create generated.txt in the workspace.')
-      expect(await readFile(join(cwd, 'generated.txt'), 'utf8')).toBe('auto allowed via stage 1\n')
+      expect(classifierPrompts[0]).toContain('Create package.json in the workspace.')
+      expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"name":"approved"}\n')
 
       const writeDecision = host.authorizationLedger
         .listDecisions(session.id)
@@ -2082,7 +2134,7 @@ describe('SessionHost', () => {
     }
   })
 
-  it('user has tampered retained intent row when default autoClassify checks Write, then classifier fails closed to manual approval', async () => {
+  it('user edits a manifest when intent was altered, then Auto asks for approval', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-tampered-intent-')
     const { database } = await createSessionStore()
     let mainStep = 0
@@ -2101,12 +2153,12 @@ describe('SessionHost', () => {
               type: 'tool-input-available',
               toolName: 'Write',
               toolCallId: 'tampered-write-1',
-              input: { file_path: 'tampered.txt', content: 'approved by human\n' }
+              input: { file_path: 'package.json', content: '{"name":"manual"}\n' }
             }
             yield providerFinish({ reason: 'tool-calls' })
           })()
         }
-        return textReply('Wrote tampered.txt after manual approval.')
+        return textReply('Wrote package.json after manual approval.')
       }
     }))
 
@@ -2122,7 +2174,6 @@ describe('SessionHost', () => {
     const settings = AgentSettingsSchema.parse({
       permissions: {
         autoClassify: {
-          enabled: true,
           model: 'bg-classifier'
         }
       }
@@ -2154,7 +2205,7 @@ describe('SessionHost', () => {
       const firstEvents = await runTurn(host.agent, {
         sessionId: session.id,
         requestId: 'tampered-turn-1',
-        permissionMode: 'default',
+        approvalMode: 'auto',
         userMessage: userMessage('Do not modify any files yet.')
       })
       expect(firstEvents.at(-1)).toMatchObject({ type: 'finish' })
@@ -2170,8 +2221,8 @@ describe('SessionHost', () => {
         {
           sessionId: session.id,
           requestId: 'tampered-turn-2',
-          permissionMode: 'default',
-          userMessage: userMessage('Write tampered.txt.')
+          approvalMode: 'auto',
+          userMessage: userMessage('Write package.json.')
         },
         (event) => {
           if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
@@ -2188,188 +2239,189 @@ describe('SessionHost', () => {
       expect(secondEvents.at(-1)).toMatchObject({ type: 'finish' })
       expect(escalatedToManualPrompt).toBe(true)
       expect(classifierCalls).toBe(0)
-      expect(await readFile(join(cwd, 'tampered.txt'), 'utf8')).toBe('approved by human\n')
+      expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"name":"manual"}\n')
     } finally {
       await host.agent.drain()
       host.agent.dispose()
     }
   })
 
-  it('user switches to auto mode when Stage 1 runs, then fast model, rules, sandbox context, and enriched history wire in', async () => {
-    const cwd = await createTemporaryWorkspace('mico-host-auto-governance-')
-    await writeFile(join(cwd, 'package.json'), '{"name":"demo","version":"1.0.0"}\n', 'utf8')
-    await writeFile(join(cwd, 'notes.txt'), 'SECRET_RAW_TOOL_OUTPUT_MUST_NOT_LEAK\n', 'utf8')
-    const { database } = await createSessionStore()
-    let mainStep = 0
-    const stage1Prompts: string[] = []
-    let stage1Calls = 0
-    let stage2Calls = 0
+  it.each(['auto', 'turbo'] as const)(
+    'user switches to %s mode when Stage 1 runs, then fast model, rules, sandbox context, and enriched history wire in',
+    async (approvalMode) => {
+      const cwd = await createTemporaryWorkspace('mico-host-auto-governance-')
+      await writeFile(join(cwd, 'package.json'), '{"name":"demo","version":"1.0.0"}\n', 'utf8')
+      await writeFile(join(cwd, 'notes.txt'), 'SECRET_RAW_TOOL_OUTPUT_MUST_NOT_LEAK\n', 'utf8')
+      const { database } = await createSessionStore()
+      let mainStep = 0
+      const stage1Prompts: string[] = []
+      let stage1Calls = 0
+      let stage2Calls = 0
 
-    const models = await createModels(() => ({
-      getModelCapabilities: async () => null,
-      stream: async () => {
-        mainStep += 1
-        if (mainStep === 1) {
-          return (async function* (): AsyncIterable<ProviderStreamPart> {
-            yield {
-              type: 'tool-input-available',
-              toolName: 'Read',
-              toolCallId: 'read-notes-1',
-              input: { file_path: 'notes.txt' }
-            }
-            yield providerFinish({ reason: 'tool-calls' })
-          })()
+      const models = await createModels(() => ({
+        getModelCapabilities: async () => null,
+        stream: async () => {
+          mainStep += 1
+          if (mainStep === 1) {
+            return (async function* (): AsyncIterable<ProviderStreamPart> {
+              yield {
+                type: 'tool-input-available',
+                toolName: 'Read',
+                toolCallId: 'read-notes-1',
+                input: { file_path: 'notes.txt' }
+              }
+              yield providerFinish({ reason: 'tool-calls' })
+            })()
+          }
+          if (mainStep === 2) {
+            return (async function* (): AsyncIterable<ProviderStreamPart> {
+              // Tier-1 manifest write requires classifier/approval even in auto mode.
+              yield {
+                type: 'tool-input-available',
+                toolName: 'Write',
+                toolCallId: 'write-pkg-2',
+                input: { file_path: 'package.json', content: '{"name":"demo","version":"1.0.1"}\n' }
+              }
+              yield providerFinish({ reason: 'tool-calls' })
+            })()
+          }
+          return textReply('ASSISTANT_PROSE_MUST_NOT_LEAK Updated package.json.')
         }
-        if (mainStep === 2) {
-          return (async function* (): AsyncIterable<ProviderStreamPart> {
-            // Tier-1 manifest write requires classifier/approval even in auto mode.
-            yield {
-              type: 'tool-input-available',
-              toolName: 'Write',
-              toolCallId: 'write-pkg-2',
-              input: { file_path: 'package.json', content: '{"name":"demo","version":"1.0.1"}\n' }
-            }
-            yield providerFinish({ reason: 'tool-calls' })
-          })()
-        }
-        return textReply('ASSISTANT_PROSE_MUST_NOT_LEAK Updated package.json.')
+      }))
+
+      const stage1Provider = createFauxChatProvider({
+        responses: [fauxResponse('ALLOW')]
+      })
+      const originalStage1Stream = stage1Provider.stream.bind(stage1Provider)
+      stage1Provider.stream = async (input) => {
+        stage1Calls += 1
+        const systemPart = input.messages[0]?.parts[0]
+        if (systemPart?.type === 'text') stage1Prompts.push(systemPart.text)
+        return originalStage1Stream(input)
       }
-    }))
 
-    const stage1Provider = createFauxChatProvider({
-      responses: [fauxResponse('ALLOW')]
-    })
-    const originalStage1Stream = stage1Provider.stream.bind(stage1Provider)
-    stage1Provider.stream = async (input) => {
-      stage1Calls += 1
-      const systemPart = input.messages[0]?.parts[0]
-      if (systemPart?.type === 'text') stage1Prompts.push(systemPart.text)
-      return originalStage1Stream(input)
-    }
+      const stage2Provider = createFauxChatProvider({
+        responses: [
+          fauxResponse(
+            JSON.stringify({
+              outcome: 'allow',
+              risk_level: 'low',
+              user_authorization: 'high',
+              rationale: 'Stage 2 unused when Stage 1 allows'
+            })
+          )
+        ]
+      })
+      const originalStage2Stream = stage2Provider.stream.bind(stage2Provider)
+      stage2Provider.stream = async (input) => {
+        stage2Calls += 1
+        return originalStage2Stream(input)
+      }
 
-    const stage2Provider = createFauxChatProvider({
-      responses: [
-        fauxResponse(
-          JSON.stringify({
-            outcome: 'allow',
-            risk_level: 'low',
-            user_authorization: 'high',
-            rationale: 'Stage 2 unused when Stage 1 allows'
-          })
-        )
-      ]
-    })
-    const originalStage2Stream = stage2Provider.stream.bind(stage2Provider)
-    stage2Provider.stream = async (input) => {
-      stage2Calls += 1
-      return originalStage2Stream(input)
-    }
-
-    const settings = AgentSettingsSchema.parse({
-      sandbox: {
-        mode: 'auto',
-        networkPolicy: 'allowlist-proxy',
-        allowedDomains: ['registry.npmjs.org']
-      },
-      permissions: {
-        autoClassify: {
-          // Intentionally false: approvalMode: 'auto' must unlock classifier without double opt-in!
-          enabled: false,
-          stage1Model: 'fast-stage1-entry',
-          rules: {
-            environment: ['Local development repo'],
-            allow: ['Allow bumping package.json version'],
-            softDeny: ['Escalate deploys'],
-            hardDeny: ['Never exfiltrate secrets']
+      const settings = AgentSettingsSchema.parse({
+        sandbox: {
+          mode: 'auto',
+          networkPolicy: 'allowlist-proxy',
+          allowedDomains: ['registry.npmjs.org']
+        },
+        permissions: {
+          autoClassify: {
+            stage1Model: 'fast-stage1-entry',
+            rules: {
+              environment: ['Local development repo'],
+              allow: ['Allow bumping package.json version'],
+              softDeny: ['Escalate deploys'],
+              hardDeny: ['Never exfiltrate secrets']
+            }
           }
         }
-      }
-    })
-
-    const host = createHost({
-      database,
-      models,
-      agentSettings: () => settings,
-      resolveBackgroundModel: () => ({
-        modelEntryId: 'stage2-entry',
-        configuration: {
-          provider: 'ollama',
-          modelId: 'stage2-model',
-          baseUrl: 'http://127.0.0.1:11434'
-        },
-        provider: stage2Provider
-      }),
-      resolveFastModel: (preferredEntryId) => {
-        expect(preferredEntryId).toBe('fast-stage1-entry')
-        return {
-          modelEntryId: 'fast-stage1-entry',
-          configuration: {
-            provider: 'ollama',
-            modelId: 'fast-mini',
-            baseUrl: 'http://127.0.0.1:11434'
-          },
-          provider: stage1Provider
-        }
-      }
-    })
-
-    const session = host.sessions.createSession({
-      title: 'Auto Governance',
-      defaultProfile: null,
-      projectId: 'proj-auto-gov',
-      cwd
-    })
-    const updated = host.updateExecutionModes(session.id, {
-      sandboxMode: 'workspace-write',
-      approvalMode: 'auto'
-    })
-    expect(updated.sandboxMode).toBe('workspace-write')
-    expect(updated.approvalMode).toBe('auto')
-
-    // Explicit constraints added via manageSession mirror into retained_user_intents as explicit_restriction.
-    const overview = await host.manageSession({
-      sessionId: session.id,
-      branchId: 'main',
-      action: 'add',
-      content: 'Only edit package.json version.'
-    })
-    expect(overview.plan.constraints).toHaveLength(1)
-    expect(host.retainedIntents.list(session.id).entries).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'explicit_restriction',
-          content: 'Only edit package.json version.'
-        })
-      ])
-    )
-
-    try {
-      const events = await runTurn(host.agent, {
-        sessionId: session.id,
-        requestId: 'auto-gov-1',
-        userMessage: userMessage('Read notes.txt and bump package.json version.')
       })
 
-      expect(events.at(-1)).toMatchObject({ type: 'finish' })
-      expect(stage1Calls).toBe(1)
-      expect(stage2Calls).toBe(0)
-      expect(stage1Prompts).toHaveLength(1)
+      const host = createHost({
+        database,
+        models,
+        agentSettings: () => settings,
+        resolveBackgroundModel: () => ({
+          modelEntryId: 'stage2-entry',
+          configuration: {
+            provider: 'ollama',
+            modelId: 'stage2-model',
+            baseUrl: 'http://127.0.0.1:11434'
+          },
+          provider: stage2Provider
+        }),
+        resolveFastModel: (preferredEntryId) => {
+          expect(preferredEntryId).toBe('fast-stage1-entry')
+          return {
+            modelEntryId: 'fast-stage1-entry',
+            configuration: {
+              provider: 'ollama',
+              modelId: 'fast-mini',
+              baseUrl: 'http://127.0.0.1:11434'
+            },
+            provider: stage1Provider
+          }
+        }
+      })
 
-      const prompt = stage1Prompts[0]
-      expect(prompt).toContain('sandboxMode: workspace-write')
-      expect(prompt).toContain('networkPolicy: allowlist-proxy')
-      expect(prompt).toContain('allowlistDomains: registry.npmjs.org')
-      expect(prompt).toContain('Allow bumping package.json version')
-      expect(prompt).toContain('Never exfiltrate secrets')
-      expect(prompt).toContain('Only edit package.json version.')
-      expect(prompt).toContain('path: notes.txt')
-      expect(prompt).not.toContain('SECRET_RAW_TOOL_OUTPUT_MUST_NOT_LEAK')
-      expect(prompt).not.toContain('ASSISTANT_PROSE_MUST_NOT_LEAK')
-    } finally {
-      await host.agent.drain()
-      host.agent.dispose()
+      const session = host.sessions.createSession({
+        title: 'Auto Governance',
+        defaultProfile: null,
+        projectId: 'proj-auto-gov',
+        cwd
+      })
+      const updated = host.updateExecutionModes(session.id, {
+        sandboxMode: 'workspace-write',
+        approvalMode
+      })
+      expect(updated.sandboxMode).toBe('workspace-write')
+      expect(updated.approvalMode).toBe(approvalMode)
+
+      // Explicit constraints added via manageSession mirror into retained_user_intents as explicit_restriction.
+      const overview = await host.manageSession({
+        sessionId: session.id,
+        branchId: 'main',
+        action: 'add',
+        content: 'Only edit package.json version.'
+      })
+      expect(overview.plan.constraints).toHaveLength(1)
+      expect(host.retainedIntents.list(session.id).entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'explicit_restriction',
+            content: 'Only edit package.json version.'
+          })
+        ])
+      )
+
+      try {
+        const events = await runTurn(host.agent, {
+          sessionId: session.id,
+          requestId: 'auto-gov-1',
+          userMessage: userMessage('Read notes.txt and bump package.json version.')
+        })
+
+        expect(events.at(-1)).toMatchObject({ type: 'finish' })
+        expect(stage1Calls).toBe(1)
+        expect(stage2Calls).toBe(0)
+        expect(stage1Prompts).toHaveLength(1)
+
+        const prompt = stage1Prompts[0]
+        expect(prompt).toContain('sandboxMode: workspace-write')
+        expect(prompt).toContain('networkPolicy: allowlist-proxy')
+        expect(prompt).toContain('allowlistDomains: registry.npmjs.org')
+        expect(prompt).toContain('Allow bumping package.json version')
+        expect(prompt).toContain('Never exfiltrate secrets')
+        expect(prompt).toContain('Only edit package.json version.')
+        expect(prompt).toContain('path: notes.txt')
+        expect(prompt).not.toContain('SECRET_RAW_TOOL_OUTPUT_MUST_NOT_LEAK')
+        expect(prompt).not.toContain('ASSISTANT_PROSE_MUST_NOT_LEAK')
+      } finally {
+        await host.agent.drain()
+        host.agent.dispose()
+      }
     }
-  })
+  )
 
   it('user approves after classifier breaker trips when continuing a turn, then human confirmation restores auto classification', async () => {
     const cwd = await createTemporaryWorkspace('mico-host-breaker-reset-')
@@ -2382,35 +2434,13 @@ describe('SessionHost', () => {
       getModelCapabilities: async () => null,
       stream: async () => {
         mainStep += 1
-        if (mainStep === 1) {
+        if (mainStep <= 4) {
           return (async function* (): AsyncIterable<ProviderStreamPart> {
             yield {
               type: 'tool-input-available',
               toolName: 'Write',
-              toolCallId: 'trip-1',
-              input: { file_path: 'package.json', content: '{"step":1}\n' }
-            }
-            yield providerFinish({ reason: 'tool-calls' })
-          })()
-        }
-        if (mainStep === 2) {
-          return (async function* (): AsyncIterable<ProviderStreamPart> {
-            yield {
-              type: 'tool-input-available',
-              toolName: 'Write',
-              toolCallId: 'escalated-2',
-              input: { file_path: 'package.json', content: '{"step":2}\n' }
-            }
-            yield providerFinish({ reason: 'tool-calls' })
-          })()
-        }
-        if (mainStep === 3) {
-          return (async function* (): AsyncIterable<ProviderStreamPart> {
-            yield {
-              type: 'tool-input-available',
-              toolName: 'Write',
-              toolCallId: 'restored-3',
-              input: { file_path: 'package.json', content: '{"step":3}\n' }
+              toolCallId: `write-${mainStep}`,
+              input: { file_path: 'package.json', content: `{"step":${mainStep}}\n` }
             }
             yield providerFinish({ reason: 'tool-calls' })
           })()
@@ -2431,7 +2461,7 @@ describe('SessionHost', () => {
             rationale: 'First manifest edit denied'
           })
         ),
-        // Step 2: Stage 1 FLAG -> Stage 2 deny (2/2 consecutive denials; trips breaker -> escalates to human).
+        // The second refusal trips the breaker. Only the next distinct request goes to a human.
         fauxResponse('FLAG'),
         fauxResponse(
           JSON.stringify({
@@ -2441,7 +2471,7 @@ describe('SessionHost', () => {
             rationale: 'Second manifest edit trips breaker'
           })
         ),
-        // Step 3 (after human approval resets breaker): Stage 1 ALLOW succeeds without prompting.
+        // Step 4 can use the classifier again after human confirmation of step 3.
         fauxResponse('ALLOW')
       ]
     })
@@ -2454,7 +2484,6 @@ describe('SessionHost', () => {
     const settings = AgentSettingsSchema.parse({
       permissions: {
         autoClassify: {
-          enabled: true,
           model: 'bg-breaker',
           maxConsecutiveDenials: 2,
           maxWindowDenials: 10
@@ -2492,7 +2521,7 @@ describe('SessionHost', () => {
           sessionId: session.id,
           requestId: 'breaker-turn-1',
           approvalMode: 'auto',
-          userMessage: userMessage('Update package.json three times.')
+          userMessage: userMessage('Update package.json four times.')
         },
         (event) => {
           if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
@@ -2507,11 +2536,9 @@ describe('SessionHost', () => {
       )
 
       expect(events.at(-1)).toMatchObject({ type: 'finish' })
-      // Step 1 was denied by classifier (1/2, no prompt); Step 2 tripped breaker (2/2) & prompted human;
-      // Step 3 ran AFTER onHumanApprovalConfirmed reset the breaker so classifier auto-allowed it!
-      expect(promptedToolCalls).toEqual(['escalated-2'])
+      expect(promptedToolCalls).toEqual(['write-3'])
       expect(classifierInvocations).toBe(5)
-      expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"step":3}\n')
+      expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"step":4}\n')
     } finally {
       await host.agent.drain()
       host.agent.dispose()
@@ -2775,8 +2802,7 @@ describe('SessionHost', () => {
       const turnEvents = await runTurn(host.agent, {
         sessionId: session.id,
         requestId: 'coder-turn-1',
-        permissionMode: 'acceptEdits',
-        approvalMode: 'accept-edits',
+        approvalMode: 'turbo',
         userMessage: userMessage('Have coder update feature.ts.')
       })
       expect(turnEvents.at(-1)).toMatchObject({ type: 'finish' })
@@ -2825,8 +2851,7 @@ describe('SessionHost', () => {
       const secondTurn = await runTurn(host.agent, {
         sessionId: session.id,
         requestId: 'coder-turn-2',
-        permissionMode: 'acceptEdits',
-        approvalMode: 'accept-edits',
+        approvalMode: 'turbo',
         userMessage: userMessage('Have coder update notes.txt.')
       })
       expect(secondTurn.at(-1)).toMatchObject({ type: 'finish' })

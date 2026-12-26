@@ -100,11 +100,8 @@ function runLegacyStorageMigrations(): Promise<void> {
     if (api?.preferences?.migrateLegacy) {
       const legacy = readLegacyReadingHostMigration()
       if (legacy.hasLegacyKeys) {
-        const hasValues =
-          legacy.payload.defaultPermissionMode !== undefined ||
-          legacy.payload.thinkingDepth !== undefined
         try {
-          if (hasValues) {
+          if (legacy.payload.thinkingDepth !== undefined) {
             await migrateLegacyPreferences(legacy.payload)
           }
           stripLegacyReadingHostKeys()
