@@ -643,6 +643,7 @@ async function main() {
           arm.cacheRetention
         )
         const results = []
+        let passed = 0
         for (const scenario of scenarios) {
           const control = await evalMod.verifyScenarioNegativeControl(scenario)
           if (!control.failedAsExpected) {
@@ -675,20 +676,25 @@ async function main() {
               thinking: args.thinkingEffort,
               attempts
             })
+            const verified = !trial.collaboration?.batch || trial.collaboration.verifiedSuccess
+            const verdict = !trial.passed
+              ? 'FAIL'
+              : verified
+                ? 'PASS'
+                : 'TASK PASS, COLLABORATION FAIL'
+            if (trial.passed && verified) passed++
             if (trial.collaboration) {
               const c = trial.collaboration
               console.log(
                 `[delegation] ${c.route} reports=${c.completed} grounded=${c.grounded} peak=${c.peakGrounded} verifiedSuccess=${c.verifiedSuccess ?? 'n/a'}`
               )
-              if (scenario.collaboration?.requiredParallelWorkers && !c.verifiedSuccess)
-                process.exitCode = 1
+              if (c.batch && !c.batch.passed) console.log('[batch]', JSON.stringify(c.batch))
             }
             const u = trial.metrics.usage
             console.log(
-              `[${trial.passed ? 'PASS' : 'FAIL'}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)}${formatExtraCacheTags(trial.metrics)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
+              `[${verdict}] ${scenario.id} | cat=${trial.failureCategory} | vis=${trial.grading.visiblePassed} hid=${trial.grading.hiddenPassed} hygiene=${formatHygieneTag(trial.grading)} lucky=${trial.metrics.luckyPass ? 'yes' : 'no'} | steps=${trial.metrics.steps} edits=${trial.metrics.editCalls}(err:${trial.metrics.editFailures}) verify=${trial.metrics.verificationRuns}(postEdit:${trial.metrics.verifiedAfterLastEdit}) | ms=${trial.metrics.durationMs} ttft=${trial.metrics.ttftMs ?? 'n/a'} | tok=${u.totalTokens ?? 'n/a'}(${u.usageStatus}) cacheHit=${formatPctTag(u.cacheHitRate)} step2+cache=${formatPctTag(trial.metrics.step2PlusCacheHitRate)}${formatExtraCacheTags(trial.metrics)} cacheWrite=${u.cacheWriteTokens ?? 'n/a'}`
             )
             if (!trial.passed) {
-              process.exitCode = 1
               const detail =
                 trial.errorMessage ??
                 (trial.trajectoryCheck && !trial.trajectoryCheck.passed
@@ -698,7 +704,7 @@ async function main() {
             }
           }
         }
-        const passed = results.filter((r) => r.passed).length
+        if (passed !== results.length) process.exitCode = 1
         console.log(
           `\nSummary (${target.label}): ${passed}/${results.length} passed (${((passed / results.length) * 100).toFixed(1)}%)`
         )

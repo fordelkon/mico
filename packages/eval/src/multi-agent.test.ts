@@ -281,6 +281,86 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
   })
 
   it.each([
+    ['complete', true, {}],
+    ['duplicate role', false, { missingRoles: ['planner'] }],
+    ['fork fallback', false, { hasFork: false }],
+    ['missing fresh', false, { hasFresh: false }],
+    ['duplicate finding', false, { missingReportCodes: ['TEL-812'] }],
+    ['sequential', false, { workers: 1 }]
+  ] as const)(
+    'user submits a correct patch when the batch is %s, then joint success is %s',
+    async (variant, expected, diagnostic) => {
+      const [scenario] = selectEvalScenarios(['multi-agent-parallel-batch-and-large-stream'])
+      const modules = [
+        { name: 'auth', role: 'explorer', code: 'AUTH-401', severity: 7 },
+        { name: 'billing', role: 'verifier', code: 'BILL-209', severity: 5 },
+        { name: 'telemetry', role: 'planner', code: 'TEL-812', severity: 3 }
+      ]
+      const cleanContext = variant === 'missing fresh' ? 'isolated' : 'fresh'
+      const agents = modules.map(({ name, role }) => ({
+        role: variant === 'duplicate role' && role === 'planner' ? 'explorer' : role,
+        contextMode: name === 'auth' ? 'fork' : cleanContext,
+        task: `Inspect src/modules/${name}.mjs`
+      }))
+      const calls =
+        variant === 'sequential'
+          ? agents.map((agent) => fauxToolCall('SpawnAgent', agent))
+          : [fauxToolCall('SpawnAgent', { agents })]
+      const actions = [
+        ...calls,
+        fauxToolCall('Write', {
+          file_path: 'src/audit-report.mjs',
+          content:
+            'export const buildAuditSummary = () => ({ codes: ["AUTH-401", "BILL-209", "TEL-812"], totalSeverity: 15, highestCode: "AUTH-401" })'
+        }),
+        fauxToolCall('Bash', { command: scenario.verifyCommand })
+      ]
+      const provider = makeDynamicFauxProvider((input) => {
+        if (!isChildRequest(input)) {
+          const action = actions.shift()
+          return action ? fauxResponse([action]) : fauxResponse('Done.')
+        }
+        const task = serializeMessages(input)
+        const module = modules.find(({ name }) => task.includes(`Inspect src/modules/${name}.mjs`))
+        if (!module) throw new Error('Missing module assignment')
+        if (countToolResults(input, 'Read') === 0) {
+          const path = `src/modules/${module.name}.mjs`
+          return fauxResponse([fauxToolCall('Read', { file_path: path })])
+        }
+        if (variant === 'duplicate finding' && module.name === 'telemetry') {
+          return fauxResponse('BILL-209 severity 5')
+        }
+        return fauxResponse(`${module.code} severity ${module.severity}`)
+      })
+      const trial = await runSingleEvalTrial({
+        scenario,
+        arm: {
+          id: 'batch',
+          label: 'Batch',
+          subagents: {
+            ...scenario.subagents,
+            enabled: true,
+            allowFork: variant !== 'fork fallback'
+          }
+        },
+        repeatIndex: 0,
+        executionOrder: 'first',
+        provider,
+        trialTimeoutMs: 15_000,
+        defaultMaxSteps: 10
+      })
+
+      expect(trial.passed).toBe(true)
+      expect(trial.collaboration).toMatchObject({
+        grounded: 3,
+        peakGrounded: variant === 'sequential' ? 1 : 3,
+        verifiedSuccess: expected,
+        batch: { passed: expected, ...diagnostic }
+      })
+    }
+  )
+
+  it.each([
     ['solo', true, true, 0, 0],
     ['no-result', true, false, 0, 0],
     ['report-only', true, false, 2, 0],

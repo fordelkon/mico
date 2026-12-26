@@ -87,6 +87,15 @@ interface EvalCollaboration {
   readonly grounded: number
   /** Peak overlapping execution among those workers, excluding queues and approval waits. */
   readonly peakGrounded: number
+  /** Strongest single batch overlap. Codes come from report text. File access remains unverified. */
+  readonly batch?: {
+    readonly workers: number
+    readonly missingRoles: readonly string[]
+    readonly hasFork: boolean
+    readonly hasFresh: boolean
+    readonly missingReportCodes: readonly string[]
+    readonly passed: boolean
+  }
   readonly outcome: 'verified' | 'unverified' | 'failed' | 'blocked'
   /** Joint routing and verified task result. Null means no usable outcome. */
   readonly verifiedSuccess: boolean | null
@@ -138,6 +147,9 @@ interface EvalScenario {
   readonly collaboration?: {
     readonly taskKind: EvalCollaboration['taskKind']
     readonly requiredParallelWorkers?: number
+    readonly requiredRoles?: readonly string[]
+    readonly requiredReportCodes?: readonly string[]
+    readonly requireMixedContext?: boolean
   }
   /** Optional deterministic MCP tool catalog exposed inside this scenario trial. */
   readonly mcpTools?: readonly McpTool[]

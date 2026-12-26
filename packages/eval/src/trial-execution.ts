@@ -287,7 +287,7 @@ function trialSessionOptions(
     onStepContextMeasurement: (measurement) => onStepContextMeasurement(measurement)
   }
   const delegation = { runs: 0, peakActive: 0 }
-  const collaboration = scenario.collaboration && createCollaborationTracker()
+  const collaboration = scenario.collaboration && createCollaborationTracker(scenario.collaboration)
   if (subagentConfig !== undefined) {
     const runs = new Set<string>()
     const active = new Set<string>()
