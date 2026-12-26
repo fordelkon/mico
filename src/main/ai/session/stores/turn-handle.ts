@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import type { ToolExecutionTrace } from '@mico/agent-core'
-import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
+import type { ToolExecution, ToolExecutionTrace } from '@mico/agent-core'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   TurnRunHandle as AgentTurnHandle,
   PendingTurnContext,
@@ -92,20 +92,15 @@ function resolveAuthorizationAttribution(input: {
   }
 }
 
-function computeExecutionWitnessDigest(
-  runId: string,
-  execution: {
-    readonly index: number
-    readonly result: ChatProviderToolResultPart
-    readonly trace: ToolExecutionTrace
-  }
-): string {
+type WitnessExecution = ToolExecution & { readonly index?: number }
+
+function computeExecutionWitnessDigest(runId: string, execution: WitnessExecution): string {
   const outputSha256 = createHash('sha256').update(execution.result.output, 'utf8').digest('hex')
   return createHash('sha256')
     .update(
       canonicalJson({
         runId,
-        stepIndex: execution.index,
+        stepIndex: execution.index ?? null,
         toolCallId: execution.result.toolCallId,
         toolName: execution.result.toolName,
         isError: execution.result.isError,
@@ -361,6 +356,10 @@ class TurnHandleCoordinator {
         this.deps.database.transaction(() =>
           this.deps.journal.recordStarted(this.deps.runs.get(runId), execution)
         ),
+      recordNestedToolExecutionSettled: (execution) =>
+        this.deps.database.transaction(() =>
+          this.settleAuthorizationRecord(input.sessionId, runId, execution)
+        ),
       recordToolExecutionSettled: (execution) =>
         this.deps.database.transaction(() => {
           const run = this.deps.runs.get(runId)
@@ -403,11 +402,7 @@ class TurnHandleCoordinator {
   private settleAuthorizationRecord(
     sessionId: string,
     runId: string,
-    execution: {
-      readonly index: number
-      readonly result: ChatProviderToolResultPart
-      readonly trace: ToolExecutionTrace
-    }
+    execution: WitnessExecution
   ): void {
     const didExecute =
       !execution.result.isError ||

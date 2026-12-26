@@ -92,7 +92,7 @@ function GrantRow({
           <span className="text-xs font-medium text-text-secondary">
             {formatMatcherKind(grant.matcherKind)}
           </span>
-          <code className="max-w-full truncate rounded bg-surface-well/75 px-1.5 py-0.5 font-mono text-xs text-text-primary">
+          <code className="max-w-full rounded bg-surface-well/75 px-1.5 py-0.5 font-mono text-xs wrap-anywhere text-text-primary">
             {grant.matcherValue}
           </code>
         </div>
@@ -177,9 +177,11 @@ function PermissionsGrantsSection(): React.JSX.Element {
         }
         anchorId="settings-permissions-grants"
         contentClassName={grants.length > 0 ? settingsEntityListClass : 'px-4 py-4'}
-        description="Saved approvals stored locally. Revoking a grant restores approval prompts immediately."
+        description={
+          grants.length ? 'Revoke an approval to apply the current rules again.' : undefined
+        }
         padded={false}
-        title="Approval grants"
+        title="Saved approvals"
       >
         {error ? (
           <div className={grants.length > 0 ? 'p-4' : 'pb-3'}>
@@ -211,21 +213,19 @@ function PermissionsGrantsSection(): React.JSX.Element {
             />
           ))
         ) : loading && !loaded ? (
-          <p className="text-xs text-text-tertiary">Loading saved approval grants…</p>
+          <p className="text-xs text-text-tertiary">Loading approvals…</p>
         ) : (
-          <p className="text-xs text-text-tertiary">
-            No active approval grants. Persistent approvals you allow in chat appear here.
-          </p>
+          <p className="text-xs text-text-tertiary">No active approval grants.</p>
         )}
       </SettingsSectionCard>
 
       <AlertDialog onOpenChange={setConfirmOpen} open={confirmOpen}>
         <AlertDialogContent seed="revoke-all-approval-grants">
           <AlertDialogHeader>
-            <AlertDialogTitle>Revoke all approval grants?</AlertDialogTitle>
+            <AlertDialogTitle>Revoke all saved approvals?</AlertDialogTitle>
             <AlertDialogDescription>
-              This revokes {grants.length} active {grants.length === 1 ? 'grant' : 'grants'}. Future
-              matching tool requests will ask for your approval again.
+              Remove {grants.length} saved {grants.length === 1 ? 'approval' : 'approvals'}. Future
+              requests will follow the current rules.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

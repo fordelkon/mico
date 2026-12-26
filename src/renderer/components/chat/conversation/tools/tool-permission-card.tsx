@@ -6,6 +6,7 @@ import type {
 } from '@mico/protocol'
 import { Alert, Badge, Button, Paper, Textarea } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
+import { approvalModeLabel } from '@renderer/lib/permission-modes'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import {
   ArrowUpRightIcon,
@@ -30,6 +31,18 @@ type ToolPermissionOriginContext = {
   role: string
   onJumpToWorker?: () => void
 }
+
+const approvalQuestions = new Map([
+  ['Bash', 'Run this command?'],
+  ['Read', 'Read this file?'],
+  ['Write', 'Write this file?'],
+  ['Edit', 'Apply these edits?'],
+  ['RememberMemory', 'Save this memory?'],
+  ['ForgetMemory', 'Delete this memory?'],
+  ['SpawnAgent', 'Delegate this task?'],
+  ['SendAgent', 'Send this task to the agent?'],
+  ['SaveSkill', 'Save this skill?']
+])
 
 function persistentGrantActionLabel(scope: ApprovalGrantScope): string {
   switch (scope) {
@@ -109,11 +122,16 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const isBashEdit = permission.toolName === 'Bash'
   const canEditInput = permission.allowEditInput ?? isBashEdit
   const modSymbol = isMacPlatform() ? '⌘' : 'Ctrl+'
-  const containmentBadge = permission.containment
-    ? permission.containment.active && permission.containment.backend !== 'none'
-      ? { label: 'Sandboxed', variant: 'secondary' as const }
-      : { label: 'Unsandboxed', variant: 'warning' as const }
-    : null
+  const allowScopeShortcut =
+    persistentAllowLabel !== undefined &&
+    suggestedGrant?.scope !== 'global' &&
+    suggestedGrant?.scope !== 'workspace'
+  const containmentBadge =
+    isBashEdit && permission.containment
+      ? permission.containment.active && permission.containment.backend !== 'none'
+        ? { label: 'Sandboxed', variant: 'secondary' as const }
+        : { label: 'Unsandboxed', variant: 'warning' as const }
+      : null
   const classifierRationale = permission.classifierVerdict?.rationale?.trim() || undefined
 
   const submitResponse = React.useCallback(
@@ -235,7 +253,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     if (!enableGlobalShortcuts || !pending || submitting || editing) return
 
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing) return
+      if (event.defaultPrevented || event.isComposing || event.repeat) return
       if (isShortcutBlockedTarget(event.target)) return
 
       const noModifiers = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
@@ -268,13 +286,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         return
       }
 
-      if (
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === 'a' &&
-        (suggestedGrant || suggestedRule)
-      ) {
+      if (noModifiers && event.key.toLowerCase() === 'a' && allowScopeShortcut) {
         event.preventDefault()
         submitPersistentAllow()
         return
@@ -306,8 +318,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     submitPersistentAllow,
     submitResponse,
     submitting,
-    suggestedGrant,
-    suggestedRule
+    allowScopeShortcut
   ])
 
   if (!pending) {
@@ -315,10 +326,8 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   }
 
   const pendingHeading = permission.mcp
-    ? `Allow MCP tool ${input?.tool ?? permission.toolName}?`
-    : permission.toolName === 'Bash'
-      ? 'Allow Mico to run this command?'
-      : `Allow Mico to use ${permission.toolName}?`
+    ? `Call ${input?.tool ?? permission.toolName}?`
+    : (approvalQuestions.get(permission.toolName) ?? `Allow ${permission.toolName}?`)
 
   const HeaderIcon = permission.mcp
     ? PlugIcon
@@ -326,12 +335,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       ? TerminalIcon
       : ShieldAlertIcon
 
-  const hasHeaderMeta = Boolean(isDangerous || pendingPosition || containmentBadge)
+  const hasHeaderMeta = Boolean(
+    isDangerous || pendingPosition || containmentBadge || permission.approvalMode
+  )
 
   return (
     <Paper
       aria-label={`Approval for ${permission.toolName}`}
-      className="relative space-y-3 rounded-[14px] p-4 text-foreground [--ll-paper:var(--surface-primary)]"
+      className="relative min-w-0 space-y-2.5 rounded-[14px] p-3.5 text-foreground [--ll-paper:var(--surface-primary)]"
       data-dangerous={isDangerous ? 'true' : undefined}
       ink={true}
       radius={14}
@@ -347,7 +358,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         />
       )}
       {originContext && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-well/65 px-2.5 py-1.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex min-w-0 items-center gap-1.5">
             <BotIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-secondary" />
             <span className="truncate font-medium text-text-primary">
@@ -372,77 +383,74 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border-hairline pb-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <span
-            aria-hidden="true"
-            className={
-              isDangerous
-                ? 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center text-destructive'
-                : 'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center text-text-secondary'
-            }
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <p
+            className="flex min-w-0 items-center gap-2 text-sm font-medium leading-snug text-foreground wrap-anywhere"
+            role="status"
           >
-            <HeaderIcon className="size-4" />
-          </span>
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="text-sm font-medium leading-snug text-foreground" role="status">
-              {pendingHeading}
-            </p>
-            <p className="text-xs text-text-secondary">{permission.reason}</p>
-          </div>
+            <HeaderIcon
+              aria-hidden="true"
+              className={
+                isDangerous
+                  ? 'size-4 shrink-0 text-destructive'
+                  : 'size-4 shrink-0 text-text-secondary'
+              }
+            />
+            {pendingHeading}
+          </p>
+          {hasHeaderMeta && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-secondary">
+              {permission.approvalMode && <span>{approvalModeLabel(permission.approvalMode)}</span>}
+              {pendingPosition && (
+                <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-text-tertiary">
+                  <span>{pendingPosition}</span>
+                  {nextPreview && (
+                    <span className="max-w-28 truncate text-[11px] text-text-tertiary/85">
+                      Next: {nextPreview}
+                    </span>
+                  )}
+                </span>
+              )}
+              {containmentBadge && (
+                <Badge
+                  className="shrink-0 font-medium"
+                  ink={false}
+                  size="sm"
+                  variant={containmentBadge.variant}
+                >
+                  {containmentBadge.label}
+                </Badge>
+              )}
+              {isDangerous && (
+                <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
+                  High risk
+                </Badge>
+              )}
+            </div>
+          )}
         </div>
-        {hasHeaderMeta && (
-          <div className="flex shrink-0 items-center gap-2">
-            {pendingPosition && (
-              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-text-tertiary">
-                <span>{pendingPosition}</span>
-                {nextPreview && (
-                  <span className="max-w-28 truncate text-[11px] text-text-tertiary/85">
-                    Next: {nextPreview}
-                  </span>
-                )}
-              </span>
-            )}
-            {containmentBadge && (
-              <Badge
-                className="shrink-0 font-medium"
-                ink={false}
-                size="sm"
-                variant={containmentBadge.variant}
-              >
-                {containmentBadge.label}
-              </Badge>
-            )}
-            {isDangerous && (
-              <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
-                High risk
-              </Badge>
-            )}
-          </div>
+        <p className="text-xs leading-relaxed text-text-secondary wrap-anywhere">
+          {permission.reason}
+        </p>
+        {classifierRationale && classifierRationale !== permission.reason && (
+          <p
+            className="flex items-start gap-1.5 text-xs leading-relaxed text-text-secondary wrap-anywhere"
+            role="note"
+          >
+            <SparklesIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-brand" />
+            <span>
+              <strong className="font-medium text-text-primary">
+                {permission.classifierVerdict?.decision === 'deny'
+                  ? 'Flagged by review'
+                  : 'Model review'}
+              </strong>
+              {' · '}
+              {classifierRationale}
+            </span>
+          </p>
         )}
       </div>
-
-      {classifierRationale && (
-        <div
-          aria-label="Auto Mode review rationale"
-          className={
-            permission.classifierVerdict?.decision === 'deny'
-              ? 'flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-surface/65 px-2.5 py-2 text-xs text-text-primary'
-              : 'flex items-start gap-2 rounded-lg border border-border-subtle bg-surface-well/65 px-2.5 py-2 text-xs text-text-secondary'
-          }
-          role="note"
-        >
-          <SparklesIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-brand" />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="font-medium text-text-primary">
-              {permission.classifierVerdict?.decision === 'deny'
-                ? 'Auto Mode flagged this request'
-                : 'Auto Mode asked for your review'}
-            </p>
-            <p className="leading-relaxed text-text-secondary">{classifierRationale}</p>
-          </div>
-        </div>
-      )}
 
       <ToolPermissionDetails
         draftText={draftText}
@@ -461,26 +469,29 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         submitting={submitting}
       />
 
-      {!editing && persistentBannerLabel && (
-        <p className="rounded-lg bg-surface-well/65 px-2.5 py-1.5 text-xs text-text-secondary">
-          {persistentBannerLabel}
-        </p>
-      )}
-
       {!editing && (
-        <details className="text-xs text-text-secondary">
-          <summary className="cursor-pointer">Add a reason for denying</summary>
-          <Textarea
-            aria-label="Reason for denying"
-            className="mt-1 min-h-14 text-xs"
-            disabled={submitting}
-            maxLength={1000}
-            onChange={(event) => setFeedback(event.target.value)}
-            placeholder="Sent to the agent only if you deny this request."
-            rows={2}
-            value={feedback}
-          />
-        </details>
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-text-secondary">
+          {persistentBannerLabel && (
+            <p className="min-w-0 flex-1 wrap-anywhere">{persistentBannerLabel}</p>
+          )}
+          <details className="group ml-auto open:w-full">
+            <summary className="w-fit cursor-pointer">
+              <span className="ml-auto hover:text-text-primary group-open:text-text-primary">
+                {feedback ? 'Edit denial note' : 'Add denial note'}
+              </span>
+            </summary>
+            <Textarea
+              aria-label="Reason for denying"
+              className="mt-1 min-h-14 text-xs"
+              disabled={submitting}
+              maxLength={1000}
+              onChange={(event) => setFeedback(event.target.value)}
+              placeholder="Sent to the agent only if you deny this request."
+              rows={2}
+              value={feedback}
+            />
+          </details>
+        </div>
       )}
 
       <ToolPermissionActions
@@ -497,6 +508,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         onSubmitResponse={submitResponse}
         persistentAllowLabel={persistentAllowLabel}
         showShortcuts={enableGlobalShortcuts}
+        showScopeShortcut={allowScopeShortcut && enableGlobalShortcuts}
         submitting={submitting}
       />
 

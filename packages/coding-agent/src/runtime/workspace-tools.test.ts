@@ -15,7 +15,8 @@ import {
 } from '../tools/filesystem/file-content-tracker'
 import type { FoldContextOutcome, FoldContextRequest } from '../tools/fold-context-tool'
 import type { McpTool } from '../tools/mcp-tools'
-import type { ClassifyPermissionFn } from '../governance/policy'
+import { resolveSandboxPosture } from '../tools/operations/bash'
+import type { ClassifyPermissionFn, ToolApprovalRequest } from '../governance/policy'
 import { createInMemoryTaskGraphStore } from '../tools/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { createInMemoryCodeModeStore } from './session-runtime'
@@ -23,6 +24,68 @@ import { createWorkspaceTools } from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
+
+  it('user requires an unavailable sandbox when running Bash, then direct and nested calls fail closed', async () => {
+    const cwd = await createTemporaryWorkspace('mico-sandbox-required-')
+    const signal = new AbortController().signal
+    const unsupported = process.platform === 'darwin' ? 'bwrap' : 'seatbelt'
+    const backends =
+      process.platform === 'win32' ? ([unsupported, 'auto'] as const) : ([unsupported] as const)
+    for (const sandbox of backends) {
+      const sandboxPosture = resolveSandboxPosture({
+        sandbox,
+        sandboxMode: 'read-only',
+        networkPolicy: 'deny',
+        failClosed: true
+      })
+      const registry = createWorkspaceTools(cwd, {
+        sandboxPosture,
+        requestApproval: async () => true
+      })
+      const direct = await registry.execute(
+        { toolName: 'Bash', toolCallId: 'direct', input: { command: 'echo sandbox-check' } },
+        signal
+      )
+      const nested = await registry.execute(
+        {
+          toolName: 'RunCode',
+          toolCallId: 'nested',
+          input: { code: 'return await tools.bash({command: "echo sandbox-check"});' }
+        },
+        signal
+      )
+      expect([direct.result.isError, nested.result.isError]).toEqual([true, true])
+      for (const { result } of [direct, nested]) {
+        expect(result.output).toContain(`OS sandbox "${sandbox}" was requested with failClosed`)
+      }
+      expect(registry.definitions.find((tool) => tool.name === 'RunCode')?.description).toContain(
+        'Shell commands are blocked'
+      )
+    }
+  })
+
+  it('user explicitly disables OS containment when failClosed is set, then local Bash remains available', async () => {
+    const cwd = await createTemporaryWorkspace('mico-sandbox-explicit-')
+    const postures = [
+      resolveSandboxPosture({ sandbox: 'none', failClosed: true }),
+      resolveSandboxPosture({ sandbox: 'auto', sandboxMode: 'full-access', failClosed: true })
+    ]
+    for (const sandboxPosture of postures) {
+      const registry = createWorkspaceTools(cwd, {
+        sandboxPosture,
+        requestApproval: async () => true
+      })
+      const { result } = await registry.execute(
+        { toolName: 'Bash', toolCallId: 'explicit', input: { command: 'echo sandbox-check' } },
+        new AbortController().signal
+      )
+      expect(result.isError).toBe(false)
+      expect(result.output).toContain('sandbox-check')
+      expect(
+        registry.definitions.find((tool) => tool.name === 'RunCode')?.description
+      ).not.toContain('Shell commands are blocked')
+    }
+  })
 
   it('user selects a named tool profile when creating workspace tools, then the exact tool subset is registered', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-tools-')
@@ -196,6 +259,178 @@ describe('createWorkspaceTools', () => {
     expect(observations.get(parsedMcp.handle)).toBe(bigMcpPayload)
   })
 
+  it('user pages a filtered catalog when many tools match, then can follow every path and still request an array', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mcp-pages-')
+    const mcpTools = Array.from(
+      { length: 63 },
+      (_, i): McpTool => ({
+        serverId:
+          i === 0 ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222',
+        serverName: i === 0 ? 'Other' : 'Tracker',
+        target: 'https://tracker.example/mcp',
+        name: `ticket_${i}`,
+        description: 'Fetch a ticket.',
+        inputSchema: { type: 'object' },
+        annotations: {
+          readOnlyHint: i !== 1,
+          destructiveHint: i === 1,
+          idempotentHint: true,
+          openWorldHint: true
+        },
+        call: async () => 'ticket'
+      })
+    )
+    const registry = createWorkspaceTools(cwd, { mcpTools })
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'mcp-pages',
+        input: {
+          code: `
+            const filter = { namespace: 'mcp', serverName: 'tracker', readOnly: true };
+            const all = await searchTools('ticket', filter);
+            const page = (offset, limit) => searchTools('ticket', { ...filter, page: true, offset, limit });
+            const first = await page(0);
+            const second = await page(first.nextOffset, 500);
+            const last = await page(second.nextOffset, 10);
+            const hits = [...first.results, ...second.results, ...last.results];
+            return {
+              total: first.total, counts: [first.results.length, second.results.length, last.results.length],
+              noMore: last.nextOffset === undefined,
+              paths: hits.map(hit => hit.path),
+              legacyCount: all.length,
+              legacyLimit: (await searchTools('ticket', { ...filter, limit: 2 })).length
+            };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    const { value } = z
+      .object({ value: z.object({ paths: z.array(z.string()) }) })
+      .parse(execution.structuredContent)
+    expect(execution.structuredContent).toMatchObject({
+      value: { total: 61, counts: [5, 50, 6], noMore: true, legacyCount: 61, legacyLimit: 2 }
+    })
+    expect(value.paths.toSorted()).toEqual(
+      mcpTools
+        .slice(2)
+        .map((tool) => `mcp.tracker.${tool.name}`)
+        .sort()
+    )
+  })
+
+  it('user filters read-only tools when searching, then finds file readers and excludes input-dependent tools', async () => {
+    const cwd = await createTemporaryWorkspace('mico-sdk-read-only-')
+    const registry = createWorkspaceTools(cwd)
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'sdk-read-only',
+        input: {
+          code: `
+          const filter = { namespace: 'tools', readOnly: true };
+          const hits = await searchTools('Read', filter);
+          const readers = await searchTools('', filter);
+          return { first: hits[0]?.path, paths: readers.map(hit => hit.path) };
+        `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.structuredContent).toMatchObject({
+      value: {
+        first: 'tools.read',
+        paths: expect.arrayContaining(['tools.read', 'tools.glob', 'tools.grep'])
+      }
+    })
+    const { value } = z
+      .object({ value: z.object({ paths: z.array(z.string()) }) })
+      .parse(execution.structuredContent)
+    expect(value.paths).not.toContain('tools.bash')
+    expect(value.paths).not.toContain('tools.write')
+  })
+
+  it('user discovers colliding MCP names when paging, then each SDK path calls the advertised tool', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mcp-bindings-')
+    const tracker: McpTool = {
+      serverId: '11111111-1111-4111-8111-111111111111',
+      serverName: 'Tracker',
+      target: 'https://tracker.example/mcp',
+      name: 'find-ticket',
+      description: 'Fetch an issue.',
+      inputSchema: { type: 'object' },
+      call: async () => 'plain text'
+    }
+    const registry = createWorkspaceTools(cwd, {
+      mcpTools: [
+        tracker,
+        { ...tracker, name: 'find_ticket', call: async () => '{"id":2}' },
+        {
+          ...tracker,
+          serverId: '22222222-2222-4222-8222-222222222222',
+          call: async () => '{"id":3}'
+        }
+      ],
+      requestApproval: async () => true
+    })
+    const execution = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'mcp-bindings',
+        input: {
+          code: `
+            const hits = await searchTools('', { namespace: 'mcp' });
+            const original = await describe('mcp.tracker.find_ticket');
+            const info = await describe('mcp.tracker.find_ticket_2');
+            const other = await describe('mcp.tracker_2.find_ticket');
+            const page = await tools.searchMcpTools({ format: 'ts_stub', offset: 1, limit: 1 });
+            const filtered = await tools.searchMcpTools({
+              format: 'ts_stub', serverId: '22222222-2222-4222-8222-222222222222'
+            });
+            const sdk = await api();
+            const first = await mcp.tracker.find_ticket();
+            const second = await mcp.tracker.find_ticket_2();
+            const third = await mcp.tracker_2.find_ticket();
+            return {
+              paths: hits.map(hit => hit.path), original: original?.name, info, other,
+              page: page.stubs, filtered: filtered.stubs,
+              api: sdk.slice(sdk.indexOf('declare namespace mcp {')),
+              values: [first.text, second.data.id, third.data.id]
+            };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    expect(execution.structuredContent).toMatchObject({
+      value: {
+        paths: [
+          'mcp.tracker.find_ticket',
+          'mcp.tracker.find_ticket_2',
+          'mcp.tracker_2.find_ticket'
+        ],
+        original: 'Tracker:find-ticket',
+        info: {
+          name: 'Tracker:find_ticket',
+          method: 'find_ticket_2',
+          path: 'mcp.tracker.find_ticket_2',
+          dts: expect.stringMatching(
+            /type McpToolResult = .*data\?:[\s\S]*function find_ticket_2\(.*Promise<McpToolResult>/
+          ),
+          outputSchema: { required: ['serverName', 'text', 'isTruncated'] }
+        },
+        other: { dts: expect.stringContaining('namespace tracker_2 {') },
+        page: expect.stringContaining('function find_ticket_2('),
+        filtered: expect.stringContaining('namespace tracker_2 {'),
+        api: expect.stringMatching(/function find_ticket_2\(.*Promise<McpToolResult>/),
+        values: ['plain text', 2, 3]
+      }
+    })
+  })
+
   it('user enables RunCode hybrid and code-only loadouts, subagent tools, and TaskGraph when creating tools, then all wire end-to-end', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-tier23-')
     await writeFile(join(cwd, 'alpha.txt'), 'alpha-secret-token\n', 'utf8')
@@ -279,8 +514,8 @@ describe('createWorkspaceTools', () => {
       },
       signal
     )
-    expect(codeExec.result.isError).toBe(false)
     expect(codeExec.result.output).toContain('"hasAlpha": true')
+    expect(codeExec.result.isError).toBe(false)
     expect(codeExec.result.output).toContain('v2-contract')
     expect(observedTaints.at(-1)).toEqual({
       privateDataRead: true,
@@ -433,7 +668,7 @@ describe('createWorkspaceTools', () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-delegate-depth-')
     await writeFile(join(cwd, 'note.txt'), 'secret-note\n', 'utf8')
     const observedTaints: IfcTaintFlags[] = []
-    const approvalCallIds: string[] = []
+    const approvals: ToolApprovalRequest[] = []
 
     // Depth at effectiveMaxDepth omits all 4 orchestration tools cleanly.
     const capped = createWorkspaceTools(cwd, {
@@ -462,6 +697,13 @@ describe('createWorkspaceTools', () => {
     const workerProvider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { file_path: 'note.txt' }, 'wrk-r1')]),
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            { code: "return await tools.read({ file_path: 'note.txt' });" },
+            'wrk-r2'
+          )
+        ]),
         fauxResponse('Read completed or denied.')
       ]
     })
@@ -479,9 +721,9 @@ describe('createWorkspaceTools', () => {
         }
       },
       requestApproval: async (request) => {
-        approvalCallIds.push(request.toolCallId)
+        approvals.push(request)
         // Deny subagent worker call, approve parent's own direct Read call.
-        return !request.toolCallId.includes('::worker:')
+        return !request.sourceSubagent
       },
       onProgramTaintObserved: (summary) => observedTaints.push(summary)
     })
@@ -496,7 +738,23 @@ describe('createWorkspaceTools', () => {
       signal
     )
     expect(delegated.result.isError).toBe(false)
-    expect(approvalCallIds[0]).toMatch(/^del-parent::worker:/)
+    expect(workerProvider.getState().requests[2]?.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'tool',
+        parts: expect.arrayContaining([
+          expect.objectContaining({ toolCallId: 'wrk-r2', isError: true })
+        ])
+      })
+    )
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]?.sourceSubagent).toMatchObject({
+      subagentRunId: expect.any(String),
+      role: 'explorer',
+      workerId: expect.any(String)
+    })
+    expect(approvals[0]?.toolCallId).toContain(
+      `del-parent::worker:${approvals[0]?.sourceSubagent?.workerId}:`
+    )
 
     // Parent's own Read of note.txt is NOT blocked by the subagent worker's denial cache.
     const parentRead = await registry.execute(
@@ -505,9 +763,150 @@ describe('createWorkspaceTools', () => {
     )
     expect(parentRead.result.isError).toBe(false)
     expect(parentRead.result.output).toBe('secret-note\n')
-    expect(approvalCallIds).toHaveLength(2)
-    expect(approvalCallIds[1]).toBe('parent-read-1')
-    expect(observedTaints).toEqual([])
+    expect(approvals).toHaveLength(2)
+    expect(approvals[1]?.sourceSubagent).toBeUndefined()
+    expect(approvals[1]?.toolCallId).toBe('parent-read-1')
+    // RunCode reports its final taint even when permission was denied before the read.
+    expect(observedTaints).toEqual([{ privateDataRead: false, untrustedExternalIngested: false }])
+  })
+
+  it.each([
+    { first: 'RunCode', reviewer: 'classifier', prompts: 0 },
+    { first: 'Write', reviewer: 'classifier', prompts: 0 },
+    { first: 'Write', reviewer: 'human', prompts: 1 }
+  ])(
+    'user retries a $reviewer denial from $first when switching tool paths, then no second review runs',
+    async ({ first, reviewer, prompts }) => {
+      const cwd = await createTemporaryWorkspace('mico-code-review-denials-')
+      const classifyPermission = vi
+        .fn<ClassifyPermissionFn>()
+        .mockResolvedValueOnce(
+          reviewer === 'classifier'
+            ? { decision: 'deny', reason: 'Outside the requested task.' }
+            : { decision: 'escalate' }
+        )
+        .mockResolvedValue({ decision: 'escalate', reason: 'Reviewer unavailable.' })
+      const requestApproval = vi.fn<() => Promise<boolean>>().mockResolvedValue(false)
+      const registry = createWorkspaceTools(cwd, {
+        approvalMode: 'auto',
+        classifyPermission,
+        requestApproval
+      })
+      const signal = new AbortController().signal
+      const write = { toolName: 'Write', input: { file_path: 'package.json', content: '{}' } }
+      const script = {
+        toolName: 'RunCode',
+        input: { code: "await tools.write({ file_path: 'package.json', content: '{}' });" }
+      }
+      const calls = first === 'RunCode' ? [script, write, script] : [write, script]
+      for (const [index, call] of calls.entries()) {
+        const execution = await registry.execute(
+          { ...call, toolCallId: `attempt-${index}` },
+          signal
+        )
+        expect(execution.result.isError).toBe(true)
+      }
+      expect(classifyPermission).toHaveBeenCalledOnce()
+      expect(requestApproval).toHaveBeenCalledTimes(prompts)
+      await expect(readFile(join(cwd, 'package.json'), 'utf8')).rejects.toMatchObject({
+        code: 'ENOENT'
+      })
+    }
+  )
+
+  it('user excludes SpawnAgent when keeping WaitAgents, then Code Mode cannot start workers', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-scope-')
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Unexpected worker.')] })
+    const registry = createWorkspaceTools(cwd, {
+      excludeTools: ['SpawnAgent'],
+      subagents: { provider },
+      codeMode: { loadout: 'code-only' }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-filtered',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            if (typeof agents.spawn === 'function') {
+              await agents.spawn({ role: 'explorer', task: 'Inspect the workspace' });
+            }
+            const declarations = await api();
+            return [typeof agents.spawn, typeof agents.wait, declarations.includes('function spawn(')];
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(provider.getState().callCount).toBe(0)
+    expect(execution.result.isError).toBe(false)
+    expect(JSON.parse(execution.result.output)).toEqual(['undefined', 'function', false])
+  })
+
+  it('user denies SpawnAgent when called through agents.spawn, then no worker starts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-denial-')
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Unexpected worker.')] })
+    const approvals: string[] = []
+    const registry = createWorkspaceTools(cwd, {
+      subagents: { provider },
+      interceptors: {
+        beforeToolCall({ toolName }) {
+          if (toolName === 'SpawnAgent') return { action: 'ask', reason: 'Confirm delegation.' }
+          return undefined
+        }
+      },
+      requestApproval: async (request) => {
+        approvals.push(request.toolName)
+        return false
+      }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-denied',
+        toolName: 'RunCode',
+        input: { code: "return await agents.spawn({ role: 'explorer', task: 'Review files' });" }
+      },
+      new AbortController().signal
+    )
+    expect(approvals).toEqual(['SpawnAgent'])
+    expect(provider.getState().callCount).toBe(0)
+    expect(execution.trace.errorKind).toBe('denied')
+  })
+
+  it('user approves a Code Mode write when a hook changes it on replay, then neither version runs', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-approval-binding-')
+    const events: CodeModeExecutionEvent[] = []
+    let approved = false
+    const registry = createWorkspaceTools(cwd, {
+      codeMode: { onCodeModeEvent: (event) => events.push(event) },
+      interceptors: {
+        beforeToolCall({ toolName, input }) {
+          if (toolName === 'Write' && approved) {
+            return { action: 'modify', input: { ...input, content: 'changed' } }
+          }
+          return undefined
+        }
+      },
+      requestApproval: async (request) => {
+        approved = request.input.content === 'reviewed'
+        return approved
+      }
+    })
+    const execution = await registry.execute(
+      {
+        toolCallId: 'cm-hook-change',
+        toolName: 'RunCode',
+        input: { code: "await tools.write({ file_path: 'note.txt', content: 'reviewed' });" }
+      },
+      new AbortController().signal
+    )
+    expect(approved).toBe(true)
+    expect(execution.result.isError).toBe(true)
+    await expect(readFile(join(cwd, 'note.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    const statuses = events.flatMap((event) =>
+      event.type === 'inner_call' ? [event.call.status] : []
+    )
+    expect(statuses).toEqual(['running', 'blocked'])
   })
 
   it('user runs RunCode with a write requiring approval when approvalReplay is enabled, then VM pauses prompts replays and commits store', async () => {
@@ -515,6 +914,7 @@ describe('createWorkspaceTools', () => {
     await writeFile(join(cwd, 'input.txt'), 'seed-value\n', 'utf8')
     const events: CodeModeExecutionEvent[] = []
     const promptedTools: string[] = []
+    const promptedIds: string[] = []
     let readExecutions = 0
     let writeExecutions = 0
     let fileExistsAtPrompt = false
@@ -539,6 +939,7 @@ describe('createWorkspaceTools', () => {
       },
       requestApproval: async (request) => {
         promptedTools.push(request.toolName)
+        promptedIds.push(request.toolCallId)
         storeValueAtPrompt = await testStore.get('phase')
         try {
           await readFile(join(cwd, 'out.txt'), 'utf8')
@@ -568,6 +969,17 @@ describe('createWorkspaceTools', () => {
 
     expect(execution.result.isError).toBe(false)
     expect(promptedTools).toEqual(['Write'])
+    const calls = events.flatMap((event) => (event.type === 'inner_call' ? [event.call] : []))
+    expect(
+      calls
+        .filter((call) => call.toolName === 'Write' && call.status === 'completed')
+        .map((call) => call.toolCallId)
+    ).toEqual(promptedIds)
+    const readId = calls.find(
+      (call) => call.toolName === 'Read' && call.status === 'completed'
+    )?.toolCallId
+    expect(calls.find((call) => call.toolName === 'Read' && call.replayed)?.toolCallId).toBe(readId)
+    expect(promptedIds).not.toContain(readId)
     expect(fileExistsAtPrompt).toBe(false)
     expect(storeValueAtPrompt).toBeUndefined()
     expect(readExecutions).toBe(1)

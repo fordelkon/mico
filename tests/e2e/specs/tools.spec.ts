@@ -21,6 +21,12 @@ test('user reviews an extracted skill when a check passes, then only approval cr
 }) => {
   const page = app.window
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  // Sandboxed hosts can run node --test without prompting. Require the same review on every host.
+  await page.getByRole('button', { name: 'Permissions', exact: true }).click()
+  const skipPrompts = page.getByRole('switch', { name: 'Skip prompts for routine checks' })
+  await skipPrompts.click()
+  await expect(skipPrompts).not.toBeChecked()
+  await expect(skipPrompts).toBeEnabled()
   await page.getByRole('button', { name: 'Skills', exact: true }).click()
   const toggle = page
     .getByRole('region', { name: 'Invocation & trust policy' })
@@ -229,7 +235,7 @@ test('user edits a file when the provider temporarily fails, then recovery prese
   await disableVerificationGate(app.window)
   await selectWorkspace(app)
   await app.window.getByRole('button', { name: /^Tool permissions:/ }).click()
-  await app.window.getByRole('menuitemradio', { name: 'Auto-edit' }).click()
+  await app.window.getByRole('menuitemradio', { name: 'Auto', exact: true }).click()
   provider.enqueue({
     type: 'tool',
     name: 'Read',
@@ -291,7 +297,7 @@ test('user asks for a file when a workspace is selected, then the file and tool 
   await expect(app.window.getByRole('button', { name: /^Workspace: project/ })).toBeVisible()
   await expect(app.window.getByRole('textbox', { name: 'Search workspaces' })).toBeHidden()
   await app.window.getByRole('button', { name: /^Tool permissions:/ }).click()
-  await app.window.getByRole('menuitemradio', { name: 'Auto-edit' }).click()
+  await app.window.getByRole('menuitemradio', { name: 'Auto', exact: true }).click()
 
   const write = provider.enqueue({
     type: 'tool',

@@ -2,14 +2,10 @@ import type { ToolBatchRequest, ToolCall, ToolExecution, ToolExecutionPort } fro
 import type { ChatProviderTool, JsonObject } from '@mico/ai-providers'
 import {
   attenuateApprovalMode,
-  attenuatePermissionMode,
   attenuateSandboxMode,
   hasMutatingSubagentTool,
-  type ApprovalGrantRequest,
   type ApprovalMode,
   type McpToolAnnotations,
-  type PermissionMode,
-  type PermissionSessionRule,
   type SandboxMode,
   type SubagentMcpGate,
   type SubagentProfile
@@ -17,16 +13,13 @@ import {
 import * as z from 'zod'
 import type { TurnObservations } from '../../context/observations'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
-import type { ToolApprovalRequest } from '../../governance/policy/types'
-import type { CodeModeStepApprovalOutcome } from '../../governance/sandbox/code-mode'
 import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
-import type { CodeModeToolDescriptor } from '../../ports/code-mode'
-import { createRunCodeTool } from '../../tools/code-mode/run-code-tool'
+import { createRunCodeTool, createStepApprovalBridge } from '../../tools/code-mode/run-code-tool'
 import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
 import { executeToolBatch } from '../../tools/execution/batch'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import { createNestedToolCallRunner } from '../../tools/execution/nested-runner'
-import { computeMcpToolSchemaDigest, type McpTool } from '../../tools/mcp-tools'
+import { buildMcpCodeModeDescriptors, type McpTool } from '../../tools/mcp-tools'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { composeRegistryInterceptors, type ToolRegistry } from '../../tools/registry'
 import { spillOversizedTextToCas } from './budget-guard'
@@ -40,13 +33,6 @@ const McpCallArgsSchema = z.object({
   tool: z.string().min(1)
 })
 
-type ApprovedChildStepDecisionDraft = {
-  approved: true
-  modifiedInput?: JsonObject
-  sessionRule?: PermissionSessionRule
-  grant?: ApprovalGrantRequest
-}
-
 interface ChildDispatchOptions {
   readonly runId: string
   readonly workerId: string
@@ -56,7 +42,6 @@ interface ChildDispatchOptions {
   readonly parentRegistry: ToolRegistry
   readonly createChildRegistry?: (request: ChildRegistryBuildRequest) => ToolRegistry
   readonly allowedTools: readonly string[]
-  readonly permissionMode: PermissionMode
   readonly approvalMode: ApprovalMode
   readonly sandboxMode: SandboxMode
   readonly cwd?: string
@@ -84,7 +69,6 @@ interface ChildDispatcherHandle {
   readonly port: ToolExecutionPort
   readonly definitions: readonly ChatProviderTool[]
   readonly historyBudgets: ReadonlyMap<string, number>
-  readonly effectivePermissionMode: PermissionMode
   readonly effectiveApprovalMode: ApprovalMode
   readonly effectiveSandboxMode: SandboxMode
 }
@@ -258,10 +242,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     options.parentRegistry.approvalMode,
     options.dontAsk === true ? 'dont-ask' : options.approvalMode
   )
-  const effectivePermissionMode = attenuatePermissionMode(
-    options.parentRegistry.permissionMode,
-    options.permissionMode
-  )
 
   const mcpGate = options.profile.mcpGate
   const mcpGatePredicate =
@@ -314,7 +294,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
         role: options.profile.id,
         parentToolCallId: options.parentToolCallId,
         allowedTools: options.allowedTools,
-        permissionMode: effectivePermissionMode,
         approvalMode: effectiveApprovalMode,
         sandboxMode: effectiveSandboxMode,
         profile: options.profile,
@@ -324,10 +303,10 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
       })
     : options.parentRegistry.createAttenuatedChild(options.allowedTools, {
         cwd: options.cwd,
-        permissionMode: effectivePermissionMode,
         approvalMode: effectiveApprovalMode,
         sandboxMode: effectiveSandboxMode,
         mcpGate: mcpGatePredicate,
+        subagentRunId: options.runId,
         workerId: options.workerId,
         role: options.profile.id,
         parentToolCallId: options.parentToolCallId,
@@ -345,29 +324,12 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   }
   if (allowedSet.has('RunCode')) {
     const childInnerToolNames = options.allowedTools.filter((name) => name !== 'RunCode')
-    const childInnerRegistry = initialRegistry.withActiveTools(childInnerToolNames)
-    const childMcpDescriptors: CodeModeToolDescriptor[] =
-      allowedSet.has('CallMcpTool') && options.mcpToolCatalog
-        ? options.mcpToolCatalog
-            .filter((tool) => !mcpGatePredicate || mcpGatePredicate(tool.serverId, tool.name))
-            .map((tool) => ({
-              name: `${tool.serverName}:${tool.name}`,
-              namespace: 'mcp',
-              method: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-              readOnly: tool.annotations?.readOnlyHint,
-              destructive: tool.annotations?.destructiveHint,
-              idempotent: tool.annotations?.idempotentHint,
-              openWorld: tool.annotations?.openWorldHint,
-              mcp: {
-                serverId: tool.serverId,
-                serverName: tool.serverName,
-                toolName: tool.name,
-                schemaDigest: computeMcpToolSchemaDigest(tool)
-              }
-            }))
-        : []
+    const childInnerRegistry = initialRegistry.withActiveTools(childInnerToolNames, [
+      ...workerBoundByName.values()
+    ])
+    const childMcpDescriptors = allowedSet.has('CallMcpTool')
+      ? buildMcpCodeModeDescriptors(options.mcpToolCatalog, mcpGatePredicate)
+      : []
     const childRunner = createNestedToolCallRunner({
       dispatch: {
         listDescriptors: () => [...childInnerRegistry.codeModeDescriptors, ...childMcpDescriptors],
@@ -416,40 +378,7 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
           onSpillObservation: childSpillHook,
           requestStepApproval: options.dontAsk
             ? undefined
-            : async (req, signal): Promise<CodeModeStepApprovalOutcome> => {
-                const approvalReq: ToolApprovalRequest = req.preflight?.request
-                  ? {
-                      ...req.preflight.request,
-                      reason: req.step.reason ?? req.preflight.request.reason
-                    }
-                  : {
-                      toolCallId: `cm-step-${req.step.seq}`,
-                      toolName:
-                        req.step.request.kind === 'tool' ? req.step.request.toolName : 'RunCode',
-                      input: req.step.request.kind === 'tool' ? req.step.request.args : {},
-                      cwd: childInnerRegistry.cwd,
-                      reason: req.step.reason ?? 'Subagent Code Mode step requires approval.'
-                    }
-                const outcome = await childInnerRegistry.promptApproval(approvalReq, signal)
-                if (outcome === null || outcome === false) return { approved: false }
-                if (outcome === true) return { approved: true }
-                if (!outcome.approved) {
-                  return outcome.feedback !== undefined
-                    ? { approved: false, feedback: outcome.feedback }
-                    : { approved: false }
-                }
-                const approvedDecision: ApprovedChildStepDecisionDraft = { approved: true }
-                if (outcome.modifiedInput !== undefined) {
-                  approvedDecision.modifiedInput = outcome.modifiedInput
-                }
-                if (outcome.sessionRule !== undefined) {
-                  approvedDecision.sessionRule = outcome.sessionRule
-                }
-                if (outcome.grant !== undefined) {
-                  approvedDecision.grant = outcome.grant
-                }
-                return approvedDecision
-              }
+            : createStepApprovalBridge(childInnerRegistry)
         })
       )
     )
@@ -462,46 +391,28 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     }
   }
 
-  const primaryOverrides: RegisteredAgentTool[] = [...baseToolOverrides]
+  const primaryOverrides: RegisteredAgentTool[] = []
   const extraOnlyTools: RegisteredAgentTool[] = []
   const extraOnlyNames = new Set<string>()
   for (const [name, tool] of workerBoundByName.entries()) {
     if (parentDefNames.has(name) && !options.createChildRegistry) {
       primaryOverrides.push(tool)
-    } else if (
-      options.createChildRegistry &&
-      initialRegistry.definitions.some((d) => d.name === name)
-    ) {
-      extraOnlyTools.push(tool)
-      extraOnlyNames.add(name)
     } else {
       extraOnlyTools.push(tool)
       extraOnlyNames.add(name)
     }
   }
 
+  // Rebinding a worker's tools must retain its denial cache and session rules across
+  // direct calls and RunCode. Only a new worker receives a fresh approval scope.
   const primaryRegistry =
-    !options.createChildRegistry && primaryOverrides.length > baseToolOverrides.length
-      ? options.parentRegistry.createAttenuatedChild(options.allowedTools, {
-          cwd: options.cwd,
-          permissionMode: effectivePermissionMode,
-          approvalMode: effectiveApprovalMode,
-          sandboxMode: effectiveSandboxMode,
-          mcpGate: mcpGatePredicate,
-          workerId: options.workerId,
-          role: options.profile.id,
-          parentToolCallId: options.parentToolCallId,
-          interceptors: composedChildInterceptors,
-          toolOverrides: primaryOverrides,
-          dontAsk: options.dontAsk,
-          disableAutoClassifier: options.disableAutoClassifier
-        })
+    primaryOverrides.length > 0
+      ? initialRegistry.withActiveTools(options.allowedTools, primaryOverrides)
       : initialRegistry
 
   const extraRegistry =
     extraOnlyTools.length > 0
       ? primaryRegistry.createBoundRegistry(extraOnlyTools, {
-          permissionMode: effectivePermissionMode,
           approvalMode: effectiveApprovalMode,
           sandboxMode: effectiveSandboxMode,
           dontAsk: options.dontAsk,
@@ -673,7 +584,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     port,
     definitions,
     historyBudgets,
-    effectivePermissionMode,
     effectiveApprovalMode,
     effectiveSandboxMode
   }

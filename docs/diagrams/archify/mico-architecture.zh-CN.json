@@ -24,18 +24,18 @@
           "session_store",
           "sqlite_store"
         ],
-        "note": "主进程打开两个数据库。会话日志记录每次尝试和工具结果，Models 单独保存服务商设置。"
+        "note": "主进程打开 sessions.db、memory.db、catalog.db 和 providers.db，各自维护迁移。"
       },
       {
         "id": "execution",
         "label": "模型与工具",
         "focus": ["desktop_host", "coding_agent", "agent_core", "ai_providers", "host_services"],
-        "note": "桌面回合直接调用模型循环。打开编程代理图查看工具权限，或打开模型服务图了解协议。"
+        "note": "桌面与无界面回合共用 CodingAgent。打开执行图可比较存储和审批策略。"
       }
     ],
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "entries": {
@@ -69,19 +69,14 @@
       "explanation": "渲染进程使用共享的 React 组件和 Ink 基础组件。UI 包独立于应用代码。",
       "sources": [
         {
+          "path": "src/renderer/App.tsx",
+          "line": 379,
+          "end_line": 383
+        },
+        {
           "path": "packages/ui/src/index.ts",
           "line": 1,
-          "end_line": 14
-        },
-        {
-          "path": "src/renderer/App.tsx",
-          "line": 189,
-          "end_line": 200
-        },
-        {
-          "path": "scripts/lint/architecture.mjs",
-          "line": 8,
-          "end_line": 18
+          "end_line": 5
         }
       ]
     },
@@ -89,26 +84,26 @@
       "id": "renderer_ui",
       "type": "frontend",
       "label": "React 工作区",
-      "sublabel": "App · ChatMain · AppSidebar",
+      "sublabel": "对话 · 侧栏 · 状态库",
       "tag": "src/renderer",
       "pos": [446, 66],
       "size": [276, 72],
       "explanation": "App 让侧栏与当前聊天共用工作区状态，并向聊天组件提供会话、审批和导航操作。",
       "sources": [
         {
+          "path": "src/renderer/App.tsx",
+          "line": 79,
+          "end_line": 88
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 291,
+          "end_line": 335
+        },
+        {
           "path": "src/renderer/main.tsx",
-          "line": 7,
-          "end_line": 15
-        },
-        {
-          "path": "src/renderer/App.tsx",
-          "line": 18,
-          "end_line": 31
-        },
-        {
-          "path": "src/renderer/App.tsx",
-          "line": 139,
-          "end_line": 186
+          "line": 33,
+          "end_line": 36
         }
       ]
     },
@@ -116,26 +111,26 @@
       "id": "chat_runtime",
       "type": "frontend",
       "label": "聊天会话",
-      "sublabel": "ElectronChatTransport",
+      "sublabel": "@renderer/api · ChatAPI",
       "tag": "hooks/chat",
       "pos": [842, 66],
       "size": [276, 72],
-      "explanation": "工作区协调导航和发送。传输层先注册回合监听器，按请求 ID 过滤事件，再通过桌面 API 调用 startTurn。",
+      "explanation": "传输层经渲染端 API 获取 ChatAPI，在 startTurn 前订阅，再按请求 ID 筛选事件。",
       "sources": [
         {
-          "path": "src/renderer/hooks/chat/use-chat-workspace.ts",
-          "line": 61,
-          "end_line": 80
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 215
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 185,
-          "end_line": 224
+          "line": 320,
+          "end_line": 325
         },
         {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 268,
-          "end_line": 296
+          "path": "src/renderer/api/desktop-client.ts",
+          "line": 13,
+          "end_line": 30
         }
       ]
     },
@@ -147,22 +142,22 @@
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "开发时，静态检查会核对进程间导入和包内依赖。例如，共享的重放和传输代码不能导入协议适配器。",
+      "explanation": "Lint 检查六个工作区包的依赖方向。渲染端产品代码仅通过 API 层访问 window.api。",
       "sources": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 8,
-          "end_line": 18
+          "line": 16,
+          "end_line": 26
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 48,
-          "end_line": 59
+          "line": 443,
+          "end_line": 447
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 82,
-          "end_line": 94
+          "line": 464,
+          "end_line": 477
         }
       ]
     },
@@ -170,26 +165,26 @@
       "id": "shared_contracts",
       "type": "messagebus",
       "label": "共享 IPC 契约",
-      "sublabel": "ipcManifest · Zod 校验",
+      "sublabel": "ipcManifest · @mico/protocol",
       "tag": "src/shared",
       "pos": [446, 236],
       "size": [276, 72],
-      "explanation": "清单将 API 方法映射到通道。主进程用共享结构解析请求、响应和推送事件。预加载脚本运行时只需要清单。",
+      "explanation": "共享契约把通道与主进程使用的校验规则配对。渲染和预加载层使用不依赖 Zod 的协议入口。",
       "sources": [
         {
           "path": "src/shared/IpcChannel.ts",
-          "line": 126,
-          "end_line": 149
+          "line": 67,
+          "end_line": 74
         },
         {
           "path": "src/shared/ipc/contracts.ts",
-          "line": 127,
-          "end_line": 149
+          "line": 288,
+          "end_line": 299
         },
         {
-          "path": "src/shared/ipc/contracts.ts",
-          "line": 262,
-          "end_line": 274
+          "path": "src/preload/desktop-api.ts",
+          "line": 1,
+          "end_line": 2
         }
       ]
     },
@@ -197,26 +192,26 @@
       "id": "preload_bridge",
       "type": "security",
       "label": "隔离预加载",
-      "sublabel": "createDesktopApi · contextBridge",
+      "sublabel": "IpcResult · window.api",
       "tag": "src/preload",
       "pos": [842, 236],
       "size": [276, 72],
-      "explanation": "预加载脚本将指定的方法和订阅映射到 Electron IPC。隔离的渲染进程通过 window.api 访问 chat、sessions、providers 等接口。",
+      "explanation": "隔离桥接层为具名调用解包 IpcResult，每个推送通道复用一个原生监听器。",
       "sources": [
         {
+          "path": "src/preload/desktop-api.ts",
+          "line": 71,
+          "end_line": 101
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 113,
+          "end_line": 136
+        },
+        {
           "path": "src/preload/index.ts",
-          "line": 1,
-          "end_line": 15
-        },
-        {
-          "path": "src/preload/desktop-api.ts",
-          "line": 44,
-          "end_line": 76
-        },
-        {
-          "path": "src/preload/desktop-api.ts",
-          "line": 106,
-          "end_line": 133
+          "line": 5,
+          "end_line": 9
         }
       ]
     },
@@ -224,26 +219,26 @@
       "id": "desktop_shell",
       "type": "backend",
       "label": "窗口与生命周期",
-      "sublabel": "MainWindow · SystemTray",
+      "sublabel": "PathRegistry · LIFO",
       "tag": "src/main/desktop",
       "pos": [50, 420],
       "size": [276, 72],
-      "explanation": "主进程先打开本地存储并标记中断的运行，再创建窗口。退出时停止接收新请求，启动 MCP 关闭流程，保存服务商草稿，等待代理收尾后关闭存储。",
+      "explanation": "主进程在创建窗口前恢复中断记录。退出时等待回合收尾，再按注册的逆序释放资源。",
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 38,
-          "end_line": 90
+          "line": 172,
+          "end_line": 187
         },
         {
           "path": "src/main/main.ts",
-          "line": 195,
-          "end_line": 222
+          "line": 228,
+          "end_line": 235
         },
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 437,
-          "end_line": 454
+          "path": "src/main/main.ts",
+          "line": 359,
+          "end_line": 379
         }
       ]
     },
@@ -251,26 +246,26 @@
       "id": "desktop_host",
       "type": "backend",
       "label": "会话宿主",
-      "sublabel": "SessionHost · ToolApprovals",
+      "sublabel": "SessionHost · 授权 · 子智能体",
       "tag": "src/main/ai/session",
       "pos": [446, 420],
       "size": [276, 72],
-      "explanation": "宿主创建 SQLite 会话存储，连同按窗口区分的审批回调注入 CodingAgent。IPC 将执行请求交给代理，通过会话存储读取历史。",
+      "explanation": "SessionHost 注入 SQLite 运行时和窗口审批回调，并协调持久授权与子智能体事件。",
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 43,
-          "end_line": 83
+          "line": 358,
+          "end_line": 381
         },
         {
-          "path": "src/main/main.ts",
-          "line": 57,
-          "end_line": 75
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 435,
+          "end_line": 456
         },
         {
-          "path": "src/main/ipc/register.ts",
-          "line": 208,
-          "end_line": 262
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 697,
+          "end_line": 719
         }
       ],
       "drilldowns": [
@@ -290,22 +285,22 @@
       "emphasis": true,
       "pos": [842, 420],
       "size": [276, 72],
-      "explanation": "主进程解析输入前会核对页面框架、网址和窗口，将回合绑定到发送窗口，并在投递前校验事件。发送方失效时，取消该窗口的任务。",
+      "explanation": "主进程校验发送方与请求。对话处理器先挂接子智能体事件，再连接回合流并启动请求。",
       "sources": [
         {
-          "path": "src/main/ipc/register.ts",
-          "line": 134,
-          "end_line": 158
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 64,
+          "end_line": 90
         },
         {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 45,
-          "end_line": 78
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
         },
         {
           "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 24,
-          "end_line": 56
+          "line": 149,
+          "end_line": 179
         }
       ]
     },
@@ -320,19 +315,19 @@
       "explanation": "回合句柄记录已接收的模型步骤、工具启动及每项结果。已启动的操作若结果未知，恢复流程会拒绝重试。",
       "sources": [
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 431,
-          "end_line": 475
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 81,
-          "end_line": 111
+          "line": 398,
+          "end_line": 417
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 245,
-          "end_line": 267
+          "line": 489,
+          "end_line": 497
         }
       ],
       "drilldowns": [
@@ -346,27 +341,34 @@
     {
       "id": "sqlite_store",
       "type": "database",
-      "label": "独立 SQLite 数据库",
-      "sublabel": "SessionDatabase · ProviderDatabase",
+      "label": "四个 SQLite 数据库",
+      "sublabel": "会话 · 记忆 · 目录 · 模型",
       "tag": "src/main/data",
       "pos": [446, 584],
       "size": [276, 72],
-      "explanation": "会话历史和模型目录分别存放在桌面数据目录下的两个数据库，各自维护迁移记录。",
+      "explanation": "主进程打开 sessions.db、memory.db、catalog.db 和 providers.db，各自维护迁移。",
       "sources": [
         {
-          "path": "src/main/data/sessions/database.ts",
-          "line": 14,
-          "end_line": 53
+          "path": "src/main/main.ts",
+          "line": 80,
+          "end_line": 91
         },
         {
-          "path": "src/main/data/providers/database.ts",
-          "line": 18,
-          "end_line": 63
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 125
         },
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 75,
-          "end_line": 100
+          "line": 225,
+          "end_line": 234
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.zh-CN.html",
+          "label": "查看恢复流程",
+          "diagram_type": "workflow"
         }
       ]
     },
@@ -382,18 +384,18 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 40,
-          "end_line": 75
-        },
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 266,
-          "end_line": 285
+          "line": 118,
+          "end_line": 154
         },
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 75,
-          "end_line": 139
+          "line": 225,
+          "end_line": 234
+        },
+        {
+          "path": "src/main/ipc/register.ts",
+          "line": 86,
+          "end_line": 106
         }
       ]
     },
@@ -401,7 +403,7 @@
       "id": "coding_agent",
       "type": "backend",
       "label": "@mico/coding-agent",
-      "sublabel": "L4 · 桌面回合持久化",
+      "sublabel": "CodingAgent · TurnExecutor",
       "tag": "packages/coding-agent",
       "emphasis": true,
       "pos": [50, 768],
@@ -423,22 +425,22 @@
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "TurnExecutor 使用日志、工作区工具和上下文快照执行已获准的回合。无头的最小入口和工作区入口则使用 AgentController。两条路径共用模型循环。",
+      "explanation": "CodingAgent 核对预算，并通过注入的存储开启回合。两种宿主配置共用一个循环。",
       "sources": [
         {
+          "path": "src/main/ai/session/agent-policy.ts",
+          "line": 256,
+          "end_line": 282
+        },
+        {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 183,
-          "end_line": 235
+          "line": 690,
+          "end_line": 719
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 281,
-          "end_line": 302
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 364,
-          "end_line": 396
+          "line": 734,
+          "end_line": 753
         }
       ]
     },
@@ -446,26 +448,21 @@
       "id": "agent_core",
       "type": "backend",
       "label": "@mico/agent-core",
-      "sublabel": "L1 · 模型循环与控制器",
+      "sublabel": "L1 · 模型循环与重试",
       "tag": "packages/agent-core",
       "pos": [446, 768],
       "size": [276, 72],
-      "explanation": "循环收集服务商返回的事件。接入日志时先记录已接收的步骤，再通过 ToolExecutionPort 分发符合条件的调用。AgentController 为无头运行提供历史和队列。",
+      "explanation": "循环通过传入的日志接口记录已接受的步骤，再由 ToolExecutionPort 分派符合条件的调用。",
       "sources": [
         {
-          "path": "packages/agent-core/src/contracts.ts",
-          "line": 46,
-          "end_line": 57
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 176,
-          "end_line": 211
-        },
-        {
-          "path": "packages/agent-core/src/agent-controller.ts",
-          "line": 477,
-          "end_line": 540
+          "line": 195,
+          "end_line": 230
         }
       ]
     },
@@ -481,18 +478,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 21,
-          "end_line": 67
+          "line": 27,
+          "end_line": 40
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 52,
+          "end_line": 58
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 59,
-          "end_line": 92
-        },
-        {
-          "path": "packages/ai-providers/src/transport/request-context.ts",
-          "line": 1,
-          "end_line": 19
+          "line": 259,
+          "end_line": 329
         }
       ],
       "drilldowns": [
@@ -539,35 +536,95 @@
       "from": "renderer_ui",
       "to": "ui_library",
       "label": "组件",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 79,
+          "end_line": 88
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 379,
+          "end_line": 383
+        }
+      ]
     },
     {
       "id": "ui-to-chat-runtime",
       "from": "renderer_ui",
       "to": "chat_runtime",
       "label": "会话状态",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 79,
+          "end_line": 88
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 215
+        }
+      ]
     },
     {
       "id": "runtime-to-preload",
       "from": "chat_runtime",
       "to": "preload_bridge",
       "label": "window.api",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/renderer/api/desktop-client.ts",
+          "line": 13,
+          "end_line": 30
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 320,
+          "end_line": 325
+        }
+      ]
     },
     {
       "id": "preload-reads-manifest",
       "from": "preload_bridge",
       "to": "shared_contracts",
       "label": "通道清单",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 71,
+          "end_line": 101
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 67,
+          "end_line": 74
+        }
+      ]
     },
     {
       "id": "preload-to-ipc-gate",
       "from": "preload_bridge",
       "to": "ipc_gate",
       "label": "chat:start-turn",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 120,
+          "end_line": 124
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        }
+      ]
     },
     {
       "id": "ipc-validates-contracts",
@@ -576,14 +633,33 @@
       "label": "校验",
       "variant": "dashed",
       "fromSide": "top",
-      "toSide": "bottom"
+      "toSide": "bottom",
+      "citations": [
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 64,
+          "end_line": 90
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 67,
+          "end_line": 74
+        }
+      ]
     },
     {
       "id": "ipc-to-desktop-host",
       "from": "ipc_gate",
       "to": "desktop_host",
       "label": "绑定窗口",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 72
+        }
+      ]
     },
     {
       "id": "host-composes-services",
@@ -591,7 +667,19 @@
       "to": "host_services",
       "label": "模型、记忆、MCP",
       "fromSide": "bottom",
-      "toSide": "top"
+      "toSide": "top",
+      "citations": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 358,
+          "end_line": 378
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 154
+        }
+      ]
     },
     {
       "id": "ipc-desktop-controls",
@@ -599,31 +687,91 @@
       "to": "desktop_shell",
       "label": "窗口控制",
       "fromSide": "top",
-      "toSide": "top"
+      "toSide": "top",
+      "citations": [
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 64,
+          "end_line": 90
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 172,
+          "end_line": 187
+        }
+      ]
     },
     {
       "id": "ipc-workspace",
       "from": "ipc_gate",
       "to": "host_services",
-      "label": "设置"
+      "label": "设置",
+      "citations": [
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 64,
+          "end_line": 90
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 154
+        }
+      ]
     },
     {
       "id": "host-persists-sessions",
       "from": "desktop_host",
       "to": "session_store",
-      "label": "注入存储"
+      "label": "注入存储",
+      "citations": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 358,
+          "end_line": 378
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
+        }
+      ]
     },
     {
       "id": "session-database",
       "from": "session_store",
       "to": "sqlite_store",
-      "label": "运行事件"
+      "label": "运行事件",
+      "citations": [
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 80,
+          "end_line": 91
+        }
+      ]
     },
     {
       "id": "services-persists-providers",
       "from": "host_services",
       "to": "sqlite_store",
-      "label": "模型目录"
+      "label": "设置与索引",
+      "citations": [
+        {
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 154
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 80,
+          "end_line": 91
+        }
+      ]
     },
     {
       "id": "host-drives-coding-agent",
@@ -632,35 +780,94 @@
       "label": "startTurn",
       "variant": "emphasis",
       "fromSide": "left",
-      "toSide": "right"
+      "toSide": "right",
+      "citations": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 435,
+          "end_line": 457
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 61,
+          "end_line": 64
+        }
+      ]
     },
     {
       "id": "coding-agent-to-core",
       "from": "coding_agent",
       "to": "agent_core",
       "label": "runModelLoop",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 734,
+          "end_line": 753
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        }
+      ]
     },
     {
       "id": "core-to-providers",
       "from": "agent_core",
       "to": "ai_providers",
       "label": "响应流",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 93,
+          "end_line": 103
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-step-retry.ts",
+          "line": 98
+        }
+      ]
     },
     {
       "id": "services-caches-providers",
       "from": "host_services",
       "to": "ai_providers",
       "label": "缓存或列举",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 232,
+          "end_line": 234
+        },
+        {
+          "path": "src/main/ai/models/provider-cache.ts",
+          "line": 25,
+          "end_line": 34
+        }
+      ]
     },
     {
       "id": "lint-guards-processes",
       "from": "arch_lint",
       "to": "shared_contracts",
       "label": "进程规则",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 16,
+          "end_line": 26
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 67,
+          "end_line": 74
+        }
+      ]
     },
     {
       "id": "lint-guards-dag",
@@ -669,21 +876,57 @@
       "label": "包依赖规则",
       "variant": "security",
       "fromSide": "left",
-      "toSide": "left"
+      "toSide": "left",
+      "citations": [
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 16,
+          "end_line": 26
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
+          "line": 357,
+          "end_line": 370
+        }
+      ]
     },
     {
       "id": "ipc-push",
       "from": "ipc_gate",
       "to": "preload_bridge",
       "label": "chat:turn-event",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        },
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 40,
+          "end_line": 64
+        }
+      ]
     },
     {
       "id": "preload-notify",
       "from": "preload_bridge",
       "to": "chat_runtime",
       "label": "onTurnEvent",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 74,
+          "end_line": 92
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 215
+        }
+      ]
     }
   ],
   "cards": [
@@ -707,7 +950,7 @@
       "dot": "violet",
       "title": "追踪模型步骤",
       "items": [
-        "编程代理提供上下文、权限和工具。核心包运行循环，模型服务包负责与配置的端点通信。",
+        "主进程分别确定工作区访问范围和审批模式。CodingAgent 将两者与所选工具和上下文组合。",
         "左侧的导入规则会在静态检查时验证这些边界。"
       ]
     }

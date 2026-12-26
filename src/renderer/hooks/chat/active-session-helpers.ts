@@ -1,7 +1,6 @@
 import type {
   ApprovalMode,
   ModelReasoningCapabilities,
-  PermissionMode,
   SandboxMode,
   SessionExecutionModes,
   ThinkingSelection
@@ -43,8 +42,6 @@ type ChatActiveSessionSlice = {
   sandboxMode: SandboxMode
   approvalMode: ApprovalMode
   setExecutionModes: (patch: Partial<SessionExecutionModes>) => void
-  permissionMode: PermissionMode
-  setPermissionMode: (mode: PermissionMode) => void
   thinkingEffort: ThinkingSelection
   setThinkingEffort: (thinkingEffort: ThinkingSelection) => void
   reasoningCapabilities: ModelReasoningCapabilities | null

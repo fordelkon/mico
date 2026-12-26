@@ -1,12 +1,10 @@
 # @mico/ai-providers
 
-[English](README.md) · [Provider 协议细节](../../docs/architecture/provider-protocols.zh-CN.md) · [分层架构](../../docs/architecture/layered-harness.zh-CN.md) · [交互式架构浏览器](../../docs/diagrams/harness-explorer.html)
+[English](README.md) · [Provider 协议](../../docs/architecture/provider-protocols.zh-CN.md) · [交互图](../../docs/diagrams/mico-ai-providers.zh-CN.html) · [流式处理流程](../../docs/diagrams/mico-provider-stream.zh-CN.html)
 
-Mico 渐进式 Harness 的 Level-0 Provider 基底。将 HTTP/SSE 协议归一化为 AI SDK `UIMessageChunk` 流，将推理保留为一等分片，并统一工具定义、调用与结果传输。
+[包根入口](src/index.ts)导出 `createChatProvider`、`discoverModels` 与 `testChatProvider`。[测试子路径](src/faux-provider.ts)为离线测试提供脚本化响应。适配器处理传输、重放和用量。[模型循环](../agent-core/README.zh-CN.md)负责步骤顺序，[编程代理](../coding-agent/README.zh-CN.md)负责工具授权。
 
-打开 [Provider 架构图](../../docs/diagrams/mico-ai-providers.zh-CN.html)与 [Chat Completions 流图](../../docs/diagrams/mico-provider-stream.zh-CN.html)（[SVG](../../docs/diagrams/mico-provider-stream.zh-CN.svg)）。完整工具传输 JSON 示例、发现解析与测试范例见 [provider-protocols.zh-CN.md](../../docs/architecture/provider-protocols.zh-CN.md)。
-
-![模型发现与对话共用注册表，每次请求通过单一适配器向 agent-core 输出归一化流片段。](../../docs/diagrams/mico-ai-providers.zh-CN.svg)
+![模型发现与对话使用同一注册表，返回与协议无关的数据。](../../docs/diagrams/mico-ai-providers.zh-CN.svg)
 
 ## 快速开始
 
@@ -31,33 +29,26 @@ for await (const chunk of stream) {
 }
 ```
 
+流中产出 [`ProviderStreamPart`](src/contracts.ts)。请将 `provider-finish` 与界面分片分开处理。流提前结束会抛出 `ProviderError('incomplete_stream')`。原生输出超限的结束原因为 `length`。不要派发仍不完整的 `tool-input-delta`。
+
 ## 支持的 Provider
 
-| Provider | 协议 | 模型发现端点 | 发现认证方式 |
+| Provider | 对话端点 | 模型发现 | 适配器 |
 | --- | --- | --- | --- |
-| `openai-responses` | OpenAI Responses API | `/v1/models` | Bearer token |
-| `openai-compatible` | Chat Completions（含 LM Studio） | `/v1/models` | 可选 Bearer token |
-| `anthropic-compatible` | Anthropic Messages | `/v1/models` | `x-api-key` + `anthropic-version`；401 后 Bearer 重试一次 |
-| `ollama` | 原生 `/api/chat` | `/api/tags` | 无 |
+| `openai-responses` | `/v1/responses` | `/v1/models` | [Responses](src/adapters/openai-responses.ts) |
+| `openai-compatible` | `/v1/chat/completions` | `/v1/models` | [Chat Completions](src/adapters/openai-compatible.ts) |
+| `anthropic-compatible` | `/v1/messages` | `/v1/models` | [Messages](src/adapters/anthropic-compatible.ts) |
+| `ollama` | `/api/chat` | `/api/tags` | [Ollama](src/adapters/ollama.ts) |
 
-适配器暴露只读 `provider`/`modelId`（Anthropic 另暴露 `isAdaptiveThinking()`），输出 `reasoning-*`/`text-*` 分片，并在 `provider-finish` 上报归一化 `ProviderUsage`，其中 `inputTokens` 统计**非缓存**输入（字段存在时满足 `inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`）。
+表中路径假定 API 根地址没有版本号。[URL 解析](src/transport/url.ts)保留网关前缀和结尾的版本段。[模型发现](src/discovery.ts)返回去重后的模型 ID、显示名称与可用的限制参数、能力和定价。
 
-- **参数与 Base URL**：通过 `parameters.maxTokens`、`parameters.temperature` 配置模型默认值（流选项优先；OpenAI/Anthropic 思考模式自动省略 `temperature`），Ollama 另支持 `parameters.contextWindow`（`options.num_ctx`）。OpenAI/Anthropic 保留末尾 `/vN` 或补 `/v1`；Ollama 走 `/api/...` 不加 `/v1`；均保留网关路径前缀。
-- **模型发现**：`discoverModels({ provider, baseUrl, apiKey, signal })` 返回修剪去重后的 `{ modelId, displayName }`，透传 `signal`、取消未读响应体，并经 `safeProviderFetch` 将网络/超时映射为 `ProviderError`（`kind: 'transport'`）。
+## 按行为定位源码
 
-## 跨 Provider 重放、缓存与请求协商
+- [注册表](src/provider-registry.ts)关联端点、发现方案、调用 ID 策略和适配器。[工厂](src/create-provider.ts)合并模型默认参数和请求覆盖项，每个流调用一次 [`transformMessages`](src/replay/transform-messages.ts)。
+- [推理选择](src/reasoning.ts)处理已配置的思考力度。[请求协商](src/transport/request-negotiator.ts)在 HTTP 重试成功后记住回退选择。参见[模型参数](../../docs/architecture/provider-protocols.zh-CN.md#模型参数)与[缓存和重放规则](../../docs/architecture/provider-protocols.zh-CN.md#跨-provider-重放与-prompt-caching)。
+- [工具组装](src/streaming/tool-calls.ts)产出完整或无效输入。调用方仍须检查参数与权限。[Provider 错误](src/transport/provider-error.ts)区分限流、配额耗尽和上下文超限。
+- 真实连通性检查使用 [`testChatProvider`](src/testing.ts)，会发送可能计费的请求。[离线测试](../../docs/architecture/provider-protocols.zh-CN.md#确定性仿真-provider)请从 `@mico/ai-providers/testing` 导入 `createFauxChatProvider` 与 `fauxResponse`。
 
-![跨 Provider 重放清洗、预算降压与 Prompt Caching 数据流](../../docs/diagrams/harness/03-replay-dataflow.zh-CN.svg)
+## 验证
 
-- **重放规整**：`createChatProvider` 每次流请求依据 [`provider-registry.ts`](src/provider-registry.ts) 运行一次 [`transformMessages`](src/replay/transform-messages.ts)，不修改输入：为孤儿 `tool-call` 补齐合成错误结果，剥离无配对孤儿 `tool-result`，跨 Provider/模型时剥离异构推理块与续接锚点，确定性清洗调用 ID。Anthropic 保留签名/`redacted_thinking` 并合并相邻 `user`；OpenAI Responses 支持 `previous_response_id` 与按 `output_index` 键控的无状态 `include: ['reasoning.encrypted_content']`；OpenAI-compatible 保留同 Provider `reasoning_content` 并对镜像别名（`reasoning_content`/`reasoning`/`reasoning_text`）去重。
-- **Prompt Caching**：传入 `cacheRetention`（`'none' | 'short' | 'long'`）、`sessionId`、`toolChoice`（`'auto' | 'none'`）。Anthropic 附加 <= 4 个 `cache_control` 断点（`'long'` 附 `ttl: '1h'`）；OpenAI 传递 64 码位哈希 `clampPromptCacheKey`（Responses `'long'` 附 `prompt_cache_retention: '24h'`）；Ollama 在 `toolChoice === 'none'` 时省略 `tools`。非 Ollama 启用缓存时附带无冲突 `x-session-id`。包根导出 `evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`。
-- **工具传输与协商**：仅 `tool-input-available` 可执行（勿执行 `tool-input-delta`）。[`tool-calls.ts`](src/streaming/tool-calls.ts) 在 `tool-input-error` 前修复未转义控制字符/非法转义；原生长度上限干净放弃部分调用（Responses 剥离 `continuation`），提前 EOF 抛 `incomplete_stream`。在 `anthropic-compatible` 上，`thinkingEffort: 'none'` 显式发送 `thinking: { type: 'disabled' }`（仍允许显式 `temperature`；`'default'`/`'auto'`/`undefined` 省略 `thinking`）。遇到 `400`/`422`（排除 `context_overflow`），[`request-negotiator.ts`](src/transport/request-negotiator.ts) 优先执行**单特性隔离试探**（`toolChoiceNone`、`cacheControlTtl`、`cacheControl`、`promptCacheRetention`、`promptCacheKey`、`reasoningEncryptedContent`、`streamOptions`、`thinkingDisabled`）再回退累积剥离——使网关拒绝 `thinkingDisabled` 时不连带禁用 `cacheControl`——Anthropic 自适应 `'xhigh'` 先降 `'high'` 再回退预算模式，降级**仅在重试返回 `2xx` 后**固化。
-
-## 错误分类、完成边界与测试
-
-- **`ProviderError` 与完成边界**：7 种类别（`http`、`rate_limit`、`quota`、`context_overflow`、`transport`、`incomplete_stream`、`provider`），保留 `status`/`retryAfterMs`/`retryAt`，区分 429 `quota` 与可重试 `rate_limit`（含流内 `overloaded_error`），错误体检视限时 1s / 16 KiB 且不保留原始载荷。必须收到原生完成信号（`finish_reason` 而非仅 `[DONE]`、`message_stop`、`response.completed`/`incomplete`、`done: true`）——由无环 [`createChatProvider`](src/create-provider.ts) 工厂实施（包内模块绝不导入 `src/index.ts`）。
-- **连通性与 Faux**：`testChatProvider` 验证完成并返回 `durationMs`（+ 可选 TTFT、`outputTokens`、`tokensPerSecond`）。`createFauxChatProvider`（`fauxResponse`、`fauxText`、`fauxThinking`、`fauxToolCall`、`fauxInvalidToolCall`、`fauxError`、`simulatePromptCache`）输出离线流并保持一致的非缓存 `inputTokens` 记账口径。
-
-## 验证与测试布局
-
-执行 `pnpm --filter @mico/ai-providers test` 与 `pnpm --filter @mico/ai-providers typecheck`。测试位于 `src/__tests__/` 下并镜像源码目录（`adapters/`、`replay/`、`transport/`、`streaming/` 与根目录）。
+运行 `pnpm --filter @mico/ai-providers test` 与 `pnpm --filter @mico/ai-providers typecheck`。测试按源码结构放入 [src/__tests__/](src/__tests__/)。

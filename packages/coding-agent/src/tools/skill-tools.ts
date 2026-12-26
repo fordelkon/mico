@@ -110,7 +110,7 @@ function createSearchSkillsTool(snapshot: SkillSnapshot) {
       'Find available skills by name, ID, description, or facets (scope, domain, trustGrade). Omit query to browse. Continue with nextOffset as offset and the same query. Use LoadSkill for instructions.',
     inputSchema: SkillSearchInput,
     outputSchema: SearchSkillsOutputSchema,
-    codeMode: { namespace: 'tools', method: 'searchSkills' },
+    codeMode: { namespace: 'tools', method: 'searchSkills', readOnly: true },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ query = '', offset = 0, scope, domain, trustGrade }, { signal }) {
@@ -208,7 +208,7 @@ function createLoadSkillTool(
     maxHistoryOutputBytes: MAX_SKILL_DOCUMENT_BYTES,
     inputSchema: SkillInputSchema,
     outputSchema: LoadSkillOutputSchema,
-    codeMode: { namespace: 'tools', method: 'loadSkill' },
+    codeMode: { namespace: 'tools', method: 'loadSkill', readOnly: true },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ skill_id }, context) {
@@ -234,7 +234,7 @@ function createReadSkillResourceTool(
     maxHistoryOutputBytes: MAX_SKILL_DOCUMENT_BYTES,
     inputSchema: ResourceInputSchema,
     outputSchema: ReadSkillResourceOutputSchema,
-    codeMode: { namespace: 'tools', method: 'readSkillResource' },
+    codeMode: { namespace: 'tools', method: 'readSkillResource', readOnly: true },
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute({ skill_id, relative_path }, context) {

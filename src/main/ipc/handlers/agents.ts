@@ -86,8 +86,7 @@ function ensureSubagentEventsAttached(
   sender: IpcMainInvokeEvent['sender'],
   { senderGate, sessionHost }: AgentsHandlerServices
 ): void {
-  const subscribe = sessionHost.subscribeSubagentEvents
-  if (!subscribe) return
+  if (!sessionHost.subscribeSubagentEvents) return
   const senderFrame = sender.mainFrame
   if (!senderFrame || sender.isDestroyed() || senderFrame.isDestroyed()) return
   const activeSenders = getActiveSenders(senderGate)
@@ -126,14 +125,14 @@ function ensureSubagentEventsAttached(
     }
   })
 
-  activeSenders.add(sender.id)
-  unsubscribe = subscribe((sessionId, streamEvent) => {
+  unsubscribe = sessionHost.subscribeSubagentEvents((sessionId, streamEvent) => {
     if (sender.isDestroyed() || senderFrame.isDestroyed()) {
       detach()
       return
     }
     coalesced?.emit(toSubagentIpcEvent(sessionId, streamEvent, stepByRunId))
   })
+  activeSenders.add(sender.id)
   unregisterGateCleanup = senderGate.registerCleanup(sender, AGENTS_EVENTS_CLEANUP_KEY, detach)
 }
 

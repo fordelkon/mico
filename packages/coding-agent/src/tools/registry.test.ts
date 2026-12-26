@@ -34,7 +34,7 @@ describe('ToolRegistry', () => {
       vi.setSystemTime(clock)
     }
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: { beforeToolCall: advanceClock }
     })
     const executions = await registry.executeBatch(
@@ -392,7 +392,7 @@ describe('ToolRegistry', () => {
 
     const approvalPrompted = vi.fn<() => Promise<boolean>>(async () => false)
     const askRegistry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: approvalPrompted,
       interceptors: {
         async beforeToolCall({ toolCallId }) {
@@ -492,7 +492,7 @@ describe('ToolRegistry', () => {
     const approvalRequests: ToolApprovalRequest[] = []
 
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         approvalRequests.push(request)
         return false
@@ -541,7 +541,7 @@ describe('ToolRegistry', () => {
     let allowApproval = false
 
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         seenRequests.push(request)
         return allowApproval
@@ -881,7 +881,7 @@ describe('ToolRegistry', () => {
     const approvalCalls: ToolApprovalRequest[] = []
 
     const parent = createWorkspaceTools(cwd, {
-      permissionMode: 'default',
+      approvalMode: 'ask',
       sessionRules: parentRules,
       requestApproval: async (request): Promise<ToolApprovalOutcome> => {
         approvalCalls.push(request)
@@ -899,21 +899,21 @@ describe('ToolRegistry', () => {
     })
 
     const childA = parent.createAttenuatedChild(['Read', 'Write', 'NonExistentTool'], {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       workerId: 'worker-a',
       role: 'coder',
       parentToolCallId: 'parent-call-1'
     })
     const childB = parent.createAttenuatedChild(['Read', 'Write'], {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       workerId: 'worker-b',
       role: 'coder',
       parentToolCallId: 'parent-call-1'
     })
 
-    // Monotonic narrowing: parent 'default' can never be widened to 'acceptEdits'.
-    expect(childA.permissionMode).toBe('default')
-    expect(childB.permissionMode).toBe('default')
+    // Monotonic narrowing: parent 'ask' can never be widened to 'auto'.
+    expect(childA.approvalMode).toBe('ask')
+    expect(childB.approvalMode).toBe('ask')
     expect(childA.definitions.map((tool) => tool.name)).toEqual(['Read', 'Write'])
 
     // Worker A grants a session rule on its first Write, auto-approving its second Write.
@@ -970,7 +970,7 @@ describe('ToolRegistry', () => {
     const approvalPrompted = vi.fn<() => Promise<boolean>>(async () => true)
 
     const parent = createWorkspaceTools(mainCwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: approvalPrompted,
       interceptors: {
         beforeToolCall({ input }) {
@@ -987,7 +987,7 @@ describe('ToolRegistry', () => {
 
     const child = parent.createAttenuatedChild(['Read', 'Write'], {
       cwd: worktreeCwd,
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       workerId: 'wt-worker',
       parentToolCallId: 'p-wt',
       interceptors: {
@@ -1040,7 +1040,7 @@ describe('ToolRegistry', () => {
     // Headless dontAsk child fails closed without invoking requestApproval.
     const headlessChild = parent.createAttenuatedChild(['Read', 'Write'], {
       cwd: worktreeCwd,
-      permissionMode: 'default',
+      approvalMode: 'ask',
       workerId: 'headless-1',
       parentToolCallId: 'p-headless',
       dontAsk: true
@@ -1236,7 +1236,7 @@ describe('ToolRegistry', () => {
       const waitStates: boolean[] = []
 
       const registry = createWorkspaceTools(cwd, {
-        permissionMode: 'default',
+        approvalMode: 'ask',
         onApprovalWaitChange: (waiting) => waitStates.push(waiting),
         requestApproval: async () => {
           promptStarted.resolve()
@@ -1348,6 +1348,14 @@ describe('ToolRegistry', () => {
     const parent = createWorkspaceTools(cwd, {
       approvalMode: 'ask',
       sandboxPosture: posture,
+      // The grant store is under test. Do not require a macOS Seatbelt installation.
+      operations: {
+        bash: {
+          async exec() {
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      },
       sessionRules: parentRules,
       approvalGrants: grantStore,
       grantContext: { sessionId: 'sess-1' },
@@ -1390,7 +1398,28 @@ describe('ToolRegistry', () => {
       signal
     )
     expect(bashExec.result.isError).toBe(false)
+    expect(parentPrompt).toHaveBeenCalledOnce()
     expect(createCalls).toBe(0)
+
+    // A fresh registry has only the durable grant. Narrowing file access
+    // must prevent its use in both Code Mode preflight and direct dispatch.
+    const deny = vi.fn<() => Promise<boolean>>(async () => false)
+    const restricted = createWorkspaceTools(cwd, {
+      approvalMode: 'ask',
+      sandboxPosture: { ...posture, mode: 'read-only' },
+      approvalGrants: grantStore,
+      grantContext: { sessionId: 'sess-1' },
+      requestApproval: deny
+    })
+    const write = {
+      toolCallId: 'restricted-write',
+      toolName: 'Write',
+      input: { file_path: 'inherited.txt', content: 'unexpected' }
+    }
+    expect((await restricted.preflight(write, signal)).status).toBe('needs_approval')
+    expect((await restricted.execute(write, signal)).trace.errorKind).toBe('denied')
+    expect(deny).toHaveBeenCalledOnce()
+    expect(await readFile(join(cwd, 'inherited.txt'), 'utf8')).toBe('ok')
   })
 
   it('user runs preflight on read, blocked, and gated calls when checking policy, then no dialog pops and preApproved executes cleanly', async () => {
@@ -1401,7 +1430,7 @@ describe('ToolRegistry', () => {
       .mockResolvedValue(true)
 
     const registry = createWorkspaceTools(cwd, {
-      permissionMode: 'default',
+      approvalMode: 'ask',
       blockDangerousCommands: true,
       requestApproval
     })

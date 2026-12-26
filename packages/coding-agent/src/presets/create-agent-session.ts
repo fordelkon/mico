@@ -12,7 +12,7 @@ import {
   type CodeModeLoadout,
   type ContextMeasurement,
   type ExecutionProfileSnapshot,
-  type PermissionMode
+  type ApprovalMode
 } from '@mico/protocol'
 import { InMemorySubagentRunStore } from '../agents/orchestration'
 import { TurnObservations } from '../context/observations'
@@ -55,7 +55,7 @@ interface AgentSessionOptions {
   enableObservations?: boolean
   /** Defaults to `'deny-all'` (fail-closed) unless explicitly overridden. */
   approval?: AgentSessionApprovalPolicy
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
   extensions?: readonly Extension[]
   onExtensionError?: (event: ExtensionErrorEvent) => void
   extensionHookTimeoutMs?: number
@@ -385,7 +385,7 @@ async function createAgentSession(options: AgentSessionOptions): Promise<AgentSe
     projectId: options.projectId,
     tree: options.tree,
     jsonlStore,
-    permissionMode: options.permissionMode,
+    approvalMode: options.approvalMode,
     thinkingEffort: options.thinkingEffort ?? 'none',
     initialToolNames,
     onStepContextMeasurement: options.onStepContextMeasurement,

@@ -9,7 +9,7 @@ import {
   type MemoryRememberInput,
   type ToolApprovalRequest
 } from '@mico/coding-agent'
-import type { PermissionMode } from '@mico/protocol'
+import type { ApprovalMode } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { Memories } from './index'
@@ -21,7 +21,7 @@ const preference = {
   summary: 'Answer in Chinese.',
   content: 'The user prefers answers in Chinese.'
 } satisfies MemoryRememberInput
-const permissionModes: PermissionMode[] = ['default', 'acceptEdits']
+const approvalModes: ApprovalMode[] = ['ask', 'auto', 'turbo']
 
 function outputOf(execution: ToolExecution): JsonObject {
   return z.record(z.string(), z.json()).parse(JSON.parse(execution.result.output))
@@ -158,15 +158,15 @@ describe('Memory tools', () => {
     await expect(reopened.remember(preference)).rejects.toThrow('current revision 3')
   })
 
-  it.each(permissionModes)(
+  it.each(approvalModes)(
     'user denies a memory change when mode is %s, then neither saving nor deletion changes storage',
-    async (permissionMode) => {
+    async (approvalMode) => {
       const { memory, directory } = await createMemory()
       await memory.remember(preference)
       const approvals: ToolApprovalRequest[] = []
       const tools = createWorkspaceTools(null, {
         memory,
-        permissionMode,
+        approvalMode,
         requestApproval: async (request) => {
           approvals.push(request)
           return false

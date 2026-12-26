@@ -1,6 +1,6 @@
 import type { ThinkingSelection } from './chat'
 import type { JsonObject, JsonValue } from './json'
-import type { ApprovalMode, PermissionMode, SandboxMode } from './permissions'
+import type { ApprovalMode, SandboxMode } from './permissions'
 
 /** Hard cap matching the Microsoft multi-agent handoff cliff (>4 handoffs degrades reliability). */
 const MAX_DELEGATION_DEPTH = 4
@@ -101,7 +101,6 @@ type SubagentProfile = {
   allowedTools: string[]
   mcpGate?: SubagentMcpGate
   contextMode: SubagentContextMode
-  permissionMode?: PermissionMode
   sandboxMode?: SandboxMode
   approvalMode?: ApprovalMode
   mergePolicy?: SubagentMergeMode
@@ -359,7 +358,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    permissionMode: 'default',
+    approvalMode: 'ask',
     maxSteps: 6,
     maxToolCalls: 16,
     maxInputTokens: 48_000,
@@ -376,7 +375,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     allowedTools: ['Read', 'Glob', 'Grep', 'ReadToolResult', 'ReadTaskProgress'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    permissionMode: 'default',
+    approvalMode: 'ask',
     maxSteps: 5,
     maxToolCalls: 12,
     maxInputTokens: 48_000,
@@ -393,7 +392,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     allowedTools: ['Read', 'Glob', 'Grep', 'ReadToolResult', 'RunCode', 'ReadTaskProgress'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    permissionMode: 'default',
+    approvalMode: 'ask',
     maxSteps: 6,
     maxToolCalls: 16,
     maxInputTokens: 48_000,
@@ -410,7 +409,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     allowedTools: ['Read', 'Glob', 'Grep', 'ReadToolResult', 'RunCode'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    permissionMode: 'default',
+    approvalMode: 'ask',
     maxSteps: 6,
     maxToolCalls: 16,
     maxInputTokens: 48_000,
@@ -427,7 +426,6 @@ const DEFAULT_SUBAGENT_PROFILES = {
     allowedTools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'ReadToolResult', 'RunCode'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',
-    permissionMode: undefined,
     maxSteps: 10,
     maxToolCalls: 32,
     maxInputTokens: 64_000,
@@ -450,20 +448,6 @@ const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
 
 function hasMutatingSubagentTool(allowedTools: readonly string[]): boolean {
   return allowedTools.some((tool) => MUTATING_SUBAGENT_TOOLS.includes(tool))
-}
-
-/**
- * Monotonic permission attenuation: a child subagent inherits its parent's mode when
- * `requestedMode` is omitted, can narrow `'acceptEdits'` to `'default'`, and can never
- * widen `'default'` to `'acceptEdits'`.
- */
-function attenuatePermissionMode(
-  parentMode: PermissionMode,
-  requestedMode?: PermissionMode
-): PermissionMode {
-  if (parentMode === 'default') return 'default'
-  if (requestedMode === undefined) return parentMode
-  return requestedMode === 'acceptEdits' ? 'acceptEdits' : 'default'
 }
 
 /**
@@ -567,7 +551,6 @@ export type {
   WaitAgentsInput
 }
 export {
-  attenuatePermissionMode,
   BUILTIN_SUBAGENT_PROFILES,
   BUILTIN_SUBAGENT_ROLES,
   canDelegateAtDepth,

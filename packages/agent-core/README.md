@@ -1,36 +1,38 @@
 # @mico/agent-core
 
-[简体中文](README.zh-CN.md) · [Architecture & walkthroughs](../../docs/architecture/layered-harness.md) · [Interactive explorer](../../docs/diagrams/harness-explorer.html)
+[简体中文](README.zh-CN.md) · [Code walkthrough](../../docs/architecture/layered-harness.md#code-walkthroughs) · [Interactive explorer](../../docs/diagrams/harness-explorer.html)
 
-Level-1 policy-free core runtime running model turns and bounded text generation against any `ChatProvider` from [`@mico/ai-providers`](../ai-providers/README.md). **Hard boundary**: runtime source MUST remain free of Node built-ins, filesystem access, and storage (enforced by `architecture/process-imports`). For workspace tools, approvals, extensions, and compaction, see [`@mico/coding-agent`](../coding-agent/README.md).
+This package runs the model loop and bounded text generation against a [ChatProvider](../ai-providers/README.md). Its runtime uses no Node built-ins, filesystem or storage. [Coding agent](../coding-agent/README.md) supplies session state, workspace policy, approvals and compaction.
 
 ## Entry points
 
-| Export | Ownership & scope | Use when |
+| [Public export](src/index.ts) | Use it for | Ownership |
 | --- | --- | --- |
-| `runModelLoop` | Stateless single-run loop; caller owns `messages`, `ExecutionJournal`, and `prepareStep` | Durable hosts (`CodingAgent`), custom orchestration, external stores |
-| `TextGeneration` | Single-shot bounded text (`generate()`, `dispose()`, `drain()`) | Titles, summaries, or other tool-free bounded text |
+| [`runModelLoop`](src/loop/model-loop.ts) | One model run, optionally spanning multiple steps and tool batches | Caller supplies messages, provider, thinking effort and abort signal. Optional callbacks receive chunks, events and settled steps. The promise resolves with no value. |
+| [`TextGeneration`](src/text-generation.ts) | Tool-free titles, summaries and other bounded text | `generate()` accepts a provider, request and character limits. Cancel outstanding work with `dispose()` and await settlement with `drain()`. |
 
-The [loop](src/loop/model-loop.ts) owns step ordering. [Stream collection](src/loop/assistant-stream.ts) and [tool batches](src/loop/tool-batch.ts) share execution facts through [contracts](src/contracts.ts). See [layered-harness.md](../../docs/architecture/layered-harness.md#level-1-policy-free-core-loop-micoagent-core) for usage examples and [src/index.ts](src/index.ts) for exact exports.
+## Step ordering
 
-## Loop invariants and silent traps
+1. **Prepare.** The loop copies the input history. Before each additional step it checks `maxSteps`, snapshots steering and awaits `prepareNextStep`. The synchronous `prepareStep` projects the request. Only then does `steering.apply()` commit the included corrections.
+2. **Stream.** [ModelStepRetry](src/loop/model-step-retry.ts) reuses the prepared request for eligible errors before the first chunk. `maxAttempts - 1` retries are shared across the run. `maxRetryAfterMs` bounds server-directed waits. An optional `stepStallTimeoutMs` watchdog covers stream creation and gaps between chunks. A stall after any chunk ends the attempt without replay.
+3. **Journal.** [Stream collection](src/loop/assistant-stream.ts) preserves provider and model provenance, including signed or redacted reasoning with empty visible text. The loop records the accepted model step before tool dispatch.
+4. **Settle.** [Tool batches](src/loop/tool-batch.ts) call `ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks, pauseTimer })`. The host reports starts before effects. Each settlement is journaled before observers and UI output. The loop publishes missing callbacks at batch end and keeps `AgentStep.toolResults` in assistant submission order.
+5. **Continue or stop.** `onAfterStep` runs after `onStep`. Return `{ action: 'stop' }` to finish or `{ action: 'continue', continuationPrompt, disableTools: true }` for a text-only correction. The optional journal records injected prompts. Cached tool declarations may stay visible with `toolChoice: 'none'`. Execution remains blocked.
 
-- **Immutability, provenance & budgets**: `runModelLoop` never mutates caller `messages`, stamps `ChatProvider` `provider`/`modelId` provenance onto assistant messages, and throws `StepLimitError` at positive integer `maxSteps` before preparing another step. Transport retries ([`ModelStepRetry.tla`](models/ModelStepRetry.tla)) enforce a `Retry-After` ceiling (`maxRetryAfterMs`, default `max(60s, maxDelayMs * 4)`), aborting over-ceiling or non-finite waits.
-- **Per-attempt stall watchdog (`stepStallTimeoutMs`)**: Optional positive finite idle timeout on `runModelLoop`, implemented in [`model-step-retry.ts`](src/loop/model-step-retry.ts) using pure Web/JS globals (zero Node built-ins). Resets on every received stream chunk and races both `provider.stream()` and `iterator.next()` against a per-attempt `AbortSignal` with clean `iterator.return()` teardown. Pre-chunk stalls (TTFT hangs) normalize to retryable `ProviderError('transport')` within `maxAttempts`; post-chunk stalls abort cleanly as `ProviderError('transport')` without retrying or duplicating output (preserving [`ModelStepRetry.tla`](models/ModelStepRetry.tla)).
-- **Truncated tool calls (`finishReason: 'length'`)**: Never dispatched to `registry`. Every truncated tool call settles immediately as an error (`errorKind: 'execution'`) so the model can retry concisely. Text-only `length` responses run at most one bounded continuation before throwing `OutputTokenLimitError`.
-- **Real-time settlement without double-emit**: `ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks })` accepts one request object. When `callbacks.onExecutionSettled` is called, each tool triggers `journal.recordToolExecutionSettled`, `onToolResult`, `tool_execution_end`, and its UI chunk immediately while `AgentStep.toolResults` and replayed `tool` history stay in assistant submission order. Custom `ToolExecutionPort`s omitting `onExecutionSettled` still settle at batch end without double-emitting.
-- **Reasoning replay preservation**: Redacted, signed, or metadata-carrying reasoning parts stay on assistant messages even when visible `text` is empty.
-- **Zero-ALS `TelemetryContext` & strict `null` vs `0` usage**: Pass `createTelemetryCollector().context` for content-free `turn` / `model_step` / `tool_execution` spans, `onRetry`, TTFT, `thinkingEffort`/`toolChoice`, and `NullableUsageSummary` (`complete` requires input + output on every step; `cacheHitRate` divides `cachedInputTokens` only by cache-reporting steps' aligned total input). Missing fields stay strictly `null`, never `0`.
-- **Step preparation & steering commit order**:
-  - `prepareStep(history, toolsAllowed, { step, toolsAllowed, maxSteps?, remainingSteps?, elapsedMs? })` builds each logical request once; transport retries reuse it before any chunk arrives. `runModelLoop` preserves `tools` with `toolChoice: 'none'` when `toolsAllowed` is `false` and `cacheRetention !== 'none'` to keep the cached prefix warm.
-  - `prepareNextStep({ step, history, lastStep, toolsAllowed, maxSteps?, remainingSteps?, elapsedMs? })` runs asynchronously between steps with real `toolsAllowed` and snapshotted steering visible in `history` (for mid-turn compaction). **Trap**: `steering.apply()` commits synchronously ONLY after BOTH `prepareNextStep` and `prepareStep` succeed.
-  - `onAfterStep(step, { history, usage, maxSteps?, remainingSteps?, elapsedMs? })` runs after `onStep`. Return `{ action: 'stop' }` to finish or `{ action: 'continue', continuationPrompt? }` to inject an attributed continuation (persisted via optional `ExecutionJournal.recordContinuationPrompt` and synced via `continuation_injected`). Include `disableTools: true` to block dispatch for the rest of this loop, including output-length recovery.
-- **Repeated failure guard (`RepeatedToolFailures`)**: 3 identical consecutive all-error batches inject a recovery prompt; 5 set `toolsAllowed = false` and request a summary (`ToolLoopError` if ignored). A 20-entry sliding window escalates cross-tool interleaved oscillations (e.g. `Edit(fail) -> Read(ok) -> Edit(same fail)`) at the same 3-warn / 5-disable thresholds without resetting on unrelated reads; target-scoped clearing purges matching exact-call or path/command failures on success ([`RepeatedToolFailures.tla`](models/RepeatedToolFailures.tla)).
+## Pauses, usage and nested calls
 
-## Bounded text contracts
+A tool can call `pauseTimer(reason)` and invoke the returned resume function when an approval wait ends. Overlapping waits count once. The outer boundaries emit `loop_paused` and `loop_resumed`. Step contexts separate active `elapsedMs` from `pausedMs` and report cumulative `totalUsage` and `toolCallsCount`. The latter counts top-level tool results.
 
-- **`TextGeneration`**: Rejects tool calls, incomplete streams, text over `maxOutputChars`, and reasoning over separate `maxReasoningChars` (default `max(maxOutputChars * 2, 32_000)`) with `TextGenerationRejected`. Accepts optional `telemetry`, `telemetrySpanName`, and `onUsage` (auto-enabling `collectPerformanceMetrics: true` when `telemetry` or `onUsage` is attached). Cancel via `dispose()` and await via `drain()`.
+`ToolExecution.structuredContent` can carry JSON to callers. Deltas can attribute nested progress to a `parentToolCallId` with `nestedCall` phases `start`, `delta`, `paused_approval` and `end`. Nested events do not consume additional model steps.
 
-## Verify this package
+## Failure boundaries
 
-Run `pnpm --filter @mico/agent-core test`, `pnpm --filter @mico/agent-core typecheck`, or `pnpm --filter @mico/agent-core test:coverage` from the workspace root.
+- Invalid, disabled or truncated calls settle as errors without starting. A text-only `length` finish permits one recovery before `OutputTokenLimitError`.
+- If another step is needed after a positive integer `maxSteps`, the default is `StepLimitError`. An `onStepLimit` callback can return `{ action: 'wrap_up', prompt }` with a nonblank prompt to allow one extra tool-free step. A blank prompt, `throw` or another overrun fails.
+- [Repeated failures](src/loop/repeated-tool-failures.ts) trigger a warning at three and disable tools at five. A sliding window catches interleaved failures even when unrelated reads succeed. Further calls after withdrawal raise `ToolLoopError`.
+- `TextGeneration` requires non-empty text and a `stop` finish. Tool parts, incomplete streams and output or reasoning over their separate limits cause rejection.
+- [Telemetry](src/telemetry.ts) records spans and retries separately from conversation content. In a nullable usage summary, missing counters stay `null`. Cache hit rate uses only steps that reported cached input and aligned input totals.
+
+## Verification
+
+Run `pnpm --filter @mico/agent-core test` and `pnpm --filter @mico/agent-core typecheck`. The [retry](models/ModelStepRetry.tla) and [failure guard](models/RepeatedToolFailures.tla) models describe bounded protocol behavior. See [execution contracts](src/contracts.ts) for the actual callback types.

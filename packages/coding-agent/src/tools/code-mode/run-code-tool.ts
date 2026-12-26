@@ -1,31 +1,23 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { TelemetryContext } from '@mico/agent-core'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type {
   CodeModeExecutionEvent,
   CodeModeInnerCallRecord,
   CodeModeMetrics,
-  CodeModeNamespace,
-  SendAgentInput,
-  StopAgentInput,
-  WaitAgentsInput
+  CodeModeNamespace
 } from '@mico/protocol'
-import {
-  CodeModeInputSchema,
-  MAX_CODE_PROGRAM_RESULT_BYTES,
-  SendAgentInputSchema,
-  SpawnAgentInputSchema,
-  StopAgentInputSchema,
-  WaitAgentsInputSchema
-} from '@mico/protocol/schemas'
+import { CodeModeInputSchema, MAX_CODE_PROGRAM_RESULT_BYTES } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
+import { previewStructuredJson } from '../../context/smart-crusher'
 import {
   evaluateIfcSinkPolicy,
   observeIfcTaintUpdate,
   type IfcTaintFlags
 } from '../../governance/policy/ifc-sink-policy'
 import {
+  type CodeModeAgentOp,
   type CodeModeDeterministicConfig,
   type CodeModeExecutionLimits,
   type CodeModePendingApprovalStep,
@@ -34,6 +26,7 @@ import {
   type CodeModeSandboxExecutor,
   type CodeModeStepApprovalOutcome,
   type CodeModeUnifiedRpcRequest,
+  codeModeToolPath,
   createCodeModeReplayLog,
   DEFAULT_CODE_MODE_TIMEOUT_MS,
   executeWithApprovalReplay,
@@ -44,10 +37,14 @@ import {
   stripCodeModeTypeScript,
   WorkerQuickJsCodeExecutor
 } from '../../governance/sandbox/code-mode'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
+import {
+  isWorkspaceBashBlocked,
+  type SandboxPosture
+} from '../../governance/sandbox/sandbox-posture'
 import { isReadOnlyBashCommand } from '../../governance/shell'
 import type {
   CodeModeApprovalPreflight,
+  CodeModePreApprovedDecision,
   CodeModeReplayStorePort,
   CodeModeStoredReplayRecord,
   CodeModeStorePort,
@@ -55,17 +52,9 @@ import type {
   CodeModeToolSearchOptions,
   NestedToolCallRunner
 } from '../../ports/code-mode'
-import type {
-  AgentOrchestrationPort,
-  SpawnAgentRequest,
-  StopAgentRequest,
-  SubagentSendResult,
-  SubagentSpawnResult,
-  SubagentStopResult,
-  SubagentWaitResult
-} from '../../ports/subagent-orchestrator'
-import type { ListSubagentRunsFilter } from '../../ports/subagent-run-store'
-import type { SubagentRunRecord } from '@mico/protocol'
+import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
+import { isJsonObject } from '../projection'
+import type { ToolRegistry } from '../registry'
 import {
   defineAgentTool,
   ToolExecutionFailureError,
@@ -78,10 +67,15 @@ const JsonValueSchema = z.json()
 const NonEmptyStringSchema = z.string().min(1)
 const OptionalBooleanSchema = z.boolean().optional()
 const OptionalPositiveIntSchema = z.number().int().positive().optional()
+const SearchPageSchema = z.object({
+  offset: z.number().int().nonnegative().optional(),
+  limit: OptionalPositiveIntSchema
+})
+const DEFAULT_SEARCH_PAGE_SIZE = 5
+const MAX_SEARCH_PAGE_SIZE = 50
 const NamespaceSchema = z
   .enum(['tools', 'ws', 'obs', 'mem', 'skills', 'mcp', 'agents', 'tasks', 'store'])
   .optional()
-const StopModeSchema = z.enum(['wrap_up', 'abort']).optional()
 
 type RunCodeInput = z.infer<typeof CodeModeInputSchema>
 
@@ -115,6 +109,7 @@ type RunCodeSpillResult = {
 }
 
 type RunCodeApprovalRequest = {
+  readonly toolCallId: string
   readonly step: CodeModePendingApprovalStep<CodeModeUnifiedRpcRequest>
   readonly preflight?: Extract<CodeModeApprovalPreflight, { readonly status: 'needs_approval' }>
   readonly hardline?: boolean
@@ -196,17 +191,32 @@ type MutableReplayTaintUpdate = {
   untrustedIngested?: boolean
 }
 
-type MutableRunCodeApprovalRequest = {
-  step: CodeModePendingApprovalStep<CodeModeUnifiedRpcRequest>
-  preflight?: Extract<CodeModeApprovalPreflight, { readonly status: 'needs_approval' }>
-  hardline?: boolean
+function createStepApprovalBridge(
+  registry: ToolRegistry
+): NonNullable<RunCodeToolOptions['requestStepApproval']> {
+  return async ({ toolCallId, step, preflight }, signal) => {
+    const request = preflight?.request ?? {
+      toolCallId,
+      toolName: step.request.kind === 'tool' ? step.request.toolName : 'RunCode',
+      input: step.request.kind === 'tool' ? step.request.args : {},
+      cwd: registry.cwd,
+      reason: 'Code Mode step requires approval.'
+    }
+    const outcome = await registry.promptApproval(
+      { ...request, toolCallId, reason: step.reason ?? request.reason },
+      signal
+    )
+    return outcome ?? false
+  }
 }
 
 function finalizeRunCodeOutput(
   combinedOutput: string,
-  onSpillObservation: RunCodeToolOptions['onSpillObservation']
+  onSpillObservation: RunCodeToolOptions['onSpillObservation'],
+  standaloneValue?: JsonValue
 ): FinalizedRunCodeOutput {
-  if (Buffer.byteLength(combinedOutput, 'utf8') <= MAX_CODE_PROGRAM_RESULT_BYTES) {
+  const originalBytes = Buffer.byteLength(combinedOutput, 'utf8')
+  if (originalBytes <= MAX_CODE_PROGRAM_RESULT_BYTES) {
     return { output: combinedOutput }
   }
   let spillHandle: string | undefined
@@ -216,6 +226,23 @@ function finalizeRunCodeOutput(
     if (candidate !== undefined && SPILL_HANDLE_PATTERN.test(candidate)) {
       spillHandle = candidate
     }
+  }
+  if (
+    standaloneValue !== undefined &&
+    (Array.isArray(standaloneValue) || isJsonObject(standaloneValue))
+  ) {
+    const metadata = {
+      truncated: true,
+      originalBytes,
+      handle: spillHandle,
+      hint: spillHandle
+        ? `Some content omitted. Call ReadToolResult(handle="${spillHandle}") for the full result.`
+        : 'Some content omitted. Return fewer fields or a smaller sample to see more.'
+    }
+    const reserved = Buffer.byteLength(JSON.stringify({ ...metadata, preview: null }))
+    const preview = previewStructuredJson(standaloneValue, MAX_CODE_PROGRAM_RESULT_BYTES - reserved)
+    const output = JSON.stringify({ ...metadata, preview })
+    return spillHandle ? { output, spillHandle } : { output }
   }
   const suffix =
     spillHandle !== undefined
@@ -268,95 +295,83 @@ function extractRequiredParamNames(inputSchema: JsonObject): string[] | undefine
   return parsed.data
 }
 
-type AgentRpcResponse =
-  | SubagentSpawnResult
-  | SubagentSendResult
-  | SubagentWaitResult
-  | SubagentStopResult
-  | readonly SubagentRunRecord[]
-
-function toJsonValueSafe(value: AgentRpcResponse): JsonValue {
-  return JsonValueSchema.parse(JSON.parse(JSON.stringify(value)))
+function summarizeTool(item: CodeModeToolDescriptor): JsonObject {
+  const entry: JsonObject = {
+    name: item.name,
+    namespace: item.namespace,
+    method: item.method,
+    path: codeModeToolPath(item),
+    description: item.description
+  }
+  if (item.readOnly !== undefined) entry.readOnly = item.readOnly
+  if (item.openWorld !== undefined) entry.openWorld = item.openWorld
+  if (item.mcp?.serverName !== undefined) entry.serverName = item.mcp.serverName
+  const requiredParams = extractRequiredParamNames(item.inputSchema)
+  if (requiredParams !== undefined) entry.requiredParams = requiredParams
+  return entry
 }
 
-async function dispatchAgentRpc(
-  agents: AgentOrchestrationPort | undefined,
-  op: 'spawn' | 'send' | 'wait' | 'stop' | 'list',
-  args: JsonObject,
-  parentToolCallId: string,
-  signal: AbortSignal
+async function searchSdkTools(
+  runner: NestedToolCallRunner,
+  catalog: readonly CodeModeToolDescriptor[],
+  args: JsonObject
 ): Promise<JsonValue> {
-  if (agents === undefined) {
-    throw new Error('Subagent orchestration (`agents.*`) is not enabled for this RunCode session.')
+  const query = NonEmptyStringSchema.safeParse(args.query)
+  const namespace = NamespaceSchema.safeParse(args.namespace)
+  const server = NonEmptyStringSchema.safeParse(args.serverName)
+  const readOnly = OptionalBooleanSchema.safeParse(args.readOnly)
+  const limit = OptionalPositiveIntSchema.safeParse(args.limit)
+  const page = args.page === true ? SearchPageSchema.safeParse(args) : undefined
+  if (page && !page.success) {
+    throw new Error(
+      'searchTools page requires a nonnegative integer offset and positive integer limit.'
+    )
   }
-  const callContext = { parentToolCallId, signal }
-  if (op === 'spawn') {
-    const candidate: JsonObject = {
-      role: args.role ?? '',
-      task: args.task ?? ''
-    }
-    if (args.background !== undefined) candidate.background = args.background
-    if (args.ownedPaths !== undefined) candidate.ownedPaths = args.ownedPaths
-    if (args.contextMode !== undefined) candidate.contextMode = args.contextMode
-    if (args.isolation !== undefined) candidate.isolation = args.isolation
-    if (args.maxSteps !== undefined) candidate.maxSteps = args.maxSteps
-    if (args.timeoutMs !== undefined) candidate.timeoutMs = args.timeoutMs
-    const parsedBase = SpawnAgentInputSchema.safeParse(candidate)
-    if (!parsedBase.success) {
-      throw new Error(
-        `Invalid agents.spawn arguments: ${parsedBase.error.issues.map((issue) => issue.message).join('; ')}`
-      )
-    }
-    const spawnReq: SpawnAgentRequest =
-      args.runInBackground === true
-        ? { ...parsedBase.data, runInBackground: true }
-        : parsedBase.data
-    const res = await agents.spawn(spawnReq, callContext)
-    return toJsonValueSafe(res)
+  const filter: CodeModeToolSearchOptions = {
+    namespace: namespace.success ? namespace.data : undefined,
+    serverName: server.success ? server.data : undefined,
+    readOnly: readOnly.success ? readOnly.data : undefined,
+    limit: !page && limit.success ? limit.data : undefined
   }
-  if (op === 'send') {
-    const parsed = SendAgentInputSchema.safeParse(args)
-    if (!parsed.success) {
-      throw new Error(
-        `Invalid agents.send arguments: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`
-      )
-    }
-    const input: SendAgentInput = parsed.data
-    const res = await agents.send(input, callContext)
-    return toJsonValueSafe(res)
+  const matches = await runner.searchTools(query.success ? query.data : undefined, filter, catalog)
+  if (!page) return matches.map(summarizeTool)
+  const offset = page.data.offset ?? 0
+  const size = Math.min(page.data.limit ?? DEFAULT_SEARCH_PAGE_SIZE, MAX_SEARCH_PAGE_SIZE)
+  const results = matches.slice(offset, offset + size).map(summarizeTool)
+  const response: JsonObject = { results, total: matches.length }
+  if (offset + results.length < matches.length) response.nextOffset = offset + results.length
+  return response
+}
+
+const AGENT_TOOLS = {
+  spawn: 'SpawnAgent',
+  send: 'SendAgent',
+  wait: 'WaitAgents',
+  stop: 'StopAgent'
+} satisfies Record<Exclude<CodeModeAgentOp, 'list'>, string>
+
+// Agent SDK methods are aliases for registry tools. Only list has no top-level tool.
+function resolveAgentAlias(
+  request: CodeModeUnifiedRpcRequest,
+  available: readonly CodeModeAgentOp[]
+): CodeModeUnifiedRpcRequest {
+  if (request.kind !== 'agent') return request
+  if (!available.includes(request.op)) {
+    throw new Error(`agents.${request.op} is unavailable in this RunCode session.`)
   }
-  if (op === 'wait') {
-    const parsed = WaitAgentsInputSchema.safeParse(args)
-    if (!parsed.success) {
-      throw new Error(
-        `Invalid agents.wait arguments: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`
-      )
-    }
-    const input: WaitAgentsInput = parsed.data
-    const res = await agents.wait(input, callContext)
-    return toJsonValueSafe(res)
+  if (request.op === 'list') return request
+  const args = { ...request.args }
+  if (request.op === 'spawn' && args.runInBackground !== undefined) {
+    if (args.runInBackground === true) args.background = true
+    delete args.runInBackground
   }
-  if (op === 'stop') {
-    const candidate: JsonObject = { runId: args.runId ?? '' }
-    if (args.reason !== undefined) candidate.reason = args.reason
-    const parsed = StopAgentInputSchema.safeParse(candidate)
-    if (!parsed.success) {
-      throw new Error(
-        `Invalid agents.stop arguments: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`
-      )
-    }
-    const modeParsed = StopModeSchema.safeParse(args.mode)
-    const baseStop: StopAgentInput = parsed.data
-    const stopReq: StopAgentRequest =
-      modeParsed.success && modeParsed.data !== undefined
-        ? { ...baseStop, mode: modeParsed.data }
-        : baseStop
-    const res = await agents.stop(stopReq, callContext)
-    return toJsonValueSafe(res)
+  return {
+    kind: 'tool',
+    toolName: AGENT_TOOLS[request.op],
+    args,
+    namespace: 'agents',
+    method: request.op
   }
-  const filter: ListSubagentRunsFilter = {}
-  const parsedRuns = await agents.list(filter)
-  return toJsonValueSafe(parsedRuns)
 }
 
 function getRpcNamespaceAndMethod(request: CodeModeUnifiedRpcRequest): RpcNamespaceAndMethod {
@@ -368,7 +383,11 @@ function getRpcNamespaceAndMethod(request: CodeModeUnifiedRpcRequest): RpcNamesp
     }
   }
   if (request.kind === 'agent') {
-    return { namespace: 'agents', method: request.op, toolName: `agents.${request.op}` }
+    return {
+      namespace: 'agents',
+      method: request.op,
+      toolName: request.op === 'list' ? 'agents.list' : AGENT_TOOLS[request.op]
+    }
   }
   if (request.kind === 'store') {
     return { namespace: 'store', method: request.op, toolName: `store.${request.op}` }
@@ -384,14 +403,8 @@ function didToolCallMutateWorkspace(toolName: string, args: JsonObject): boolean
     const parsed = NonEmptyStringSchema.safeParse(args.command)
     return !parsed.success || !isReadOnlyBashCommand(parsed.data)
   }
-  return false
-}
+  if (toolName !== 'SpawnAgent') return false
 
-function didAgentCallMutateWorkspace(
-  op: 'spawn' | 'send' | 'wait' | 'stop' | 'list',
-  args: JsonObject
-): boolean {
-  if (op !== 'spawn') return false
   const roleParsed = NonEmptyStringSchema.safeParse(args.role)
   if (roleParsed.success && roleParsed.data === 'coder') return true
   return Array.isArray(args.ownedPaths) && args.ownedPaths.length > 0
@@ -410,6 +423,7 @@ function toStoredReplayRecord(
     baseEpochMs: log.deterministic.baseEpochMs,
     entries: log.entries.map((entry) => ({
       seq: entry.seq,
+      deliverySeq: entry.deliverySeq,
       requestDigest: entry.requestDigest,
       requestJson: normalizeRequestAsJson(entry.request),
       value: entry.value,
@@ -436,32 +450,29 @@ async function persistReplayRecordSafe(
   }
 }
 
-function buildRunCodeDescription(hasMcpTools: boolean, hasAgents: boolean) {
-  const namespaces = ['`tools.*`']
-  const snippetSdks = ['tools']
-  if (hasMcpTools) {
-    namespaces.push('`mcp.<server>.*`')
-    snippetSdks.push('mcp')
+function buildRunCodeDescription(options: RunCodeToolOptions): string {
+  const namespaces = ['tools.*']
+  if (options.hasMcpTools) namespaces.push('mcp.<server>.*')
+  if (options.store) namespaces.push('store.*')
+  if (options.agents) namespaces.push('agents.*')
+  const lines = [
+    `Run JavaScript or erasable TypeScript in QuickJS-WASM. Await typed calls through ${namespaces.join(', ')}.`,
+    'Use searchTools(query, { page: true }) and describe(path) for discovery. api() returns all declarations.',
+    'Return a compact result (16 KiB inline). The host checks each nested call separately.'
+  ]
+  const posture = options.sandboxPosture
+  if (isWorkspaceBashBlocked(posture)) {
+    lines.push('Shell commands are blocked because the requested OS sandbox is unavailable.')
+  } else if (posture?.engine === 'none' || posture?.mode === 'full-access') {
+    lines.push(
+      'No OS sandbox is active for shell commands. Do not assume file or network isolation.'
+    )
+  } else if (posture) {
+    lines.push(
+      `Shell sandbox uses ${posture.engine} with ${posture.mode} access and ${posture.networkPolicy} networking.`
+    )
   }
-  namespaces.push('`store.*`')
-  snippetSdks.push('store')
-  if (hasAgents) {
-    namespaces.push('`agents.*`')
-    snippetSdks.push('agents')
-  }
-  return {
-    description: `Execute a TypeScript/JavaScript program inside an isolated QuickJS-WASM worker thread with typed 1:1 async SDK bindings (${namespaces.join(', ')}, plus \`api()\`, \`searchTools()\`, and \`describe()\`). Filter, join, and transform large outputs locally before returning up to 16 KiB inline (excess spills to CAS with a ReadToolResult handle). Every nested tool call passes through full permission preflight, sink-scoped IFC policy, and approval replay.`,
-    promptSnippet: `Run a TypeScript/JavaScript program in an isolated QuickJS-WASM worker over typed ${snippetSdks.join('/')} SDKs to batch and filter large work locally.`,
-    promptGuidelines: [
-      hasMcpTools
-        ? 'Use RunCode to chain multiple reads, searches, MCP queries, or data transformations in a single turn and return only concise structured results (<= 16 KiB inline).'
-        : 'Use RunCode to chain multiple reads, searches, edits, or data transformations in a single turn and return only concise structured results (<= 16 KiB inline).',
-      hasMcpTools
-        ? 'Call api(), searchTools(), or describe() inside RunCode when inspecting unfamiliar tools or MCP schemas.'
-        : 'Call api(), searchTools(), or describe() inside RunCode when inspecting unfamiliar tools.',
-      'Code Mode strips TypeScript annotations without runtime emit: avoid `enum`, `namespace`, and constructor parameter properties.'
-    ]
-  }
+  return lines.join(' ')
 }
 
 /**
@@ -474,15 +485,11 @@ function buildRunCodeDescription(hasMcpTools: boolean, hasAgents: boolean) {
  *   `CodeModeExecutionEvent` streaming.
  */
 function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput, RunCodeOutput> {
-  const promptCopy = buildRunCodeDescription(
-    options.hasMcpTools === true,
-    options.agents !== undefined
-  )
   return defineAgentTool({
     name: 'RunCode',
-    description: promptCopy.description,
-    promptSnippet: promptCopy.promptSnippet,
-    promptGuidelines: promptCopy.promptGuidelines,
+    description: buildRunCodeDescription(options),
+    promptSnippet:
+      'Run JavaScript or erasable TypeScript in QuickJS-WASM. Return up to 16 KiB inline.',
     inputSchema: CodeModeInputSchema,
     outputSchema: RunCodeOutputSchema,
     codeMode: { namespace: 'tools', method: 'runCode', hidden: true },
@@ -501,12 +508,24 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       const descriptors = rawDescriptors.filter(
         (descriptor) => descriptor.hidden !== true && descriptor.name !== 'RunCode'
       )
+      const agentOps: CodeModeAgentOp[] = []
+      if (options.agents !== undefined) {
+        for (const op of ['spawn', 'send', 'wait', 'stop'] as const) {
+          if (descriptors.some((descriptor) => descriptor.name === AGENT_TOOLS[op]))
+            agentOps.push(op)
+        }
+        agentOps.push('list')
+      }
       const sdk = generateCodeModeSdk(descriptors, {
-        includeAgents: options.agents !== undefined,
+        includeAgents: agentOps,
         includeStore: options.store !== undefined,
         includeDiscovery: true
       })
 
+      // A replay changes the VM epoch, not the identity of a call. Bound the prefix even
+      // when a provider supplies a maximum-length parent id or a worker adds attribution.
+      const scope = createHash('sha256').update(toolCallId).digest('base64url')
+      const stepId = (seq: number): string => `cm:${scope}:${seq}`
       let currentEpoch = 1
       let innerRawBytes = 0
       let blockedRpcCalls = 0
@@ -545,7 +564,8 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       }
 
       const bridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
-        async needsApproval(request, replayCtx) {
+        async needsApproval(rpc, replayCtx) {
+          const request = resolveAgentAlias(rpc, agentOps)
           if (request.kind === 'discover' || request.kind === 'store') {
             return false
           }
@@ -580,6 +600,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           }
 
           const preflight = await options.runner.preflight({
+            toolCallId: stepId(replayCtx.seq),
             parentToolCallId: toolCallId,
             toolName: request.toolName,
             input: request.args,
@@ -635,10 +656,12 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           return out
         },
 
-        async invoke(request, rpcSignal, invokeContext) {
+        async invoke(rpc, rpcSignal, invokeContext) {
+          const request = resolveAgentAlias(rpc, agentOps)
           const seq = invokeContext?.seq ?? 1
-          const innerCallId = randomUUID()
+          const innerCallId = stepId(seq)
           const startedAt = Date.now()
+          let failureStatus: CodeModeInnerCallRecord['status'] = 'failed'
           const meta = getRpcNamespaceAndMethod(request)
 
           const emitInnerCall = (
@@ -679,57 +702,23 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 return sdk.dts
               }
               if (request.op === 'searchTools') {
-                const queryParsed = NonEmptyStringSchema.safeParse(request.args.query)
-                const nsParsed = NamespaceSchema.safeParse(request.args.namespace)
-                const serverParsed = NonEmptyStringSchema.safeParse(request.args.serverName)
-                const readOnlyParsed = OptionalBooleanSchema.safeParse(request.args.readOnly)
-                const limitParsed = OptionalPositiveIntSchema.safeParse(request.args.limit)
-                const searchOpts: {
-                  -readonly [K in keyof CodeModeToolSearchOptions]: CodeModeToolSearchOptions[K]
-                } = {}
-                if (nsParsed.success && nsParsed.data !== undefined) {
-                  searchOpts.namespace = nsParsed.data
-                }
-                if (serverParsed.success) searchOpts.serverName = serverParsed.data
-                if (readOnlyParsed.success && readOnlyParsed.data !== undefined) {
-                  searchOpts.readOnly = readOnlyParsed.data
-                }
-                if (limitParsed.success && limitParsed.data !== undefined) {
-                  searchOpts.limit = limitParsed.data
-                }
-                const matches = await options.runner.searchTools(
-                  queryParsed.success ? queryParsed.data : undefined,
-                  searchOpts
-                )
-                const summarized = matches.map((item) => {
-                  const entry: JsonObject = {
-                    name: item.name,
-                    namespace: item.namespace,
-                    method: item.method,
-                    description: item.description
-                  }
-                  if (item.readOnly !== undefined) entry.readOnly = item.readOnly
-                  if (item.openWorld !== undefined) entry.openWorld = item.openWorld
-                  if (item.mcp?.serverName !== undefined) entry.serverName = item.mcp.serverName
-                  const requiredParams = extractRequiredParamNames(item.inputSchema)
-                  if (requiredParams !== undefined) entry.requiredParams = requiredParams
-                  return entry
-                })
+                const results = await searchSdkTools(options.runner, descriptors, request.args)
                 emitInnerCall('completed', { durationMs: Date.now() - startedAt })
-                return summarized
+                return results
               }
 
               const nameParsed = NonEmptyStringSchema.safeParse(request.args.name)
               if (!nameParsed.success) {
                 throw new Error('describe(nameOrRef) requires a non-empty tool name or reference.')
               }
-              const found = await options.runner.describeTool(nameParsed.data)
+              const found = await options.runner.describeTool(nameParsed.data, descriptors)
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
               if (found === undefined) return null
               const described: JsonObject = {
                 name: found.name,
                 namespace: found.namespace,
                 method: found.method,
+                path: codeModeToolPath(found),
                 description: found.description,
                 dts: renderSingleToolDeclaration(found),
                 inputSchema: found.inputSchema
@@ -739,17 +728,12 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             }
 
             if (request.kind === 'agent') {
-              const agentResult = await dispatchAgentRpc(
-                options.agents,
-                request.op,
-                request.args,
-                toolCallId,
-                rpcSignal
-              )
-              if (didAgentCallMutateWorkspace(request.op, request.args)) {
-                mutatedWorkspace = true
+              if (request.op !== 'list' || !options.agents) {
+                throw new Error(`agents.${request.op} is unavailable in this RunCode session.`)
               }
-              innerRawBytes += Buffer.byteLength(JSON.stringify(agentResult), 'utf8')
+              const serialized = JSON.stringify(await options.agents.list({}))
+              const agentResult = JsonValueSchema.parse(JSON.parse(serialized))
+              innerRawBytes += Buffer.byteLength(serialized, 'utf8')
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
               return agentResult
             }
@@ -761,28 +745,19 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             }
 
             // request.kind === 'tool'
-            let preApproved:
-              | {
-                  approved: true
-                  modifiedInput?: JsonObject
-                  sessionRule?: NonNullable<
-                    NonNullable<typeof invokeContext>['preApproved']
-                  >['sessionRule']
-                  grant?: NonNullable<NonNullable<typeof invokeContext>['preApproved']>['grant']
+            const consent = invokeContext?.preApproved
+            const preApproved: CodeModePreApprovedDecision | undefined = consent
+              ? {
+                  approved: true,
+                  expectedInput:
+                    consent.modifiedInput ??
+                    pendingPreflights.get(seq)?.preflight?.input ??
+                    request.args,
+                  modifiedInput: consent.modifiedInput,
+                  sessionRule: consent.sessionRule,
+                  grant: consent.grant
                 }
-              | undefined
-            if (invokeContext?.preApproved !== undefined) {
-              preApproved = { approved: true }
-              if (invokeContext.preApproved.modifiedInput !== undefined) {
-                preApproved.modifiedInput = invokeContext.preApproved.modifiedInput
-              }
-              if (invokeContext.preApproved.sessionRule !== undefined) {
-                preApproved.sessionRule = invokeContext.preApproved.sessionRule
-              }
-              if (invokeContext.preApproved.grant !== undefined) {
-                preApproved.grant = invokeContext.preApproved.grant
-              }
-            }
+              : undefined
 
             const nested = await options.runner.invoke({
               parentToolCallId: toolCallId,
@@ -799,13 +774,9 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             innerRawBytes += nested.rawBytes
 
             if (nested.isError) {
-              const status: CodeModeInnerCallRecord['status'] =
-                nested.errorKind === 'denied'
-                  ? 'denied'
-                  : nested.errorKind === 'blocked'
-                    ? 'blocked'
-                    : 'failed'
-              emitInnerCall(status, { durationMs: nested.durationMs, error: nested.output })
+              if (nested.errorKind === 'denied' || nested.errorKind === 'blocked') {
+                failureStatus = nested.errorKind
+              }
               throw new Error(nested.output)
             }
 
@@ -821,7 +792,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               : tryParseJson(nested.output)
           } catch (error) {
             const msg = error instanceof Error ? error.message : 'Nested call failed.'
-            emitInnerCall('failed', { durationMs: Date.now() - startedAt, error: msg })
+            emitInnerCall(failureStatus, { durationMs: Date.now() - startedAt, error: msg })
             throw error
           }
         }
@@ -898,7 +869,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 epoch,
                 call: {
                   seq: entry.seq,
-                  toolCallId: `replay-${entry.seq}`,
+                  toolCallId: stepId(entry.seq),
                   namespace: meta.namespace,
                   method: meta.method,
                   toolName: meta.toolName,
@@ -916,10 +887,15 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               ? async (step, approvalSignal) => {
                   await persistReplayRecordSafe(options.replayStore, toolCallId, replayLog)
                   const meta = pendingPreflights.get(step.seq)
-                  const req: MutableRunCodeApprovalRequest = { step }
-                  if (meta?.preflight !== undefined) req.preflight = meta.preflight
-                  if (meta?.hardline !== undefined) req.hardline = meta.hardline
-                  return options.requestStepApproval!(req, approvalSignal)
+                  return options.requestStepApproval!(
+                    {
+                      toolCallId: stepId(step.seq),
+                      step: { ...step, request: resolveAgentAlias(step.request, agentOps) },
+                      preflight: meta?.preflight,
+                      hardline: meta?.hardline
+                    },
+                    approvalSignal
+                  )
                 }
               : undefined
         }
@@ -993,7 +969,11 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             ? `${baseCombinedOutput}\n${collectedHints.join('\n')}`
             : collectedHints.join('\n')
           : baseCombinedOutput
-      const finalized = finalizeRunCodeOutput(combinedOutput, options.onSpillObservation)
+      const finalized = finalizeRunCodeOutput(
+        combinedOutput,
+        options.onSpillObservation,
+        collectedHints.length === 0 && !replayResult.consoleOutput ? replayResult.value : undefined
+      )
       const returnedBytes = Buffer.byteLength(finalized.output, 'utf8')
       const rawCombinedBytes = Buffer.byteLength(combinedOutput, 'utf8')
       const totalRawObservedBytes = Math.max(innerRawBytes, rawCombinedBytes)
@@ -1067,6 +1047,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
 
 export {
   createRunCodeTool,
+  createStepApprovalBridge,
   RunCodeOutputSchema,
   type RunCodeApprovalRequest,
   type RunCodeInput,

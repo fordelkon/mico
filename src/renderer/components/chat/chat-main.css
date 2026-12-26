@@ -655,7 +655,7 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
 }
 
 .workspace-dock-aside {
-  width: var(--workspace-dock-width, 440px);
+  width: var(--workspace-dock-width, 496px);
   transition: width 180ms var(--ease-ui-out);
 }
 

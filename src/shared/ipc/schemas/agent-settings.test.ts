@@ -20,7 +20,6 @@ describe('AgentSettingsSchema safe defaults', () => {
     const defaults = AgentSettingsSchema.parse({})
 
     expect(defaults).toEqual(DEFAULT_AGENT_SETTINGS)
-    expect(defaults.defaultPermissionMode).toBe('default')
     expect(defaults.defaultSandboxMode).toBe('workspace-write')
     expect(defaults.defaultApprovalMode).toBe('ask')
     expect(defaults.permissions.protectSensitiveReads).toBe(true)
@@ -99,7 +98,6 @@ describe('AgentSettingsSchema safe defaults', () => {
   it('user parses autoClassify defaults, stage1Model, and policy rules when configuring permissions, then bounds validate', () => {
     const defaults = AgentSettingsSchema.parse({})
     expect(defaults.permissions.autoClassify).toEqual({
-      enabled: false,
       timeoutMs: 15_000,
       maxConsecutiveDenials: 3,
       maxWindowDenials: 10,
@@ -116,7 +114,6 @@ describe('AgentSettingsSchema safe defaults', () => {
     const custom = AgentSettingsSchema.parse({
       permissions: {
         autoClassify: {
-          enabled: true,
           model: '  anthropic:claude-sonnet  ',
           stage1Model: '  anthropic:claude-haiku  ',
           timeoutMs: 12_000,
@@ -132,7 +129,6 @@ describe('AgentSettingsSchema safe defaults', () => {
       }
     })
     expect(custom.permissions.autoClassify).toEqual({
-      enabled: true,
       model: 'anthropic:claude-sonnet',
       stage1Model: 'anthropic:claude-haiku',
       timeoutMs: 12_000,
@@ -152,7 +148,6 @@ describe('AgentSettingsSchema safe defaults', () => {
     expect(patch.autoClassify).toEqual(custom.permissions.autoClassify)
 
     const patchWithoutRules = AutoClassifySettingsPatchSchema.parse({
-      enabled: false,
       timeoutMs: 15_000,
       maxConsecutiveDenials: 3,
       maxWindowDenials: 10

@@ -171,9 +171,23 @@ function collectDeduplicatedGuidelines(
   return result
 }
 
+function codeModeGuidance(
+  tools: readonly ToolPromptInfo[],
+  context: SystemPromptCodeModeContext | undefined,
+  compact: boolean
+): string {
+  return buildCodeModePolicy({
+    hasMcp: context?.hasMcp ?? hasAnyTool(tools, MCP_TOOL_NAMES),
+    hasAgents: context?.hasAgents ?? hasAnyTool(tools, SUBAGENT_TOOL_NAMES),
+    codeOnly: context?.loadout === 'code-only',
+    compact
+  })
+}
+
 function buildMinimalBaseSections(
   cwd: string | null,
-  tools: readonly ToolPromptInfo[]
+  tools: readonly ToolPromptInfo[],
+  codeMode?: SystemPromptCodeModeContext
 ): PromptSection[] {
   const sections: PromptSection[] = [
     {
@@ -194,6 +208,9 @@ function buildMinimalBaseSections(
   }
 
   const guidelines = collectDeduplicatedGuidelines(tools, true)
+  if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
+    guidelines.push(codeModeGuidance(tools, codeMode, true))
+  }
   if (guidelines.length > 0) {
     sections.push({
       id: 'guidelines',
@@ -261,17 +278,7 @@ function buildFrontierBaseSections(
       )
     }
     if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
-      const hasMcp = codeMode?.hasMcp ?? hasAnyTool(tools, MCP_TOOL_NAMES)
-      const hasAgents = codeMode?.hasAgents ?? hasAnyTool(tools, SUBAGENT_TOOL_NAMES)
-      const sdks = [
-        'tools.*',
-        ...(hasMcp ? ['mcp.<server>.*'] : []),
-        ...(hasAgents ? ['agents.*'] : []),
-        'store.*'
-      ]
-      toolLines.push(
-        `- Code Mode: batch and filter multi-step work inside RunCode using ${sdks.join(', ')} plus api(), searchTools(), and describe().`
-      )
+      toolLines.push(`- ${codeModeGuidance(tools, codeMode, true)}`)
     }
     sections.push({
       id: 'tools',
@@ -390,16 +397,10 @@ function buildStandardBaseSections(
   }
 
   if (hasAnyTool(tools, CODE_MODE_TOOL_NAMES)) {
-    const hasMcp = codeMode?.hasMcp ?? hasAnyTool(tools, MCP_TOOL_NAMES)
-    const hasAgents = codeMode?.hasAgents ?? hasAnyTool(tools, SUBAGENT_TOOL_NAMES)
     sections.push({
       id: 'code_mode',
       heading: 'Code Mode (RunCode)',
-      content: buildCodeModePolicy({
-        hasMcp,
-        hasAgents,
-        codeOnly: codeMode?.loadout === 'code-only'
-      })
+      content: codeModeGuidance(tools, codeMode, false)
     })
   }
 
@@ -452,7 +453,7 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): Prom
   const sections: PromptSection[] = overrideText
     ? [{ id: 'override', content: overrideText }]
     : preset === 'minimal'
-      ? buildMinimalBaseSections(cwd, tools)
+      ? buildMinimalBaseSections(cwd, tools, options.codeMode)
       : preset === 'frontier'
         ? buildFrontierBaseSections(cwd, tools, options.codeMode)
         : buildStandardBaseSections(cwd, tools, options.codeMode)

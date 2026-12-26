@@ -199,16 +199,18 @@ afterEach(() => {
 })
 
 describe('WorkspaceDock', () => {
-  it('user opens the dock when drafting a first message, then Plan appears only after session creation', () => {
+  it('user opens the dock when drafting a first message, then Agents and Plan appear only after session creation', () => {
     const { rerender } = render(
       <ControlledWorkspaceDock initialTab="plan" sessionId="" messages={[]} />
     )
+    expect(screen.queryByRole('tab', { name: /Agents/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Plan/ })).not.toBeInTheDocument()
     rerender(<ControlledWorkspaceDock sessionId="created" />)
+    expect(screen.getByRole('tab', { name: /^Agents/ })).toBeVisible()
     expect(screen.getByRole('tab', { name: /Plan/ })).toBeVisible()
   })
 
-  it('user switches all five tabs and keeps Terminal alive when browsing other tabs, then panels and cross-tab jumps work', async () => {
+  it('user switches all six tabs and keeps Terminal alive when browsing other tabs, then panels and cross-tab jumps work', async () => {
     const user = userEvent.setup()
     const onOpenExternalFile = vi.fn<(relativePath: string) => void>()
     const listFiles = vi
@@ -282,6 +284,7 @@ describe('WorkspaceDock', () => {
     )
     expect(within(tablist).getByRole('tab', { name: 'Files' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Terminal' })).toBeVisible()
+    expect(within(tablist).getByRole('tab', { name: 'Agents' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Plan (1 blocker)' })).toBeVisible()
     const contextTab = within(tablist).getByRole('tab', { name: 'Context (82%)' })
     expect(contextTab).toBeVisible()
@@ -314,6 +317,10 @@ describe('WorkspaceDock', () => {
     expect(within(dock).getByRole('button', { name: 'Terminal 1' })).toBeVisible()
     expect(listTerminals).toHaveBeenCalledTimes(1)
     expect(createTerminal).toHaveBeenCalledTimes(1)
+
+    // Switch to Agents tab with zero subagents and verify clean empty state.
+    await user.click(within(tablist).getByRole('tab', { name: 'Agents' }))
+    expect(within(dock).getByText('No subagents in this session')).toBeVisible()
 
     // Switch to Plan tab and jump via scopeFiles chip to Files preview.
     await user.click(within(tablist).getByRole('tab', { name: /^Plan/ }))
@@ -355,6 +362,7 @@ describe('WorkspaceDock', () => {
     )
     expect(within(tablist).getByRole('tab', { name: 'Files' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Terminal' })).toBeVisible()
+    expect(within(tablist).getByRole('tab', { name: 'Agents' })).toBeVisible()
     expect(within(tablist).getByRole('tab', { name: 'Plan (1 blocker)' })).toBeVisible()
     const compactContextTab = within(tablist).getByRole('tab', { name: 'Context (82%)' })
     expect(compactContextTab).toBeVisible()
@@ -395,25 +403,25 @@ describe('WorkspaceDock', () => {
     expect(sash).toHaveAttribute('aria-valuenow', '500')
     expect(window.localStorage.getItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY)).toBe('500')
 
-    // Home resets to default width (440px).
+    // Home resets to default width (496px).
     await user.keyboard('{Home}')
     expect(sash).toHaveAttribute('aria-valuenow', String(DEFAULT_WORKSPACE_DOCK_WIDTH))
     expect(window.localStorage.getItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY)).toBe(
       String(DEFAULT_WORKSPACE_DOCK_WIDTH)
     )
 
-    // Expand widens panel and toggles label to Restore; clicking Restore returns to 440px.
+    // Expand widens panel and toggles label to Restore; clicking Restore returns to default width.
     const expandButton = within(dock).getByRole('button', { name: 'Expand workspace panel' })
     await user.click(expandButton)
     const expandedValue = Number(sash.getAttribute('aria-valuenow'))
-    expect(expandedValue).toBeGreaterThanOrEqual(560)
+    expect(expandedValue).toBeGreaterThanOrEqual(620)
     const restoreButton = within(dock).getByRole('button', {
       name: 'Restore workspace panel width'
     })
     await user.click(restoreButton)
     expect(sash).toHaveAttribute('aria-valuenow', String(DEFAULT_WORKSPACE_DOCK_WIDTH))
 
-    // Double-click sash resets custom width to 440px.
+    // Double-click sash resets custom width to default width.
     sash.focus()
     await user.keyboard('{ArrowLeft}')
     expect(sash).toHaveAttribute('aria-valuenow', String(DEFAULT_WORKSPACE_DOCK_WIDTH + 24))
@@ -456,7 +464,7 @@ describe('WorkspaceDock', () => {
         windowControls: { platform: 'win32' }
       }
     })
-    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '440')
+    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '496')
 
     const { rerender } = render(<ControlledWorkspaceDock initialTab="changes" />)
 
@@ -465,13 +473,13 @@ describe('WorkspaceDock', () => {
     expect(tablist).toHaveAttribute('data-tab-layout', 'icon')
     expect(within(tablist).getByRole('tab', { name: 'Context (82%)' })).toHaveTextContent('82%')
 
-    // Widening to 560px clears 430px after the 124px Win32 safe zone (436px), restoring text labels.
+    // Widening to 620px clears 486px after the 124px Win32 safe zone (496px), restoring text labels.
     fireEvent.click(within(dock).getByRole('button', { name: 'Expand workspace panel' }))
     expect(tablist).toHaveAttribute('data-tab-layout', 'label')
 
     // Re-checking DOM [data-platform="win32"] detection also works without windowControls API.
     Reflect.deleteProperty(window, 'api')
-    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '440')
+    window.localStorage.setItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY, '496')
     rerender(
       <div data-platform="win32">
         <ControlledWorkspaceDock initialTab="changes" />
@@ -587,12 +595,18 @@ describe('WorkspaceDock', () => {
 
     // macOS Option+digit produces non-digit event.key with DigitN event.code.
     fireEvent.keyDown(window, { key: '¢', code: 'Digit4', metaKey: true, altKey: true })
-    expect(within(tablist).getByRole('tab', { name: /^Plan/ })).toHaveAttribute(
+    expect(within(tablist).getByRole('tab', { name: /^Agents/ })).toHaveAttribute(
       'aria-selected',
       'true'
     )
 
     fireEvent.keyDown(window, { key: '∞', code: 'Digit5', metaKey: true, altKey: true })
+    expect(within(tablist).getByRole('tab', { name: /^Plan/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+
+    fireEvent.keyDown(window, { key: '§', code: 'Digit6', metaKey: true, altKey: true })
     expect(within(tablist).getByRole('tab', { name: 'Context (82%)' })).toHaveAttribute(
       'aria-selected',
       'true'
@@ -654,7 +668,7 @@ describe('WorkspaceDock', () => {
     expect(diagnosticsMock).toHaveBeenCalledWith('session-1')
   })
 
-  it('user sees Agents tab auto-show when subagents exist, then direct shortcut switches to the Agents panel', async () => {
+  it('user sees Agents tab badge update when subagents exist, then direct shortcut switches to the Agents panel', async () => {
     const run = {
       runId: 'run-dock-1',
       sessionId: 'session-1',

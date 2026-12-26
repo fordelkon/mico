@@ -1,6 +1,14 @@
 export { canonicalizeJson, computeToolInputSha256, isApprovalGranted } from './approval-format'
 export * from './auto-classifier'
-export { authorizeTool, rememberDenials, validateModifiedToolOperation } from './evaluator'
+export { formatClassifierEscalation } from './classifier-gate'
+export {
+  authorizeTool,
+  buildToolApprovalRequest,
+  getMcpSchemaDigest,
+  getTurnDenials,
+  rememberDenials,
+  validateModifiedToolOperation
+} from './evaluator'
 export {
   classifyIfcSink,
   evaluateIfcSinkPolicy,
@@ -22,6 +30,7 @@ export {
   canAutoApprove,
   canDelegateToClassifier,
   type PermissionPolicyOptions,
+  requiresPerCallApproval,
   resolveApprovalMode
 } from './permission-policy'
 export {

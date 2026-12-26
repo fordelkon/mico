@@ -335,7 +335,7 @@ function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput, G
     ],
     inputSchema: GlobInputSchema,
     outputSchema: GlobOutputSchema,
-    codeMode: { namespace: 'tools', method: 'glob' },
+    codeMode: { namespace: 'tools', method: 'glob', readOnly: true },
     isConcurrencySafe: () => true,
     operation: ({ path }) =>
       path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },
@@ -388,7 +388,7 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput, G
     ],
     inputSchema: GrepInputSchema,
     outputSchema: GrepOutputSchema,
-    codeMode: { namespace: 'tools', method: 'grep' },
+    codeMode: { namespace: 'tools', method: 'grep', readOnly: true },
     isConcurrencySafe: () => true,
     operation: ({ path }) =>
       path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },

@@ -8,8 +8,8 @@
     "quality_profile": "showcase",
     "parentHref": "mico-architecture.zh-CN.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "7fe934da414928cefabdb131c775653358641d79"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "mode": "hidden"
@@ -25,7 +25,7 @@
         "id": "consent",
         "label": "远程操作",
         "focus": ["model", "lookup", "precheck", "approve", "send", "denied"],
-        "note": "搜索在本地完成。只有通过校验与审批的调用才能发往服务器。"
+        "note": "本地检索不授予权限。调用必须通过授权且服务器修订匹配。"
       }
     ]
   },
@@ -70,13 +70,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 304,
-          "end_line": 350
+          "line": 196,
+          "end_line": 208
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 231,
+          "end_line": 239
         },
         {
           "path": "src/main/ai/mcp/servers.ts",
-          "line": 378,
-          "end_line": 395
+          "line": 328,
+          "end_line": 350
         }
       ]
     },
@@ -86,22 +91,21 @@
       "type": "database",
       "label": "召回记忆",
       "sublabel": "作用域与修订号",
-      "explanation": "先处理项目覆盖关系，再排除已否决的记录并去重。首次投影固定本次尝试的记忆引用，后续变更通过回执传达。",
+      "explanation": "召回时使用当前可用的工作区和会话范围。本次尝试使用固定的记忆引用。",
       "sources": [
         {
-          "path": "src/main/ai/memory/recall.ts",
-          "line": 585,
-          "end_line": 613
-        },
-        {
-          "path": "packages/coding-agent/src/memory/reference.ts",
-          "line": 51,
-          "end_line": 88
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 318,
+          "end_line": 330
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 437,
-          "end_line": 442
+          "line": 448
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
         }
       ]
     },
@@ -114,19 +118,14 @@
       "explanation": "按配置预留输出。未指定时取已知窗口的四分之一，向上取整，最多预留 16,384 token。宿主显式上限可以进一步收紧预算。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 125,
-          "end_line": 135
-        },
-        {
-          "path": "packages/coding-agent/src/contracts/context-budget.ts",
-          "line": 8,
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
           "end_line": 20
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 185,
-          "end_line": 211
+          "line": 647,
+          "end_line": 669
         }
       ]
     },
@@ -140,8 +139,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 124,
-          "end_line": 152
+          "line": 155,
+          "end_line": 193
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 276,
+          "end_line": 311
         }
       ]
     },
@@ -151,22 +155,22 @@
       "type": "backend",
       "label": "组装模型输入",
       "sublabel": "按余量加入候选",
-      "explanation": "项目指引和元数据以用户上下文提供。大目录最多补充三条技能建议。显式调用时加载完整技能并跳过建议。",
+      "explanation": "每一步都在预算内组织历史与固定引用。显式调用带入技能正文，可选上下文按剩余空间取舍。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/prompt/agent-instructions.ts",
-          "line": 41,
-          "end_line": 94
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 442,
-          "end_line": 469
+          "line": 318,
+          "end_line": 330
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 565,
-          "end_line": 595
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 371,
+          "end_line": 406
         }
       ]
     },
@@ -180,18 +184,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 325,
-          "end_line": 347
+          "line": 471,
+          "end_line": 489
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 528,
+          "end_line": 533
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 293,
-          "end_line": 336
-        },
-        {
-          "path": "packages/coding-agent/src/context/optional-input.ts",
-          "line": 8,
-          "end_line": 31
+          "line": 447,
+          "end_line": 470
         }
       ]
     },
@@ -201,17 +205,22 @@
       "type": "backend",
       "label": "检索 MCP",
       "sublabel": "本地参数结构",
-      "explanation": "SearchMcpTools 在本地排序。大目录关键词命中多项时默认返回五条摘要。可精确查阅参数结构，在后续步骤提出调用。",
+      "explanation": "SearchMcpTools 在本地分页检索。取得准确的参数结构后，再以选定名称和服务器 ID 提出 CallMcpTool 请求。",
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 195,
-          "end_line": 238
+          "line": 1059,
+          "end_line": 1105
         },
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 541,
-          "end_line": 554
+          "line": 461,
+          "end_line": 482
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 547,
+          "end_line": 564
         }
       ]
     },
@@ -224,19 +233,14 @@
       "explanation": "CallMcpTool 必须指向唯一的已启用工具。宿主在弹出审批前本地核对版本和参数。校验通过不会授予权限。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 160,
-          "end_line": 196
-        },
-        {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 555,
-          "end_line": 582
+          "line": 1124,
+          "end_line": 1145
         },
         {
           "path": "src/main/ai/mcp/servers.ts",
-          "line": 380,
-          "end_line": 414
+          "line": 328,
+          "end_line": 350
         }
       ]
     },
@@ -244,19 +248,24 @@
       "id": "approve",
       "lane": "call",
       "type": "frontend",
-      "label": "逐次审批",
+      "label": "判断调用权限",
       "sublabel": "目标与参数",
-      "explanation": "所属窗口收到已解析的目标与拟发送的参数。两种文件编辑模式下的 MCP 调用都需要单独审批。",
+      "explanation": "钩子未强制审批时，策略可复用匹配的会话规则或持久授权。交互请求由所属窗口处理。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 78,
-          "end_line": 101
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 147,
-          "end_line": 170
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 395,
+          "end_line": 434
+        },
+        {
+          "path": "src/main/ai/session/approvals.ts",
+          "line": 338,
+          "end_line": 368
         }
       ]
     },
@@ -266,17 +275,22 @@
       "type": "external",
       "label": "发送 MCP 请求",
       "sublabel": "先复验",
-      "explanation": "获批后，宿主重新检查本地版本、参数以及实时服务器身份、版本与工具定义。请求一经发出，系统不会自动重发。",
+      "explanation": "宿主检查修订与目录。破坏性工具必须重新读取目录，其他调用可在身份匹配且目录无变更的连接上复用近期校验。",
       "sources": [
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 393,
-          "end_line": 432
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 179,
+          "end_line": 212
         },
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 214,
-          "end_line": 253
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 260,
+          "end_line": 288
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1146,
+          "end_line": 1169
         }
       ]
     },
@@ -290,13 +304,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 141,
-          "end_line": 152
+          "line": 290,
+          "end_line": 311
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 336,
-          "end_line": 340
+          "line": 528,
+          "end_line": 533
         }
       ]
     },
@@ -310,18 +324,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 559,
-          "end_line": 579
+          "line": 1126,
+          "end_line": 1138
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 94,
-          "end_line": 101
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 419,
+          "end_line": 474
         },
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 414,
-          "end_line": 431
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 196,
+          "end_line": 216
         }
       ]
     }
@@ -332,21 +346,57 @@
       "from": "snapshot",
       "to": "memory",
       "label": "限定范围",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 196,
+          "end_line": 208
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 318,
+          "end_line": 330
+        }
+      ]
     },
     {
       "id": "memory-budget",
       "from": "memory",
       "to": "budget",
       "label": "估算",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 318,
+          "end_line": 330
+        },
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        }
+      ]
     },
     {
       "id": "budget-project",
       "from": "budget",
       "to": "project",
       "label": "可容纳",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
+        }
+      ]
     },
     {
       "id": "budget-compact",
@@ -354,7 +404,19 @@
       "to": "compact",
       "label": "超限",
       "role": "branch",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 155,
+          "end_line": 193
+        }
+      ]
     },
     {
       "id": "compact-budget",
@@ -362,7 +424,19 @@
       "to": "budget",
       "label": "重测",
       "role": "return",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 155,
+          "end_line": 193
+        },
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        }
+      ]
     },
     {
       "id": "budget-oversize",
@@ -370,14 +444,38 @@
       "to": "oversize",
       "label": "仍超限",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 290,
+          "end_line": 311
+        }
+      ]
     },
     {
       "id": "project-model",
       "from": "project",
       "to": "model",
       "label": "步骤未超限",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        }
+      ]
     },
     {
       "id": "project-oversize",
@@ -385,28 +483,76 @@
       "to": "oversize",
       "label": "步骤超限",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 290,
+          "end_line": 311
+        }
+      ]
     },
     {
       "id": "model-lookup",
       "from": "model",
       "to": "lookup",
       "label": "查找工具",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1059,
+          "end_line": 1105
+        }
+      ]
     },
     {
       "id": "lookup-precheck",
       "from": "lookup",
       "to": "precheck",
       "label": "后续提议",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1059,
+          "end_line": 1105
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1124,
+          "end_line": 1145
+        }
+      ]
     },
     {
       "id": "precheck-approve",
       "from": "precheck",
       "to": "approve",
       "label": "有效",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1124,
+          "end_line": 1145
+        },
+        {
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
+        }
+      ]
     },
     {
       "id": "precheck-denied",
@@ -414,14 +560,38 @@
       "to": "denied",
       "label": "无效",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1124,
+          "end_line": 1145
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1126,
+          "end_line": 1138
+        }
+      ]
     },
     {
       "id": "approve-send",
       "from": "approve",
       "to": "send",
       "label": "批准并复验",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 179,
+          "end_line": 212
+        }
+      ]
     },
     {
       "id": "approve-denied",
@@ -429,7 +599,19 @@
       "to": "denied",
       "label": "拒绝或变更",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1126,
+          "end_line": 1138
+        }
+      ]
     }
   ],
   "cards": [

@@ -2,13 +2,13 @@
 
 [简体中文](provider-protocols.zh-CN.md) · [Architecture hub](README.md) · [Provider package](../../packages/ai-providers/README.md) · [ADR-004](../adr/004-provider-normalization.md) · [Layered harness](layered-harness.md) · [Interactive explorer](../diagrams/harness-explorer.html)
 
-`@mico/ai-providers` is the Level-0 provider substrate of Mico's [progressive harness architecture](layered-harness.md). It normalizes chat-provider HTTP/SSE/NDJSON protocols into AI SDK `UIMessageChunk` streams, preserves visible reasoning as a first-class stream part, and provides one transport contract for tool definitions, calls, and results.
+`@mico/ai-providers` is the transport layer of the [coding agent](layered-harness.md). It translates HTTP/SSE/NDJSON into [`ProviderStreamPart`](../../packages/ai-providers/src/contracts.ts), a union of UI chunks and a `provider-finish` record. The finish carries the reason, optional continuation and optional usage. The model loop owns tool dispatch and policy remains with the host.
 
 Open the [provider map](../diagrams/mico-ai-providers.html) to compare model discovery and chat requests. Follow the [Chat Completions stream](../diagrams/mico-provider-stream.html) ([SVG](../diagrams/mico-provider-stream.svg)) to see how fragmented arguments become a tool call.
 
 ![Model discovery and chat share a registry. Each request uses one adapter and returns normalized stream parts to agent core.](../diagrams/mico-ai-providers.svg)
 
-Jump to [Supported providers](#supported-providers) · [Cross-provider replay and prompt caching](#cross-provider-replay-and-prompt-caching) · [Base URLs](#base-urls) · [Model discovery](#model-discovery) · [Tool transport](#tool-transport) · [Provider failures and completion](#provider-failures-and-completion) · [Provider testing](#provider-testing) · [Deterministic faux provider](#deterministic-faux-provider)
+Jump to [Supported providers](#supported-providers) · [Cross-provider replay and prompt caching](#cross-provider-replay-and-prompt-caching) · [Model parameters](#model-parameters) · [Base URLs](#base-urls) · [Model discovery](#model-discovery) · [Tool transport](#tool-transport) · [Provider failures and completion](#provider-failures-and-completion) · [Provider testing](#provider-testing) · [Deterministic faux provider](#deterministic-faux-provider)
 
 ## Supported providers
 
@@ -44,7 +44,18 @@ Pass `cacheRetention` (`'none' | 'short' | 'long'`), `sessionId`, and optional `
 
 Pure cache-warming economics and replayability guards (`evaluateCacheWarming`, `getCacheWarmingDelayMs`, `isCacheWarmingReplayable`) live in [`cache-warming.ts`](../../packages/ai-providers/src/cache-warming.ts) and are exported from the package root.
 
-`provider.stream()` also accepts optional per-request `maxTokens` and `temperature` overrides, omitting `temperature` automatically whenever reasoning/thinking mode is active on Anthropic, OpenAI Responses, and OpenAI-compatible endpoints. Set `parameters.maxTokens` and `parameters.temperature` on the provider configuration for per-model defaults (explicit stream options take precedence). Ollama also accepts `parameters.contextWindow` as `options.num_ctx`.
+## Model parameters
+
+The [factory](../../packages/ai-providers/src/create-provider.ts) fills missing request fields from `configuration.parameters`. Explicit stream options take priority for sampling and output limits. [Additional headers](../../packages/ai-providers/src/transport/request-context.ts) merge case-insensitively. `extraBody` is a shallow merge applied after native fields. It can replace nested objects, while `model` and `stream: true` stay fixed.
+
+| Adapter | Native parameter mapping |
+| --- | --- |
+| [Responses](../../packages/ai-providers/src/adapters/openai-responses.ts) | `maxTokens` becomes `max_output_tokens`. Active reasoning suppresses `temperature` and `top_p`. |
+| [Chat Completions](../../packages/ai-providers/src/adapters/openai-compatible.ts) | `useMaxCompletionTokens` switches `max_tokens` to `max_completion_tokens`. Active reasoning suppresses `temperature` and `top_p`. Supports penalties, stop sequences and seed. |
+| [Messages](../../packages/ai-providers/src/adapters/anthropic-compatible.ts) | Explicit `thinkingBudget` selects a token budget for an active effort. Thinking suppresses `temperature`, `top_p` and `top_k`. Otherwise `temperature` takes precedence over `top_p`. |
+| [Ollama](../../packages/ai-providers/src/adapters/ollama.ts) | `contextWindow` and `maxTokens` map to `options.num_ctx` and `options.num_predict`. Sampling, penalties, seed and stop sequences also go in `options`. |
+
+[`ThinkingSelection`](../../packages/ai-providers/src/contracts.ts) accepts `default`, `none`, `auto` and explicit efforts from `minimal` through `max`. Supported choices depend on the model. [Reasoning overrides](../../packages/ai-providers/src/reasoning.ts) normalize configured levels and snap an explicit effort to the nearest allowed level, preferring the higher level on ties. Setting `parameters.reasoningEnabled: false` returns no reasoning capabilities and sends the adapter `default`. Explicit `none` on Anthropic requests disabled thinking when supported.
 
 LM Studio can be connected in the application as a custom `openai-compatible` provider using its OpenAI-compatible server endpoint.
 
@@ -58,7 +69,7 @@ URL resolution is handled by [`transport/url.ts`](../../packages/ai-providers/sr
 
 ## Model discovery
 
-Use [`discoverModels`](../../packages/ai-providers/src/discovery.ts) before creating a chat provider to read the models exposed by a configured endpoint. It returns normalized `{ modelId, displayName }` entries, skips malformed entries, trims identifiers, and preserves the first occurrence of each model ID.
+[`discoverModels`](../../packages/ai-providers/src/discovery.ts) trims IDs, drops missing IDs and keeps the first occurrence of each one. The [registry](../../packages/ai-providers/src/provider-registry.ts) also extracts optional `contextWindow`, `maxTokens`, `capabilities` and `pricing` from compatible model lists. Token prices are normalized per million tokens. Missing metadata stays absent.
 
 ```ts
 import { discoverModels } from '@mico/ai-providers'
@@ -81,10 +92,10 @@ Provide `apiKey` for endpoints that require authentication. Discovery uses the p
 
 | Provider | Model endpoint | Authentication |
 | --- | --- | --- |
-| `ollama` | `/api/tags` | None |
-| `openai-responses` | `/v1/models` | Bearer token |
+| `ollama` | `/api/tags` | Optional bearer token |
+| `openai-responses` | `/v1/models` | Optional bearer token |
 | `openai-compatible` | `/v1/models` | Optional bearer token |
-| `anthropic-compatible` | `/v1/models` | `x-api-key` and `anthropic-version`; retries once with bearer authentication after a 401 |
+| `anthropic-compatible` | `/v1/models` | `anthropic-version` and optional `x-api-key`. With a key, retry once with bearer authentication after 401. |
 
 ## Tool transport
 
@@ -220,7 +231,7 @@ Calls are emitted as executable `tool-input-available` chunks only after the pro
 
 Both OpenAI Responses (`response.incomplete` with `max_output_tokens`) and OpenAI-compatible (`finish_reason: 'length'`) handle native output limits mid-tool-call cleanly by abandoning partial tool calls (never emitting them as executable calls) and emitting a `'length'` `provider-finish`; when Responses abandons partial tool calls, it strips `continuation` (`responseId`) so the next turn never chains `previous_response_id` onto unanswered calls (retaining `continuation` only when no tool calls were abandoned). Incomplete tool calls on premature streams without a native output-limit finish still fail the stream with `ProviderError` (`kind: 'incomplete_stream'`). Handle these outcomes before continuing the conversation.
 
-OpenAI Responses, OpenAI-compatible, and Anthropic-compatible adapters expose the same five thinking preferences (`none`, `low`, `medium`, `high`, `xhigh`). They optimistically map a preference to their native request field (Anthropic adaptive thinking also maps effort via `output_config.effort`). On `anthropic-compatible` ([`anthropic-compatible.ts`](../../packages/ai-providers/src/adapters/anthropic-compatible.ts)), `thinkingEffort === 'none'` explicitly sends `thinking: { type: 'disabled' }` while keeping `thinkingEnabled = false` so explicit `temperature` overrides remain allowed; `'default'`, `'auto'`, and `undefined` continue to omit `thinking`. When an endpoint rejects an optional protocol feature (`toolChoiceNone`, `cacheControlTtl`, `cacheControl`, `promptCacheRetention`, `promptCacheKey`, `reasoningEncryptedContent`, `streamOptions`, `thinkingDisabled`) or thinking parameter with a `400` or `422` response (excluding explicit context-overflow errors), [`request-negotiator.ts`](../../packages/ai-providers/src/transport/request-negotiator.ts) probes **single-feature isolation strips first** — so rejecting one fine-grained feature (such as `cacheControlTtl`, `promptCacheRetention`, or `thinkingDisabled` on Anthropic gateways that forbid `thinking.type: 'disabled'`) never disables base `cacheControl` or `promptCacheKey` — before falling back to cumulative multi-feature strips. For Anthropic adaptive thinking, `'xhigh'` probes an adaptive downgrade to `'high'` before falling back to budget-mode thinking. All rejected features, downgraded efforts, adaptive-to-budget fallbacks, or unsupported efforts commit to the provider instance **only after a retry succeeds (`2xx`)**. This prevents unrelated `400`/`422` errors, `tool_choice` incompatibilities, `thinkingDisabled` rejections, or adaptive-thinking fallbacks from permanently poisoning prompt caching for the rest of the session.
+On `400` or `422`, the [request negotiator](../../packages/ai-providers/src/transport/request-negotiator.ts) checks for explicit context overflow before trying a finite set of alternatives. It first omits one optional feature at a time, such as `cacheControlTtl`, `promptCacheRetention` or `thinkingDisabled`. Only then does it try cumulative removals. For Anthropic adaptive thinking at `max`, it can try `high` before switching to a token budget. Only a successful HTTP response commits negotiated changes to that provider instance. This happens before stream consumption and is separate from [model-step retries](../../packages/agent-core/src/loop/model-step-retry.ts).
 
 ## Provider failures and completion
 
@@ -249,7 +260,7 @@ Native output limits remain `provider-finish` length signals; a failed response 
 
 ## Provider testing
 
-Use [`testChatProvider`](../../packages/ai-providers/src/testing.ts) to verify that a configured model can complete a minimal request. It consumes the complete response stream and returns timing metrics that are safe to show in a provider settings UI. It verifies connectivity and stream completion only; it does not evaluate response quality.
+[`testChatProvider`](../../packages/ai-providers/src/testing.ts) sends a real request to the configured model and consumes the response to check connectivity and completion. The request can incur charges. The helper measures timing and does not grade the text.
 
 ```ts
 import { testChatProvider } from '@mico/ai-providers'
@@ -273,13 +284,13 @@ const result = await testChatProvider(
 if (result.tokensPerSecond) console.log(`${result.tokensPerSecond} tokens/second`)
 ```
 
-`durationMs` is always present. `timeToFirstTokenMs`, `outputTokens`, and `tokensPerSecond` are optional: a provider can only report them when its stream supplies reliable token usage. Ollama uses native performance statistics. OpenAI Responses, OpenAI-compatible, and Anthropic-compatible providers use their streamed usage counters; the test helper derives throughput from the first generated token through completion. The OpenAI-compatible test request asks for standard `stream_options.include_usage`; endpoints that do not return usage still succeed, but return timing only.
+`durationMs` is always present. The helper can derive `timeToFirstTokenMs` from the first text or reasoning delta even without token usage. `outputTokens` and `tokensPerSecond` depend on provider metrics. When a native rate is absent, the helper can estimate it from reported output tokens and the time between the first token and completion.
 
 Pass the same provider dependencies used by the application, including `fetch` and `createId`; tests may additionally supply `now` for deterministic timing.
 
 ## Deterministic faux provider
 
-For offline agent loops, mini harnesses, and integration tests, use [`createFauxChatProvider`](../../packages/ai-providers/src/faux-provider.ts) with `fauxResponse`, `fauxText`, `fauxThinking`, `fauxToolCall`, `fauxInvalidToolCall`, and `fauxError`:
+For offline loops and integration tests, import [`createFauxChatProvider`](../../packages/ai-providers/src/faux-provider.ts) and response builders from the [testing subpath](../../packages/ai-providers/package.json).
 
 ```ts
 import {
@@ -287,7 +298,7 @@ import {
   fauxResponse,
   fauxText,
   fauxToolCall
-} from '@mico/ai-providers'
+} from '@mico/ai-providers/testing'
 
 const provider = createFauxChatProvider({
   simulatePromptCache: true,
@@ -298,7 +309,7 @@ const provider = createFauxChatProvider({
 })
 ```
 
-The faux provider emits spec-compliant `UIMessageChunk` streams, checks `AbortSignal` before and between chunks, records request snapshots in `provider.getState().requests`, and optionally simulates prefix-cache hits per `sessionId`. When `simulatePromptCache: true` is enabled, it follows the exact same non-cached `inputTokens` accounting convention as real adapters (`inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`), keeping cache-usage assertions identical across faux and real providers.
+The faux provider emits spec-compliant `ProviderStreamPart` streams, checks `AbortSignal` before and between chunks, records request snapshots in `provider.getState().requests`, and optionally simulates prefix-cache hits per `sessionId`. When `simulatePromptCache: true` is enabled, it follows the exact same non-cached `inputTokens` accounting convention as real adapters (`inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`), keeping cache-usage assertions identical across faux and real providers.
 
 Run package checks from the repository root:
 

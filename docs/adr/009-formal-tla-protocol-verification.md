@@ -1,8 +1,10 @@
 # ADR-009: Formal TLA+ protocol verification
 
+[简体中文](009-formal-tla-protocol-verification.zh-CN.md)
+
 - Status: Accepted
 - Date: 2026-12-23
-- Evidence: `e0d2df5`, `b14c06e`, `3248574`, `827e13c`, `42d229a`
+- Evidence: `e0d2df5`, `b14c06e`, `3248574`, `827e13c`, `42d229a`, `8fba26e`
 
 ## Context
 
@@ -10,7 +12,7 @@ Mico coordinates concurrent state machines across turn admission, retry loops, d
 
 ## Decision
 
-Colocate 12 executable TLA+ `.tla`/`.cfg` model pairs directly beside the modules that own each protocol: 2 in [`packages/agent-core/models/`](../../packages/agent-core/models/), 7 in [`packages/coding-agent/models/`](../../packages/coding-agent/models/), and 3 in [`src/main/ai/mcp/models/`](../../src/main/ai/mcp/models/), [`src/main/ai/memory/models/`](../../src/main/ai/memory/models/), and [`src/main/ai/session/models/`](../../src/main/ai/session/models/). Run all discovered models concurrently via `pnpm verify:tla` ([`scripts/formal/verify-tla.mjs`](../../scripts/formal/verify-tla.mjs)) in CI ([`test.yml`](../../.github/workflows/test.yml)), failing on any non-zero exit, SANY/TLC warning, or missing clean-completion marker.
+Colocate executable `.tla` and `.cfg` pairs beside each protocol owner. The [model inventory](../architecture/evaluation-and-verification.md#formal-verification-tla) lists bounded properties and runtime checks. [CI](../../.github/workflows/ci.yml) runs `pnpm verify:tla` in the formal and offline job. The [runner](../../scripts/formal/verify-tla.mjs) discovers the pairs, checks them concurrently and rejects missing configurations, warnings, nonzero exits or missing completion markers.
 
 ## Consequences
 

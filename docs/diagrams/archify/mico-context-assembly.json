@@ -8,8 +8,8 @@
     "quality_profile": "showcase",
     "parentHref": "mico-architecture.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "7fe934da414928cefabdb131c775653358641d79"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "mode": "hidden"
@@ -25,7 +25,7 @@
         "id": "consent",
         "label": "Remote action",
         "focus": ["model", "lookup", "precheck", "approve", "send", "denied"],
-        "note": "Search is local. Only a verified, approved call can reach the server."
+        "note": "Local discovery grants no permission. A call needs authorization and a matching server revision."
       }
     ]
   },
@@ -70,13 +70,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 304,
-          "end_line": 350
+          "line": 196,
+          "end_line": 208
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 231,
+          "end_line": 239
         },
         {
           "path": "src/main/ai/mcp/servers.ts",
-          "line": 378,
-          "end_line": 395
+          "line": 328,
+          "end_line": 350
         }
       ]
     },
@@ -86,22 +91,21 @@
       "type": "database",
       "label": "Recall facts",
       "sublabel": "Scope + revision",
-      "explanation": "Project overrides are resolved before rejecting records and suppressing duplicates. The first projection fixes the reference for this attempt. Later writes arrive as receipts.",
+      "explanation": "Memory recall uses the active workspace and session where available. The selected reference stays pinned during this attempt.",
       "sources": [
         {
-          "path": "src/main/ai/memory/recall.ts",
-          "line": 585,
-          "end_line": 613
-        },
-        {
-          "path": "packages/coding-agent/src/memory/reference.ts",
-          "line": 51,
-          "end_line": 88
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 318,
+          "end_line": 330
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 437,
-          "end_line": 442
+          "line": 448
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
         }
       ]
     },
@@ -114,19 +118,14 @@
       "explanation": "Reserve the configured output or one quarter of the known window, rounded up and capped at 16,384 tokens. An explicit host limit can lower the allowance.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 125,
-          "end_line": 135
-        },
-        {
-          "path": "packages/coding-agent/src/contracts/context-budget.ts",
-          "line": 8,
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
           "end_line": 20
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 185,
-          "end_line": 211
+          "line": 647,
+          "end_line": 669
         }
       ]
     },
@@ -140,8 +139,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 124,
-          "end_line": 152
+          "line": 155,
+          "end_line": 193
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 276,
+          "end_line": 311
         }
       ]
     },
@@ -151,22 +155,22 @@
       "type": "backend",
       "label": "Assemble input",
       "sublabel": "Optional matches",
-      "explanation": "Project guidance and metadata are user context. Large skill catalogs can contribute up to three matches. Explicit invocation carries the full skill instead.",
+      "explanation": "Each step projects history and pinned references within the available budget. Explicit skill invocations supply a body. Optional context competes for remaining space.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/prompt/agent-instructions.ts",
-          "line": 41,
-          "end_line": 94
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 442,
-          "end_line": 469
+          "line": 318,
+          "end_line": 330
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 565,
-          "end_line": 595
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 371,
+          "end_line": 406
         }
       ]
     },
@@ -180,18 +184,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 325,
-          "end_line": 347
+          "line": 471,
+          "end_line": 489
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 528,
+          "end_line": 533
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 293,
-          "end_line": 336
-        },
-        {
-          "path": "packages/coding-agent/src/context/optional-input.ts",
-          "line": 8,
-          "end_line": 31
+          "line": 447,
+          "end_line": 470
         }
       ]
     },
@@ -201,17 +205,22 @@
       "type": "backend",
       "label": "Search MCP",
       "sublabel": "Local schemas",
-      "explanation": "SearchMcpTools ranks local candidates. Multi-match keyword searches in large catalogs default to five summaries. Request an exact schema before preparing a call on a later step.",
+      "explanation": "SearchMcpTools pages through local matches. Retrieve the exact schema before proposing CallMcpTool with the selected name and server ID.",
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 195,
-          "end_line": 238
+          "line": 1059,
+          "end_line": 1105
         },
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 541,
-          "end_line": 554
+          "line": 461,
+          "end_line": 482
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 547,
+          "end_line": 564
         }
       ]
     },
@@ -224,19 +233,14 @@
       "explanation": "A proposed CallMcpTool must identify one enabled tool. The host checks the saved revision and arguments locally before prompting. A successful check grants no permission.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 160,
-          "end_line": 196
-        },
-        {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 555,
-          "end_line": 582
+          "line": 1124,
+          "end_line": 1145
         },
         {
           "path": "src/main/ai/mcp/servers.ts",
-          "line": 380,
-          "end_line": 414
+          "line": 328,
+          "end_line": 350
         }
       ]
     },
@@ -244,19 +248,24 @@
       "id": "approve",
       "lane": "call",
       "type": "frontend",
-      "label": "Review once",
+      "label": "Authorize call",
       "sublabel": "Target + arguments",
-      "explanation": "The owner window receives the resolved destination and proposed arguments. Both file-edit modes require an explicit decision for an MCP call.",
+      "explanation": "Policy may reuse a matching session rule or durable grant when no hook requires review. Interactive requests go to the owning window.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 78,
-          "end_line": 101
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 147,
-          "end_line": 170
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 395,
+          "end_line": 434
+        },
+        {
+          "path": "src/main/ai/session/approvals.ts",
+          "line": 338,
+          "end_line": 368
         }
       ]
     },
@@ -266,17 +275,22 @@
       "type": "external",
       "label": "Dispatch MCP",
       "sublabel": "Recheck first",
-      "explanation": "After approval the host rechecks the local revision, arguments and live server identity, version and tool definition before sending. An already dispatched call is never automatically replayed.",
+      "explanation": "The host checks the revision and catalog. Destructive tools require a fresh read. Other calls may reuse recent verification on a clean connection with matching identity.",
       "sources": [
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 393,
-          "end_line": 432
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 179,
+          "end_line": 212
         },
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 214,
-          "end_line": 253
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 260,
+          "end_line": 288
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1146,
+          "end_line": 1169
         }
       ]
     },
@@ -290,13 +304,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 141,
-          "end_line": 152
+          "line": 290,
+          "end_line": 311
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 336,
-          "end_line": 340
+          "line": 528,
+          "end_line": 533
         }
       ]
     },
@@ -310,18 +324,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 559,
-          "end_line": 579
+          "line": 1126,
+          "end_line": 1138
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 94,
-          "end_line": 101
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 419,
+          "end_line": 474
         },
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 414,
-          "end_line": 431
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 196,
+          "end_line": 216
         }
       ]
     }
@@ -332,21 +346,57 @@
       "from": "snapshot",
       "to": "memory",
       "label": "Scope",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 196,
+          "end_line": 208
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 318,
+          "end_line": 330
+        }
+      ]
     },
     {
       "id": "memory-budget",
       "from": "memory",
       "to": "budget",
       "label": "Estimate",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 318,
+          "end_line": 330
+        },
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        }
+      ]
     },
     {
       "id": "budget-project",
       "from": "budget",
       "to": "project",
       "label": "Fits",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
+        }
+      ]
     },
     {
       "id": "budget-compact",
@@ -354,7 +404,19 @@
       "to": "compact",
       "label": "Over limit",
       "role": "branch",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 155,
+          "end_line": 193
+        }
+      ]
     },
     {
       "id": "compact-budget",
@@ -362,7 +424,19 @@
       "to": "budget",
       "label": "Remeasure",
       "role": "return",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 155,
+          "end_line": 193
+        },
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        }
+      ]
     },
     {
       "id": "budget-oversize",
@@ -370,14 +444,38 @@
       "to": "oversize",
       "label": "Still too large",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 290,
+          "end_line": 311
+        }
+      ]
     },
     {
       "id": "project-model",
       "from": "project",
       "to": "model",
       "label": "Fits step",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        }
+      ]
     },
     {
       "id": "project-oversize",
@@ -385,28 +483,76 @@
       "to": "oversize",
       "label": "Step too large",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+          "line": 277,
+          "end_line": 318
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 290,
+          "end_line": 311
+        }
+      ]
     },
     {
       "id": "model-lookup",
       "from": "model",
       "to": "lookup",
       "label": "Find tool",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1059,
+          "end_line": 1105
+        }
+      ]
     },
     {
       "id": "lookup-precheck",
       "from": "lookup",
       "to": "precheck",
       "label": "Later proposal",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1059,
+          "end_line": 1105
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1124,
+          "end_line": 1145
+        }
+      ]
     },
     {
       "id": "precheck-approve",
       "from": "precheck",
       "to": "approve",
       "label": "Valid",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1124,
+          "end_line": 1145
+        },
+        {
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
+        }
+      ]
     },
     {
       "id": "precheck-denied",
@@ -414,14 +560,38 @@
       "to": "denied",
       "label": "Invalid",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1124,
+          "end_line": 1145
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1126,
+          "end_line": 1138
+        }
+      ]
     },
     {
       "id": "approve-send",
       "from": "approve",
       "to": "send",
       "label": "Allow + verify",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 179,
+          "end_line": 212
+        }
+      ]
     },
     {
       "id": "approve-denied",
@@ -429,7 +599,19 @@
       "to": "denied",
       "label": "Deny or drift",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 343,
+          "end_line": 389
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1126,
+          "end_line": 1138
+        }
+      ]
     }
   ],
   "cards": [

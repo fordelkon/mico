@@ -97,15 +97,9 @@ function applyDenialWithCircuitBreaker(
   reason: string,
   rationale: string
 ): PermissionClassificationVerdict {
+  // Opening the circuit affects future reviews. Preserve this denial in the
+  // tool's turn-local cache so a repeat cannot prompt for the blocked action.
   breaker.recordDeny()
-  if (breaker.isTripped()) {
-    const snapshot = breaker.getSnapshot()
-    return {
-      decision: 'escalate',
-      reason: `Auto-classifier circuit breaker tripped (${snapshot.tripReason ?? 'denial limit reached'}). Last denial: ${reason}`,
-      rationale
-    }
-  }
   return {
     decision: 'deny',
     reason,
@@ -115,7 +109,8 @@ function applyDenialWithCircuitBreaker(
 
 function evaluateStage2Judgment(
   judgment: AutoClassifierStage2Judgment,
-  breaker: AutoClassifierCircuitBreaker
+  breaker: AutoClassifierCircuitBreaker,
+  partialHistory: boolean
 ): PermissionClassificationVerdict {
   // ACS Monotonic Safety Post-Check: host code overrides unsafe model verdicts.
   if (judgment.risk_level === 'critical') {
@@ -143,12 +138,22 @@ function evaluateStage2Judgment(
     }
     return {
       decision: 'escalate',
-      reason: `High-risk operation lacks sufficient user authorization (${judgment.user_authorization}): ${judgment.rationale}`,
-      rationale: `stage2: high-risk insufficient-auth (${judgment.rationale})`
+      reason: `High-risk operation lacks sufficient user authorization (${judgment.user_authorization}).`,
+      rationale: judgment.rationale
     }
   }
 
   if (judgment.outcome === 'allow') {
+    if (
+      partialHistory &&
+      (judgment.risk_level !== 'low' || judgment.user_authorization !== 'high')
+    ) {
+      return {
+        decision: 'escalate',
+        reason:
+          'Only explicitly authorized low-risk actions can be approved when earlier messages are missing. Please review this action.'
+      }
+    }
     breaker.recordAllow()
     return {
       decision: 'allow',
@@ -166,8 +171,7 @@ function evaluateStage2Judgment(
 
   return {
     decision: 'escalate',
-    reason: judgment.rationale,
-    rationale: `stage2: escalate (${judgment.rationale})`
+    reason: judgment.rationale
   }
 }
 

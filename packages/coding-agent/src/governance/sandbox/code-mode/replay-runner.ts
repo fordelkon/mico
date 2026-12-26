@@ -31,6 +31,7 @@ import {
   isJsonString,
   latchMonotonicTaint,
   normalizeApprovalCheck,
+  normalizeReplayOrder,
   normalizeRequestAsJson,
   normalizeStepApprovalOutcome,
   recoverCodeModeReplayLog,
@@ -45,7 +46,7 @@ import {
   type CodeModeSandboxExecutor,
   type CodeModeUnifiedRpcRequest
 } from './types'
-import { computeCodeModeRuntimeFingerprint } from './vm-runtime'
+import { computeCodeModeRuntimeFingerprint, resolveNormalizedLimits } from './vm-runtime'
 
 type MutableApprovedStepRecord = {
   requestDigest: string
@@ -163,6 +164,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
     deterministicLimits,
     executor.runtimeKind
   )
+  const { timeoutMs } = resolveNormalizedLimits(deterministicLimits)
 
   let totalLiveRpcCalls = 0
   let totalReplayedRpcCalls = 0
@@ -214,6 +216,9 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
   const resolveApprovalAndAdvance = async (
     stepToDecide: CodeModePendingApprovalStep<TReq>
   ): Promise<CodeModeReplayResult<TReq> | null> => {
+    if (log.epoch >= log.maxEpochs) {
+      return makeFailure('failed', `Maximum replay epochs (${log.maxEpochs}) exceeded.`, 'runtime')
+    }
     options.hooks?.onApprovalPaused?.(stepToDecide, log.epoch)
     const label = formatRpcRequestLabel(stepToDecide.request)
     if (options.requestStepApproval === undefined) {
@@ -245,9 +250,6 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
         'denied'
       )
     }
-    if (log.epoch >= log.maxEpochs) {
-      return makeFailure('failed', `Maximum replay epochs (${log.maxEpochs}) exceeded.`, 'runtime')
-    }
     // ApproveAndBeginReplay / ApproveWithModification: bind approval record to original digest.
     const record: MutableApprovedStepRecord = {
       requestDigest: stepToDecide.requestDigest
@@ -273,6 +275,9 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
 
   if (signal.aborted) {
     return makeFailure('interrupted', 'Code execution aborted.', 'aborted')
+  }
+  if (!normalizeReplayOrder(log.entries)) {
+    return makeFailure('failed', 'Replay log has invalid request or delivery order.', 'divergence')
   }
 
   // Transition initial or crash-recovered phase into the first runnable epoch.
@@ -320,6 +325,16 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
     signal.addEventListener('abort', onCallerAbort, { once: true })
 
     let epochRpcSeq = 0
+    let lastDeliverySeq = entriesAtEpochStart
+    let nextReplayDelivery = 1
+    const waitingDeliveries = new Map<number, () => void>()
+    epochAbortController.signal.addEventListener(
+      'abort',
+      () => {
+        for (const wake of waitingDeliveries.values()) wake()
+      },
+      { once: true }
+    )
     let pausedStep: CodeModePendingApprovalStep<TReq> | undefined
     let deniedStepError: string | undefined
     let divergenceError: CodeModeReplayDivergenceError | undefined
@@ -374,6 +389,34 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
       throw err
     }
 
+    // An edited script might never issue the request for the next delivery. The VM's
+    // own timeout can pause during RPCs, so bound each out-of-order wait independently.
+    const waitForDelivery = async (
+      deliverySeq: number,
+      seq: number,
+      requestDigest: string
+    ): Promise<void> => {
+      const ready = Promise.withResolvers<void>()
+      waitingDeliveries.set(deliverySeq, ready.resolve)
+      const timer = setTimeout(ready.resolve, timeoutMs)
+      try {
+        await ready.promise
+      } finally {
+        clearTimeout(timer)
+        waitingDeliveries.delete(deliverySeq)
+      }
+      epochAbortController.signal.throwIfAborted()
+      if (deliverySeq !== nextReplayDelivery) {
+        const missing = log.entries.find((entry) => entry.deliverySeq === nextReplayDelivery)
+        triggerDivergence(
+          `Replay stalled at RPC #${seq} waiting for delivery #${nextReplayDelivery}.`,
+          seq,
+          missing?.requestDigest ?? '',
+          requestDigest
+        )
+      }
+    }
+
     const replayBridge: CodeModeHostBridge<TReq> = {
       async invoke(request: TReq): Promise<JsonValue> {
         const seq = epochRpcSeq + 1
@@ -396,7 +439,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
           }
 
           // Phase 1: Deterministic replay from cm_log without re-executing host side effects.
-          if (seq <= log.entries.length) {
+          if (seq <= entriesAtEpochStart) {
             const logged = log.entries[seq - 1]
             if (logged.requestDigest !== requestDigest) {
               triggerDivergence(
@@ -413,6 +456,11 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
 
           // Phase 2: Reached first uncommitted step -> resume live execution.
           if (log.phase === 'replaying') {
+            // All logged requests have been admitted. A new result cannot overtake
+            // the tail of a concurrent replay whose first result arrived last.
+            if (nextReplayDelivery <= entriesAtEpochStart) {
+              await waitForDelivery(entriesAtEpochStart + 1, seq, requestDigest)
+            }
             log.phase = 'running'
           }
 
@@ -451,6 +499,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
                 taint: { ...log.taint }
               })
             )
+            epochAbortController.signal.throwIfAborted()
             if (check.needsApproval) {
               const step: CodeModePendingApprovalStep<TReq> =
                 check.reason !== undefined
@@ -466,6 +515,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
             request.kind === 'store'
           ) {
             const storeOverlay = await ensureWorkingStore()
+            epochAbortController.signal.throwIfAborted()
             totalLiveRpcCalls += 1
             return {
               kind: 'store' as const,
@@ -482,9 +532,23 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
           latchMonotonicTaint(log.taint, taintUpdate)
           totalLiveRpcCalls += 1
           return { kind: 'live' as const, approvedRecord }
+        }).catch((cause) => {
+          if (epochAbortController.signal.aborted || signal.aborted || seq <= entriesAtEpochStart)
+            throw cause
+          // A script can catch a preflight rejection and keep issuing RPCs.
+          const error = cause instanceof Error ? cause : new Error('Host RPC call failed.')
+          return { kind: 'rejected' as const, error }
         })
 
         if (decision.kind === 'replay') {
+          // Wait outside the preflight gate so later requests can supply earlier results.
+          const deliverySeq = decision.entry.deliverySeq ?? seq
+          epochAbortController.signal.throwIfAborted()
+          if (deliverySeq !== nextReplayDelivery) {
+            await waitForDelivery(deliverySeq, seq, requestDigest)
+          }
+          nextReplayDelivery += 1
+          waitingDeliveries.get(nextReplayDelivery)?.()
           if (decision.entry.isError) {
             const errMessage = isJsonString(decision.entry.value)
               ? decision.entry.value
@@ -494,75 +558,52 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
           return decision.entry.value
         }
 
-        if (decision.kind === 'store') {
-          try {
+        const record = (value: JsonValue, isError: boolean): void => {
+          const modifiedInput =
+            decision.kind === 'live' ? decision.approvedRecord?.modifiedInput : undefined
+          const entry = {
+            seq,
+            deliverySeq: ++lastDeliverySeq,
+            requestDigest,
+            request,
+            value,
+            isError
+          }
+          pendingLiveCommits.set(
+            seq,
+            modifiedInput === undefined ? entry : { ...entry, modifiedInput }
+          )
+          flushCommittedPrefix()
+        }
+
+        // Execute live host RPC using caller signal so earlier in-flight RPCs can finish
+        // committing to cm_log cleanly if a later concurrent step triggers approval pause.
+        const commit = Promise.withResolvers<void>()
+        inFlightLiveCommits.push(commit.promise)
+
+        try {
+          if (decision.kind === 'rejected') throw decision.error
+          if (decision.kind === 'store') {
             const value = executeTransactionalStoreOp(
               decision.request,
               decision.storeOverlay,
               log.storeBuffer
             )
-            pendingLiveCommits.set(seq, {
-              seq,
-              requestDigest,
-              request,
-              value,
-              isError: false
-            })
-            flushCommittedPrefix()
+            record(value, false)
             return value
-          } catch (error) {
-            const message = error instanceof Error ? error.message : 'Store operation failed.'
-            pendingLiveCommits.set(seq, {
-              seq,
-              requestDigest,
-              request,
-              value: message,
-              isError: true
-            })
-            flushCommittedPrefix()
-            throw error
           }
-        }
-
-        // Execute live host RPC using caller signal so earlier in-flight RPCs can finish
-        // committing to cm_log cleanly if a later concurrent step triggers approval pause.
-        let settleCommit!: () => void
-        const commitPromise = new Promise<void>((resolve) => {
-          settleCommit = resolve
-        })
-        inFlightLiveCommits.push(commitPromise)
-
-        try {
           const effectiveRequest = applyModifiedInputToRequest(request, decision.approvedRecord)
           const invokeContext: CodeModeReplayInvokeContext =
             decision.approvedRecord !== undefined
               ? { seq, requestDigest, preApproved: decision.approvedRecord }
               : { seq, requestDigest }
           const value = await bridge.invoke(effectiveRequest, signal, invokeContext)
-          const committedEntry: CodeModeReplayEntry<TReq> =
-            decision.approvedRecord?.modifiedInput !== undefined
-              ? {
-                  seq,
-                  requestDigest,
-                  request,
-                  value,
-                  isError: false,
-                  modifiedInput: decision.approvedRecord.modifiedInput
-                }
-              : {
-                  seq,
-                  requestDigest,
-                  request,
-                  value,
-                  isError: false
-                }
-          pendingLiveCommits.set(seq, committedEntry)
-          flushCommittedPrefix()
+          record(value, false)
           return value
         } catch (error) {
           if (error instanceof CodeModeApprovalPauseError) {
             // Undo live call counter because the host bridge paused BEFORE executing the side effect.
-            totalLiveRpcCalls = Math.max(0, totalLiveRpcCalls - 1)
+            if (decision.kind === 'live') totalLiveRpcCalls -= 1
             const step: CodeModePendingApprovalStep<TReq> =
               error.reason !== undefined
                 ? { seq, requestDigest, request, reason: error.reason }
@@ -572,18 +613,13 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
           if (signal.aborted) {
             throw error
           }
-          const message = error instanceof Error ? error.message : 'Host RPC call failed.'
-          pendingLiveCommits.set(seq, {
-            seq,
-            requestDigest,
-            request,
-            value: message,
-            isError: true
-          })
-          flushCommittedPrefix()
+          if (error instanceof CodeModeReplayDivergenceError) {
+            triggerDivergence(error.message, error.seq, error.expectedDigest, error.actualDigest)
+          }
+          record(error instanceof Error ? error.message : 'Host RPC call failed.', true)
           throw error
         } finally {
-          settleCommit()
+          commit.resolve()
         }
       }
     }
@@ -598,6 +634,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
       )
     } finally {
       signal.removeEventListener('abort', onCallerAbort)
+      epochAbortController.abort()
     }
 
     // Ephemeral VM / Worker for this epoch is now completely torn down and disposed.
@@ -622,6 +659,13 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
     if (pausedStep !== undefined) {
       if (signal.aborted) {
         return makeFailure('interrupted', 'Code execution aborted.', 'aborted')
+      }
+      if (pendingLiveCommits.size > 0 || log.entries.length !== pausedStep.seq - 1) {
+        return makeFailure(
+          'failed',
+          'Replay cannot resume because a concurrent RPC settled outside the committed prefix.',
+          'divergence'
+        )
       }
       // Ephemeral QuickJS Worker is already terminated; zero VM memory or timeout budget
       // is held while awaiting external human approval consent.

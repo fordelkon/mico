@@ -18,7 +18,6 @@ import {
   JOBS_PER_POLL,
   type CodeModeErrorKind,
   type CodeModeExecutionResult,
-  type CodeModeSdkBindingManifest,
   type CodeModeUnifiedRpcRequest,
   type FatalHostError,
   type NormalizedCodeModeLimits,
@@ -47,6 +46,7 @@ import {
   setWorkerPausedInRpc,
   signalWorkerInterrupt,
   type CodeModeWorkerData,
+  type CodeModeWorkerManifest,
   type HostToWorkerMessage,
   type WorkerToHostMessage
 } from './worker-protocol'
@@ -73,7 +73,7 @@ async function runQuickJsInWorker(
   rpcPort: MessagePort,
   ctrl: Int32Array,
   code: string,
-  manifest: CodeModeSdkBindingManifest,
+  manifest: CodeModeWorkerManifest,
   limits: NormalizedCodeModeLimits,
   fingerprint: string,
   rpcInbox: PendingRpcSettlement[],
@@ -347,6 +347,8 @@ async function runQuickJsInWorker(
             triggerFatalHostError(next.error, 'runtime')
           }
         }
+        // Drain the promise chain of one recorded result before delivering its successor.
+        if (deterministic !== undefined) return
       }
     }
 
@@ -358,7 +360,7 @@ async function runQuickJsInWorker(
         !memoryLimitExceeded &&
         runtime !== undefined
       ) {
-        flushRpcInbox()
+        if (deterministic === undefined || !runtime.hasPendingJob()) flushRpcInbox()
         if (readWorkerInterrupt(ctrl) !== INTERRUPT_NONE || checkMemoryLimitExceeded()) {
           return null
         }
@@ -412,6 +414,7 @@ async function runQuickJsInWorker(
         )
       }
       if (settledOutcome !== undefined) break
+      if (rpcInbox.length > 0) continue
 
       if (isStalled()) {
         return makeErrorResult(
@@ -481,6 +484,11 @@ function startCodeModeWorker(): void {
     const parsed = HostToWorkerMessageSchema.safeParse(raw)
     if (!parsed.success) return
     const msg = parsed.data
+    if (msg.type === 'interrupt') {
+      // The host already latched the reason in shared memory. Wake an idle RPC wait.
+      wakeup.notify()
+      return
+    }
     if (msg.type === 'rpc_resolve') {
       rpcInbox.push({ ok: true, callId: msg.callId, value: msg.value })
       wakeup.notify()
@@ -493,6 +501,8 @@ function startCodeModeWorker(): void {
     }
     if (started) return
     started = true
+    // The result travels on a separate port from the Worker's exit notification.
+    // Keep this port alive until the host consumes the result and closes its end.
     void runQuickJsInWorker(
       rpcPort,
       ctrl,
@@ -522,9 +532,6 @@ function startCodeModeWorker(): void {
             fingerprint: msg.fingerprint
           }
         })
-      })
-      .finally(() => {
-        rpcPort.close()
       })
   })
 

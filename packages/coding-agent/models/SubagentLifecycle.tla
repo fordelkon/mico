@@ -2,7 +2,7 @@
 \* Maps to: packages/coding-agent/src/agents/orchestration/coordinator.ts (SubagentCoordinator)
 \*          packages/coding-agent/src/agents/orchestration/runner.ts (runUnifiedSubagent)
 \*          packages/coding-agent/src/agents/orchestration/budget-guard.ts (SubagentBudgetGuard)
-\*          packages/protocol/src/types/subagent.ts (MAX_DELEGATION_DEPTH, attenuatePermissionMode)
+\*          packages/protocol/src/types/subagent.ts (MAX_DELEGATION_DEPTH, attenuateApprovalMode)
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT MaxDepth, MaxWorkers, MaxActive, MaxInvocations
@@ -12,7 +12,7 @@ WorkerStates ==
   {"unused", "running_fg", "running_bg", "wrapping_up", "partial_budget", "completed", "failed", "aborted"}
 ActiveStates == {"running_fg", "running_bg", "wrapping_up"}
 SettledStates == {"partial_budget", "completed", "failed", "aborted"}
-\* Monotonic privilege lattice: 0 = attenuated read-only/default, 1 = elevated writable/acceptEdits
+\* Monotonic privilege lattice: 0 = attenuated read-only/default, 1 = elevated writable/automatic
 PermLevels == {0, 1}
 
 Min(a, b) == IF a <= b THEN a ELSE b

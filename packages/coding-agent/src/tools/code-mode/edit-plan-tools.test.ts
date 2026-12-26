@@ -24,7 +24,7 @@ describe('EditPlan standard AgentTools', () => {
     const requestApproval = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
 
     const registry = new ToolRegistry(cwd, [registerTool(planTool), registerTool(applyTool)], {
-      permissionMode: 'default',
+      approvalMode: 'ask',
       requestApproval,
       interceptors: {
         beforeToolCall(ctx) {

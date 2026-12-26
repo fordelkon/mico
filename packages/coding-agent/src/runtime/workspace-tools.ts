@@ -1,16 +1,9 @@
 import type { TelemetryContext } from '@mico/agent-core'
-import type {
-  CacheRetention,
-  ChatProvider,
-  JsonObject,
-  ThinkingSelection
-} from '@mico/ai-providers'
+import type { CacheRetention, ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import {
   canDelegateAtDepth,
-  type ApprovalGrantRequest,
   type CodeModeExecutionEvent,
   type CodeModeLoadout,
-  type PermissionSessionRule,
   type SandboxMode,
   type SandboxNetworkPolicy,
   type SubagentProfile
@@ -37,7 +30,7 @@ import {
   type Tier1AuthorizationDecision
 } from '../agents/orchestration'
 import type { TurnObservations } from '../context/observations'
-import { rememberDenials, type ToolApprovalRequest } from '../governance/policy'
+import { rememberDenials } from '../governance/policy'
 import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
 import type { SandboxPosture } from '../governance/sandbox'
 import type {
@@ -45,15 +38,10 @@ import type {
   CodeModeExecutionLimits,
   CodeModeReplayLog,
   CodeModeSandboxExecutor,
-  CodeModeStepApprovalOutcome,
   CodeModeUnifiedRpcRequest
 } from '../governance/sandbox/code-mode'
 import type { MemoryContext } from '../memory/schema'
-import type {
-  CodeModeReplayStorePort,
-  CodeModeStorePort,
-  CodeModeToolDescriptor
-} from '../ports/code-mode'
+import type { CodeModeReplayStorePort, CodeModeStorePort } from '../ports/code-mode'
 import type { ToolProfile } from '../ports/execution-policy'
 import type { SubagentEventSink } from '../ports/subagent-events'
 import type { AgentOrchestrationPort } from '../ports/subagent-orchestrator'
@@ -64,6 +52,7 @@ import {
   type CodeModeEditPlanStore,
   createEditPlanTools,
   createRunCodeTool,
+  createStepApprovalBridge,
   type RunCodeToolOptions
 } from '../tools/code-mode'
 import { type RegisteredAgentTool, registerTool } from '../tools/contract'
@@ -76,7 +65,7 @@ import { createGlobTool, createGrepTool } from '../tools/filesystem/search-tool'
 import { createWriteTool } from '../tools/filesystem/write-tool'
 import { createFoldContextTool, type FoldContextOptions } from '../tools/fold-context-tool'
 import {
-  computeMcpToolSchemaDigest,
+  buildMcpCodeModeDescriptors,
   createMcpTools,
   type McpSpillObservationHook,
   type McpTool
@@ -136,13 +125,6 @@ type WorkspaceCodeModeOptions = {
   onCodeModeEvent?: (event: CodeModeExecutionEvent) => void
   approvalReplay?: WorkspaceCodeModeApprovalReplayOptions
   editPlan?: WorkspaceCodeModeEditPlanOptions
-}
-
-type ApprovedStepDecisionDraft = {
-  approved: true
-  modifiedInput?: JsonObject
-  sessionRule?: PermissionSessionRule
-  grant?: ApprovalGrantRequest
 }
 
 type SubagentWiringOptions = {
@@ -334,7 +316,7 @@ function mapLegacyResearchRolesToProfiles(
     allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: role.defaultMode ?? 'isolated',
-    permissionMode: 'default',
+    approvalMode: 'ask',
     sandboxMode: 'read-only',
     modelKey: role.modelKey,
     thinkingEffort: role.thinkingEffort,
@@ -365,29 +347,6 @@ function mergeCustomTools(
   return merged
 }
 
-function buildMcpCodeModeDescriptors(
-  mcpTools: readonly McpTool[] | undefined
-): CodeModeToolDescriptor[] {
-  if (!mcpTools?.length) return []
-  return mcpTools.map((tool) => ({
-    name: `${tool.serverName}:${tool.name}`,
-    namespace: 'mcp',
-    method: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    readOnly: tool.annotations?.readOnlyHint,
-    destructive: tool.annotations?.destructiveHint,
-    idempotent: tool.annotations?.idempotentHint,
-    openWorld: tool.annotations?.openWorldHint,
-    mcp: {
-      serverId: tool.serverId,
-      serverName: tool.serverName,
-      toolName: tool.name,
-      schemaDigest: computeMcpToolSchemaDigest(tool)
-    }
-  }))
-}
-
 function createDeferredOrchestrationPort(
   getCoordinator: () => AgentOrchestrationPort | undefined
 ): AgentOrchestrationPort {
@@ -399,6 +358,9 @@ function createDeferredOrchestrationPort(
     return port
   }
   return {
+    spawnOperation: (input) => requirePort().spawnOperation?.(input) ?? { kind: 'unknown' },
+    sendOperation: async (runId) =>
+      (await requirePort().sendOperation?.(runId)) ?? { kind: 'unknown' },
     spawn: (req, ctx) => requirePort().spawn(req, ctx),
     send: (input, ctx) => requirePort().send(input, ctx),
     wait: (input, ctx) => requirePort().wait(input, ctx),
@@ -409,50 +371,6 @@ function createDeferredOrchestrationPort(
     mergeWorktree: (runId, req) => requirePort().mergeWorktree(runId, req),
     discardWorktree: (runId, reason) => requirePort().discardWorktree(runId, reason),
     drain: (reason) => requirePort().drain(reason)
-  }
-}
-
-function createStepApprovalBridge(
-  innerRegistry: ToolRegistry,
-  cwd: string
-): NonNullable<RunCodeToolOptions['requestStepApproval']> {
-  return async (req, approvalSignal): Promise<CodeModeStepApprovalOutcome> => {
-    const approvalReq: ToolApprovalRequest = req.preflight?.request
-      ? {
-          ...req.preflight.request,
-          reason: req.step.reason ?? req.preflight.request.reason
-        }
-      : {
-          toolCallId: `cm-step-${req.step.seq}`,
-          toolName: req.step.request.kind === 'tool' ? req.step.request.toolName : 'RunCode',
-          input: req.step.request.kind === 'tool' ? req.step.request.args : {},
-          cwd,
-          reason: req.step.reason ?? 'Code Mode step requires approval.'
-        }
-
-    const outcome = await innerRegistry.promptApproval(approvalReq, approvalSignal)
-    if (outcome === null || outcome === false) {
-      return { approved: false }
-    }
-    if (outcome === true) {
-      return { approved: true }
-    }
-    if (!outcome.approved) {
-      return outcome.feedback !== undefined
-        ? { approved: false, feedback: outcome.feedback }
-        : { approved: false }
-    }
-    const approvedDecision: ApprovedStepDecisionDraft = { approved: true }
-    if (outcome.modifiedInput !== undefined) {
-      approvedDecision.modifiedInput = outcome.modifiedInput
-    }
-    if (outcome.sessionRule !== undefined) {
-      approvedDecision.sessionRule = outcome.sessionRule
-    }
-    if (outcome.grant !== undefined) {
-      approvedDecision.grant = outcome.grant
-    }
-    return approvedDecision
   }
 }
 
@@ -486,7 +404,6 @@ function createWorkspaceTools(
   }
 
   const registryOptions: ToolRegistryOptions = {}
-  if (options.permissionMode !== undefined) registryOptions.permissionMode = options.permissionMode
   if (options.approvalMode !== undefined) registryOptions.approvalMode = options.approvalMode
   if (effectiveSandboxPosture !== undefined) {
     registryOptions.sandboxPosture = effectiveSandboxPosture
@@ -527,6 +444,9 @@ function createWorkspaceTools(
   if (options.pauseTimer !== undefined) registryOptions.pauseTimer = options.pauseTimer
   if (options.onAuthorizationDecision !== undefined) {
     registryOptions.onAuthorizationDecision = options.onAuthorizationDecision
+  }
+  if (options.onNestedExecutionSettled) {
+    registryOptions.onNestedExecutionSettled = options.onNestedExecutionSettled
   }
   if (options.interceptors !== undefined) registryOptions.interceptors = options.interceptors
   if (options.hookTimeoutMs !== undefined) registryOptions.hookTimeoutMs = options.hookTimeoutMs
@@ -591,6 +511,7 @@ function createWorkspaceTools(
       (effectiveSandboxPosture !== undefined
         ? createLocalBashOperations({
             sandbox: effectiveSandboxPosture.engine,
+            unavailableBackend: effectiveSandboxPosture.unavailableBackend,
             sandboxMode: effectiveSandboxPosture.mode,
             networkPolicy: effectiveSandboxPosture.networkPolicy,
             allowlistDomains: effectiveSandboxPosture.allowlistDomains,
@@ -707,6 +628,7 @@ function createWorkspaceTools(
     : undefined
 
   const allWorkspaceTools: RegisteredAgentTool[] = [...baseTools]
+  const parentOrchestrationTools: string[] = []
   if (orchestratorPort !== undefined) {
     const subagentTools = createSubagentTools(orchestratorPort).filter((tool) => {
       const name = tool.definition.name
@@ -716,6 +638,7 @@ function createWorkspaceTools(
       return true
     })
     allWorkspaceTools.push(...subagentTools)
+    parentOrchestrationTools.push(...subagentTools.map((tool) => tool.definition.name))
   }
 
   const runCodeAllowedByFilters =
@@ -732,10 +655,11 @@ function createWorkspaceTools(
   if (shouldWireRunCode && cwd) {
     // Inner registry carries the EXACT SAME governance/sandbox/interceptor options minus RunCode itself.
     const innerTools = allWorkspaceTools.filter((tool) => tool.definition.name !== 'RunCode')
-    const innerRegistryOptions: ToolRegistryOptions =
-      options.codeModeInterceptors !== undefined
-        ? { ...registryOptions, interceptors: options.codeModeInterceptors }
-        : registryOptions
+    const innerRegistryOptions: ToolRegistryOptions = {
+      ...registryOptions,
+      nestedApprovalId: (id) => id,
+      interceptors: options.codeModeInterceptors ?? registryOptions.interceptors
+    }
     const innerRegistry = new ToolRegistry(cwd, innerTools, innerRegistryOptions)
     const mcpDescriptors = buildMcpCodeModeDescriptors(
       innerTools.some((tool) => tool.definition.name === 'CallMcpTool')
@@ -809,7 +733,7 @@ function createWorkspaceTools(
         drainCollectedHints: options.drainProgramHints,
         onCodeModeEvent: options.codeMode?.onCodeModeEvent,
         requestStepApproval: approvalReplayEnabled
-          ? createStepApprovalBridge(innerRegistry, cwd)
+          ? createStepApprovalBridge(innerRegistry)
           : undefined
       })
     )
@@ -851,6 +775,7 @@ function createWorkspaceTools(
       sessionId: subagents?.sessionId ?? options.sessionId ?? 'workspace-session',
       provider: subagentProvider,
       parentRegistry,
+      parentOrchestrationTools,
       createChildRegistry: subagents?.createChildRegistry ?? legacyDelegate?.createChildRegistry,
       runStore: subagents?.store,
       eventSink: subagents?.eventSink,
@@ -860,7 +785,6 @@ function createWorkspaceTools(
       replaceBuiltInProfiles: effectiveReplaceBuiltInProfiles,
       resolveProvider: effectiveResolveProvider,
       parentModelKey: options.parentModelKey,
-      parentPermissionMode: options.permissionMode ?? 'default',
       parentApprovalMode: options.approvalMode,
       parentSandboxMode: options.sandboxMode ?? effectiveSandboxPosture?.mode,
       currentDepth,

@@ -1,5 +1,11 @@
+import { join } from 'node:path'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { createWorkspaceTools, type ToolApprovalRequest } from '@mico/coding-agent'
+import {
+  createAgentSession,
+  createWorkspaceTools,
+  type McpToolSource,
+  type ToolApprovalRequest
+} from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { verifyScenarioNegativeControl } from './grader'
@@ -26,6 +32,78 @@ const RunCodeTraceDetailsSchema = z.object({
 describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
   afterEach(async () => {
     await removeTemporaryPaths()
+  })
+
+  it('user sees an MCP summary when reopening a session, then raw data stays out of context', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-mode-history-')
+    const sessionFile = join(cwd, 'history.jsonl')
+    const marker = 'unselected-ticket-details'
+    const mcp: McpToolSource = {
+      snapshot: () => [
+        {
+          serverId: 'eb525e88-1d0f-49fd-a181-fb60ad5abd31',
+          serverName: 'tracker',
+          name: 'tickets',
+          target: 'https://tracker.invalid',
+          description: 'Get ticket totals.',
+          inputSchema: { type: 'object', properties: {} },
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false
+          },
+          call: async () => 'Ticket report',
+          callWithData: async () => ({
+            text: 'Ticket report',
+            structuredJson: JSON.stringify({ notes: marker.repeat(3000), total: 14723 })
+          })
+        }
+      ]
+    }
+    const requests: string[] = []
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            {
+              code: 'const report = await mcp.tracker.tickets({}); return report.data.total'
+            },
+            'count-tickets'
+          )
+        ]),
+        (input) => {
+          requests.push(JSON.stringify(input.messages))
+          return fauxResponse('Counted.')
+        },
+        (input) => {
+          requests.push(JSON.stringify(input.messages))
+          return fauxResponse('Reviewed.')
+        }
+      ]
+    })
+    for (const prompt of ['Count tickets.', 'Review the previous count.']) {
+      const session = await createAgentSession({
+        cwd,
+        sessionFile,
+        provider,
+        mcp,
+        toolProfile: 'full',
+        codeMode: 'code-only',
+        approval: 'auto-approve'
+      })
+      try {
+        await session.prompt(prompt)
+      } finally {
+        await session.dispose()
+      }
+    }
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect(request).toContain('14723')
+      expect(request).not.toContain(marker)
+    }
   })
 
   it('user checks code-mode scenario negative controls when seeds are unmodified, then every scenario fails both suites', async () => {
@@ -353,7 +431,7 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     const denyRegistry = createWorkspaceTools(denyCwd, {
       toolProfile: 'full',
       codeMode: { loadout: 'hybrid' },
-      permissionMode: 'default',
+      approvalMode: 'ask',
       requestApproval: async () => false
     })
     const signal = new AbortController().signal

@@ -11,6 +11,7 @@ type ToolPermissionActionsProps = {
   canEditInput: boolean
   persistentAllowLabel?: string
   showShortcuts?: boolean
+  showScopeShortcut: boolean
   modSymbol: string
   onDeny: () => void
   onBeginEdit: () => void
@@ -28,6 +29,7 @@ function ToolPermissionActions({
   canEditInput,
   persistentAllowLabel,
   showShortcuts = true,
+  showScopeShortcut,
   modSymbol,
   onDeny,
   onBeginEdit,
@@ -110,7 +112,7 @@ function ToolPermissionActions({
               </Kbd>
             )}
           </Button>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
             {canEditInput && (
               <Button
                 aria-keyshortcuts={showShortcuts ? 'e' : undefined}
@@ -123,7 +125,7 @@ function ToolPermissionActions({
                 variant="outline"
               >
                 <PencilIcon aria-hidden="true" className="size-3" />
-                <span>Edit & allow</span>
+                <span>Edit</span>
                 {showShortcuts && (
                   <Kbd
                     aria-hidden="true"
@@ -137,7 +139,7 @@ function ToolPermissionActions({
             )}
             {persistentAllowLabel && onSubmitPersistentAllow && (
               <Button
-                aria-keyshortcuts={showShortcuts ? 'a' : undefined}
+                aria-keyshortcuts={showScopeShortcut ? 'a' : undefined}
                 className="gap-1.5 rounded-lg"
                 disabled={submitting}
                 ink={false}
@@ -147,7 +149,7 @@ function ToolPermissionActions({
                 variant="outline"
               >
                 <span>{persistentAllowLabel}</span>
-                {showShortcuts && (
+                {showScopeShortcut && (
                   <Kbd
                     aria-hidden="true"
                     className="h-4 min-w-4 bg-surface-well px-1 text-[10px] font-normal text-text-tertiary"

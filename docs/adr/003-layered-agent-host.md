@@ -1,8 +1,10 @@
 ﻿# ADR-003: Layered agent host
 
+[简体中文](003-layered-agent-host.zh-CN.md) · [Layered harness](../architecture/layered-harness.md)
+
 - Status: Accepted
 - Date: 2026-12-18
-- Evidence: `e374d79`, `0cd0807`, `fb9e35e`
+- Evidence: `e374d79`, `0cd0807`, `fb9e35e`, `0394c8b`, `ec092bc`, `4c3b914`
 
 ## Context
 
@@ -10,11 +12,11 @@ Desktop turns need SQLite durability, window-scoped approvals and shutdown coord
 
 ## Decision
 
-Keep provider adapters, the policy-free model loop and environment-neutral coding-agent harnesses in workspace packages. Compose them in a durable L4 desktop host that supplies persistence, models, approvals, memory and MCP. Enforce the package dependency direction with architecture lint rules.
+Keep the provider adapters and policy-free model loop independent of Node and Electron. The Node-only coding agent accepts storage and policy through ports. Desktop `SessionHost` constructs `CodingAgent` with a SQLite store. Headless `createAgentSession` adapts the same runtime through an internal `AgentHost` with in-memory storage and optional JSONL history. Evaluation consumes the public session factory from a separate package.
 
 ## Consequences
 
-The same execution substrate serves desktop, headless and test hosts. Boundaries are testable and changes to storage or UI do not have to leak into the model loop. The package graph and public contracts create additional seams that must remain stable.
+One implementation governs admission, tool execution and compaction. Host-specific persistence and approval still need separate tests. For example, the headless factory declines approval requests by default, while the test helper auto-approves by default in its temporary workspace.
 
 ## Rejected alternatives
 
@@ -22,4 +24,4 @@ A single desktop-specific agent implementation was rejected because it prevented
 
 ## Evidence paths
 
-[`packages/ai-providers/`](../../packages/ai-providers/), [`packages/agent-core/`](../../packages/agent-core/), [`packages/coding-agent/src/runtime/`](../../packages/coding-agent/src/runtime/), [`packages/coding-agent/src/harness/`](../../packages/coding-agent/src/harness/), [`src/main/ai/session/session-host.ts`](../../src/main/ai/session/session-host.ts), [`scripts/lint/architecture.mjs`](../../scripts/lint/architecture.mjs).
+[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/presets/create-agent-session.ts) · [`AgentHost`](../../packages/coding-agent/src/runtime/agent-host.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/index.ts) · [`createTestHarness`](../../packages/eval/src/test-harness.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)

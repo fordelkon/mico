@@ -24,7 +24,12 @@ import {
   isApprovalGranted
 } from './approval-format'
 import { evaluatePermissionClassifier } from './classifier-gate'
-import { buildApprovalReason, canAutoApprove, resolveApprovalMode } from './permission-policy'
+import {
+  buildApprovalReason,
+  canAutoApprove,
+  requiresPerCallApproval,
+  resolveApprovalMode
+} from './permission-policy'
 import {
   isReadOnlyGrantView,
   normalizeBashPrefixGrantValue,
@@ -52,6 +57,13 @@ const TURN_DENIAL_CACHE_BY_APPROVER = new WeakMap<
   NonNullable<ToolPermissionOptions['requestApproval']>,
   TurnDenialCache
 >()
+
+/** Direct calls and Code Mode share the same approver within a worker and turn attempt. */
+function getTurnDenials(
+  approver: ToolPermissionOptions['requestApproval']
+): TurnDenialCache | undefined {
+  return approver ? TURN_DENIAL_CACHE_BY_APPROVER.get(approver) : undefined
+}
 
 /** One workspace tool set belongs to a single turn attempt, including its nested reads. */
 function rememberDenials(
@@ -222,6 +234,60 @@ function toContainmentStatus(options: ToolPermissionOptions): SandboxContainment
   }
 }
 
+type ApprovalRequestInput = {
+  call: ToolCall
+  cwd: string
+  operation: ToolOperation
+  target: WorkspacePath | undefined
+  options: ToolPermissionOptions
+  reason: string
+  classifierVerdict: ToolApprovalRequest['classifierVerdict']
+  canReuse: boolean
+}
+
+/** Direct execution and Code Mode preflight must present the same decision and scope. */
+function buildToolApprovalRequest({
+  call,
+  cwd,
+  operation,
+  target,
+  options,
+  reason,
+  classifierVerdict,
+  canReuse
+}: ApprovalRequestInput): ToolApprovalRequest {
+  const request: ToolApprovalRequest = {
+    ...call,
+    cwd,
+    reason,
+    approvalMode: resolveApprovalMode(options)
+  }
+  if (target) {
+    request.isProtected = target.isProtected
+    request.isSensitiveCredential = target.isSensitiveCredential
+  }
+  if (options.sandboxPosture) {
+    request.sandboxMode = options.sandboxPosture.mode
+    request.containment = toContainmentStatus(options)
+  }
+  if (classifierVerdict) request.classifierVerdict = classifierVerdict
+  if (operation.kind === 'mcp') {
+    const digest = getMcpSchemaDigest(operation)
+    request.mcp = digest ? { ...operation.server, schemaDigest: digest } : operation.server
+  }
+  if (operation.kind === 'command' && operation.intent) request.intent = operation.intent
+  if (canReuse) {
+    const rule = suggestSessionRule(call, cwd, operation, target)
+    if (rule) request.suggestedSessionRule = rule
+    const grant = suggestApprovalGrant(call, cwd, operation, target)
+    if (grant) request.suggestedGrant = grant
+  }
+  if (operation.kind === 'command' || operation.kind === 'file-write' || operation.kind === 'mcp') {
+    request.allowEditInput = true
+  }
+  return request
+}
+
 /**
  * Re-validates a user-modified tool call after `tool.prepare()` parses the new input.
  * Fails closed when modified paths escape workspace, hit `deniedReadPaths`, or turn
@@ -352,7 +418,8 @@ async function authorizeTool(
     )
     return { decision: 'auto_approved' }
   }
-  if (hookAskReason === undefined && options.sessionRules) {
+  const canReuse = !requiresPerCallApproval(operation, options, hookAskReason)
+  if (canReuse && options.sessionRules) {
     const matchedRule = await options.sessionRules.matches(call, cwd, operation, target)
     if (matchedRule) {
       emitAuthorizationDecision(
@@ -368,7 +435,7 @@ async function authorizeTool(
       return { decision: 'session_rule_approved', sessionRule: matchedRule }
     }
   }
-  if (hookAskReason === undefined && options.approvalGrants) {
+  if (canReuse && options.approvalGrants) {
     const matchedGrant = await findMatchingDurableGrant(call, cwd, operation, target, options)
     if (matchedGrant) {
       const ruleScope = toSessionRuleFromGrant(matchedGrant)
@@ -390,9 +457,7 @@ async function authorizeTool(
   }
 
   const baseReason = buildApprovalReason(operation, target, hookAskReason, options)
-  const approverCache = options.requestApproval
-    ? TURN_DENIAL_CACHE_BY_APPROVER.get(options.requestApproval)
-    : undefined
+  const approverCache = getTurnDenials(options.requestApproval)
   const classifierDenialCache = approverCache?.classifierDenied ?? fallbackClassifierDenials
   const requestKey = toolRequestKey(call.toolName, call.input)
   const alreadyUserDeniedThisTurn = approverCache?.userDenied.has(requestKey) ?? false
@@ -433,39 +498,16 @@ async function authorizeTool(
     throw new ToolPermissionDeniedError(deniedReason)
   }
 
-  const request: ToolApprovalRequest = {
-    ...call,
+  const request = buildToolApprovalRequest({
+    call,
     cwd,
+    operation,
+    target,
+    options,
     reason,
-    approvalMode: effectiveApprovalMode
-  }
-  if (options.sandboxPosture !== undefined) {
-    request.sandboxMode = options.sandboxPosture.mode
-    const containment = toContainmentStatus(options)
-    if (containment !== undefined) request.containment = containment
-  }
-  if (classifierVerdict !== undefined) {
-    request.classifierVerdict = classifierVerdict
-  }
-  if (operation.kind === 'mcp') {
-    const digest = getMcpSchemaDigest(operation)
-    request.mcp = digest ? { ...operation.server, schemaDigest: digest } : operation.server
-  }
-  if (operation.kind === 'command' && operation.intent !== undefined) {
-    request.intent = operation.intent
-  }
-  const suggestedRule = suggestSessionRule(call, cwd, operation, target, hookAskReason)
-  if (suggestedRule !== undefined) {
-    request.suggestedSessionRule = suggestedRule
-  }
-  const suggestedGrant = suggestApprovalGrant(call, cwd, operation, target, hookAskReason)
-  if (suggestedGrant !== undefined) {
-    request.suggestedGrant = suggestedGrant
-  }
-  if (operation.kind === 'command' || operation.kind === 'file-write' || operation.kind === 'mcp') {
-    request.allowEditInput = true
-  }
-
+    classifierVerdict,
+    canReuse
+  })
   const activePauseTimer = pauseTimer ?? options.pauseTimer
   let outcome: ToolApprovalOutcome
   const resumeTimer = activePauseTimer?.('approval')
@@ -556,7 +598,7 @@ async function authorizeTool(
   options.onHumanApprovalConfirmed?.()
 
   const eligibleForRuleOrGrant =
-    hookAskReason === undefined &&
+    canReuse &&
     !(operation.kind === 'command' && operation.intent === 'dangerous') &&
     !target?.isProtected &&
     !target?.isSensitiveCredential &&
@@ -601,4 +643,11 @@ async function authorizeTool(
   return result
 }
 
-export { authorizeTool, rememberDenials, validateModifiedToolOperation }
+export {
+  authorizeTool,
+  buildToolApprovalRequest,
+  getMcpSchemaDigest,
+  getTurnDenials,
+  rememberDenials,
+  validateModifiedToolOperation
+}

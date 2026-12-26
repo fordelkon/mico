@@ -5,11 +5,9 @@ import {
   type CodeModeExecutionEvent,
   type ContextProjectionCompactionDecision,
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
-  fromLegacyPermissionMode,
   type SandboxMode,
   type SubagentStreamEvent,
   type ToolPermissionData,
-  toLegacyPermissionMode,
   type TurnStartRequest
 } from '@mico/protocol'
 import type {
@@ -120,7 +118,6 @@ type TurnPolicy = Pick<
   | 'runtimeMeter'
 > &
   TurnExecutionPolicy & {
-    defaultPermissionMode?: TurnContextOptions['permissionMode']
     defaultApprovalMode?: ApprovalMode
     defaultSandboxMode?: SandboxMode
     applicationInputBudgetTokens?: number | false
@@ -391,6 +388,8 @@ function createTurnAdmission({
         recordSessionTaint,
         declassifySessionTaint,
         onAuthorizationDecision,
+        onNestedExecutionSettled: (execution) =>
+          turn.handle?.recordNestedToolExecutionSettled?.(execution),
         taskGraphStore,
         telemetry: turnTelemetry,
         listConstraints,
@@ -399,7 +398,6 @@ function createTurnAdmission({
         researchProvider: provider,
         parentModelKey: `${configuration.provider}:${configuration.modelId}`,
         readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
-        permissionMode: request.permissionMode ?? 'default',
         sessionId: request.sessionId,
         turnId: request.requestId,
         requestApproval: async (call, signal) => {
@@ -587,40 +585,12 @@ function createTurnAdmission({
           }
           if (policy.runtimeMeter !== undefined)
             preparationOptions.runtimeMeter = policy.runtimeMeter
-          if (policy.permissionModeOverride !== undefined) {
-            preparationOptions.permissionMode = policy.permissionModeOverride
-          } else if (
-            request.permissionMode === undefined &&
-            policy.defaultPermissionMode !== undefined
-          ) {
-            preparationOptions.permissionMode = policy.defaultPermissionMode
-          }
-          const effectiveApprovalMode: ApprovalMode | undefined =
+          preparationOptions.approvalMode =
             policy.approvalModeOverride ??
-            (policy.permissionModeOverride !== undefined
-              ? fromLegacyPermissionMode(policy.permissionModeOverride).approvalMode
-              : undefined) ??
             request.approvalMode ??
-            (request.permissionMode !== undefined
-              ? fromLegacyPermissionMode(request.permissionMode).approvalMode
-              : undefined) ??
             policy.approvalMode ??
-            policy.defaultApprovalMode
-          if (effectiveApprovalMode !== undefined) {
-            preparationOptions.approvalMode = effectiveApprovalMode
-            if (
-              policy.permissionModeOverride === undefined &&
-              request.permissionMode === undefined
-            ) {
-              preparationOptions.permissionMode = toLegacyPermissionMode({
-                sandboxMode:
-                  preparationOptions.sandboxPosture?.mode ??
-                  effectiveSandboxMode ??
-                  'workspace-write',
-                approvalMode: effectiveApprovalMode
-              })
-            }
-          }
+            policy.defaultApprovalMode ??
+            'ask'
           if (policy.disableResearch) {
             delete preparationOptions.researchProvider
             if (policy.subagents?.enabled !== true && contextOptions.subagents?.enabled !== true) {

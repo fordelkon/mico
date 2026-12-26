@@ -176,7 +176,7 @@ function ExecutionSandboxSection({
       padded={false}
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
-          <span>Execution sandbox</span>
+          <span>Command sandbox</span>
           {detectedSandbox ? (
             <Badge
               ink={false}
@@ -189,12 +189,9 @@ function ExecutionSandboxSection({
         </span>
       }
     >
-      <SettingsRow
-        help="Uses the built-in operating system sandbox to isolate shell commands."
-        title="OS command sandbox"
-      >
+      <SettingsRow help="Applies to Read-only and Workspace access." title="OS isolation">
         <SettingsSegmentedControl
-          aria-label="OS command sandbox"
+          aria-label="OS isolation"
           disabled={saving}
           onValueChange={(mode: BashSandboxModeSetting) => changeSandbox({ mode })}
           options={SANDBOX_MODE_OPTIONS}
@@ -204,13 +201,9 @@ function ExecutionSandboxSection({
 
       {sandboxEnabled ? (
         <>
-          <SettingsRow
-            help="Refuse to run shell commands if the operating system sandbox cannot start."
-            htmlFor={failClosedId}
-            title="Block shell commands when sandbox is unavailable"
-          >
+          <SettingsRow htmlFor={failClosedId} title="Block commands if isolation fails">
             <Toggle
-              aria-label="Block shell commands when sandbox is unavailable"
+              aria-label="Block commands if isolation fails"
               checked={sandbox.failClosed}
               disabled={saving}
               id={failClosedId}
@@ -218,10 +211,7 @@ function ExecutionSandboxSection({
               onCheckedChange={(failClosed) => changeSandbox({ failClosed })}
             />
           </SettingsRow>
-          <SettingsRow
-            help="Control outbound network access for sandboxed shell commands."
-            title="Network access"
-          >
+          <SettingsRow help="For sandboxed commands only." title="Network access">
             <SettingsSegmentedControl
               aria-label="Network access"
               disabled={saving}

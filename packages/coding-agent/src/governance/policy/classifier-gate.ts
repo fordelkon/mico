@@ -1,5 +1,8 @@
 import type { ToolCall } from '@mico/agent-core'
-import type { ToolPermissionClassifierVerdict } from '@mico/protocol'
+import {
+  ToolPermissionClassifierVerdictSchema,
+  type ToolPermissionClassifierVerdict
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 import type { ToolOperation } from '../../ports/tool-contract'
@@ -60,6 +63,41 @@ type ClassifierGateOutcome =
 
 function formatDenyAndContinueMessage(rationale: string): string {
   return `Auto Mode blocked this action: ${rationale}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`
+}
+
+type ClassifierEscalation = {
+  readonly reason: string
+  readonly classifierVerdict: ToolPermissionClassifierVerdict
+}
+
+function formatClassifierEscalation(
+  baseReason: string,
+  verdict: Extract<PermissionClassificationVerdict, { decision: 'escalate' }>,
+  options: ToolPermissionOptions
+): ClassifierEscalation {
+  const note = verdict.reason?.trim()
+  const detail = verdict.rationale?.trim()
+  // Headless integrations that inject a classifier may display only the plain reason.
+  if (options.approvalMode === undefined) {
+    const rationale = detail || note
+    return {
+      reason: note ? `${baseReason} Classifier note: ${note}` : baseReason,
+      classifierVerdict: rationale ? { decision: 'escalate', rationale } : { decision: 'escalate' }
+    }
+  }
+  const rationale = [...new Set([note, detail].filter(Boolean))].join(' ')
+  if (!rationale) return { reason: baseReason, classifierVerdict: { decision: 'escalate' } }
+  // Preserve the full explanation in the unbounded reason if the combined
+  // details would prevent the approval card from crossing the IPC boundary.
+  const parsed = ToolPermissionClassifierVerdictSchema.safeParse({
+    decision: 'escalate',
+    rationale
+  })
+  if (parsed.success) return { reason: baseReason, classifierVerdict: parsed.data }
+  return {
+    reason: `${baseReason} ${rationale}`,
+    classifierVerdict: { decision: 'escalate' }
+  }
 }
 
 function resolveClassifierTimeoutMs(timeoutMs?: number): number {
@@ -143,14 +181,13 @@ async function evaluatePermissionClassifier(
     )
   }
 
-  let reason = baseReason
   if (
     !options.classifyPermission ||
     alreadyUserDeniedThisTurn ||
     !canDelegateToClassifier(operation, target, options, hookAskReason) ||
     isCommandDangerousByInput(call, operation)
   ) {
-    return { kind: 'proceed', reason }
+    return { kind: 'proceed', reason: baseReason }
   }
 
   let rawVerdict: PermissionClassificationVerdict | null
@@ -274,19 +311,10 @@ async function evaluatePermissionClassifier(
         rationale ?? denyReason
       )
     }
-    const escalateNote = verdict.reason?.trim()
-    const escalateRationale = verdict.rationale?.trim() ?? escalateNote
-    if (escalateNote) {
-      reason = `${baseReason} Classifier note: ${escalateNote}`
-    }
-    const classifierVerdict: ToolPermissionClassifierVerdict =
-      escalateRationale !== undefined
-        ? { decision: 'escalate', rationale: escalateRationale }
-        : { decision: 'escalate' }
-    return { kind: 'proceed', reason, classifierVerdict }
+    return { kind: 'proceed', ...formatClassifierEscalation(baseReason, verdict, options) }
   }
 
-  return { kind: 'proceed', reason }
+  return { kind: 'proceed', reason: baseReason }
 }
 
-export { evaluatePermissionClassifier }
+export { evaluatePermissionClassifier, formatClassifierEscalation }

@@ -263,7 +263,6 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     const approvalDecision = Promise.withResolvers<boolean>()
 
     const { registry } = buildRegistry(cwd, {
-      permissionMode: 'default',
       approvalMode: 'ask',
       interceptors: {
         beforeToolCall: async () => ({ action: 'ask', reason: 'Confirm reading secret.ts' })

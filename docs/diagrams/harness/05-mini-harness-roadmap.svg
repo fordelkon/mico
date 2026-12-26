@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
-  <title id="title-05-mini-harness-roadmap">Mico · Implemented features and roadmap</title>
-  <desc id="desc-05-mini-harness-roadmap">Read the status on each node. Working features and proposals share a phase when they address the same design problem.</desc>
+  <title id="title-05-mini-harness-roadmap">Mico · Integrating a host</title>
+  <desc id="desc-05-mini-harness-roadmap">Choose a session setup on the left. Follow each row through the runtime to its verification boundary.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -157,172 +157,166 @@
   <rect width="1240" height="1054" fill="var(--bg-canvas)"/>
   <rect width="1240" height="1054" fill="url(#dot-grid)"/>
   <g id="diagram-header">
-    <rect x="36" y="18" width="100" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
-    <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">ROADMAP · 05</text>
-    <text x="148" y="34" class="title">Mico · Implemented features and roadmap</text>
-    <text x="36" y="58" class="subtitle">Read the status on each node. Working features and proposals share a phase when they address the same design problem.</text>
-    <rect x="36" y="74" width="121" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <rect x="36" y="18" width="161" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
+    <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">HOST INTEGRATION · 05</text>
+    <text x="209" y="34" class="title">Mico · Integrating a host</text>
+    <text x="36" y="58" class="subtitle">Choose a session setup on the left. Follow each row through the runtime to its verification boundary.</text>
+    <rect x="36" y="74" width="108" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
-    <text x="54" y="87.5" class="legend-label">Phase A · Landed</text>
-    <rect x="165" y="74" width="176" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
-    <circle cx="175" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
-    <text x="183" y="87.5" class="legend-label">NEXT · Near-Term Evolution</text>
-    <rect x="349" y="74" width="197" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
-    <circle cx="359" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
-    <text x="367" y="87.5" class="legend-label">HORIZON · Autonomous Frontier</text>
+    <text x="54" y="87.5" class="legend-label">1 · Entry points</text>
+    <rect x="152" y="74" width="99" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
+    <circle cx="162" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
+    <text x="170" y="87.5" class="legend-label">2 · Execution</text>
+    <rect x="259" y="74" width="109" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="269" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="277" y="87.5" class="legend-label">3 · Verification</text>
     <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
   </g>
   <g id="diagram-groups">
     <rect id="grp-phase-a" x="36" y="124" width="368" height="884" rx="12" fill="var(--tone-emerald-group)" fill-opacity="0.62" stroke="var(--tone-emerald-border)" stroke-width="1.35"/>
     <rect id="grp-phase-b" x="436" y="124" width="368" height="884" rx="12" fill="var(--tone-amber-group)" fill-opacity="0.62" stroke="var(--tone-amber-border)" stroke-width="1.35"/>
-    <rect id="grp-phase-c" x="836" y="124" width="368" height="884" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35" stroke-dasharray="6 4"/>
+    <rect id="grp-phase-c" x="836" y="124" width="368" height="884" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35"/>
   </g>
   <g id="diagram-nodes">
-    <g id="n-a-l0-l1">
+    <g id="n-provider">
       <rect x="52" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="182" width="111" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L0 + L1</text>
-      <text x="66" y="218.5" class="node-title">Provider Substrate &amp; Policy-Free Core</text>
-      <text x="66" y="237.5" class="node-subtitle">Acyclic create-provider, FauxChatProvider &amp;</text>
-      <text x="66" y="252.0" class="node-subtitle">AgentHistoryPort controller.</text>
-      <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="273.7" class="node-code">@mico/ai-providers + @mico/agent-core</text>
+      <rect x="66" y="182" width="60" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Provider</text>
+      <text x="66" y="218.5" class="node-title">Select a provider</text>
+      <text x="66" y="237.5" class="node-subtitle">Inject a configured provider into a session.</text>
+      <rect x="66" y="247.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="259.2" class="node-code">createChatProvider</text>
     </g>
-    <g id="n-a-l2">
+    <g id="n-l2">
       <rect x="52" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="346" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="348" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L2</text>
-      <text x="66" y="384.5" class="node-title">createMinimalHarness (4-Tool)</text>
-      <text x="66" y="403.5" class="node-subtitle">4-tool harness, 29-ext symbol outline, log/smart-crusher</text>
-      <text x="66" y="418.0" class="node-subtitle">&amp; FoldContext.</text>
-      <rect x="66" y="427.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="439.7" class="node-code">createMinimalHarness / symbol-outline /</text>
-      <text x="72" y="452.7" class="node-code">FoldContext</text>
+      <rect x="66" y="348" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
+      <text x="66" y="384.5" class="node-title">Minimal session</text>
+      <text x="66" y="403.5" class="node-subtitle">Set cwd and provider. Keep approval requests closed by</text>
+      <text x="66" y="418.0" class="node-subtitle">default.</text>
+      <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="439.7" class="node-code">createAgentSession</text>
     </g>
-    <g id="n-a-l3">
+    <g id="n-l3">
       <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="512" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="514" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L3</text>
-      <text x="66" y="550.5" class="node-title">createWorkspaceHarness</text>
-      <text x="66" y="569.5" class="node-subtitle">SessionTree, Hybrid BM25, skill lint+trust &amp;</text>
-      <text x="66" y="584.0" class="node-subtitle">TypeCompact compaction.</text>
+      <rect x="66" y="514" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L3</text>
+      <text x="66" y="550.5" class="node-title">Workspace session</text>
+      <text x="66" y="569.5" class="node-subtitle">Use one session factory. Select tools, guidance and skill</text>
+      <text x="66" y="584.0" class="node-subtitle">discovery.</text>
       <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="605.7" class="node-code">WorkspaceHarness / hybrid-bm25 / lint+trust</text>
+      <text x="72" y="605.7" class="node-code">AgentSessionOptions</text>
     </g>
-    <g id="n-a-l4">
+    <g id="n-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="678" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="680" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L4</text>
-      <text x="66" y="716.5" class="node-title">4-DB MVCC, Bi-Temporal &amp; MCP</text>
-      <text x="66" y="735.5" class="node-subtitle">4 WAL DBs (CAS+FTS5), bi-temporal memory, PlanFence</text>
-      <text x="66" y="750.0" class="node-subtitle">v2 &amp; MCP firewall.</text>
-      <rect x="66" y="759.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="771.7" class="node-code">sessions/memory/catalog/providers DBs +</text>
-      <text x="72" y="784.7" class="node-code">McpServers</text>
+      <rect x="66" y="680" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L4</text>
+      <text x="66" y="716.5" class="node-title">Desktop turn</text>
+      <text x="66" y="735.5" class="node-subtitle">Pass the window owner and the validated request into the</text>
+      <text x="66" y="750.0" class="node-subtitle">agent.</text>
+      <rect x="66" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="771.7" class="node-code">SessionHost</text>
     </g>
-    <g id="n-a-l5">
+    <g id="n-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="844" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="846" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · L5</text>
-      <text x="66" y="882.5" class="node-title">12 TLA+ Models, Offline &amp; A/B Eval</text>
-      <text x="66" y="901.5" class="node-subtitle">12 TLA+ specs, 5-trial offline eval, 23 paired A/B</text>
-      <text x="66" y="916.0" class="node-subtitle">scenarios &amp; 5 live probes.</text>
-      <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="937.7" class="node-code">12 TLA+ / context-offline / pnpm eval</text>
+      <rect x="66" y="846" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L5</text>
+      <text x="66" y="882.5" class="node-title">Evaluation fixture</text>
+      <text x="66" y="901.5" class="node-subtitle">Isolate the workspace and script a model response.</text>
+      <rect x="66" y="911.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="923.2" class="node-code">createTestHarness</text>
     </g>
-    <g id="n-b-vfs">
+    <g id="n-policy">
       <rect x="452" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="182" width="109" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Isolation</text>
-      <text x="466" y="218.5" class="node-title">Virtual / Sandboxed WorkspaceOps</text>
-      <text x="466" y="237.5" class="node-subtitle">Optional Seatbelt and bwrap today. Virtual paths remain</text>
-      <text x="466" y="252.0" class="node-subtitle">planned.</text>
+      <rect x="466" y="182" width="50" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Policy</text>
+      <text x="466" y="218.5" class="node-title">Check authority</text>
+      <text x="466" y="237.5" class="node-subtitle">The registry prepares a call before applying permission</text>
+      <text x="466" y="252.0" class="node-subtitle">policy.</text>
       <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="273.7" class="node-code">Seam: path-policy.ts + operations/</text>
+      <text x="472" y="273.7" class="node-code">authorizeTool</text>
     </g>
-    <g id="n-b-desktop-tree">
+    <g id="n-history">
       <rect x="452" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="392" width="119" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="404.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Desktop UX</text>
-      <text x="466" y="428.5" class="node-title">Opt-In Mid-Turn Compact &amp; Tree UI</text>
-      <text x="466" y="447.5" class="node-subtitle">MVCC session_branches &amp; context_folds landed in DB;</text>
-      <text x="466" y="462.0" class="node-subtitle">desktop tree UI &amp; mid-compact remain.</text>
+      <rect x="466" y="392" width="54" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="404.2" class="node-badge" fill="var(--tone-amber-badge-fg)">History</text>
+      <text x="466" y="428.5" class="node-title">Choose a branch</text>
+      <text x="466" y="447.5" class="node-subtitle">In-memory sessions retain the active leaf and optional</text>
+      <text x="466" y="462.0" class="node-subtitle">JSONL history.</text>
       <rect x="466" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="483.7" class="node-code">Seam: session-tree.ts + sessions/migrations.ts</text>
+      <text x="472" y="483.7" class="node-code">SessionTree</text>
     </g>
-    <g id="n-b-telemetry">
+    <g id="n-journal">
       <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="466" y="602" width="143" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="474" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">LANDED · Observability</text>
-      <text x="466" y="638.5" class="node-title">Telemetry, 8-Bucket EMA &amp; Folding</text>
-      <text x="466" y="657.5" class="node-subtitle">Zero-ALS TelemetryContext, EMA [0.6, 1.8], 8-bucket</text>
-      <text x="466" y="672.0" class="node-subtitle">breakdown &amp; Stage 1–4 pressure.</text>
-      <rect x="466" y="681.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="693.7" class="node-code">telemetry.ts / context-estimator.ts /</text>
-      <text x="472" y="706.7" class="node-code">provider-input.ts</text>
+      <rect x="466" y="602" width="56" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="474" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Journal</text>
+      <text x="466" y="638.5" class="node-title">Record a run</text>
+      <text x="466" y="657.5" class="node-subtitle">A desktop handle journals steps, starts and settlements.</text>
+      <rect x="466" y="667.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="679.2" class="node-code">SqliteSessionStore</text>
     </g>
-    <g id="n-b-subagent">
+    <g id="n-trials">
       <rect x="452" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="812" width="115" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="824.2" class="node-badge" fill="var(--tone-amber-badge-fg)">NEXT · Delegation</text>
-      <text x="466" y="848.5" class="node-title">Programmable Subagent Runner</text>
-      <text x="466" y="867.5" class="node-subtitle">Generalize bounded worker runner with custom prompt, tool</text>
-      <text x="466" y="882.0" class="node-subtitle">profile &amp; model beyond DelegateResearch.</text>
+      <rect x="466" y="812" width="48" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="824.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Trials</text>
+      <text x="466" y="848.5" class="node-title">Exercise the same loop</text>
+      <text x="466" y="867.5" class="node-subtitle">The isolated test helper chooses automatic approval and a</text>
+      <text x="466" y="882.0" class="node-subtitle">faux provider.</text>
       <rect x="466" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="903.7" class="node-code">Seam: delegate-research-tool.ts + minimal.ts</text>
+      <text x="472" y="903.7" class="node-code">createAgentSession</text>
     </g>
-    <g id="n-c-worktree">
+    <g id="n-tools">
       <rect x="852" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="182" width="143" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Multi-Agent</text>
-      <text x="866" y="218.5" class="node-title">Worktree-Isolated Writable Workers</text>
-      <text x="866" y="237.5" class="node-subtitle">Per-worker git worktrees + git merge-tree --write-tree</text>
-      <text x="866" y="252.0" class="node-subtitle">conflict probing &amp; patch gates.</text>
+      <rect x="866" y="182" width="46" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Tools</text>
+      <text x="866" y="218.5" class="node-title">Check a denial</text>
+      <text x="866" y="237.5" class="node-subtitle">Inspect the recorded result and verify the target remains</text>
+      <text x="866" y="252.0" class="node-subtitle">unchanged.</text>
       <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="273.7" class="node-code">Builds on: Virtual WorkspaceOps + authorizeTool</text>
+      <text x="872" y="273.7" class="node-code">prepareToolBatch</text>
     </g>
-    <g id="n-c-memory">
+    <g id="n-replay">
       <rect x="852" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="392" width="155" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Vector Memory</text>
-      <text x="866" y="428.5" class="node-title">Vector Recall &amp; Async Consolidation</text>
-      <text x="866" y="447.5" class="node-subtitle">Evaluate optional embeddings &amp; background consolidation</text>
-      <text x="866" y="462.0" class="node-subtitle">atop landed MVCC + Hybrid BM25.</text>
+      <rect x="866" y="392" width="52" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Replay</text>
+      <text x="866" y="428.5" class="node-title">Verify tree integrity</text>
+      <text x="866" y="447.5" class="node-subtitle">Check parents, branch selection and rollback after a</text>
+      <text x="866" y="462.0" class="node-subtitle">rejected write.</text>
       <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="483.7" class="node-code">Builds on: memory.db MVCC + hybrid-bm25.ts</text>
+      <text x="872" y="483.7" class="node-code">SessionTree</text>
     </g>
-    <g id="n-c-evals">
+    <g id="n-recovery">
       <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="602" width="166" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="614.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Continuous Eval</text>
-      <text x="866" y="638.5" class="node-title">CI Live Gates &amp; TLA+ Trace Replay</text>
-      <text x="866" y="657.5" class="node-subtitle">Automate cross-model live drift gates &amp; TLA+ trace</text>
-      <text x="866" y="672.0" class="node-subtitle">conformance atop landed L5 evals.</text>
+      <rect x="866" y="602" width="65" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="614.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Recovery</text>
+      <text x="866" y="638.5" class="node-title">Inspect missing outcomes</text>
+      <text x="866" y="657.5" class="node-subtitle">A started tool with no settlement blocks retry of the</text>
+      <text x="866" y="672.0" class="node-subtitle">affected turn.</text>
       <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="693.7" class="node-code">Builds on: 12 TLA+ + @mico/coding-agent/eval</text>
+      <text x="872" y="693.7" class="node-code">recoverInterruptedRuns</text>
     </g>
-    <g id="n-c-parked">
+    <g id="n-evidence">
       <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="812" width="129" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">HORIZON · Autonomy</text>
-      <text x="866" y="848.5" class="node-title">Durable Parked Tasks &amp; Schedulers</text>
-      <text x="866" y="867.5" class="node-subtitle">Add background resumption &amp; target reconciliation atop</text>
-      <text x="866" y="882.0" class="node-subtitle">MVCC leases &amp; PlanFence v2.</text>
+      <rect x="866" y="812" width="65" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Evidence</text>
+      <text x="866" y="848.5" class="node-title">Run local checks</text>
+      <text x="866" y="867.5" class="node-subtitle">Select an explicit offline suite. Compare the report with</text>
+      <text x="866" y="882.0" class="node-subtitle">the expected outcome.</text>
       <rect x="866" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="903.7" class="node-code">Builds on: sessions.db MVCC + PlanFence v2</text>
+      <text x="872" y="903.7" class="node-code">pnpm eval --suite context-offline</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -339,24 +333,24 @@
   </g>
   <g id="diagram-group-headers">
     <g id="grp-phase-a-header">
-      <rect x="48" y="134" width="63" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="57" y="147.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">LANDED</text>
-      <text x="120" y="148" class="group-label">Phase A · Foundation Complete</text>
+      <rect x="48" y="134" width="56" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="57" y="147.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">INPUT</text>
+      <text x="113" y="148" class="group-label">1 · Entry points</text>
     </g>
     <g id="grp-phase-b-header">
-      <rect x="448" y="134" width="48" height="20" rx="6" fill="var(--tone-amber-badge-bg)"/>
-      <text x="457" y="147.5" class="group-badge" fill="var(--tone-amber-badge-fg)">NEXT</text>
-      <text x="505" y="148" class="group-label">Phase B · Near-Term Evolution</text>
+      <rect x="448" y="134" width="41" height="20" rx="6" fill="var(--tone-amber-badge-bg)"/>
+      <text x="457" y="147.5" class="group-badge" fill="var(--tone-amber-badge-fg)">RUN</text>
+      <text x="498" y="148" class="group-label">2 · Execution</text>
     </g>
     <g id="grp-phase-c-header">
-      <rect x="848" y="134" width="70" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
-      <text x="857" y="147.5" class="group-badge" fill="var(--tone-violet-badge-fg)">HORIZON</text>
-      <text x="927" y="148" class="group-label">Phase C · Autonomous Horizon</text>
+      <rect x="848" y="134" width="56" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
+      <text x="857" y="147.5" class="group-badge" fill="var(--tone-violet-badge-fg)">CHECK</text>
+      <text x="913" y="148" class="group-label">3 · Verification</text>
     </g>
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 84 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 23 verified source files</text>
   </g>
 </svg>

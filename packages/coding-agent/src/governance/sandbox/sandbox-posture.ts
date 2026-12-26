@@ -2,6 +2,8 @@ import type { OsSandboxBackend, SandboxMode, SandboxNetworkPolicy } from '@mico/
 
 type SandboxPosture = {
   engine: OsSandboxBackend
+  /** Retain an unmet request so a local executor can distinguish it from explicit 'none'. */
+  unavailableBackend?: Exclude<OsSandboxBackend, 'none'> | 'auto'
   mode: SandboxMode
   networkPolicy: SandboxNetworkPolicy
   failClosed: boolean
@@ -24,6 +26,17 @@ const DEFAULT_DEV_ALLOWLIST_DOMAINS = [
 
 function hasActiveKernelEngine(posture?: SandboxPosture): boolean {
   return posture !== undefined && (posture.engine === 'seatbelt' || posture.engine === 'bwrap')
+}
+
+function isWorkspaceBashBlocked(
+  posture?: SandboxPosture
+): posture is SandboxPosture & Required<Pick<SandboxPosture, 'unavailableBackend'>> {
+  return (
+    posture?.failClosed === true &&
+    posture.mode !== 'full-access' &&
+    posture.engine === 'none' &&
+    posture.unavailableBackend !== undefined
+  )
 }
 
 /**
@@ -51,6 +64,7 @@ export {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
   isKernelContainedForWorkspaceBash,
   isNetworkContained,
+  isWorkspaceBashBlocked,
   type OsSandboxBackend,
   type SandboxMode,
   type SandboxNetworkPolicy,

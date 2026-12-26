@@ -26,6 +26,8 @@ const documents = [
   'packages/ai-providers/README.md',
   'packages/agent-core/README.md',
   'packages/coding-agent/README.md',
+  'packages/protocol/README.md',
+  'packages/eval/README.md',
   'tests/e2e/README.md'
 ]
 
@@ -100,6 +102,8 @@ describe('Project context hook', () => {
     expect(e2e).toContain('CONTRACT tests/e2e/README.md')
     expect(f.run('src/main/ai/models/index.ts')).toContain('CONTRACT docs/design.md')
     expect(f.run('src/shared/ipc/contracts.ts')).toContain('CONTRACT docs/design.md')
+    expect(f.run('src/shared/IpcChannel.ts')).toContain('CONTRACT docs/design.md')
+    expect(f.run('src/renderer/api/desktop-client.ts')).toContain('CONTRACT docs/design.md')
     expect(f.run('scripts/lint/architecture.mjs')).toContain('CONTRACT docs/design.md')
   })
 
@@ -121,11 +125,21 @@ describe('Project context hook', () => {
     expect(coreIndex).toContain('CONTRACT packages/agent-core/README.md')
     expect(coreIndex).toContain('CONTRACT docs/design.md')
 
-    const codingTest = f.run('packages/coding-agent/src/presets/create-agent-session.test.ts', {
+    const codingTest = f.run('packages/coding-agent/src/runtime/turn/context.test.ts', {
       tool: 'Write'
     })
     expect(codingTest).toContain('CONTRACT packages/coding-agent/README.md')
     expect(codingTest).toContain('CONTRACT docs/testing.md')
+
+    const protocol = f.run('packages/protocol/src/schemas/ipc-result.test.ts')
+    expect(protocol).toContain('CONTRACT packages/protocol/README.md')
+    expect(protocol).toContain('CONTRACT docs/testing.md')
+    expect(protocol).not.toContain('CONTRACT packages/eval/README.md')
+    const evaluation = f.run('packages/eval/src/runner.ts')
+    expect(evaluation).toContain('CONTRACT packages/eval/README.md')
+    expect(evaluation).not.toContain('CONTRACT packages/protocol/README.md')
+    expect(f.run('scripts/eval/run.mjs')).toContain('CONTRACT packages/eval/README.md')
+    expect(f.run('packages/eval-extra/src/runner.ts')).not.toContain('CONTRACT packages/eval/')
   })
 
   it('user revisits guidance when its content changes, then receives the updated contract', (t) => {
@@ -145,11 +159,12 @@ describe('Project context hook', () => {
     for (const file of [
       '.agents/skills/mico/SKILL.md',
       '.claude/hooks/context.mjs',
+      '.claude/settings.json',
       'AGENTS.md',
       'docs/agent-guide.md',
       'docs/agent-context-references.md'
     ]) {
-      const text = f.run(file)
+      const text = f.run(file, { tool: 'Edit' })
       expect(text).toContain('CONTRACT docs/agent-context-loading.md')
       expect(text).toContain('CONTRACT docs/agent-guide.md')
     }
@@ -170,6 +185,16 @@ describe('Project context hook', () => {
         ]
       }
     })
+  })
+
+  it('user reads a guide when the hook also selects it, then sees only related context', (t) => {
+    const f = fixture(t)
+    const session = randomUUID()
+    const context = f.run('docs/agent-guide.md', { session })
+    expect(context).toContain('CONTRACT docs/agent-context-loading.md')
+    expect(context).not.toContain('CONTRACT docs/agent-guide.md')
+    expect(f.run('src/main/main.ts', { session })).toContain('CONTRACT docs/agent-guide.md')
+    expect(f.run('docs/agent-guide.md', { tool: 'Edit' })).toContain('CONTRACT docs/agent-guide.md')
   })
 
   it('user opens unrelated paths when no contract applies, then receives no context', (t) => {
@@ -227,6 +252,8 @@ describe('Project context hook', () => {
       'packages/ui/README.md',
       'packages/ai-providers/README.md',
       'packages/agent-core/README.md',
+      'packages/protocol/README.md',
+      'packages/eval/README.md',
       'packages/coding-agent/README.md'
     ]) {
       f.doc(realDoc, readFileSync(path.join(root, realDoc), 'utf8'))
@@ -245,5 +272,12 @@ describe('Project context hook', () => {
 
     const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts')
     expect(coding).toContain('Project context from packages/coding-agent/README.md:')
+
+    expect(f.run('packages/protocol/src/ipc-result.ts')).toContain(
+      'Project context from packages/protocol/README.md:'
+    )
+    expect(f.run('packages/eval/src/test-harness.ts')).toContain(
+      'Project context from packages/eval/README.md:'
+    )
   })
 })

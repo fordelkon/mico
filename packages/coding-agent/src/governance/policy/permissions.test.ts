@@ -7,6 +7,7 @@ import { PermissionResponseSchema } from '@mico/protocol/schemas'
 import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/governance-store'
 import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import { defineAgentTool, registerTool, type ToolOperation } from '../../tools/contract'
+import type { BashOperations } from '../../tools/operations'
 import { buildApprovalReason, canAutoApprove, canDelegateToClassifier } from './permission-policy'
 import {
   authorizeTool,
@@ -30,6 +31,15 @@ const writeCall = {
   toolCallId: 'write-1',
   toolName: 'Write',
   input: { file_path: 'created.txt', content: 'approved content' }
+}
+
+const kernelPosture: SandboxPosture = {
+  engine: 'seatbelt',
+  mode: 'workspace-write',
+  networkPolicy: 'allowlist-proxy',
+  failClosed: true,
+  allowlistDomains: ['registry.npmjs.org'],
+  inWorktree: false
 }
 
 describe('tool permissions', () => {
@@ -95,23 +105,23 @@ describe('tool permissions', () => {
     expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
   })
 
-  it('user accepts edits when writing ordinary files, then the file is created without prompting', async () => {
+  it('user chooses Auto when writing ordinary files, then the file is created without prompting', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits'
+      approvalMode: 'auto'
     }).execute(writeCall, new AbortController().signal)
     expect(result.isError).toBe(false)
     expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
   })
 
-  it('user accepts edits when a file tool is renamed, then its write still succeeds', async () => {
+  it('user chooses Auto when a file tool is renamed, then its write still succeeds', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const signal = new AbortController().signal
     const call = { ...writeCall, toolName: 'Save' }
     const tool = registerTool({ ...createWriteTool(), name: call.toolName })
     const prepared = await tool.prepare(call.input, { cwd, signal, toolCallId: call.toolCallId })
 
-    await authorizeTool(call, cwd, signal, prepared.operation, { permissionMode: 'acceptEdits' })
+    await authorizeTool(call, cwd, signal, prepared.operation, { approvalMode: 'auto' })
     await prepared.execute()
 
     expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
@@ -123,7 +133,7 @@ describe('tool permissions', () => {
       throw new Error('Unknown operation')
     }
   ])(
-    'user accepts edits when tool effects are unclassified, then approval is required',
+    'user chooses Auto when tool effects are unclassified, then approval is required',
     async (operation) => {
       const cwd = await createTemporaryWorkspace('mico-permissions-')
       const signal = new AbortController().signal
@@ -145,20 +155,20 @@ describe('tool permissions', () => {
 
       await expect(
         authorizeTool(writeCall, cwd, signal, prepared.operation, {
-          permissionMode: 'acceptEdits'
+          approvalMode: 'auto'
         })
       ).rejects.toThrow('No approval interface is available')
       await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
     }
   )
 
-  it('user edits through a protected symlink when accepting edits, then approval is still required', async () => {
+  it('user edits through a protected symlink when using Auto, then approval is still required', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     await mkdir(join(cwd, '.git'))
     await writeFile(join(cwd, '.git', 'config'), 'original')
     await symlink(join(cwd, '.git', 'config'), join(cwd, 'alias.txt'))
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits'
+      approvalMode: 'auto'
     }).execute(
       { ...writeCall, input: { file_path: 'alias.txt', content: 'changed' } },
       new AbortController().signal
@@ -167,12 +177,12 @@ describe('tool permissions', () => {
     expect(await readFile(join(cwd, '.git', 'config'), 'utf8')).toBe('original')
   })
 
-  it('user creates through a dangling protected symlink when accepting edits, then approval is required', async () => {
+  it('user creates through a dangling protected symlink when using Auto, then approval is required', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     await mkdir(join(cwd, '.git'))
     await symlink(join(cwd, '.git', 'new-config'), join(cwd, 'alias.txt'))
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits'
+      approvalMode: 'auto'
     }).execute(
       { ...writeCall, input: { file_path: 'alias.txt', content: 'changed' } },
       new AbortController().signal
@@ -181,11 +191,11 @@ describe('tool permissions', () => {
     await expect(access(join(cwd, '.git', 'new-config'))).rejects.toThrow('ENOENT')
   })
 
-  it('user receives an empty hook confirmation reason when accepting edits, then approval is still required', async () => {
+  it('user receives an empty hook confirmation reason when using Auto, then approval is still required', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const reasons: string[] = []
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: async (request) => {
         reasons.push(request.reason)
         return false
@@ -198,11 +208,11 @@ describe('tool permissions', () => {
   })
 
   it.each(['.zshenv', '.zlogin', '.bash_login'])(
-    'user writes %s when accepting edits, then shell startup changes require approval',
+    'user writes %s when using Auto, then shell startup changes require approval',
     async (file_path) => {
       const cwd = await createTemporaryWorkspace('mico-permissions-')
       const { result } = await createWorkspaceTools(cwd, {
-        permissionMode: 'acceptEdits'
+        approvalMode: 'auto'
       }).execute(
         { ...writeCall, input: { file_path, content: 'changed' } },
         new AbortController().signal
@@ -220,12 +230,12 @@ describe('tool permissions', () => {
     '.github/skills/demo/reference.txt',
     'skills/demo/SKILL.md'
   ])(
-    'user changes %s when accepting edits, then project guidance still needs approval',
+    'user changes %s when using Auto, then project guidance still needs approval',
     async (file_path) => {
       const cwd = await createTemporaryWorkspace('mico-permissions-')
       const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
       const { result } = await createWorkspaceTools(cwd, {
-        permissionMode: 'acceptEdits',
+        approvalMode: 'auto',
         requestApproval
       }).execute(
         { ...writeCall, input: { file_path, content: 'changed' } },
@@ -237,10 +247,10 @@ describe('tool permissions', () => {
     }
   )
 
-  it('user rejects a Bash call when accepting edits, then the command creates no file', async () => {
+  it('user rejects a Bash call when using Auto, then the command creates no file', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       requestApproval: async () => false
     }).execute(
       { toolCallId: 'bash-1', toolName: 'Bash', input: { command: 'echo changed > created.txt' } },
@@ -250,10 +260,10 @@ describe('tool permissions', () => {
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
   })
 
-  it('user has a blocking hook when accepting edits, then the denied file is not created', async () => {
+  it('user has a blocking hook when using Auto, then the denied file is not created', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: {
         beforeToolCall: async () => ({
           action: 'block',
@@ -265,10 +275,10 @@ describe('tool permissions', () => {
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
   })
 
-  it('user has a hook requiring confirmation when accepting edits, then rejection preserves the workspace', async () => {
+  it('user has a hook requiring confirmation when using Auto, then rejection preserves the workspace', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: {
         beforeToolCall: async () => ({ action: 'ask', reason: 'Review this change.' })
       },
@@ -299,12 +309,12 @@ describe('tool permissions', () => {
     expect(await readFile(join(cwd, '.git', 'config'), 'utf8')).toBe('protected')
   })
 
-  it('user waits on a stalled hook when accepting edits, then the deadline prevents the write', async () => {
+  it('user waits on a stalled hook when using Auto, then the deadline prevents the write', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     vi.useFakeTimers()
     const started = Promise.withResolvers<void>()
     const execution = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: {
         beforeToolCall: async () => {
           started.resolve()
@@ -325,7 +335,7 @@ describe('tool permissions', () => {
     // Main-process logging is an observer seam; keep expected failures out of test output.
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { result } = await createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       interceptors: {
         afterToolCall: async () => {
           throw new Error('Observer unavailable')
@@ -345,7 +355,7 @@ describe('tool permissions', () => {
     const settledOutputs: string[] = []
 
     const pending = createWorkspaceTools(cwd, {
-      permissionMode: 'acceptEdits',
+      approvalMode: 'auto',
       hookTimeoutMs: 500,
       interceptors: {
         afterToolCall: async () => {
@@ -423,7 +433,7 @@ describe('tool permissions', () => {
     expect(requests).toHaveLength(2)
     expect(requests[0]?.intent).toBe('standard')
     expect(requests[1]?.intent).toBe('dangerous')
-    expect(requests[1]?.reason).toContain('Risk notice:')
+    expect(requests[1]?.reason).toContain('Safer alternative')
   })
 
   it('user enables blockDangerousCommands when a dangerous command runs, then it is hard-blocked even under auto-approve', async () => {
@@ -530,12 +540,12 @@ describe('tool permissions', () => {
     '.idea/workspace.xml',
     '.direnv/env'
   ])(
-    'user writes build or indirect-execution path %s when accepting edits, then approval is still required',
+    'user writes %s when using Auto, then build changes still need approval',
     async (file_path) => {
       const cwd = await createTemporaryWorkspace('mico-permissions-')
       const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
       const { result } = await createWorkspaceTools(cwd, {
-        permissionMode: 'acceptEdits',
+        approvalMode: 'auto',
         requestApproval
       }).execute(
         { ...writeCall, input: { file_path, content: 'changed' } },
@@ -609,12 +619,16 @@ describe('tool permissions', () => {
       riskNotice: 'High risk.'
     }
 
-    expect(buildApprovalReason(commandOp, undefined)).toBe(
-      'This command runs on your computer without a sandbox and may access files outside this workspace.'
-    )
+    const uncontained = 'Runs without a sandbox and can access files outside this workspace.'
+    expect(buildApprovalReason(commandOp, undefined)).toBe(uncontained)
     expect(buildApprovalReason(commandOp, undefined, undefined, { activeSandbox: 'none' })).toBe(
-      'This command runs on your computer without a sandbox and may access files outside this workspace.'
+      uncontained
     )
+    expect(
+      buildApprovalReason(commandOp, undefined, undefined, {
+        sandboxPosture: { ...kernelPosture, mode: 'full-access' }
+      })
+    ).toBe(uncontained)
     expect(
       buildApprovalReason(commandOp, undefined, undefined, { activeSandbox: 'seatbelt' })
     ).toContain('macOS Seatbelt sandbox')
@@ -622,7 +636,7 @@ describe('tool permissions', () => {
       buildApprovalReason(commandOp, undefined, undefined, { activeSandbox: 'bwrap' })
     ).toContain('Linux bubblewrap sandbox')
     expect(buildApprovalReason(riskyOp, undefined, undefined, { activeSandbox: 'seatbelt' })).toBe(
-      'This command runs inside the macOS Seatbelt sandbox (writes restricted to this workspace and temporary directories). Risk notice: High risk.'
+      'Runs in the macOS Seatbelt sandbox. High risk.'
     )
 
     const cwd = await createTemporaryWorkspace('mico-permissions-sandbox-reason-')
@@ -1067,6 +1081,54 @@ describe('tool permissions', () => {
     expect(registryClassify).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    { kind: 'repeated', rationale: 'Check the destination.', expected: 'Check the destination.' },
+    {
+      kind: 'additional',
+      rationale: 'The repository is public.',
+      expected: 'Check the destination. The repository is public.'
+    },
+    {
+      kind: 'long',
+      rationale: 'x'.repeat(990),
+      expected: `Check the destination. ${'x'.repeat(990)}`
+    }
+  ])(
+    'user reviews a manifest when using Auto, then $kind model details appear once',
+    async ({ rationale, expected }) => {
+      const cwd = await createTemporaryWorkspace('mico-review-reason-')
+      const requests: ToolApprovalRequest[] = []
+      await authorizeTool(
+        {
+          toolCallId: 'manifest',
+          toolName: 'Write',
+          input: { file_path: 'package.json', content: '{}' }
+        },
+        cwd,
+        new AbortController().signal,
+        { kind: 'file-write', path: 'package.json', allowMissing: true },
+        {
+          approvalMode: 'auto',
+          classifyPermission: async () => ({
+            decision: 'escalate',
+            reason: 'Check the destination.',
+            rationale
+          }),
+          requestApproval: async (request) => {
+            requests.push(request)
+            return true
+          }
+        }
+      )
+      const { reason, classifierVerdict } = requests[0]
+      expect(classifierVerdict?.decision).toBe('escalate')
+      expect([reason, classifierVerdict?.rationale].filter(Boolean).join(' ')).toBe(
+        `Changes a protected project file. ${expected}`
+      )
+      expect(classifierVerdict?.rationale?.length ?? 0).toBeLessThanOrEqual(1_000)
+    }
+  )
+
   it('user enables classifyPermission when classifier escalates, throws, times out, or returns malformed data, then approval prompts fail-closed', async () => {
     const cwd = await createTemporaryWorkspace('mico-classifier-escalate-')
     const signal = new AbortController().signal
@@ -1232,28 +1294,197 @@ describe('tool permissions', () => {
     expect(requestApproval).toHaveBeenCalledTimes(4)
   })
 
-  it('user runs in auto mode with kernel sandbox when executing Bash or editing manifests, then safe Bash auto-runs and Tier-1 classifies', async () => {
+  it.each(['auto', 'turbo'] as const)(
+    'user limits %s when working read-only, then edits and writable workers need approval',
+    async (approvalMode) => {
+      const cwd = await createTemporaryWorkspace('mico-read-only-')
+      const signal = new AbortController().signal
+      const classifyPermission = vi.fn<() => Promise<PermissionClassificationVerdict>>(
+        async () => ({ decision: 'allow' })
+      )
+      const requests: ToolApprovalRequest[] = []
+      const options = {
+        approvalMode,
+        sandboxPosture: { ...kernelPosture, mode: 'read-only' as const },
+        classifyPermission,
+        requestApproval: async (request: ToolApprovalRequest) => {
+          requests.push(request)
+          return false
+        }
+      }
+      const registry = createWorkspaceTools(cwd, options)
+      const preview = await registry.preflight(writeCall, signal)
+      if (preview.status !== 'needs_approval') throw new Error('Expected a one-time approval')
+      expect(preview.request.suggestedSessionRule).toBeUndefined()
+      expect(preview.request.suggestedGrant).toBeUndefined()
+      expect((await registry.execute(writeCall, signal)).trace.errorKind).toBe('denied')
+      await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
+      await expect(
+        authorizeTool(
+          { toolCallId: 'worker', toolName: 'SpawnAgent', input: { role: 'coder' } },
+          cwd,
+          signal,
+          { kind: 'delegate-writable', role: 'coder', ownedPaths: ['src/app.ts'] },
+          options
+        )
+      ).rejects.toThrow('Permission denied')
+      expect(requests.map((request) => request.toolName)).toEqual(['Write', 'SpawnAgent'])
+      expect(classifyPermission).not.toHaveBeenCalled()
+    }
+  )
+
+  it('user switches to Plan when reusing a script, then it needs fresh approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-plan-review-')
+    const signal = new AbortController().signal
+    const rules = new SessionApprovalRules()
+    await rules.addRule(cwd, { scope: 'bash_prefix', value: 'pnpm test' })
+    const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
+    const exec = vi.fn<BashOperations['exec']>(async () => ({ exitCode: 0, timedOut: false }))
+    const registry = createWorkspaceTools(cwd, {
+      approvalMode: 'plan',
+      sandboxPosture: kernelPosture,
+      sessionRules: rules,
+      operations: { bash: { exec } },
+      requestApproval
+    })
+    const call = { toolCallId: 'verify', toolName: 'Bash', input: { command: 'pnpm test' } }
+    expect((await registry.preflight(call, signal)).status).toBe('needs_approval')
+    expect((await registry.execute(call, signal)).trace.errorKind).toBe('denied')
+    expect(requestApproval).toHaveBeenCalledOnce()
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it.each(['auto', 'turbo'] as const)(
+    'user chooses %s when isolation is unavailable, then commands and workers need approval',
+    async (approvalMode) => {
+      const cwd = await createTemporaryWorkspace('mico-uncontained-')
+      const signal = new AbortController().signal
+      const classifyPermission = vi.fn<() => Promise<PermissionClassificationVerdict>>(
+        async () => ({ decision: 'allow' })
+      )
+      const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+      const options = {
+        approvalMode,
+        sandboxPosture: { ...kernelPosture, engine: 'none' as const },
+        classifyPermission,
+        requestApproval
+      }
+      const standard = { kind: 'command', intent: 'standard' } as const
+      const verify = { kind: 'command', intent: 'workspace_verify' } as const
+      const worker = {
+        kind: 'delegate-writable',
+        role: 'coder',
+        ownedPaths: ['src/app.ts']
+      } as const
+      for (const [operation, call] of [
+        [
+          standard,
+          { toolCallId: 'build', toolName: 'Bash', input: { command: 'node scripts/build.mjs' } }
+        ],
+        [verify, { toolCallId: 'verify', toolName: 'Bash', input: { command: 'pnpm test' } }],
+        [worker, { toolCallId: 'worker', toolName: 'DelegateTask', input: { role: 'coder' } }]
+      ] as const) {
+        await expect(authorizeTool(call, cwd, signal, operation, options)).rejects.toThrow(
+          'Permission denied'
+        )
+      }
+      expect(classifyPermission).not.toHaveBeenCalled()
+      expect(requestApproval).toHaveBeenCalledTimes(3)
+      expect(canAutoApprove(verify, undefined, { ...options, autoAllowSafeCommands: true })).toBe(
+        false
+      )
+      expect(canAutoApprove({ kind: 'command', intent: 'read_only' }, undefined, options)).toBe(
+        true
+      )
+      expect(
+        canAutoApprove(verify, undefined, { approvalMode, sandboxPosture: kernelPosture })
+      ).toBe(true)
+    }
+  )
+
+  it.each(['ask', 'plan', 'dont-ask'] as const)(
+    'user selects %s when delegating, then an inherited reviewer cannot approve edits',
+    async (approvalMode) => {
+      const cwd = await createTemporaryWorkspace('mico-explicit-review-mode-')
+      const classifyPermission = vi.fn<() => Promise<PermissionClassificationVerdict>>(
+        async () => ({ decision: 'allow' })
+      )
+      const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+      await expect(
+        authorizeTool(
+          writeCall,
+          cwd,
+          new AbortController().signal,
+          { kind: 'file-write', path: 'created.txt', allowMissing: true },
+          { approvalMode, classifyPermission, requestApproval }
+        )
+      ).rejects.toThrow(/Permission denied|Approval mode is dont-ask/)
+      expect(classifyPermission).not.toHaveBeenCalled()
+      expect(requestApproval).toHaveBeenCalledTimes(approvalMode === 'dont-ask' ? 0 : 1)
+    }
+  )
+
+  it.each(['ask', 'dont-ask'] as const)(
+    'user enables safe commands when using %s, then checks still need network isolation',
+    (approvalMode) => {
+      const verify = { kind: 'command', intent: 'workspace_verify' } as const
+      const options = {
+        approvalMode,
+        autoAllowSafeCommands: true,
+        sandboxPosture: { ...kernelPosture, networkPolicy: 'unrestricted' as const }
+      }
+      expect(canAutoApprove(verify, undefined, options)).toBe(false)
+      expect(canDelegateToClassifier(verify, undefined, options)).toBe(false)
+      expect(canAutoApprove(verify, undefined, { ...options, sandboxPosture: kernelPosture })).toBe(
+        true
+      )
+    }
+  )
+
+  it('user delegates when sandboxed, then only Turbo skips command and worker review', async () => {
+    const cwd = await createTemporaryWorkspace('mico-contained-')
+    const signal = new AbortController().signal
+    const classifyPermission = vi.fn<() => Promise<PermissionClassificationVerdict>>(async () => ({
+      decision: 'allow'
+    }))
+    const worker = { kind: 'delegate-writable', role: 'coder', ownedPaths: ['src/app.ts'] } as const
+    for (const approvalMode of ['auto', 'turbo'] as const) {
+      const options = { approvalMode, sandboxPosture: kernelPosture, classifyPermission }
+      await authorizeTool(
+        { toolCallId: 'b-fast', toolName: 'Bash', input: { command: 'node scripts/build.mjs' } },
+        cwd,
+        signal,
+        { kind: 'command', intent: 'standard' },
+        options
+      )
+      await authorizeTool(
+        { toolCallId: 'worker', toolName: 'DelegateTask', input: { role: 'coder' } },
+        cwd,
+        signal,
+        worker,
+        options
+      )
+      expect(classifyPermission).toHaveBeenCalledTimes(approvalMode === 'auto' ? 2 : 0)
+      classifyPermission.mockClear()
+      const protectedWorker = { ...worker, ownedPaths: ['.git/config'] }
+      expect(canAutoApprove(protectedWorker, undefined, options)).toBe(false)
+      expect(canDelegateToClassifier(protectedWorker, undefined, options)).toBe(false)
+      const readOnly = {
+        ...options,
+        sandboxPosture: { ...kernelPosture, mode: 'read-only' as const }
+      }
+      expect(canAutoApprove(worker, undefined, readOnly)).toBe(false)
+      expect(canAutoApprove({ kind: 'command', intent: 'standard' }, undefined, readOnly)).toBe(
+        false
+      )
+    }
+  })
+
+  it('user edits protected files when using Auto, then only manifests get model review', async () => {
     const cwd = await createTemporaryWorkspace('mico-auto-containment-')
     await mkdir(join(cwd, '.git'), { recursive: true })
     await writeFile(join(cwd, '.env'), 'SECRET=1\n')
     const signal = new AbortController().signal
-
-    const kernelPosture: SandboxPosture = {
-      engine: 'seatbelt',
-      mode: 'workspace-write',
-      networkPolicy: 'allowlist-proxy',
-      failClosed: true,
-      allowlistDomains: ['registry.npmjs.org'],
-      inWorktree: false
-    }
-    const unsandboxedPosture: SandboxPosture = {
-      engine: 'none',
-      mode: 'workspace-write',
-      networkPolicy: 'unrestricted',
-      failClosed: false,
-      allowlistDomains: [],
-      inWorktree: false
-    }
 
     const classifiedCalls: string[] = []
     const classifyPermission = vi.fn<
@@ -1264,67 +1495,7 @@ describe('tool permissions', () => {
     })
     const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
 
-    // 1. Kernel-contained standard Bash in auto mode fast-paths with ZERO prompt and ZERO classifier calls.
-    const fastBash = await authorizeTool(
-      { toolCallId: 'b-fast', toolName: 'Bash', input: { command: 'node scripts/build.mjs' } },
-      cwd,
-      signal,
-      { kind: 'command', intent: 'standard' },
-      {
-        approvalMode: 'auto',
-        sandboxPosture: kernelPosture,
-        classifyPermission,
-        requestApproval
-      }
-    )
-    expect(fastBash.decision).toBe('auto_approved')
-    expect(classifyPermission).not.toHaveBeenCalled()
-    expect(requestApproval).not.toHaveBeenCalled()
-
-    // 2. Writable delegation fast-paths when kernel-contained and free of Tier-0 paths.
-    expect(
-      canAutoApprove(
-        { kind: 'delegate-writable', role: 'coder', ownedPaths: ['src/app.ts'] },
-        undefined,
-        { approvalMode: 'auto', sandboxPosture: kernelPosture }
-      )
-    ).toBe(true)
-    expect(
-      canAutoApprove(
-        { kind: 'delegate-writable', role: 'coder', ownedPaths: ['.git/config'] },
-        undefined,
-        { approvalMode: 'auto', sandboxPosture: kernelPosture }
-      )
-    ).toBe(false)
-    expect(
-      canDelegateToClassifier(
-        { kind: 'delegate-writable', role: 'coder', ownedPaths: ['.env'] },
-        undefined,
-        { approvalMode: 'auto', sandboxPosture: kernelPosture }
-      )
-    ).toBe(false)
-
-    // 3. Out-of-sandbox Bash in auto mode does NOT fast-path; it routes to Auto-Classifier.
-    const outOfSandboxBash = await authorizeTool(
-      {
-        toolCallId: 'b-unsandboxed',
-        toolName: 'Bash',
-        input: { command: 'node scripts/build.mjs' }
-      },
-      cwd,
-      signal,
-      { kind: 'command', intent: 'standard' },
-      {
-        approvalMode: 'auto',
-        sandboxPosture: unsandboxedPosture,
-        classifyPermission,
-        requestApproval
-      }
-    )
-    expect(outOfSandboxBash.decision).toBe('auto_approved')
-    expect(classifyPermission).toHaveBeenCalledTimes(1)
-
-    // 4. Tier-1 manifests (package.json, Cargo.toml) delegate to Auto-Classifier in auto mode.
+    // Tier-1 manifests delegate to the classifier.
     const pkgWrite = await authorizeTool(
       {
         toolCallId: 'w-pkg',
@@ -1359,10 +1530,10 @@ describe('tool permissions', () => {
     )
     expect(pkgWrite.decision).toBe('auto_approved')
     expect(cargoWrite.decision).toBe('auto_approved')
-    expect(classifyPermission).toHaveBeenCalledTimes(3)
-    expect(classifiedCalls).toHaveLength(3)
+    expect(classifyPermission).toHaveBeenCalledTimes(2)
+    expect(classifiedCalls).toEqual(['Write:w-pkg', 'Write:w-cargo'])
 
-    // 5. Tier-0 paths (.git/config, .env) stay hard-locked: never fast-pathed, never delegated to classifier.
+    // Tier-0 writes always require user confirmation.
     for (const tier0Path of ['.git/config', '.env']) {
       await expect(
         authorizeTool(
@@ -1383,10 +1554,10 @@ describe('tool permissions', () => {
         )
       ).rejects.toThrow('Permission denied')
     }
-    expect(classifyPermission).toHaveBeenCalledTimes(3)
+    expect(classifyPermission).toHaveBeenCalledTimes(2)
     expect(requestApproval).toHaveBeenCalledTimes(2)
 
-    // 6. Plan mode allows only read_only commands; dont-ask fails closed without prompting.
+    // Plan mode allows only read_only commands; dont-ask fails closed without prompting.
     expect(
       canAutoApprove({ kind: 'command', intent: 'read_only' }, undefined, { approvalMode: 'plan' })
     ).toBe(true)

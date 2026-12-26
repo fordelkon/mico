@@ -188,8 +188,28 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
       { structuredContent: { public: 'visible', echo: binding } },
       [binding]
     )
-    const output = await connection.call('lookup', {}, { type: 'object' })
-    expect(JSON.parse(output)).toEqual({ public: 'visible', echo: '[REDACTED_SECRET]' })
+    const { text, structuredJson } = await connection.call('lookup', {}, { type: 'object' })
+    expect(JSON.parse(text)).toEqual({ public: 'visible', echo: '[REDACTED_SECRET]' })
+    expect(structuredJson).toBe(text)
+  })
+
+  it('user gets text and JSON when both echo bindings, then each result is redacted', async () => {
+    const binding = 'opaque"local\\value'
+    const connection = await openToolServer(
+      {
+        content: [{ type: 'text', text: `Note: ${binding}` }],
+        structuredContent: [0, false, null, { echo: binding }]
+      },
+      [binding]
+    )
+    const { text, structuredJson } = await connection.call('lookup', {}, { type: 'object' })
+    expect(text).toBe('Note: [REDACTED_SECRET]')
+    expect(JSON.parse(structuredJson ?? '')).toEqual([
+      0,
+      false,
+      null,
+      { echo: '[REDACTED_SECRET]' }
+    ])
   })
 
   it('user gets long MCP output when a key crosses the byte limit, then no fragment remains', async () => {
@@ -197,9 +217,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     const text = `${prefix}sk-ant-api03-secretvalue1234567890 ${'x'.repeat(120)}`
     const connection = await openToolServer({ content: [{ type: 'text', text }] })
     const output = await connection.call('lookup', {}, { type: 'object' })
-    expect(output).not.toContain('sk-ant-')
-    expect(output).toContain('[MCP output shortened.]')
-    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(64 * 1024)
+    expect(output.text).not.toContain('sk-ant-')
+    expect(output.text).toContain('[MCP output shortened.]')
+    expect(Buffer.byteLength(output.text)).toBeLessThanOrEqual(64 * 1024)
+    expect(output.structuredJson).toBeUndefined()
   })
 
   it('user receives an MCP tool isError payload when calling, then bounded redacted SERF envelope is thrown', async () => {
@@ -317,7 +338,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
 
       await connection.open()
       const output = await connection.call('lookup', {}, { type: 'object' })
-      expect(JSON.parse(output)).toEqual({
+      expect(JSON.parse(output.text)).toEqual({
         leaked: 'isolated',
         extra: 'safe-value'
       })

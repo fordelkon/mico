@@ -62,8 +62,6 @@ function createSessionSlice(): ChatActiveSessionSlice {
     sandboxMode: 'workspace-write',
     approvalMode: 'ask',
     setExecutionModes: vi.fn<ChatActiveSessionSlice['setExecutionModes']>(),
-    permissionMode: 'default',
-    setPermissionMode: vi.fn<ChatActiveSessionSlice['setPermissionMode']>(),
     thinkingEffort: 'medium',
     setThinkingEffort: vi.fn<(thinkingEffort: ThinkingSelection) => void>(),
     reasoningCapabilities: null,
@@ -1030,9 +1028,11 @@ describe('ChatMain', () => {
 
     const header = screen.getByRole('group', { name: 'Conversation workspace' })
     const changesLauncher = within(header).getByRole('button', { name: 'Changes' })
+    const agentsLauncher = within(header).getByRole('button', { name: 'Agents' })
     const contextLauncher = within(header).getByRole('button', { name: 'Context 82%' })
     const planLauncher = within(header).getByRole('button', { name: 'Plan' })
     expect(changesLauncher).toBeVisible()
+    expect(agentsLauncher).toBeVisible()
     expect(contextLauncher).toHaveTextContent('82%')
     expect(planLauncher).toBeVisible()
     expect(header.textContent).not.toContain('·')
@@ -1042,6 +1042,7 @@ describe('ChatMain', () => {
     // Alma-faithful handoff: top-right icon strip hides cleanly once the docked right sidebar takes over.
     expect(within(header).queryByRole('button', { name: 'Context 82%' })).not.toBeInTheDocument()
     expect(within(header).queryByRole('button', { name: 'Changes' })).not.toBeInTheDocument()
+    expect(within(header).queryByRole('button', { name: 'Agents' })).not.toBeInTheDocument()
     expect(within(header).queryByRole('button', { name: 'Plan' })).not.toBeInTheDocument()
 
     const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
@@ -1082,6 +1083,20 @@ describe('ChatMain', () => {
       screen.queryByRole('complementary', { name: 'Workspace inspector' })
     ).not.toBeInTheDocument()
     expect(within(header).getByRole('button', { name: 'Changes' })).toBeVisible()
+
+    // Ctrl+Alt+A opens Agents even when no subagents exist yet and restores focus on toggle close.
+    fireEvent.keyDown(window, { key: 'a', code: 'KeyA', ctrlKey: true, altKey: true })
+    const agentsDock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    expect(within(agentsDock).getByRole('tab', { name: 'Agents' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(within(agentsDock).getByText('No subagents in this session')).toBeVisible()
+    fireEvent.keyDown(window, { key: 'a', code: 'KeyA', ctrlKey: true, altKey: true })
+    expect(
+      screen.queryByRole('complementary', { name: 'Workspace inspector' })
+    ).not.toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'Agents' })).toHaveFocus()
   })
 
   it('user opens in-app Terminal, external handoff, and Plan when a workspace is bound, then preferences and focus restore', async () => {
@@ -1642,5 +1657,84 @@ describe('ChatMain', () => {
       'aria-selected',
       'true'
     )
+  })
+
+  it('user switches to a saved conversation when persisted subagents exist, then runs preload into header badge and status bar', async () => {
+    const persistedRun = {
+      runId: 'run-persisted-1',
+      sessionId: 'conversation-2',
+      workerId: 'worker-persisted-1',
+      role: 'coder',
+      title: 'Migrate API schema',
+      task: 'Update IPC handlers',
+      state: 'waiting_merge' as const,
+      contextMode: 'isolated' as const,
+      isolationMode: 'worktree' as const,
+      sandboxMode: 'workspace-write' as const,
+      approvalMode: 'ask' as const,
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 3,
+        maxSteps: 10,
+        toolCallsUsed: 6,
+        maxToolCalls: 32,
+        inputTokensUsed: 4_000,
+        maxInputTokens: 64_000,
+        elapsedMs: 5_000,
+        timeoutMs: 180_000
+      },
+      usage: {
+        inputTokens: 4_000,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 900,
+        reasoningTokens: 0,
+        totalTokens: 4_900,
+        stepsWithUsage: 3
+      },
+      worktree: {
+        state: 'ready_for_merge' as const,
+        branchName: 'mico/api-schema',
+        mergePolicy: 'manual' as const
+      },
+      createdAt: 1_000,
+      updatedAt: 2_000
+    }
+    const listRuns = vi.fn<AgentsAPI['listRuns']>(async ({ sessionId }) =>
+      sessionId === 'conversation-2' ? [persistedRun] : []
+    )
+    stubWindowApi({
+      ...window.api,
+      agents: {
+        listRuns
+      }
+    })
+
+    const firstSession: ChatActiveSessionSlice = {
+      ...createSessionSlice(),
+      activeConversation: { id: 'conversation-1', title: 'Empty agents chat' },
+      transcript: await createTranscript({ id: 'conversation-1', messages: [] })
+    }
+    const secondSession: ChatActiveSessionSlice = {
+      ...createSessionSlice(),
+      activeConversation: { id: 'conversation-2', title: 'Persisted agents chat' },
+      transcript: await createTranscript({ id: 'conversation-2', messages: [] })
+    }
+
+    const { rerenderChatMain } = renderChatMain({
+      session: firstSession,
+      responses: idleResponses()
+    })
+
+    await waitFor(() => expect(listRuns).toHaveBeenCalledWith({ sessionId: 'conversation-1' }))
+    expect(screen.queryByRole('region', { name: 'Subagent activity' })).not.toBeInTheDocument()
+
+    rerenderChatMain({ session: secondSession, responses: idleResponses() })
+
+    await waitFor(() => expect(listRuns).toHaveBeenCalledWith({ sessionId: 'conversation-2' }))
+    const header = screen.getByRole('group', { name: 'Conversation workspace' })
+    expect(await within(header).findByRole('button', { name: 'Agents (1)' })).toBeVisible()
+    const statusBar = await screen.findByRole('region', { name: 'Subagent activity' })
+    expect(within(statusBar).getByRole('button', { name: '1 worktree ready' })).toBeVisible()
   })
 })

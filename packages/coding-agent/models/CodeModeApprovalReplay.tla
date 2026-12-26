@@ -113,8 +113,7 @@ ExecuteExternalReadLowRisk ==
   /\ UNCHANGED <<phase, epoch, pendingStep, approvedSteps, modifiedSteps, deniedSteps,
                  privateRead, stepKind, storeBuffer, committedStore>>
 
-(* Any unapproved gated step (including dual-tainted external_read_low_risk, external_exfil_sink,
-   or local_mutating) pauses execution, tears down the ephemeral Worker VM, and records pendingStep. *)
+(* A gated step can request consent only when an epoch remains to use it. *)
 PauseForApproval ==
   /\ phase = "running"
   /\ pc \in Steps
@@ -123,10 +122,11 @@ PauseForApproval ==
   /\ pc \notin approvedSteps
   /\ pc \notin deniedSteps
   /\ pendingStep = 0
-  /\ phase' = "paused_approval"
-  /\ pendingStep' = pc
+  /\ phase' = IF epoch < MaxEpochs THEN "paused_approval" ELSE "failed"
+  /\ pendingStep' = IF epoch < MaxEpochs THEN pc ELSE 0
+  /\ storeBuffer' = IF epoch < MaxEpochs THEN storeBuffer ELSE {}
   /\ UNCHANGED <<epoch, pc, cm_log, applyCount, approvedSteps, modifiedSteps, deniedSteps,
-                 privateRead, untrustedIngested, stepKind, storeBuffer, committedStore>>
+                 privateRead, untrustedIngested, stepKind, committedStore>>
 
 (* Approving pendingStep as-is spins up a fresh Worker VM epoch and replays committed prefix from cm_log. *)
 ApproveAndBeginReplay ==
@@ -285,10 +285,11 @@ LogMatchesApplied ==
 CrashLeavesNoOrphanPending ==
   /\ (phase \in TerminalPhases) => (pendingStep = 0)
   /\ (phase = "paused_approval") <=> (pendingStep \in Steps)
+  /\ (phase = "paused_approval") => (epoch < MaxEpochs)
 
 NoDirtyStoreOnPauseOrDeny ==
   /\ (phase /= "completed") => (committedStore = {})
-  /\ (phase = "denied") => (storeBuffer = {} /\ committedStore = {})
+  /\ (phase \in {"denied", "failed"}) => (storeBuffer = {} /\ committedStore = {})
   /\ (phase = "completed") =>
        (committedStore = {s \in Steps : stepKind[s] = "store_write" /\ cm_log[s] = "committed"})
 

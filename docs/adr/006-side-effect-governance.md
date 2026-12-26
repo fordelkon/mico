@@ -1,8 +1,10 @@
 ﻿# ADR-006: Host-owned side-effect governance
 
+[简体中文](006-side-effect-governance.zh-CN.md) · [Tools, skills, and MCP](../architecture/tools-skills-mcp.md)
+
 - Status: Accepted
 - Date: 2026-12-17
-- Evidence: `1b78bc2`, `f58a243`, `6b2c54e`, `63d936d`, `827e13c`, `42d229a`
+- Evidence: `1b78bc2`, `f58a243`, `6b2c54e`, `63d936d`, `827e13c`, `42d229a`, `ec092bc`, `163a4d3`, `739abe3`, `ba7d2ff`
 
 ## Context
 
@@ -10,18 +12,18 @@ Tools can read or mutate project files, start processes and call reviewed MCP se
 
 ## Decision
 
-Keep permission policy, approvals, path containment, target revalidation and execution in host-owned services. Bind approval responses to the requesting window. Verify reviewed MCP definitions again before dispatch, pool only revision-pinned connections, and protect memory writes with anti-poisoning and evidence checks.
+The host supplies policy, approvals and execution services. Bind interactive decisions to the requesting window and record decision provenance. Revalidate file targets after approval and MCP definitions before dispatch. Preserve session taint across compaction and enforce host-stamped provenance on memory writes.
 
-Evolution (`827e13c`, `42d229a`): Memory writes now enforce host-stamped provenance and taint hardening over bi-temporal MVCC SQLite (`MemoryStoreMvcc.tla`), and MCP pooling adds warm TTL and `catalogDirty` revalidation (`McpCallRevalidation.tla`) alongside skill trust grading.
+Keep the requested sandbox scope independent from the approval strategy. Check actual OS containment before directly approving standard commands in auto mode. Apply governance to nested RunCode calls, and bound child registries by the parent permissions.
 
 ## Consequences
 
-External effects have an explicit review path and can fail closed when a hook, path check, connection or evidence check is invalid. Approval latency and state-management complexity increase, and the host must keep authorization and execution snapshots aligned.
+Eligible calls can use session rules, durable grants or an optional classifier. A hook requiring confirmation bypasses these paths. Authorization and dispatch must agree on the target even when settings change during review.
 
 ## Rejected alternatives
 
-Model-selected endpoints and direct renderer filesystem access were rejected because they move authority across trust boundaries. A single approval at discovery time was rejected because targets and reviewed definitions can change before dispatch.
+Model-selected endpoints and direct renderer filesystem access move authority across trust boundaries. Discovery alone cannot authorize later calls because the reviewed server or tool may change.
 
 ## Evidence paths
 
-[`packages/coding-agent/src/tools/`](../../packages/coding-agent/src/tools/), [`packages/coding-agent/src/skills/trust.ts`](../../packages/coding-agent/src/skills/trust.ts), [`src/main/ai/session/approvals.ts`](../../src/main/ai/session/approvals.ts), [`src/main/ai/mcp/servers.ts`](../../src/main/ai/mcp/servers.ts), [`src/main/ai/mcp/models/McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla), [`src/main/ai/memory/memories.ts`](../../src/main/ai/memory/memories.ts), [`src/main/ai/memory/models/MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla), [`src/main/ipc/renderer-sender-gate.ts`](../../src/main/ipc/renderer-sender-gate.ts).
+[`authorizeTool`](../../packages/coding-agent/src/governance/policy/evaluator.ts) · [`taint-trifecta.ts`](../../packages/coding-agent/src/runtime/turn/taint-trifecta.ts) · [`ToolApprovals`](../../src/main/ai/session/approvals.ts) · [`AuthorizationLedger`](../../src/main/ai/session/authorization-ledger.ts) · [`revalidation.ts`](../../src/main/ai/mcp/revalidation.ts) · [`write-guard.ts`](../../src/main/ai/memory/write-guard.ts) · [`McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla) · [`MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) · [`canAutoApprove`](../../packages/coding-agent/src/governance/policy/permission-policy.ts)

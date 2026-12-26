@@ -8,7 +8,6 @@ import {
   type ApprovalGrantRequest,
   type ApprovalMode,
   attenuateApprovalMode,
-  attenuatePermissionMode,
   attenuateSandboxMode,
   type ChatMessage,
   type ChatToolTracePart,
@@ -24,14 +23,12 @@ import {
   type DelegateTaskInput,
   type DelegateTaskResult,
   EXCLUDABLE_TOOL_NAMES,
-  fromLegacyPermissionMode,
   type McpCallInput,
   type McpCallResult,
   type McpErrorEnvelope,
   type McpSearchResults,
   type McpSearchTool,
   type McpToolAnnotations,
-  normalizeLegacyPermissionMode,
   type PermissionResponse,
   type PersistedSession,
   type ResearchInput,
@@ -73,7 +70,6 @@ import {
   type ToolTraceSourceInput,
   type TurnStartRequest,
   type TurnStreamEvent,
-  toLegacyPermissionMode,
   type WaitAgentsInput
 } from '../index'
 import {
@@ -470,40 +466,6 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
 })
 
 describe('orthogonal permission lattice and zero-Zod defaults', () => {
-  it('user bridges legacy permission modes when upgrading or downgrading, then mappings round-trip and fail closed', () => {
-    expect(fromLegacyPermissionMode('default')).toEqual({
-      sandboxMode: 'workspace-write',
-      approvalMode: 'ask'
-    })
-    expect(fromLegacyPermissionMode('acceptEdits')).toEqual({
-      sandboxMode: 'workspace-write',
-      approvalMode: 'accept-edits'
-    })
-
-    expect(toLegacyPermissionMode(fromLegacyPermissionMode('default'))).toBe('default')
-    expect(toLegacyPermissionMode(fromLegacyPermissionMode('acceptEdits'))).toBe('acceptEdits')
-    expect(toLegacyPermissionMode({ sandboxMode: 'read-only', approvalMode: 'accept-edits' })).toBe(
-      'default'
-    )
-    expect(toLegacyPermissionMode({ sandboxMode: 'workspace-write', approvalMode: 'plan' })).toBe(
-      'default'
-    )
-    expect(
-      toLegacyPermissionMode({ sandboxMode: 'workspace-write', approvalMode: 'dont-ask' })
-    ).toBe('default')
-    expect(toLegacyPermissionMode({ sandboxMode: 'workspace-write', approvalMode: 'auto' })).toBe(
-      'acceptEdits'
-    )
-
-    expect(normalizeLegacyPermissionMode('acceptEdits')).toBe('acceptEdits')
-    expect(normalizeLegacyPermissionMode(' accept-edits ')).toBe('acceptEdits')
-    expect(normalizeLegacyPermissionMode('default')).toBe('default')
-    expect(normalizeLegacyPermissionMode('auto')).toBe('default')
-    expect(normalizeLegacyPermissionMode('full-access')).toBe('default')
-    expect(normalizeLegacyPermissionMode(null)).toBe('default')
-    expect(normalizeLegacyPermissionMode(undefined)).toBe('default')
-  })
-
   it('user attenuates sandbox and approval modes when spawning subagents, then child privileges never widen past parent', () => {
     const sandboxOrder: readonly SandboxMode[] = SANDBOX_MODES
     for (let p = 0; p < sandboxOrder.length; p++) {
@@ -516,13 +478,7 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
       }
     }
 
-    const approvalOrder: readonly ApprovalMode[] = [
-      'plan',
-      'dont-ask',
-      'ask',
-      'accept-edits',
-      'auto'
-    ]
+    const approvalOrder: readonly ApprovalMode[] = ['plan', 'dont-ask', 'ask', 'auto', 'turbo']
     expect(new Set(approvalOrder)).toEqual(new Set(APPROVAL_MODES))
     for (let p = 0; p < approvalOrder.length; p++) {
       const parent = approvalOrder[p]
@@ -567,18 +523,13 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
     expect(canUseAutoApproval('workspace-write', activeSeatbelt, false)).toBe(false)
   })
 
-  it('user spawns the built-in coder profile when parent uses acceptEdits, then coder inherits parent mode without downgrading', () => {
-    expect(DEFAULT_SUBAGENT_PROFILES.coder.permissionMode).toBeUndefined()
-    expect(SubagentProfileSchema.parse(DEFAULT_SUBAGENT_PROFILES.coder).id).toBe('coder')
-    expect(
-      attenuatePermissionMode('acceptEdits', DEFAULT_SUBAGENT_PROFILES.coder.permissionMode)
-    ).toBe('acceptEdits')
-    expect(attenuatePermissionMode('default', DEFAULT_SUBAGENT_PROFILES.coder.permissionMode)).toBe(
-      'default'
+  it('user delegates work when Turbo is active, then the explorer retains the stricter approval limit', () => {
+    const coder = SubagentProfileSchema.parse(DEFAULT_SUBAGENT_PROFILES.coder)
+    expect(attenuateApprovalMode('turbo', coder.approvalMode)).toBe('turbo')
+    expect(attenuateApprovalMode('ask', coder.approvalMode)).toBe('ask')
+    expect(attenuateApprovalMode('turbo', DEFAULT_SUBAGENT_PROFILES.explorer.approvalMode)).toBe(
+      'ask'
     )
-    expect(
-      attenuatePermissionMode('acceptEdits', DEFAULT_SUBAGENT_PROFILES.explorer.permissionMode)
-    ).toBe('default')
   })
 
   it('user loads zero-Zod agent defaults when initializing settings, then new tool names and safe defaults are present', () => {
@@ -586,7 +537,7 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
     expect(EXCLUDABLE_TOOL_NAMES).toEqual(
       expect.arrayContaining(['RunCode', 'SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'])
     )
-    expect(DEFAULT_AGENT_SETTINGS.defaultPermissionMode).toBe('default')
+    expect(DEFAULT_AGENT_SETTINGS.defaultApprovalMode).toBe('ask')
     expect(DEFAULT_AGENT_SETTINGS.permissions.protectSensitiveReads).toBe(true)
     expect(DEFAULT_AGENT_SETTINGS.permissions.blockDangerousCommands).toBe(true)
     expect(DEFAULT_AGENT_SETTINGS.excludeTools).toEqual([])

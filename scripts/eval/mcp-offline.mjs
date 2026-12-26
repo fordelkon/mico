@@ -319,7 +319,7 @@ async function runRetrievalScale(codingMod, buildL0McpServerMap, allTools, scale
   const slice = allTools.slice(0, scaleSize)
   const registry = codingMod.createWorkspaceTools(process.cwd(), {
     mcpTools: slice,
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => false
   })
   const search = async (input) =>
@@ -508,7 +508,7 @@ async function runChaosAndPresenterFirewall(codingMod, presentMcpCallOutput) {
         toolName: `CallMcpTool:${meta.serverName}/${meta.toolName}`,
         kind: 'mcp_output'
       }),
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => true
   })
 
@@ -641,7 +641,7 @@ async function runPhaseGateAndApprovalChecks(codingMod) {
   // 1. Validation failure (0 approvals, 0 dispatches) and approval denial (1 approval, 0 dispatches).
   const denyRegistry = codingMod.createWorkspaceTools(process.cwd(), {
     mcpTools: tools,
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => {
       approvals += 1
       return false
@@ -702,12 +702,12 @@ async function runPhaseGateAndApprovalChecks(codingMod) {
 
   const ungatedRegistry = codingMod.createWorkspaceTools(process.cwd(), {
     mcpTools: tools,
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => true
   })
   const gatedRegistry = codingMod.createWorkspaceTools(process.cwd(), {
     mcpTools: tools,
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => true,
     interceptors: { beforeToolCall: predicate }
   })
@@ -791,7 +791,7 @@ async function runSmallCatalogDeferralCheck(codingMod) {
 
   const registry = codingMod.createWorkspaceTools(process.cwd(), {
     mcpTools: smallCatalog,
-    permissionMode: 'acceptEdits',
+    approvalMode: 'auto',
     requestApproval: async () => false
   })
   const search = async (input) =>

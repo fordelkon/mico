@@ -1,0 +1,15 @@
+# @mico/eval
+
+[English](README.md)
+
+评测使用产品的[会话工厂](../coding-agent/src/presets/create-agent-session.ts)。测试夹具、评分、故障注入和报告对比由本包维护。产品代码须能脱离评测包运行。通过[公共入口](src/index.ts)导入辅助函数。
+
+## 选择检查方式
+
+- [测试宿主](src/test-harness.ts)使用临时工作区和来自 `@mico/ai-providers/testing` 的脚本化模型。此隔离夹具默认自动批准，普通无界面会话默认拒绝审批请求。用完后执行 `await harness.cleanup()`。
+- [运行器](src/runner.ts)和[单次试验](src/trial-execution.ts)执行场景，[评分](src/grader.ts)与[统计](src/statistics.ts)处理证据。保留失败尝试，区分未运行和运行失败。
+- 包测试使用 `pnpm --filter @mico/eval test`。在仓库根目录运行 `pnpm eval --suite harness-lint` 检查项目指令，运行 `pnpm eval --suite context-offline` 检查本地上下文。
+
+用 `pnpm eval --suite code-mode-offline` 验证本地 `RunCode` 路径。`code-mode` 和 `multi-agent` 属于在线编程套件，会调用真实模型。
+
+**费用提醒。** 显式指定套件。省略时[命令行入口](../../scripts/eval/run.mjs)默认运行收费基线。配置、隔离、评分和历史结果见[评测与验证](../../docs/architecture/evaluation-and-verification.zh-CN.md)。

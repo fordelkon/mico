@@ -84,6 +84,8 @@ type CodeModeApprovalPreflight =
 
 type CodeModePreApprovedDecision = {
   readonly approved: true
+  /** Input shown to the user after preflight hooks, or their replacement if edited. */
+  readonly expectedInput?: ToolInput
   readonly modifiedInput?: ToolInput
   readonly sessionRule?: PermissionSessionRule
   readonly grant?: ApprovalGrantRequest
@@ -130,12 +132,15 @@ type CodeModeToolSearchOptions = {
  */
 interface NestedToolCallRunner {
   listDescriptors(): readonly CodeModeToolDescriptor[] | Promise<readonly CodeModeToolDescriptor[]>
+  /** Search the invoking script's binding snapshot. Invocation still revalidates permissions. */
   searchTools(
     query?: string,
-    options?: CodeModeToolSearchOptions
+    options?: CodeModeToolSearchOptions,
+    catalog?: readonly CodeModeToolDescriptor[]
   ): readonly CodeModeToolDescriptor[] | Promise<readonly CodeModeToolDescriptor[]>
   describeTool(
-    nameOrRef: string
+    nameOrRef: string,
+    catalog?: readonly CodeModeToolDescriptor[]
   ): CodeModeToolDescriptor | undefined | Promise<CodeModeToolDescriptor | undefined>
   preflight(request: NestedToolCallRequest): Promise<CodeModeApprovalPreflight>
   invoke(request: NestedToolCallRequest): Promise<NestedToolCallResult>
@@ -161,6 +166,8 @@ interface CodeModeStorePort {
 
 type CodeModeStoredReplayEntry = {
   readonly seq: number
+  /** Legacy records only have request order (seq). New records retain reply order as well. */
+  readonly deliverySeq?: number
   readonly requestDigest: string
   readonly requestJson: JsonObject
   readonly value: JsonValue

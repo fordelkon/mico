@@ -1,8 +1,7 @@
 import type { JsonObject } from './json'
 
-const PERMISSION_MODES = ['default', 'acceptEdits'] as const
 const SANDBOX_MODES = ['read-only', 'workspace-write', 'full-access'] as const
-const APPROVAL_MODES = ['plan', 'ask', 'accept-edits', 'auto', 'dont-ask'] as const
+const APPROVAL_MODES = ['plan', 'ask', 'auto', 'turbo', 'dont-ask'] as const
 const OS_SANDBOX_BACKENDS = ['seatbelt', 'bwrap', 'none'] as const
 const SANDBOX_NETWORK_POLICIES = ['deny', 'allowlist-proxy', 'unrestricted'] as const
 const APPROVAL_GRANT_SCOPES = ['turn', 'session', 'workspace', 'global'] as const
@@ -24,7 +23,6 @@ const PERMISSION_DECISIONS = [
 ] as const
 const TOOL_PERMISSION_STATES = ['pending', 'approved', 'denied', 'cancelled'] as const
 
-type PermissionMode = (typeof PERMISSION_MODES)[number]
 type SandboxMode = (typeof SANDBOX_MODES)[number]
 type ApprovalMode = (typeof APPROVAL_MODES)[number]
 type OsSandboxBackend = (typeof OS_SANDBOX_BACKENDS)[number]
@@ -145,38 +143,19 @@ const SANDBOX_MODE_RANK = {
 /**
  * Privilege lattice for approval modes (strictly ascending permissiveness):
  * `plan` (read-only planning) < `dont-ask` (fail-closed headless deny) <
- * `ask` (interactive prompt) < `accept-edits` (auto-approve workspace edits) <
- * `auto` (classifier-assisted auto approval within an active OS sandbox).
+ * `ask` (interactive prompt) <
+ * `auto` (classifier review) < `turbo` (additional fast path for isolated work).
  */
 const APPROVAL_MODE_RANK = {
   plan: 0,
   'dont-ask': 1,
   ask: 2,
-  'accept-edits': 3,
-  auto: 4
+  auto: 3,
+  turbo: 4
 } as const satisfies Readonly<Record<ApprovalMode, number>>
 
-/** Projects orthogonal execution modes down to the legacy 2-value `PermissionMode` fail-closed. */
-function toLegacyPermissionMode(modes: SessionExecutionModes): PermissionMode {
-  if (modes.sandboxMode === 'read-only') return 'default'
-  return modes.approvalMode === 'accept-edits' || modes.approvalMode === 'auto'
-    ? 'acceptEdits'
-    : 'default'
-}
-
-/** Lifts a legacy 2-value `PermissionMode` into orthogonal `SessionExecutionModes`. */
-function fromLegacyPermissionMode(mode: PermissionMode): SessionExecutionModes {
-  if (mode === 'acceptEdits') {
-    return { sandboxMode: 'workspace-write', approvalMode: 'accept-edits' }
-  }
-  return { sandboxMode: 'workspace-write', approvalMode: 'ask' }
-}
-
-/** Normalizes a raw legacy permission mode string to a valid `PermissionMode`, failing closed to `'default'`. */
-function normalizeLegacyPermissionMode(mode: string | null | undefined): PermissionMode {
-  const normalized = mode?.trim()
-  if (normalized === 'acceptEdits' || normalized === 'accept-edits') return 'acceptEdits'
-  return 'default'
+function usesAutomaticReview(mode: ApprovalMode | undefined): mode is 'auto' | 'turbo' {
+  return mode === 'auto' || mode === 'turbo'
 }
 
 /**
@@ -221,7 +200,6 @@ export type {
   CommandIntent,
   OsSandboxBackend,
   PermissionDecision,
-  PermissionMode,
   PermissionResponse,
   PermissionSessionRule,
   PermissionSessionRuleScope,
@@ -245,14 +223,11 @@ export {
   attenuateSandboxMode,
   COMMAND_INTENTS,
   canUseAutoApproval,
-  fromLegacyPermissionMode,
-  normalizeLegacyPermissionMode,
   OS_SANDBOX_BACKENDS,
   PERMISSION_DECISIONS,
-  PERMISSION_MODES,
   PERMISSION_SESSION_RULE_SCOPES,
   SANDBOX_MODES,
   SANDBOX_NETWORK_POLICIES,
   TOOL_PERMISSION_STATES,
-  toLegacyPermissionMode
+  usesAutomaticReview
 }

@@ -362,6 +362,7 @@ export {
   buildL0McpServerMap,
   computeMcpToolSchemaDigest,
   type McpTool,
+  type McpToolCallResult,
   type McpToolSource,
   presentMcpCallOutput
 } from './tools/mcp-tools'

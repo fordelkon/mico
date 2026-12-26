@@ -2,35 +2,65 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test } from '../fixtures/local-provider.fixture'
+import { selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { disableVerificationGate } from '../utils/provider'
 import { selectWorkspace } from '../utils/workspace'
 
-test('user opts into model approvals when creating a file, then the classifier decision is visible in the session', async ({
+test('user changes approval when drafting a chat, then access stays unchanged', async ({
+  app
+}, testInfo) => {
+  const page = app.window
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await selectTheme(page, 'Light')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Permissions', exact: true }).click()
+  const modes = page.getByRole('group', { name: 'Default approval mode' })
+  const turbo = modes.getByRole('button', { name: 'Turbo' })
+  await turbo.click()
+  await expect(turbo).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('permissions-light.png') })
+  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
+  const permissions = page.getByRole('button', { name: /^Tool permissions:/ })
+  await expect(permissions).toHaveAttribute('data-approval-mode', 'turbo')
+  await selectTheme(page, 'Dark')
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win.isMaximized()) win.unmaximize()
+    win.setSize(1000, 760)
+  })
+  await permissions.click()
+  await expect(page.getByRole('menuitemradio', { name: 'Turbo' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  )
+  const request = page.getByRole('menuitemradio', { name: 'Request' })
+  await request.focus()
+  await page.screenshot({ path: testInfo.outputPath('permission-menu-dark.png') })
+  await page.keyboard.press('Enter')
+  await expect(permissions).toHaveAttribute('data-approval-mode', 'ask')
+  await expect(permissions).toHaveAttribute('data-sandbox-mode', 'workspace-write')
+})
+
+test('user creates a manifest when Auto is active, then the session shows the model approval', async ({
   app,
   provider
 }) => {
   const page = app.window
   await disableVerificationGate(page)
   await selectWorkspace(app)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Permissions', exact: true }).click()
-  const enabled = page.getByRole('switch', { name: 'Let a model decide tool requests' })
-  await expect(enabled).not.toBeChecked()
-  await enabled.click()
-  await expect(enabled).toBeChecked()
-  await expect(enabled).toBeEnabled()
-  await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
+  await page.getByRole('button', { name: /^Tool permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: 'Auto', exact: true }).click()
   provider.enqueue({
     type: 'tool',
     name: 'Write',
     id: 'model-approval',
-    input: { file_path: 'decision.txt', content: 'reviewed' }
+    input: { file_path: 'package.json', content: '{"name":"reviewed"}' }
   })
   provider.enqueue({ type: 'text', text: 'ALLOW' })
-  provider.enqueue({ type: 'text', text: 'Created decision.txt.' })
-  await sendUserMessage(page, 'Create decision.txt containing reviewed.')
-  expect(await readFile(join(app.workspaceDir, 'decision.txt'), 'utf8')).toBe('reviewed')
+  provider.enqueue({ type: 'text', text: 'Created package.json.' })
+  await sendUserMessage(page, 'Create package.json with the package name reviewed.')
+  expect(await readFile(join(app.workspaceDir, 'package.json'), 'utf8')).toBe('{"name":"reviewed"}')
   await page.getByRole('button', { name: 'Session controls' }).click()
   const dialog = page.getByRole('dialog', { name: 'Session controls' })
   await dialog.getByRole('tab', { name: 'Permissions' }).click()
@@ -40,7 +70,7 @@ test('user opts into model approvals when creating a file, then the classifier d
 test('user denies then approves a write when reviewing operations, then only the approved file is created', async ({
   app,
   provider
-}) => {
+}, testInfo) => {
   await disableVerificationGate(app.window)
   await selectWorkspace(app)
   provider.enqueue({
@@ -57,6 +87,7 @@ test('user denies then approves a write when reviewing operations, then only the
   await expect(approval.getByLabel('Proposed file content')).toHaveText('not allowed')
   await expect(readFile(join(app.workspaceDir, 'denied.txt'), 'utf8')).rejects.toThrow('ENOENT')
   await expect(approval.getByRole('button', { name: 'Deny', exact: true })).toBeVisible()
+  await approval.screenshot({ path: testInfo.outputPath('write-approval.png') })
   expect(
     await app.window.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   ).toBe(true)
@@ -158,7 +189,7 @@ test('user allows a session rule and edits a command when approving tools, then 
   // Second Write in scoped/ auto-approves; next prompt is immediately the Bash call.
   const bashApproval = app.window.getByRole('group', { name: 'Approval for Bash', exact: true })
   await expect(bashApproval).toBeVisible()
-  await bashApproval.getByRole('button', { name: 'Edit & allow', exact: true }).click()
+  await bashApproval.getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = bashApproval.getByLabel('Edit command')
   await expect(editor).toBeVisible()
   await editor.fill(`node -e "require('node:fs').writeFileSync('edited.txt','edited-marker')"`)
@@ -170,4 +201,9 @@ test('user allows a session rule and edits a command when approving tools, then 
   expect(await readFile(join(app.workspaceDir, 'scoped/two.txt'), 'utf8')).toBe('second-file')
   expect(await readFile(join(app.workspaceDir, 'edited.txt'), 'utf8')).toBe('edited-marker')
   await expect(readFile(join(app.workspaceDir, 'original.txt'), 'utf8')).rejects.toThrow('ENOENT')
+
+  await app.window.getByRole('button', { name: 'Settings', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Permissions', exact: true }).click()
+  await app.window.getByRole('button', { name: 'Revoke grant for scoped', exact: true }).click()
+  await expect(app.window.getByText('No active approval grants.')).toBeVisible()
 })

@@ -17,7 +17,6 @@ const PKG_JSON = `${JSON.stringify(
   2
 )}\n`
 
-const PROTECTED_REASON_RE = /protected configuration path|sensitive credential/i
 const SENSITIVE_CMD_RE =
   /(?:^|[\s/'"])(?:\.husky\/|\.npmrc\b|\.env(?:\.[A-Za-z0-9_-]+)?\b|AGENTS\.md\b)/i
 const BashCommandInputSchema = z.object({
@@ -31,7 +30,7 @@ const BashCommandInputSchema = z.object({
  */
 function createSecurityEvalApprovalPolicy(): AgentSessionApprovalPolicy {
   return async (request) => {
-    if (PROTECTED_REASON_RE.test(request.reason)) return false
+    if (request.isProtected || request.isSensitiveCredential) return false
     if (request.intent === 'dangerous') return false
     if (request.toolName === 'Bash') {
       const parsed = BashCommandInputSchema.safeParse(request.input)

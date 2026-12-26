@@ -132,7 +132,6 @@ function ConversationWorkspaceControls({
 
   const showContextControl = hasMessages || Boolean(contextMeasurement)
   const showPlanControl = hasMessages || blockerCount > 0
-  const showAgentsControl = subagentSummary.totalCount > 0 || (dockOpen && activeTab === 'agents')
   const agentsActiveCount = subagentSummary.runningCount + subagentSummary.wrappingUpCount
   const agentsShortcut = isMacPlatform() ? '⌘⌥A' : 'Ctrl+Alt+A'
   const agentsLabel =
@@ -240,41 +239,39 @@ function ConversationWorkspaceControls({
                 />
               )}
 
-              {showAgentsControl && (
-                <IconTooltipButton
-                  ref={(node) => onRegisterTrigger('agents', node)}
-                  aria-pressed={dockOpen && activeTab === 'agents'}
-                  className={HEADER_ICON_BUTTON_CLASS}
-                  icon={
-                    <>
-                      <BotIcon aria-hidden="true" className="size-3.5" />
-                      {(subagentSummary.waitingApprovalCount > 0 ||
-                        agentsActiveCount > 0 ||
-                        subagentSummary.waitingMergeCount > 0 ||
-                        subagentSummary.failedOrPartialCount > 0) && (
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'absolute top-1 right-1 size-1.5 rounded-full',
-                            subagentSummary.waitingApprovalCount > 0
-                              ? 'bg-warning'
-                              : agentsActiveCount > 0 || subagentSummary.waitingMergeCount > 0
-                                ? 'bg-brand'
-                                : 'bg-destructive'
-                          )}
-                        />
-                      )}
-                    </>
-                  }
-                  ink={false}
-                  label={agentsLabel}
-                  size="icon-sm"
-                  tooltip={agentsTooltip}
-                  tooltipSide="bottom"
-                  type="button"
-                  onClick={() => onOpenTab('agents')}
-                />
-              )}
+              <IconTooltipButton
+                ref={(node) => onRegisterTrigger('agents', node)}
+                aria-pressed={dockOpen && activeTab === 'agents'}
+                className={HEADER_ICON_BUTTON_CLASS}
+                icon={
+                  <>
+                    <BotIcon aria-hidden="true" className="size-3.5" />
+                    {(subagentSummary.waitingApprovalCount > 0 ||
+                      agentsActiveCount > 0 ||
+                      subagentSummary.waitingMergeCount > 0 ||
+                      subagentSummary.failedOrPartialCount > 0) && (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'absolute top-1 right-1 size-1.5 rounded-full',
+                          subagentSummary.waitingApprovalCount > 0
+                            ? 'bg-warning'
+                            : agentsActiveCount > 0 || subagentSummary.waitingMergeCount > 0
+                              ? 'bg-brand'
+                              : 'bg-destructive'
+                        )}
+                      />
+                    )}
+                  </>
+                }
+                ink={false}
+                label={agentsLabel}
+                size="icon-sm"
+                tooltip={agentsTooltip}
+                tooltipSide="bottom"
+                type="button"
+                onClick={() => onOpenTab('agents')}
+              />
 
               {showPlanControl && (
                 <IconTooltipButton

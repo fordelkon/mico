@@ -35,7 +35,8 @@ import {
   type SubagentEventRecord,
   type SubagentRunRecord,
   type SubagentStreamEvent,
-  type SubagentWorktreeInfo
+  type SubagentWorktreeInfo,
+  usesAutomaticReview
 } from '@mico/protocol'
 import {
   type AgentSettings,
@@ -554,7 +555,7 @@ class SessionHost {
               getRootEvidence
             }
           )
-          if (sessionId && effectiveApprovalMode === 'auto') {
+          if (sessionId && usesAutomaticReview(effectiveApprovalMode)) {
             const defaultAutoClassify = defaultSettings.permissions.autoClassify
             const classifier = this.resolveAutoClassifier(
               sessionId,
@@ -576,13 +577,7 @@ class SessionHost {
           : (turnModes?.sandboxMode ?? sessionMeta?.sandbox_mode ?? settings.defaultSandboxMode)
         const effectiveApprovalMode: ApprovalMode = isScheduledReadonly
           ? 'dont-ask'
-          : (turnModes?.approvalMode ??
-            sessionMeta?.approval_mode ??
-            (settings.defaultApprovalMode !== 'ask'
-              ? settings.defaultApprovalMode
-              : settings.defaultPermissionMode === 'acceptEdits'
-                ? 'accept-edits'
-                : 'ask'))
+          : (turnModes?.approvalMode ?? sessionMeta?.approval_mode ?? settings.defaultApprovalMode)
         const { roles, selected } = settings.research
         const resolveSubagentProvider: SubagentWiringOptions['resolveProvider'] | undefined =
           !isScheduledReadonly && roles.some((role) => role.model)
@@ -647,8 +642,6 @@ class SessionHost {
             ...base,
             allowAutoApprovalClassifier: false,
             readOnly: true,
-            permissionModeOverride: 'default',
-            defaultPermissionMode: 'default',
             sandboxModeOverride: 'read-only',
             approvalModeOverride: 'dont-ask',
             onlyBuiltInTools: reads.filter(
@@ -1205,12 +1198,12 @@ class SessionHost {
     sessionId: string,
     ownerId: string,
     config: AutoClassifySettings,
-    approvalMode?: ApprovalMode
+    approvalMode: ApprovalMode
   ): ToolPermissionOptions['classifyPermission'] | undefined {
     if (
       ownerId === 'scheduler' ||
       this.scheduledReadonlySessions.has(sessionId) ||
-      (!config.enabled && approvalMode !== 'auto')
+      !usesAutomaticReview(approvalMode)
     ) {
       return undefined
     }
@@ -1347,7 +1340,6 @@ class SessionHost {
                 role: 'user',
                 parts: [{ type: 'text', text: input.prompt }]
               },
-              permissionMode: 'default',
               sandboxMode: 'read-only',
               approvalMode: 'dont-ask'
             }

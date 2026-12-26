@@ -36,7 +36,7 @@ import {
   type WaitAgentsInput
 } from '../types/subagent'
 import { ThinkingSelectionSchema } from './chat'
-import { ApprovalModeSchema, PermissionModeSchema, SandboxModeSchema } from './permissions'
+import { ApprovalModeSchema, SandboxModeSchema } from './permissions'
 
 const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
 const SubagentRunIdSchema = z.string().trim().min(1).max(128)
@@ -102,7 +102,6 @@ const SubagentProfileSchema = z.strictObject({
   allowedTools: z.array(z.string().trim().min(1).max(128)).min(1).max(64),
   mcpGate: SubagentMcpGateSchema.optional(),
   contextMode: SubagentContextModeSchema,
-  permissionMode: PermissionModeSchema.optional(),
   sandboxMode: SandboxModeSchema.optional(),
   approvalMode: ApprovalModeSchema.optional(),
   mergePolicy: SubagentMergeModeSchema.optional(),

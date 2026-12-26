@@ -26,7 +26,7 @@ describe('PreferencesStore', () => {
 
     await store.update({
       agents: {
-        defaultPermissionMode: 'acceptEdits',
+        defaultApprovalMode: 'auto',
         sandbox: { denyNetwork: true },
         harness: { reasoningSandwich: { enabled: true } }
       }
@@ -37,7 +37,7 @@ describe('PreferencesStore', () => {
       }
     })
 
-    expect(afterSecond.agents.defaultPermissionMode).toBe('acceptEdits')
+    expect(afterSecond.agents.defaultApprovalMode).toBe('auto')
     expect(afterSecond.agents.sandbox.denyNetwork).toBe(true)
     expect(afterSecond.agents.sandbox.failClosed).toBe(true)
     expect(afterSecond.agents.harness.reasoningSandwich.enabled).toBe(true)
@@ -81,22 +81,20 @@ describe('PreferencesStore', () => {
   it('user migrates legacy reading host keys when launching twice, then migration applies once only', async () => {
     const { store } = await createStore()
     const migrated = await store.migrateLegacy({
-      defaultPermissionMode: 'acceptEdits',
       thinkingDepth: 'high'
     })
-    expect(migrated.agents.defaultPermissionMode).toBe('acceptEdits')
+    expect(migrated.agents.defaultApprovalMode).toBe('ask')
     expect(migrated.desktop.defaultThinkingDepth).toBe('high')
 
     await store.update({
-      agents: { defaultPermissionMode: 'default' },
+      agents: { defaultApprovalMode: 'turbo' },
       desktop: { defaultThinkingDepth: 'low' }
     })
 
     const second = await store.migrateLegacy({
-      defaultPermissionMode: 'acceptEdits',
       thinkingDepth: 'high'
     })
-    expect(second.agents.defaultPermissionMode).toBe('default')
+    expect(second.agents.defaultApprovalMode).toBe('turbo')
     expect(second.desktop.defaultThinkingDepth).toBe('low')
   })
 
@@ -108,7 +106,11 @@ describe('PreferencesStore', () => {
       JSON.stringify({
         desktop: { titleModel: '   ', compactionModel: '' },
         skills: {},
-        agents: {},
+        agents: {
+          defaultPermissionMode: 'acceptEdits',
+          defaultApprovalMode: 'accept-edits',
+          permissions: { autoClassify: { enabled: true, timeoutMs: 8000 } }
+        },
         workspace: {
           prompts: [
             {
@@ -125,6 +127,8 @@ describe('PreferencesStore', () => {
     )
 
     const store = await PreferencesStore.open(dir)
+    expect(store.get().agents.defaultApprovalMode).toBe('ask')
+    expect(store.get().agents.permissions.autoClassify.timeoutMs).toBe(8000)
     expect(store.get().desktop.titleModel).toBeNull()
     expect(store.get().desktop.compactionModel).toBeNull()
     expect(store.get().workspace.prompts[0]?.name).toBe('compact-custom')

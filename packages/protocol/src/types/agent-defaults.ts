@@ -1,6 +1,6 @@
 import type { ThinkingSelection } from './chat'
 import type { CodeModeLoadout } from './code-mode'
-import type { ApprovalMode, PermissionMode, SandboxMode, SandboxNetworkPolicy } from './permissions'
+import type { ApprovalMode, SandboxMode, SandboxNetworkPolicy } from './permissions'
 
 const EXCLUDABLE_TOOL_NAMES = [
   'Read',
@@ -50,7 +50,6 @@ type AgentAutoClassifyRulesDefaults = {
 }
 
 type AgentAutoClassifyDefaults = {
-  enabled: boolean
   model?: string
   stage1Model?: string
   timeoutMs: number
@@ -157,7 +156,6 @@ type AgentResearchDefaults = {
 }
 
 type AgentSettingsDefaults = {
-  defaultPermissionMode: PermissionMode
   defaultSandboxMode: SandboxMode
   defaultApprovalMode: ApprovalMode
   toolAccess: AgentToolAccessMode
@@ -183,7 +181,6 @@ type AgentSettingsDefaults = {
  * Safe to import from renderer and preload bundles without pulling in Zod.
  */
 const DEFAULT_AGENT_SETTINGS: AgentSettingsDefaults = {
-  defaultPermissionMode: 'default',
   defaultSandboxMode: 'workspace-write',
   defaultApprovalMode: 'ask',
   toolAccess: 'default',
@@ -199,7 +196,6 @@ const DEFAULT_AGENT_SETTINGS: AgentSettingsDefaults = {
     protectSensitiveReads: true,
     blockDangerousCommands: true,
     autoClassify: {
-      enabled: false,
       timeoutMs: 15_000,
       maxConsecutiveDenials: 3,
       maxWindowDenials: 10,

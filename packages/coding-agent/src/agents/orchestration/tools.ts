@@ -142,7 +142,7 @@ function createSpawnAgentTool(orchestrator: AgentOrchestrationPort) {
       'Spawn one or a parallel batch of specialized subagents (foreground or background).',
     inputSchema: SpawnAgentInputSchema,
     isConcurrencySafe: () => true,
-    operation: () => ({ kind: 'read-only' }),
+    operation: (input) => orchestrator.spawnOperation?.(input) ?? { kind: 'unknown' },
     async execute(input, context) {
       context.signal.throwIfAborted()
       const result = await orchestrator.spawn(input, {
@@ -174,7 +174,7 @@ function createSendAgentTool(orchestrator: AgentOrchestrationPort) {
     promptSnippet: 'Steer a live subagent mid-run or resume a settled subagent with full history.',
     inputSchema: SendAgentInputSchema,
     isConcurrencySafe: () => true,
-    operation: () => ({ kind: 'read-only' }),
+    operation: (input) => orchestrator.sendOperation?.(input.runId) ?? { kind: 'unknown' },
     async execute(input, context) {
       context.signal.throwIfAborted()
       const result = await orchestrator.send(input, {

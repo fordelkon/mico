@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type { McpToolAnnotations } from '@mico/protocol'
+import * as z from 'zod'
 
 const DEFAULT_MAX_SCHEMA_DEPTH = 10
 const DEFAULT_MAX_SCHEMA_NODES = 256
@@ -22,6 +23,14 @@ type McpStubToolDescriptor = {
   readonly description: string
   readonly inputSchema: JsonObject
   readonly annotations?: McpToolAnnotations
+  readonly schemaDigest?: string
+}
+
+/** Project a registered output contract into the schema consumed by Code Mode. */
+function toToolOutputJsonSchema<Output>(schema: z.ZodType<Output>): JsonObject {
+  const { $schema: _omitted, ...jsonSchema } = z.toJSONSchema(schema, { io: 'output' })
+  // SAFETY: z.record(z.string(), z.json()) parsed every value as JSON before this boundary.
+  return z.record(z.string(), z.json()).parse(jsonSchema) as JsonObject
 }
 
 type ConversionState = {
@@ -381,6 +390,7 @@ export {
   DEFAULT_MAX_SCHEMA_DEPTH,
   DEFAULT_MAX_SCHEMA_NODES,
   jsonSchemaToTypeScript,
+  toToolOutputJsonSchema,
   type JsonSchemaToTsOptions,
   type McpStubToolDescriptor
 }

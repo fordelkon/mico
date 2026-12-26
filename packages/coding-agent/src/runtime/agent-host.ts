@@ -12,7 +12,7 @@ import type {
   ChatUserMessage,
   ContextMeasurement,
   ExecutionProfileSnapshot,
-  PermissionMode,
+  ApprovalMode,
   SteeringReceipt,
   SubagentStreamEvent,
   TurnStartRequest,
@@ -53,7 +53,7 @@ type AgentHostCommand =
       readonly ownerId?: string
       readonly text?: string
       readonly userMessage?: ChatUserMessage
-      readonly permissionMode?: PermissionMode
+      readonly approvalMode?: ApprovalMode
       readonly thinkingEffort?: ThinkingSelection
       readonly validateResponse?: (text: string) => string | null
     }
@@ -174,7 +174,7 @@ type AgentHostEvent =
 
 interface AgentSessionPromptOptions {
   signal?: AbortSignal
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
   thinkingEffort?: ThinkingSelection
   validateResponse?: (text: string) => string | null
 }
@@ -225,7 +225,7 @@ interface OpenAgentSessionOptions {
   title?: string
   tree?: SessionTree
   jsonlStore?: JsonlSessionStore
-  permissionMode?: PermissionMode
+  approvalMode?: ApprovalMode
   thinkingEffort?: ThinkingSelection
   initialToolNames?: readonly string[]
   onStepContextMeasurement?: (measurement: ContextMeasurement, stepIndex: number) => void
@@ -439,8 +439,8 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
             requestId,
             userMessage
           }
-          if (command.permissionMode !== undefined) {
-            request.permissionMode = command.permissionMode
+          if (command.approvalMode !== undefined) {
+            request.approvalMode = command.approvalMode
           }
           if (command.thinkingEffort !== undefined) {
             request.thinkingEffort = command.thinkingEffort
@@ -565,7 +565,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
       const initialToolNames = sessionOptions.initialToolNames
         ? [...sessionOptions.initialToolNames]
         : []
-      const defaultPermissionMode = sessionOptions.permissionMode
+      const defaultApprovalMode = sessionOptions.approvalMode
       const defaultThinkingEffort = sessionOptions.thinkingEffort
       const ownsHost = sessionOptions.ownsHost === true
 
@@ -672,9 +672,9 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
             parts: [{ type: 'text', text }]
           }
         }
-        const permissionMode = promptOptions?.permissionMode ?? defaultPermissionMode
-        if (permissionMode !== undefined) {
-          request.permissionMode = permissionMode
+        const approvalMode = promptOptions?.approvalMode ?? defaultApprovalMode
+        if (approvalMode !== undefined) {
+          request.approvalMode = approvalMode
         }
         const thinkingEffort = promptOptions?.thinkingEffort ?? defaultThinkingEffort
         if (thinkingEffort !== undefined) {

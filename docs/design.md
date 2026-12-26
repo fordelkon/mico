@@ -1,75 +1,54 @@
 # Design Principles
 
-Use these rules when changing or reviewing module boundaries. Tests verify today's behavior; they cannot answer whether a change made the next change harder. Watch cross-module coupling: how much detail a change must know about other modules, and how many conventions it must maintain. This document owns process boundaries, import rules, and review criteria, and routes to canonical subsystem guides.
+[简体中文](design.zh-CN.md)
+
+Start here when changing an import, a process boundary or a public interface. For subsystem behavior, follow the [architecture hub](architecture/README.md).
 
 ## Architecture and Ownership
 
-Main owns native resources and persistence. Renderer calls desktop operations through `window.api`. Preload builds this bridge in the renderer's isolated context.
-
-| Entry point | Responsibility |
-| --- | --- |
-| [Main](../src/main/main.ts) | Initialize [desktop services](../src/main/desktop/), [AI modules](../src/main/ai/README.md), and SQLite/JSON storage; register [IPC](../src/main/ipc/register.ts); coordinate shutdown. |
-| [Preload](../src/preload/index.ts) | Supply Electron IPC transport and platform to [`createDesktopApi`](../src/preload/desktop-api.ts). Expose `window.api` without Zod. |
-| [Renderer](../src/renderer/main.tsx) | Mount React UI and browser state; access native capabilities only through `window.api`. |
-| [Shared contracts](../src/shared/ipc/contracts.ts) | Define `DesktopApi` and pair [`ipcManifest`](../src/shared/IpcChannel.ts) channels with request, response, and event schemas. Free of browser, Node, and Electron APIs. |
-
-Four workspace packages separate reusable UI and agent execution from the desktop host (Node.js >= 26):
-
-- [`packages/ui/`](../packages/ui/README.md): reusable UI primitives and composites; product compositions stay in renderer.
-- [`packages/coding-agent/`](../packages/coding-agent/README.md): coding sessions, tools, skills, prompts, context, compaction, and harnesses; `@mico/coding-agent/contracts` exports environment-neutral schemas.
-- [`packages/agent-core/`](../packages/agent-core/README.md): policy-free model loop, controller, bounded text generation, retry policy, and telemetry.
-- [`packages/ai-providers/`](../packages/ai-providers/README.md): zero-SDK adapters, protocol parsers, replay normalization, and request negotiation; configuration stays in main.
-
-Fix limitations at the owning module rather than compensating in consumers.
+| Change | Start here | Keep this responsibility with the owner |
+| --- | --- | --- |
+| Desktop startup and native capabilities | [Main](../src/main/main.ts) | Compose [desktop services](../src/main/desktop/), [AI domains](../src/main/ai/README.md), storage, IPC and shutdown. Inject paths into [data](../src/main/data/) to keep storage Electron-free. |
+| Desktop operation | [Manifest](../src/shared/IpcChannel.ts) and [contracts](../src/shared/ipc/contracts.ts) | Declare the named API and its schemas. [Main handlers](../src/main/ipc/handlers/) receive validated input and the calling window. |
+| Execution modes and worker controls | [Protocol shapes](../packages/protocol/src/types/), [desktop policy](../src/main/ai/session/agent-policy.ts) and [session host](../src/main/ai/session/session-host.ts) | Share pure defaults and wire types. Main resolves effective policy, checks run ownership and manages approvals. |
+| Bridge | [Preload](../src/preload/desktop-api.ts) | Expose named methods on `window.api`, unwrap invoke results and multiplex subscriptions. Keep raw Electron transport private. |
+| Renderer behavior | [API](../src/renderer/api/index.ts), [stores](../src/renderer/stores/index.ts), [chat](../src/renderer/hooks/chat/index.ts) | Reach the live bridge through `@renderer/api`. Keep shared state outside views, pure helpers in `lib/` and product components in the renderer. |
 
 ### Imports and Infrastructure
 
-- Use relative imports within a feature/domain; use `@main/*`, `@renderer/*`, and `@shared/*` only for stable cross-domain imports.
-- Consume workspace packages via public entries (`@mico/*`, `@mico/coding-agent/contracts`, `@mico/coding-agent/eval`).
-- Keep build, type-check, and lint config process-aware and separate from domain code; prefer `@electron-toolkit/*` and established libraries over custom infrastructure.
+Use relative imports within a domain and `@main/*`, `@renderer/*` or `@shared/*` across domains. Consume workspace packages through declared public exports. The table lists the other owners a module **may** import under [the lint policy](../scripts/lint/architecture.mjs). Each package still needs to declare the dependencies it uses.
 
-## Ask Whether the Interface Isolates Change
-
-- When internals change, the outside interface should rarely move. Compare interface churn against implementation churn in git history.
-- Business requirement changes justify interface changes; an internal refactor dragging callers along means volatile internals leaked. Narrow, re-abstract, or merge the modules.
+| Source | Allowed cross-owner imports |
+| --- | --- |
+| Main | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| Preload | shared, protocol |
+| Renderer | shared, protocol, ui |
+| Shared | protocol, protocol/schemas |
+| [@mico/protocol](../packages/protocol/README.md) | None |
+| @mico/protocol/schemas | protocol |
+| [@mico/ui](../packages/ui/README.md) | None |
+| [@mico/ai-providers](../packages/ai-providers/README.md) | protocol |
+| [@mico/agent-core](../packages/agent-core/README.md) | protocol, ai-providers |
+| [@mico/coding-agent](../packages/coding-agent/README.md) | protocol, protocol/schemas, ai-providers, agent-core |
+| [@mico/eval](../packages/eval/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
 
 ## Enforce Boundaries with Mechanisms, Not Vigilance
 
-- Conventions enforced only by memory are nominal; raise the share of violation sites guarded by compiler, lint, or tests.
-- Allow one name, one request path, and one cancellation mechanism per concept; put non-automatable checks on human review.
-- [`architecture/process-imports`](../scripts/lint/architecture.mjs) ([tests](../scripts/lint/architecture.test.mjs)) inspects static/dynamic imports, re-exports, and `require`, enforcing:
-  - **9-owner matrix**: `main`, `preload`, `renderer`, `shared`, `ui`, `agent-core`, `coding-agent`, `contracts`, `ai-providers`.
-  - **6 private module barrels**: `@renderer/hooks/chat` and `@main/ai/{session,models,workspace,memory,mcp}`; `@ai-sdk/react` is restricted to `src/renderer/hooks/chat` and transport tests.
-  - **One-way `src/main/ai`**: only `session` may import `models`, `workspace`, `memory`, or `mcp` (via public barrels).
-  - **24 internal package direction guards**: acyclic submodules, no internal barrel imports, durable runtime independent of headless harnesses, stores independent of orchestration.
-  - **`@mico/coding-agent/contracts` isolation**: allows only internal files, `zod`, type-only `'ai'`, and `'vitest'` in tests; Electron APIs stay in `main`/`preload`; Node built-ins are barred from `renderer`, `shared`, `ui`, and core/provider runtime sources.
-- Recurring code smells are blocked by [anti-slop rules](../tools/oxlint/anti-slop).
+[`architecture/process-imports`](../scripts/lint/architecture.mjs) and its [tests](../scripts/lint/architecture.test.mjs) cover literal imports, re-exports, dynamic imports and `require`. Keep these boundaries visible when adding an entry point.
 
-## Keep Shared Modules Free of Special Cases
-
-- A parameter used by one or two callers is a question, not a verdict. The smell is each consumer needing its own flag combination.
-- When callers must coordinate flags ("A needs X, B must disable Y"), move the special logic to the caller or split a narrower interface.
-
-## Review What Is Expensive to Reverse
-
-- Coupling metrics give hints; the real question is whether common changes keep getting costlier.
-- Spend human review on hard-to-reverse seams—ownership boundaries, public contracts, and persistence schemas—not every line.
+- **Protocol.** The two protocol entries belong to one package. The root can only use its own pure modules and type-only `ai` imports in production. Preload and renderer production code cannot directly import `zod` or `@mico/protocol/schemas`. Use type-only imports for shared schema types and prefer pure modules for runtime constants.
+- **Desktop.** Electron belongs to main and preload. Keep `src/main/data/` free of Electron. Desktop services may import the IPC event emitter. Inject callbacks or wire handlers at the composition root for other IPC needs. Coordinate quit through main, lifecycle or tray.
+- **Renderer.** Only `api/` reads `window.api` in production. Keep `api/`, `stores/` and `lib/` independent of components and `App`. Keep `lib/` independent of stores, hooks, services and IPC. Access chat through `@renderer/hooks/chat`. It owns `@ai-sdk/react`, with an exception for transport tests.
+- **Portability.** Keep Node built-ins out of shared, renderer, UI, protocol and core/provider runtime code. Keep React out of shared. Use `@mico/ai-providers/testing` for faux providers. Evaluation code consumes production packages in one direction.
 
 ## Main AI Modules
 
-Detailed subsystem contracts, data schemas, and runtime invariants live in canonical architecture guides (one home per fact, with `.zh-CN.md` mirrors) and ADRs:
+Within `src/main/ai/`, only `session` composes the other domains. Cross-module consumers use the public barrels `@main/ai/{session,models,workspace,memory,mcp}`. See the [module map](../src/main/ai/README.md) for the entry points and [desktop host](architecture/desktop-host.md) for lifecycle and IPC.
 
-| Subsystem | Canonical document |
-| --- | --- |
-| Overview & subsystem map | [Architecture Hub](architecture/README.md) |
-| L0–L5 harness & seams | [Layered Harness](architecture/layered-harness.md) |
-| Turn admission, loop, settlement | [Session Runtime](architecture/session-runtime.md) |
-| 4 SQLite DBs, MVCC, CAS, recovery | [Storage and Durability](architecture/storage-and-durability.md) |
-| Ring-1 prefix, folding, compaction, memory | [Context and Memory](architecture/context-and-memory.md) |
-| Tools, sandboxing, skills, MCP | [Tools, Skills, and MCP](architecture/tools-skills-mcp.md) |
-| Lifecycle, IPC, providers, chat, follow-ups, steering, diagnostics | [Desktop Host](architecture/desktop-host.md) |
-| Zero-SDK adapters, replay, negotiation | [Provider Protocols](architecture/provider-protocols.md) |
-| Tests, evals, 12 TLA+ models | [Evaluation and Verification](architecture/evaluation-and-verification.md) |
-| Decisions (ADR-001 – ADR-009) | [ADR Index](adr/README.md) |
+## Review an Interface
 
-Apply [repository verification](agent-guide.md#verification) before handoff. Judge design changes by trend: shrinking external edits after internal refactors, conventions graduating into enforced checks, and shared interfaces staying free of business branches.
+- Compare the callers affected by an internal refactor with those affected by a business change. If implementation details force callers to change, narrow the interface or reconsider which module owns the behavior.
+- Check whether consumers coordinate several flags to express one operation. Move a caller-specific choice to the caller, or split the interface when consumers need different contracts.
+- Review irreversible choices first, especially durable schemas and public contracts. Encode repeatable rules in the compiler, lint or focused tests. Keep one request and cancellation path per operation.
+
+Apply [repository verification](agent-guide.md#verification) before handoff.

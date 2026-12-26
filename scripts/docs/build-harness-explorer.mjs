@@ -46,7 +46,7 @@ const DIAGRAM_EYEBROW = {
   workflow: { en: 'WORKFLOW', zh: '执行闭环' },
   'data-flow': { en: 'DATA FLOW', zh: '数据管道' },
   'tree-lifecycle': { en: 'TREE & LIFECYCLE', zh: '会话树与压缩' },
-  roadmap: { en: 'ROADMAP', zh: '演进路线' }
+  roadmap: { en: 'HOST INTEGRATION', zh: '宿主接入' }
 }
 
 const TAB_LABELS = {
@@ -54,7 +54,7 @@ const TAB_LABELS = {
   '02-execution-workflow': { en: 'Execution & Gates', zh: '执行与门禁' },
   '03-replay-dataflow': { en: 'Replay & Caching', zh: '重放与缓存' },
   '04-session-tree-compaction': { en: 'SessionTree & Compaction', zh: '树状会话与压缩' },
-  '05-mini-harness-roadmap': { en: 'Mini Harness Roadmap', zh: '演进路线图' }
+  '05-mini-harness-roadmap': { en: 'Host Integration', zh: '宿主接入' }
 }
 
 const FOOTER_COPY = {

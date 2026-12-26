@@ -561,7 +561,7 @@ describe('runtime multi-agent orchestration wiring', () => {
       await host.submit({
         type: 'turn.start',
         sessionId: created.id,
-        permissionMode: 'acceptEdits',
+        approvalMode: 'auto',
         text: 'Initialize session'
       })
       await finished.promise

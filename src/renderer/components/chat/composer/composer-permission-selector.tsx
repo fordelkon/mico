@@ -1,8 +1,8 @@
 import {
   type ApprovalMode,
+  type OsSandboxBackend,
   type SandboxMode,
-  type SessionExecutionModes,
-  toLegacyPermissionMode
+  type SessionExecutionModes
 } from '@mico/protocol'
 import {
   Button,
@@ -17,9 +17,16 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui'
+import { getDesktopApi } from '@renderer/api'
+import { usePreferences } from '@renderer/hooks/use-preferences'
+import {
+  approvalModeDescription,
+  approvalModeLabel,
+  PRIMARY_APPROVAL_MODES,
+  sandboxNotice
+} from '@renderer/lib/permission-modes'
 import {
   CompassIcon,
-  FolderLockIcon,
   LockIcon,
   ShieldAlertIcon,
   ShieldIcon,
@@ -27,7 +34,6 @@ import {
   ZapIcon
 } from 'lucide-react'
 import * as React from 'react'
-
 import {
   EnsureComposerTooltipProvider,
   useMenuTooltipSuppression
@@ -40,59 +46,128 @@ type ComposerPermissionSelectorProps = {
   onChange: (patch: Partial<SessionExecutionModes>) => void
 }
 
-const SANDBOX_LABELS = {
-  'workspace-write': 'Workspace',
-  'read-only': 'Read-only',
-  'full-access': 'Full'
-} as const satisfies Readonly<Record<SandboxMode, string>>
+const ACCESS_MODES = [
+  { value: 'read-only', label: 'Read-only' },
+  { value: 'workspace-write', label: 'Workspace' },
+  { value: 'full-access', label: 'Full' }
+] as const
 
-const APPROVAL_LABELS = {
-  ask: 'Ask',
-  'accept-edits': 'Auto-edit',
-  auto: 'Auto',
-  plan: 'Plan',
-  'dont-ask': 'Deny'
-} as const satisfies Readonly<Record<ApprovalMode, string>>
-
-function isSelectableSandboxMode(value: string): value is SandboxMode {
-  return value === 'workspace-write' || value === 'read-only' || value === 'full-access'
+const APPROVAL_ICONS = {
+  ask: ShieldIcon,
+  auto: SparklesIcon,
+  turbo: ZapIcon,
+  plan: CompassIcon,
+  'dont-ask': LockIcon
 }
 
-function isSelectableApprovalMode(value: string): value is ApprovalMode {
-  return value === 'ask' || value === 'accept-edits' || value === 'auto' || value === 'plan'
-}
-
-function TriggerIcon({
-  sandboxMode,
-  approvalMode
-}: {
-  sandboxMode: SandboxMode
-  approvalMode: ApprovalMode
-}): React.JSX.Element {
-  if (sandboxMode === 'full-access') {
-    return <ShieldAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
-  }
-  if (approvalMode === 'auto') {
-    return <SparklesIcon aria-hidden="true" className="size-3.5 shrink-0" />
-  }
-  if (approvalMode === 'accept-edits') {
-    return <ZapIcon aria-hidden="true" className="size-3.5 shrink-0" />
-  }
-  if (approvalMode === 'plan') {
-    return <CompassIcon aria-hidden="true" className="size-3.5 shrink-0" />
-  }
-  if (sandboxMode === 'read-only') {
-    return <LockIcon aria-hidden="true" className="size-3.5 shrink-0" />
-  }
-  return <ShieldIcon aria-hidden="true" className="size-3.5 shrink-0" />
-}
-
-function ComposerPermissionSelector({
+function PermissionMenu({
   disabled,
   sandboxMode,
   approvalMode,
   onChange
 }: ComposerPermissionSelectorProps): React.JSX.Element {
+  const { value: settings } = usePreferences('agents')
+  const [detected, setDetected] = React.useState<OsSandboxBackend>()
+  const id = React.useId()
+
+  React.useEffect(() => {
+    let active = true
+    void getDesktopApi()
+      ?.systemSettings?.manage({ action: 'about' })
+      .then(
+        (result) => {
+          if (active && result.kind === 'about') setDetected(result.bashSandbox)
+        },
+        () => {
+          // Leave isolation unconfirmed when host diagnostics are unavailable.
+        }
+      )
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const notice = sandboxNotice(sandboxMode, approvalMode, settings?.sandbox, detected)
+  return (
+    <>
+      <DropdownMenuRadioGroup
+        aria-label="Approval"
+        value={approvalMode}
+        onValueChange={(value) => {
+          const next =
+            value === 'plan' ? value : PRIMARY_APPROVAL_MODES.find((mode) => mode === value)
+          if (!disabled && next) onChange({ approvalMode: next })
+        }}
+      >
+        {PRIMARY_APPROVAL_MODES.map((mode) => {
+          const Icon = APPROVAL_ICONS[mode]
+          const descriptionId = `${id}-${mode}`
+          return (
+            <DropdownMenuRadioItem
+              aria-describedby={descriptionId}
+              aria-label={approvalModeLabel(mode)}
+              className="items-start gap-2.5 py-2"
+              disabled={disabled}
+              key={mode}
+              value={mode}
+            >
+              <Icon
+                aria-hidden="true"
+                className={mode === 'auto' ? 'mt-0.5 text-brand' : 'mt-0.5 text-text-secondary'}
+              />
+              <span className="min-w-0">
+                <span className="block font-medium">{approvalModeLabel(mode)}</span>
+                <span
+                  className="mt-0.5 block text-xs leading-snug text-text-secondary"
+                  id={descriptionId}
+                >
+                  {approvalModeDescription(mode)}
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          )
+        })}
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioItem disabled={disabled} value="plan" className="gap-2.5 py-1.5">
+          <CompassIcon aria-hidden="true" className="text-text-secondary" />
+          Plan
+        </DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="px-2 py-1 text-xs text-text-secondary">
+        Access
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        aria-label="Access"
+        className="flex gap-0.5 rounded-lg bg-surface-well p-0.5"
+        value={sandboxMode}
+        onValueChange={(value) => {
+          const next = ACCESS_MODES.find((mode) => mode.value === value)
+          if (!disabled && next) onChange({ sandboxMode: next.value })
+        }}
+      >
+        {ACCESS_MODES.map(({ value, label }) => (
+          <DropdownMenuRadioItem
+            className="flex-1 justify-center whitespace-nowrap px-1.5 py-1.5 text-xs font-medium text-text-secondary data-[state=checked]:bg-surface-primary data-[state=checked]:text-text-primary data-[state=checked]:shadow-xs focus-visible:ring-1 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden"
+            disabled={disabled}
+            key={value}
+            value={value}
+          >
+            <span className={value === 'full-access' ? 'text-warning' : undefined}>{label}</span>
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      {notice ? (
+        <p className="px-2 pt-2 pb-1 text-xs leading-snug text-warning" role="status">
+          {notice}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+function ComposerPermissionSelector(props: ComposerPermissionSelectorProps): React.JSX.Element {
+  const { disabled, sandboxMode, approvalMode } = props
   const {
     menuOpen: open,
     onMenuOpenChange: handleOpenChange,
@@ -100,18 +175,15 @@ function ComposerPermissionSelector({
     onTooltipOpenChange
   } = useMenuTooltipSuppression()
 
-  const sandboxLabel = SANDBOX_LABELS[sandboxMode]
-  const approvalLabel = APPROVAL_LABELS[approvalMode]
-  const pairLabel = `${sandboxLabel} · ${approvalLabel}`
+  const sandboxLabel = ACCESS_MODES.find((mode) => mode.value === sandboxMode)?.label
+  const pairLabel = `${sandboxLabel} · ${approvalModeLabel(approvalMode)}`
   const isFullAccess = sandboxMode === 'full-access'
-  const isElevatedApproval = approvalMode === 'accept-edits' || approvalMode === 'auto'
-  const legacyPermissionMode = toLegacyPermissionMode({ sandboxMode, approvalMode })
-
-  const triggerClassName = isFullAccess
-    ? 'chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-full border border-warning/30 bg-warning-surface px-2.5 text-xs font-medium text-warning hover:bg-warning-surface/85 hover:text-warning'
-    : isElevatedApproval
-      ? 'chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-full border border-border-default bg-surface-well/80 px-2.5 text-xs font-medium text-text-primary hover:bg-surface-hover'
-      : 'chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
+  const Icon = isFullAccess ? ShieldAlertIcon : APPROVAL_ICONS[approvalMode]
+  const tone = isFullAccess
+    ? 'border-warning/30 bg-warning-surface text-warning hover:bg-warning-surface/85 hover:text-warning'
+    : approvalMode === 'auto' || approvalMode === 'turbo'
+      ? 'border-border-default bg-surface-well/80 text-text-primary hover:bg-surface-hover'
+      : 'border-transparent bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary'
 
   return (
     <EnsureComposerTooltipProvider>
@@ -122,24 +194,25 @@ function ComposerPermissionSelector({
               <Button
                 aria-label={`Tool permissions: ${pairLabel}`}
                 data-approval-mode={approvalMode}
-                data-permission-mode={legacyPermissionMode}
                 data-sandbox-mode={sandboxMode}
-                className={triggerClassName}
+                className={`chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-full border px-2 text-xs font-medium data-[state=open]:bg-surface-active ${tone}`}
                 disabled={disabled}
                 ink={false}
                 size="sm"
                 type="button"
                 variant="ghost"
               >
-                <TriggerIcon approvalMode={approvalMode} sandboxMode={sandboxMode} />
-                <span className="chat-composer-footer__label">{pairLabel}</span>
+                <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>
+                  <span className="chat-permission-selector__scope">{sandboxLabel} · </span>
+                  {approvalModeLabel(approvalMode)}
+                </span>
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
-          {/* Hide the tooltip while the menu is open so floating layers never stack. */}
           {open ? null : (
             <TooltipContent align="start" side="top">
-              Containment: {sandboxLabel} · Approval: {approvalLabel}
+              Change permissions
             </TooltipContent>
           )}
         </Tooltip>
@@ -148,78 +221,9 @@ function ComposerPermissionSelector({
           side="top"
           sideOffset={8}
           seed="composer-permission-selector"
-          className="min-w-52 p-1.5"
+          className="w-80 p-1.5"
         >
-          <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium tracking-wide text-text-tertiary uppercase">
-            Containment
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            aria-label="Containment"
-            value={sandboxMode}
-            onValueChange={(value) => {
-              if (!disabled && isSelectableSandboxMode(value)) {
-                onChange({ sandboxMode: value })
-              }
-            }}
-          >
-            <DropdownMenuRadioItem disabled={disabled} value="workspace-write">
-              <FolderLockIcon aria-hidden="true" className="text-text-secondary" />
-              Workspace
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem disabled={disabled} value="read-only">
-              <LockIcon aria-hidden="true" className="text-text-secondary" />
-              Read-only
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem
-              className="text-warning focus:text-warning"
-              disabled={disabled}
-              value="full-access"
-            >
-              <ShieldAlertIcon aria-hidden="true" className="text-warning" />
-              Full
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-
-          <DropdownMenuSeparator />
-
-          <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium tracking-wide text-text-tertiary uppercase">
-            Approval
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            aria-label="Approval"
-            value={approvalMode}
-            onValueChange={(value) => {
-              if (!disabled && isSelectableApprovalMode(value)) {
-                onChange({ approvalMode: value })
-              }
-            }}
-          >
-            <DropdownMenuRadioItem disabled={disabled} value="ask">
-              <ShieldIcon aria-hidden="true" className="text-text-secondary" />
-              Ask
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem disabled={disabled} value="accept-edits">
-              <ZapIcon aria-hidden="true" className="text-warning" />
-              Auto-edit
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem disabled={disabled} value="auto">
-              <SparklesIcon aria-hidden="true" className="text-brand" />
-              Auto
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem disabled={disabled} value="plan">
-              <CompassIcon aria-hidden="true" className="text-text-secondary" />
-              Plan
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-
-          {isFullAccess && approvalMode === 'auto' ? (
-            <>
-              <DropdownMenuSeparator />
-              <p className="px-2 py-1 text-[11px] leading-snug text-warning">
-                Auto requires sandbox containment and falls back to Ask under Full access.
-              </p>
-            </>
-          ) : null}
+          <PermissionMenu {...props} />
         </DropdownMenuContent>
       </DropdownMenu>
     </EnsureComposerTooltipProvider>

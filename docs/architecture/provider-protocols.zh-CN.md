@@ -1,14 +1,14 @@
 # Provider 协议、归一化与测试
 
-[English](provider-protocols.md) · [架构总览](README.zh-CN.md) · [Provider 包文档](../../packages/ai-providers/README.zh-CN.md) · [ADR-004](../adr/004-provider-normalization.md) · [分层架构](layered-harness.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html)
+[English](provider-protocols.md) · [架构总览](README.zh-CN.md) · [Provider 包文档](../../packages/ai-providers/README.zh-CN.md) · [ADR-004](../adr/004-provider-normalization.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html)
 
-`@mico/ai-providers` 是 Mico [渐进式 Harness 架构](layered-harness.zh-CN.md)的 Level-0 Provider 协议基底。它将对话 Provider 的 HTTP/SSE/NDJSON 协议归一化为 AI SDK `UIMessageChunk` 流，将可见推理保留为一等流分片，并为工具定义、调用与结果提供统一的传输契约。
+`@mico/ai-providers` 是[编程代理](layered-harness.zh-CN.md)的传输层。它把 HTTP/SSE/NDJSON 转为 [`ProviderStreamPart`](../../packages/ai-providers/src/contracts.ts)，即界面分片与 `provider-finish` 记录的联合类型。结束记录包含结束原因、可选的续接信息与用量。模型循环负责工具派发，宿主负责策略。
 
 打开 [Provider 架构图](../diagrams/mico-ai-providers.zh-CN.html)可对比模型发现与对话请求流程；查看 [Chat Completions 流图](../diagrams/mico-provider-stream.zh-CN.html)（[SVG](../diagrams/mico-provider-stream.zh-CN.svg)）可了解分片参数如何逐步组装为完整工具调用。
 
 ![模型发现与对话共用注册表。每次请求使用单一适配器，并向 agent-core 返回归一化流分片。](../diagrams/mico-ai-providers.zh-CN.svg)
 
-快速跳转至 [支持的 Provider](#支持的-provider) · [跨 Provider 重放与 Prompt Caching](#跨-provider-重放与-prompt-caching) · [Base URL](#base-url) · [模型发现](#模型发现) · [工具传输](#工具传输) · [Provider 失败分类与完成边界](#provider-失败分类与完成边界) · [Provider 测试](#provider-测试) · [确定性仿真 Provider](#确定性仿真-provider)
+快速跳转至 [支持的 Provider](#支持的-provider) · [跨 Provider 重放与 Prompt Caching](#跨-provider-重放与-prompt-caching) · [模型参数](#模型参数) · [Base URL](#base-url) · [模型发现](#模型发现) · [工具传输](#工具传输) · [Provider 失败分类与完成边界](#provider-失败分类与完成边界) · [Provider 测试](#provider-测试) · [确定性仿真 Provider](#确定性仿真-provider)
 
 ## 支持的 Provider
 
@@ -44,7 +44,18 @@
 
 纯缓存预热经济学与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）位于 [`cache-warming.ts`](../../packages/ai-providers/src/cache-warming.ts)，并从包根导出。
 
-`provider.stream()` 还接受可选的逐请求 `maxTokens` 与 `temperature` 覆盖值；只要 Anthropic、OpenAI Responses 或 OpenAI-compatible 端点处于推理/思考模式，适配器就会自动省略 `temperature`。可在 Provider 配置中通过 `parameters.maxTokens` 与 `parameters.temperature` 设置模型级默认值（显式流选项优先）。Ollama 还支持通过 `parameters.contextWindow` 传入 `options.num_ctx`。
+## 模型参数
+
+[工厂](../../packages/ai-providers/src/create-provider.ts)用 `configuration.parameters` 补齐缺失字段。显式请求中的采样参数和输出上限优先。[自定义请求头](../../packages/ai-providers/src/transport/request-context.ts)按名称合并，忽略大小写。`extraBody` 在原生字段之后浅合并，可以替换整个嵌套对象，但 `model` 与 `stream: true` 保持固定。
+
+| 适配器 | 原生参数映射 |
+| --- | --- |
+| [Responses](../../packages/ai-providers/src/adapters/openai-responses.ts) | `maxTokens` 映射为 `max_output_tokens`。开启推理时省略 `temperature` 与 `top_p`。 |
+| [Chat Completions](../../packages/ai-providers/src/adapters/openai-compatible.ts) | `useMaxCompletionTokens` 把 `max_tokens` 切换为 `max_completion_tokens`。开启推理时省略 `temperature` 与 `top_p`。支持惩罚、停止序列与随机种子。 |
+| [Messages](../../packages/ai-providers/src/adapters/anthropic-compatible.ts) | 有效的思考力度可搭配 `thinkingBudget` 指定 token 预算。开启思考时省略 `temperature`、`top_p`、`top_k`。否则 `temperature` 优先于 `top_p`。 |
+| [Ollama](../../packages/ai-providers/src/adapters/ollama.ts) | `contextWindow` 与 `maxTokens` 分别对应 `options.num_ctx` 和 `options.num_predict`。采样、惩罚、随机种子和停止序列也写入 `options`。 |
+
+[`ThinkingSelection`](../../packages/ai-providers/src/contracts.ts) 支持 `default`、`none`、`auto` 以及从 `minimal` 到 `max` 的显式思考力度。具体可用选项取决于模型。[推理设置](../../packages/ai-providers/src/reasoning.ts)规整已配置的等级，将显式力度映射至最近的允许等级，距离相同时取较高者。`parameters.reasoningEnabled: false` 使推理能力查询返回空值，并向适配器传递 `default`。在支持该选项的 Anthropic 端点上，显式 `none` 请求禁用思考。
 
 在应用中可将 LM Studio 作为自定义 `openai-compatible` Provider 接入，直接填写其 OpenAI 兼容服务端点即可。
 
@@ -58,7 +69,7 @@ URL 解析由 [`transport/url.ts`](../../packages/ai-providers/src/transport/url
 
 ## 模型发现
 
-在创建对话 Provider 之前，可使用 [`discoverModels`](../../packages/ai-providers/src/discovery.ts) 读取已配置端点暴露的模型列表。它返回归一化的 `{ modelId, displayName }` 条目，跳过格式异常项、修剪标识符首尾空白，并保留每个模型 ID 首次出现的条目。
+[`discoverModels`](../../packages/ai-providers/src/discovery.ts) 修剪模型 ID 的首尾空白，跳过缺失 ID 的条目，同一 ID 只保留第一项。[注册表](../../packages/ai-providers/src/provider-registry.ts)还会从兼容的模型列表提取可选的 `contextWindow`、`maxTokens`、`capabilities` 和 `pricing`。价格统一换算为每百万 token 的金额，缺失的元数据保持为空。
 
 ```ts
 import { discoverModels } from '@mico/ai-providers'
@@ -81,10 +92,10 @@ for (const model of models) console.log(model.modelId, model.displayName)
 
 | Provider | 模型发现端点 | 认证方式 |
 | --- | --- | --- |
-| `ollama` | `/api/tags` | 无 |
-| `openai-responses` | `/v1/models` | Bearer token |
+| `ollama` | `/api/tags` | 可选 Bearer token |
+| `openai-responses` | `/v1/models` | 可选 Bearer token |
 | `openai-compatible` | `/v1/models` | 可选 Bearer token |
-| `anthropic-compatible` | `/v1/models` | `x-api-key` 与 `anthropic-version`；收到 401 后以 Bearer 认证重试一次 |
+| `anthropic-compatible` | `/v1/models` | `anthropic-version` 与可选的 `x-api-key`。提供密钥且收到 401 时用 Bearer 认证重试一次。 |
 
 ## 工具传输
 
@@ -220,7 +231,7 @@ const readFile: ChatProviderTool = {
 
 OpenAI Responses（带 `max_output_tokens` 的 `response.incomplete`）与 OpenAI-compatible（`finish_reason: 'length'`）都能干净地处理工具调用中途触发的原生输出长度上限：它们会直接放弃未完成的部分工具调用（绝不将其作为可执行调用发射），并发射 `'length'` 类型的 `provider-finish`；当 Responses 放弃部分工具调用时，还会剥离 `continuation`（`responseId`），确保下一回合不会把 `previous_response_id` 链接到未响应的工具调用上（仅在未放弃任何工具调用时保留 `continuation`）。若在没有原生输出长度上限完成信号的情况下发生流提前终止且残留不完整工具调用，流仍会以 `ProviderError`（`kind: 'incomplete_stream'`）失败。调用方应在继续对话前妥善处理这些结果。
 
-OpenAI Responses、OpenAI-compatible 与 Anthropic-compatible 适配器暴露统一的五档思考偏好（`none`、`low`、`medium`、`high`、`xhigh`），并乐观地将偏好映射为各自的原生请求字段（Anthropic 自适应思考还会通过 `output_config.effort` 映射思考力度）。在 `anthropic-compatible`（[`anthropic-compatible.ts`](../../packages/ai-providers/src/adapters/anthropic-compatible.ts)）上，`thinkingEffort === 'none'` 会显式发送 `thinking: { type: 'disabled' }`，同时保持 `thinkingEnabled = false` 以继续允许显式 `temperature` 覆盖；`'default'`、`'auto'` 与 `undefined` 则继续省略 `thinking`。当端点以 `400` 或 `422` 响应拒绝某项可选协议特性（`toolChoiceNone`、`cacheControlTtl`、`cacheControl`、`promptCacheRetention`、`promptCacheKey`、`reasoningEncryptedContent`、`streamOptions`、`thinkingDisabled`）或思考参数时（显式上下文溢出错误除外），[`request-negotiator.ts`](../../packages/ai-providers/src/transport/request-negotiator.ts) 会**优先执行单特性隔离试探**——确保拒绝某项细粒度特性（例如 `cacheControlTtl`、`promptCacheRetention`，或不支持 `thinking.type: 'disabled'` 的 Anthropic 网关拒绝 `thinkingDisabled`）不会连带禁用基础的 `cacheControl` 或 `promptCacheKey`——之后再回退到累积式多特性剥离。对于 Anthropic 自适应思考，`'xhigh'` 会先试探自适应降级为 `'high'`，再回退到预算模式（budget-mode）思考。所有被拒绝的特性、降级的思考力度、自适应到预算模式的回退或不受支持的思考力度，都**仅在重试成功返回 `2xx` 后**才固化到 Provider 实例上。这避免了无关的 `400`/`422` 错误、`tool_choice` 不兼容、`thinkingDisabled` 拒绝或自适应思考回退在剩余会话中永久污染 Prompt Caching。
+收到 `400` 或 `422` 后，[请求协商器](../../packages/ai-providers/src/transport/request-negotiator.ts)先排除明确的上下文溢出，再尝试有限的备选请求。每次优先省略单个可选特性，如 `cacheControlTtl`、`promptCacheRetention` 或 `thinkingDisabled`，之后才尝试累积移除。Anthropic 自适应思考使用 `max` 时，可以先尝试 `high` 再切换至 token 预算。HTTP 返回成功后才将协商结果记入当前 provider 实例。该过程发生在消费流之前，与[模型步骤重试](../../packages/agent-core/src/loop/model-step-retry.ts)分开。
 
 ## Provider 失败分类与完成边界
 
@@ -249,7 +260,7 @@ HTTP 失败会保留 `status` 并将有效的 `Retry-After` 元数据解析为 `
 
 ## Provider 测试
 
-使用 [`testChatProvider`](../../packages/ai-providers/src/testing.ts) 可验证已配置的模型能否完成最小化请求。它会消费完整响应流并返回可安全展示在 Provider 设置界面中的耗时指标。它仅验证连通性与流完整性，不评估模型回答质量。
+[`testChatProvider`](../../packages/ai-providers/src/testing.ts) 向已配置的模型发送真实请求并消费完整响应，检查连通性与流完整性。请求可能产生费用。该工具测量耗时，不评判文本质量。
 
 ```ts
 import { testChatProvider } from '@mico/ai-providers'
@@ -273,13 +284,13 @@ const result = await testChatProvider(
 if (result.tokensPerSecond) console.log(`${result.tokensPerSecond} tokens/second`)
 ```
 
-`durationMs` 始终存在。`timeToFirstTokenMs`、`outputTokens` 与 `tokensPerSecond` 为可选字段：仅当 Provider 的流返回可靠 Token 用量时才能上报。Ollama 使用原生性能统计数据；OpenAI Responses、OpenAI-compatible 与 Anthropic-compatible Provider 则使用流式用量计数器，测试辅助函数从首个生成 Token 至完成时段推算吞吐率。OpenAI-compatible 测试请求会请求标准的 `stream_options.include_usage`；不返回用量的端点仍可通过测试，但仅返回耗时指标。
+`durationMs` 始终存在。即使用量缺失，也可根据首个文本或推理增量计算 `timeToFirstTokenMs`。`outputTokens` 与 `tokensPerSecond` 取决于 provider 返回的指标。缺失原生速率时，可根据已报告的输出 token 数及从首 token 到完成的时间估算。
 
 调用时应传入与应用一致的 Provider 依赖（包括 `fetch` 与 `createId`）；测试场景还可额外提供 `now` 以获得确定性计时。
 
 ## 确定性仿真 Provider
 
-针对离线 Agent 循环、迷你 Harness 与集成测试，可结合 [`createFauxChatProvider`](../../packages/ai-providers/src/faux-provider.ts) 与 `fauxResponse`、`fauxText`、`fauxThinking`、`fauxToolCall`、`fauxInvalidToolCall` 及 `fauxError` 使用：
+离线循环和集成测试从[测试子路径](../../packages/ai-providers/package.json)导入 [`createFauxChatProvider`](../../packages/ai-providers/src/faux-provider.ts) 与响应构造函数。
 
 ```ts
 import {
@@ -287,7 +298,7 @@ import {
   fauxResponse,
   fauxText,
   fauxToolCall
-} from '@mico/ai-providers'
+} from '@mico/ai-providers/testing'
 
 const provider = createFauxChatProvider({
   simulatePromptCache: true,
@@ -298,7 +309,7 @@ const provider = createFauxChatProvider({
 })
 ```
 
-确定性仿真 Provider 输出符合规范的 `UIMessageChunk` 流，在发射前与分片间检查 `AbortSignal`，将请求快照记录到 `provider.getState().requests`，并可按 `sessionId` 模拟前缀缓存命中。启用 `simulatePromptCache: true` 时，它严格遵循与真实适配器完全一致的非缓存 `inputTokens` 记账口径（`inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`），使缓存用量断言在仿真与真实 Provider 之间保持完全统一。
+确定性仿真 Provider 输出符合规范的 `ProviderStreamPart` 流，在发射前与分片间检查 `AbortSignal`，将请求快照记录到 `provider.getState().requests`，并可按 `sessionId` 模拟前缀缓存命中。启用 `simulatePromptCache: true` 时，它严格遵循与真实适配器完全一致的非缓存 `inputTokens` 记账口径（`inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens === totalTokens`），使缓存用量断言在仿真与真实 Provider 之间保持完全统一。
 
 从仓库根目录运行包校验命令：
 

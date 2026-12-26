@@ -4,10 +4,16 @@ import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import { McpCallInputSchema, type McpToolAnnotations } from '@mico/protocol/schemas'
 import { canonicalizeJson } from '../governance/policy/approval-format'
-import { renderMcpStubDeclarations } from '../governance/sandbox/code-mode/sdk-generator'
+import {
+  bindCodeModeDescriptors,
+  CallMcpToolOutputSchema,
+  mcpToolDescriptor,
+  renderMcpCatalogPage
+} from '../governance/sandbox/code-mode/sdk-generator'
+import type { CodeModeToolDescriptor } from '../ports/code-mode'
 import { searchHybridBm25 } from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
-import { applyJsonFieldProjection } from './projection'
+import { applyJsonFieldProjection, parseStructuredJson } from './projection'
 import { redactSecrets } from '../governance/sandbox/secret-redactor'
 
 const MAX_OUTPUT_BYTES = 32 * 1024
@@ -81,17 +87,6 @@ const SearchMcpToolsOutputSchema = z.union([
   })
 ])
 
-const CallMcpToolOutputSchema = z.object({
-  serverName: z.string(),
-  text: z.string(),
-  isTruncated: z.boolean(),
-  redactedSecrets: z.number().int().optional(),
-  handle: z.string().optional(),
-  spillHint: z.string().optional(),
-  extractedPaths: z.array(z.string()).optional(),
-  data: z.json().optional()
-})
-
 const SearchInput = z.strictObject({
   query: z.string().trim().max(256).optional(),
   serverId: z.uuid().optional(),
@@ -106,6 +101,13 @@ const SearchInput = z.strictObject({
   includeSchema: z.boolean().optional(),
   format: z.enum(['json_schema', 'ts_stub']).optional()
 })
+
+interface McpToolCallResult {
+  /** Bounded text for the model-facing presenter. */
+  readonly text: string
+  /** Complete JSON after host binding redaction, independent of the text preview. */
+  readonly structuredJson?: string
+}
 
 interface McpTool {
   readonly serverId: string
@@ -125,6 +127,8 @@ interface McpTool {
   readonly assertCallable?: (args: JsonObject) => void | Promise<void>
   /** Recheck identity, current permissions and schema before sending the approved input. */
   readonly call: (args: JsonObject, signal: AbortSignal) => Promise<string>
+  /** Same checks and single dispatch as call, with an optional machine-readable result. */
+  readonly callWithData?: (args: JsonObject, signal: AbortSignal) => Promise<McpToolCallResult>
 }
 
 interface McpToolSource {
@@ -219,6 +223,7 @@ interface McpL0ServerMap {
 }
 
 type IndexedMcpTool = McpTool & {
+  readonly sdkDescriptor: CodeModeToolDescriptor
   readonly computedSchemaBytes: number
   readonly computedSchemaDigest: string
   readonly computedNamespace: string
@@ -407,6 +412,21 @@ function matchesSearchFacets(
   return true
 }
 
+/** Reserve names against the entire snapshot, including entries hidden by a child profile. */
+function buildMcpCodeModeDescriptors(
+  tools: readonly McpTool[] = [],
+  allow?: (serverId: string, toolName: string) => boolean
+): CodeModeToolDescriptor[] {
+  const descriptors = bindCodeModeDescriptors(
+    tools.map((tool) =>
+      mcpToolDescriptor({ ...tool, schemaDigest: computeMcpToolSchemaDigest(tool) })
+    )
+  )
+  return allow
+    ? descriptors.filter((entry) => entry.mcp && allow(entry.mcp.serverId, entry.mcp.toolName))
+    : descriptors
+}
+
 function buildStubSearchPageObject(
   tools: readonly IndexedMcpTool[],
   nextOffset?: number,
@@ -414,7 +434,7 @@ function buildStubSearchPageObject(
 ): McpStubSearchResultPage {
   const page: McpStubSearchResultPage = {
     format: 'ts_stub',
-    stubs: renderMcpStubDeclarations(tools),
+    stubs: renderMcpCatalogPage(tools.map((tool) => tool.sdkDescriptor)),
     toolCount: tools.length
   }
   if (nextOffset !== undefined) page.nextOffset = nextOffset
@@ -570,20 +590,6 @@ function catalogPage(
   }
   const pageObj = buildSearchPageObject(page, deferSchemas, undefined, meta)
   return { output: JSON.stringify(pageObj), structuredContent: pageObj }
-}
-
-function parseStructuredJson(text: string): JsonObject | JsonValue[] | null {
-  const trimmed = text.trim()
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null
-  try {
-    const parsed = JsonValueSchema.safeParse(JSON.parse(trimmed))
-    if (!parsed.success) return null
-    const value = parsed.data
-    if (Array.isArray(value) || isJsonObject(value)) return value
-    return null
-  } catch {
-    return null
-  }
 }
 
 function isEmptyJsonFieldValue(value: JsonValue): boolean {
@@ -792,16 +798,44 @@ type McpStructuredCallResult = {
 }
 
 // Measure the serialized envelope, including escaping, without ever slicing JSON.
+function readMcpData(
+  result: McpToolCallResult,
+  projectedText: string,
+  extract?: readonly string[]
+): JsonValue | undefined {
+  const { structuredJson } = result
+  // Text-only tools historically expose objects and arrays. Never infer data from a
+  // compacted preview or promote a plain text response like "123" to a number.
+  if (structuredJson === undefined) {
+    if (Buffer.byteLength(projectedText) > MAX_MCP_STRUCTURED_DATA_BYTES) return undefined
+    return parseStructuredJson(projectedText) ?? undefined
+  }
+  if (Buffer.byteLength(structuredJson) > MAX_MCP_STRUCTURED_DATA_BYTES) return undefined
+  let json = projectedText
+  if (structuredJson !== result.text) {
+    const safeJson = redactMcpSecrets(structuredJson).text
+    json = extract?.length ? applyJsonFieldProjection(safeJson, extract).text : safeJson
+  }
+  if (Buffer.byteLength(json) > MAX_MCP_STRUCTURED_DATA_BYTES) return undefined
+  try {
+    // Explicit MCP structured output can be any JSON value, including null.
+    const parsed = JsonValueSchema.safeParse(JSON.parse(json))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function toolResult(
   serverName: string,
   toolName: string,
-  rawText: string,
+  result: McpToolCallResult,
   maxInlineBytes: number,
   extract?: readonly string[],
   onSpillObservation?: McpSpillObservationHook
 ): McpStructuredCallResult {
   // Always redact secrets BEFORE field projection or spilling so leaked tokens never leave the firewall.
-  const preRedacted = redactMcpSecrets(rawText)
+  const preRedacted = redactMcpSecrets(result.text)
   const projected =
     extract && extract.length > 0
       ? applyJsonFieldProjection(preRedacted.text, extract)
@@ -822,10 +856,7 @@ function toolResult(
     }
   }
 
-  const redactedStructuredData =
-    Buffer.byteLength(projected.text, 'utf8') <= MAX_MCP_STRUCTURED_DATA_BYTES
-      ? parseStructuredJson(projected.text)
-      : parseStructuredJson(presented.text)
+  const redactedStructuredData = readMcpData(result, projected.text, extract)
 
   const buildEnvelope = (end: number): McpCallEnvelope => {
     // Do not leave half a supplementary character at the truncation boundary.
@@ -860,7 +891,7 @@ function toolResult(
     if (envelope.handle !== undefined) structured.handle = envelope.handle
     if (envelope.spillHint !== undefined) structured.spillHint = envelope.spillHint
     if (envelope.extractedPaths !== undefined) structured.extractedPaths = envelope.extractedPaths
-    if (redactedStructuredData !== null) structured.data = redactedStructuredData
+    if (redactedStructuredData !== undefined) structured.data = redactedStructuredData
     return structured
   }
 
@@ -1056,12 +1087,14 @@ function createMcpTools(
   const maxInlineBytes = options?.maxInlineBytes ?? MAX_MCP_INLINE_BYTES
   const onSpillObservation = options?.onSpillObservation
   // Pin the exact catalog, precompute schema sizes, and clone schemas before a potentially long approval.
-  const tools: IndexedMcpTool[] = snapshot.map((tool) => {
+  const descriptors = bindCodeModeDescriptors(snapshot.map(mcpToolDescriptor))
+  const tools: IndexedMcpTool[] = snapshot.map((tool, index) => {
     const clonedSchema = structuredClone(tool.inputSchema)
     const properties = clonedSchema.properties
     const topLevelParams = isJsonObject(properties) ? Object.keys(properties) : []
     return {
       ...tool,
+      sdkDescriptor: { ...descriptors[index], inputSchema: clonedSchema },
       inputSchema: clonedSchema,
       computedSchemaBytes: computeSchemaBytes({
         schemaBytes: tool.schemaBytes,
@@ -1093,7 +1126,7 @@ function createMcpTools(
       'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Multi-result searches defer full input schemas regardless of catalog size; use exactTool for one full schema, includeSchema: true (capped at 5 matches per page), or format: "ts_stub" for compact TypeScript stubs. Inspect the full schema or stub before calling CallMcpTool.',
     inputSchema: SearchInput,
     outputSchema: SearchMcpToolsOutputSchema,
-    codeMode: { namespace: 'tools', method: 'searchMcpTools' },
+    codeMode: { namespace: 'tools', method: 'searchMcpTools', readOnly: true },
     maxHistoryOutputBytes: MAX_OUTPUT_BYTES,
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
@@ -1147,12 +1180,14 @@ function createMcpTools(
       const entry = resolve(input)
       try {
         signal.throwIfAborted()
-        const text = await entry.call(input.arguments, signal)
+        const result = entry.callWithData
+          ? await entry.callWithData(input.arguments, signal)
+          : { text: await entry.call(input.arguments, signal) }
         signal.throwIfAborted()
         const presented = toolResult(
           entry.serverName,
           entry.name,
-          text,
+          result,
           maxInlineBytes,
           input.extract,
           onSpillObservation
@@ -1180,6 +1215,7 @@ export {
   MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
   MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
   buildL0McpServerMap,
+  buildMcpCodeModeDescriptors,
   computeMcpToolSchemaDigest,
   createMcpTools,
   presentMcpCallOutput,
@@ -1190,6 +1226,7 @@ export {
   type McpPresenterOptions,
   type McpSpillObservationHook,
   type McpTool,
+  type McpToolCallResult,
   type McpToolSource,
   type McpToolsOptions
 }
