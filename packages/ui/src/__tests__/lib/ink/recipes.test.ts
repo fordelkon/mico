@@ -138,7 +138,7 @@ describe('ink recipe runtime and LRU frame cache', () => {
     expect(bucketBox(1, 1)).toEqual({ w: 4, h: 2 })
   })
 
-  it('user requests frames repeatedly when caching and hydrating lazy layers, then hits reuse SVG and LRU evicts cleanly', () => {
+  it('user requests frames repeatedly when hydrating lazy layers, then hits reuse SVG', () => {
     inkCache.clear()
     const before = inkCache.stats()
 
@@ -166,12 +166,51 @@ describe('ink recipe runtime and LRU frame cache', () => {
     expect(frameSvg(fLazy, ['rest'], false)).not.toContain('data-layer="rest"')
 
     const after = inkCache.stats()
-    expect(after.misses).toBeGreaterThanOrEqual(before.misses + 2)
-    expect(after.hits).toBeGreaterThanOrEqual(before.hits + 2)
+    expect(after.misses).toBe(before.misses + 2)
+    expect(after.hits).toBe(before.hits + 2)
+  })
 
-    inkCache.resize({ max: 1, maxChars: 1000 })
-    expect(inkCache.stats().size).toBe(1)
-    inkCache.resize({ max: 600, maxChars: 6_000_000 })
+  const button = (seed: string, lazy?: InkLayerName[]) =>
+    renderFrame(buttonRecipe, { variant: 'default', size: 'default' }, { seed, lazy })
+
+  it('user reuses a frame when the cache fills, then the least recently used frame is evicted', () => {
+    inkCache.clear()
+    try {
+      inkCache.resize({ max: 2 })
+      button('A')
+      button('B')
+      button('A')
+      button('C')
+      const before = inkCache.stats()
+      expect(before.size).toBe(2)
+      button('A')
+      expect(inkCache.stats().hits).toBe(before.hits + 1)
+      button('B')
+      expect(inkCache.stats().misses).toBe(before.misses + 1)
+    } finally {
+      inkCache.resize({ max: 600 })
+      inkCache.clear()
+    }
+  })
+
+  it('user loads a lazy layer when the character budget is full, then the expanded frame alone stays cached', () => {
+    inkCache.clear()
+    try {
+      const first = button('A')
+      const second = button('B')
+      inkCache.resize({ maxChars: first.chars + second.chars })
+      expect(inkCache.stats().size).toBe(2)
+      const expanded = button('A', ['focus'])
+      expect(expanded.chars).toBeGreaterThan(first.chars)
+      expect(inkCache.stats()).toMatchObject({ size: 1, chars: expanded.chars })
+      inkCache.resize({ maxChars: 1 })
+      const before = inkCache.stats()
+      button('A', ['focus'])
+      expect(inkCache.stats()).toMatchObject({ size: 1, hits: before.hits + 1, runs: before.runs })
+    } finally {
+      inkCache.resize({ maxChars: 6_000_000 })
+      inkCache.clear()
+    }
   })
 })
 

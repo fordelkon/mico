@@ -28,35 +28,42 @@ afterEach(() => {
 })
 
 describe('ConversationRow', () => {
-  it('user opens actions when a summary is pending, then deletion shows a compaction hint', async () => {
-    const user = userEvent.setup()
-    render(
-      <SidebarProvider>
-        <ConversationRow
-          {...rowProps({ id: 'conversation-1', title: 'Design notes' }, { isCompacting: true })}
-        />
-      </SidebarProvider>
-    )
-    await user.click(screen.getByRole('button', { name: 'More actions' }))
-    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible()
-    const dropdownDelete = screen.getByRole('menuitem', { name: 'Delete' })
-    expect(dropdownDelete).toHaveAttribute('aria-disabled', 'true')
-    expect(dropdownDelete).toHaveAccessibleDescription('Unavailable while compacting')
-    expect(screen.getByText('Unavailable while compacting')).toBeVisible()
-    expect(screen.queryByRole('menuitem', { name: 'Compact context' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Cancel summary' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'Design notes' }))
-    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible()
-    const contextDelete = screen.getByRole('menuitem', { name: 'Delete' })
-    expect(contextDelete).toHaveAttribute('aria-disabled', 'true')
-    expect(contextDelete).toHaveAccessibleDescription('Unavailable while compacting')
-    expect(screen.getByText('Unavailable while compacting')).toBeVisible()
-    expect(screen.queryByRole('menuitem', { name: 'Compact context' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Cancel summary' })).not.toBeInTheDocument()
-  })
+  it.each([
+    { state: 'idle', compacting: false, hint: '' },
+    { state: 'compacting', compacting: true, hint: 'Unavailable while compacting' }
+  ])(
+    'user opens both menus when $state, then only compaction blocks deletion',
+    async ({ compacting, hint }) => {
+      const user = userEvent.setup()
+      const conversation = { id: 'conversation-1', title: 'Design notes' }
+      render(
+        <SidebarProvider>
+          <ConversationRow {...rowProps(conversation, { isCompacting: compacting })} />
+        </SidebarProvider>
+      )
+
+      const checkActions = async (): Promise<void> => {
+        expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible()
+        const remove = screen.getByRole('menuitem', { name: 'Delete' })
+        expect(remove.getAttribute('aria-disabled') === 'true').toBe(compacting)
+        expect(remove).toHaveAccessibleDescription(hint)
+        const hints = screen.queryAllByText('Unavailable while compacting')
+        expect(hints).toHaveLength(compacting ? 1 : 0)
+        for (const message of hints) expect(message).toBeVisible()
+        expect(screen.queryByRole('menuitem', { name: 'Compact context' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('menuitem', { name: 'Cancel summary' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      }
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }))
+      await checkActions()
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Design notes' }))
+      await checkActions()
+    }
+  )
 
   it('user sees a full-title tooltip when a title is clipped, then short titles stay clean', () => {
     const observers = new Map<Element, () => void>()

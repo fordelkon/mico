@@ -53,41 +53,60 @@ function createFakePreferencesApi() {
 }
 
 describe('usePreferences store', () => {
-  it('user updates two fields rapidly when multiple hooks subscribe, then patches queue without clobbering', async () => {
+  it.each([
+    { outcome: 'succeeds', saved: true, mode: 'auto', preset: 'frontier' },
+    { outcome: 'fails', saved: false, mode: 'ask', preset: 'standard' }
+  ])(
+    'user queues a change when the prior save $outcome, then it uses the last saved value',
+    async ({ saved, mode, preset }) => {
+      const fake = createFakePreferencesApi()
+      const started = Promise.withResolvers<void>()
+      const firstSave = Promise.withResolvers<void>()
+      const update = vi
+        .fn<PreferencesAPI['update']>(fake.api.update)
+        .mockImplementationOnce(async (patch) => {
+          started.resolve()
+          await firstSave.promise
+          if (!saved) throw new Error('Storage unavailable')
+          return fake.api.update(patch)
+        })
+      stubWindowApi({ preferences: { ...fake.api, update } })
+      const first = renderHook(() => usePreferences('agents'))
+      const second = renderHook(() => usePreferences('agents'))
+      await waitFor(() => expect(first.result.current.value).toBeDefined())
+
+      await act(async () => {
+        const initial = first.result.current.patch({ defaultApprovalMode: 'auto' })
+        const queued = second.result.current.patch((current) => ({
+          promptPreset: current.defaultApprovalMode === 'auto' ? 'frontier' : 'standard'
+        }))
+        await started.promise
+        expect(update).toHaveBeenCalledOnce()
+        firstSave.resolve()
+        expect(await Promise.all([initial, queued])).toEqual([saved, true])
+      })
+
+      expect(update).toHaveBeenLastCalledWith({ agents: { promptPreset: preset } })
+      expect(first.result.current.value?.defaultApprovalMode).toBe(mode)
+      expect(second.result.current.value?.promptPreset).toBe(preset)
+      expect(second.result.current.saving).toBe(false)
+      expect(second.result.current.error).toBeUndefined()
+    }
+  )
+
+  it('user receives a host broadcast when the initial read is pending, then a late read cannot undo it', async () => {
     const fake = createFakePreferencesApi()
-    stubWindowApi({ preferences: fake.api })
-
-    const first = renderHook(() => usePreferences('agents'))
-    const second = renderHook(() => usePreferences('agents'))
-    await waitFor(() => expect(first.result.current.value).toBeDefined())
-
-    await act(async () => {
-      await Promise.all([
-        first.result.current.patch({ defaultApprovalMode: 'auto' }),
-        second.result.current.patch({ promptPreset: 'frontier' })
-      ])
-    })
-
-    expect(first.result.current.value?.defaultApprovalMode).toBe('auto')
-    expect(first.result.current.value?.promptPreset).toBe('frontier')
-    expect(second.result.current.value?.promptPreset).toBe('frontier')
-  })
-
-  it('user receives a host preference broadcast when another flow updates settings, then hook state syncs', async () => {
-    const fake = createFakePreferencesApi()
-    stubWindowApi({ preferences: fake.api })
-
+    const pendingRead = Promise.withResolvers<Preferences>()
+    const previous = await fake.api.get()
+    stubWindowApi({ preferences: { ...fake.api, get: () => pendingRead.promise } })
     const hook = renderHook(() => usePreferences('desktop'))
-    await waitFor(() => expect(hook.result.current.value).toBeDefined())
-
     const pushed = PreferencesSchema.parse({
-      desktop: { cacheRetention: 'long' },
-      skills: {},
-      agents: {},
-      workspace: {}
+      ...previous,
+      desktop: { ...previous.desktop, cacheRetention: 'long' }
     })
     act(() => fake.emit(pushed))
-
+    expect(hook.result.current.value?.cacheRetention).toBe('long')
+    await act(async () => pendingRead.resolve(previous))
     expect(hook.result.current.value?.cacheRetention).toBe('long')
   })
 

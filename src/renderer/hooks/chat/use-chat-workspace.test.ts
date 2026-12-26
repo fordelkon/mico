@@ -5,6 +5,7 @@ import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { PreferencesAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
+import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
 import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -383,23 +384,29 @@ describe('useChatWorkspaceState', () => {
     expect(result.current.transcriptMessages).toHaveLength(0)
   })
 
-  it('user moves the queue head when admission has started, then the pending order stays intact', async () => {
-    const first = { id: 'first', text: 'Read logs' }
-    const second = { id: 'second', text: 'Report findings' }
+  async function openQueuedConversation(items: FollowUp[], followUps?: SessionsAPI['followUps']) {
     const { api, result } = renderWorkspaceState((api) => {
       const load = api.sessions.load
       api.sessions.load = async (id) => ({
         ...(await load(id)),
         recovery: null,
-        followUps: [first, second]
+        followUps: [...items]
       })
       api.sessions.list = async () => [await load('session-1')]
+      if (followUps) api.sessions.followUps = followUps
     })
     act(() => result.current.session.selectConversation('session-1'))
     await waitFor(() => expect(result.current.responses.followUps?.paused).toBe(true))
     const prior = result.current.responses.followUps
     act(() => prior?.setPaused(false))
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+    return { api, result, prior }
+  }
+
+  it('user moves the queue head when admission has started, then the pending order stays intact', async () => {
+    const first = { id: 'first', text: 'Read logs' }
+    const second = { id: 'second', text: 'Report findings' }
+    const { api, result, prior } = await openQueuedConversation([first, second])
     await act(async () => prior?.swap(first.id, second.id))
     expect(api.sessions.followUps).not.toHaveBeenCalled()
     expect(result.current.responses.followUps?.items).toEqual([second])
@@ -410,20 +417,7 @@ describe('useChatWorkspaceState', () => {
     'user sees a queued turn interrupted by %s when admission is pending, then the message returns to the queue only',
     async (outcome) => {
       const item = { id: 'saved', text: 'Check Windows' }
-      const { api, result } = renderWorkspaceState((api) => {
-        const load = api.sessions.load
-        api.sessions.load = async (id) => ({
-          ...(await load(id)),
-          recovery: null,
-          followUps: [item]
-        })
-        api.sessions.list = async () => [await load('session-1')]
-        api.sessions.followUps = async () => [item]
-      })
-      act(() => result.current.session.selectConversation('session-1'))
-      await waitFor(() => expect(result.current.responses.followUps?.paused).toBe(true))
-      act(() => result.current.responses.followUps?.setPaused(false))
-      await waitFor(() => expect(api.startedRequests).toHaveLength(1))
+      const { api, result } = await openQueuedConversation([item], async () => [item])
       expect(result.current.transcriptMessages.at(-1)?.parts[0]).toMatchObject({ text: item.text })
       act(() => {
         if (outcome === 'stop') result.current.responses.stopResponse()
@@ -441,6 +435,61 @@ describe('useChatWorkspaceState', () => {
       expect(result.current.responses.errorMessage).toBe(
         outcome === 'error' ? 'Input budget exceeded.' : undefined
       )
+      expect(api.startedRequests).toHaveLength(1)
+    }
+  )
+
+  it.each(['commit', 'rollback'])(
+    'user queues a second message when the first is cancelled after %s, then only pending messages stay paused',
+    async (outcome) => {
+      const first = { id: 'saved', text: 'Check Windows' }
+      const saved = Promise.withResolvers<void>()
+      const refresh = Promise.withResolvers<void>()
+      const items = [first]
+      const { api, result } = await openQueuedConversation(items, async (input) => {
+        if (input.action === 'add') {
+          items.push({ id: input.id, text: input.text })
+          // The add reply includes the head before the host decides its admission.
+          const snapshot = [...items]
+          await saved.promise
+          return snapshot
+        }
+        if (input.action !== 'list') throw new Error('Expected a queue refresh')
+        await refresh.promise
+        return [...items]
+      })
+      act(() => void result.current.responses.followUps?.add('Report findings'))
+      expect(items).toHaveLength(2)
+      const second = items[1]
+      if (outcome === 'commit') {
+        items.shift()
+        const load = api.sessions.load
+        api.sessions.load = async (id) => {
+          const prior = await load(id)
+          return {
+            ...prior,
+            messages: [
+              ...prior.messages,
+              { role: 'user', parts: [{ type: 'text', text: first.text }] }
+            ]
+          }
+        }
+      }
+      act(() => api.emit({ type: 'cancelled', requestId: 'follow-up:saved' }))
+      await waitFor(() => expect(result.current.responses.response.status).toBe('idle'))
+      await act(async () => saved.resolve())
+      expect(result.current.responses.followUps).toMatchObject({
+        paused: true,
+        busy: true,
+        items: [second]
+      })
+      await act(async () => refresh.resolve())
+      expect(result.current.responses.followUps).toMatchObject({
+        paused: true,
+        busy: false,
+        items: outcome === 'commit' ? [second] : [first, second]
+      })
+      expect(result.current.transcriptMessages).toHaveLength(outcome === 'commit' ? 3 : 2)
       expect(api.startedRequests).toHaveLength(1)
     }
   )

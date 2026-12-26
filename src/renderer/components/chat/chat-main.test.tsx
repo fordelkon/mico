@@ -18,6 +18,12 @@ import {
   resetTerminalStoreForTests,
   resetWorkspaceStoreForTests
 } from '@renderer/stores'
+import {
+  createProjectionSnapshot,
+  createRun,
+  createSessionDiagnostics,
+  createStepSummary
+} from '@renderer/test/context-projections'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
@@ -882,141 +888,23 @@ describe('ChatMain', () => {
   it('user opens the unified workspace dock when clicking Context or pressing shortcut, then chrome stays seamless and restores focus', async () => {
     const user = userEvent.setup()
     const session = createSessionSlice()
-    session.transcript = await createTranscript({ id: 'conversation-1', messages: [] })
+    const step = createStepSummary()
+    const diagnostics = createSessionDiagnostics({
+      modelSteps: 1,
+      recent: [createRun({ modelSteps: 1, tokenSteps: 1 })]
+    })
+    session.activeConversation = { id: diagnostics.sessionId, title: 'New chat' }
+    session.transcript = await createTranscript({ id: diagnostics.sessionId, messages: [] })
     const contextProjections = vi.fn<SessionsAPI['contextProjections']>().mockResolvedValue({
-      sessionId: '00000000-0000-4000-8000-000000000001',
-      diagnostics: {
-        cancelledRuns: 0,
-        checkpoints: 0,
-        compactionNotices: 0,
-        failedRuns: 0,
-        interruptedRuns: 0,
-        modelSteps: 1,
-        recent: [],
-        runs: 1,
-        sessionId: '00000000-0000-4000-8000-000000000001',
-        toolCalls: 0,
-        toolFailures: 0,
-        toolSuccesses: 0,
-        turns: 1,
-        updatesApplied: 0,
-        updatesReceived: 0
-      },
-      steps: [
-        {
-          runId: 'run-1',
-          turnOrdinal: 1,
-          attempt: 1,
-          stepIndex: 1,
-          createdAt: 1_700_000_000_000,
-          runStatus: 'completed',
-          userPromptPreview: 'Inspect docked context',
-          modelId: 'claude-sonnet-4-5',
-          providerId: 'anthropic',
-          estimatedInputTokens: 8_200,
-          applicationInputBudgetTokens: 10_000,
-          contextWindow: 128_000,
-          maxTokens: 4_096,
-          breakdown: {
-            systemAndTools: 3_000,
-            workspaceGuidance: 1_200,
-            skillsAndMcpCatalog: 0,
-            recalledMemory: 0,
-            conversationText: 4_000,
-            toolObservations: 0,
-            reasoning: 0
-          },
-          blockCount: 1,
-          toolCount: 0,
-          shortenedToolResults: 0,
-          archivedToolInputs: 0,
-          snippedCount: 0,
-          foldedCount: 0,
-          reclaimedObservationTokens: 0,
-          cacheStableBlocks: 1,
-          firstDivergenceIndex: null,
-          hasRuntimeMeter: false,
-          reportedInputTokens: 8_000,
-          reportedOutputTokens: 200,
-          reportedCachedInputTokens: 4_000,
-          reportedCacheWriteTokens: 0,
-          reportedReasoningTokens: null,
-          reportedTotalTokens: 8_200,
-          toolCallCount: 0,
-          hasDetail: true
-        }
-      ]
+      sessionId: diagnostics.sessionId,
+      diagnostics,
+      steps: [step]
     })
     const contextProjectionDetail = vi
       .fn<SessionsAPI['contextProjectionDetail']>()
-      .mockResolvedValue({
-        schemaVersion: 1,
-        runId: 'run-1',
-        turnOrdinal: 1,
-        attempt: 1,
-        stepIndex: 1,
-        createdAt: 1_700_000_000_000,
-        modelId: 'claude-sonnet-4-5',
-        providerId: 'anthropic',
-        userPromptPreview: 'Inspect docked context',
-        measurement: {
-          policyId: 'unicode-heuristic-v1',
-          estimatedInputTokens: 8_200,
-          applicationInputBudgetTokens: 10_000,
-          contextWindow: 128_000
-        },
-        pipeline: {
-          promptPreset: 'standard',
-          taskPhase: 'focused_execution',
-          cacheRetention: 'short',
-          toolChoice: 'auto',
-          toolsAllowed: true,
-          toolsPinnedForCache: false,
-          toolCount: 0,
-          thinkingEffort: 'medium',
-          idleTtlExpired: false,
-          midTurnSnipEnabled: false,
-          snippedCount: 0,
-          foldedCount: 0,
-          shortenedToolResults: 0,
-          archivedToolInputs: 0,
-          reclaimedObservationTokens: 0,
-          calibrationFactor: 1,
-          calibrationSamples: 1,
-          firstDivergenceIndex: null,
-          toolsDigestChanged: false,
-          prefixCacheStableBlocks: 1
-        },
-        decisions: [],
-        tools: [],
-        blocks: [
-          {
-            index: 0,
-            role: 'system',
-            ring: 'ring1_system',
-            source: 'system_prompt',
-            bucket: 'systemAndTools',
-            label: 'System prompt (standard)',
-            estimatedTokens: 3_000,
-            rawBytes: 12_000,
-            projectedBytes: 12_000,
-            cacheStatus: 'cached_prefix',
-            transforms: [],
-            parts: [
-              {
-                type: 'text',
-                text: 'You are Mico.',
-                rawBytes: 13,
-                projectedBytes: 13,
-                estimatedTokens: 4,
-                transforms: []
-              }
-            ]
-          }
-        ]
-      })
+      .mockResolvedValue(createProjectionSnapshot({ stepIndex: 1, createdAt: step.createdAt }))
     const planState = vi.fn<SessionsAPI['planState']>().mockResolvedValue({
-      sessionId: '00000000-0000-4000-8000-000000000001',
+      sessionId: diagnostics.sessionId,
       taskGraph: { graphRevision: 0, nodes: [] },
       taskProgress: null,
       constraints: [],
@@ -1069,6 +957,7 @@ describe('ChatMain', () => {
 
     const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
     expect(await within(dock).findByText('Message 1 / Step 1')).toBeVisible()
+    expect(contextProjections).toHaveBeenCalledWith(diagnostics.sessionId)
     expect(within(dock).getByText('System prompt (standard)')).toBeVisible()
     expect(dock.textContent).not.toContain('·')
 
@@ -1290,12 +1179,11 @@ describe('ChatMain', () => {
     expect(within(header).getByRole('button', { name: 'Plan (1 blocker)' })).toHaveFocus()
   })
 
-  it('user opens the right inspector or expands the left sidebar when width is below 1200px, then only one sidebar stays open', async () => {
-    const user = userEvent.setup()
-    activeViewportStub = stubViewportWidth(1_000)
-
+  async function renderSidebars(width: number) {
+    const viewport = stubViewportWidth(width)
+    activeViewportStub = viewport
     const session = createSessionSlice()
-    session.transcript = await createTranscript({ id: 'compact-mutual-exclusion', messages: [] })
+    session.transcript = await createTranscript({ id: 'sidebar-workspace', messages: [] })
 
     const { container } = render(
       <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
@@ -1316,6 +1204,12 @@ describe('ChatMain', () => {
     )
 
     const leftSidebar = container.querySelector('[data-slot="sidebar"]')
+    return { leftSidebar, viewport }
+  }
+
+  it('user toggles the inspector or sidebar when width is 1359px, then only one stays open', async () => {
+    const user = userEvent.setup()
+    const { leftSidebar } = await renderSidebars(1_359)
     expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
     expect(
       screen.queryByRole('complementary', { name: 'Workspace inspector' })
@@ -1340,44 +1234,19 @@ describe('ChatMain', () => {
     expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
   })
 
-  it('user shrinks a wide window below 1200px when both sidebars are open, then the left sidebar collapses and inspector stays', async () => {
+  it('user shrinks from 1360px to 1359px when both sidebars are open, then only the inspector stays open', async () => {
     const user = userEvent.setup()
-    const viewport = stubViewportWidth(1_440)
-    activeViewportStub = viewport
-
-    const session = createSessionSlice()
-    session.transcript = await createTranscript({ id: 'wide-to-compact-resize', messages: [] })
-
-    const { container } = render(
-      <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
-        <ProviderLibraryProvider>
-          <SidebarProvider defaultOpen={true}>
-            <Sidebar>
-              <div>Navigation</div>
-            </Sidebar>
-            <SidebarTrigger />
-            <ChatMain
-              compactions={createCompactions()}
-              responses={idleResponses()}
-              session={session}
-            />
-          </SidebarProvider>
-        </ProviderLibraryProvider>
-      </TooltipProvider>
-    )
-
-    const leftSidebar = container.querySelector('[data-slot="sidebar"]')
+    const { leftSidebar, viewport } = await renderSidebars(1_360)
     expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
 
     const header = screen.getByRole('group', { name: 'Conversation workspace' })
     await user.click(within(header).getByRole('button', { name: 'Changes' }))
 
-    // Wide desktop (>= 1200px) permits both sidebars open simultaneously.
     expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
     expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
 
     act(() => {
-      viewport.setWidth(1_100)
+      viewport.setWidth(1_359)
     })
 
     expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
@@ -1482,41 +1351,6 @@ describe('ChatMain', () => {
     expect(within(header).getByRole('button', { name: 'Terminal' })).toBeVisible()
     await user.click(within(header).getByRole('button', { name: 'Files' }))
     expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
-  })
-
-  it('user opens the right inspector when viewport is 1280px, then the left sidebar auto-collapses', async () => {
-    const user = userEvent.setup()
-    activeViewportStub = stubViewportWidth(1_280)
-
-    const session = createSessionSlice()
-    session.transcript = await createTranscript({ id: 'laptop-1280', messages: [] })
-
-    const { container } = render(
-      <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
-        <ProviderLibraryProvider>
-          <SidebarProvider defaultOpen={true}>
-            <Sidebar>
-              <div>Navigation</div>
-            </Sidebar>
-            <SidebarTrigger />
-            <ChatMain
-              compactions={createCompactions()}
-              responses={idleResponses()}
-              session={session}
-            />
-          </SidebarProvider>
-        </ProviderLibraryProvider>
-      </TooltipProvider>
-    )
-
-    const leftSidebar = container.querySelector('[data-slot="sidebar"]')
-    expect(leftSidebar).toHaveAttribute('data-state', 'expanded')
-
-    const header = screen.getByRole('group', { name: 'Conversation workspace' })
-    await user.click(within(header).getByRole('button', { name: 'Changes' }))
-
-    expect(screen.getByRole('complementary', { name: 'Workspace inspector' })).toBeVisible()
-    expect(leftSidebar).toHaveAttribute('data-state', 'collapsed')
   })
 
   it('user receives a pending approval when follow-ups are queued, then the queue compacts and composer notes the approval', async () => {
