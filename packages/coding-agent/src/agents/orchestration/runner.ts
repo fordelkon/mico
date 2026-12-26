@@ -280,8 +280,8 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
 
   const pushProgress = (
     nextState: SubagentRunState,
-    extra: { startedAt?: number; summary?: string } = {}
-  ): void => {
+    extra: { startedAt?: number; summary?: string; checkpoint?: boolean } = {}
+  ): Promise<void> => {
     currentState = nextState
     const ts = now()
     const cumulativeUsage = addSubagentUsage(priorUsage, toSubagentUsage(invocationUsage))
@@ -292,19 +292,22 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       forkFallbackReason: input.forkFallbackReason,
       budget: budgetSnapshot,
       usage: cumulativeUsage,
+      history: extra.checkpoint ? buildHistorySnapshot(ts) : undefined,
       worktree: input.worktreeInfo,
       startedAt: extra.startedAt,
       summary: extra.summary,
       updatedAt: ts
     })
-    void Promise.resolve(updated)
+    return Promise.resolve(updated)
       .then((rec) => {
         if (rec) {
           input.onRecordUpdated?.(rec)
           emitSafe(input.eventSink, { type: 'run_snapshot', run: rec })
         }
       })
-      .catch(() => {})
+      .catch((error: Error) => {
+        if (extra.checkpoint) throw error
+      })
   }
 
   const transitionToWrapUp = (
@@ -318,7 +321,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       }
     }
     const prompt = input.budgetGuard.buildWrapUpPrompt(reason)
-    pushProgress('wrapping_up')
+    void pushProgress('wrapping_up')
     persistEvent('state_changed', {
       state: 'wrapping_up',
       message: 'Transitioning to final tool-free wrap-up synthesis turn.'
@@ -510,7 +513,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       onEvent(event: AgentEvent) {
         if (event.type === 'agent_start') {
           const startedAt = now()
-          pushProgress('running', { startedAt })
+          void pushProgress('running', { startedAt })
           persistEvent('state_changed', { state: 'running', message: 'Subagent loop started.' })
           return
         }
@@ -554,7 +557,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           if (!pauseResumeFromLoopEvent) {
             pauseResumeFromLoopEvent = input.budgetGuard.pauseClock()
           }
-          pushProgress('waiting_approval')
+          void pushProgress('waiting_approval')
           persistEvent('approval_requested', {
             state: 'waiting_approval',
             message: `Subagent paused: ${event.reason}`
@@ -567,7 +570,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           const resumedState: SubagentRunState = input.budgetGuard.hasStartedWrapUp()
             ? 'wrapping_up'
             : 'running'
-          pushProgress(resumedState)
+          void pushProgress(resumedState)
           persistEvent('approval_resolved', {
             state: resumedState,
             message: `Subagent resumed after ${event.pausedMs}ms pause.`
@@ -585,7 +588,6 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           invocationUsage = addProviderUsage(invocationUsage, event.usage)
           input.budgetGuard.recordStepEnd(event.step, event.usage, lastEstimatedInputTokens)
           notifyFirstStepOnce()
-          pushProgress(currentState)
           persistEvent('progress', {
             message: `Completed step ${event.step.index}.`,
             payload: {
@@ -618,8 +620,10 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           rawReport = stepText
         }
       },
-      onAfterStep(step, context) {
+      async onAfterStep(step, context) {
         activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
+        // onStep has paired the assistant call with its results. Persist both before another request.
+        await pushProgress(currentState, { checkpoint: step.toolResults.length > 0 })
 
         // If we just executed the single wrap-up synthesis step, stop cleanly now.
         if (input.budgetGuard.hasStartedWrapUp()) {

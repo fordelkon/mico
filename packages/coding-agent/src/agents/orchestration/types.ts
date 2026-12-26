@@ -323,6 +323,7 @@ interface SubagentCoordinatorOptions {
   readonly createWorkerId?: (role: SubagentRoleId) => string
   readonly now?: () => number
   readonly parentRunId?: string
+  readonly getParentRunId?: () => string | undefined
   readonly sharedTreeState?: SharedOrchestrationTreeState
 }
 

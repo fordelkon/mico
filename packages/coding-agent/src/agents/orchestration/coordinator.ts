@@ -1514,7 +1514,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const initialRecord: SubagentRunRecord = {
       runId: item.runId,
       sessionId: this.#options.sessionId,
-      parentRunId: this.#options.parentRunId,
+      parentRunId: this.#options.parentRunId ?? this.#options.getParentRunId?.(),
       parentToolCallId: launchOptions.parentToolCallId,
       workerId: item.workerId,
       role: item.profile.id,

@@ -30,6 +30,8 @@ interface PendingTurnContext extends TurnContextSource {
 
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
+  /** Stage unread notices for this attempt. Acknowledge them only alongside accepted model steps. */
+  stageBackgroundNotices?(policyKey: string): readonly { key: string; text: string }[]
   /** Record the effect without adding an extra model step to the parent transcript. */
   recordNestedToolExecutionSettled?(execution: ToolExecution): void
   /** Resolves the original user message on this turn, including when retrying. */

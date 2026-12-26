@@ -1,5 +1,6 @@
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionCompactionDecision } from '@mico/protocol'
+import * as z from 'zod'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import {
   ProjectionTraceCollector,
@@ -34,11 +35,14 @@ import {
 } from './step-metering'
 import type { PreparedTurnContext } from './turn-types'
 
+const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
+
 interface TurnStepContextDeps {
   readonly signal: AbortSignal
   readonly sessionId: string | undefined
   readonly sessionState: SessionTurnState | undefined
   readonly registry: ToolRegistry | undefined
+  readonly noticePolicyKey: string | undefined
   readonly observations: TurnObservations | undefined
   readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
   readonly memory: MemoryContext | undefined
@@ -155,19 +159,25 @@ function createPreparedTurnContext(
     return input
   }
 
-  const drainBackgroundNotices = (history: readonly ChatProviderMessage[]): void => {
-    const pending = deps.sessionState?.backgroundCompletionNotices
-    if (!pending || pending.length === 0) return
-    const drained = pending.splice(0, pending.length)
-    latchTailNotices({
-      history,
-      guidance: [],
-      asyncNotice: undefined,
-      activeToolNotice: undefined,
-      backgroundSubagentNotices: drained,
-      latchedScopedGuidance: deps.latchedScopedGuidance,
-      latchedTailNotices
-    })
+  // Preparing an input can fail or be retried. Leave the session queue intact until
+  // the parent journals a model response or a successful explicit wait result.
+  const pendingNotices = deps.sessionState?.backgroundCompletionNotices
+  const stagedKeys = new Set<string>()
+  const stageBackgroundNotices = (): string[] | undefined => {
+    if (!deps.noticePolicyKey || activeTools?.hasAnyExecutionGate()) return
+    if (activeTools && !activeTools.getActiveTools().includes('WaitAgents')) return
+    const pending = acceptedHandle.stageBackgroundNotices
+      ? acceptedHandle.stageBackgroundNotices(deps.noticePolicyKey)
+      : pendingNotices &&
+        [...pendingNotices.values()].filter((notice) => notice.policyKey === deps.noticePolicyKey)
+    if (!pending?.length) return
+    const notices: string[] = []
+    for (const { key, text } of pending) {
+      if (stagedKeys.has(key)) continue
+      stagedKeys.add(key)
+      notices.push(text)
+    }
+    return notices
   }
 
   const preparedContext: PreparedTurnContext = {
@@ -177,8 +187,15 @@ function createPreparedTurnContext(
     enableMidTurnSnip() {
       midTurnSnipEnabled = true
     },
-    latchBackgroundSubagentNotices(history) {
-      drainBackgroundNotices(history)
+    acknowledgeBackgroundNotices() {
+      for (const key of stagedKeys) pendingNotices?.delete(key)
+      stagedKeys.clear()
+    },
+    acknowledgeWaitedSubagents(details) {
+      if (!pendingNotices?.size) return
+      const parsed = WaitSettlementDetailsSchema.safeParse(details)
+      if (!parsed.success) return
+      for (const key of parsed.data.completedSettlementKeys) pendingNotices.delete(key)
     },
     estimateMidTurnBudget(history, thinkingEffort, toolsAllowed, stepBoundary) {
       const effectiveBoundary = Math.max(
@@ -222,6 +239,7 @@ function createPreparedTurnContext(
       deps.activeFolds.length = 0
       deps.latchedScopedGuidance.length = 0
       latchedTailNotices.length = 0
+      stagedKeys.clear()
       midTurnSnipEnabled = false
       midTurnCompactedCount += 1
       if (compactionDecision !== undefined) midTurnCompactionDecision = compactionDecision
@@ -249,17 +267,12 @@ function createPreparedTurnContext(
       else localLastStepAtMs = now
 
       const activeToolStep = activeTools?.prepareStep(deps.effectiveCacheRetention)
-      const pendingBackground = deps.sessionState?.backgroundCompletionNotices
-      const drainedBackground =
-        pendingBackground && pendingBackground.length > 0
-          ? pendingBackground.splice(0, pendingBackground.length)
-          : undefined
       latchTailNotices({
         history,
         guidance: deps.activity.takeGuidance(),
         asyncNotice: deps.planFence.takePendingAsyncNotice(),
         activeToolNotice: activeToolStep?.notice,
-        backgroundSubagentNotices: drainedBackground,
+        backgroundSubagentNotices: stageBackgroundNotices(),
         latchedScopedGuidance: deps.latchedScopedGuidance,
         latchedTailNotices
       })

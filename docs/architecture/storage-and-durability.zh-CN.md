@@ -46,13 +46,15 @@
 
 权限迁移保存用户意图，记录授权决定的来源和理由，并在辅助模型用量中纳入分类器步骤。`0006_retained_intent_origins` 为每条意图增加分支 ID 和可选的运行 ID。旧记录保留原文与哈希值，归属 `main`，运行 ID 留空。带运行 ID 的意图可沿祖先分支在分叉前的可见历史继承，无运行 ID 的意图仅在所属分支可见。
 
-后续三项[会话迁移](../../src/main/data/sessions/migrations.ts)将授权、子代理状态及代码模式数据与父运行的工具账本分开存储。
+以下[会话迁移](../../src/main/data/sessions/migrations.ts)将授权、子代理状态及代码模式数据与父运行的工具账本分开存储。
 
 | 迁移 | 持久化契约 |
 | --- | --- |
 | `0007_governance_modes_and_grants` | 为会话添加 `sandbox_mode` 和 `approval_mode`，为授权决策添加审批模式和授权 ID，并为 `session_taint` 添加敏感等级、回合和解除标记字段。[`approval_grants`](../../src/main/ai/session/stores/approval-grants-repo.ts) 保存回合、会话、工作区及全局授权，记录匹配条件、过期时间、使用与撤销。匹配条件可携带规范工作目录或 MCP 模式摘要。 |
 | `0008_subagent_runs_and_events` | [`subagent_runs`](../../src/main/ai/session/stores/subagent-runs-repo.ts) 将子代理关联到会话、分支与父运行，跟踪预算、历史引用、上下文模式、结果及工作树状态。`subagent_events` 按运行和序号排列更新，`subagent_steering` 记录待处理、已应用及过期的引导消息。 |
 | `0009_code_mode_store_and_replay` | [`code_mode_store`](../../src/main/ai/session/stores/code-mode-repo.ts) 按会话、分支和键存储 JSON。[存储限制](../../packages/coding-agent/src/ports/code-mode.ts)为单值 64 KiB，每个范围最多 64 个键、合计 512 KiB。`code_mode_replay_logs` 将工具调用、代码哈希、轮次与状态关联到 CAS 日志。 |
+| `0010_turbo_approval` | 会话和工作者的审批模式增加 `turbo`，历史授权决策保留原有模式。 |
+| `0011_subagent_notices` | [后台通知](../../src/main/ai/session/stores/subagent-runs-repo.ts)在可直接使用 `WaitAgents` 且没有退出钩子过滤报告时，随新的顶层后台工作者结算持久化。仅向会话、分支、模型配置和策略匹配的父轮投递。在记录模型步骤或成功的直接等待时确认消费。历史运行不回填。 |
 
 [`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) 绑定各存储，并在恢复父运行后处理被中断的子代理。处于 `queued`、`running`、`waiting_approval`、`wrapping_up` 的子运行变为 `aborted`。恢复时清空它们的待审批 ID，将待处理的子代理引导消息标为过期，并追加审计记录。`waiting_merge` 保留供独立审核。
 

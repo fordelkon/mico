@@ -607,6 +607,13 @@ function createTurnAdmission({
               ? { sessionId: request.sessionId, projectId: source.projectId }
               : { sessionId: request.sessionId }
         }
+        // The registry can be captured before beginTurn assigns its durable run ID.
+        if (runtime.subagentRuns && preparationOptions.subagents?.enabled !== false) {
+          preparationOptions.subagents = {
+            getParentRunId: () => activeRunId,
+            ...preparationOptions.subagents
+          }
+        }
         preparationOptions.wireProtocol = selection.configuration.provider
         return waitForSetup(
           signal,

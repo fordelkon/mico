@@ -52,6 +52,7 @@ const EXPECTED_SCHEMA_TABLES = [
   'session_taint',
   'sessions',
   'subagent_events',
+  'subagent_notices',
   'subagent_runs',
   'subagent_steering',
   'tool_ledger',
@@ -127,7 +128,8 @@ describe('Session migrations', () => {
       '0007_governance_modes_and_grants',
       '0008_subagent_runs_and_events',
       '0009_code_mode_store_and_replay',
-      '0010_turbo_approval'
+      '0010_turbo_approval',
+      '0011_subagent_notices'
     ])
     expect(
       database.connection
@@ -145,7 +147,8 @@ describe('Session migrations', () => {
       '0007_governance_modes_and_grants',
       '0008_subagent_runs_and_events',
       '0009_code_mode_store_and_replay',
-      '0010_turbo_approval'
+      '0010_turbo_approval',
+      '0011_subagent_notices'
     ])
 
     const tables = database.connection

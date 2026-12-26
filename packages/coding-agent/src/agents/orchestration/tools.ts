@@ -98,6 +98,16 @@ function serializeSendResult(result: SubagentSendResult): JsonObject {
   return out
 }
 
+function subagentSettlementKey(run: SubagentWaitResult['completed'][number]): string {
+  // SendAgent can resume a run and settle it again in the same millisecond.
+  return JSON.stringify([
+    run.runId,
+    run.state,
+    run.finishedAt ?? run.updatedAt,
+    run.budget.stepsUsed
+  ])
+}
+
 function serializeWaitResult(result: SubagentWaitResult): JsonObject {
   const formatRun = (run: SubagentWaitResult['completed'][number]): JsonObject => {
     const entry: JsonObject = {
@@ -210,7 +220,10 @@ function createWaitAgentsTool(orchestrator: AgentOrchestrationPort) {
       const payload = serializeWaitResult(result)
       return {
         output: JSON.stringify(payload),
-        details: payload
+        details: {
+          ...payload,
+          completedSettlementKeys: result.completed.map(subagentSettlementKey)
+        }
       }
     }
   })
@@ -258,5 +271,6 @@ export {
   createSpawnAgentTool,
   createStopAgentTool,
   createSubagentTools,
-  createWaitAgentsTool
+  createWaitAgentsTool,
+  subagentSettlementKey
 }

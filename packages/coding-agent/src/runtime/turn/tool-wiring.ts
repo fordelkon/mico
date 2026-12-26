@@ -1,11 +1,22 @@
+import { createHash } from 'node:crypto'
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
-import type { ChatSkillInvocationPart, CodeModeExecutionEvent } from '@mico/protocol'
+import type {
+  ChatSkillInvocationPart,
+  CodeModeExecutionEvent,
+  SubagentRunRecord
+} from '@mico/protocol'
 import * as z from 'zod'
-import { InMemorySubagentRunStore, type SubagentForkContext } from '../../agents/orchestration'
+import {
+  InMemorySubagentRunStore,
+  isSettledSubagentState,
+  subagentSettlementKey,
+  type SubagentForkContext
+} from '../../agents/orchestration'
 import {
   ensureSessionCodeModeStore,
   ensureSubagentRunStore,
   ensureSubagentTreeState,
+  formatBackgroundSubagentNotice,
   recordSessionCodeModeMetrics,
   type SessionTurnState
 } from '../session-runtime'
@@ -209,6 +220,7 @@ interface BuildTurnToolRegistryInput {
 
 interface BuiltTurnTools {
   readonly registry: ToolRegistry | undefined
+  readonly noticePolicyKey: string | undefined
   readonly foldContextAvailable: boolean
   readonly getStepsSinceLastVerify: () => number
   readonly mutatedCodeModeCallIds: ReadonlySet<string>
@@ -490,8 +502,9 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   workspaceToolOptions.codeMode = nextCodeMode
   applySessionTaintGetters(workspaceToolOptions, sessionState)
   const configuredSubagents = toolOptions.subagents
+  let noticePolicyKey: string | undefined
   if (configuredSubagents?.enabled !== false) {
-    const effectiveRunStore = sessionState
+    const effectiveRunStore: SubagentRunStorePort = sessionState
       ? ensureSubagentRunStore(sessionState, configuredSubagents?.store ?? subagentRunStore)
       : (configuredSubagents?.store ?? subagentRunStore ?? new InMemorySubagentRunStore())
     const effectiveTreeState = sessionState
@@ -505,11 +518,47 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       sessionState ? (subagentEventSink ?? sessionState.subagentEventSink) : subagentEventSink,
       configuredSubagents?.eventSink
     )
+    const noticeFor = (run: SubagentRunRecord) => {
+      if (
+        !noticePolicyKey ||
+        run.sessionId !== sessionId ||
+        run.delegationDepth !== 1 ||
+        !isSettledSubagentState(run.state) ||
+        !effectiveTreeState?.liveHandles.get(run.runId)?.isBackground
+      )
+        return undefined
+      return {
+        key: subagentSettlementKey(run),
+        text: formatBackgroundSubagentNotice(run),
+        policyKey: noticePolicyKey
+      }
+    }
+    const durableStore = effectiveRunStore.bindBackgroundNotices?.(noticeFor)
+    const memoryNotices: SubagentEventSink | undefined =
+      !durableStore && sessionState
+        ? {
+            emit(event) {
+              if (
+                event.type !== 'run_snapshot' ||
+                effectiveTreeState?.sessionAbortController.signal.aborted
+              )
+                return
+              const notice = noticeFor(event.run)
+              if (
+                !notice ||
+                sessionState.subagentNotifiedSettlements.get(event.run.runId) === notice.key
+              )
+                return
+              sessionState.subagentNotifiedSettlements.set(event.run.runId, notice.key)
+              sessionState.backgroundCompletionNotices.set(notice.key, notice)
+            }
+          }
+        : undefined
     const wiredSubagents: SubagentWiringOptions = {
       ...configuredSubagents,
       sessionId: configuredSubagents?.sessionId ?? sessionId,
-      store: effectiveRunStore,
-      eventSink: effectiveEventSink,
+      store: durableStore ?? effectiveRunStore,
+      eventSink: composeSubagentEventSinks(memoryNotices, effectiveEventSink),
       sharedTreeState: effectiveTreeState,
       onCoordinatorCreated: (coordinator) => {
         if (sessionState) {
@@ -571,9 +620,37 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       : baseRegistry
 
   const tools = registry?.definitions.map((tool) => tool.name).sort()
+  // Exit hooks can redact or reject a raw settlement after it is recorded.
+  if (
+    configuredSubagents?.enabled !== false &&
+    !configuredSubagents?.foregroundOnly &&
+    !configuredSubagents?.onAfterDelegate &&
+    !toolOptions.delegateTask?.onAfterDelegate &&
+    tools?.includes('WaitAgents')
+  ) {
+    // Capture the originating policy once. A later, more restricted turn must not
+    // receive background output from this turn just because it shares a session.
+    noticePolicyKey = createHash('sha256')
+      .update(
+        JSON.stringify([
+          cwd,
+          projectId,
+          toolOptions.parentModelKey,
+          toolOptions.approvalMode,
+          toolOptions.sandboxMode,
+          toolOptions.deniedReadPaths,
+          tools,
+          configuredSubagents?.noticePermissionKey,
+          configuredSubagents?.profiles,
+          configuredSubagents?.allowFork
+        ])
+      )
+      .digest('hex')
+  }
 
   return {
     registry,
+    noticePolicyKey,
     foldContextAvailable: Boolean(workspaceToolOptions.foldContext),
     getStepsSinceLastVerify: () =>
       sessionState ? sessionState.stepsSinceLastVerify : localStepsSinceLastVerify,

@@ -143,6 +143,9 @@ interface SubagentRunsRepoDependencies {
   readonly now: () => number
   readonly ownerId: string
   readonly eventLog: SessionEventLog
+  readonly noticeFor?: (
+    run: SubagentRunRecord
+  ) => { key: string; text: string; policyKey: string } | undefined
 }
 
 type SubagentRunRow = {
@@ -441,6 +444,48 @@ function extractStepIndex(payload: JsonObject | undefined): number | null {
  */
 class SubagentRunsRepo {
   constructor(private readonly deps: SubagentRunsRepoDependencies) {}
+
+  bindBackgroundNotices(
+    noticeFor: NonNullable<SubagentRunsRepoDependencies['noticeFor']>
+  ): SubagentRunsRepo {
+    return new SubagentRunsRepo({ ...this.deps, noticeFor })
+  }
+
+  pendingNotices(parentRunId: string, policyKey: string): readonly { key: string; text: string }[] {
+    return this.deps.database.connection
+      .prepare<[string, string], { key: string; text: string }>(
+        `SELECT n.settlement_key AS key, n.notice AS text
+           FROM runs AS p
+           JOIN sessions AS s ON s.id = p.session_id AND s.active_branch_id = p.branch_id
+           JOIN subagent_runs AS w ON w.session_id = p.session_id AND w.branch_id = p.branch_id
+           JOIN runs AS origin ON origin.id = w.parent_run_id
+             AND origin.session_id = p.session_id AND origin.branch_id = p.branch_id
+             AND origin.profile_digest = p.profile_digest
+           JOIN subagent_notices AS n ON n.subagent_run_id = w.id
+          WHERE p.id = ? AND p.status = 'running' AND n.policy_key = ?
+            AND n.delivered_by IS NULL AND n.notice IS NOT NULL
+          ORDER BY n.created_tx LIMIT 8`
+      )
+      .all(parentRunId, policyKey)
+  }
+
+  /** Called inside the same transaction that records the parent model step or explicit wait. */
+  acknowledgeNotices(parentRunId: string, policyKey: string, keys: Iterable<string>): void {
+    const mark = this.deps.database.connection.prepare(
+      `UPDATE subagent_notices SET delivered_by = ?, notice = NULL
+        WHERE policy_key = ? AND settlement_key = ? AND delivered_by IS NULL
+          AND EXISTS (
+            SELECT 1 FROM subagent_runs AS w
+            JOIN runs AS p ON p.session_id = w.session_id AND p.branch_id = w.branch_id
+            JOIN sessions AS s ON s.id = p.session_id AND s.active_branch_id = p.branch_id
+            JOIN runs AS origin ON origin.id = w.parent_run_id
+              AND origin.session_id = p.session_id AND origin.branch_id = p.branch_id
+              AND origin.profile_digest = p.profile_digest
+            WHERE w.id = subagent_notices.subagent_run_id AND p.id = ? AND p.status = 'running'
+          )`
+    )
+    for (const key of keys) mark.run(parentRunId, policyKey, key, parentRunId)
+  }
 
   createRun(run: SubagentRunRecord, initialHistory?: SubagentWorkerHistorySnapshot): void {
     this.deps.database.transaction(() => {
@@ -891,7 +936,17 @@ class SubagentRunsRepo {
       const updated = db
         .prepare<[string], SubagentRunRow>('SELECT * FROM subagent_runs WHERE id = ?')
         .get(runId)
-      return updated ? toSubagentRunRecord(updated) : null
+      if (!updated) return null
+      const run = toSubagentRunRecord(updated)
+      const notice = this.deps.noticeFor?.(run)
+      if (notice && updated.parent_run_id && updated.parent_subagent_run_id === null) {
+        db.prepare(
+          `INSERT INTO subagent_notices
+            (settlement_key, subagent_run_id, policy_key, notice, created_tx)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT(settlement_key) DO NOTHING`
+        ).run(notice.key, runId, notice.policyKey, notice.text, txId)
+      }
+      return run
     })
   }
 

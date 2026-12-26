@@ -388,14 +388,23 @@ class TurnExecutor {
       turn.controller.signal.throwIfAborted()
 
       const journal: NonNullable<ModelLoopInput['journal']> = {
-        recordModelStep: (step) => persist(() => handle.recordModelStep(step)),
+        recordModelStep: (step) =>
+          persist(() => {
+            handle.recordModelStep(step)
+            context.acknowledgeBackgroundNotices()
+          }),
         recordToolExecutionStarted: (execution) => {
           turn.controller.signal.throwIfAborted()
           if (!turn.canPersist) throw new Error('Tool execution cannot start after shutdown.')
           handle.recordToolExecutionStarted(execution)
         },
         recordToolExecutionSettled: (execution) =>
-          persist(() => handle.recordToolExecutionSettled(execution))
+          persist(() => {
+            handle.recordToolExecutionSettled(execution)
+            if (execution.result.toolName === 'WaitAgents' && !execution.result.isError) {
+              context.acknowledgeWaitedSubagents(execution.trace.details)
+            }
+          })
       }
       if (handle.recordContinuationPrompt) {
         const recordContinuationPrompt = handle.recordContinuationPrompt
@@ -657,7 +666,6 @@ class TurnExecutor {
       loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
         const compacted = await tryMidTurnCompaction(history, toolsAllowed, undefined)
         const nextHistory = compacted ?? history
-        context.latchBackgroundSubagentNotices(nextHistory)
         if (extensionRunner) {
           await prepareExtensionStep(step, nextHistory, toolsAllowed)
         }

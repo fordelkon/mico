@@ -89,6 +89,12 @@ interface ListSubagentEventsOptions {
  * worktree lifecycle transitions, and full worker message histories for resume/recovery.
  */
 interface SubagentRunStorePort {
+  /** Bind a turn-local formatter so the host can enqueue notices atomically with settlement. */
+  bindBackgroundNotices?(
+    noticeFor: (
+      run: SubagentRunRecord
+    ) => { key: string; text: string; policyKey: string } | undefined
+  ): SubagentRunStorePort
   createRun(
     run: SubagentRunRecord,
     initialHistory?: SubagentWorkerHistorySnapshot

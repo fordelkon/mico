@@ -5,7 +5,6 @@ import {
   createActiveWorkerSemaphore,
   DEFAULT_MAX_ACTIVE_WORKERS,
   InMemorySubagentRunStore,
-  isSettledSubagentState,
   type SharedOrchestrationTreeState,
   type SubagentCoordinator
 } from '../agents/orchestration'
@@ -222,8 +221,8 @@ interface SessionTurnState {
   /** Session-scoped fallback run store when the host does not supply a durable SubagentRunStorePort. */
   subagentRunStore?: SubagentRunStorePort
   /** Queued completion notices from settled background/promoted subagents injected as non-mutating tail context. */
-  backgroundCompletionNotices: string[]
-  /** Deduplication ledger for settled background run notifications (`runId -> state:timestamp`). */
+  backgroundCompletionNotices: Map<string, { key: string; text: string; policyKey: string }>
+  /** Latest notified settlement per run, including notifications consumed by an explicit wait. */
   subagentNotifiedSettlements: Map<string, string>
   /** Active foreground turn emitter for live `{ type: 'subagent' }` stream forwarding. */
   activeSubagentEventEmitter?: (event: SubagentStreamEvent) => void
@@ -290,20 +289,10 @@ function createSessionTurnState(): SessionTurnState {
     sensitivityTier: 'none',
     taintHydrated: false,
     sessionRules: new SessionApprovalRules(),
-    backgroundCompletionNotices: [],
+    backgroundCompletionNotices: new Map(),
     subagentNotifiedSettlements: new Map(),
     subagentEventSink: {
       emit(event) {
-        if (event.type === 'run_snapshot' && isSettledSubagentState(event.run.state)) {
-          const liveHandle = state.subagentTreeState?.liveHandles.get(event.run.runId)
-          if (liveHandle?.isBackground) {
-            const dedupKey = `${event.run.state}:${event.run.finishedAt ?? event.run.updatedAt}`
-            if (state.subagentNotifiedSettlements.get(event.run.runId) !== dedupKey) {
-              state.subagentNotifiedSettlements.set(event.run.runId, dedupKey)
-              state.backgroundCompletionNotices.push(formatBackgroundSubagentNotice(event.run))
-            }
-          }
-        }
         if (state.activeSubagentEventEmitter) {
           try {
             state.activeSubagentEventEmitter(event)
@@ -423,7 +412,7 @@ function clearSessionSubagentState(state: SessionTurnState, reason: string): voi
   state.subagentCoordinator = undefined
   state.subagentTreeState = undefined
   state.subagentRunStore = undefined
-  state.backgroundCompletionNotices.length = 0
+  state.backgroundCompletionNotices.clear()
   state.subagentNotifiedSettlements.clear()
   state.activeSubagentEventEmitter = undefined
 }

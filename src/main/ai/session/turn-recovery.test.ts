@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProvider } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { CodingAgent } from '@mico/coding-agent'
 import type { TurnStreamEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +12,8 @@ import {
   createTemporaryWorkspace,
   disableTitles,
   isolatedSkillPreferences,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  runTurn
 } from './__tests__/test-helpers'
 
 const configuration = {
@@ -30,6 +32,131 @@ async function setup(provider: ChatProvider) {
 
 describe('TurnExecutor recovery', () => {
   afterEach(removeTemporaryPaths)
+
+  it.each([true, false])(
+    'user reopens when a worker settles (wait=%s), then only its parent receives the report once',
+    async (wait) => {
+      const directory = await createTemporaryWorkspace('mico-notice-db-')
+      const cwd = await createTemporaryWorkspace('mico-notice-workspace-')
+      const first = await createSessionStore({ directory })
+      const { id: sessionId } = first.runtime.createSession({
+        cwd,
+        projectId: 'project',
+        title: 'Background',
+        defaultProfile: null
+      })
+      const release = Promise.withResolvers<void>()
+      const worker = createFauxChatProvider({ responses: [fauxResponse('PRIVATE_FINDING')] })
+      const parent = createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall('SpawnAgent', { role: 'explorer', task: 'Check', background: true })
+          ]),
+          ...(wait
+            ? [
+                () => {
+                  release.resolve()
+                  return fauxResponse([fauxToolCall('WaitAgents', { runIds: ['run_notice'] })])
+                }
+              ]
+            : []),
+          fauxResponse('Background work launched'),
+          ...Array.from({ length: 6 }, () => fauxResponse('Done'))
+        ]
+      })
+      const models = await createModels(() => parent)
+      let restricted = false
+      const open = (runtime: typeof first.runtime) =>
+        new CodingAgent({
+          runtime,
+          models,
+          getTitleOptions: disableTitles,
+          skillPreferences: isolatedSkillPreferences,
+          toolProfile: 'full',
+          requestApproval: async () => true,
+          resolveTurnPolicy: () => ({
+            onlyBuiltInTools: restricted ? ['Read', 'SpawnAgent'] : undefined,
+            subagents: {
+              enabled: true,
+              createRunId: () => 'run_notice',
+              provider: {
+                getModelCapabilities: async () => null,
+                stream: async (input) => {
+                  await release.promise
+                  return worker.stream(input)
+                }
+              }
+            }
+          })
+        })
+      const agent = open(first.runtime)
+      const settled = Promise.withResolvers<void>()
+      const unsubscribe = agent.subscribeSubagentEvents((_id, event) => {
+        if (event.type === 'run_snapshot' && event.run.state === 'completed') settled.resolve()
+      })
+      try {
+        const events = await runTurn(agent, { sessionId, requestId: 'start', userMessage: message })
+        expect(events.at(-1)?.type).toBe('finish')
+        const messages = parent.getState().requests.at(-1)?.messages ?? []
+        const results = JSON.stringify(messages.filter((item) => item.role === 'tool'))
+        expect(results.includes('PRIVATE_FINDING')).toBe(wait)
+        expect(JSON.stringify(messages.filter((item) => item.role === 'user'))).not.toContain(
+          'PRIVATE_FINDING'
+        )
+        release.resolve()
+        await settled.promise
+      } finally {
+        unsubscribe()
+        await agent.drain()
+        agent.dispose()
+        first.database.close()
+      }
+
+      const reopened = await createSessionStore({ directory })
+      const restored = open(reopened.runtime)
+      const received = async (
+        requestId: string,
+        id = sessionId,
+        approvalMode: 'ask' | 'plan' = 'ask'
+      ) => {
+        const events = await runTurn(restored, {
+          sessionId: id,
+          requestId,
+          userMessage: message,
+          approvalMode
+        })
+        expect(events.at(-1)?.type).toBe('finish')
+        const messages = parent.getState().requests.at(-1)?.messages ?? []
+        return JSON.stringify(messages.filter((item) => item.role === 'user')).includes(
+          'PRIVATE_FINDING'
+        )
+      }
+      try {
+        const other = reopened.runtime.createSession({
+          cwd,
+          projectId: 'project',
+          title: 'Other',
+          defaultProfile: null
+        })
+        expect(await received('other', other.id)).toBe(false)
+        const head = reopened.runtime.listBranches(sessionId)[0].headNodeId
+        if (!head) throw new Error('Expected a saved branch head.')
+        reopened.runtime.branchSession(sessionId, head)
+        expect(await received('fork')).toBe(false)
+        reopened.runtime.switchBranch(sessionId, 'main')
+        restricted = true
+        expect(await received('limited')).toBe(false)
+        restricted = false
+        expect(await received('policy', sessionId, 'plan')).toBe(false)
+        expect(await received('eligible')).toBe(!wait)
+        expect(await received('later')).toBe(false)
+      } finally {
+        await restored.drain()
+        restored.dispose()
+        reopened.database.close()
+      }
+    }
+  )
 
   it('user stops a live tool batch when one sibling settled, then its known result remains durable and displayed', async () => {
     const cwd = await createTemporaryWorkspace('mico-live-sibling-')

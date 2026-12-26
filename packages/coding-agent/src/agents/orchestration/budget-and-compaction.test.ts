@@ -72,6 +72,49 @@ function buildRegistry(cwd: string, options: ToolRegistryOptions = {}) {
 }
 
 describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and validation', () => {
+  it('user continues a worker when a read finishes, then the checkpoint includes the full exchange', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-checkpoint-')
+    await writeFile(join(cwd, 'example.txt'), 'checkpoint evidence')
+    const runStore = new InMemorySubagentRunStore()
+    let checkpoint: ReturnType<typeof runStore.loadWorkerHistory> = null
+    let requests = 0
+    const provider = makeProvider(async () => {
+      if (++requests === 1) {
+        return streamParts(
+          toolCallChunk('read-1', 'Read', { file_path: 'example.txt' }),
+          finishPart('tool-calls')
+        )
+      }
+      checkpoint = runStore.loadWorkerHistory('checkpoint')
+      return streamParts(textChunk('Done'), finishPart())
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'session',
+      createRunId: () => 'checkpoint',
+      parentRegistry: buildRegistry(cwd).registry,
+      runStore,
+      provider
+    })
+    await coordinator.spawn({ role: 'explorer', task: 'Inspect example.txt' })
+    expect(checkpoint).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: 'assistant',
+          parts: [expect.objectContaining({ toolCallId: 'read-1' })]
+        }),
+        expect.objectContaining({
+          role: 'tool',
+          parts: [
+            expect.objectContaining({
+              toolCallId: 'read-1',
+              output: expect.stringContaining('checkpoint evidence')
+            })
+          ]
+        })
+      ])
+    })
+  })
+
   it('user streams over 600 KiB of subagent output when no stream byte killer exists, then worker succeeds and spills cleanly to CAS', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-600k-')
     const { registry, observations } = buildRegistry(cwd)

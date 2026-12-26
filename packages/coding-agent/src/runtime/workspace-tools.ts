@@ -145,6 +145,8 @@ type SubagentWiringOptions = {
   readonly maxActiveWorkers?: number
   readonly turnLimits?: SubagentCoordinatorOptions['turnLimits']
   readonly foregroundOnly?: boolean
+  /** Opaque fingerprint of host permissions not visible through the tool registry. */
+  readonly noticePermissionKey?: string
   /** Prompt guidance only. Tool availability is controlled by enabled and the tool allowlist. */
   readonly delegationMode?: 'auto' | 'explicit'
   readonly callerCanDelegate?: SubagentCoordinatorOptions['callerCanDelegate']
@@ -187,6 +189,7 @@ type SubagentWiringOptions = {
   readonly createWorkerId?: SubagentCoordinatorOptions['createWorkerId']
   readonly now?: SubagentCoordinatorOptions['now']
   readonly parentRunId?: string
+  readonly getParentRunId?: () => string | undefined
 }
 
 /** @deprecated Use `SubagentWiringOptions` instead. Retained temporarily for desktop host migration. */
@@ -848,6 +851,7 @@ function createWorkspaceTools(
       createWorkerId: subagents?.createWorkerId,
       now: subagents?.now,
       parentRunId: subagents?.parentRunId,
+      getParentRunId: subagents?.getParentRunId,
       sharedTreeState: subagents?.sharedTreeState
     })
     boundOrchestrator = coordinator

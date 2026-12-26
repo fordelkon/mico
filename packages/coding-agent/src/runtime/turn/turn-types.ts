@@ -2,6 +2,7 @@ import type { ModelLoopPrepareStepContext } from '@mico/agent-core'
 import type {
   CacheRetention,
   ChatProviderMessage,
+  JsonValue,
   ProviderUsage,
   ThinkingSelection
 } from '@mico/ai-providers'
@@ -134,7 +135,8 @@ type PreparedTurnContext = {
   ) => void
   recordStepUsage: (usage: ProviderUsage | undefined) => void
   enableMidTurnSnip: () => void
-  latchBackgroundSubagentNotices: (history: readonly ChatProviderMessage[]) => void
+  acknowledgeBackgroundNotices: () => void
+  acknowledgeWaitedSubagents: (details: JsonValue | undefined) => void
 }
 
 interface CapturedTurnContext {

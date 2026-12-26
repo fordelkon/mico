@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -194,6 +195,9 @@ function buildSubagentPolicy(
 
   const subagents: MutableSubagentWiringOptions = {
     enabled: true,
+    noticePermissionKey: createHash('sha256')
+      .update(JSON.stringify([settings.permissions, settings.hooks, sandbox, deniedReadPaths]))
+      .digest('hex'),
     maxDelegationDepth: context.maxDelegationDepth ?? DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH,
     maxActiveWorkers: DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
     delegationMode: settings.delegateTask ? 'auto' : 'explicit',

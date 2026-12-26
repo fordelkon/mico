@@ -46,13 +46,15 @@ The journal uses two identifiers. A blob digest locates bytes in `blobs`. An art
 
 The permission migration stores retained user intents, adds decision provenance and rationale, and extends auxiliary usage records to include classifier steps. Migration `0006_retained_intent_origins` adds a branch ID and optional run ID to each intent. Older rows keep their original content and hash and remain on `main` with no inferred run. A run association lets descendants inherit intents from the visible prefix of an ancestor. Intents without a run stay local to their branch.
 
-Three later [session migrations](../../src/main/data/sessions/migrations.ts) separate authorization, worker state and Code Mode from the parent run's tool ledger.
+These [session migrations](../../src/main/data/sessions/migrations.ts) separate authorization, worker state and Code Mode from the parent run's tool ledger.
 
 | Migration | Durable contract |
 | --- | --- |
 | `0007_governance_modes_and_grants` | Adds `sandbox_mode` and `approval_mode` to sessions, approval mode and grant ID to authorization decisions, and sensitivity, turn and declassification fields to `session_taint`. [`approval_grants`](../../src/main/ai/session/stores/approval-grants-repo.ts) stores turn, session, workspace and global grants, including matcher, expiry, usage and revocation. Matchers can carry a canonical working directory or MCP schema digest. |
 | `0008_subagent_runs_and_events` | [`subagent_runs`](../../src/main/ai/session/stores/subagent-runs-repo.ts) links each worker to the session, branch and parent runs. It tracks budgets, history references, context mode, result and worktree state. `subagent_events` orders updates by run and sequence. `subagent_steering` tracks pending, applied and expired messages. |
 | `0009_code_mode_store_and_replay` | [`code_mode_store`](../../src/main/ai/session/stores/code-mode-repo.ts) keys JSON by session, branch and key. [Store limits](../../packages/coding-agent/src/ports/code-mode.ts) bound a value to 64 KiB, a scope to 64 keys and the total to 512 KiB. `code_mode_replay_logs` links the tool call, code hash, epoch and status to a CAS log. |
+| `0010_turbo_approval` | Adds `turbo` to session and worker approval modes and preserves the original mode on historical authorization decisions. |
+| `0011_subagent_notices` | [Background notices](../../src/main/ai/session/stores/subagent-runs-repo.ts) persist for new top-level background settlements when direct `WaitAgents` is enabled and no exit hook can filter the report. Delivery requires matching session, branch, model profile and policy. The parent acknowledges delivery when recording a model step or successful direct wait. Historical runs are not backfilled. |
 
 [`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) binds the stores and recovers interrupted workers after recovering parent attempts. Workers in `queued`, `running`, `waiting_approval` or `wrapping_up` become `aborted`. Recovery clears their pending approval IDs, expires pending worker messages and appends audit entries. `waiting_merge` stays available for separate review.
 

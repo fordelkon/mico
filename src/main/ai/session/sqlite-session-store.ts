@@ -195,6 +195,7 @@ class SqliteSessionStore implements SessionStore {
     this.turnCoordinator = new TurnHandleCoordinator({
       ...repoBase,
       journal: this.journal,
+      subagentRuns: this.#subagentRuns,
       followUps: this.followUps,
       steering: this.steering,
       runs: this.runs,

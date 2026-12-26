@@ -10,6 +10,7 @@ import type {
 } from '@mico/coding-agent'
 import type { ApprovalMode, ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
 import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
+import * as z from 'zod'
 import type {
   AuthorizationDecisionSource,
   AuthorizationLedger,
@@ -30,6 +31,9 @@ import { type AgentStep, sanitizeAgentStep } from '../journal/transcript'
 import type { RetainedUserIntentStore } from '../retained-intents'
 import type { RetryTurnInput, RunOutcome, SessionRuns, StartedRun, StartTurnInput } from '../runs'
 import type { SessionRow } from './session-crud-repo'
+import type { SubagentRunsRepo } from './subagent-runs-repo'
+
+const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
 
 const NON_EXECUTED_ERROR_KINDS = new Set([
   'denied',
@@ -142,6 +146,7 @@ interface TurnHandleCoordinatorDependencies {
   readonly ownerId: string
   readonly eventLog: SessionEventLog
   readonly journal: SessionToolJournal
+  readonly subagentRuns: SubagentRunsRepo
   readonly followUps: SessionFollowUps
   readonly steering: SessionSteering
   readonly runs: SessionRuns
@@ -300,8 +305,16 @@ class TurnHandleCoordinator {
     const { cwd, project_id: projectId } = this.deps.findSession(input.sessionId)
     const runId = started.runId
     const replay = acceptedReplay ?? this.getRunReplay(runId)
+    let noticePolicyKey: string | undefined
+    const stagedNoticeKeys = new Set<string>()
     return {
       runId,
+      stageBackgroundNotices: (policyKey) => {
+        noticePolicyKey = policyKey
+        const notices = this.deps.subagentRuns.pendingNotices(runId, policyKey)
+        for (const notice of notices) stagedNoticeKeys.add(notice.key)
+        return notices
+      },
       // A retry has its own run but refers to the same original user message.
       getSourceEventSeq: () =>
         this.deps.database.connection
@@ -348,10 +361,15 @@ class TurnHandleCoordinator {
         cwd && replay.checkpointCoverage
           ? this.deps.eventLog.readLatestTaskProgress(input.sessionId, replay.checkpointCoverage)
           : null,
-      recordModelStep: (step) =>
-        this.deps.database.transaction(() =>
+      recordModelStep: (step) => {
+        this.deps.database.transaction(() => {
           this.deps.journal.recordModelStep(this.deps.runs.get(runId), step)
-        ),
+          if (noticePolicyKey && stagedNoticeKeys.size) {
+            this.deps.subagentRuns.acknowledgeNotices(runId, noticePolicyKey, stagedNoticeKeys)
+          }
+        })
+        stagedNoticeKeys.clear()
+      },
       recordToolExecutionStarted: (execution) =>
         this.deps.database.transaction(() =>
           this.deps.journal.recordStarted(this.deps.runs.get(runId), execution)
@@ -364,6 +382,20 @@ class TurnHandleCoordinator {
         this.deps.database.transaction(() => {
           const run = this.deps.runs.get(runId)
           this.deps.journal.recordSettled(run, execution)
+          if (
+            noticePolicyKey &&
+            execution.result.toolName === 'WaitAgents' &&
+            !execution.result.isError
+          ) {
+            const parsed = WaitSettlementDetailsSchema.safeParse(execution.trace.details)
+            if (parsed.success) {
+              this.deps.subagentRuns.acknowledgeNotices(
+                runId,
+                noticePolicyKey,
+                parsed.data.completedSettlementKeys
+              )
+            }
+          }
           this.deps.eventLog.recordToolTrace(run, execution.trace, execution.index)
           this.settleAuthorizationRecord(run.session_id, run.id, execution)
         }),

@@ -1,7 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { providerFinish, type ChatProvider, type ProviderStreamPart } from '@mico/ai-providers'
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import type { SubagentStreamEvent, TurnStreamEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
@@ -12,7 +17,7 @@ import { InMemorySessionStore } from '../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { createAgentHost, type AgentHostEvent } from './agent-host'
 import { CodingAgent } from './coding-agent'
-import { createTestModels } from './test-helpers'
+import { createTestModels, runAgentTurn } from './test-helpers'
 
 afterEach(async () => {
   await removeTemporaryPaths()
@@ -211,6 +216,77 @@ describe('runtime multi-agent orchestration wiring', () => {
     }
   })
 
+  it('user waits for a background report when resuming the worker, then each result reaches the parent once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-notice-')
+    await writeFile(join(cwd, 'a.txt'), 'read while waiting')
+    const release = Promise.withResolvers<void>()
+    const resumed = Promise.withResolvers<void>()
+    const runId = 'run_explorer_report'
+    const worker = createFauxChatProvider({
+      responses: [fauxResponse('FIRST_FINDING'), fauxResponse('RESUMED_FINDING')]
+    })
+    const parent = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('SpawnAgent', { role: 'explorer', task: 'Inspect', background: true })
+        ]),
+        () => {
+          release.resolve()
+          return fauxResponse([fauxToolCall('WaitAgents', { runIds: [runId] })])
+        },
+        fauxResponse([fauxToolCall('SendAgent', { runId, message: 'Continue', wait: false })]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' })]),
+        fauxResponse('Done')
+      ]
+    })
+    const session = await createAgentSession({
+      ...workspacePreset,
+      cwd,
+      discoverGuidance: false,
+      discoverSkills: false,
+      provider: parent,
+      approval: 'auto-approve',
+      operations: {
+        read: {
+          async readWindow() {
+            await resumed.promise
+            return { text: 'read while waiting', linesReturned: 1, hasMore: false }
+          }
+        }
+      },
+      subagents: {
+        createRunId: () => runId,
+        // Separate settlements can share a millisecond.
+        now: () => 1_000,
+        provider: makeCustomProvider(async (input) => {
+          await release.promise
+          return worker.stream(input)
+        }),
+        eventSink: {
+          emit(event) {
+            if (event.type === 'run_snapshot' && event.run.summary === 'RESUMED_FINDING') {
+              resumed.resolve()
+            }
+          }
+        }
+      }
+    })
+    try {
+      await session.prompt('Wait for the first result and resume in the background')
+      const requests = parent.getState().requests
+      const afterWait = requests[2]?.messages ?? []
+      expect(JSON.stringify(afterWait.filter((message) => message.role === 'tool'))).toContain(
+        'FIRST_FINDING'
+      )
+      expect(JSON.stringify(afterWait)).not.toContain('[Background subagent settled:')
+      const lastRequest = JSON.stringify(requests.at(-1)?.messages)
+      expect(lastRequest.match(/FIRST_FINDING/g)).toHaveLength(1)
+      expect(lastRequest.match(/RESUMED_FINDING/g)).toHaveLength(1)
+    } finally {
+      await session.dispose()
+    }
+  })
+
   it('user compacts parent session when a subagent already ran, then SendAgent still resumes the subagent with full persisted history', async () => {
     const cwd = await createTemporaryWorkspace('mico-subagent-compact-persist-')
     let capturedRunId = ''
@@ -286,7 +362,7 @@ describe('runtime multi-agent orchestration wiring', () => {
     }
   })
 
-  it('user aborts a foreground turn when a background subagent runs, then foreground wait cancels while background worker survives', async () => {
+  it('user cancels a wait when a worker is active, then its report survives a failed parent request', async () => {
     const cwd = await createTemporaryWorkspace('mico-subagent-abort-survive-')
     const bgStarted = Promise.withResolvers<void>()
     const bgRelease = Promise.withResolvers<void>()
@@ -329,7 +405,10 @@ describe('runtime multi-agent orchestration wiring', () => {
           return fauxResponse([
             fauxToolCall('WaitAgents', { runIds: [bgCompletedRunId] }, 'wait-bg-1')
           ])
-        }
+        },
+        fauxError(new Error('Provider unavailable')),
+        fauxResponse('Report received'),
+        fauxResponse('Next turn')
       ]
     })
 
@@ -338,6 +417,7 @@ describe('runtime multi-agent orchestration wiring', () => {
     const agent = new CodingAgent({
       runtime: store,
       models: createTestModels(parentProvider),
+      maxAttempts: 1,
       getTitleOptions: () => ({ enabled: false, instructions: '' }),
       requestApproval: async () => true,
       toolProfile: 'full',
@@ -397,6 +477,15 @@ describe('runtime multi-agent orchestration wiring', () => {
       await bgSettledAfterCancel.promise
       const runs = await agent.listSubagentRuns(created.id)
       expect(runs.find((run) => run.runId === bgCompletedRunId)?.state).toBe('completed')
+
+      await runAgentTurn(agent, created.id, 'req-fail', 'Check background report')
+      await runAgentTurn(agent, created.id, 'req-retry', 'Try again')
+      await runAgentTurn(agent, created.id, 'req-next', 'Continue')
+      const requests = parentProvider.getState().requests
+      expect(requests).toHaveLength(5)
+      expect(JSON.stringify(requests[2]?.messages)).toContain('SURVIVED_CANCEL')
+      expect(JSON.stringify(requests[3]?.messages)).toContain('SURVIVED_CANCEL')
+      expect(JSON.stringify(requests[4]?.messages)).not.toContain('SURVIVED_CANCEL')
     } finally {
       unsub()
       await agent.drain()

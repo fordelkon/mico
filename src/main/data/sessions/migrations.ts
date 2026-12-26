@@ -12,6 +12,7 @@ type SessionMigrationId =
   | '0008_subagent_runs_and_events'
   | '0009_code_mode_store_and_replay'
   | '0010_turbo_approval'
+  | '0011_subagent_notices'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -1372,6 +1373,22 @@ const sessionMigrations: readonly SessionMigration[] = [
         CHECK(approval_mode IN ('plan', 'ask', 'auto', 'turbo', 'dont-ask'));
       UPDATE subagent_runs SET approval_mode = previous_mode WHERE previous_mode NOT IN ('ask', 'accept-edits');
       ALTER TABLE subagent_runs DROP COLUMN previous_mode;
+    `
+  },
+  {
+    id: '0011_subagent_notices',
+    // Historical runs lack reliable background/foreground identity. Never backfill them.
+    sql: `
+      CREATE TABLE subagent_notices (
+        settlement_key TEXT PRIMARY KEY NOT NULL,
+        subagent_run_id TEXT NOT NULL REFERENCES subagent_runs(id) ON DELETE CASCADE,
+        policy_key TEXT NOT NULL,
+        notice TEXT,
+        created_tx INTEGER NOT NULL,
+        delivered_by TEXT
+      );
+      CREATE INDEX subagent_notices_unread
+        ON subagent_notices(subagent_run_id, policy_key) WHERE delivered_by IS NULL;
     `
   }
 ]

@@ -54,7 +54,8 @@ export {
   createSpawnAgentTool,
   createStopAgentTool,
   createSubagentTools,
-  createWaitAgentsTool
+  createWaitAgentsTool,
+  subagentSettlementKey
 } from './tools'
 export {
   DEFAULT_COMPACTION_MIN_REMAINING_STEPS,
