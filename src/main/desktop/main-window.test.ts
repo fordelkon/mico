@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
-import type { BrowserWindowConstructorOptions, HandlerDetails } from 'electron'
+import type { BrowserWindowConstructorOptions, HandlerDetails, Rectangle } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
 import { MainWindow, type NativeMainWindow, type NativeWindowWebContents } from './main-window'
@@ -17,11 +17,24 @@ function createHandlerDetails(url: string): HandlerDetails {
   }
 }
 
-function createFakeMainWindowFixture(isPackaged = true) {
+const DEFAULT_TEST_WORK_AREA: Rectangle = {
+  x: 0,
+  y: 33,
+  width: 1470,
+  height: 865
+}
+
+function createFakeMainWindowFixture(
+  options: { isPackaged?: boolean; workArea?: Rectangle | undefined } = {}
+) {
+  const isPackaged = options.isPackaged ?? true
+  const hasExplicitWorkArea = 'workArea' in options
+  const workArea = hasExplicitWorkArea ? options.workArea : DEFAULT_TEST_WORK_AREA
   const capturedOptions: BrowserWindowConstructorOptions[] = []
   let windowOpenHandler: WindowOpenHandler | undefined
   const webContentsEmitter = new EventEmitter()
   const windowEmitter = new EventEmitter()
+  const presentationOrder: string[] = []
 
   const webContents: NativeWindowWebContents = {
     id: 1,
@@ -41,6 +54,13 @@ function createFakeMainWindowFixture(isPackaged = true) {
     }
   }
 
+  const maximize = vi.fn<() => void>(() => {
+    presentationOrder.push('maximize')
+  })
+  const show = vi.fn<() => void>(() => {
+    presentationOrder.push('show')
+  })
+
   const nativeWindow: NativeMainWindow = {
     webContents,
     close: vi.fn<() => void>(),
@@ -50,12 +70,13 @@ function createFakeMainWindowFixture(isPackaged = true) {
     isMinimized: vi.fn<() => boolean>(() => false),
     loadFile: vi.fn<(filePath: string) => Promise<void>>(async () => undefined),
     loadURL: vi.fn<(url: string) => Promise<void>>(async () => undefined),
+    maximize,
     on(event: string, listener: (event: { preventDefault: () => void }) => void) {
       windowEmitter.on(event, listener)
     },
     restore: vi.fn<() => void>(),
     setWindowButtonVisibility: vi.fn<(visible: boolean) => void>(),
-    show: vi.fn<() => void>()
+    show
   }
 
   const openExternal = vi.fn<(url: string) => Promise<void>>(async () => undefined)
@@ -66,10 +87,11 @@ function createFakeMainWindowFixture(isPackaged = true) {
       getInitialBackgroundColor: () => '#262624'
     },
     {
-      createBrowserWindow: (options) => {
-        capturedOptions.push(options)
+      createBrowserWindow: (windowOptions) => {
+        capturedOptions.push(windowOptions)
         return nativeWindow
       },
+      getDisplayWorkArea: () => workArea,
       isPackaged: () => isPackaged,
       openExternal
     }
@@ -79,9 +101,13 @@ function createFakeMainWindowFixture(isPackaged = true) {
   return {
     capturedOptions,
     mainWindow,
+    maximize,
     nativeWindow,
     openExternal,
+    presentationOrder,
+    show,
     webContentsEmitter,
+    windowEmitter,
     invokeWindowOpen(url: string) {
       if (!windowOpenHandler) throw new Error('MainWindow did not register a window open handler.')
       return windowOpenHandler(createHandlerDetails(url))
@@ -163,4 +189,66 @@ describe('MainWindow security hardening', () => {
 
     expect(event.preventDefault).toHaveBeenCalledOnce()
   })
+})
+
+describe('MainWindow startup sizing', () => {
+  it('user opens the app when the window is ready to show, then it maximizes to fill the active display before showing', () => {
+    const fixture = createFakeMainWindowFixture({
+      workArea: { x: 1440, y: 25, width: 2560, height: 1415 }
+    })
+
+    expect(fixture.capturedOptions[0]).toMatchObject({
+      x: 2220,
+      y: 332,
+      width: 1000,
+      height: 800,
+      minWidth: 1000,
+      minHeight: 800,
+      show: false
+    })
+    expect(fixture.maximize).not.toHaveBeenCalled()
+    expect(fixture.show).not.toHaveBeenCalled()
+
+    fixture.windowEmitter.emit('ready-to-show')
+
+    expect(fixture.presentationOrder).toEqual(['maximize', 'show'])
+  })
+
+  it('user launches the app on a compact display when the work area is smaller than default bounds, then bounds fit the screen', () => {
+    const fixture = createFakeMainWindowFixture({
+      workArea: { x: 0, y: 24, width: 960, height: 720 }
+    })
+
+    expect(fixture.capturedOptions[0]).toMatchObject({
+      x: 0,
+      y: 24,
+      width: 960,
+      height: 720,
+      minWidth: 960,
+      minHeight: 720
+    })
+  })
+
+  it.each([
+    { label: 'unavailable', workArea: undefined },
+    { label: 'empty', workArea: { x: 0, y: 0, width: 0, height: 0 } }
+  ])(
+    'user launches the app when display work area is $label, then default restored bounds are used and the window still maximizes',
+    ({ workArea }) => {
+      const fixture = createFakeMainWindowFixture({ workArea })
+
+      expect(fixture.capturedOptions[0]).toMatchObject({
+        width: 1000,
+        height: 800,
+        minWidth: 1000,
+        minHeight: 800
+      })
+      expect(fixture.capturedOptions[0]?.x).toBeUndefined()
+      expect(fixture.capturedOptions[0]?.y).toBeUndefined()
+
+      fixture.windowEmitter.emit('ready-to-show')
+
+      expect(fixture.presentationOrder).toEqual(['maximize', 'show'])
+    }
+  )
 })
