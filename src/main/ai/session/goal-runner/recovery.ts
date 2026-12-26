@@ -35,7 +35,8 @@ function queryGoalChildRun(
            MAX(0, CASE WHEN r.status = 'interrupted'
              THEN COALESCE((SELECT MAX(m.created_at) FROM model_steps m WHERE m.run_id = r.id), r.request_started_at, r.started_at)
              ELSE r.finished_at END - r.started_at) AS durationMs,
-           (SELECT COUNT(*) FROM model_steps m WHERE m.run_id = r.id AND m.source_kind = 'model_step') AS stepsUsed
+           (SELECT COUNT(*) FROM model_steps m WHERE m.run_id = r.id AND m.source_kind = 'model_step')
+           + COALESCE((SELECT SUM(s.steps_used) FROM subagent_runs s WHERE s.parent_run_id = r.id), 0) AS stepsUsed
        FROM runs r WHERE r.session_id = ? AND r.branch_id = ? AND r.request_id = ?
          AND r.finished_at IS NOT NULL`
     )

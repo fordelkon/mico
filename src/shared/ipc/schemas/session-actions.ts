@@ -26,7 +26,8 @@ const SessionActionSchema = z.discriminatedUnion('action', [
     prompt: content,
     check: z.string().trim().min(1).max(160)
   }),
-  z.strictObject({ ...branch, action: z.enum(['pause', 'resume', 'cancel', 'run', 'stop']), id })
+  z.strictObject({ ...branch, action: z.literal('run'), id, continuous: z.boolean().optional() }),
+  z.strictObject({ ...branch, action: z.enum(['pause', 'resume', 'cancel', 'stop']), id })
 ])
 
 const SessionOverviewSchema = z.strictObject({

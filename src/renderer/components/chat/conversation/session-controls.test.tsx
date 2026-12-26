@@ -34,6 +34,23 @@ const overview: SessionOverview = {
 }
 
 describe('Session controls', () => {
+  it('user chooses Auto run when viewing a goal, then this run requests bounded continuation', async () => {
+    const user = userEvent.setup()
+    const manage = vi.fn<SessionsAPI['manage']>(async () => overview)
+    stubWindowApi({ sessions: { manage } })
+    render(<SessionControls sessionId={sessionId} busy={false} />)
+    await user.click(screen.getByRole('button', { name: 'Session controls' }))
+    await user.click(await screen.findByRole('tab', { name: 'Goals' }))
+    await user.click(screen.getByRole('button', { name: 'Auto run' }))
+    expect(manage).toHaveBeenLastCalledWith({
+      sessionId,
+      branchId: 'main',
+      action: 'run',
+      id: goal.id,
+      continuous: true
+    })
+  })
+
   it('user opens an empty branch when drafting a fork, then the first message requirement is visible', async () => {
     const user = userEvent.setup()
     stubWindowApi({ sessions: { manage: async () => overview } })

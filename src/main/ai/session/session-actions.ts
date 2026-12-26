@@ -6,7 +6,10 @@ import { runResearchGoal } from './research-goal'
 const REPORT_GOAL = 'Report contains: '
 
 class SessionActions {
-  private readonly running = new Map<string, { id: string; controller: AbortController }>()
+  private readonly running = new Map<
+    string,
+    { id: string; controller: AbortController; continuous: boolean }
+  >()
 
   constructor(
     private readonly runtime: SqliteSessionStore,
@@ -18,6 +21,7 @@ class SessionActions {
     const running = this.running.get(sessionId)
     const goal = running && this.runtime.goalRunner.getGoal(running.id)
     return {
+      continuous: running?.continuous === true,
       steps: goal ? Math.max(1, goal.budget.maxTotalSteps - goal.spentSteps) : 12,
       duration: goal ? Math.max(1, goal.budget.maxWallClockMs - goal.spentDurationMs) : 180000
     }
@@ -176,10 +180,11 @@ class SessionActions {
           if (goal.status !== 'active')
             throw new Error('Resume this goal before running another attempt.')
           const controller = new AbortController()
-          this.running.set(sessionId, { id: goal.id, controller })
+          const continuous = request.continuous === true
+          this.running.set(sessionId, { id: goal.id, controller, continuous })
           this.readOnly.add(sessionId)
           try {
-            await runResearchGoal(runtime, this.agent, goal.id, controller.signal)
+            await runResearchGoal(runtime, this.agent, goal.id, controller.signal, continuous)
           } finally {
             this.running.delete(sessionId)
             this.readOnly.delete(sessionId)

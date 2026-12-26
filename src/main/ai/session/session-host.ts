@@ -76,7 +76,8 @@ import {
   buildDeniedReadPaths,
   buildSubagentPolicy,
   buildWorkerSandboxPolicy,
-  createAgentPolicy
+  createAgentPolicy,
+  reportWorkers
 } from './agent-policy'
 import { ToolApprovals } from './approvals'
 import type { AuthorizationLedger } from './authorization-ledger'
@@ -644,6 +645,12 @@ class SessionHost {
         if (isScheduledReadonly) {
           const remaining = this.sessionActions.remaining(sessionId)
           const reads = ['Read', 'Grep', 'Glob', 'ReadToolResult', 'SearchMemory']
+          const maxSteps = Math.min(base.maxSteps ?? 12, 12, remaining.steps)
+          const maxDurationMs = Math.min(base.maxDurationMs ?? 180000, 180000, remaining.duration)
+          const subagents = remaining.continuous
+            ? reportWorkers(settings, remaining.steps - maxSteps, maxDurationMs)
+            : { enabled: false }
+          if (subagents.enabled) reads.push('SpawnAgent')
           return {
             ...base,
             allowAutoApprovalClassifier: false,
@@ -654,16 +661,16 @@ class SessionHost {
               (name) => !base.onlyBuiltInTools || base.onlyBuiltInTools.includes(name)
             ),
             codeMode: { loadout: 'off' },
-            subagents: { enabled: false },
+            subagents,
             delegateTask: undefined,
-            disableResearch: true,
+            disableResearch: !subagents.enabled,
             classifyPermission: undefined,
             classifyPermissionTimeoutMs: undefined,
             autoAllowSafeCommands: false,
             protectSensitiveReads: true,
             blockDangerousCommands: true,
-            maxSteps: Math.min(base.maxSteps ?? 12, 12, remaining.steps),
-            maxDurationMs: Math.min(base.maxDurationMs ?? 180000, 180000, remaining.duration)
+            maxSteps,
+            maxDurationMs
           }
         }
         if (roles.some((role) => role.model)) {

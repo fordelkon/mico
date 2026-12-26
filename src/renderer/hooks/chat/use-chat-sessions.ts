@@ -203,7 +203,7 @@ function useChatSessions(): ChatSessionsStore {
           conversationId: conversation.id,
           message: recovery.blockedReason ?? recovery.failure.message,
           canRetry: recovery.canRetry,
-          needsToolReview: !recovery.canRetry,
+          needsToolReview: !recovery.canRetry && recovery.retryVia !== 'goals',
           failureCode: recovery.failure.code
         })
       return toSessionView(session)

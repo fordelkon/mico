@@ -182,7 +182,8 @@ class CompactionRepo {
       this.deps.runs.assertIdle(input.sessionId)
       this.assertCompactionFencing(input.sessionId)
       const recovery = this.deps.runs.getRecovery(input.sessionId)
-      if (recovery && !recovery.canRetry) throw new Error(recovery.blockedReason)
+      if (recovery && !recovery.canRetry && recovery.retryVia !== 'goals')
+        throw new Error(recovery.blockedReason)
       return { checkpointEventId: this.deps.eventLog.checkpoints.accept(input.sessionId, payload) }
     })
   }

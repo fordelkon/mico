@@ -100,7 +100,7 @@ async function reconcileSessionRecovery(
         conversationId,
         message: persisted.recovery.blockedReason ?? persisted.recovery.failure.message,
         canRetry: persisted.recovery.canRetry,
-        needsToolReview: !persisted.recovery.canRetry,
+        needsToolReview: !persisted.recovery.canRetry && persisted.recovery.retryVia !== 'goals',
         failureCode: persisted.recovery.failure.code
       })
     else if (admissionError)

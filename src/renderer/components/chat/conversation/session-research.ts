@@ -1,9 +1,9 @@
 import { desktopApi } from '@renderer/api'
-import type { SessionOverview } from '@shared/ipc/schemas/session-actions'
+import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session-actions'
 import * as React from 'react'
 
 type ResearchRun = {
-  request: { sessionId: string; branchId: string; action: 'run'; id: string }
+  request: Extract<SessionAction, { action: 'run' }>
   result: Promise<SessionOverview>
 }
 

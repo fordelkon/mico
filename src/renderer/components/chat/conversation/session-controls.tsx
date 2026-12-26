@@ -62,7 +62,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
     setConfirm(undefined)
     try {
       const next = await (request.action === 'run'
-        ? runSessionResearch({ ...request, action: 'run' })
+        ? runSessionResearch(request)
         : desktopApi.sessions.manage(request))
       setSnapshot(next)
       switch (request.action) {
@@ -244,7 +244,9 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
             {runningGoal && pending?.action !== 'read' && (
               <div className="flex shrink-0 items-center gap-2 text-xs text-text-secondary">
                 <span className="min-w-0 flex-1" role="status">
-                  Research in progress…
+                  {research?.request.continuous
+                    ? 'Automatic research in progress…'
+                    : 'Research in progress…'}
                 </span>
                 {!pending && (
                   <Button
@@ -391,8 +393,10 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
               </TabsContent>
               <TabsContent value="goals">
                 <p className={hint}>
-                  Run one read-only research turn at a time with the current model. Each run uses
-                  model tokens. The check only tests whether the answer contains the required text.
+                  Research is read-only. Auto run retries missing text within turn, step and time
+                  limits. With delegation enabled it can use up to two helpers per turn even if
+                  automatic delegation in chat is off. Each call may incur charges. The check only
+                  confirms text.
                 </p>
                 <div className="my-3 space-y-2">
                   <Textarea
@@ -432,13 +436,30 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                     {!['cancelled', 'completed', 'failed'].includes(goal.status) && (
                       <div className={inline}>
                         {goal.status === 'active' && (
-                          <Button
-                            size="xs"
-                            disabled={disabled}
-                            onClick={() => void send({ ...branch, action: 'run', id: goal.id })}
-                          >
-                            Run once
-                          </Button>
+                          <>
+                            <Button
+                              size="xs"
+                              disabled={disabled}
+                              onClick={() => void send({ ...branch, action: 'run', id: goal.id })}
+                            >
+                              Run once
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={disabled}
+                              onClick={() =>
+                                void send({
+                                  ...branch,
+                                  action: 'run',
+                                  id: goal.id,
+                                  continuous: true
+                                })
+                              }
+                            >
+                              Auto run
+                            </Button>
+                          </>
                         )}
                         <Button
                           size="xs"

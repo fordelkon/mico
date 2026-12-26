@@ -56,6 +56,7 @@ type SessionRecovery = {
   status: SessionRecoveryStatus
   failure: TurnFailure
   canRetry: boolean
+  retryVia?: 'goals'
   blockedReason?: string
 }
 

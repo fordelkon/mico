@@ -17,6 +17,7 @@ import type { SessionSteering } from './journal/steering'
 import type { SessionToolJournal } from './journal/tool-journal'
 import { type VisibleMessage, visibleMessage } from './journal/transcript'
 import type { SessionFollowUps } from './follow-ups'
+import { DEFAULT_BRANCH_ID, goalRequestId } from './goal-runner/types'
 
 const DEFAULT_RUN_LEASE_TTL_MS = 24 * 60 * 60_000
 
@@ -483,19 +484,41 @@ class SessionRuns {
     return this.eventLog.getExecutionProfile(this.assertRetrySource(sessionId, retryRunId).id)
   }
 
+  private belongsToGoal(run: RunRow): boolean {
+    // A crash can leave the attempt without a run ID until goal recovery links it.
+    const attempts = this.dependencies.database.connection
+      .prepare<[string, string, string], { id: string; run_id: string | null }>(
+        `SELECT a.id, a.run_id FROM goals g JOIN goal_attempts a ON a.goal_id = g.id
+         WHERE g.session_id = ? AND g.branch_id = ?
+           AND (a.run_id = ? OR (a.run_id IS NULL AND a.status = 'running'))`
+      )
+      .all(run.session_id, run.branch_id ?? DEFAULT_BRANCH_ID, run.id)
+    return attempts.some(
+      (attempt) => attempt.run_id === run.id || goalRequestId(attempt.id) === run.request_id
+    )
+  }
+
   getRecovery(sessionId: string): SessionRecovery | null {
     const row = this.eventLog.findLatestRunByStartOrder(sessionId)
     if (!row || (row.status !== 'failed' && row.status !== 'interrupted')) return null
     const unknown = this.journal.hasUnknown(row.turn_id)
     if (!unknown) this.journal.verifyTurnSettlementDigests(row.turn_id)
-    return SessionRecoverySchema.parse({
+    const recovery: SessionRecovery = {
       runId: row.id,
       turnId: row.turn_id,
       status: row.status,
       failure: row.failure_json ? JSON.parse(row.failure_json) : interruptedFailure,
-      canRetry: !unknown,
-      blockedReason: unknown ? UNKNOWN_TOOL_OUTCOME_MESSAGE : undefined
-    })
+      canRetry: !unknown
+    }
+    if (unknown) {
+      recovery.blockedReason = UNKNOWN_TOOL_OUTCOME_MESSAGE
+    } else if (this.belongsToGoal(row)) {
+      recovery.canRetry = false
+      recovery.retryVia = 'goals'
+      recovery.blockedReason =
+        'Open Session controls and run this report again from Goals to keep its read-only limits.'
+    }
+    return SessionRecoverySchema.parse(recovery)
   }
 
   private assertRetrySource(sessionId: string, retryRunId?: string): RunRow {

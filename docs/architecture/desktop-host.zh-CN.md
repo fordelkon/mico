@@ -100,7 +100,7 @@ flowchart LR
 
 - **Branches** 要求跟进队列为空且已核对所有未知工具结果。分叉还要求当前会话末尾与请求一致，且没有待恢复的轮次。切换时清除运行时缓存。各分支共享工作区文件。
 - **Plan** 支持添加、替换或撤销约束，以及撤销已记录的折叠。
-- **Goals** 每次手动启动一次只读研究。回执仅验证报告中的指定文字。重启恢复不会请求新的模型步骤。
+- **Goals** 中的 **Run once** 发起一次只读报告。**Auto run** 在最终报告缺少指定文字时有限续跑。每次模型调用都可能产生费用，回执只证明报告含有指定文字。用户停止、执行出错、工具结果未知或达到预算上限时停止。验收器抛错时仅重试同一检查，最多重试两次，仍不可用则暂停。重启不会自动请求模型。研究失败或中断后，先核对未知工具结果，再从 Goals 重跑。
 - **Permissions** 最多显示最近 100 条决策及脱敏理由。关闭中断提醒会取消待审批请求。重试需要重新授权。
 
 ### 隔离范围与审批
@@ -110,7 +110,7 @@ flowchart LR
 - **Auto Mode & Classifier** 可设置首阶段快速模型、审批模型、规则、超时与拒绝次数限制。分类器开关默认关闭。选择 **Auto** 后，符合条件的操作仍可能调用审批模型并产生费用。模型可能收到保留的用户指令、近期决策和操作上下文。[权限策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)逐项判断。普通命令要获得直接自动批准，需有生效的操作系统隔离并限制网络访问。
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) 控制隔离不可用时的处理方式及网络策略（Deny all、Allowlist only 或 Unrestricted）。`approvals.getContainmentStatus` 报告实际后端和降级原因。单凭选定的工作区模式无法证明内核隔离已生效。
 - [审批卡片](../../src/renderer/components/chat/conversation/tools/tool-permission-card.tsx)提供单次决策，若有建议还可按作用域授权。[Approval grants](../../src/renderer/components/settings/agents/permissions-grants-section.tsx) 列出已保存的权限，支持通过[授权状态仓库](../../src/renderer/stores/approval-grants-store.ts)单独或批量撤销。
-- 只读研究目标和[定时运行](../../src/main/desktop/task-scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode 和委派，跳过模型审批。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。定时任务页订阅当前运行的任务 ID。运行期间暂时禁止手动发起其他只读任务，仍可发送提醒。
+- 只读研究目标和[定时运行](../../src/main/desktop/task-scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode，跳过模型审批。定时任务和 Run once 禁用委派。工具访问为默认模式且启用委派时，Auto run 每次尝试可用当前模型启动最多两个隔离的前台只读助手。目标合计主代理和助手的步数，按轮数、步数、活跃时间和连续失败次数限额。报告驱动未上报金额，通用美元上限无法限制报告费用。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。定时任务页订阅当前运行的任务 ID。运行期间暂时禁止手动发起其他只读任务，仍可发送提醒。
 
 ## 渲染端聊天与输入框
 

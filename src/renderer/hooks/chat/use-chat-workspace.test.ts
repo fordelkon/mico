@@ -2004,6 +2004,33 @@ describe('useChatWorkspaceState', () => {
     expect(result.current.responses.response.status).not.toBe('error')
   })
 
+  it('user reopens a failed goal when no tools need reconciliation, then chat offers neither retry nor tool review', async () => {
+    const { result } = renderWorkspaceState((api) => {
+      const load = api.sessions.load
+      api.sessions.load = async (id) => ({
+        ...(await load(id)),
+        recovery: {
+          runId: 'failed-goal',
+          turnId: 'turn',
+          status: 'failed',
+          failure: { code: 'provider_error', message: 'Offline' },
+          canRetry: false,
+          retryVia: 'goals',
+          blockedReason: 'Run this report from Goals.'
+        }
+      })
+    })
+    act(() => result.current.session.selectConversation('session-1'))
+    await waitFor(() =>
+      expect(result.current.responses.response).toMatchObject({
+        status: 'error',
+        message: 'Run this report from Goals.'
+      })
+    )
+    expect(result.current.responses.canRetry).toBe(false)
+    expect(result.current.responses.toolRecovery).toBeUndefined()
+  })
+
   it('user reopens a failed conversation when the turn fails again, then the failure kind stays named', async () => {
     const { api, result } = renderWorkspaceState()
 

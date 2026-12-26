@@ -62,6 +62,7 @@ const SessionRecoverySchema = z.object({
   status: z.enum(SESSION_RECOVERY_STATUSES),
   failure: TurnFailureSchema,
   canRetry: z.boolean(),
+  retryVia: z.literal('goals').optional(),
   blockedReason: z.string().optional()
 }) satisfies z.ZodType<SessionRecovery>
 
