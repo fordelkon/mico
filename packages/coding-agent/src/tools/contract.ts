@@ -28,6 +28,7 @@ type ToolExecutionContext = {
   toolCallId: string
   cwd: string
   signal: AbortSignal
+  readonly deniedReadPaths?: readonly string[]
   /**
    * Observes output while the tool is still running. Tool completion remains the
    * authoritative, persisted trace; consumers must tolerate dropped deltas.

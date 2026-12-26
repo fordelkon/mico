@@ -152,6 +152,13 @@ type SearchToolOptions = {
   deniedReadPaths?: readonly string[]
 }
 
+function searchDenials(options: SearchToolOptions, context: ToolExecutionContext) {
+  if (!context.deniedReadPaths?.length) return options.deniedReadPaths
+  if (!options.deniedReadPaths?.length || context.deniedReadPaths === options.deniedReadPaths)
+    return context.deniedReadPaths
+  return [...new Set([...options.deniedReadPaths, ...context.deniedReadPaths])]
+}
+
 async function resolveSearchTarget(
   path: string | undefined,
   context: ToolExecutionContext,
@@ -340,21 +347,18 @@ function createGlobTool(options: SearchToolOptions = {}): AgentTool<GlobInput, G
     operation: ({ path }) =>
       path !== undefined ? { kind: 'file-read', path } : { kind: 'read-only' },
     async execute({ pattern, path }, context) {
-      const { resolved, target } = await resolveSearchTarget(path, context, options.deniedReadPaths)
+      const deniedReadPaths = searchDenials(options, context)
+      const { resolved, target } = await resolveSearchTarget(path, context, deniedReadPaths)
       if (!(await operations.isDirectory(resolved)))
         throw new Error('Glob path must be a directory. Use Grep or Read for a file.')
       const args = ['--files', '--sortr', 'modified', '--glob', pattern]
-      const deniedGlobs = await buildDeniedReadExcludeGlobs(
-        context.cwd,
-        resolved,
-        options.deniedReadPaths
-      )
+      const deniedGlobs = await buildDeniedReadExcludeGlobs(context.cwd, resolved, deniedReadPaths)
       for (const excludeGlob of deniedGlobs) {
         args.push('--glob', excludeGlob)
       }
       args.push('--', target)
       const rawFiles = await operations.runRipgrep(args, context.cwd, context.signal)
-      const files = await filterDeniedGlobFiles(rawFiles, context.cwd, options.deniedReadPaths)
+      const files = await filterDeniedGlobFiles(rawFiles, context.cwd, deniedReadPaths)
       const visible = files
         .slice(0, 200)
         .map((file) => file.split(sep).join('/').replace(/^\.\//, ''))
@@ -424,14 +428,13 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput, G
       if (input.glob !== undefined) args.push('--glob', input.glob)
       if (input.type !== undefined) args.push('--type', input.type)
 
+      const deniedReadPaths = searchDenials(options, context)
       const { resolved, target: targetPath } = await resolveSearchTarget(
         input.path,
         context,
-        options.deniedReadPaths
+        deniedReadPaths
       )
-      const needsDirectoryCheck = Boolean(
-        options.protectSensitiveReads || options.deniedReadPaths?.length
-      )
+      const needsDirectoryCheck = Boolean(options.protectSensitiveReads || deniedReadPaths?.length)
       const isDirectoryTarget = needsDirectoryCheck
         ? input.path === undefined || (await operations.isDirectory(resolved))
         : false
@@ -444,11 +447,11 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput, G
           args.push('--glob', excludeGlob)
         }
       }
-      if (isDirectoryTarget && options.deniedReadPaths?.length) {
+      if (isDirectoryTarget && deniedReadPaths?.length) {
         const deniedGlobs = await buildDeniedReadExcludeGlobs(
           context.cwd,
           resolved,
-          options.deniedReadPaths
+          deniedReadPaths
         )
         for (const excludeGlob of deniedGlobs) {
           args.push('--glob', excludeGlob)
@@ -463,7 +466,7 @@ function createGrepTool(options: SearchToolOptions = {}): AgentTool<GrepInput, G
         mode,
         lineNumbersEnabled,
         excludeSensitive,
-        isDirectoryTarget ? options.deniedReadPaths : undefined
+        isDirectoryTarget ? deniedReadPaths : undefined
       )
       const normalizedLines = filteredLines.map((line) =>
         mode === 'content' ? truncateLine(line, MAX_GREP_LINE_CHARS) : line

@@ -302,9 +302,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       options.parentRegistry.approvalMode,
       options.parentApprovalMode
     )
-    this.#parentSandboxMode = attenuateSandboxMode(
+    const parentSandboxMode = attenuateSandboxMode(
       options.parentRegistry.sandboxPosture?.mode ?? 'workspace-write',
       options.parentSandboxMode
+    )
+    this.#parentSandboxMode = attenuateSandboxMode(
+      parentSandboxMode,
+      attenuateSandboxMode('workspace-write', options.worktreeBash?.sandboxMode)
     )
     this.#cacheRetention = options.cacheRetention ?? 'short'
     this.#textGeneration = options.textGeneration ?? new TextGeneration()
@@ -1702,7 +1706,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const sharedPrefixKey = `${this.#options.sessionId}:subagent:${params.profile.id}`
 
     const buildNestedTools = (
-      childRegistryCwd: string | undefined
+      childRegistryCwd: string | undefined,
+      parentRegistry = this.#options.parentRegistry
     ): readonly RegisteredAgentTool[] | undefined => {
       if (
         !params.childCanDelegate ||
@@ -1714,13 +1719,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       const nestedMaxDepth = Math.min(this.#effectiveMaxDepth, params.profile.canDelegate.maxDepth)
       const nestedParentRegistry =
         childRegistryCwd !== undefined
-          ? this.#options.parentRegistry.createAttenuatedChild(params.allowedTools, {
+          ? parentRegistry.createAttenuatedChild(params.allowedTools, {
               cwd: childRegistryCwd,
               approvalMode: params.effectiveApprovalMode,
               sandboxMode: params.effectiveSandboxMode,
               dontAsk: this.#options.dontAsk
             })
-          : this.#options.parentRegistry.createAttenuatedChild(params.allowedTools, {
+          : parentRegistry.createAttenuatedChild(params.allowedTools, {
               approvalMode: params.effectiveApprovalMode,
               sandboxMode: params.effectiveSandboxMode,
               dontAsk: this.#options.dontAsk
@@ -1777,7 +1782,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             verifyCommand: params.verifyCommand,
             worktreePool: this.#options.worktreePool,
             fileLeases: this.#treeState.fileLeases,
-            worktreeBash: this.#options.worktreeBash,
+            worktreeBash: {
+              ...this.#options.worktreeBash,
+              sandboxMode: params.effectiveSandboxMode,
+              deniedReadPaths: [
+                ...(this.#options.parentRegistry.deniedReadPaths ?? []),
+                ...(this.#options.worktreeBash?.deniedReadPaths ?? [])
+              ]
+            },
             patchOptions: this.#options.patchTransaction,
             authorizeTier1Manifests: this.#options.authorizeTier1Manifests,
             runStore: this.#runStore,
@@ -1807,21 +1819,30 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               writableInterceptors,
               toolOverrides
             }) => {
+              const parentRegistry = this.#options.parentRegistry.withAdditionalDeniedReadPaths(
+                worktreeLease.deniedReadPaths
+              )
+              const createChildRegistry = this.#options.createChildRegistry
               const childDispatcher = createParallelChildDispatcher({
                 runId: params.runId,
                 workerId: params.workerId,
                 profile: params.profile,
                 parentToolCallId: params.parentToolCallId,
                 delegationDepth: params.delegationDepth,
-                parentRegistry: this.#options.parentRegistry,
-                createChildRegistry: this.#options.createChildRegistry,
+                parentRegistry,
+                createChildRegistry: createChildRegistry
+                  ? (request) =>
+                      createChildRegistry(request).withAdditionalDeniedReadPaths(
+                        worktreeLease.deniedReadPaths
+                      )
+                  : undefined,
                 allowedTools: params.allowedTools,
                 approvalMode: params.effectiveApprovalMode,
                 sandboxMode: params.effectiveSandboxMode,
                 cwd: worktreeLease.worktreePath,
                 extraInterceptors: writableInterceptors,
                 toolOverrides,
-                nestedDelegationTools: buildNestedTools(worktreeLease.worktreePath),
+                nestedDelegationTools: buildNestedTools(worktreeLease.worktreePath, parentRegistry),
                 dontAsk: this.#options.dontAsk,
                 workerObservations,
                 parentObservations: this.#options.parentObservations,

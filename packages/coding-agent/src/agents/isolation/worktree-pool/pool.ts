@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
+import { prepareWorkspaceReadDenials } from '../../../workspace/fs/path-policy'
 import type { FileLeaseRegistry } from '../file-leases'
 import { executePatchTransaction } from '../patch-transaction/transaction'
 import type {
@@ -226,6 +227,12 @@ class WorktreePool {
       )
     }
 
+    const deniedReadPaths = [
+      ...new Set([...this.#deniedReadPaths, ...(options.deniedReadPaths ?? [])])
+    ]
+    const restrictions = deniedReadPaths.length
+      ? await prepareWorkspaceReadDenials(this.#mainCwd, deniedReadPaths)
+      : undefined
     await mkdir(this.#poolRootDir, { recursive: true })
     const entryId = `${sanitizeSegment(trimmedWorkerId)}-${randomUUID().slice(0, 8)}`
     const worktreeRoot = join(this.#poolRootDir, entryId)
@@ -237,7 +244,27 @@ class WorktreePool {
     let headSha: string | null = null
     let worktreePath = worktreeRoot
 
-    if (gitInfo !== null) {
+    if (
+      restrictions &&
+      (restrictions.relativePaths.length ||
+        (gitInfo && restrictions.appliesWithin(gitInfo.repoRoot)))
+    ) {
+      // A full Git checkout would materialize denied tracked files before filtering.
+      // Keep Git's ignore rules for the copy, and let .worktreeinclude opt in files separately.
+      let includedFiles: Set<string> | undefined
+      if (gitInfo) {
+        const listed = await runGit(
+          this.#gitExecutable,
+          ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+          { cwd: this.#mainCwd, env: buildHardenedGitEnv() }
+        )
+        includedFiles = new Set(listed.split('\0'))
+      }
+      await copyWorkspaceTree(this.#mainCwd, worktreeRoot, {
+        excludes: restrictions.excludes,
+        includedFiles
+      })
+    } else if (gitInfo !== null) {
       try {
         const env = buildHardenedGitEnv()
         await runGit(
@@ -266,14 +293,11 @@ class WorktreePool {
       await copyWorkspaceTree(this.#mainCwd, worktreeRoot)
     }
 
-    const deniedReadPaths = options.deniedReadPaths
-      ? [...this.#deniedReadPaths, ...options.deniedReadPaths]
-      : this.#deniedReadPaths
     const includeResult = await applyWorktreeInclude({
       mainCwd: this.#mainCwd,
       worktreePath,
-      backend,
-      repoRoot,
+      backend: gitInfo ? 'git-worktree' : backend,
+      repoRoot: gitInfo?.repoRoot ?? repoRoot,
       gitExecutable: this.#gitExecutable,
       deniedReadPaths
     })
@@ -314,6 +338,7 @@ class WorktreePool {
       baseFileHashes,
       keepAliveOnComplete: options.keepAliveOnComplete === true,
       state: 'active',
+      deniedReadPaths: [...new Set([...deniedReadPaths, ...(restrictions?.relativePaths ?? [])])],
       ownedPaths: options.ownedPaths !== undefined ? [...options.ownedPaths] : undefined,
       includedPaths: includeResult.copiedPaths.length > 0 ? includeResult.copiedPaths : undefined
     }

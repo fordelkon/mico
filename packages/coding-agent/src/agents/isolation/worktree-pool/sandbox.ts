@@ -243,7 +243,7 @@ function createWorktreeWorkerBashOperations(
   const resolvedWorktreePath = resolve(worktreePath)
   const sandbox: LocalBashSandboxMode = options.sandbox ?? 'auto'
   const denyNetwork = options.denyNetwork ?? true
-  const failClosed = options.failClosed ?? process.platform !== 'win32'
+  const failClosed = options.sandboxMode === 'read-only' || (options.failClosed ?? true)
 
   let preparedOpsPromise: Promise<PreparedWorktreeBashOperations> | undefined
 
@@ -282,6 +282,9 @@ function createWorktreeWorkerBashOperations(
 
   return {
     async exec(command, cwd, execOptions) {
+      if (options.sandboxMode === 'read-only' && sandbox === 'none') {
+        throw new Error('Read-only worker commands require an active OS sandbox.')
+      }
       const { canonicalWorktree, bashOps } = await getPrepared()
       const canonicalCwd = await canonicalizePathIfExists(cwd)
       if (!isContainedInDirectory(canonicalWorktree, canonicalCwd)) {

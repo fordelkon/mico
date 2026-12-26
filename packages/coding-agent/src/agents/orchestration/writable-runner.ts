@@ -123,6 +123,15 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
     // Re-use an existing worktree/lease if resuming a waiting_merge worker, else acquire fresh.
     const existingLease = input.worktreePool.get(workerId)
     if (existingLease !== undefined) {
+      if (
+        input.worktreeBash?.deniedReadPaths?.some(
+          (path) => !existingLease.deniedReadPaths?.includes(path)
+        )
+      ) {
+        throw new Error(
+          'Workspace read restrictions changed. Review the saved changes and start a new worker.'
+        )
+      }
       worktreeLease = existingLease
       if (input.fileLeases.getLeases(workerId).length === 0) {
         const leaseResult = input.fileLeases.tryAcquire(workerId, ownedPaths)
@@ -142,6 +151,7 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
 
       worktreeLease = await input.worktreePool.acquire(workerId, {
         keepAliveOnComplete: mergeMode === 'manual',
+        deniedReadPaths: input.worktreeBash?.deniedReadPaths,
         ownedPaths
       })
     }
@@ -185,10 +195,10 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
 
     const toolOverrides: RegisteredAgentTool[] = []
     if (input.allowedTools.includes('Bash')) {
-      const workerBashOps = createWorktreeWorkerBashOperations(
-        worktreeLease.worktreePath,
-        input.worktreeBash
-      )
+      const workerBashOps = createWorktreeWorkerBashOperations(worktreeLease.worktreePath, {
+        ...input.worktreeBash,
+        deniedReadPaths: worktreeLease.deniedReadPaths
+      })
       toolOverrides.push(registerTool(createBashTool({ operations: workerBashOps })))
     }
 

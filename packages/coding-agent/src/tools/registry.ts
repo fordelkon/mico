@@ -518,6 +518,22 @@ class ToolRegistry {
     return this.#cwd
   }
 
+  get deniedReadPaths(): readonly string[] | undefined {
+    return this.#options.deniedReadPaths
+  }
+
+  /** Keep inherited restrictions when attaching the worker's relocated path denials. */
+  withAdditionalDeniedReadPaths(paths: readonly string[] | undefined): ToolRegistry {
+    if (!paths?.length) return this
+    const deniedReadPaths = [...new Set([...(this.deniedReadPaths ?? []), ...paths])]
+    return new ToolRegistry(
+      this.#cwd,
+      [...this.#tools.values()],
+      { ...this.#options, deniedReadPaths },
+      this.#classifierDenials
+    )
+  }
+
   get approvalMode(): ApprovalMode {
     return resolveApprovalMode(this.#options)
   }
@@ -630,6 +646,7 @@ class ToolRegistry {
       prepared = await tool.prepare(snapshot.input, {
         toolCallId: snapshot.toolCallId,
         cwd: this.#cwd,
+        deniedReadPaths: this.#options.deniedReadPaths,
         signal
       })
     } catch (error) {
@@ -1176,6 +1193,7 @@ class ToolRegistry {
     const prepareContext = {
       toolCallId: snapshot.toolCallId,
       cwd: this.#cwd,
+      deniedReadPaths: this.#options.deniedReadPaths,
       signal,
       onOutputDelta: (delta: { stream: 'stdout' | 'stderr' | 'preview'; delta: string }) => {
         for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)

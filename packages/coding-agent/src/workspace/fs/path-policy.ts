@@ -280,6 +280,42 @@ async function resolveDeniedCandidates(
   return [...normalized]
 }
 
+/** Prepare one set of denials for a workspace snapshot and its relocated contents. */
+async function prepareWorkspaceReadDenials(cwd: string, deniedReadPaths: readonly string[]) {
+  const lexical = resolve(cwd)
+  const canonical = await realpath(lexical)
+  const denied = await resolveDeniedCandidates(lexical, canonical, deniedReadPaths)
+  const relativePaths = new Set<string>()
+  const roots = new Set([lexical, canonical].map(normalizePathForDeniedComparison))
+  for (const root of roots) {
+    for (const path of denied) {
+      if (isContainedWithinPath(path, root)) {
+        throw new Error('Cannot copy a workspace covered by deniedReadPaths.')
+      }
+      if (isContainedWithinPath(root, path)) relativePaths.add(relative(root, path))
+    }
+  }
+  // A copy walk uses the lexical root even if the restriction named its real path.
+  const sourcePaths = new Set(denied)
+  for (const root of roots) {
+    for (const path of relativePaths) sourcePaths.add(resolve(root, path))
+  }
+  return {
+    relativePaths: [...relativePaths],
+    appliesWithin: (directory: string) => {
+      const root = normalizePathForDeniedComparison(directory)
+      return denied.some((path) => isContainedWithinPath(root, path))
+    },
+    excludes: (path: string) => {
+      const normalized = normalizePathForDeniedComparison(path)
+      for (const base of sourcePaths) {
+        if (isContainedWithinPath(base, normalized)) return true
+      }
+      return false
+    }
+  }
+}
+
 async function isPathDeniedForRead(
   cwd: string,
   target: Pick<WorkspacePath, 'path' | 'canonical'>,
@@ -487,6 +523,7 @@ export {
   isSensitiveCredentialPath,
   isTier0ProtectedRelativePath,
   normalizePolicySegment,
+  prepareWorkspaceReadDenials,
   resolveWorkspacePath,
   type PathProtectionTier,
   type ResolveWorkspacePathOptions,

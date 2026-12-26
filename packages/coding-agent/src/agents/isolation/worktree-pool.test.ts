@@ -1,8 +1,8 @@
 import { ChildProcess, type SpawnOptions } from 'node:child_process'
-import { access, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LINUX_BWRAP_EXEC } from '../../tools/operations/bwrap'
 import { isSeatbeltAvailable, MACOS_SANDBOX_EXEC } from '../../tools/operations/seatbelt'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
@@ -49,6 +49,61 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
+  it('user opens a linked workspace when the real path is denied, then the copy excludes the same files', async () => {
+    const real = await createTemporaryWorkspace('mico-wt-denied-real-')
+    const links = await createTemporaryWorkspace('mico-wt-denied-link-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-denied-pool-')
+    const mainCwd = join(links, 'project')
+    await symlink(real, mainCwd, process.platform === 'win32' ? 'junction' : 'dir')
+    await writeFile(join(real, 'private.txt'), 'private')
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    try {
+      await expect(pool.acquire('blocked', { deniedReadPaths: [real] })).rejects.toThrow(
+        /deniedReadPaths/
+      )
+      const lease = await pool.acquire('filtered', { deniedReadPaths: [join(real, 'private.txt')] })
+      expect(await pathExists(join(lease.worktreePath, 'private.txt'))).toBe(false)
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it.each([true, false])(
+    'user denies files when creating a worker (git=%s), then the copy omits them without staging deletions',
+    async (git) => {
+      const mainCwd = await createTemporaryWorkspace('mico-wt-deny-main-')
+      const poolRootDir = await createTemporaryWorkspace('mico-wt-deny-pool-')
+      if (git) await initGitRepo(mainCwd)
+      await writeFile(join(mainCwd, 'tracked.ts'), 'private data')
+      await writeFile(join(mainCwd, 'allowed.ts'), 'original')
+      await mkdir(join(mainCwd, 'restricted'))
+      await writeFile(join(mainCwd, 'restricted', 'record.txt'), 'private')
+      await writeFile(join(mainCwd, '.gitignore'), 'restricted/\n')
+      await writeFile(join(mainCwd, '.worktreeinclude'), 'restricted/**\n')
+      const pool = new WorktreePool({
+        mainCwd,
+        poolRootDir,
+        deniedReadPaths: [join(mainCwd, 'tracked.ts')]
+      })
+      try {
+        const lease = await pool.acquire('filtered', {
+          deniedReadPaths: ['restricted'],
+          ownedPaths: ['allowed.ts']
+        })
+        expect(await pathExists(join(lease.worktreePath, 'tracked.ts'))).toBe(false)
+        expect(await pathExists(join(lease.worktreePath, 'restricted', 'record.txt'))).toBe(false)
+        expect(await readFile(join(lease.worktreePath, 'allowed.ts'), 'utf8')).toBe('original')
+        await writeFile(join(lease.worktreePath, 'allowed.ts'), 'changed')
+        expect((await pool.diff('filtered')).diffStat.paths).toEqual(['allowed.ts'])
+        expect((await pool.merge('filtered')).committed).toBe(true)
+        expect(await readFile(join(mainCwd, 'tracked.ts'), 'utf8')).toBe('private data')
+        expect(await readFile(join(mainCwd, 'restricted', 'record.txt'), 'utf8')).toBe('private')
+      } finally {
+        await pool.cleanupAll()
+      }
+    }
+  )
+
   it('user acquires a git worktree when main has dirty edits and untracked files, then worktree syncs cleanly and isolates writes', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-wt-git-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-wt-git-pool-')
@@ -345,6 +400,28 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
     expect(assertWritableWorkerSandboxSupported({ sandbox: 'none', allowUnsandboxed: true })).toBe(
       'none'
     )
+  })
+
+  it('user limits a worker to reads when isolation is disabled, then no shell starts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-wt-read-only-')
+    const spawnProcess = vi.fn<() => ChildProcess>(() => {
+      throw new Error('Unexpected shell')
+    })
+    const ops = createWorktreeWorkerBashOperations(cwd, {
+      sandbox: 'none',
+      sandboxMode: 'read-only',
+      failClosed: false,
+      spawnProcess
+    })
+    await expect(
+      ops.exec('pwd', cwd, {
+        timeoutMs: 1_000,
+        signal: new AbortController().signal,
+        onStdout: () => {},
+        onStderr: () => {}
+      })
+    ).rejects.toThrow(/read-only worker/i)
+    expect(spawnProcess).not.toHaveBeenCalled()
   })
 
   it('user builds worktree worker Bash operations when executing commands, then network denies, secrets scrub, hooks mask, and cwd confines', async () => {

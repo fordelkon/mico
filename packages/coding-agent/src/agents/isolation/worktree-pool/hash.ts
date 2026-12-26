@@ -7,6 +7,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rm,
   symlink
 } from 'node:fs/promises'
@@ -43,7 +44,8 @@ async function hashEntry(fullPath: string): Promise<string | null> {
 async function walkWorkspaceFiles(
   rootDir: string,
   currentDir: string,
-  out: string[]
+  out: string[],
+  excludes?: (path: string) => boolean
 ): Promise<void> {
   let entries
   try {
@@ -55,10 +57,15 @@ async function walkWorkspaceFiles(
   for (const entry of entries) {
     if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
     const fullPath = join(currentDir, entry.name)
+    if (excludes?.(fullPath)) continue
+    if (excludes && entry.isSymbolicLink()) {
+      const canonical = await realpath(fullPath).catch(() => null)
+      if (!canonical || excludes(canonical)) continue
+    }
     if (entry.isSymbolicLink() || entry.isFile()) {
       out.push(relative(rootDir, fullPath).replaceAll('\\', '/'))
     } else if (entry.isDirectory()) {
-      await walkWorkspaceFiles(rootDir, fullPath, out)
+      await walkWorkspaceFiles(rootDir, fullPath, out, excludes)
     }
   }
 }
@@ -117,11 +124,16 @@ async function copyWorkspaceEntry(src: string, dest: string): Promise<void> {
   }
 }
 
-async function copyWorkspaceTree(srcRoot: string, destRoot: string): Promise<void> {
+async function copyWorkspaceTree(
+  srcRoot: string,
+  destRoot: string,
+  filter?: { excludes: (path: string) => boolean; includedFiles?: ReadonlySet<string> }
+): Promise<void> {
   await mkdir(destRoot, { recursive: true })
   const files: string[] = []
-  await walkWorkspaceFiles(srcRoot, srcRoot, files)
+  await walkWorkspaceFiles(srcRoot, srcRoot, files, filter?.excludes)
   for (const relPath of files) {
+    if (filter?.includedFiles && !filter.includedFiles.has(relPath)) continue
     await copyWorkspaceEntry(join(srcRoot, relPath), join(destRoot, relPath))
   }
 }

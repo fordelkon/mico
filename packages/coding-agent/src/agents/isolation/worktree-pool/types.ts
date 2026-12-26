@@ -46,6 +46,8 @@ interface WorktreeLease {
   readonly state: WorktreeLeaseLifecycleState
   readonly ownedPaths?: readonly string[]
   readonly includedPaths?: readonly string[]
+  /** Original host restrictions plus their workspace-relative counterparts. */
+  readonly deniedReadPaths?: readonly string[]
 }
 
 type WorktreeMergeOptions = Omit<

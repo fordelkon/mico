@@ -7,10 +7,12 @@ import {
   type JsonObject,
   type ProviderStreamPart
 } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { DEFAULT_SUBAGENT_PROFILES, type SubagentProfile } from '@mico/protocol'
 import * as z from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TurnObservations } from '../../context/observations'
+import { createBashTool } from '../../tools/bash-tool'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { createReadTool } from '../../tools/filesystem/read-tool'
@@ -545,6 +547,131 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(denied.trace.errorKind).toBe('denied')
     expect(reasons).toEqual([expect.stringMatching(/writer.*coder.*a\.ts.*b\.ts/)])
     expect(await coordinator.list()).toEqual([])
+  })
+
+  it('user requests a read-only lead when a nested worker resumes, then both shell launches remain read-only', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-orch-read-only-')
+    const poolRootDir = await createTemporaryWorkspace('mico-orch-read-only-pool-')
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const registry = new ToolRegistry(mainCwd, [registerTool(createBashTool())], {
+      requestApproval: async () => true
+    })
+    const writableMounts: boolean[] = []
+    const shell = () => fauxResponse([fauxToolCall('Bash', { command: 'pwd' })])
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'worker-sandbox',
+      parentRegistry: registry,
+      worktreePool: pool,
+      profiles: [
+        {
+          ...DEFAULT_SUBAGENT_PROFILES.coder,
+          id: 'lead',
+          allowedTools: ['Bash', 'SpawnAgent'],
+          canDelegate: { maxDepth: 2 }
+        }
+      ],
+      worktreeBash: {
+        sandbox: 'bwrap',
+        sandboxMode: 'workspace-write',
+        spawnProcess: (_command, args) => {
+          // Stop at the native process boundary so the test also runs off Linux.
+          writableMounts.push(args.includes('--bind'))
+          throw new Error('Stopped at the sandbox launch boundary')
+        }
+      },
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall('SpawnAgent', {
+              role: 'coder',
+              task: 'Inspect',
+              ownedPaths: ['child.ts'],
+              mergePolicy: 'manual',
+              sandboxMode: 'workspace-write'
+            })
+          ]),
+          shell(),
+          fauxResponse('Inspected'),
+          fauxResponse('Lead done'),
+          shell(),
+          fauxResponse('Resumed'),
+          shell(),
+          fauxResponse('Independent worker done')
+        ]
+      })
+    })
+    try {
+      await coordinator.spawn({
+        role: 'lead',
+        task: 'Inspect',
+        sandboxMode: 'read-only',
+        ownedPaths: ['lead.ts'],
+        mergePolicy: 'manual'
+      })
+      const child = (await coordinator.list()).find((run) => run.delegationDepth === 2)
+      if (!child) throw new Error('Expected a nested worker')
+      expect(child.sandboxMode).toBe('read-only')
+      await coordinator.send({ runId: child.runId, message: 'Continue', wait: true })
+      await coordinator.spawn({
+        role: 'coder',
+        task: 'Change',
+        ownedPaths: ['other.ts'],
+        mergePolicy: 'manual'
+      })
+      expect(writableMounts).toEqual([false, false, true])
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user denies a workspace path when it reappears in a worker, then reads and searches still exclude it', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-orch-deny-')
+    const poolRootDir = await createTemporaryWorkspace('mico-orch-deny-pool-')
+    await writeFile(join(mainCwd, 'open.txt'), 'sample public')
+    await writeFile(join(mainCwd, 'private.txt'), 'sample private')
+    const { registry } = buildParentRegistry(mainCwd, true, {
+      approvalMode: 'auto',
+      deniedReadPaths: [join(mainCwd, 'private.txt')]
+    })
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    let copied = false
+    const provider = makeProvider(async (request) => {
+      const reply = request.messages.find((message) => message.role === 'tool')
+      if (reply?.role === 'tool')
+        return streamParts(textChunk(JSON.stringify(reply.parts)), finishPart())
+      const [lease] = pool.listActive()
+      copied = lease.baseFileHashes.has('private.txt')
+      await writeFile(join(lease.worktreePath, 'private.txt'), 'sample restricted')
+      return streamParts(
+        toolCallChunk('r', 'Read', { file_path: 'private.txt' }),
+        toolCallChunk('g', 'Glob', { pattern: '*.txt' }),
+        toolCallChunk('s', 'Grep', { pattern: 'sample', output_mode: 'content' }),
+        finishPart('tool-calls')
+      )
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'private',
+      provider,
+      parentRegistry: registry,
+      worktreePool: pool
+    })
+    try {
+      const result = await coordinator.spawn({
+        role: 'coder',
+        task: 'Inspect the text files',
+        ownedPaths: ['open.txt'],
+        mergePolicy: 'manual'
+      })
+      const report = result.runs[0].summary
+      expect(report).toContain('deniedReadPaths')
+      expect(report).toContain('open.txt')
+      expect(report).toContain('sample public')
+      expect(report).not.toContain('sample restricted')
+      expect(report).not.toContain('private.txt')
+      expect(copied).toBe(false)
+    } finally {
+      await pool.cleanupAll()
+    }
   })
 
   it('user runs coder subagents with manual mergePolicy when reviewing diff, then mainCwd changes only on explicit mergeWorktree', async () => {
