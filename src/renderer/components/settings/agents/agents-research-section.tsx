@@ -112,12 +112,12 @@ function ResearchWorkersSection({
     <SettingsSectionCard
       anchorId="settings-agents-research"
       contentClassName={settingsRowListClass}
-      description="Read-only workers use the chat model to investigate workspace questions."
+      description="Delegate parallel read-only exploration, verification, or worktree-isolated coding tasks via the unified SpawnAgent engine."
       padded={false}
-      title="Research workers"
+      title="Subagent delegation"
     >
       <SettingsRow
-        help="Allow Mico to send read-only research assignments to parallel workers."
+        help="Allow Mico to spawn specialized workers for parallel investigation, planning, verification, and isolated edits."
         htmlFor={delegationId}
         title="Enable delegation"
       >
@@ -133,7 +133,7 @@ function ResearchWorkersSection({
       {research.enabled ? (
         <>
           <SettingsRow
-            help="Workers inherit conversation history. Turn off to send only the assignment and workspace guidance."
+            help="Allow warm-fork subagents to inherit conversation history and prompt cache. Turn off to force clean isolated context."
             htmlFor={sharedContextId}
             title="Allow shared context"
           >
@@ -147,7 +147,7 @@ function ResearchWorkersSection({
             />
           </SettingsRow>
           <SettingsRow
-            help="Allow the chat model to delegate to built-in read-only workers. Requires default tool access."
+            help="Enable SpawnAgent across built-in roles (Explorer, Planner, Verifier, Adversary, Coder) with worktree isolation for writable workers and depth-2 delegation. Requires default tool access."
             htmlFor={taskId}
             title="Delegate by role"
           >
@@ -167,39 +167,4 @@ function ResearchWorkersSection({
   )
 }
 
-function SandboxedProgramsSection({
-  value,
-  saving,
-  patch
-}: {
-  value: AgentSettings
-  saving: boolean
-  patch: PolicyPatch
-}): React.JSX.Element {
-  const programId = React.useId()
-
-  return (
-    <SettingsSectionCard
-      contentClassName={settingsRowListClass}
-      padded={false}
-      title="Sandboxed programs"
-    >
-      <SettingsRow
-        help="Enable RunCodeProgram with the restricted tool bridge and execution limits. Requires default tool access."
-        htmlFor={programId}
-        title="Run JavaScript in QuickJS"
-      >
-        <Toggle
-          aria-label="Run JavaScript in QuickJS"
-          checked={value.codeMode}
-          disabled={saving || value.toolAccess !== 'default'}
-          id={programId}
-          ink={false}
-          onCheckedChange={(codeMode) => void patch({ codeMode })}
-        />
-      </SettingsRow>
-    </SettingsSectionCard>
-  )
-}
-
-export { ResearchWorkersSection, SandboxedProgramsSection }
+export { ResearchWorkersSection }

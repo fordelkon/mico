@@ -1,3 +1,4 @@
+import type { SandboxNetworkPolicy } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
 import type { AgentSettings, BashSandboxModeSetting } from '@shared/ipc/schemas/agent-settings'
 import type { BashSandboxStatus } from '@shared/ipc/schemas/system-settings'
@@ -18,6 +19,14 @@ const SANDBOX_MODE_OPTIONS: readonly SegmentedOption<'auto' | 'none'>[] = [
   { value: 'auto', label: 'Automatic' },
   { value: 'none', label: 'Off' }
 ]
+
+const NETWORK_POLICY_OPTIONS: readonly SegmentedOption<SandboxNetworkPolicy>[] = [
+  { value: 'deny', label: 'Deny all' },
+  { value: 'allowlist-proxy', label: 'Allowlist only' },
+  { value: 'unrestricted', label: 'Unrestricted' }
+]
+
+const MAX_ALLOWED_DOMAINS = 64
 
 function formatSandboxEngine(status: BashSandboxStatus): string {
   switch (status) {
@@ -52,8 +61,10 @@ function ExecutionSandboxSection({
   patch
 }: ExecutionSandboxSectionProps): React.JSX.Element {
   const [newPath, setNewPath] = React.useState('')
+  const [newDomain, setNewDomain] = React.useState('')
+  const [domainError, setDomainError] = React.useState<string>()
   const failClosedId = React.useId()
-  const denyNetworkId = React.useId()
+  const domainInputId = React.useId()
   const pathInputId = React.useId()
   const timeoutInputId = React.useId()
 
@@ -62,6 +73,51 @@ function ExecutionSandboxSection({
   const changeSandbox = (delta: Partial<AgentSettings['sandbox']>): void => {
     void patch((current) => ({
       sandbox: { ...current.sandbox, ...delta }
+    }))
+  }
+
+  const addAllowedDomain = (): void => {
+    if (saving) return
+    const trimmed = newDomain.trim().toLowerCase()
+    if (!trimmed) return
+    if (/[\s\0\r\n]/.test(trimmed) || trimmed.length > 253) {
+      setDomainError('Enter a valid hostname or wildcard domain without spaces.')
+      return
+    }
+    if (sandbox.allowedDomains.some((existing) => existing.toLowerCase() === trimmed)) {
+      setDomainError('This domain is already allowed.')
+      return
+    }
+    if (sandbox.allowedDomains.length >= MAX_ALLOWED_DOMAINS) {
+      setDomainError(`Up to ${MAX_ALLOWED_DOMAINS} allowed domains are supported.`)
+      return
+    }
+    setDomainError(undefined)
+    setNewDomain('')
+    void patch((current) => {
+      if (
+        current.sandbox.allowedDomains.some((existing) => existing.toLowerCase() === trimmed) ||
+        current.sandbox.allowedDomains.length >= MAX_ALLOWED_DOMAINS
+      ) {
+        return { sandbox: current.sandbox }
+      }
+      return {
+        sandbox: {
+          ...current.sandbox,
+          allowedDomains: [...current.sandbox.allowedDomains, trimmed]
+        }
+      }
+    })
+  }
+
+  const removeAllowedDomain = (target: string): void => {
+    if (saving) return
+    setDomainError(undefined)
+    void patch((current) => ({
+      sandbox: {
+        ...current.sandbox,
+        allowedDomains: current.sandbox.allowedDomains.filter((item) => item !== target)
+      }
     }))
   }
 
@@ -163,19 +219,98 @@ function ExecutionSandboxSection({
             />
           </SettingsRow>
           <SettingsRow
-            help="Deny outbound network access for sandboxed shell commands."
-            htmlFor={denyNetworkId}
-            title="Block network in sandbox"
+            help="Control outbound network access for sandboxed shell commands."
+            title="Network access"
           >
-            <Toggle
-              aria-label="Block network in sandbox"
-              checked={sandbox.denyNetwork}
+            <SettingsSegmentedControl
+              aria-label="Network access"
               disabled={saving}
-              id={denyNetworkId}
-              ink={false}
-              onCheckedChange={(denyNetwork) => changeSandbox({ denyNetwork })}
+              onValueChange={(networkPolicy: SandboxNetworkPolicy) => {
+                setDomainError(undefined)
+                changeSandbox({ networkPolicy, denyNetwork: networkPolicy === 'deny' })
+              }}
+              options={NETWORK_POLICY_OPTIONS}
+              value={sandbox.networkPolicy}
             />
           </SettingsRow>
+          {sandbox.networkPolicy === 'allowlist-proxy' ? (
+            <div className="space-y-2.5 px-4">
+              <div className="flex items-center gap-1.5">
+                <label
+                  className="text-[13px] font-medium text-text-primary"
+                  htmlFor={domainInputId}
+                >
+                  Allowed network domains
+                </label>
+                <SettingsHelpTip
+                  content="Allow outbound proxy access only to these hostnames or wildcard domains (up to 64)."
+                  label="About allowed network domains"
+                />
+              </div>
+              {sandbox.allowedDomains.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {sandbox.allowedDomains.map((domain) => (
+                    <Badge
+                      className="gap-1 border-border-default bg-surface-primary font-mono text-[11px] text-text-primary"
+                      ink={false}
+                      key={domain}
+                      size="sm"
+                      variant="outline"
+                    >
+                      <span className="max-w-64 truncate">{domain}</span>
+                      <button
+                        aria-label={`Remove allowed domain ${domain}`}
+                        className="ml-0.5 inline-flex cursor-pointer items-center rounded text-text-tertiary hover:text-danger focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+                        disabled={saving}
+                        onClick={() => removeAllowedDomain(domain)}
+                        type="button"
+                      >
+                        <XIcon aria-hidden="true" className="size-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-invalid={Boolean(domainError) || undefined}
+                  className="h-8 flex-1 font-mono text-xs"
+                  disabled={saving}
+                  id={domainInputId}
+                  ink={false}
+                  maxLength={253}
+                  onChange={(event) => {
+                    setDomainError(undefined)
+                    setNewDomain(event.target.value)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      addAllowedDomain()
+                    }
+                  }}
+                  placeholder="registry.npmjs.org or *.github.com"
+                  value={newDomain}
+                />
+                <Button
+                  disabled={saving || !newDomain.trim()}
+                  ink={false}
+                  onClick={addAllowedDomain}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <PlusIcon aria-hidden="true" />
+                  Add domain
+                </Button>
+              </div>
+              {domainError ? (
+                <p className="text-xs text-danger" role="alert">
+                  {domainError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </>
       ) : null}
 

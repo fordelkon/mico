@@ -1,13 +1,15 @@
-import { Button, Textarea, Toggle } from '@mico/ui'
 import {
-  type AgentSettings,
+  type CodeModeLoadout,
   EXCLUDABLE_TOOL_NAMES,
   type ExcludableToolName
-} from '@shared/ipc/schemas/agent-settings'
+} from '@mico/protocol'
+import { Button, Textarea, Toggle } from '@mico/ui'
+import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
 import {
+  type SegmentedOption,
   SettingsNumberInput,
   SettingsSegmentedControl,
   settingsRowListClass
@@ -28,6 +30,12 @@ import {
 } from './agents-harness-tuning'
 import type { PolicyPatch } from './policy-page'
 import { useAppendInstructionsDraft } from './use-agents-settings'
+
+const CODE_MODE_OPTIONS: readonly SegmentedOption<CodeModeLoadout>[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'hybrid', label: 'Hybrid' },
+  { value: 'code-only', label: 'Code-only' }
+]
 
 function CodingHarnessSection({
   value,
@@ -69,6 +77,18 @@ function CodingHarnessSection({
       padded={false}
       title="Code checks"
     >
+      <SettingsRow
+        help="Hybrid keeps standard tools alongside sandboxed TypeScript RunCode; Code-only routes tools through RunCode for minimal prompt overhead. Requires default tool access."
+        title="Code Mode"
+      >
+        <SettingsSegmentedControl
+          aria-label="Code Mode"
+          disabled={saving || value.toolAccess !== 'default'}
+          onValueChange={(codeMode) => void patch({ codeMode })}
+          options={CODE_MODE_OPTIONS}
+          value={value.codeMode}
+        />
+      </SettingsRow>
       <SettingsRow
         help="Validate edit targets before retrying failed changes and break repetitive loops."
         htmlFor={editFeedbackId}

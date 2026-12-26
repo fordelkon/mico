@@ -4,7 +4,7 @@ import type * as React from 'react'
 import { SettingsAlert, SettingsPageShell, SettingsPageSkeleton } from '../settings-shell'
 import { TurnBudgetsSection } from './agents-budgets-section'
 import { CodingHarnessSection } from './agents-harness-section'
-import { ResearchWorkersSection, SandboxedProgramsSection } from './agents-research-section'
+import { ResearchWorkersSection } from './agents-research-section'
 import { AgentProfileEditorDialog, ResearchProfilesSection } from './agents-roles-section'
 import { useAgentsSettings } from './use-agents-settings'
 
@@ -58,8 +58,6 @@ function AgentsSettings(): React.JSX.Element {
             saving={saving}
             value={value}
           />
-
-          <SandboxedProgramsSection patch={patch} saving={saving} value={value} />
 
           <ResearchProfilesSection
             onAddProfile={openNewProfile}
