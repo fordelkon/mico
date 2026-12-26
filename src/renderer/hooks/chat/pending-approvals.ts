@@ -1,4 +1,5 @@
-import type { PermissionResponse, ToolPermissionData } from '@mico/coding-agent/contracts'
+import type { PermissionResponse, ToolPermissionData } from '@mico/protocol'
+import { desktopApi } from '@renderer/api'
 
 type PendingApprovalsView = {
   readonly pending: readonly ToolPermissionData[]
@@ -13,7 +14,7 @@ type PendingApprovalStoreOptions = {
 const EMPTY_PENDING: readonly ToolPermissionData[] = []
 
 function defaultRespondToPermission(response: PermissionResponse): Promise<void> {
-  return window.api.chat.respondToPermission(response)
+  return desktopApi.chat.respondToPermission(response)
 }
 
 /** Per-session FIFO queue of live tool approvals awaiting a user decision. */

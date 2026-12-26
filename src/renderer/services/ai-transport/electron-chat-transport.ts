@@ -1,16 +1,20 @@
-import type { MicoUIMessage } from '@renderer/types/chat'
-import { type ToolPermissionData, ToolPermissionDataSchema } from '@mico/coding-agent/contracts'
 import type {
+  ChatUserMessage,
   ContextMeasurement,
   PermissionMode,
   SteeringReceipt,
-  ChatUserMessage,
   ThinkingSelection,
+  ToolPermissionData,
   TurnStartRequest
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
+import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
-import { FOLLOW_UP_PREFIX, FollowUpIdSchema } from '@shared/ipc/schemas/follow-ups'
 import type { ChatTransport, UIMessageChunk } from 'ai'
+import {
+  decodeToolPermissionData,
+  FOLLOW_UP_PREFIX,
+  parseFollowUpId
+} from './tool-permission-decoder'
 
 function toLatestUserMessage(messages: MicoUIMessage[]): ChatUserMessage {
   const message = messages.findLast(({ role }) => role === 'user')
@@ -128,7 +132,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   ): Promise<ReadableStream<UIMessageChunk>> {
     const requestId =
       options.trigger === 'submit-message' && options.body && 'followUpId' in options.body
-        ? FOLLOW_UP_PREFIX + FollowUpIdSchema.parse(options.body.followUpId)
+        ? FOLLOW_UP_PREFIX + parseFollowUpId(options.body.followUpId)
         : crypto.randomUUID()
     const thinkingEffort = this.#getThinkingEffort()
     const permissionMode = this.#getPermissionMode()
@@ -208,9 +212,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           if (event.type === 'chunk') {
             this.#onStatusChange?.({ type: 'streaming' })
             if (event.chunk.type === 'data-tool-permission') {
-              const permission = ToolPermissionDataSchema.safeParse(event.chunk.data)
-              if (permission.success)
-                this.#onApproval?.({ type: 'permission', data: permission.data })
+              const permission = decodeToolPermissionData(event.chunk.data)
+              if (permission) this.#onApproval?.({ type: 'permission', data: permission })
             } else if (
               event.chunk.type === 'tool-output-available' ||
               event.chunk.type === 'tool-output-error' ||

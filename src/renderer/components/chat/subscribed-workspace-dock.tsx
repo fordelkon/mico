@@ -1,0 +1,92 @@
+import type { ContextMeasurement } from '@mico/protocol'
+import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
+import * as React from 'react'
+import type { ExternalStepSelection } from './conversation/use-context-projections'
+import { extractChatFileActivity } from './workspace-dock/chat-file-activity'
+import { extractLatestTaskProgress } from './workspace-dock/plan-tab'
+import { WorkspaceDock, type WorkspaceDockTab } from './workspace-dock/workspace-dock'
+
+interface SubscribedWorkspaceDockProps {
+  source: ConversationTranscriptSource | null
+  sessionId: string
+  projectId: string | null
+  projectRootPath: string | null
+  activeTab: WorkspaceDockTab
+  onTabChange: (tab: WorkspaceDockTab) => void
+  contextMeasurement?: ContextMeasurement
+  isResponding?: boolean
+  externalSelection?: ExternalStepSelection | null
+  onCompact?: () => void
+  canCompact?: boolean
+  onOpenExternalFile?: (relativePath: string) => void
+  externalEditorLabel?: string
+  onOpenExternalTerminal?: () => void
+  externalTerminalLabel?: string
+  terminalRunningCount: number
+  availableWidth: number
+  isNarrowViewport: boolean
+  open: boolean
+  onClose: () => void
+}
+
+function SubscribedWorkspaceDock({
+  source,
+  sessionId,
+  projectId,
+  projectRootPath,
+  activeTab,
+  onTabChange,
+  contextMeasurement,
+  isResponding,
+  externalSelection,
+  onCompact,
+  canCompact,
+  onOpenExternalFile,
+  externalEditorLabel,
+  onOpenExternalTerminal,
+  externalTerminalLabel,
+  terminalRunningCount,
+  availableWidth,
+  isNarrowViewport,
+  open,
+  onClose
+}: SubscribedWorkspaceDockProps): React.JSX.Element | null {
+  const { messages } = useConversationTranscript(open ? source : null, { throttleMs: 250 })
+  const fileActivity = React.useMemo(
+    () => extractChatFileActivity(messages, projectRootPath),
+    [messages, projectRootPath]
+  )
+  const blockerCount = React.useMemo(
+    () => extractLatestTaskProgress(messages)?.blockers.length ?? 0,
+    [messages]
+  )
+
+  return (
+    <WorkspaceDock
+      activeTab={activeTab}
+      availableWidth={availableWidth}
+      blockerCount={blockerCount}
+      canCompact={canCompact}
+      contextMeasurement={contextMeasurement}
+      externalEditorLabel={externalEditorLabel}
+      externalSelection={externalSelection}
+      externalTerminalLabel={externalTerminalLabel}
+      fileActivity={fileActivity}
+      isNarrowViewport={isNarrowViewport}
+      isResponding={isResponding}
+      messages={messages}
+      open={open}
+      projectId={projectId}
+      projectRootPath={projectRootPath}
+      sessionId={sessionId}
+      terminalRunningCount={terminalRunningCount}
+      onClose={onClose}
+      onCompact={onCompact}
+      onOpenExternalFile={onOpenExternalFile}
+      onOpenExternalTerminal={onOpenExternalTerminal}
+      onTabChange={onTabChange}
+    />
+  )
+}
+
+export { SubscribedWorkspaceDock }

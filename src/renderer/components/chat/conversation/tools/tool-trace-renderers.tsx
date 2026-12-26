@@ -1,4 +1,4 @@
-import type { ChatToolTracePresentation } from '@mico/coding-agent/contracts'
+import type { ChatToolTracePresentation } from '@mico/protocol'
 import * as React from 'react'
 
 import { BashToolTrace } from './bash-tool-trace'

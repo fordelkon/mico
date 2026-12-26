@@ -1,4 +1,6 @@
 import { Button, InkProvider, SidebarInset, SidebarProvider, TooltipProvider } from '@mico/ui'
+import { getDesktopApi, getDesktopPlatform, useIpcEvent } from '@renderer/api'
+import { isEditableElement } from '@renderer/lib'
 import { runPaperTransition } from '@renderer/utils/paper-transition'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
@@ -38,18 +40,6 @@ const OPEN_OVERLAY_SELECTOR = [
   'dialog[open]',
   '[aria-modal="true"]'
 ].join(', ')
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  const tag = target.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  return Boolean(
-    target.closest(
-      'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"]'
-    )
-  )
-}
 
 function readPersistedActivePage(): 'chat' | 'settings' {
   try {
@@ -121,17 +111,12 @@ function AppContent(): React.JSX.Element {
   } = workspace.session
 
   const { registerTaskConversation } = workspace
-  React.useEffect(() => {
-    const unsubscribe = window.api?.tasks?.onTriggered?.((event) => {
-      if (!event.sessionId) return
-      setTaskNotification({ title: event.title, sessionId: event.sessionId })
-      // Opening the notification also adopts the summary if the initial refresh failed.
-      void registerTaskConversation(event.sessionId).catch(() => undefined)
-    })
-    return () => {
-      unsubscribe?.()
-    }
-  }, [registerTaskConversation])
+  useIpcEvent(getDesktopApi()?.tasks?.onTriggered, (event) => {
+    if (!event.sessionId) return
+    setTaskNotification({ title: event.title, sessionId: event.sessionId })
+    // Opening the notification also adopts the summary if the initial refresh failed.
+    void registerTaskConversation(event.sessionId).catch(() => undefined)
+  })
   const leaveSettings = React.useCallback(
     async (changePage: () => void): Promise<void> => {
       pendingExitActionRef.current = changePage
@@ -184,7 +169,7 @@ function AppContent(): React.JSX.Element {
       ) {
         return
       }
-      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return
       if (document.querySelector(OPEN_OVERLAY_SELECTOR)) return
 
       event.preventDefault()
@@ -284,7 +269,7 @@ function AppContent(): React.JSX.Element {
   return (
     <SidebarProvider
       className="home-workspace"
-      data-platform={window.api.windowControls.platform}
+      data-platform={getDesktopPlatform()}
       resize={sidebarResize}
     >
       <div aria-hidden="true" className="home-workspace__titlebar" />

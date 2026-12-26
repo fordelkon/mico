@@ -17,6 +17,7 @@ import {
 } from '@mico/ui'
 import { GitBranchIcon, CheckIcon, PlusIcon } from 'lucide-react'
 import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session-actions'
+import { desktopApi } from '@renderer/api'
 import { cleanIpcMessage } from '@renderer/components/settings/ipc-error'
 import { ToolRecovery } from './tool-recovery'
 
@@ -51,7 +52,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
     setError('')
     setConfirm(undefined)
     try {
-      const next = await window.api.sessions.manage(request)
+      const next = await desktopApi.sessions.manage(request)
       setSnapshot(next)
       switch (request.action) {
         case 'fork':
@@ -87,7 +88,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
   }
   const stop = async (id: string): Promise<void> => {
     try {
-      await window.api.sessions.manage({ ...branch, action: 'stop', id })
+      await desktopApi.sessions.manage({ ...branch, action: 'stop', id })
     } catch (cause) {
       setError(cleanIpcMessage(cause, 'Could not stop the research attempt.'))
     }

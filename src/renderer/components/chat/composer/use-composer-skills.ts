@@ -1,12 +1,8 @@
-import {
-  type ChatSkillInvocationPart,
-  ChatSkillInvocationPartSchema,
-  type SkillCatalog,
-  type SkillSource
-} from '@mico/coding-agent/contracts'
-import * as React from 'react'
+import type { ChatSkillInvocationPart, SkillCatalog, SkillSource } from '@mico/protocol'
+import { desktopApi } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { PromptTemplate } from '@shared/ipc/schemas/workspace-settings'
+import * as React from 'react'
 import { visiblePrompts } from './prompt-template'
 import { localCommands } from './composer-commands'
 
@@ -51,6 +47,8 @@ type ComposerCompletion = {
 
 const EMPTY_MATCHES: readonly ComposerMenuItem[] = []
 const EMPTY_DIAGNOSTICS: readonly SkillCatalog['diagnostics'][number][] = []
+const MAX_SKILL_ARGUMENTS_BYTES = 64 * 1024
+const skillArgumentsEncoder = new TextEncoder()
 
 /** Everything after the leading invocation token; empty when there is none. */
 function commandArguments(draft: string): string {
@@ -105,7 +103,7 @@ function useComposerSkills(
     if (!requestedProjectId) return
     void (async () => {
       try {
-        const catalog = await window.api.chat.getSkillCatalog({ projectId: requestedProjectId })
+        const catalog = await desktopApi.chat.getSkillCatalog({ projectId: requestedProjectId })
         if (isCurrent)
           setState({ projectId: requestedProjectId, revision, status: 'ready', catalog })
       } catch (cause) {
@@ -255,14 +253,10 @@ function useComposerSkills(
         )
       const skill = invocableSkills.find(({ name: candidate }) => candidate === dollarReference[1])
       if (!skill) return undefined
-      const invocation = { skillId: skill.id, name: skill.name, arguments: commandArguments(text) }
-      const validated = ChatSkillInvocationPartSchema.safeParse({
-        type: 'data-skill-invocation',
-        data: invocation
-      })
-      if (!validated.success)
+      const args = commandArguments(text)
+      if (skillArgumentsEncoder.encode(args).byteLength > MAX_SKILL_ARGUMENTS_BYTES)
         throw new Error('Skill arguments exceed the 64 KiB limit. Shorten them before sending.')
-      return validated.data.data
+      return { skillId: skill.id, name: skill.name, arguments: args }
     },
     [draft, invocableSkills, status]
   )

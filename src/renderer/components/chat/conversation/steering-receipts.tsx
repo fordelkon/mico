@@ -1,4 +1,4 @@
-import type { SteeringReceipt } from '@mico/coding-agent/contracts'
+import type { SteeringReceipt } from '@mico/protocol'
 import { Badge, Button, IconSwap, IconTooltipButton } from '@mico/ui'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import { CheckIcon, CircleMinusIcon, Clock3Icon, CopyIcon, SignpostIcon } from 'lucide-react'

@@ -5,7 +5,7 @@ import type {
   ContextProjectionDetailRequest,
   ContextProjectionSnapshot,
   ContextProjectionStepSummary
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { RunDiagnostics, SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { act, render, screen, waitFor, within } from '@testing-library/react'

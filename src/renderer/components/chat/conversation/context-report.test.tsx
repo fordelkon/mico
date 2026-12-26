@@ -1,4 +1,4 @@
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { ContextMeasurement } from '@mico/protocol'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { render, screen, within } from '@testing-library/react'

@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillSource } from '@mico/coding-agent/contracts'
+import type { SkillCatalog, SkillSource } from '@mico/protocol'
 import { Button, Paper, Popover, PopoverAnchor, PopoverContent } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import { StarIcon } from 'lucide-react'

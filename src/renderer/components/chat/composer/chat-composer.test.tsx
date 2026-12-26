@@ -1,4 +1,4 @@
-import type { ChatDocumentPart, PermissionMode } from '@mico/coding-agent/contracts'
+import type { ChatDocumentPart, PermissionMode } from '@mico/protocol'
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
@@ -10,7 +10,7 @@ import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatComposer } from './chat-composer'
 import { chatComposerDrafts, composerDraftKey } from './draft/composer-drafts'
-import { stubBrowserEditCommands } from './test-helpers/browser-edit-commands'
+import { stubBrowserEditCommands } from './__tests__/test-helpers/browser-edit-commands'
 
 const skillCatalog = {
   skills: [

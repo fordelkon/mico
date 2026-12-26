@@ -3,45 +3,26 @@ import type {
   ContextProjectionAuxiliaryStep,
   ContextProjectionSnapshot,
   ContextProjectionStepSummary
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import * as React from 'react'
 import {
   hasReportedUsageSummary,
-  hasSnapshotReportedUsage,
   type SelectedStepKey,
   toStepKey
 } from './context-projection-shared'
-
-const MAX_DETAIL_CACHE_ENTRIES = 12
-
-type CachedDetailEntry = {
-  readonly snapshot: ContextProjectionSnapshot | null
-  readonly cachedWhenRunning: boolean
-  readonly cachedHadReportedUsage: boolean
-}
-
-type OverviewState = {
-  readonly sessionId: string
-  readonly status: 'idle' | 'loading' | 'loaded' | 'failed'
-  readonly report?: SessionDiagnostics
-  readonly steps: readonly ContextProjectionStepSummary[]
-  readonly auxiliarySteps: readonly ContextProjectionAuxiliaryStep[]
-}
-
-type DetailState = {
-  readonly sessionId: string
-  readonly key: string | null
-  readonly status: 'idle' | 'loaded' | 'failed'
-  readonly snapshot: ContextProjectionSnapshot | null | undefined
-  readonly resolvedNonce: number
-}
-
-type ExternalStepSelection = {
-  readonly step: SelectedStepKey
-  readonly nonce: number
-}
+import {
+  type CachedDetailEntry,
+  createIdleDetail,
+  createIdleOverview,
+  type DetailState,
+  type ExternalStepSelection,
+  fetchSessionOverview,
+  type OverviewState,
+  readFreshLruDetailCache
+} from './inspector/projection-cache'
+import { useProjectionDetail } from './inspector/use-projection-detail'
 
 type UseContextProjectionsOptions = {
   readonly sessionId: string
@@ -65,74 +46,6 @@ type UseContextProjectionsResult = {
   readonly refresh: (options?: { forceDetailRefresh?: boolean }) => void
   readonly retryDetail: () => void
   readonly resetFollowLatest: () => void
-}
-
-function createIdleOverview(sessionId: string): OverviewState {
-  return {
-    sessionId,
-    status: 'idle',
-    report: undefined,
-    steps: [],
-    auxiliarySteps: []
-  }
-}
-
-function createIdleDetail(sessionId: string): DetailState {
-  return {
-    sessionId,
-    key: null,
-    status: 'idle',
-    snapshot: undefined,
-    resolvedNonce: 0
-  }
-}
-
-async function fetchSessionOverview(sessionId: string): Promise<SessionContextProjections> {
-  const api = window.api?.sessions
-  if (api?.contextProjections) {
-    return api.contextProjections(sessionId)
-  }
-  const diagnostics = await api.diagnostics(sessionId)
-  return { sessionId, diagnostics, steps: [], auxiliarySteps: [] }
-}
-
-function writeLruDetailCache(
-  cache: Map<string, CachedDetailEntry>,
-  cacheKey: string,
-  entry: CachedDetailEntry
-): void {
-  if (cache.has(cacheKey)) {
-    cache.delete(cacheKey)
-  }
-  cache.set(cacheKey, entry)
-  while (cache.size > MAX_DETAIL_CACHE_ENTRIES) {
-    const oldestKey = cache.keys().next().value
-    if (oldestKey === undefined) break
-    cache.delete(oldestKey)
-  }
-}
-
-function readFreshLruDetailCache(
-  cache: Map<string, CachedDetailEntry>,
-  cacheKey: string,
-  stepRunStatus: ContextProjectionStepSummary['runStatus'],
-  stepHasReportedUsage: boolean
-): CachedDetailEntry | undefined {
-  const entry = cache.get(cacheKey)
-  if (!entry) return undefined
-
-  const missingSettledUsage =
-    entry.snapshot !== null && !entry.cachedHadReportedUsage && stepHasReportedUsage
-  const settledFromRunning = entry.cachedWhenRunning && stepRunStatus !== 'running'
-  if (missingSettledUsage || settledFromRunning) {
-    cache.delete(cacheKey)
-    return undefined
-  }
-
-  // Promote on read to preserve LRU recency ordering.
-  cache.delete(cacheKey)
-  cache.set(cacheKey, entry)
-  return entry
 }
 
 function useContextProjections({
@@ -179,8 +92,6 @@ function useContextProjections({
   const currentOverview =
     overviewState.sessionId === sessionId ? overviewState : createIdleOverview(sessionId)
   const currentSelectedKey = selectedState.sessionId === sessionId ? selectedState.key : null
-  const currentDetail =
-    detailState.sessionId === sessionId ? detailState : createIdleDetail(sessionId)
 
   const prevSessionIdRef = React.useRef(sessionId)
   // Clear bounded cache and in-flight trackers whenever switching sessions (skip StrictMode initial replay).
@@ -334,150 +245,18 @@ function useContextProjections({
     )
   }, [currentOverview.steps, currentSelectedKey])
 
-  const selectedRunId = selectedStep?.runId ?? null
-  const selectedStepIndex = selectedStep?.stepIndex ?? null
-  const selectedHasDetail = selectedStep?.hasDetail ?? false
-  const selectedRunStatus = selectedStep?.runStatus ?? null
-  const selectedHasReportedUsage = selectedStep ? hasReportedUsageSummary(selectedStep) : false
-  const selectedStepKeyString =
-    selectedRunId !== null && selectedStepIndex !== null
-      ? toStepKey({ runId: selectedRunId, stepIndex: selectedStepIndex })
-      : null
-
-  // Fetch step projection detail in useEffect (never inside a state updater) with LRU + staleness bypass + StrictMode dedup.
-  React.useEffect(() => {
-    if (
-      !effectiveActive ||
-      selectedRunId === null ||
-      selectedStepIndex === null ||
-      !selectedStepKeyString
-    ) {
-      return
-    }
-    let cancelled = false
-    const reqId = ++detailRequestIdRef.current
-    const stepKey = selectedStepKeyString
-    const cacheKey = `${sessionId}:${stepKey}`
-
-    if (!selectedHasDetail) {
-      queueMicrotask(() => {
-        if (cancelled || reqId !== detailRequestIdRef.current) return
-        setDetailState({
-          sessionId,
-          key: stepKey,
-          status: 'loaded',
-          snapshot: null,
-          resolvedNonce: detailRefreshNonce
-        })
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-
-    const cached =
-      selectedRunStatus !== null
-        ? readFreshLruDetailCache(
-            detailCacheRef.current,
-            cacheKey,
-            selectedRunStatus,
-            selectedHasReportedUsage
-          )
-        : undefined
-    if (cached) {
-      queueMicrotask(() => {
-        if (cancelled || reqId !== detailRequestIdRef.current) return
-        setDetailState({
-          sessionId,
-          key: stepKey,
-          status: 'loaded',
-          snapshot: cached.snapshot,
-          resolvedNonce: detailRefreshNonce
-        })
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-
-    const api = window.api?.sessions
-    if (!api?.contextProjectionDetail) {
-      queueMicrotask(() => {
-        if (cancelled || reqId !== detailRequestIdRef.current) return
-        setDetailState({
-          sessionId,
-          key: stepKey,
-          status: 'loaded',
-          snapshot: null,
-          resolvedNonce: detailRefreshNonce
-        })
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-
-    const dedupKey = `${cacheKey}:${detailRefreshNonce}:${selectedRunStatus ?? ''}:${selectedHasReportedUsage ? '1' : '0'}`
-    let requestPromise: Promise<ContextProjectionSnapshot | null>
-    if (inFlightDetailRef.current?.key === dedupKey) {
-      requestPromise = inFlightDetailRef.current.promise
-    } else {
-      requestPromise = api.contextProjectionDetail({
-        sessionId,
-        runId: selectedRunId,
-        stepIndex: selectedStepIndex
-      })
-      inFlightDetailRef.current = { key: dedupKey, promise: requestPromise }
-      void requestPromise.finally(() => {
-        if (inFlightDetailRef.current?.promise === requestPromise) {
-          inFlightDetailRef.current = null
-        }
-      })
-    }
-
-    void requestPromise.then(
-      (snapshot) => {
-        if (cancelled || reqId !== detailRequestIdRef.current) return
-        writeLruDetailCache(detailCacheRef.current, cacheKey, {
-          snapshot,
-          cachedWhenRunning: selectedRunStatus === 'running',
-          cachedHadReportedUsage: hasSnapshotReportedUsage(snapshot?.reportedUsage)
-        })
-        setDetailState({
-          sessionId,
-          key: stepKey,
-          status: 'loaded',
-          snapshot,
-          resolvedNonce: detailRefreshNonce
-        })
-      },
-      () => {
-        if (cancelled || reqId !== detailRequestIdRef.current) return
-        setDetailState((prev) => ({
-          sessionId,
-          key: stepKey,
-          status: 'failed',
-          snapshot:
-            prev.sessionId === sessionId && prev.key === stepKey ? prev.snapshot : undefined,
-          resolvedNonce: detailRefreshNonce
-        }))
-      }
-    )
-
-    return () => {
-      cancelled = true
-    }
-  }, [
-    effectiveActive,
-    sessionId,
-    selectedRunId,
-    selectedStepIndex,
-    selectedStepKeyString,
-    selectedHasDetail,
-    selectedRunStatus,
-    selectedHasReportedUsage,
-    detailRefreshNonce
-  ])
+  const { selectedStepKeyString, detailSnapshot, detailLoading, detailFailed } =
+    useProjectionDetail({
+      sessionId,
+      effectiveActive,
+      selectedStep,
+      detailRefreshNonce,
+      detailCacheRef,
+      detailRequestIdRef,
+      inFlightDetailRef,
+      detailState,
+      setDetailState
+    })
 
   const selectStep = React.useCallback(
     (step: ContextProjectionStepSummary): void => {
@@ -547,23 +326,6 @@ function useContextProjections({
   const overviewLoading =
     currentOverview.status === 'loading' || (effectiveActive && currentOverview.status === 'idle')
   const overviewFailed = currentOverview.status === 'failed'
-
-  const detailMatchesSelected =
-    selectedStepKeyString !== null &&
-    currentDetail.key === selectedStepKeyString &&
-    currentDetail.resolvedNonce === detailRefreshNonce
-  const detailLoading =
-    effectiveActive &&
-    selectedStep !== null &&
-    selectedStep.hasDetail &&
-    (!detailMatchesSelected || currentDetail.status === 'idle')
-  const detailFailed = detailMatchesSelected && currentDetail.status === 'failed'
-  const detailSnapshot =
-    selectedStep !== null && !selectedStep.hasDetail
-      ? null
-      : selectedStepKeyString !== null && currentDetail.key === selectedStepKeyString
-        ? currentDetail.snapshot
-        : undefined
 
   return {
     report: currentOverview.report,

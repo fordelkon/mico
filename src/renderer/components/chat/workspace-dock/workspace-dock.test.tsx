@@ -1,4 +1,5 @@
-import type { ContextMeasurement } from '@mico/coding-agent/contracts'
+import type { ContextMeasurement } from '@mico/protocol'
+import { resetTerminalStoreForTests } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { TerminalAPI } from '@shared/ipc/contracts'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
@@ -9,10 +10,10 @@ import type {
   WorkspaceFilePreviewRequest,
   WorkspaceFileTree
 } from '@shared/ipc/schemas/workspace-inspector'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { extractChatFileActivity } from './chat-file-activity'
 import {
@@ -175,7 +176,13 @@ function ControlledWorkspaceDock({
   return <WorkspaceDock {...dockProps} />
 }
 
+beforeEach(() => {
+  resetTerminalStoreForTests()
+})
+
 afterEach(() => {
+  cleanup()
+  resetTerminalStoreForTests()
   window.localStorage.removeItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY)
   if (originalApiDescriptor) {
     Object.defineProperty(window, 'api', originalApiDescriptor)

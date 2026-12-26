@@ -1,4 +1,5 @@
-import { MAX_STEERING_UPDATES, type SteeringReceipt } from '@mico/coding-agent/contracts'
+import { MAX_STEERING_UPDATES, type SteeringReceipt } from '@mico/protocol'
+import { desktopApi } from '@renderer/api'
 
 type SteeringView = {
   receipts: readonly SteeringReceipt[]
@@ -101,7 +102,7 @@ class TurnSteering {
     this.publish()
     try {
       this.receive(
-        await window.api.chat.steerTurn({ sessionId: this.sessionId, requestId: target, text, id })
+        await desktopApi.chat.steerTurn({ sessionId: this.sessionId, requestId: target, text, id })
       )
     } catch {
       if (!this.statuses.has(id)) {
@@ -122,7 +123,7 @@ class TurnSteering {
   refresh = async (): Promise<void> => {
     const uncertain = this.unconfirmed
     try {
-      const receipts = await window.api.chat.listSteering(this.sessionId)
+      const receipts = await desktopApi.chat.listSteering(this.sessionId)
       if (uncertain === this.unconfirmed) this.error = undefined
       for (const receipt of receipts) this.receive(receipt)
       if (uncertain && this.unconfirmed === uncertain) {

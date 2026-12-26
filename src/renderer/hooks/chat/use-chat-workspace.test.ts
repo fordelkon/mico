@@ -1,12 +1,13 @@
-import type { ModelReasoningCapabilities } from '@mico/coding-agent/contracts'
+import type { ModelReasoningCapabilities } from '@mico/protocol'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { PreferencesAPI, SessionsAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
-import { act, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatWorkspaceState, useConversationTranscript } from '.'
 
 type FakeSessionsAPI = { -readonly [K in keyof SessionsAPI]: SessionsAPI[K] }
@@ -161,8 +162,14 @@ function renderWorkspaceState(configure?: (api: FakeWorkspaceChatAPI) => void) {
   return { api, ...rendered }
 }
 
+beforeEach(() => {
+  resetWorkspaceStoreForTests()
+})
+
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
+  resetWorkspaceStoreForTests()
 })
 
 describe('useChatWorkspaceState', () => {
@@ -1319,9 +1326,10 @@ describe('useChatWorkspaceState', () => {
     }
   )
 
-  it('user checks workspace state when initial lists are loading, then loading clears once both settle', async () => {
+  it('user checks workspace state when initial lists are loading, then loading clears once both settle with one workspace fetch', async () => {
     const sessions = Promise.withResolvers<Awaited<ReturnType<SessionsAPI['list']>>>()
     const workspaces = Promise.withResolvers<WorkspaceProject[]>()
+    const listWorkspaces = vi.fn<WorkspacesAPI['list']>(() => workspaces.promise)
     const api = new FakeWorkspaceChatAPI()
     api.sessions.list = () => sessions.promise
     stubWindowApi({
@@ -1330,11 +1338,12 @@ describe('useChatWorkspaceState', () => {
       sessions: api.sessions,
       workspaces: {
         addFromDialog: () => api.addProjectFromDialog(),
-        list: () => workspaces.promise
+        list: listWorkspaces
       }
     })
     const { result } = renderHook(() => useChatWorkspaceState())
     expect(result.current.isLoadingConversations).toBe(true)
+    expect(listWorkspaces).toHaveBeenCalledOnce()
 
     await act(async () => {
       sessions.resolve([])
@@ -1347,6 +1356,7 @@ describe('useChatWorkspaceState', () => {
       await workspaces.promise
     })
     await waitFor(() => expect(result.current.isLoadingConversations).toBe(false))
+    expect(listWorkspaces).toHaveBeenCalledOnce()
   })
 
   it('user keeps documents when regenerating, then the retry sends the original', async () => {

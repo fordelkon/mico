@@ -1,10 +1,13 @@
 import {
   type ChatToolTracePresentation,
   getResearchTaskState,
-  parseResearchResults,
-  ResearchInputSchema,
+  MAX_TASKS_PER_BATCH,
+  RESEARCH_MODES,
+  RESEARCH_OUTPUT_FORMATS,
+  RESEARCH_PREMISE_KINDS,
+  type ResearchInput,
   type ResearchResult
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import { Button } from '@mico/ui'
 import {
   CheckIcon,
@@ -14,12 +17,161 @@ import {
   ClockIcon
 } from 'lucide-react'
 import * as React from 'react'
+import {
+  decodeJsonObject,
+  hasOnlyKeys,
+  isJsonArray,
+  isJsonObject,
+  parseJsonText,
+  readEnum,
+  readString,
+  readStringArray
+} from './json-decode'
 import { getMcpTrace } from './mcp-trace'
 import { getProgramTrace } from './program-trace'
 import { readTaskProgress, TaskProgressDetails } from './task-progress-details'
 import type { ToolActivityPart, ToolActivityState } from './tool-trace'
 
 const INITIAL_RESEARCH_TASKS = 5
+const RESEARCH_INPUT_KEYS = new Set([
+  'tasks',
+  'mode',
+  'role',
+  'taskRoles',
+  'outputFormat',
+  'taskOutputFormats',
+  'premises'
+])
+const PREMISE_KEYS = new Set(['kind', 'source', 'claim'])
+
+function decodeResearchInput<T>(raw: T): ResearchInput | undefined {
+  const record = decodeJsonObject(raw)
+  if (!record || !hasOnlyKeys(record, RESEARCH_INPUT_KEYS)) return undefined
+  const tasks = readStringArray(record.tasks, {
+    trim: true,
+    min: 1,
+    max: 2_048,
+    minItems: 1,
+    maxItems: MAX_TASKS_PER_BATCH
+  })
+  if (!tasks) return undefined
+
+  const result: ResearchInput = { tasks }
+  if (record.mode !== undefined) {
+    const mode = readEnum(record.mode, RESEARCH_MODES)
+    if (!mode) return undefined
+    result.mode = mode
+  }
+  if (record.role !== undefined) {
+    const role = readString(record.role, { trim: true, min: 1, max: 64 })
+    if (!role) return undefined
+    result.role = role
+  }
+  if (record.taskRoles !== undefined) {
+    const taskRoles = readStringArray(record.taskRoles, {
+      trim: true,
+      min: 1,
+      max: 64,
+      maxItems: MAX_TASKS_PER_BATCH
+    })
+    if (!taskRoles) return undefined
+    result.taskRoles = taskRoles
+  }
+  if (record.outputFormat !== undefined) {
+    const outputFormat = readEnum(record.outputFormat, RESEARCH_OUTPUT_FORMATS)
+    if (!outputFormat) return undefined
+    result.outputFormat = outputFormat
+  }
+  if (record.taskOutputFormats !== undefined) {
+    if (
+      !isJsonArray(record.taskOutputFormats) ||
+      record.taskOutputFormats.length > MAX_TASKS_PER_BATCH
+    ) {
+      return undefined
+    }
+    const formats: (typeof RESEARCH_OUTPUT_FORMATS)[number][] = []
+    for (const item of record.taskOutputFormats) {
+      const fmt = readEnum(item, RESEARCH_OUTPUT_FORMATS)
+      if (!fmt) return undefined
+      formats.push(fmt)
+    }
+    result.taskOutputFormats = formats
+  }
+  if (record.premises !== undefined) {
+    if (!isJsonArray(record.premises) || record.premises.length > 16) return undefined
+    const premises: NonNullable<ResearchInput['premises']> = []
+    for (const entry of record.premises) {
+      if (!isJsonObject(entry) || !hasOnlyKeys(entry, PREMISE_KEYS)) return undefined
+      const kind = readEnum(entry.kind, RESEARCH_PREMISE_KINDS)
+      const source = readString(entry.source, { trim: true, min: 1, max: 256 })
+      const claim = readString(entry.claim, { trim: true, min: 1, max: 512 })
+      if (!kind || !source || !claim) return undefined
+      premises.push({ kind, source, claim })
+    }
+    result.premises = premises
+  }
+  return result
+}
+
+function parseResearchResults(content: string): ResearchResult[] | undefined {
+  const parsed = parseJsonText(content)
+  if (!isJsonArray(parsed) || parsed.length < 1 || parsed.length > MAX_TASKS_PER_BATCH) {
+    return undefined
+  }
+  const results: ResearchResult[] = []
+  for (const entry of parsed) {
+    if (!isJsonObject(entry)) return undefined
+    const task = readString(entry.task, { trim: true, min: 1, max: 2_048 })
+    if (!task) return undefined
+    const roleUsed =
+      entry.roleUsed !== undefined
+        ? readString(entry.roleUsed, { trim: true, min: 1, max: 64 })
+        : undefined
+    if (entry.roleUsed !== undefined && roleUsed === undefined) return undefined
+    const forkFallbackReason =
+      entry.forkFallbackReason !== undefined
+        ? readString(entry.forkFallbackReason, { trim: true, min: 1, max: 64 })
+        : undefined
+    if (entry.forkFallbackReason !== undefined && forkFallbackReason === undefined) return undefined
+
+    if (entry.status === 'completed') {
+      const report = readString(entry.report)
+      if (report === undefined) return undefined
+      const item: Extract<ResearchResult, { status: 'completed' }> = {
+        task,
+        status: 'completed',
+        report
+      }
+      if (roleUsed !== undefined) item.roleUsed = roleUsed
+      if (forkFallbackReason !== undefined) item.forkFallbackReason = forkFallbackReason
+      if (entry.outputFormat !== undefined) {
+        const outputFormat = readEnum(entry.outputFormat, RESEARCH_OUTPUT_FORMATS)
+        if (!outputFormat) return undefined
+        item.outputFormat = outputFormat
+      }
+      if (entry.unverifiedPremises !== undefined) {
+        const unverifiedPremises = readStringArray(entry.unverifiedPremises, { trim: true, min: 1 })
+        if (!unverifiedPremises) return undefined
+        item.unverifiedPremises = unverifiedPremises
+      }
+      results.push(item)
+    } else if (entry.status === 'failed') {
+      const error = readString(entry.error)
+      if (error === undefined) return undefined
+      const item: Extract<ResearchResult, { status: 'failed' }> = {
+        task,
+        status: 'failed',
+        error
+      }
+      if (roleUsed !== undefined) item.roleUsed = roleUsed
+      if (forkFallbackReason !== undefined) item.forkFallbackReason = forkFallbackReason
+      results.push(item)
+    } else {
+      return undefined
+    }
+  }
+  return results
+}
 
 type ResearchTask =
   | ResearchResult
@@ -207,10 +359,10 @@ function getWorkTrace(
   if (!research && part.toolName !== 'RecordTaskProgress' && part.toolName !== 'ReadTaskProgress')
     return null
   if (research && part.state === 'input-available') {
-    const input = ResearchInputSchema.safeParse(part.input)
-    if (!input.success) return null
+    const input = decodeResearchInput(part.input)
+    if (!input) return null
     return researchTrace(
-      input.data.tasks.map((task, index) => {
+      input.tasks.map((task, index) => {
         const status = getResearchTaskState(index, part.liveOutput?.preview ?? '')
         return {
           task,

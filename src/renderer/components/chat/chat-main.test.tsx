@@ -3,7 +3,7 @@ import type {
   ThinkingSelection,
   ToolPermissionData,
   TurnStreamEvent
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import { Sidebar, SidebarProvider, SidebarTrigger, TooltipProvider } from '@mico/ui'
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import {
@@ -12,6 +12,7 @@ import {
   type ChatResponseSlice,
   useChatWorkspaceState
 } from '@renderer/hooks/chat'
+import { resetTerminalStoreForTests, resetWorkspaceStoreForTests } from '@renderer/stores'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
@@ -24,7 +25,16 @@ import type {
   WindowControlsAPI,
   WorkspacesAPI
 } from '@shared/ipc/contracts'
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatMain } from './chat-main'
@@ -347,6 +357,9 @@ describe('ChatMain', () => {
   let activeViewportStub: ViewportMediaController | null = null
 
   afterEach(() => {
+    cleanup()
+    resetTerminalStoreForTests()
+    resetWorkspaceStoreForTests()
     activeViewportStub?.restore()
     activeViewportStub = null
     window.localStorage.removeItem(PREFERRED_TERMINAL_STORAGE_KEY)
@@ -354,6 +367,8 @@ describe('ChatMain', () => {
   })
 
   beforeEach(async () => {
+    resetTerminalStoreForTests()
+    resetWorkspaceStoreForTests()
     // These scenarios verify layout and approvals after the lazy transcript is available.
     await import('./conversation/chat-message-list')
     const unselected = createProviderLibraryFixture({ selectedModelId: null })

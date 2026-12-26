@@ -1,4 +1,4 @@
-import { type ChatDocumentPart, CodeDocumentsMaxTextBytes } from '@mico/coding-agent/contracts'
+import { type ChatDocumentPart, CodeDocumentsMaxTextBytes } from '@mico/protocol'
 import {
   Attachment,
   AttachmentAction,
@@ -11,6 +11,7 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import { formatCompactBytes, utf8ByteLength } from '@renderer/utils/format-bytes'
 import { FileTextIcon, PlusIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
@@ -90,7 +91,7 @@ function ComposerAttachments({
   const pickDocuments = async (): Promise<void> => {
     setPicking(true)
     try {
-      const picked = await window.api.attachments.pickCodeDocuments()
+      const picked = await desktopApi.attachments.pickCodeDocuments()
       if (!picked.length) return
 
       const next = [...documentsRef.current, ...picked]

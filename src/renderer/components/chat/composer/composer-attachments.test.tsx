@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ChatDocumentPart } from '@mico/coding-agent/contracts'
+import type { ChatDocumentPart } from '@mico/protocol'
 import { stubWindowApi } from '@renderer/test/window-api'
 
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'

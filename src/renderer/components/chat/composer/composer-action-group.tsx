@@ -1,4 +1,5 @@
 import { Button, IconSwap, Kbd, Spinner, Tooltip, TooltipContent, TooltipTrigger } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import { ArrowUpIcon, ListPlusIcon, SignpostIcon, SquareIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -117,7 +118,7 @@ function ComposerActionGroup({
   onSteer,
   onStop
 }: ComposerActionGroupProps): React.JSX.Element {
-  const isMac = window.api.windowControls.platform === 'darwin'
+  const isMac = isMacPlatform()
   const { followUp, sendKey } = useReadingPreferences()
   const modifiedShortcut = 'Control+Enter Meta+Enter'
   const modifier = <Kbd ink={false}>{isMac ? '⌘' : 'Ctrl'}</Kbd>

@@ -1,28 +1,18 @@
 import * as React from 'react'
-import * as z from 'zod'
 
 import { ChatCodeBlock } from '../../../markdown/chat-code-block'
+import { decodeJsonValue, isJsonString } from './json-decode'
 
 type FormattedToolPayload = { language: 'json' | 'text'; text: string }
-const GenericToolPayloadValueSchema = z.union([z.json(), z.undefined()])
-type GenericToolPayload = z.infer<typeof GenericToolPayloadValueSchema>
 
-const GenericToolPayloadSchema = z.union([
-  z
-    .string()
-    .transform((text): FormattedToolPayload | null =>
-      text.length > 0 ? { language: 'text', text } : null
-    ),
-  z.json().transform((value): FormattedToolPayload | null => {
-    if (value === null) return null
-    const text = JSON.stringify(value, null, 2)
-    return text ? { language: 'json', text } : null
-  }),
-  z.undefined().transform((): FormattedToolPayload | null => null)
-])
-
-function formatGenericToolPayload(payload: GenericToolPayload): FormattedToolPayload | null {
-  return GenericToolPayloadSchema.parse(payload)
+function formatGenericToolPayload<T>(payload: T): FormattedToolPayload | null {
+  const decoded = decodeJsonValue(payload)
+  if (decoded === undefined || decoded === null) return null
+  if (isJsonString(decoded)) {
+    return decoded.length > 0 ? { language: 'text', text: decoded } : null
+  }
+  const text = JSON.stringify(decoded, null, 2)
+  return text ? { language: 'json', text } : null
 }
 
 function GenericToolTrace({
@@ -70,4 +60,4 @@ function GenericToolTrace({
   )
 }
 
-export { formatGenericToolPayload, GenericToolPayloadValueSchema, GenericToolTrace }
+export { type FormattedToolPayload, formatGenericToolPayload, GenericToolTrace }

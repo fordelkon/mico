@@ -1,4 +1,5 @@
 import { Button, Textarea } from '@mico/ui'
+import { desktopApi } from '@renderer/api'
 import type { ToolRecoveryRequest, ToolRecoveryState } from '@shared/ipc/schemas/tool-recovery'
 import * as React from 'react'
 
@@ -28,7 +29,7 @@ function ToolRecovery({
     setBusy(true)
     setError(undefined)
     try {
-      const { next } = await window.api.sessions.toolRecovery(request)
+      const { next } = await desktopApi.sessions.toolRecovery(request)
       setReviewed(!next)
       setTool(next)
       setOutcome(undefined)

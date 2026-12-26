@@ -1,125 +1,28 @@
-import { Chat } from '@ai-sdk/react'
-import { ElectronChatTransport } from '@renderer/services/ai-transport/electron-chat-transport'
-import { type Conversation, isActiveChatResponse, type MicoUIMessage } from '@renderer/types/chat'
+import type { Chat } from '@ai-sdk/react'
 import type {
-  PermissionMode,
   ChatMessage,
   ContextMeasurement,
-  SteeringReceipt,
-  ThinkingSelection,
-  SessionRecovery
-} from '@mico/coding-agent/contracts'
+  SessionRecovery,
+  SteeringReceipt
+} from '@mico/protocol'
+import { desktopApi } from '@renderer/api'
+import { type Conversation, isActiveChatResponse, type MicoUIMessage } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
-import { FollowUpQueue, type FollowUpQueueView } from './follow-up-queue'
-import { PendingApprovalStore } from './pending-approvals'
-import { TurnSteering } from './turn-steering'
-import {
-  type ConversationTranscriptSource,
-  createTranscriptSource,
-  toUiMessages
-} from './conversation-transcript'
-import {
-  type ChatCompactionsStore,
-  type ChatResponseUpdate,
-  useChatActivity
-} from './use-chat-activity'
 import * as React from 'react'
-
-type SessionRequestConfig = {
-  modelEntryId: string | null
-  thinkingEffort: ThinkingSelection | null
-  permissionMode: PermissionMode
-}
-
-type ChatSessionView = {
-  readonly conversation: Conversation
-  readonly transcript: ConversationTranscriptSource
-  readonly project: WorkspaceProject | null
-  readonly requestConfig: Readonly<SessionRequestConfig>
-}
-
-// SDK instances and lifecycle gates belong exclusively to the session owner.
-type ChatSession = {
-  conversation: Conversation
-  transcript: ConversationTranscriptSource
-  chat: Chat<MicoUIMessage>
-  transport: ElectronChatTransport
-  queue: FollowUpQueue
-  steering: TurnSteering
-  approvals: PendingApprovalStore
-  stopping?: Promise<void>
-  deleting?: boolean
-  cancellationFailed?: boolean
-  modelEntryId: string | null
-  thinkingEffort: ThinkingSelection | null
-  project: WorkspaceProject | null
-  permissionMode: PermissionMode
-  recovery?: SessionRecovery | null
-  recoveryRevision?: number
-  recoveryNeedsRefresh?: boolean
-  retryInProgress?: boolean
-  restoreDraft?: (conversationId: string) => void
-}
-
-// The public view of a session instance: no SDK object and no lifecycle flags.
-function toSessionView(instance: ChatSession): ChatSessionView {
-  return {
-    conversation: { ...instance.conversation },
-    transcript: instance.transcript,
-    project: instance.project ? { ...instance.project } : null,
-    requestConfig: {
-      modelEntryId: instance.modelEntryId,
-      thinkingEffort: instance.thinkingEffort,
-      permissionMode: instance.permissionMode
-    }
-  }
-}
-
-type ChatResponseControl = {
-  responses: ReadonlyMap<string, ChatResponseUpdate>
-  respondingConversationIds: ReadonlySet<string>
-  sendMessage: (
-    conversationId: string,
-    parts: MicoUIMessage['parts'],
-    restoreDraft?: ChatSession['restoreDraft']
-  ) => boolean
-  queueFirstMessage: (
-    conversationId: string,
-    parts: MicoUIMessage['parts'],
-    restoreDraft?: ChatSession['restoreDraft']
-  ) => void
-  stopResponse: (conversationId: string) => void
-  retryResponse: (conversationId: string) => void
-  deleteConversation: (conversationId: string) => Promise<void>
-}
-
-type ChatSessionActions = {
-  getSession: (conversationId: string) => ChatSessionView | undefined
-  refreshRecoveryIfStale: (conversationId: string) => void
-  createSession: (
-    conversation: Conversation,
-    messages?: ChatMessage[],
-    selection?: SessionRequestConfig,
-    project?: WorkspaceProject | null,
-    recovery?: SessionRecovery | null,
-    followUps?: FollowUp[],
-    receipts?: SteeringReceipt[]
-  ) => ChatSessionView
-  setRequestConfig: (conversationId: string, config: Partial<SessionRequestConfig>) => void
-  updateConversationTitle: (conversationId: string, title: string) => void
-}
-
-type ChatSessionsStore = ChatSessionActions & {
-  actions: ChatSessionActions
-  forgetIdleSession: (conversationId: string) => boolean
-  refreshRecovery: (conversationId: string) => Promise<void>
-  awaitingApprovalIds: ReadonlySet<string>
-  queues: ReadonlyMap<string, FollowUpQueueView>
-  responseControl: ChatResponseControl
-  compactions: ChatCompactionsStore
-  contextEstimates: ReadonlyMap<string, ContextMeasurement>
-}
+import {
+  type ChatSession,
+  type ChatSessionActions,
+  type ChatSessionsStore,
+  type ChatSessionView,
+  createChatSessionInstance,
+  type SessionRequestConfig,
+  toSessionView
+} from './chat-session-factory'
+import { reconcileSessionRecovery } from './chat-session-recovery'
+import type { FollowUpQueue, FollowUpQueueView } from './follow-up-queue'
+import type { PendingApprovalStore } from './pending-approvals'
+import { useChatActivity } from './use-chat-activity'
 
 function useChatSessions(): ChatSessionsStore {
   // Keep sessions alive across selection changes so background responses can continue.
@@ -225,93 +128,41 @@ function useChatSessions(): ChatSessionsStore {
   )
 
   const refreshRecovery = React.useCallback(
-    async (conversationId: string, admissionError?: string): Promise<void> => {
-      const instance = sessionsRef.current.get(conversationId)
-      if (!instance) return
-      const cancellationRevision = instance.recoveryRevision
-      if (instance.cancellationFailed) {
-        try {
-          await instance.transport.retryCancellation()
-          if (
-            sessionsRef.current.get(conversationId) !== instance ||
-            instance.recoveryRevision !== cancellationRevision ||
-            !instance.cancellationFailed
-          )
-            return
-          instance.stopping = undefined
-          instance.cancellationFailed = false
-          instance.queue.reconcile()
-          onResponseSettled(conversationId)
-        } catch {
-          return
-        }
-      }
-      const currentResponse = getResponse(conversationId)
-      const reconcilingStop = currentResponse?.status === 'settling' && !instance.stopping
-      if (
-        instance.stopping ||
-        instance.deleting ||
-        isCompacting(conversationId) ||
-        (!reconcilingStop && currentResponse && isActiveChatResponse(currentResponse))
-      )
-        return
-      const revision = instance.recoveryRevision
-      const isCurrent = (): boolean =>
-        sessionsRef.current.get(conversationId) === instance &&
-        instance.recoveryRevision === revision &&
-        !instance.stopping &&
-        !instance.deleting &&
-        (reconcilingStop
-          ? getResponse(conversationId) === currentResponse
-          : !isActiveChatResponse(getResponse(conversationId) ?? { status: 'idle' }))
-      try {
-        const persisted = await window.api.sessions.load(conversationId)
-        if (!isCurrent()) return
-        if (
-          reconcilingStop &&
-          instance.restoreDraft &&
-          instance.chat.messages.at(-1)?.role === 'user' &&
-          persisted.messages.filter((item) => item.role === 'user').length <
-            instance.chat.messages.filter((item) => item.role === 'user').length
-        ) {
-          instance.restoreDraft(conversationId)
-        }
-        instance.restoreDraft = undefined
-        instance.modelEntryId ??= persisted.defaultProfile?.modelEntryId ?? null
-        instance.chat.messages = toUiMessages(persisted.messages, persisted.steering)
-        for (const receipt of persisted.steering ?? []) instance.steering.receive(receipt)
-        instance.recovery = persisted.recovery
-        instance.recoveryNeedsRefresh = false
-        if (persisted.recovery)
-          onResponseState({
-            status: 'error',
-            conversationId,
-            message: persisted.recovery.blockedReason ?? persisted.recovery.failure.message,
-            canRetry: persisted.recovery.canRetry,
-            needsToolReview: !persisted.recovery.canRetry,
-            failureCode: persisted.recovery.failure.code
-          })
-        else if (admissionError)
-          onResponseState({
-            status: 'error',
-            conversationId,
-            message: admissionError,
-            canRetry: false
-          })
-        else onResponseSettled(conversationId)
-      } catch {
-        if (!isCurrent()) return
-        instance.recoveryNeedsRefresh = true
-        onResponseState({
-          status: 'error',
-          conversationId,
-          message:
-            'Could not reload the saved conversation. Select this conversation again to restore its messages and recovery details.',
-          canRetry: false
-        })
-      }
-    },
+    (conversationId: string, admissionError?: string): Promise<void> =>
+      reconcileSessionRecovery(
+        conversationId,
+        {
+          sessionsMap: sessionsRef.current,
+          getResponse,
+          isCompacting,
+          onResponseState,
+          onResponseSettled
+        },
+        admissionError
+      ),
     [getResponse, isCompacting, onResponseState, onResponseSettled]
+  )
+
+  const handleQueuePublish = React.useCallback(
+    (conversationId: string, queue: FollowUpQueue, view: FollowUpQueueView): void => {
+      if (sessionsRef.current.get(conversationId)?.queue === queue)
+        setQueues((current) => new Map(current).set(conversationId, view))
+    },
+    []
+  )
+
+  const handleApprovalPendingChange = React.useCallback(
+    (conversationId: string, approvals: PendingApprovalStore, pending: boolean): void => {
+      if (sessionsRef.current.get(conversationId)?.approvals !== approvals) return
+      setAwaitingApprovalIds((current) => {
+        if (current.has(conversationId) === pending) return current
+        const next = new Set(current)
+        if (pending) next.add(conversationId)
+        else next.delete(conversationId)
+        return next
+      })
+    },
+    []
   )
 
   const createSession = React.useCallback(
@@ -328,143 +179,26 @@ function useChatSessions(): ChatSessionsStore {
       followUps: FollowUp[] = [],
       receipts: SteeringReceipt[] = []
     ): ChatSessionView => {
-      const conversationId = conversation.id
-      const queue = new FollowUpQueue(conversationId, followUps, (view) => {
-        if (sessionsRef.current.get(conversationId)?.queue === queue)
-          setQueues((current) => new Map(current).set(conversationId, view))
-      })
-      const steering = new TurnSteering(conversationId, receipts)
-      const approvals = new PendingApprovalStore({
-        onHasPendingChange: (pending) => {
-          if (sessionsRef.current.get(conversationId)?.approvals !== approvals) return
-          setAwaitingApprovalIds((current) => {
-            if (current.has(conversationId) === pending) return current
-            const next = new Set(current)
-            if (pending) next.add(conversationId)
-            else next.delete(conversationId)
-            return next
-          })
+      const session = createChatSessionInstance(
+        { conversation, messages, selection, project, recovery, followUps, receipts },
+        {
+          sessionsMap: sessionsRef.current,
+          getResponse,
+          onResponseState,
+          onResponseSettled,
+          onQueuePublish: handleQueuePublish,
+          onApprovalPendingChange: handleApprovalPendingChange,
+          setContextEstimate,
+          refreshRecovery
         }
-      })
-      // A host cancellation closes the SDK stream normally. Resolve optimistic
-      // queued text against the journal once that stream has drained.
-      let cancelledByHost = false
-      const transport = new ElectronChatTransport(window.api.chat, {
-        sessionId: conversationId,
-        onRequestChange: steering.setRequest,
-        onSteering: steering.receive,
-        onApproval: (event) => {
-          if (sessionsRef.current.get(conversationId)?.transport !== transport) return
-          switch (event.type) {
-            case 'permission':
-              approvals.receive(event.data)
-              return
-            case 'tool-settled':
-              approvals.settleToolCall(event.toolCallId)
-              return
-            case 'clear':
-              approvals.clear()
-          }
-        },
-        onCancelled: () => {
-          cancelledByHost = true
-        },
-        onAdmissionRejected: () => {
-          const instance = sessionsRef.current.get(conversationId)
-          if (instance?.transport !== transport) return
-          instance.restoreDraft?.(conversationId)
-          instance.restoreDraft = undefined
-        },
-        getRetryRunId: () => sessionsRef.current.get(conversationId)?.recovery?.runId,
-        getThinkingEffort: () =>
-          sessionsRef.current.get(conversationId)?.thinkingEffort ?? 'default',
-        getPermissionMode: () =>
-          sessionsRef.current.get(conversationId)?.permissionMode ?? 'default',
-        onStatusChange: (status) => {
-          const currentResponse = getResponse(conversationId)
-          if (
-            !currentResponse ||
-            currentResponse.status === 'error' ||
-            currentResponse.status === 'settling'
-          )
-            return
-
-          if (status.type === 'retrying') {
-            onResponseState({
-              status: 'retrying',
-              conversationId,
-              ...status,
-              startedAt: Date.now()
-            })
-          } else if (
-            currentResponse.status === 'submitted' ||
-            currentResponse.status === 'retrying'
-          ) {
-            onResponseState({ status: 'streaming', conversationId })
-          }
-        },
-        onContextMeasurement: (measurement) => {
-          const instance = sessionsRef.current.get(conversationId)
-          if (instance?.transport !== transport) return
-          instance.restoreDraft = undefined
-          if (!instance.retryInProgress && measurement.modelEntryId)
-            instance.modelEntryId ??= measurement.modelEntryId
-          setContextEstimate(conversationId, measurement)
-        }
-      })
-      const chat = new Chat<MicoUIMessage>({
-        id: conversationId,
-        messages: toUiMessages(messages, receipts),
-        transport,
-        onFinish: ({ isError, isAbort, isDisconnect }) => {
-          if (!sessionsRef.current.get(conversationId)?.stopping) steering.reconcile()
-          const interrupted = isAbort || isDisconnect || cancelledByHost
-          if (!interrupted) session.restoreDraft = undefined
-          cancelledByHost = false
-          if (!isError && !sessionsRef.current.get(conversationId)?.stopping) {
-            const wasQueued = interrupted && queue.reconcile()
-            if (!interrupted) queue.finish()
-            if (wasQueued || (interrupted && chat.messages.at(-1)?.role === 'user')) {
-              onResponseState({ status: 'settling', conversationId })
-              void refreshRecovery(conversationId)
-            } else onResponseSettled(conversationId)
-          }
-        },
-        onError: (error) => {
-          const instance = sessionsRef.current.get(conversationId)
-          if (instance?.stopping) return
-          queue.reconcile()
-          onResponseState({
-            status: 'error',
-            conversationId,
-            message: error.message,
-            canRetry: false
-          })
-          // A retried attempt has one terminal refresh owned by its awaited regeneration.
-          if (!instance?.retryInProgress) void refreshRecovery(conversationId, error.message)
-        }
-      })
-
-      const session: ChatSession = {
-        steering,
-        approvals,
-        queue,
-        conversation,
-        transcript: createTranscriptSource({ chat, steering, approvals }),
-        chat,
-        transport,
-        project,
-        recovery,
-        recoveryRevision: 0,
-        ...selection
-      }
-      sessionsRef.current.set(conversationId, session)
-      const initialQueue = queue.snapshot()
-      setQueues((current) => new Map(current).set(conversationId, initialQueue))
+      )
+      sessionsRef.current.set(conversation.id, session)
+      const initialQueue = session.queue.snapshot()
+      setQueues((current) => new Map(current).set(conversation.id, initialQueue))
       if (recovery)
         onResponseState({
           status: 'error',
-          conversationId,
+          conversationId: conversation.id,
           message: recovery.blockedReason ?? recovery.failure.message,
           canRetry: recovery.canRetry,
           needsToolReview: !recovery.canRetry,
@@ -472,7 +206,15 @@ function useChatSessions(): ChatSessionsStore {
         })
       return toSessionView(session)
     },
-    [getResponse, onResponseState, onResponseSettled, refreshRecovery, setContextEstimate]
+    [
+      getResponse,
+      handleApprovalPendingChange,
+      handleQueuePublish,
+      onResponseState,
+      onResponseSettled,
+      refreshRecovery,
+      setContextEstimate
+    ]
   )
 
   React.useEffect(
@@ -661,7 +403,7 @@ function useChatSessions(): ChatSessionsStore {
           stopResponse(conversationId)
           await instance.stopping
         }
-        await window.api.sessions.delete(conversationId)
+        await desktopApi.sessions.delete(conversationId)
         removeSession(conversationId)
       } catch (error) {
         if (instance) instance.deleting = false

@@ -1,6 +1,7 @@
 import './window-controls.css'
 
 import { IconTooltipButton } from '@mico/ui'
+import { desktopApi, getDesktopApi, getDesktopPlatform, useIpcEvent } from '@renderer/api'
 import { Copy, Minimize2, Minus, MoveDiagonal2, Plus, Square, X } from 'lucide-react'
 import * as React from 'react'
 
@@ -11,9 +12,10 @@ function isWindowControl(value: string | null): value is WindowControl {
 }
 
 function WindowControls(): React.JSX.Element | null {
-  const platform = window.api.windowControls.platform
+  const platform = getDesktopPlatform()
   const isMac = platform === 'darwin'
   const isWindows = platform === 'win32'
+  const windowControlsApi = getDesktopApi()?.windowControls
   const [isFullScreen, setIsFullScreen] = React.useState(false)
   const [isMaximized, setIsMaximized] = React.useState(false)
   const [isOptionPressed, setIsOptionPressed] = React.useState(false)
@@ -24,55 +26,57 @@ function WindowControls(): React.JSX.Element | null {
     () => globalThis.document?.hasFocus() ?? true
   )
 
+  useIpcEvent(windowControlsApi?.onMaximizedChange, setIsMaximized, isMac || isWindows)
+
   React.useEffect(() => {
     if (!isMac && !isWindows) return undefined
 
     let isMounted = true
-    const removeMaximizedListener = window.api.windowControls.onMaximizedChange(setIsMaximized)
-
-    void window.api.windowControls.isMaximized().then((maximized) => {
+    void desktopApi.windowControls.isMaximized().then((maximized) => {
       if (isMounted) setIsMaximized(maximized)
     })
 
     return () => {
       isMounted = false
-      removeMaximizedListener()
     }
   }, [isMac, isWindows])
 
-  React.useEffect(() => {
-    if (!isMac) return undefined
-
-    let isMounted = true
-    const removeFocusListener = window.api.windowControls.onFocusChange((isFocused) => {
-      if (!isMounted) return
+  useIpcEvent(
+    windowControlsApi?.onFocusChange,
+    (isFocused) => {
       if (!isFocused) {
         setHoveredControl(null)
         setGroupHovered(false)
       }
       setIsWindowFocused(isFocused)
-    })
-
-    void window.api.windowControls.isFocused().then((isFocused) => {
-      if (isMounted) setIsWindowFocused(isFocused)
-    })
-
-    return () => {
-      isMounted = false
-      removeFocusListener()
-    }
-  }, [isMac])
+    },
+    isMac
+  )
 
   React.useEffect(() => {
     if (!isMac) return undefined
 
     let isMounted = true
-    const removeFullScreenListener = window.api.windowControls.onFullScreenChange(setIsFullScreen)
+    void desktopApi.windowControls.isFocused().then((isFocused) => {
+      if (isMounted) setIsWindowFocused(isFocused)
+    })
+
+    return () => {
+      isMounted = false
+    }
+  }, [isMac])
+
+  useIpcEvent(windowControlsApi?.onFullScreenChange, setIsFullScreen, isMac)
+
+  React.useEffect(() => {
+    if (!isMac) return undefined
+
+    let isMounted = true
     const handleBlur = (): void => setIsOptionPressed(false)
     const handleKeyDown = (event: KeyboardEvent): void => setIsOptionPressed(event.altKey)
     const handleKeyUp = (event: KeyboardEvent): void => setIsOptionPressed(event.altKey)
 
-    void window.api.windowControls.isFullScreen().then((fullScreen) => {
+    void desktopApi.windowControls.isFullScreen().then((fullScreen) => {
       if (isMounted) setIsFullScreen(fullScreen)
     })
 
@@ -82,7 +86,6 @@ function WindowControls(): React.JSX.Element | null {
 
     return () => {
       isMounted = false
-      removeFullScreenListener()
       window.removeEventListener('blur', handleBlur)
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
@@ -99,25 +102,25 @@ function WindowControls(): React.JSX.Element | null {
   const toggleMaximize = (): void => {
     blurActiveControl()
     if (isMaximized) {
-      void window.api.windowControls.unmaximize()
+      void desktopApi.windowControls.unmaximize()
     } else {
-      void window.api.windowControls.maximize()
+      void desktopApi.windowControls.maximize()
     }
   }
 
   const closeWindow = (): void => {
     blurActiveControl()
-    void window.api.windowControls.close()
+    void desktopApi.windowControls.close()
   }
 
   const minimizeWindow = (): void => {
     blurActiveControl()
-    void window.api.windowControls.minimize()
+    void desktopApi.windowControls.minimize()
   }
 
   const toggleFullScreen = (): void => {
     blurActiveControl()
-    void window.api.windowControls.toggleFullScreen()
+    void desktopApi.windowControls.toggleFullScreen()
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLElement>): void => {

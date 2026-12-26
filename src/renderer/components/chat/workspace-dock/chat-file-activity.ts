@@ -1,15 +1,21 @@
 import {
   type ChatToolTracePresentation,
   getToolTracePresentation,
-  type ToolTraceInput,
-  ToolTraceInputSchema
-} from '@mico/coding-agent/contracts'
+  type ToolTraceInput
+} from '@mico/protocol'
 import type { DynamicToolUIPart } from 'ai'
-import * as z from 'zod'
 
 import type { MicoUIMessage } from '../../../types/chat'
 import { editPreview } from '../conversation/tools/edit-preview'
+import {
+  decodeJsonObject,
+  decodeToolOutputText,
+  isJsonArray,
+  isJsonObject,
+  readString
+} from '../conversation/tools/json-decode'
 import { getToolCodeLanguage } from '../conversation/tools/tool-code-preview'
+import { parseToolTraceInput } from '../conversation/tools/tool-trace-input'
 
 type ChatFileTouchKind = 'created' | 'edited' | 'read'
 
@@ -66,40 +72,54 @@ type ParsedToolActivityInput = {
 
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:\//
 
-const ToolOutputSchema = z.union([
-  z.string(),
-  z.object({ output: z.string() }).transform(({ output }) => output),
-  z.object({ stdout: z.string() }).transform(({ stdout }) => stdout),
-  z.object({ content: z.string() }).transform(({ content }) => content),
-  z.object({ text: z.string() }).transform(({ text }) => text)
-])
+type FallbackToolInput = {
+  readonly file_path?: string
+  readonly path?: string
+  readonly content?: string
+  readonly old_string?: string
+  readonly new_string?: string
+  readonly edits?: readonly ChatEditHunk[]
+}
 
-const FallbackEditHunkSchema = z.union([
-  z.object({
-    oldText: z.string(),
-    newText: z.string()
-  }),
-  z
-    .object({
-      old_string: z.string(),
-      new_string: z.string()
-    })
-    .transform(
-      ({ old_string, new_string }): ChatEditHunk => ({
-        oldText: old_string,
-        newText: new_string
-      })
-    )
-])
+function decodeFallbackToolInput<T>(raw: T): FallbackToolInput | undefined {
+  const record = decodeJsonObject(raw)
+  if (!record) return undefined
 
-const FallbackToolInputSchema = z.object({
-  file_path: z.string().optional(),
-  path: z.string().optional(),
-  content: z.string().optional(),
-  old_string: z.string().optional(),
-  new_string: z.string().optional(),
-  edits: z.array(FallbackEditHunkSchema).optional()
-})
+  const filePath = readString(record.file_path)
+  const path = readString(record.path)
+  const content = readString(record.content)
+  const oldString = readString(record.old_string)
+  const newString = readString(record.new_string)
+
+  let edits: ChatEditHunk[] | undefined
+  if (isJsonArray(record.edits)) {
+    const parsedEdits: ChatEditHunk[] = []
+    let valid = true
+    for (const entry of record.edits) {
+      if (!isJsonObject(entry)) {
+        valid = false
+        break
+      }
+      const oldText = readString(entry.oldText) ?? readString(entry.old_string)
+      const newText = readString(entry.newText) ?? readString(entry.new_string)
+      if (oldText === undefined || newText === undefined) {
+        valid = false
+        break
+      }
+      parsedEdits.push({ oldText, newText })
+    }
+    if (valid) edits = parsedEdits
+  }
+
+  return {
+    file_path: filePath,
+    path,
+    content,
+    old_string: oldString,
+    new_string: newString,
+    edits
+  }
+}
 
 function stripLeadingDotSlash(value: string): string {
   let result = value
@@ -157,18 +177,12 @@ function countContentLines(text: string): number {
 
 function parseToolOutput(part: DynamicToolUIPart): string | undefined {
   if (part.state !== 'output-available') return undefined
-  const parsed = ToolOutputSchema.safeParse(part.output)
-  return parsed.success ? parsed.data : undefined
+  return decodeToolOutputText(part.output)
 }
 
 function parseToolActivityInput(part: DynamicToolUIPart): ParsedToolActivityInput {
-  const parsedPrimary = ToolTraceInputSchema.safeParse(part.input)
-  const parsedFallback = FallbackToolInputSchema.safeParse(part.input)
-
-  const primaryData: ToolTraceInput | undefined = parsedPrimary.success
-    ? parsedPrimary.data
-    : undefined
-  const fallbackData = parsedFallback.success ? parsedFallback.data : undefined
+  const primaryData: ToolTraceInput | undefined = parseToolTraceInput(part.input)
+  const fallbackData = decodeFallbackToolInput(part.input)
   const output = parseToolOutput(part)
   const presentation = getToolTracePresentation(part.toolName, primaryData, output)
 

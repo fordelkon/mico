@@ -1,3 +1,4 @@
+import { desktopApi } from '@renderer/api'
 import { type ChatResponseState, isActiveChatResponse } from '@renderer/types/chat'
 import * as React from 'react'
 
@@ -97,7 +98,7 @@ function useChatActivity(isClosing: (id: string) => boolean) {
       publishCompaction(id, { status: 'pending', requestId })
       let result: ChatCompactionState
       try {
-        const outcome = await window.api.sessions.compact({ sessionId: id, requestId })
+        const outcome = await desktopApi.sessions.compact({ sessionId: id, requestId })
         result =
           outcome.status === 'failed'
             ? { status: 'failed', message: outcome.message }
@@ -122,7 +123,7 @@ function useChatActivity(isClosing: (id: string) => boolean) {
       const current = getCompaction(id)
       if (current?.status !== 'pending') return
       try {
-        await window.api.sessions.cancelCompact({ sessionId: id, requestId: current.requestId })
+        await desktopApi.sessions.cancelCompact({ sessionId: id, requestId: current.requestId })
         // The compact result owns terminal state: cancellation may race durable acceptance.
       } catch {
         const latest = getCompaction(id)

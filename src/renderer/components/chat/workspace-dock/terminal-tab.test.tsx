@@ -1,9 +1,10 @@
+import { resetTerminalStoreForTests } from '@renderer/stores'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { TerminalAPI } from '@shared/ipc/contracts'
 import type { TerminalEvent, TerminalSessionSummary } from '@shared/ipc/schemas/terminal'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readXtermTheme, TerminalTab } from './terminal-tab'
 
@@ -99,6 +100,15 @@ function createTerminalDriver(
 }
 
 describe('TerminalTab', () => {
+  beforeEach(() => {
+    resetTerminalStoreForTests()
+  })
+
+  afterEach(() => {
+    cleanup()
+    resetTerminalStoreForTests()
+  })
+
   it('user opens Terminal when no workspace is bound, then an empty state explains how to bind one', () => {
     const { container } = render(<TerminalTab active={true} projectId={null} />)
 

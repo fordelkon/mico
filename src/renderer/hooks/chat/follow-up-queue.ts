@@ -1,3 +1,4 @@
+import { desktopApi } from '@renderer/api'
 import {
   FOLLOW_UP_LIMIT,
   FOLLOW_UP_TEXT_LIMIT,
@@ -156,7 +157,7 @@ class FollowUpQueue {
     this.notify()
     const sending = this.sending
     try {
-      const items = await window.api.sessions.followUps(request)
+      const items = await desktopApi.sessions.followUps(request)
       this.items = items.filter((item) => item.id !== sending)
       const pending = this.pendingAdd
       const saved = pending && items.find(({ id }) => id === pending.item.id)

@@ -1,15 +1,12 @@
+import type { ChatDocumentPart, ChatSkillInvocationPart, ContextMeasurement } from '@mico/protocol'
+import { desktopApi, getDesktopApi, useIpcEvent } from '@renderer/api'
 import {
   type ChatResponseState,
+  type ChatRetryState,
   IDLE_CHAT_RESPONSE,
   isActiveChatResponse,
-  type ChatRetryState,
   type MicoUIMessage
 } from '@renderer/types/chat'
-import type {
-  ChatSkillInvocationPart,
-  ChatDocumentPart,
-  ContextMeasurement
-} from '@mico/coding-agent/contracts'
 import * as React from 'react'
 import type { ChatCompactionsStore } from './use-chat-activity'
 import { useChatSessions } from './use-chat-sessions'
@@ -85,24 +82,8 @@ function useChatWorkspaceState(): ChatWorkspace {
   } = conversationList
   const { getSession, updateConversationTitle } = sessions.actions
   const activeSessionSlice = useActiveSession({ sessions: sessions.actions, addConversation })
-  const { activeSession, createNewSession, closeSessionIfActive, refreshProjects } =
+  const { activeSession, createNewSession, closeSessionIfActive, isLoadingProjects } =
     activeSessionSlice
-  const [isLoadingProjects, setIsLoadingProjects] = React.useState(true)
-
-  React.useEffect(() => {
-    let active = true
-    void refreshProjects().then(
-      () => {
-        if (active) setIsLoadingProjects(false)
-      },
-      () => {
-        if (active) setIsLoadingProjects(false)
-      }
-    )
-    return () => {
-      active = false
-    }
-  }, [refreshProjects])
 
   const isLoadingConversations = isLoadingConversationList || isLoadingProjects
   const activeConversation = React.useMemo(
@@ -115,6 +96,7 @@ function useChatWorkspaceState(): ChatWorkspace {
   const session = React.useMemo<ChatActiveSessionSlice>(() => {
     const {
       createNewSession: _createNewSession,
+      isLoadingProjects: _isLoadingProjects,
       reloadIfActive: _reloadIfActive,
       closeSessionIfActive: _closeSessionIfActive,
       ...publicSessionSlice
@@ -132,7 +114,7 @@ function useChatWorkspaceState(): ChatWorkspace {
   )
   const registerTaskConversation = React.useCallback(
     async (id: string): Promise<void> => {
-      const summary = (await window.api.sessions.list()).find((item) => item.id === id)
+      const summary = (await desktopApi.sessions.list()).find((item) => item.id === id)
       if (!summary) return
       const { title, projectId, cwd, lastActivityAt, branchId } = summary
       addConversation({ id, title, projectId, cwd, lastActivityAt, branchId })
@@ -140,15 +122,10 @@ function useChatWorkspaceState(): ChatWorkspace {
     [addConversation]
   )
 
-  React.useEffect(
-    () =>
-      window.api.sessions.onTitleUpdated(({ sessionId, title }) => {
-        applyConversationTitle(sessionId, title)
-
-        updateConversationTitle(sessionId, title)
-      }),
-    [applyConversationTitle, updateConversationTitle]
-  )
+  useIpcEvent(getDesktopApi()?.sessions?.onTitleUpdated, ({ sessionId, title }) => {
+    applyConversationTitle(sessionId, title)
+    updateConversationTitle(sessionId, title)
+  })
 
   const sendMessage = React.useCallback(
     async ({ text, documents, skillInvocation, restoreDraft }: ChatSendInput): Promise<boolean> => {
@@ -204,7 +181,7 @@ function useChatWorkspaceState(): ChatWorkspace {
       if (!trimmedTitle) return
 
       try {
-        const summary = await window.api.sessions.rename({
+        const summary = await desktopApi.sessions.rename({
           sessionId: conversationId,
           title: trimmedTitle
         })

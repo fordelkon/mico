@@ -1,15 +1,18 @@
 import {
-  ChatToolTraceInputSchema,
   type ChatToolTracePresentation,
   formatProgramProgress,
-  ItemRefSchema,
-  StepRefSchema,
-  TemplateValueSchema,
   type ToolProgramStep,
   type ToolProgramValue
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import { Button, Spinner } from '@mico/ui'
 import * as React from 'react'
+import { decodeJsonValue } from './json-decode'
+import {
+  decodeItemRef,
+  decodeStepRef,
+  decodeTemplateValue,
+  decodeToolProgramSteps
+} from './program-trace-decoder'
 import type { ToolActivityPart } from './tool-trace'
 
 const INITIAL_PROGRAM_STEPS = 6
@@ -21,27 +24,26 @@ function renderStepArgumentValue(value: ToolProgramValue): React.JSX.Element {
     )
   }
   if (value instanceof Object) {
-    const stepRef = StepRefSchema.safeParse(value)
-    if (stepRef.success) {
-      const suffix = stepRef.data.as === 'number' ? ' (number)' : ''
+    const decoded = decodeJsonValue(value)
+    const stepRef = decodeStepRef(decoded)
+    if (stepRef) {
+      const suffix = stepRef.as === 'number' ? ' (number)' : ''
       return (
         <span className="font-medium text-brand">
-          From step {stepRef.data.from_step}
+          From step {stepRef.from_step}
           {suffix}
         </span>
       )
     }
-    const itemRef = ItemRefSchema.safeParse(value)
-    if (itemRef.success) {
-      const suffix = itemRef.data.as === 'number' ? ' (number)' : ''
+    const itemRef = decodeItemRef(decoded)
+    if (itemRef) {
+      const suffix = itemRef.as === 'number' ? ' (number)' : ''
       return <span className="font-medium text-brand">Each item{suffix}</span>
     }
-    const templateValue = TemplateValueSchema.safeParse(value)
-    if (templateValue.success) {
+    const templateValue = decodeTemplateValue(decoded)
+    if (templateValue) {
       return (
-        <code className="whitespace-pre-wrap font-mono text-brand">
-          {templateValue.data.template}
-        </code>
+        <code className="whitespace-pre-wrap font-mono text-brand">{templateValue.template}</code>
       )
     }
     return (
@@ -218,7 +220,7 @@ function getProgramTrace(
   presentation: ChatToolTracePresentation | undefined,
   isRunning: boolean
 ) {
-  const steps = ChatToolTraceInputSchema.safeParse(part.input).data?.steps
+  const steps = decodeToolProgramSteps(part.input)
   const failed = part.state === 'output-error'
   const settled = failed || part.state === 'output-available'
   const output = presentation?.type === 'read' ? presentation.content : part.errorText

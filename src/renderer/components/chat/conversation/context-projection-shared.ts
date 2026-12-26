@@ -9,7 +9,7 @@ import type {
   ContextProjectionSourceKind,
   ContextProjectionStepSummary,
   ContextProjectionTransformKind
-} from '@mico/coding-agent/contracts'
+} from '@mico/protocol'
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
 
 type BucketVisual = {

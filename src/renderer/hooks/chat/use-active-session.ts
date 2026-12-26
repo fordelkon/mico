@@ -1,99 +1,28 @@
-import * as React from 'react'
-
-import { usePreferences } from '../use-preferences'
+import type { ModelReasoningCapabilities, PermissionMode, ThinkingSelection } from '@mico/protocol'
+import { desktopApi } from '@renderer/api'
+import { refreshWorkspaces, setWorkspaceCatalog, useWorkspaceCatalog } from '@renderer/stores'
 import type { Conversation } from '@renderer/types/chat'
-import type {
-  ModelReasoningCapabilities,
-  ThinkingSelection,
-  PermissionMode
-} from '@mico/coding-agent/contracts'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-
-import type { ChatSessionActions, ChatSessionView } from './use-chat-sessions'
-import type { ConversationTranscriptSource } from './conversation-transcript'
-
-type ActiveChatSession = {
-  conversationId: string
-  transcript: ConversationTranscriptSource
-  project: WorkspaceProject | null
-}
-
-// Only an untouched draft follows changes to the default permission mode.
-type SessionSelection =
-  | { activeSession: null; permissionMode?: PermissionMode }
-  | { activeSession: ActiveChatSession; permissionMode: PermissionMode }
-
-function selectSession(session: ChatSessionView): SessionSelection {
-  return {
-    activeSession: {
-      conversationId: session.conversation.id,
-      transcript: session.transcript,
-      project: session.project
-    },
-    permissionMode: session.requestConfig.permissionMode
-  }
-}
-
-/** The active conversation and every selection knob that rides on it. */
-type ChatActiveSessionSlice = {
-  /** The conversation record of the active session, looked up from the workspace list. */
-  activeConversation: Conversation | null
-  activeSession: ActiveChatSession | null
-  transcript: ConversationTranscriptSource | null
-  permissionMode: PermissionMode
-  setPermissionMode: (mode: PermissionMode) => void
-  thinkingEffort: ThinkingSelection
-  setThinkingEffort: (thinkingEffort: ThinkingSelection) => void
-  reasoningCapabilities: ModelReasoningCapabilities | null
-  refreshCapabilities: () => Promise<void>
-  activationError: string | null
-  selectedModelEntryId: string | null
-  setSessionModelEntry: (modelEntryId: string) => Promise<void>
-  projects: WorkspaceProject[]
-  pendingProject: WorkspaceProject | null
-  activeProject: WorkspaceProject | null
-  composerFocusKey: number
-  refreshProjects: () => Promise<void>
-  addProjectToNewChat: () => Promise<void>
-  selectProjectForNewChat: (project: WorkspaceProject) => void
-  /** Leaves any active session behind and starts an empty draft, optionally bound to a project. */
-  startNewChat: (project?: WorkspaceProject) => void
-  selectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
-}
-
-function resolvePendingProject(
-  projects: WorkspaceProject[],
-  selectedProjectId: string | null
-): WorkspaceProject | null {
-  return selectedProjectId
-    ? (projects.find(({ id }) => id === selectedProjectId) ?? null)
-    : (projects.find(({ isDefault }) => isDefault) ?? null)
-}
-
-function modelCacheKey(modelEntryId: string | null): string {
-  return modelEntryId ?? '__default__'
-}
-
-function areCapabilitiesEqual(
-  left: ModelReasoningCapabilities | null,
-  right: ModelReasoningCapabilities | null
-): boolean {
-  if (left === right) return true
-  if (!left || !right) return false
-  if (
-    left.availability !== right.availability ||
-    left.defaultEffort !== right.defaultEffort ||
-    left.selectableEfforts.length !== right.selectableEfforts.length
-  )
-    return false
-  return left.selectableEfforts.every((effort, index) => effort === right.selectableEfforts[index])
-}
+import * as React from 'react'
+import { usePreferences } from '../use-preferences'
+import {
+  type ActiveChatSession,
+  areCapabilitiesEqual,
+  type ChatActiveSessionSlice,
+  modelCacheKey,
+  resolvePendingProject,
+  resolvePersistedProject,
+  type SessionSelection,
+  selectSession
+} from './active-session-helpers'
+import type { ChatSessionActions } from './use-chat-sessions'
 
 function useActiveSession(options: {
   sessions: ChatSessionActions
   addConversation: (conversation: Conversation) => void
 }): Omit<ChatActiveSessionSlice, 'activeConversation'> & {
   createNewSession: () => Promise<Conversation>
+  isLoadingProjects: boolean
   reloadIfActive: (conversationId: string) => void
   closeSessionIfActive: (conversationId: string) => void
 } {
@@ -101,6 +30,9 @@ function useActiveSession(options: {
   const { addConversation } = options
   const { value: desktopPrefs, patch: patchDesktop } = usePreferences('desktop')
   const { value: agentPrefs } = usePreferences('agents')
+  const workspaceCatalog = useWorkspaceCatalog()
+  const projects = React.useMemo(() => [...workspaceCatalog.projects], [workspaceCatalog.projects])
+  const isLoadingProjects = workspaceCatalog.isLoading
   const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
   const lastThinkingEffort = desktopPrefs?.lastThinkingEffort ?? 'default'
   const defaultPermissionMode = agentPrefs?.defaultPermissionMode ?? 'default'
@@ -123,8 +55,7 @@ function useActiveSession(options: {
   const [selectedModelOverride, setSelectedModelEntryId] = React.useState<string | null>(null)
   const [activationError, setActivationError] = React.useState<string | null>(null)
   const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
-  const [projects, setProjects] = React.useState<WorkspaceProject[]>([])
-  const projectsRef = React.useRef<WorkspaceProject[]>([])
+  const projectsRef = React.useRef<readonly WorkspaceProject[]>(projects)
   const [composerFocusKey, setComposerFocusKey] = React.useState(1)
 
   React.useEffect(() => {
@@ -150,12 +81,7 @@ function useActiveSession(options: {
   }, [])
 
   const refreshProjects = React.useCallback(async (): Promise<void> => {
-    const loadedProjects = await window.api.workspaces.list()
-    setProjects(loadedProjects)
-  }, [])
-
-  React.useEffect(() => {
-    void window.api.workspaces.list().then(setProjects, () => undefined)
+    await refreshWorkspaces()
   }, [])
 
   const setSessionModelEntry = React.useCallback(
@@ -165,7 +91,7 @@ function useActiveSession(options: {
       const activation = activationRef.current
       const revision = (modelUpdatesRef.current.get(targetConversationId) ?? 0) + 1
       modelUpdatesRef.current.set(targetConversationId, revision)
-      await window.api.sessions.setModelEntry({
+      await desktopApi.sessions.setModelEntry({
         sessionId: targetConversationId,
         modelEntryId
       })
@@ -193,6 +119,7 @@ function useActiveSession(options: {
     : thinkingDepth === 'last'
       ? lastThinkingEffort
       : thinkingDepth
+
   const loadCapabilities = React.useCallback(
     async (adjustSelection: boolean): Promise<void> => {
       const activation = activationRef.current
@@ -205,7 +132,7 @@ function useActiveSession(options: {
       )
       const revision = ++capabilitiesRevisionRef.current
       try {
-        const capabilities = await window.api.chat.getCapabilities(conversationId)
+        const capabilities = await desktopApi.chat.getCapabilities(conversationId)
         if (capabilitiesRevisionRef.current !== revision || activationRef.current !== activation)
           return
         capabilitiesByModelRef.current.set(modelKey, capabilities)
@@ -266,7 +193,7 @@ function useActiveSession(options: {
         const id = activeSession.conversationId
         setActivationError(null)
         setRequestConfig(id, { thinkingEffort: next })
-        void window.api.sessions
+        void desktopApi.sessions
           .setThinkingEffort({ sessionId: id, thinkingEffort: next })
           .catch(() => {
             const current = getSession(id)
@@ -292,15 +219,16 @@ function useActiveSession(options: {
 
   const addProjectToNewChat = React.useCallback(async (): Promise<void> => {
     if (activeSession) return
-    const project = await window.api.workspaces.addFromDialog()
+    const project = await desktopApi.workspaces.addFromDialog()
     if (!project) return
     setSelectedProjectId(project.id)
-    setProjects((current) => {
-      const previous = current.find(({ id }) => id === project.id)
-      return previous
+    const current = projectsRef.current
+    const previous = current.find(({ id }) => id === project.id)
+    setWorkspaceCatalog(
+      previous
         ? current.map((candidate) => (candidate.id === project.id ? project : candidate))
         : [...current, project]
-    })
+    )
   }, [activeSession])
 
   const selectProjectForNewChat = React.useCallback(
@@ -332,15 +260,18 @@ function useActiveSession(options: {
 
   const selectConversation = React.useCallback(
     (
-      conversationId: string,
+      targetConversationId: string,
       { focusComposer: focus = true }: { focusComposer?: boolean } = {}
     ): void => {
-      const activation = { revision: activationRef.current.revision + 1, conversationId }
+      const activation = {
+        revision: activationRef.current.revision + 1,
+        conversationId: targetConversationId
+      }
       activationRef.current = activation
       setActivationError(null)
-      const existing = getSession(conversationId)
+      const existing = getSession(targetConversationId)
       if (existing) {
-        refreshRecoveryIfStale(conversationId)
+        refreshRecoveryIfStale(targetConversationId)
         applySelectedModel(existing.requestConfig.modelEntryId)
         setSelection(selectSession(existing))
         thinkingEffortRef.current = existing.requestConfig.thinkingEffort ?? 'default'
@@ -349,36 +280,17 @@ function useActiveSession(options: {
         return
       }
 
-      void window.api.sessions
-        .load(conversationId)
+      void desktopApi.sessions
+        .load(targetConversationId)
         .then(async (persisted) => {
           if (activationRef.current !== activation) return
-          let loadedProjects: WorkspaceProject[] | null
-          try {
-            loadedProjects = await window.api.workspaces.list()
-          } catch {
-            loadedProjects = null
-          }
+          const availableProjects = await refreshWorkspaces()
           if (activationRef.current !== activation) return
-          if (loadedProjects) {
-            const nextProjects = loadedProjects
-            setProjects((current) =>
-              current.length === 0 && nextProjects.length === 0 ? current : nextProjects
-            )
-          }
-          const availableProjects = loadedProjects ?? projectsRef.current
-          const project = persisted.projectId
-            ? (availableProjects.find(({ id }) => id === persisted.projectId) ??
-              (persisted.cwd
-                ? {
-                    id: persisted.projectId,
-                    name: persisted.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Workspace',
-                    rootPath: persisted.cwd,
-                    isDefault: false,
-                    available: false
-                  }
-                : null))
-            : null
+          const project = resolvePersistedProject(
+            availableProjects.length > 0 ? availableProjects : projectsRef.current,
+            persisted.projectId,
+            persisted.cwd
+          )
           const { id, title, projectId, cwd, lastActivityAt, branchId } = persisted
           const summary = {
             id,
@@ -440,8 +352,8 @@ function useActiveSession(options: {
         'The selected workspace is unavailable. Choose another workspace or restore the folder.'
       )
     }
-    const thinkingEffort = thinkingEffortRef.current
-    const summary = await window.api.sessions.create(
+    const effort = thinkingEffortRef.current
+    const summary = await desktopApi.sessions.create(
       project ? { title: 'New chat', projectId: project.id } : { title: 'New chat' }
     )
     const conversation = {
@@ -456,7 +368,7 @@ function useActiveSession(options: {
       [],
       {
         modelEntryId: summary.defaultProfile?.modelEntryId ?? null,
-        thinkingEffort,
+        thinkingEffort: effort,
         permissionMode
       },
       project
@@ -471,8 +383,8 @@ function useActiveSession(options: {
   }, [applySelectedModel, createSession, permissionMode, projects, selectedProjectId])
 
   const closeSessionIfActive = React.useCallback(
-    (conversationId: string): void => {
-      if (activationRef.current.conversationId === conversationId) {
+    (targetConversationId: string): void => {
+      if (activationRef.current.conversationId === targetConversationId) {
         activationRef.current = {
           revision: activationRef.current.revision + 1,
           conversationId: null
@@ -480,7 +392,9 @@ function useActiveSession(options: {
         applySelectedModel(null)
       }
       setSelection((current) =>
-        current.activeSession?.conversationId === conversationId ? { activeSession: null } : current
+        current.activeSession?.conversationId === targetConversationId
+          ? { activeSession: null }
+          : current
       )
     },
     [applySelectedModel]
@@ -518,6 +432,7 @@ function useActiveSession(options: {
       pendingProject,
       activeProject,
       composerFocusKey,
+      isLoadingProjects,
       refreshProjects,
       addProjectToNewChat,
       selectProjectForNewChat,
@@ -542,6 +457,7 @@ function useActiveSession(options: {
       pendingProject,
       activeProject,
       composerFocusKey,
+      isLoadingProjects,
       refreshProjects,
       addProjectToNewChat,
       selectProjectForNewChat,
@@ -554,4 +470,4 @@ function useActiveSession(options: {
   )
 }
 
-export { useActiveSession, type ActiveChatSession, type ChatActiveSessionSlice }
+export { type ActiveChatSession, type ChatActiveSessionSlice, useActiveSession }

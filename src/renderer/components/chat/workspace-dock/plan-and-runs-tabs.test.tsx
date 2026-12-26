@@ -1,8 +1,4 @@
-import type {
-  ContextProjectionStepSummary,
-  TaskGraphNode,
-  TaskProgress
-} from '@mico/coding-agent/contracts'
+import type { ContextProjectionStepSummary, TaskGraphNode, TaskProgress } from '@mico/protocol'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type {
   RunDiagnostics,

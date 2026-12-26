@@ -1,4 +1,4 @@
-import type { SteeringReceipt, TurnFailureCode } from '@mico/coding-agent/contracts'
+import type { SteeringReceipt, TurnFailureCode } from '@mico/protocol'
 import {
   Button,
   MessageScroller,

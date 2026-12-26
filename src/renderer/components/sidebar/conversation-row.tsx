@@ -1,13 +1,4 @@
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  Badge,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -19,18 +10,21 @@ import {
   Input,
   Kbd,
   SidebarMenuButton,
-  SidebarMenuItem,
-  Spinner
+  SidebarMenuItem
 } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import type { GlidingHighlightItemProps } from '@renderer/hooks/use-gliding-highlight'
 import type { Conversation } from '@renderer/types/chat'
-import { MoreHorizontalIcon, PencilIcon, ShieldQuestionMarkIcon, Trash2Icon } from 'lucide-react'
+import { MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
+import {
+  ApprovalIndicator,
+  ConversationRowStatus,
+  DeleteChatDialog
+} from './conversation-row-parts'
 
 import './conversation-row.css'
 
-const SPINNER_PHASE_LOCK_DELAY_MS = 500
-const SPINNER_ANIMATION_DURATION_MS = 1000
 const DELETE_ANIMATION_FALLBACK_MS = 400
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
@@ -67,79 +61,6 @@ type ConversationRowProps = {
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   shortcutNumber?: number
   glidingHighlightItemProps?: GlidingHighlightItemProps<HTMLLIElement>
-}
-
-type DeleteChatDialogProps = {
-  open: boolean
-  chatTitle?: string
-  onOpenChange: (open: boolean) => void
-  onConfirm: () => void
-}
-
-function DeleteChatDialog({
-  open,
-  chatTitle,
-  onOpenChange,
-  onConfirm
-}: DeleteChatDialogProps): React.JSX.Element {
-  return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete chat?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This permanently deletes &ldquo;{chatTitle}&rdquo; and its messages.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>
-            Delete chat
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-function ApprovalIndicator({ name }: { name: string }): React.JSX.Element {
-  return (
-    <Badge
-      aria-label={`Approval needed in ${name}`}
-      className="conversation-row__approval px-1.5"
-      role="status"
-      seed="approval"
-      size="sm"
-      variant="destructive"
-    >
-      <ShieldQuestionMarkIcon aria-hidden="true" className="size-3" />
-    </Badge>
-  )
-}
-
-function ConversationRowStatus({
-  label = 'Generating response'
-}: {
-  label?: string
-}): React.JSX.Element {
-  const [animationDelay, setAnimationDelay] = React.useState<number | null>(null)
-
-  React.useEffect(() => {
-    const timeout = window.setTimeout(
-      () => setAnimationDelay(-(Date.now() % SPINNER_ANIMATION_DURATION_MS)),
-      SPINNER_PHASE_LOCK_DELAY_MS
-    )
-    return () => window.clearTimeout(timeout)
-  }, [])
-
-  return (
-    <Spinner
-      aria-label={label}
-      role="status"
-      className="size-3.5 text-text-tertiary"
-      style={animationDelay === null ? undefined : { animationDelay: `${animationDelay}ms` }}
-    />
-  )
 }
 
 function ConversationRowComponent({
@@ -351,8 +272,7 @@ function ConversationRowComponent({
     void deleteConversation()
   }
 
-  const shortcutLabel =
-    shortcutNumber !== undefined && window.api.windowControls.platform !== 'darwin' ? 'Alt' : '⌘'
+  const shortcutLabel = shortcutNumber !== undefined && !isMacPlatform() ? 'Alt' : '⌘'
   const relativeTime = formatCompactRelativeTime(conversation.lastActivityAt, now ?? fallbackNow)
   const timestampIso =
     conversation.lastActivityAt !== undefined &&

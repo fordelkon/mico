@@ -1,6 +1,6 @@
-import * as React from 'react'
-
+import { desktopApi } from '@renderer/api'
 import type { Conversation } from '@renderer/types/chat'
+import * as React from 'react'
 
 type ConversationListStore = {
   conversations: Conversation[]
@@ -76,7 +76,7 @@ function useConversationList(): ConversationListStore {
   React.useEffect(() => {
     let active = true
 
-    void window.api.sessions.list().then(
+    void desktopApi.sessions.list().then(
       (sessions) => {
         if (!active) return
 

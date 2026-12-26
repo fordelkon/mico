@@ -1,5 +1,6 @@
 import { Chat, useChat } from '@ai-sdk/react'
-import type { ChatMessage, SteeringReceipt } from '@mico/coding-agent/contracts'
+import type { ChatMessage, SteeringReceipt } from '@mico/protocol'
+import { desktopApi } from '@renderer/api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import * as React from 'react'
 import type { PendingApprovalStore, PendingApprovalsView } from './pending-approvals'
@@ -33,7 +34,7 @@ const subscribeToNothing = (): (() => void) => () => {}
 const noSteering = (): undefined => undefined
 const emptyPendingApprovals: PendingApprovalsView = {
   pending: [],
-  respond: (response) => window.api.chat.respondToPermission(response)
+  respond: (response) => desktopApi.chat.respondToPermission(response)
 }
 const noPendingApprovals = (): PendingApprovalsView => emptyPendingApprovals
 

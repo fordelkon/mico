@@ -1,11 +1,11 @@
 import type {
-  ToolPermissionData,
-  SteeringReceipt,
-  ChatSkillInvocationPart,
-  TurnFailureCode,
   ChatDocumentPart,
-  ToolOutputDeltaData
-} from '@mico/coding-agent/contracts'
+  ChatSkillInvocationPart,
+  SteeringReceipt,
+  ToolOutputDeltaData,
+  ToolPermissionData,
+  TurnFailureCode
+} from '@mico/protocol'
 import type { ProviderMetadata, UIMessage } from 'ai'
 
 type AssistantCompletionState = 'complete' | 'streaming' | 'stopped'

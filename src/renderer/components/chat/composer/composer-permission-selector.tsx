@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@mico/coding-agent/contracts'
+import type { PermissionMode } from '@mico/protocol'
 import {
   Button,
   DropdownMenu,

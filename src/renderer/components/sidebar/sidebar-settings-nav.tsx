@@ -1,0 +1,333 @@
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  Kbd,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem
+} from '@mico/ui'
+import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
+import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react'
+import * as React from 'react'
+import {
+  primarySettings,
+  type SettingsPage,
+  searchSettings,
+  settingsItems
+} from '../settings/settings-catalog'
+
+const pageLabelById = new Map<SettingsPage, string>(
+  settingsItems.map((item) => [item.page, item.label])
+)
+
+type SettingsSearchResult =
+  | {
+      kind: 'page'
+      id: string
+      page: SettingsPage
+      label: string
+      Icon: (typeof settingsItems)[number]['Icon']
+    }
+  | {
+      kind: 'hit'
+      id: string
+      page: SettingsPage
+      anchor?: string
+      title: string
+      pageLabel: string
+    }
+
+type SidebarSettingsHeaderProps = {
+  filter: string
+  isFilteringSettings: boolean
+  flatSearchResults: readonly SettingsSearchResult[]
+  boundedResultIndex: number
+  settingsSearchInputRef: React.RefObject<HTMLInputElement | null>
+  resultItemRefs: React.RefObject<Map<number, HTMLButtonElement | null>>
+  onBackFromSettings: () => void
+  onFilterChange: (value: string) => void
+  onActiveResultIndexChange: (index: number) => void
+  onSelectSettings: (page: SettingsPage, anchor?: string) => void
+}
+
+function SidebarSettingsHeader({
+  filter,
+  isFilteringSettings,
+  flatSearchResults,
+  boundedResultIndex,
+  settingsSearchInputRef,
+  resultItemRefs,
+  onBackFromSettings,
+  onFilterChange,
+  onActiveResultIndexChange,
+  onSelectSettings
+}: SidebarSettingsHeaderProps): React.JSX.Element {
+  return (
+    <div className="flex flex-col gap-2 px-3.5 pt-1 pb-2">
+      <SidebarMenuButton
+        className="h-8.5 gap-2 rounded-lg px-2.5 text-[13px] font-medium text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary hover:[&_svg]:text-text-primary"
+        onClick={onBackFromSettings}
+      >
+        <ArrowLeft aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">Back to chat</span>
+        <Kbd
+          aria-hidden="true"
+          className="app-sidebar__hint-kbd ml-auto shrink-0"
+          ink={false}
+          seed="shortcut-back-to-chat"
+        >
+          Esc
+        </Kbd>
+      </SidebarMenuButton>
+      <InputGroup
+        className="h-8 rounded-lg border-border-subtle bg-surface-primary/80 shadow-none dark:bg-surface-primary/70"
+        ink={false}
+      >
+        <InputGroupAddon align="inline-start" className="pl-2.5 text-text-tertiary">
+          <Search aria-hidden="true" className="size-3.5" />
+        </InputGroupAddon>
+        <InputGroupInput
+          aria-label="Search settings"
+          className="h-full text-xs md:text-xs placeholder:text-text-tertiary/80"
+          onChange={(event) => onFilterChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && filter) {
+              event.preventDefault()
+              event.stopPropagation()
+              onFilterChange('')
+              return
+            }
+            if (!isFilteringSettings || flatSearchResults.length === 0) return
+            if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              const next = (boundedResultIndex + 1) % flatSearchResults.length
+              onActiveResultIndexChange(next)
+              resultItemRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest' })
+              return
+            }
+            if (event.key === 'ArrowUp') {
+              event.preventDefault()
+              const next =
+                (boundedResultIndex - 1 + flatSearchResults.length) % flatSearchResults.length
+              onActiveResultIndexChange(next)
+              resultItemRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest' })
+              return
+            }
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              const target = flatSearchResults[boundedResultIndex]
+              if (!target) return
+              event.preventDefault()
+              onSelectSettings(target.page, target.kind === 'hit' ? target.anchor : undefined)
+            }
+          }}
+          placeholder="Search settings..."
+          ref={settingsSearchInputRef}
+          type="text"
+          value={filter}
+        />
+        {filter ? (
+          <InputGroupAddon align="inline-end" className="pr-1">
+            <InputGroupButton
+              aria-label="Clear settings search"
+              className="size-5 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
+              onClick={() => onFilterChange('')}
+              size="icon-xs"
+            >
+              <X aria-hidden="true" className="size-3" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        ) : null}
+      </InputGroup>
+    </div>
+  )
+}
+
+type SidebarSettingsNavProps = {
+  isFilteringSettings: boolean
+  searchMatches: ReturnType<typeof searchSettings>
+  flatSearchResults: readonly SettingsSearchResult[]
+  boundedResultIndex: number
+  settingsPage: SettingsPage
+  showMore: boolean
+  resultItemRefs: React.RefObject<Map<number, HTMLButtonElement | null>>
+  onActiveResultIndexChange: (index: number) => void
+  onSelectSettings: (page: SettingsPage, anchor?: string) => void
+  onToggleShowMore: () => void
+}
+
+function SidebarSettingsNav({
+  isFilteringSettings,
+  searchMatches,
+  flatSearchResults,
+  boundedResultIndex,
+  settingsPage,
+  showMore,
+  resultItemRefs,
+  onActiveResultIndexChange,
+  onSelectSettings,
+  onToggleShowMore
+}: SidebarSettingsNavProps): React.JSX.Element {
+  const browsingItems = React.useMemo(
+    () => (showMore ? settingsItems : primarySettings),
+    [showMore]
+  )
+  const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
+
+  if (isFilteringSettings) {
+    if (flatSearchResults.length === 0) {
+      return (
+        <p className="px-3 py-6 text-center text-xs text-text-tertiary" role="status">
+          No matching settings.
+        </p>
+      )
+    }
+
+    return (
+      <SidebarMenu aria-label="Settings search results" className="relative pb-4">
+        {searchMatches.pages.length > 0 ? (
+          <li className="px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary" role="presentation">
+            Pages
+          </li>
+        ) : null}
+        {searchMatches.pages.map(({ page, label, Icon }, pageIndex) => {
+          const isSelected = pageIndex === boundedResultIndex
+          return (
+            <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={page}>
+              <SidebarMenuButton
+                aria-current={settingsPage === page ? 'page' : undefined}
+                className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[selected=true]:bg-sidebar-row-active data-[selected=true]:font-medium data-[selected=true]:text-text-primary data-[selected=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[selected=true]:[&_svg]:text-text-primary"
+                data-selected={isSelected || undefined}
+                isActive={isSelected}
+                onClick={() => {
+                  onActiveResultIndexChange(pageIndex)
+                  onSelectSettings(page)
+                }}
+                onMouseEnter={() => onActiveResultIndexChange(pageIndex)}
+                ref={(node) => {
+                  resultItemRefs.current.set(pageIndex, node)
+                }}
+              >
+                <Icon aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )
+        })}
+        {searchMatches.deepHits.length > 0 ? (
+          <li
+            className={
+              searchMatches.pages.length > 0
+                ? 'mt-2 px-4 pt-1.5 pb-1 text-xs font-medium text-text-tertiary'
+                : 'px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary'
+            }
+            role="presentation"
+          >
+            Settings
+          </li>
+        ) : null}
+        {searchMatches.deepHits.map((hit, hitOffset) => {
+          const flatIndex = searchMatches.pages.length + hitOffset
+          const isSelected = flatIndex === boundedResultIndex
+          const parentLabel = pageLabelById.get(hit.page) ?? hit.page
+          return (
+            <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={hit.id}>
+              <SidebarMenuButton
+                className="h-auto min-h-10 flex-col items-start gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[selected=true]:bg-sidebar-row-active data-[selected=true]:text-text-primary data-[selected=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100"
+                data-selected={isSelected || undefined}
+                isActive={isSelected}
+                onClick={() => {
+                  onActiveResultIndexChange(flatIndex)
+                  onSelectSettings(hit.page, hit.anchor)
+                }}
+                onMouseEnter={() => onActiveResultIndexChange(flatIndex)}
+                ref={(node) => {
+                  resultItemRefs.current.set(flatIndex, node)
+                }}
+              >
+                <span className="w-full truncate text-[13px] leading-snug font-medium">
+                  {hit.title}
+                </span>
+                <span className="w-full truncate text-[11px] leading-tight font-normal text-text-tertiary">
+                  {parentLabel}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )
+        })}
+      </SidebarMenu>
+    )
+  }
+
+  return (
+    <SidebarMenu
+      aria-label="Settings"
+      className="relative pb-4"
+      {...settingsHighlight.containerProps}
+    >
+      <span
+        {...settingsHighlight.highlightProps}
+        className={`${settingsHighlight.highlightProps.className} inset-x-1.5 rounded-lg bg-sidebar-row-hover`}
+      />
+      {browsingItems.map(({ page, label, Icon, group }, index) => {
+        const isGroupStart = browsingItems[index - 1]?.group !== group
+        return (
+          <React.Fragment key={page}>
+            {isGroupStart ? (
+              <li
+                className={
+                  index === 0
+                    ? 'px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary'
+                    : 'mt-2 px-4 pt-1.5 pb-1 text-xs font-medium text-text-tertiary'
+                }
+                role="presentation"
+              >
+                {group}
+              </li>
+            ) : null}
+            <SidebarMenuItem
+              {...settingsHighlight.getItemProps(page)}
+              className="relative z-10 mx-1.5 my-px"
+            >
+              <SidebarMenuButton
+                aria-current={settingsPage === page ? 'page' : undefined}
+                className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-medium data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[active=true]:[&_svg]:text-text-primary"
+                isActive={settingsPage === page}
+                onClick={() => onSelectSettings(page)}
+              >
+                <Icon aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            {index === primarySettings.length - 1 ? (
+              <SidebarMenuItem
+                {...settingsHighlight.getItemProps('more')}
+                className="relative z-10 mx-1.5 mt-2"
+              >
+                <SidebarMenuButton
+                  aria-expanded={showMore}
+                  aria-label="More settings"
+                  className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] text-text-tertiary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 motion-reduce:transition-none motion-reduce:active:scale-100"
+                  onClick={onToggleShowMore}
+                >
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={
+                      showMore
+                        ? 'size-3.75 rotate-90 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                        : 'size-3.75 transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
+                    }
+                  />
+                  More
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : null}
+          </React.Fragment>
+        )
+      })}
+    </SidebarMenu>
+  )
+}
+
+export { type SettingsSearchResult, SidebarSettingsHeader, SidebarSettingsNav }

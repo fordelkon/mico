@@ -9,6 +9,7 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui'
+import { getDesktopApi } from '@renderer/api'
 import type {
   ExternalAppCategory,
   ExternalAppDescriptor,
@@ -111,7 +112,7 @@ function useWorkspaceExternalApps(): WorkspaceExternalAppsController {
   const inFlightRef = React.useRef<Promise<WorkspaceExternalApps> | null>(null)
 
   React.useEffect(() => {
-    const listExternalAppsApi = window.api?.workspaces?.listExternalApps
+    const listExternalAppsApi = getDesktopApi()?.workspaces?.listExternalApps
     if (!listExternalAppsApi) return
 
     let cancelled = false
@@ -176,7 +177,7 @@ function useWorkspaceExternalApps(): WorkspaceExternalAppsController {
         writeStoredAppId(PREFERRED_EDITOR_STORAGE_KEY, appId)
       }
 
-      const openExternalApi = window.api?.workspaces?.openExternal
+      const openExternalApi = getDesktopApi()?.workspaces?.openExternal
       if (openExternalApi) {
         try {
           await openExternalApi(
@@ -189,7 +190,7 @@ function useWorkspaceExternalApps(): WorkspaceExternalAppsController {
       }
 
       if (appId === 'file-manager') {
-        const revealApi = window.api?.workspaces?.reveal
+        const revealApi = getDesktopApi()?.workspaces?.reveal
         if (revealApi) {
           try {
             await revealApi(projectId)

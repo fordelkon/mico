@@ -1,9 +1,11 @@
-import {
-  ChatToolTraceInputSchema,
-  type ChatToolTracePresentation,
-  McpCallResultSchema,
-  McpSearchResultsSchema
-} from '@mico/coding-agent/contracts'
+import type {
+  ChatToolTracePresentation,
+  JsonObject,
+  JsonValue,
+  McpCallResult,
+  McpSearchResults,
+  McpSearchTool
+} from '@mico/protocol'
 import {
   Button,
   Collapsible,
@@ -13,11 +15,184 @@ import {
 } from '@mico/ui'
 import { CheckIcon, ChevronDownIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
-import type { z } from 'zod'
+import {
+  decodeJsonObject,
+  isJsonArray,
+  isJsonObject,
+  parseJsonText,
+  readBoolean,
+  readInt,
+  readString,
+  readStringArray,
+  readUuid
+} from './json-decode'
 import type { ToolActivityPart } from './tool-trace'
 
 const INITIAL_MCP_RESULTS = 5
-type McpSearchEntry = z.infer<typeof McpSearchResultsSchema>['tools'][number]
+const MCP_TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/
+const MCP_HANDLE_RE = /^[a-f0-9]{24}$/
+type McpSearchEntry = McpSearchTool
+
+function decodeMcpAnnotations(value: JsonValue | undefined): McpSearchTool['annotations'] {
+  if (!isJsonObject(value)) return undefined
+  const readOnlyHint = readBoolean(value.readOnlyHint)
+  const destructiveHint = readBoolean(value.destructiveHint)
+  const idempotentHint = readBoolean(value.idempotentHint)
+  const openWorldHint = readBoolean(value.openWorldHint)
+  if (
+    readOnlyHint === undefined ||
+    destructiveHint === undefined ||
+    idempotentHint === undefined ||
+    openWorldHint === undefined
+  ) {
+    return undefined
+  }
+  const result: NonNullable<McpSearchTool['annotations']> = {
+    readOnlyHint,
+    destructiveHint,
+    idempotentHint,
+    openWorldHint
+  }
+  if (value.title !== undefined) {
+    const title = readString(value.title, { max: 256 })
+    if (title === undefined) return undefined
+    result.title = title
+  }
+  return result
+}
+
+function decodeMcpCallResult(value: JsonValue | undefined): McpCallResult | undefined {
+  if (!isJsonObject(value)) return undefined
+  const serverName = readString(value.serverName, { min: 1, max: 128 })
+  const text = readString(value.text)
+  const isTruncated = readBoolean(value.isTruncated)
+  if (serverName === undefined || text === undefined || isTruncated === undefined) return undefined
+
+  const result: McpCallResult = { serverName, text, isTruncated }
+  if (value.redactedSecrets !== undefined) {
+    const redactedSecrets = readInt(value.redactedSecrets, { min: 0 })
+    if (redactedSecrets === undefined) return undefined
+    result.redactedSecrets = redactedSecrets
+  }
+  if (value.handle !== undefined) {
+    const handle = readString(value.handle, { pattern: MCP_HANDLE_RE })
+    if (handle === undefined) return undefined
+    result.handle = handle
+  }
+  if (value.spillHint !== undefined) {
+    const spillHint = readString(value.spillHint)
+    if (spillHint === undefined) return undefined
+    result.spillHint = spillHint
+  }
+  if (value.extractedPaths !== undefined) {
+    const extractedPaths = readStringArray(value.extractedPaths)
+    if (extractedPaths === undefined) return undefined
+    result.extractedPaths = extractedPaths
+  }
+  return result
+}
+
+function decodeMcpSearchTool(value: JsonValue | undefined): McpSearchTool | undefined {
+  if (!isJsonObject(value)) return undefined
+  const serverId = readUuid(value.serverId)
+  const serverName = readString(value.serverName, { min: 1, max: 128 })
+  const name = readString(value.name, { pattern: MCP_TOOL_NAME_RE })
+  const description = readString(value.description, { max: 2048 })
+  if (!serverId || !serverName || !name || description === undefined) return undefined
+  if (!isJsonObject(value.inputSchema)) return undefined
+
+  const tool: McpSearchTool = {
+    serverId,
+    serverName,
+    name,
+    description,
+    inputSchema: value.inputSchema
+  }
+  if (value.title !== undefined) {
+    const title = readString(value.title, { max: 256 })
+    if (title === undefined) return undefined
+    tool.title = title
+  }
+  if (value.namespace !== undefined) {
+    const namespace = readString(value.namespace, { max: 128 })
+    if (namespace === undefined) return undefined
+    tool.namespace = namespace
+  }
+  if (value.schemaDeferred !== undefined) {
+    const schemaDeferred = readBoolean(value.schemaDeferred)
+    if (schemaDeferred === undefined) return undefined
+    tool.schemaDeferred = schemaDeferred
+  }
+  if (value.schemaBytes !== undefined) {
+    const schemaBytes = readInt(value.schemaBytes, { min: 0 })
+    if (schemaBytes === undefined) return undefined
+    tool.schemaBytes = schemaBytes
+  }
+  if (value.requiredParams !== undefined) {
+    const requiredParams = readStringArray(value.requiredParams)
+    if (requiredParams === undefined) return undefined
+    tool.requiredParams = requiredParams
+  }
+  if (value.annotations !== undefined) {
+    const annotations = decodeMcpAnnotations(value.annotations)
+    if (!annotations) return undefined
+    tool.annotations = annotations
+  }
+  return tool
+}
+
+function decodeMcpSearchResults(value: JsonValue | undefined): McpSearchResults | undefined {
+  if (!isJsonObject(value) || !isJsonArray(value.tools)) return undefined
+  const tools: McpSearchTool[] = []
+  for (const entry of value.tools) {
+    const tool = decodeMcpSearchTool(entry)
+    if (!tool) return undefined
+    tools.push(tool)
+  }
+  const result: McpSearchResults = { tools }
+  if (value.nextOffset !== undefined) {
+    const nextOffset = readInt(value.nextOffset, { min: 1 })
+    if (nextOffset === undefined) return undefined
+    result.nextOffset = nextOffset
+  }
+  if (value.schemaDeferred !== undefined) {
+    const schemaDeferred = readBoolean(value.schemaDeferred)
+    if (schemaDeferred === undefined) return undefined
+    result.schemaDeferred = schemaDeferred
+  }
+  if (value.schemaHint !== undefined) {
+    const schemaHint = readString(value.schemaHint)
+    if (schemaHint === undefined) return undefined
+    result.schemaHint = schemaHint
+  }
+  if (value.abstained !== undefined) {
+    const abstained = readBoolean(value.abstained)
+    if (abstained === undefined) return undefined
+    result.abstained = abstained
+  }
+  if (value.corpusMissing !== undefined) {
+    const corpusMissing = readBoolean(value.corpusMissing)
+    if (corpusMissing === undefined) return undefined
+    result.corpusMissing = corpusMissing
+  }
+  if (value.unmatchedTerms !== undefined) {
+    const unmatchedTerms = readStringArray(value.unmatchedTerms)
+    if (unmatchedTerms === undefined) return undefined
+    result.unmatchedTerms = unmatchedTerms
+  }
+  if (value.disambiguationHints !== undefined) {
+    const disambiguationHints = readStringArray(value.disambiguationHints)
+    if (disambiguationHints === undefined) return undefined
+    result.disambiguationHints = disambiguationHints
+  }
+  return result
+}
+
+function decodeMcpCallArguments<T>(rawInput: T): JsonObject | undefined {
+  const input = decodeJsonObject(rawInput)
+  if (!input) return undefined
+  return isJsonObject(input.arguments) ? input.arguments : undefined
+}
 
 function McpPayloadSection({
   title,
@@ -184,30 +359,31 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
   let result = content
   let truncated = presentation?.isTruncated
   if (!failed) {
-    try {
-      const data = JSON.parse(content)
-      if (!call) {
-        const { tools, nextOffset } = McpSearchResultsSchema.parse(data)
-        const count = tools.length
+    const data = parseJsonText(content)
+    if (!call) {
+      const parsedSearch = decodeMcpSearchResults(data)
+      if (parsedSearch) {
+        const count = parsedSearch.tools.length
         return {
-          text: `${count} ${count === 1 ? 'tool' : 'tools'}${nextOffset ? ' (more available)' : ''}`,
+          text: `${count} ${count === 1 ? 'tool' : 'tools'}${parsedSearch.nextOffset ? ' (more available)' : ''}`,
           isError: false,
           details: count ? (
-            <McpSearchResultsList tools={tools} />
+            <McpSearchResultsList tools={parsedSearch.tools} />
           ) : (
             <p>No enabled tools matched this search.</p>
           )
         }
       }
-      const reply = McpCallResultSchema.parse(data)
-      text = reply.serverName
-      result = reply.text
-      truncated ||= reply.isTruncated
-    } catch {
-      // A legacy or shortened result is still readable in its original form.
+    } else {
+      const reply = decodeMcpCallResult(data)
+      if (reply) {
+        text = reply.serverName
+        result = reply.text
+        truncated ||= reply.isTruncated
+      }
     }
   }
-  const args = call ? ChatToolTraceInputSchema.safeParse(part.input).data?.arguments : undefined
+  const args = call ? decodeMcpCallArguments(part.input) : undefined
   const summaryText = truncated ? (text ? `${text} (truncated)` : 'Truncated') : text
   return {
     text: summaryText,

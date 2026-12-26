@@ -1,4 +1,4 @@
-import type { ModelReasoningCapabilities, ThinkingSelection } from '@mico/coding-agent/contracts'
+import type { ModelReasoningCapabilities, ThinkingSelection } from '@mico/protocol'
 import {
   Button,
   DropdownMenu,

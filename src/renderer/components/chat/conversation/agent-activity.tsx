@@ -1,4 +1,4 @@
-import { getToolPresentation } from '@mico/coding-agent/contracts'
+import { getToolPresentation } from '@mico/protocol'
 import { Button, Spinner } from '@mico/ui'
 import type { ReasoningUIPart } from 'ai'
 import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'

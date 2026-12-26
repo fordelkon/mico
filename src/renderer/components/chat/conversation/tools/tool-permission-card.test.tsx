@@ -1,4 +1,4 @@
-import type { ToolPermissionData } from '@mico/coding-agent/contracts'
+import type { ToolPermissionData } from '@mico/protocol'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

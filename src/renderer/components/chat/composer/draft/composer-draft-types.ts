@@ -1,4 +1,4 @@
-import type { ChatDocumentPart } from '@mico/coding-agent/contracts'
+import type { ChatDocumentPart } from '@mico/protocol'
 
 type ComposerToken = {
   start: number

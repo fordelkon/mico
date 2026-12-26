@@ -1,4 +1,4 @@
-import type { ChatSkillInvocationPart, ChatDocumentPart } from '@mico/coding-agent/contracts'
+import type { ChatDocumentPart, ChatSkillInvocationPart } from '@mico/protocol'
 import * as React from 'react'
 import { readLocalCommand } from '../composer-commands'
 import { expandPasteTokens, pasteTokenIssue } from '../composer-paste-tokens'

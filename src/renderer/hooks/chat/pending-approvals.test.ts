@@ -1,4 +1,4 @@
-import type { PermissionResponse, ToolPermissionData } from '@mico/coding-agent/contracts'
+import type { PermissionResponse, ToolPermissionData } from '@mico/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { PendingApprovalStore } from './pending-approvals'
 

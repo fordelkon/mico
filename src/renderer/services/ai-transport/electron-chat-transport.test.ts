@@ -1,4 +1,4 @@
-import type { ThinkingSelection } from '@mico/coding-agent/contracts'
+import type { ThinkingSelection } from '@mico/protocol'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'

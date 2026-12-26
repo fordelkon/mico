@@ -1,4 +1,4 @@
-import type { TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { TurnStreamEvent } from '@mico/protocol'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import { vi } from 'vitest'
 
