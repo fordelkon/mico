@@ -6,6 +6,8 @@
 
 ## 选择检查方式
 
+先运行 `pnpm eval --suite harness-offline --out-dir test-results/calibration`。用已知正确补丁和刻意设置的错误校准评分器。检查 `harness-offline.md` 以及 JSON 中的 `calibration.mismatches`。在线配对报告的 `coverage.status` 为 `incomplete` 时，只用剩余数据排查问题。
+
 - [测试宿主](src/test-harness.ts)使用临时工作区和来自 `@mico/ai-providers/testing` 的脚本化模型。此隔离夹具默认自动批准，普通无界面会话默认拒绝审批请求。用完后执行 `await harness.cleanup()`。
 - [运行器](src/runner.ts)和[单次试验](src/trial-execution.ts)执行场景，[评分](src/grader.ts)与[统计](src/statistics.ts)处理证据。保留失败尝试，区分未运行和运行失败。
 - 包测试使用 `pnpm --filter @mico/eval test`。在仓库根目录运行 `pnpm eval --suite harness-lint` 检查项目指令，运行 `pnpm eval --suite context-offline` 检查本地上下文。

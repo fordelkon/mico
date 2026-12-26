@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createServer } from 'vite'
+import { runContextHistory } from './context-history.mjs'
 
 // Measure the model-facing projection. No provider credentials, real home directory,
 // installed tools or third-party services participate in these trials.
@@ -338,7 +339,8 @@ export async function runContextOffline(coding, evalMod, providers, memory, esti
     mcp: await mcpTrial(coding),
     memory: memoryTrial(memory),
     routingAndCrusher: routingAndCrusherTrial(coding),
-    compaction: await compactionTrial(evalMod, providers, estimator)
+    compaction: await compactionTrial(evalMod, providers, estimator),
+    history: await runContextHistory(coding, providers)
   }
 }
 

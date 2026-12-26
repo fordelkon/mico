@@ -38,7 +38,7 @@
 - **Workflow checks** 先核验固定版本 `actionlint` 压缩包的校验和，再检查工作流。**Dependency review** 对高危及以上问题报错。[Dependabot](../.github/dependabot.yml) 每周检查 npm 和 GitHub Actions，npm 更新有三天冷却期。
 - **Lint & format** 执行 `pnpm format:check` 和 `pnpm test:lint`。**Typecheck** 执行 `pnpm typecheck`。
 - **Tests** 有五个覆盖率任务，分别为应用、agent-core、coding-agent、UI 和 providers。[根 Vitest 配置](../vitest.config.mts)已将 protocol 和 eval 纳入应用任务。本地 `pnpm test:coverage` 还会为这两个包生成独立报告。详见[覆盖率门禁](testing.zh-CN.md#覆盖率门禁)。UI 任务还会使用 Chromium 测试 Storybook。
-- **Formal & offline evals** 执行 `harness-lint`。若涉及代码改动，还会运行 [TLA+ 验证](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)、`subsystem-offline` 与 `negative-control`。 CLI 和 CI 都要求负控选择非空且每个选中场景恰好通过一次。结果见 `eval-out/negative-control.json`。
+- **Formal & offline evals** 执行 `harness-lint`。若涉及代码改动，还会运行 [TLA+ 验证](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)、`subsystem-offline` 与 `negative-control`。某个子系统探针失败后，其余探针与负控仍会运行。`eval-out/subsystem-offline.json` 记录各项状态和已完成探针的指标，包括评分校准、会话历史与 Code Mode 回放。[汇总](../scripts/eval/subsystem-offline.mjs)区分失败（`FAIL`）与未运行（`NOT_RUN`），两者都会阻止 CI 通过。CLI 与 CI 还要求 `eval-out/negative-control.json` 的负控选择非空，每个选中场景恰好通过一次。
 - **E2E** 在选中代码检查且未跳过端到端测试时，在 `windows-latest` 与 `macos-latest` 上打包应用并运行 `pnpm test:e2e --project=electron`。CI 对覆盖率报告、已有评测报告及 UI 或 Electron 失败证据保留七天。
 
 ### 手动 Provider 检查

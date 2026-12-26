@@ -6,12 +6,14 @@ import { runCodeModeOffline } from './code-mode-offline.mjs'
 import { runContextLive } from './context-live.mjs'
 import { planContextMatrix, planContextRetries, runContextMatrix } from './context-matrix.mjs'
 import { runContextOffline } from './context-offline.mjs'
+import { runHarnessOffline } from './harness-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
 import { summarizeNegativeControls } from './negative-control.mjs'
 import { buildPairedArms, PAIRED_SUITES } from './paired-arms.mjs'
 import { createObservedProvider } from './request-evidence.mjs'
 import { runSkillsOffline } from './skills-offline.mjs'
+import { runOfflineSubsystems, summarizeSubsystems } from './subsystem-offline.mjs'
 
 const VALID_ABLATIONS = new Set([
   'edit-feedback',
@@ -307,11 +309,7 @@ function selectSuiteScenarios(evalMod, suite, requestedIds) {
     return evalMod.selectEvalScenarios(requestedIds, evalMod.CONTEXT_ENGINEERING_EVAL_SCENARIOS)
   }
   if (suite === 'fault-injection') {
-    const base = evalMod.selectEvalScenarios(requestedIds, evalMod.FAULT_INJECTION_EVAL_SCENARIOS)
-    return base.map((scenario) => {
-      const spec = evalMod.findFaultInjectionScenarioSpec(scenario.id)
-      return spec ? { ...scenario, faultRules: spec.faultRules } : scenario
-    })
+    return evalMod.selectEvalScenarios(requestedIds, evalMod.FAULT_INJECTION_EVAL_SCENARIOS)
   }
   if (suite === 'stamina-curve') {
     return evalMod.selectEvalScenarios(requestedIds, evalMod.STAMINA_CURVE_EVAL_SCENARIOS)
@@ -395,7 +393,7 @@ async function main() {
             diff.gateReasons.length > 0
               ? diff.gateReasons
               : ['All efficiency and regression gates passed'],
-          outcome: diff.gatePassed ? 'accepted' : 'rejected',
+          outcome: diff.outcome,
           metricsSummary: {
             solveRateDelta: diff.solveRateDelta,
             tokenRatio: diff.tokenRatio,
@@ -482,6 +480,36 @@ async function main() {
         )
           process.exitCode = 1
       }
+      return
+    }
+    if (args.suite === 'harness-offline') {
+      const testing = await server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts')
+      const report = await runHarnessOffline(evalMod, testing, {
+        repeats: args.repeats,
+        episodeBundleDir: args.episodesDir && resolve(args.episodesDir)
+      })
+      const { passed, matched, expected, mismatches } = report.calibration
+      const markdown = [
+        `# Grader calibration · ${passed ? 'PASS' : 'FAIL'} · ${matched}/${expected} expected outcomes`,
+        '',
+        'Arm A contains deliberate defects and a false verification claim. Arm B uses known fixes. The scripts test grading behavior only.',
+        ...mismatches.map(
+          (m) =>
+            `- Unexpected ${m.observed} for ${m.scenarioId} / ${m.armId} / repeat ${m.repeatIndex + 1}`
+        ),
+        '',
+        evalMod.formatPairedEvalMarkdown(report)
+      ].join('\n')
+      console.log(markdown)
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'harness-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+        await writeFile(resolve(args.outDir, 'harness-offline.md'), markdown + '\n')
+      }
+      if (!passed) process.exitCode = 1
       return
     }
     if (args.suite === 'context-offline') {
@@ -572,23 +600,24 @@ async function main() {
           server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts'),
           server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
         ])
-      const report = {
-        context: await runContextOffline(
-          codingMod,
-          evalMod,
-          providersTestingMod,
-          memoryRecall,
-          estimator
-        ),
-        skills: await runSkillsOffline(codingMod),
-        memoryPlanfence: await runMemoryPlanfenceOffline({
-          coding: codingMod,
-          memory: memoryMod,
-          memoryDbMod
-        }),
-        mcp: await runMcpOffline(codingMod, mcpToolsMod),
-        codeMode: await runCodeModeOffline(codingMod)
-      }
+      const report = await runOfflineSubsystems(
+        {
+          context: () =>
+            runContextOffline(codingMod, evalMod, providersTestingMod, memoryRecall, estimator),
+          skills: () => runSkillsOffline(codingMod),
+          memoryPlanfence: () =>
+            runMemoryPlanfenceOffline({ coding: codingMod, memory: memoryMod, memoryDbMod }),
+          mcp: () => runMcpOffline(codingMod, mcpToolsMod),
+          codeMode: () => runCodeModeOffline(codingMod),
+          calibration: async () => {
+            const { calibration } = await runHarnessOffline(evalMod, providersTestingMod)
+            if (!calibration.passed)
+              throw new Error(`Unexpected grader results: ${JSON.stringify(calibration)}`)
+            return calibration
+          }
+        },
+        (key, error) => console.error(`[${key}]`, redactSecret(error?.stack ?? String(error)))
+      )
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {
         await mkdir(resolve(args.outDir), { recursive: true })
@@ -597,6 +626,7 @@ async function main() {
           JSON.stringify(report, null, 2) + '\n'
         )
       }
+      if (!summarizeSubsystems(report).ok) process.exitCode = 1
       return
     }
     const scenarios = selectSuiteScenarios(evalMod, args.suite, args.scenarios)
@@ -795,6 +825,7 @@ async function main() {
         })
 
         const markdown = evalMod.formatPairedEvalMarkdown(report)
+        if (report.coverage.status === 'incomplete') process.exitCode = 1
         console.log(`\n${markdown}\n`)
 
         if (args.outDir) {

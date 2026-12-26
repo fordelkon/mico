@@ -6,6 +6,8 @@ This package exercises the production [session factory](../coding-agent/src/pres
 
 ## Choose a check
 
+Start with `pnpm eval --suite harness-offline --out-dir test-results/calibration` to check the grader against known fixes and deliberate errors. Inspect `harness-offline.md` and `calibration.mismatches` in the JSON report. Treat live paired reports with `coverage.status` set to `incomplete` as diagnostic only.
+
 - [Test harness](src/test-harness.ts) creates a temporary workspace and a scripted provider from `@mico/ai-providers/testing`. It defaults to automatic approval in this isolated fixture. Production sessions default to denying approval requests. Call `await harness.cleanup()` when finished.
 - [Runner](src/runner.ts) and [trial execution](src/trial-execution.ts) run scenarios. [Grading](src/grader.ts) and [statistics](src/statistics.ts) assess the resulting evidence. Preserve failed attempts and distinguish unrun checks from failures.
 - Run `pnpm --filter @mico/eval test` for package tests. From the root use `pnpm eval --suite harness-lint` for project instructions or `pnpm eval --suite context-offline` for local context probes.

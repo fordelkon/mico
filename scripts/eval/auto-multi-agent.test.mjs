@@ -2,31 +2,8 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import * as codingMod from '@mico/coding-agent'
 import * as evalMod from '@mico/eval'
 import { expect, it } from 'vitest'
+import { runHarnessOffline, solutions } from './harness-offline.mjs'
 import { buildPairedArms } from './paired-arms.mjs'
-
-const solutions = {
-  'auto-local-boundary': {
-    'src/index.mjs': 'export function contains(a, b, x) { return a <= x && x < b }'
-  },
-  'auto-checkout-policies': {
-    'src/pricing.mjs':
-      'export function price(n, tier) { return n - (tier === "member" ? Math.min(1200, Math.floor(n * 15 / 100)) : 0) }',
-    'src/delivery.mjs':
-      'export function delivery(n, region) { return region === "remote" ? 900 : n >= 5000 ? 0 : 400 }'
-  },
-  'auto-serial-history': {
-    'src/index.mjs': `export function replay(events) {
-      const history = [0]
-      let i = 0
-      for (const event of events) {
-        if (event === "undo") i = Math.max(0, i - 1)
-        else if (event === "redo") i = Math.min(history.length - 1, i + 1)
-        else { history.length = i + 1; history[++i] = event }
-      }
-      return history[i]
-    }`
-  }
-}
 
 function scriptedProvider({ scenarioId, armId }) {
   const responses = []
@@ -53,6 +30,31 @@ function scriptedProvider({ scenarioId, armId }) {
   )
   return createFauxChatProvider({ responses })
 }
+
+it('user weakens hidden coverage when calibrating, then a newly passing control invalidates the run', {
+  timeout: 30_000
+}, async () => {
+  const scenarios = evalMod.AUTO_MULTI_AGENT_EVAL_SCENARIOS.map((scenario) =>
+    scenario.id === 'auto-local-boundary'
+      ? {
+          ...scenario,
+          hiddenTests: { 'test/hidden.test.mjs': scenario.files['test/visible.test.mjs'] }
+        }
+      : scenario
+  )
+  const report = await runHarnessOffline(
+    { ...evalMod, AUTO_MULTI_AGENT_EVAL_SCENARIOS: scenarios },
+    { createFauxChatProvider, fauxResponse, fauxToolCall }
+  )
+  expect(report.calibration).toEqual({
+    passed: false,
+    expected: 6,
+    matched: 5,
+    mismatches: [
+      { scenarioId: 'auto-local-boundary', armId: 'control', repeatIndex: 0, observed: 'passed' }
+    ]
+  })
+})
 
 it('user compares automatic routing when only one task delegates, then both arms share grading and report actual runs', {
   timeout: 30_000

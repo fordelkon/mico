@@ -330,47 +330,35 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          pnpm eval --suite subsystem-offline --out-dir eval-out >/dev/null
+          subsystem_status=0
+          pnpm eval --suite subsystem-offline --out-dir eval-out >/dev/null || subsystem_status=$?
           neg_status=0
           pnpm eval --suite negative-control --out-dir eval-out || neg_status=$?
-          NEG_STATUS="$neg_status" node -e '
+          SUBSYSTEM_STATUS="$subsystem_status" NEG_STATUS="$neg_status" node -e '
             const fs = require("node:fs");
             const { summarizeNegativeControls } = require("./scripts/eval/negative-control.mjs");
+            const { summarizeSubsystems } = require("./scripts/eval/subsystem-offline.mjs");
             const summaryFile = process.env.GITHUB_STEP_SUMMARY;
-            const lines = ["", "## Offline Evals", ""];
-            if (fs.existsSync("eval-out/subsystem-offline.json")) {
-              const r = JSON.parse(fs.readFileSync("eval-out/subsystem-offline.json", "utf8"));
-              const pct = (v) => typeof v === "number" ? (v * 100).toFixed(1) + "%" : "n/a";
-              const pf = r.memoryPlanfence?.planFence;
-              const mcp300 = r.mcp?.retrieval?.["300"];
-              const comp = typeof mcp300?.schemaDeferredCompressionRatio === "number"
-                ? mcp300.schemaDeferredCompressionRatio.toFixed(2) + "x"
-                : "n/a";
-              lines.push(
-                "| Suite | Key Metrics | Status |",
-                "| --- | --- | --- |",
-                "| Context offline | skill discovery " + (r.context?.skills?.bytes ?? "n/a") + "B (baseline " + (r.context?.skills?.baselineBytes ?? "n/a") + "B), compaction constraints retained " + (r.context?.compaction?.retainedConstraints ?? "n/a") + " | PASS |",
-                "| Skills offline | F1 " + pct(r.skills?.f1) + " (P " + pct(r.skills?.precision) + " / R " + pct(r.skills?.recall) + "), leaks " + (r.skills?.manualOrRejectLeakCount ?? "n/a") + ", lint rules " + (r.skills?.lintRuleCoverage ?? "n/a") + "/6 | PASS |",
-                "| Memory & PlanFence | drift " + (pf?.trueDriftDetected ?? "n/a") + "/" + (pf?.trueDriftTotal ?? "n/a") + ", neg-ctrl FP " + (pf?.negativeControlFalsePositives ?? "n/a") + "/" + (pf?.negativeControlTotal ?? "n/a") + " | PASS |",
-                "| MCP offline (300 tools) | Recall@5 " + pct(mcp300?.recallAt5) + ", schema compression " + comp + ", secret leaks " + (r.mcp?.chaosFirewall?.presenterSecretLeakCount ?? "n/a") + " | PASS |"
-              );
-            }
+            const subsystemPath = "eval-out/subsystem-offline.json";
+            const subsystems = summarizeSubsystems(fs.existsSync(subsystemPath)
+              ? JSON.parse(fs.readFileSync(subsystemPath, "utf8")) : undefined);
             const reportPath = "eval-out/negative-control.json";
             const { passed, total, ok } = fs.existsSync(reportPath)
               ? summarizeNegativeControls(JSON.parse(fs.readFileSync(reportPath, "utf8")))
               : { passed: 0, total: 0, ok: false };
-            const success = process.env.NEG_STATUS === "0" && ok;
-            if (lines.length === 3) {
-              lines.push("| Suite | Key Metrics | Status |", "| --- | --- | --- |");
-            }
-            lines.push(
-              "| Negative controls | " + passed + "/" + total + " passed | " + (success ? "PASS" : "FAIL") + " |",
+            const controlsPassed = process.env.NEG_STATUS === "0" && ok;
+            const lines = [
+              "", "## Offline Evals", "",
+              "| Suite | Key Metrics | Status |",
+              "| --- | --- | --- |",
+              ...subsystems.lines,
+              "| Negative controls | " + passed + "/" + total + " passed | " + (controlsPassed ? "PASS" : "FAIL") + " |",
               ""
-            );
+            ];
             const out = lines.join("\n");
             console.log(out);
             if (summaryFile) fs.appendFileSync(summaryFile, out, "utf8");
-            if (!success) process.exitCode = 1;
+            if (!controlsPassed || !subsystems.ok || process.env.SUBSYSTEM_STATUS !== "0") process.exitCode = 1;
           '
       - name: Upload eval reports
         if: always()
