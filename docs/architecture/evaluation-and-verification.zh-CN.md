@@ -208,6 +208,7 @@ pnpm eval --suite stamina-curve --protocol both --thinking low --max-steps 20 --
 pnpm eval --suite auto-multi-agent --protocol openai --thinking low --sandbox-policy fail-closed --deny-network --out-dir test-results/auto
 pnpm eval --suite multi-agent --scenarios multi-agent-parallel-batch-and-large-stream --protocol openai --thinking low --sandbox-policy fail-closed --deny-network --out-dir test-results/batch
 pnpm eval --suite ptc --protocol openai --thinking low --repeats 2 --sandbox-policy fail-closed --deny-network --out-dir test-results/ptc
+pnpm eval --suite ptc --ablate batching --protocol openai --thinking low --repeats 2 --max-steps 16 --timeout-ms 150000 --sandbox-policy fail-closed --deny-network --out-dir test-results/ptc
 ```
 
 | 套件 | 任务数 | 任务与对照设计 |
@@ -226,7 +227,11 @@ pnpm eval --suite ptc --protocol openai --thinking low --repeats 2 --sandbox-pol
 | `ptc` | 1 | [工单摘要](../../packages/eval/src/scenarios/code-mode.ts)用相同提示对照直接调用工具与 RunCode，核对三次真实的内存服务读取和一次有序发布。 |
 | `code-mode` | 4 | [代码模式](../../packages/eval/src/scenarios/code-mode.ts)覆盖 SDK 与并行读取、嵌套编辑与存储、MCP 重放及工作线程中断。这是收费套件。 |
 
-单组套件 `baseline-diagnostic`、`multi-agent` 和 `code-mode` 均执行 `--repeats` 指定的轮数，试验失败时返回非零状态。三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
+单组套件 `baseline-diagnostic`、`multi-agent` 和 `code-mode` 均执行 `--repeats` 指定的轮数，试验失败时返回非零状态。三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。强制并行要求一次直接分派的三名工作者同时执行，覆盖 explorer、verifier、planner 三个角色，且有实际生效的 fork 和明确请求 fresh 的隔离工作者。报告须分别覆盖三个模块代码。可从 `collaboration.batch` 查看未满足的条件。工具事件无法证明具体读取了哪些文件。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
+
+`ptc` 默认对照两种工具接口。使用 `--suite ptc --ablate batching` 时，两组均用 `code-only`，只有 B 组额外收到合并查询、在代码中传递中间结果、重试前核对已完成写入的提示。报告为 `ptc-batching-<protocol>.json` 和 `.md`。两种实验使用同一任务，可比较多轮重复的步数、验证、耗时和未缓存输入。
+
+在 `metrics.codeMode` 中分别查看外层程序失败与内层调用失败，两项可能重叠。`invocations` 次调用中，只有 `measuredInvocations` 次有完整的执行计数，包括实际、重放、阻塞的 RPC 次数，程序耗时以及原始与选取结果的字节数。后一次验证失败会撤销上一次通过的状态，RunCode 内部的验证也遵守该规则。
 
 [评分器](../../packages/eval/src/grader.ts)对可见、隐藏和逐轮累积测试分别启动 Node 进程，使用隔离环境并限定仅读取临时评分目录。每个套件内的测试文件共享进程。[Node 权限机制](https://nodejs.org/api/permissions.html)提供额外检查。不受信任的代码仍需操作系统隔离。
 
@@ -318,7 +323,7 @@ node scripts/eval/meta-gate.mjs --base-ref HEAD \
 
 ### 评测方法论与防作弊门禁
 
-1. **比较配置。** 组合对照中，A 组请求 `cacheRetention: 'none'`，B 组请求 `'short'` 并加载 Frontier 扩展。`auto-multi-agent` 和 `ptc` 两组使用相同的 Frontier 设置，只改变分派或工具接口，不接受 `--ablate`。同一协议内两组使用当前实现、标准提示和同一模型。`--spec-critic` 开启优先检查差异的审查器（可选异构 `criticProvider`），`--reasoning-sandwich` 调整各步推理强度。这两项在常规对照中只应用于 B 组，在单变量消融中应用于两组。`--urgency-mode` 切换数值或定性预算提示。多变量改动会自动在 ETCSOVG 清单中标出（`singleVariableIsolated`、`confoundingRisks`）。独立会话 ID 也无法保证服务商缓存未命中。
+1. **比较配置。** 组合对照中，A 组请求 `cacheRetention: 'none'`，B 组请求 `'short'` 并加载 Frontier 扩展。`auto-multi-agent` 只改变分派，不接受 `--ablate`。`ptc` 单独比较工具接口或批处理提示。这两个套件均保持 Frontier 设置一致。同一协议内两组使用当前实现、标准提示和同一模型。`--spec-critic` 开启优先检查差异的审查器（可选异构 `criticProvider`），`--reasoning-sandwich` 调整各步推理强度。这两项在常规对照中只应用于 B 组，在单变量消融中应用于两组。`--urgency-mode` 切换数值或定性预算提示。多变量改动会自动在 ETCSOVG 清单中标出（`singleVariableIsolated`、`confoundingRisks`）。独立会话 ID 也无法保证服务商缓存未命中。
 2. **从干净样例评分。** 负对照通过后，每次试验使用独立工作区。评分器把可编辑内容的改动转移到干净样例，检查受保护文件与 `readonlyPaths`，分别运行公开和隐藏的 Node TAP 测试（零测试判 `UNMEASURABLE`，跳过测试失败关闭），并输出补丁改动量、奖励作弊缺口与 SHA-256 `VerdictReceipt`。篡改会导致任务失败。多余文件和符号链接影响工作区整洁度，开启 `strictHygiene` 时必须满足该项要求。适用的输出校验器、轨迹断言、故障触发闸门与账本对账审计也必须通过。`luckyPass` 仍计入通过，但提示最后编辑后缺少验证、反复失败或步数接近上限（在 AVSR 中归为 `unverified_success`，在过程质量中归为 `C1`–`C5`）。
 3. **按配对样本比较。** 顺序按场景和重复轮次交替（`alternating-ab-ba`）。任一组出现 `provider_error` 时剔除整对。`context_overflow` 和超时仍计为失败。[统计逻辑](../../packages/eval/src/statistics.ts)先在场景内汇总有效重复，再对各场景等权计算，提供场景级 Wilson 区间、精确 McNemar 检验、配对自助法 CI、配对符号置换检验（最多 14 个观测值时精确枚举，之后用固定种子抽样）以及连续指标上的 Holm-Bonferroni / Benjamini-Hochberg 校正。重复运行时，`pass@k` 估计至少一次通过，`pass^k` 估计 $k$ 次全通过，可选热启动 SPRT 在证据越过任一边界时提前停止。
 4. **核查报告。** `--out-dir` 按协议输出配对 JSON 和 Markdown，单组诊断仅输出 JSON。命令成功退出时也要查看失败、被剔除及 `UNMEASURABLE` 的试验。比较 token 前先核对用量数据完整度。提示缓存命中率（PCHR）依赖服务商上报，应分别查看压缩、第 2 步起及跨回合首步的数据。`--pricing auto` 选择参考价格（`anthropic-5m`、`anthropic-1h` 或 `openai`），估算结果可能与实际账单不同。

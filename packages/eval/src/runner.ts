@@ -470,6 +470,7 @@ function trialMetrics(
     toolCalls: telemetry.toolCalls,
     toolFailures: telemetry.toolFailures,
     nonVerificationToolFailures,
+    ...(run.codeMode && { codeMode: run.codeMode }),
     readCalls,
     redundantReadCalls,
     redundantReadRatio: readCalls > 0 ? redundantReadCalls / readCalls : 0,
@@ -1470,6 +1471,32 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
       lines.push(
         '',
         `- **${arm.armId}** · Passes with process flags ${quality.flaggedPassCount}/${arm.passed} (${formatPct(quality.flaggedPassRate)}). ${recovery}.`
+      )
+    }
+  }
+
+  if (report.trials.some((trial) => trial.metrics.codeMode)) {
+    lines.push(
+      '',
+      '## RunCode execution',
+      '',
+      '| Scenario | Arm | Repeat | Measured / invoked | Failed programs | Inner failures | Live RPCs | Replayed | Blocked | Raw bytes | Selected bytes |',
+      '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+    )
+    for (const trial of report.trials) {
+      const c = trial.metrics.codeMode
+      if (!c) continue
+      const totals = c.measuredInvocations
+        ? [
+            c.liveRpcCalls,
+            c.replayedRpcCalls,
+            c.blockedRpcCalls,
+            c.rawResultBytes,
+            c.selectedResultBytes
+          ]
+        : ['n/a', 'n/a', 'n/a', 'n/a', 'n/a']
+      lines.push(
+        `| ${trial.scenarioId} | ${trial.armId} | ${trial.repeatIndex + 1} | ${c.measuredInvocations}/${c.invocations} | ${c.failedInvocations} | ${c.failedInnerCalls} | ${totals.join(' | ')} |`
       )
     }
   }

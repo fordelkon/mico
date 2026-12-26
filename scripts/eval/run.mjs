@@ -181,9 +181,10 @@ function parseCliArgs(argv) {
   ) {
     throw new Error('Use positive integers for --max-steps, --repeats and --timeout-ms.')
   }
-  if (args.ablate !== undefined && !VALID_ABLATIONS.has(args.ablate)) {
+  const allowedAblations = args.suite === 'ptc' ? new Set(['batching']) : VALID_ABLATIONS
+  if (args.ablate !== undefined && !allowedAblations.has(args.ablate)) {
     throw new Error(
-      `Unsupported --ablate "${args.ablate}". Use one of: ${[...VALID_ABLATIONS].join(', ')}.`
+      `Unsupported --ablate "${args.ablate}". Use one of: ${[...allowedAblations].join(', ')}.`
     )
   }
   if (!VALID_URGENCY_MODES.has(args.urgencyMode)) {
@@ -784,7 +785,7 @@ async function main() {
         console.log(`\n${markdown}\n`)
 
         if (args.outDir) {
-          const filePrefix = args.suite
+          const filePrefix = args.ablate === 'batching' ? 'ptc-batching' : args.suite
           const mdPath = resolve(args.outDir, `${filePrefix}-${target.label}.md`)
           const jsonPath = resolve(args.outDir, `${filePrefix}-${target.label}.json`)
           await mkdir(dirname(mdPath), { recursive: true })

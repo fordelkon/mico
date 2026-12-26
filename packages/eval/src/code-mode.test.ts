@@ -654,6 +654,7 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
         'await tools.bash({ command: "node --test test/visible.test.mjs" });'
     )
     expect(native.passed).toBe(true)
+    expect(native.metrics.codeMode).toBeUndefined()
     expect(missing).toMatchObject({
       passed: false,
       grading: { passed: true },
@@ -671,6 +672,44 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
       }
     })
     expect(synced.trajectory.map((entry) => entry.toolName)).toEqual(['RunCode'])
+    expect(synced.metrics.codeMode).toMatchObject({
+      invocations: 1,
+      measuredInvocations: 1,
+      failedInvocations: 0,
+      failedInnerCalls: 0,
+      liveRpcCalls: 7,
+      blockedRpcCalls: 0
+    })
+    expect(synced.metrics.codeMode?.replayedRpcCalls).toBeGreaterThan(0)
+    expect(synced.metrics.codeMode?.epochsRun).toBeGreaterThan(1)
+    expect(synced.metrics.codeMode?.rawResultBytes).toBeGreaterThan(
+      synced.metrics.codeMode?.selectedResultBytes ?? 0
+    )
+  })
+
+  it('user retries when a program fails validation, then only measured executions supply RPC totals', async () => {
+    const programs = [
+      'enum Mode { Fast = 1 } return Mode.Fast;',
+      'const record = await tools.read({ file_path: "src/context.txt" }); return record.content.length;',
+      'await tools.read({ file_path: "src/context.txt" }); return 2;'
+    ]
+    const trial = await runTrackerTrial(
+      'ptc-ticket-digest',
+      'code-only',
+      programs.map((code) => fauxResponse([fauxToolCall('RunCode', { code })]))
+    )
+    expect(trial.metrics.codeMode).toMatchObject({
+      invocations: 3,
+      measuredInvocations: 2,
+      failedInvocations: 1,
+      failedInnerCalls: 0,
+      liveRpcCalls: 2,
+      replayedRpcCalls: 0,
+      blockedRpcCalls: 0,
+      epochsRun: 2
+    })
+    expect(trial.metrics.codeMode?.selectedResultBytes).toBeGreaterThan(1)
+    expect(trial.metrics.codeMode?.durationMs).toBeGreaterThan(0)
   })
 
   it('user runs a nested check when no edit has landed, then the result stays unverified', async () => {
@@ -683,8 +722,30 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     ])
     expect(trial.metrics).toMatchObject({
       verificationRuns: 1,
-      verifiedAfterLastEdit: false
+      verifiedAfterLastEdit: false,
+      codeMode: {
+        invocations: 1,
+        measuredInvocations: 1,
+        failedInvocations: 1,
+        failedInnerCalls: 1,
+        liveRpcCalls: 1
+      }
     })
+  })
+
+  it('user runs another check when the first passed, then a failure clears verification', async () => {
+    const trial = await runTrackerTrial('ptc-ticket-digest', 'code-only', [
+      fauxResponse([
+        fauxToolCall('RunCode', {
+          code: `
+            await tools.write(${JSON.stringify(digestFile)});
+            await tools.bash({ command: "node --test test/visible.test.mjs" });
+            await tools.bash({ command: "node --test test/missing.test.mjs" });
+          `
+        })
+      ])
+    ])
+    expect(trial.metrics).toMatchObject({ verificationRuns: 2, verifiedAfterLastEdit: false })
   })
 
   it('user edits when a nested check has passed, then a version query cannot restore verification', async () => {
@@ -710,7 +771,8 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
       editFailures: 1,
       bashCalls: 2,
       verificationRuns: 1,
-      verifiedAfterLastEdit: false
+      verifiedAfterLastEdit: false,
+      codeMode: { failedInvocations: 0, failedInnerCalls: 1 }
     })
   })
 

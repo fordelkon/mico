@@ -27,7 +27,7 @@ import {
   type WorkspaceOperations,
   WorktreePool
 } from '@mico/coding-agent'
-import type { CodeModeExecutionEvent, ContextMeasurement } from '@mico/protocol'
+import type { CodeModeExecutionEvent, CodeModeMetrics, ContextMeasurement } from '@mico/protocol'
 import * as z from 'zod'
 import { createCollaborationTracker } from './collaboration'
 import { createFaultProbe, type FaultProbe, type FaultProbeReport } from './fault-probe'
@@ -100,6 +100,37 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
   let currentTurn = 1
   let currentStep = 0
   const trajectory: EvalTrajectoryStep[] = []
+  const completedPrograms = new Map<string, CodeModeMetrics>()
+  const codeMode = {
+    invocations: 0,
+    measuredInvocations: 0,
+    failedInvocations: 0,
+    failedInnerCalls: 0,
+    epochsRun: 0,
+    liveRpcCalls: 0,
+    replayedRpcCalls: 0,
+    blockedRpcCalls: 0,
+    rawResultBytes: 0,
+    selectedResultBytes: 0,
+    durationMs: 0
+  }
+
+  function recordProgram(trace: ToolExecutionTrace): void {
+    codeMode.invocations++
+    if (trace.isError) codeMode.failedInvocations++
+    // Validation can reject a program before the runtime reports any counters.
+    const metrics = completedPrograms.get(trace.toolCallId)
+    if (!metrics) return
+    completedPrograms.delete(trace.toolCallId)
+    codeMode.measuredInvocations++
+    codeMode.epochsRun += metrics.epochsRun
+    codeMode.liveRpcCalls += metrics.liveRpcCalls
+    codeMode.replayedRpcCalls += metrics.replayedRpcCalls
+    codeMode.blockedRpcCalls += metrics.blockedRpcCalls
+    codeMode.rawResultBytes += metrics.rawResultBytes
+    codeMode.selectedResultBytes += metrics.selectedResultBytes
+    codeMode.durationMs += metrics.durationMs
+  }
 
   function recordRead(trace: ToolObservation): void {
     readCalls += 1
@@ -140,7 +171,7 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     if (trace.toolName === 'Bash') bashCalls += 1
     if (isVerification) {
       verificationRuns += 1
-      if (!trace.isError) verifiedAfterLastEdit = true
+      verifiedAfterLastEdit = !trace.isError
     } else if (trace.isError) {
       nonVerificationToolFailures += 1
     }
@@ -152,6 +183,7 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     if (event.type === 'step_start') currentStep = event.step
     if (event.type !== 'tool_execution_end') return
     const { trace } = event.execution
+    if (trace.toolName === 'RunCode') recordProgram(trace)
     const isVerification = recordMetrics(trace)
     trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep, isVerification))
   }
@@ -168,6 +200,10 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     }
   }
   function onCodeModeEvent(event: CodeModeExecutionEvent): void {
+    if (event.type === 'completed') {
+      completedPrograms.set(event.toolCallId, event.metrics)
+      return
+    }
     if (event.type !== 'inner_call') return
     const { toolCallId, toolName, status } = event.call
     if (status === 'running') {
@@ -178,6 +214,7 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     const input = liveInputs.get(toolCallId)
     if (!input) return
     liveInputs.delete(toolCallId)
+    if (status !== 'completed') codeMode.failedInnerCalls++
     recordMetrics({ toolName, input, isError: status !== 'completed' })
   }
 
@@ -192,6 +229,7 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     snapshot() {
       return {
         trajectory,
+        codeMode: codeMode.invocations > 0 ? codeMode : undefined,
         readCalls,
         redundantReadCalls,
         editCalls,

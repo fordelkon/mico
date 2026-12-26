@@ -121,8 +121,25 @@ export function buildPairedArms(codingMod, evalMod, args) {
     ...extensions()
   }
   if (suite === 'ptc') {
-    if (ablate) throw new Error('The ptc suite already isolates tool access. Omit --ablate.')
     const matched = { ...armB, toolProfile: 'full' }
+    if (ablate === 'batching') {
+      const control = { ...matched, id: 'ptc', label: frontier, codeMode: 'code-only' }
+      return {
+        armA: control,
+        armB: {
+          ...control,
+          id: 'batched',
+          label: 'RunCode with batching guidance',
+          appendSystemPrompt: [
+            'Minimize model round trips. Group related tool lookups and independent reads in one RunCode program.',
+            'Once you know the schemas, pass intermediate results between calls in code and return a compact summary.',
+            'Sequence writes, check their results, and verify the final state. After an error, reconcile any completed writes before retrying.'
+          ].join(' ')
+        },
+        suiteHeading: 'RunCode batching guidance'
+      }
+    }
+    if (ablate) throw new Error('For ptc, omit --ablate or use --ablate batching.')
     return {
       armA: { ...matched, id: 'native', label: baseline, codeMode: 'off' },
       armB: { ...matched, id: 'ptc', label: frontier, codeMode: 'code-only' },

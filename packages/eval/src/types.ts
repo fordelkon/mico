@@ -267,6 +267,23 @@ interface EvalTrialMetrics {
   readonly toolCalls: number
   readonly toolFailures: number
   readonly nonVerificationToolFailures: number
+  /** RunCode calls observed at the outer boundary. An inner failure may also fail its parent. */
+  readonly codeMode?: {
+    readonly invocations: number
+    readonly failedInvocations: number
+    readonly failedInnerCalls: number
+    /** Only calls with a matching completion event contribute to the following totals. */
+    readonly measuredInvocations: number
+    readonly epochsRun: number
+    readonly liveRpcCalls: number
+    readonly replayedRpcCalls: number
+    readonly blockedRpcCalls: number
+    /** Runtime byte counters, independent of the provider's token accounting. */
+    readonly rawResultBytes: number
+    readonly selectedResultBytes: number
+    /** Sum of program durations, potentially overlapping within a trial. */
+    readonly durationMs: number
+  }
   readonly readCalls: number
   readonly redundantReadCalls: number
   readonly redundantReadRatio: number

@@ -26,9 +26,12 @@ function extensionNames(arm) {
 describe('paired eval arms', () => {
   const hostFingerprint = evalMod.captureHostEnvironmentFingerprint()
 
-  it('user compares tool interfaces, then only Code Mode differs', () => {
-    const { armA, armB } = buildPairedArms(codingMod, evalMod, { ...options, suite: 'ptc' })
-    expect(armA.codeMode).toBe('off')
+  it.each([
+    [undefined, 'off', 'tool'],
+    ['batching', 'code-only', 'context']
+  ])('user compares PTC when ablation is %s, then one layer changes', (ablate, mode, layer) => {
+    const { armA, armB } = buildPairedArms(codingMod, evalMod, { ...options, suite: 'ptc', ablate })
+    expect(armA.codeMode).toBe(mode)
     expect(armB.codeMode).toBe('code-only')
     const manifest = evalMod.buildEvalDisclosureManifest({
       protocolLabel: 'offline',
@@ -39,7 +42,7 @@ describe('paired eval arms', () => {
       armADeclaredExtensions: armA.declaredExtensions,
       armBDeclaredExtensions: armB.declaredExtensions
     })
-    expect(manifest.changedLayers).toEqual(['tool'])
+    expect(manifest.changedLayers).toEqual([layer])
     expect(manifest.singleVariableIsolated).toBe(true)
   })
 
