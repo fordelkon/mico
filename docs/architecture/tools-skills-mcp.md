@@ -71,6 +71,8 @@ The [path resolver](../../packages/coding-agent/src/workspace/fs/path-policy.ts)
 
 ### Shell execution
 
+When a required sandbox is unavailable, direct Bash and RunCode preflight reject the command before asking for approval. The executor checks again before launch. With allowlist networking, an empty desktop list permits no proxy destinations. The SDK uses its development domains only if the caller omits the list.
+
 The [shell classifier](../../packages/coding-agent/src/governance/shell/intent-classifier.ts) distinguishes reads, verification, standard and dangerous commands. [Local execution](../../packages/coding-agent/src/tools/operations/bash.ts) uses the user's non-login shell on Unix. On Windows it looks for Git Bash and falls back to `cmd.exe`. The [process adapter](../../packages/coding-agent/src/tools/operations/process.ts) scrubs sensitive environment variables by default and manages timeout, cancellation and pipe cleanup.
 
 The [sandbox resolver](../../packages/coding-agent/src/tools/operations/bash.ts) selects [Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts) on macOS, [bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts) on Linux or [Microsoft MXC](../../packages/coding-agent/src/tools/operations/mxc.ts) on supported Windows systems in `auto` mode. If a requested backend is unavailable, `failClosed` prevents an unsandboxed fallback.
@@ -109,6 +111,8 @@ Direct approval for standard Bash under `turbo` requires an active backend, `wor
 - The inline limit is 16 KiB. A larger standalone array or object returns valid JSON with `truncated`, `originalBytes`, `preview`, `hint` and a `handle` when observation storage accepts the full result. Console output and appended hints use the text path. Use `ReadToolResult` with a returned handle. See [desktop storage](storage-and-durability.md#session-journal-and-tool-ledger).
 
 ### Subagent orchestration
+
+The coordinator limits control, results and worktree inspection to the owning session. Each assignment inherits the strictest parent, role, batch and task settings for access and approval. Resuming also applies the saved restrictions and persists any tighter modes. An approval for one worker run can cover matching calls in that run, including RunCode steps. It creates no grant for the parent, sibling workers or later resumes. Worker tools and nested delegation share a scheduler so a command rewritten by a hook can still serialize the batch.
 
 The [orchestration tools](../../packages/coding-agent/src/agents/orchestration/tools.ts) require a workspace, an enabled coordinator or provider, and an eligible depth and tool set. Desktop research settings and [role profiles](../../packages/protocol/src/types/subagent.ts) determine the available workers. Child registries can narrow the parent's tool and permission bounds. The desktop defaults to eight active workers and a maximum depth of two. Built-in roles cannot delegate further.
 

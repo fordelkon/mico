@@ -71,6 +71,8 @@
 
 ### Shell 执行
 
+强制要求的沙箱不可用时，直接 Bash 调用和 RunCode 预检都会在请求审批前拒绝命令，执行器在启动前再次检查。使用网络白名单时，桌面端列表为空表示出站代理不允许访问任何目标。只有调用方省略列表时，SDK 才会使用内置开发域名。
+
 [Shell 分类器](../../packages/coding-agent/src/governance/shell/intent-classifier.ts)区分只读、验证、普通与危险命令。[本地执行](../../packages/coding-agent/src/tools/operations/bash.ts)在 Unix 上使用非登录 Shell，在 Windows 上优先查找 Git Bash，未找到时使用 `cmd.exe`。[进程适配器](../../packages/coding-agent/src/tools/operations/process.ts)默认清理敏感环境变量，并管理超时、取消与管道清理。
 
 [沙箱解析器](../../packages/coding-agent/src/tools/operations/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts)、Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts)，以及受支持 Windows 上的 [Microsoft MXC](../../packages/coding-agent/src/tools/operations/mxc.ts)。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
@@ -109,6 +111,8 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 - 内联结果上限 16 KiB。单独返回的对象或数组超限时，仍返回合法 JSON，包含 `truncated`、`originalBytes`、`preview` 和 `hint`。观察存储接收完整结果后还会提供 `handle`，可用 `ReadToolResult` 读取。包含控制台输出或附加提示时沿用文本处理方式。参见[桌面存储](storage-and-durability.zh-CN.md#会话日志与工具账本)。
 
 ### 子代理编排
+
+协调器只允许所属会话控制子代理、读取结果和检查工作树。每项任务分别取父代理、角色、批次和单项任务中最严格的访问与审批设置。恢复运行时还会应用之前保存的限制，并持久化收紧后的模式。用户可允许当前子代理在本次运行中复用匹配的审批，包括 RunCode 内部调用。该授权不会授予父代理、同级代理或后续恢复的运行。工作工具与嵌套委派共用调度器，钩子改写后的命令仍可要求批次串行执行。
 
 [编排工具](../../packages/coding-agent/src/agents/orchestration/tools.ts)需要工作区、已启用的协调器或供应商，并满足深度和工具筛选要求。桌面研究设置与[角色配置](../../packages/protocol/src/types/subagent.ts)决定可用角色。子注册表只能在父级工具和权限范围内缩小能力。桌面默认最多八个活跃子代理，最大深度为二。内置角色不能继续委派。
 
