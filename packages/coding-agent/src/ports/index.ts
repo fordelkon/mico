@@ -9,6 +9,12 @@ type SessionStore = ThreadStore & ObservationStore & SessionGovernanceStore & Ta
 /** Narrow dependency views keep each runtime seam focused on its owned operations. */
 type TurnAdmissionStore = Pick<
   SessionStore,
+  | 'approvalGrants'
+  | 'subagentRuns'
+  | 'codeModeStore'
+  | 'codeModeReplay'
+  | 'getCodeModeStore'
+  | 'getCodeModeReplayStore'
   | 'beginTurn'
   | 'getRetryProfile'
   | 'previewTurn'
@@ -16,6 +22,7 @@ type TurnAdmissionStore = Pick<
   | 'getObservationBackingStore'
   | 'readSessionTaint'
   | 'recordSessionTaint'
+  | 'declassifySessionTaint'
   | 'recordAuthorizationDecision'
   | 'getTaskGraphStore'
   | 'hasUnsettledToolOutcomes'
@@ -66,9 +73,17 @@ export type {
   ToolOperation
 } from './tool-contract'
 export type {
+  ApprovalGrantStorePort,
+  CreateApprovalGrantPortInput,
+  DeclassifySessionTaintPortOptions,
+  FindApprovalGrantPortInput,
+  ListApprovalGrantsPortOptions,
+  RevokeAllApprovalGrantsPortInput,
   SessionAuthorizationAuditRecord,
   SessionAuthorizationDecisionKind,
   SessionGovernanceStore,
+  SessionSensitivityTier,
+  StoredApprovalGrant,
   StoredContextFold,
   StoredSessionConstraint,
   StoredSessionTaint,
@@ -76,6 +91,34 @@ export type {
 } from './governance-store'
 export type { ObservationBackingStore, ObservationStore } from './observation-store'
 export type { SessionTaskGraphPort, TaskProgressStore } from './task-progress-store'
+export type { SubagentEventSink } from './subagent-events'
+export type {
+  AgentCallContext,
+  AgentOrchestrationPort,
+  DiscardWorktreeResult,
+  InspectWorktreeDiffRequest,
+  MergeWorktreeRequest,
+  MergeWorktreeResult,
+  SpawnAgentRequest,
+  StopAgentRequest,
+  SubagentSendResult,
+  SubagentSpawnEntryResult,
+  SubagentSpawnResult,
+  SubagentStopResult,
+  SubagentWaitResult,
+  SubagentWorktreeDiffFile,
+  SubagentWorktreeDiffResult
+} from './subagent-orchestrator'
+export type {
+  ListSubagentEventsOptions,
+  ListSubagentRunsFilter,
+  SubagentRunProgressUpdate,
+  SubagentRunSettlement,
+  SubagentRunStorePort,
+  SubagentSteeringEntry,
+  SubagentWorkerHistorySnapshot,
+  SubagentWorktreeStateUpdate
+} from './subagent-run-store'
 export type {
   CheckpointReference,
   CheckpointSource,
@@ -94,3 +137,4 @@ export type {
   SessionTitleStore,
   TurnAdmissionStore
 }
+export * from './code-mode'

@@ -1,14 +1,16 @@
 import type { ToolCall } from '@mico/agent-core'
+import type { ToolPermissionClassifierVerdict } from '@mico/protocol'
 import * as z from 'zod'
 
 import type { ToolOperation } from '../../ports/tool-contract'
 import type { WorkspacePath } from '../../workspace/fs/path-policy'
 import { classifyBashCommandIntent } from '../shell'
 import { buildAuditRecord, emitAuthorizationDecision } from './approval-format'
-import { canDelegateToClassifier } from './permission-policy'
+import { canDelegateToClassifier, resolveApprovalMode } from './permission-policy'
 import {
   type MutablePermissionClassificationRequest,
   type PermissionClassificationVerdict,
+  ToolClassifierBlockedError,
   ToolPermissionDeniedError,
   type ToolPermissionOptions
 } from './types'
@@ -49,7 +51,16 @@ type ClassifierGateInput = {
 }
 
 type ClassifierGateOutcome =
-  { readonly kind: 'approved' } | { readonly kind: 'proceed'; readonly reason: string }
+  | { readonly kind: 'approved' }
+  | {
+      readonly kind: 'proceed'
+      readonly reason: string
+      readonly classifierVerdict?: ToolPermissionClassifierVerdict
+    }
+
+function formatDenyAndContinueMessage(rationale: string): string {
+  return `Auto Mode blocked this action: ${rationale}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`
+}
 
 function resolveClassifierTimeoutMs(timeoutMs?: number): number {
   if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) return timeoutMs
@@ -113,6 +124,7 @@ async function evaluatePermissionClassifier(
     hookAskReason
   } = input
 
+  const effectiveApprovalMode = resolveApprovalMode(options)
   const cachedClassifierDenial = classifierDenialCache?.get(requestKey)
   if (cachedClassifierDenial !== undefined) {
     const auditReason = `classifier: ${cachedClassifierDenial}`
@@ -121,11 +133,13 @@ async function evaluatePermissionClassifier(
       buildAuditRecord(call, operation, options, {
         decision: 'policy_blocked',
         reason: auditReason,
-        argsSha256
+        argsSha256,
+        approvalMode: effectiveApprovalMode
       })
     )
-    throw new ToolPermissionDeniedError(
-      `Permission denied by permission classifier for ${call.toolName}: ${cachedClassifierDenial} The operation was not executed. Do not repeat this operation during this turn.`
+    throw new ToolClassifierBlockedError(
+      formatDenyAndContinueMessage(cachedClassifierDenial),
+      cachedClassifierDenial
     )
   }
 
@@ -151,18 +165,24 @@ async function evaluatePermissionClassifier(
           cwd,
           operation,
           reason: baseReason,
-          signal: classifierSignal
+          signal: classifierSignal,
+          approvalMode: effectiveApprovalMode
         }
         if (target) {
           classificationRequest.targetPath = target.canonical
+          classificationRequest.protectionTier = target.protectionTier
           classificationRequest.isProtected = target.isProtected
           classificationRequest.isSensitiveCredential = target.isSensitiveCredential
         }
         if (operation.kind === 'command' && operation.intent !== undefined) {
           classificationRequest.intent = operation.intent
         }
-        if (options.activeSandbox !== undefined) {
-          classificationRequest.activeSandbox = options.activeSandbox
+        const effectiveSandbox = options.activeSandbox ?? options.sandboxPosture?.engine
+        if (effectiveSandbox !== undefined) {
+          classificationRequest.activeSandbox = effectiveSandbox
+        }
+        if (options.sandboxPosture !== undefined) {
+          classificationRequest.sandboxPosture = options.sandboxPosture
         }
         if (operation.kind === 'mcp') {
           classificationRequest.mcp = operation.server
@@ -177,7 +197,8 @@ async function evaluatePermissionClassifier(
         buildAuditRecord(call, operation, options, {
           decision: 'approval_cancelled',
           reason: `Approval cancelled for ${call.toolName}.`,
-          argsSha256
+          argsSha256,
+          approvalMode: effectiveApprovalMode
         })
       )
       throw error
@@ -192,7 +213,8 @@ async function evaluatePermissionClassifier(
       buildAuditRecord(call, operation, options, {
         decision: 'approval_cancelled',
         reason: `Approval cancelled for ${call.toolName}.`,
-        argsSha256
+        argsSha256,
+        approvalMode: effectiveApprovalMode
       })
     )
     signal.throwIfAborted()
@@ -223,7 +245,8 @@ async function evaluatePermissionClassifier(
         buildAuditRecord(call, operation, options, {
           decision: 'auto_approved',
           reason: auditReason,
-          argsSha256
+          argsSha256,
+          approvalMode: effectiveApprovalMode
         })
       )
       return { kind: 'approved' }
@@ -242,17 +265,25 @@ async function evaluatePermissionClassifier(
         buildAuditRecord(call, operation, options, {
           decision: 'policy_blocked',
           reason: auditReason,
-          argsSha256
+          argsSha256,
+          approvalMode: effectiveApprovalMode
         })
       )
-      throw new ToolPermissionDeniedError(
-        `Permission denied by permission classifier for ${call.toolName}: ${denyReason} The operation was not executed. Do not repeat this operation during this turn.`
+      throw new ToolClassifierBlockedError(
+        formatDenyAndContinueMessage(denyReason),
+        rationale ?? denyReason
       )
     }
     const escalateNote = verdict.reason?.trim()
+    const escalateRationale = verdict.rationale?.trim() ?? escalateNote
     if (escalateNote) {
       reason = `${baseReason} Classifier note: ${escalateNote}`
     }
+    const classifierVerdict: ToolPermissionClassifierVerdict =
+      escalateRationale !== undefined
+        ? { decision: 'escalate', rationale: escalateRationale }
+        : { decision: 'escalate' }
+    return { kind: 'proceed', reason, classifierVerdict }
   }
 
   return { kind: 'proceed', reason }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { ToolCall } from '@mico/agent-core'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import type { PermissionSessionRule } from '@mico/protocol'
+import type { ApprovalMode, PermissionSessionRule } from '@mico/protocol'
 
 import type { ToolInput, ToolOperation } from '../../ports/tool-contract'
 import type {
@@ -50,6 +50,8 @@ function buildAuditRecord(
     decision: AuthorizationDecisionKind
     reason: string
     argsSha256?: string
+    approvalMode?: ApprovalMode
+    grantId?: string
     ruleScope?: PermissionSessionRule
     modifiedArgsSha256?: string
     feedback?: string
@@ -65,8 +67,16 @@ function buildAuditRecord(
   if (operation.kind === 'command' && operation.intent !== undefined) {
     record.intent = operation.intent
   }
-  if (options.activeSandbox !== undefined) {
-    record.sandboxMode = options.activeSandbox
+  const effectiveSandbox = options.activeSandbox ?? options.sandboxPosture?.engine
+  if (effectiveSandbox !== undefined) {
+    record.sandboxMode = effectiveSandbox
+  }
+  const effectiveApprovalMode = input.approvalMode ?? options.approvalMode
+  if (effectiveApprovalMode !== undefined) {
+    record.approvalMode = effectiveApprovalMode
+  }
+  if (input.grantId !== undefined) {
+    record.grantId = input.grantId
   }
   if (input.ruleScope !== undefined) {
     record.ruleScope = input.ruleScope

@@ -1,0 +1,58 @@
+import type { OsSandboxBackend, SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
+
+type SandboxPosture = {
+  engine: OsSandboxBackend
+  mode: SandboxMode
+  networkPolicy: SandboxNetworkPolicy
+  failClosed: boolean
+  allowlistDomains: readonly string[]
+  inWorktree: boolean
+}
+
+const DEFAULT_DEV_ALLOWLIST_DOMAINS = [
+  'registry.npmjs.org',
+  'pypi.org',
+  'files.pythonhosted.org',
+  'crates.io',
+  'static.crates.io',
+  'index.crates.io',
+  'proxy.golang.org',
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com'
+] as const
+
+function hasActiveKernelEngine(posture?: SandboxPosture): boolean {
+  return posture !== undefined && (posture.engine === 'seatbelt' || posture.engine === 'bwrap')
+}
+
+/**
+ * Returns true iff workspace Bash execution is enclosed by an active OS kernel sandbox
+ * (`seatbelt` or `bwrap`) in a non-full-access filesystem mode with restricted network egress.
+ */
+function isKernelContainedForWorkspaceBash(posture?: SandboxPosture): boolean {
+  if (!hasActiveKernelEngine(posture) || posture === undefined) return false
+  const filesystemContained = posture.mode === 'workspace-write' || posture.mode === 'read-only'
+  const networkContained =
+    posture.networkPolicy === 'deny' || posture.networkPolicy === 'allowlist-proxy'
+  return filesystemContained && networkContained
+}
+
+/**
+ * Returns true iff an active OS kernel sandbox (`seatbelt` or `bwrap`) enforces non-unrestricted
+ * network isolation (`deny` or `allowlist-proxy`).
+ */
+function isNetworkContained(posture?: SandboxPosture): boolean {
+  if (!hasActiveKernelEngine(posture) || posture === undefined) return false
+  return posture.networkPolicy !== 'unrestricted'
+}
+
+export {
+  DEFAULT_DEV_ALLOWLIST_DOMAINS,
+  isKernelContainedForWorkspaceBash,
+  isNetworkContained,
+  type OsSandboxBackend,
+  type SandboxMode,
+  type SandboxNetworkPolicy,
+  type SandboxPosture
+}

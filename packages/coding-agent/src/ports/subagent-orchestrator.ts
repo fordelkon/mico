@@ -1,0 +1,175 @@
+import type { JsonValue } from '@mico/ai-providers'
+import type {
+  SendAgentInput,
+  SpawnAgentInput,
+  StopAgentInput,
+  SubagentContextMode,
+  SubagentForkFallbackReason,
+  SubagentRoleId,
+  SubagentRunRecord,
+  SubagentRunState,
+  SubagentUsage,
+  SubagentWorktreeDiffStat,
+  SubagentWorktreeInfo,
+  WaitAgentsInput
+} from '@mico/protocol'
+import type { ListSubagentRunsFilter } from './subagent-run-store'
+
+interface AgentCallContext {
+  readonly parentToolCallId?: string
+  readonly signal?: AbortSignal
+}
+
+interface SpawnAgentRequest extends SpawnAgentInput {
+  /** Alias for `background` to support host/SDK ergonomic naming. */
+  readonly runInBackground?: boolean
+  /** Optional foreground-to-background auto-promotion timeout in ms. */
+  readonly foregroundPromoteAfterMs?: number
+  /** Optional output token soft/hard cap overriding the coordinator default. */
+  readonly maxOutputTokens?: number
+}
+
+interface StopAgentRequest extends StopAgentInput {
+  /** Stop behavior: `'abort'` (default) terminates immediately; `'wrap_up'` runs one final tool-free synthesis turn. */
+  readonly mode?: 'wrap_up' | 'abort'
+}
+
+interface SubagentSpawnEntryResult {
+  readonly runId: string
+  readonly workerId: string
+  readonly role: SubagentRoleId
+  readonly state: SubagentRunState
+  readonly status: 'settled' | 'running_in_background'
+  readonly promotedToBackground?: boolean
+  readonly summary?: string
+  readonly artifactHandle?: string
+  readonly structuredOutput?: JsonValue
+  readonly error?: string
+  readonly usage?: SubagentUsage
+  readonly stepsUsed?: number
+  readonly delegationDepth: number
+  readonly effectiveContextMode?: SubagentContextMode
+  readonly forkFallbackReason?: SubagentForkFallbackReason
+  readonly worktree?: SubagentWorktreeInfo
+  readonly appliedFiles?: readonly string[]
+  readonly patchCommitted?: boolean
+  readonly patchRolledBack?: boolean
+}
+
+interface SubagentSpawnResult {
+  readonly runs: readonly SubagentSpawnEntryResult[]
+}
+
+interface SubagentSendResult {
+  readonly runId: string
+  readonly workerId: string
+  readonly role: SubagentRoleId
+  readonly delivery: 'steered' | 'resumed'
+  readonly state: SubagentRunState
+  readonly summary?: string
+  readonly artifactHandle?: string
+  readonly structuredOutput?: JsonValue
+  readonly error?: string
+  readonly usage?: SubagentUsage
+  readonly stepsUsed?: number
+  readonly worktree?: SubagentWorktreeInfo
+}
+
+interface SubagentWaitResult {
+  readonly completed: readonly SubagentRunRecord[]
+  readonly pending: readonly SubagentRunRecord[]
+  readonly timedOut: boolean
+}
+
+interface SubagentStopResult {
+  readonly runId: string
+  readonly workerId: string
+  readonly mode: 'wrap_up' | 'abort'
+  readonly state: SubagentRunState
+  readonly summary?: string
+  readonly worktreeDiscarded?: boolean
+}
+
+interface SubagentWorktreeDiffFile {
+  readonly path: string
+  readonly status: 'added' | 'modified' | 'deleted'
+  readonly insertions: number
+  readonly deletions: number
+  readonly binary: boolean
+}
+
+interface SubagentWorktreeDiffResult {
+  readonly runId: string
+  readonly workerId: string
+  readonly files: readonly SubagentWorktreeDiffFile[]
+  readonly diffStat: SubagentWorktreeDiffStat
+  readonly diffText: string
+}
+
+interface InspectWorktreeDiffRequest {
+  readonly filePath?: string
+  readonly maxDiffBytes?: number
+}
+
+interface MergeWorktreeRequest {
+  readonly verifyCommand?: string
+  readonly requiredChecks?: readonly string[]
+}
+
+interface MergeWorktreeResult {
+  readonly runId: string
+  readonly workerId: string
+  readonly committed: boolean
+  readonly rolledBack: boolean
+  readonly stage: string
+  readonly reason?: string
+  readonly appliedFiles: readonly string[]
+  readonly conflicts?: readonly string[]
+  readonly run: SubagentRunRecord
+}
+
+interface DiscardWorktreeResult {
+  readonly runId: string
+  readonly workerId: string
+  readonly discarded: boolean
+  readonly run: SubagentRunRecord
+}
+
+/**
+ * Pure leaf orchestration port exposing unified multi-agent lifecycle operations
+ * so tools, code-mode runtimes, and host services can drive subagents without
+ * depending on concrete orchestration internals.
+ */
+interface AgentOrchestrationPort {
+  spawn(input: SpawnAgentRequest, context?: AgentCallContext): Promise<SubagentSpawnResult>
+  send(input: SendAgentInput, context?: AgentCallContext): Promise<SubagentSendResult>
+  wait(input: WaitAgentsInput, context?: AgentCallContext): Promise<SubagentWaitResult>
+  stop(input: StopAgentRequest, context?: AgentCallContext): Promise<SubagentStopResult>
+  list(filter?: ListSubagentRunsFilter): Promise<readonly SubagentRunRecord[]>
+  promoteToBackground(runId: string): boolean
+  inspectWorktreeDiff(
+    runId: string,
+    options?: InspectWorktreeDiffRequest
+  ): Promise<SubagentWorktreeDiffResult>
+  mergeWorktree(runId: string, options?: MergeWorktreeRequest): Promise<MergeWorktreeResult>
+  discardWorktree(runId: string, reason?: string): Promise<DiscardWorktreeResult>
+  drain(reason?: string): Promise<void>
+}
+
+export type {
+  AgentCallContext,
+  AgentOrchestrationPort,
+  DiscardWorktreeResult,
+  InspectWorktreeDiffRequest,
+  MergeWorktreeRequest,
+  MergeWorktreeResult,
+  SpawnAgentRequest,
+  StopAgentRequest,
+  SubagentSendResult,
+  SubagentSpawnEntryResult,
+  SubagentSpawnResult,
+  SubagentStopResult,
+  SubagentWaitResult,
+  SubagentWorktreeDiffFile,
+  SubagentWorktreeDiffResult
+}

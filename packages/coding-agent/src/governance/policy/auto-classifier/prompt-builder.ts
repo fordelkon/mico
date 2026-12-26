@@ -4,6 +4,7 @@ import type { ToolInput, ToolOperation } from '../../../ports/tool-contract'
 import { canonicalizeJson } from '../approval-format'
 import type {
   AutoClassifierContext,
+  AutoClassifierPolicyRules,
   ClassifierPromptRequest,
   ClassifierToolHistoryEntry,
   RetainedIntentEntry
@@ -16,6 +17,8 @@ const MAX_HISTORY_ENTRY_CHARS = 300
 const MAX_TOOL_HISTORY_CHARS = 4_000
 const MAX_INPUT_SUMMARY_CHARS = 2_000
 const MAX_PERMISSION_SUMMARY_CHARS = 600
+const MAX_POLICY_RULE_CHARS = 400
+const MAX_POLICY_SECTION_CHARS = 2_400
 
 const TRUNCATED_INTENT_HOST_NOTICE =
   'HOST NOTICE: retained user intent list was truncated; do NOT treat partial intent as blanket authorization.'
@@ -82,9 +85,46 @@ function formatOperationSummary(operation: ToolOperation): string {
       return `mcp (serverName=${operation.server.serverName}, target=${operation.server.target})`
     case 'memory-write':
       return `memory-write (scope=${operation.scope})`
+    case 'delegate-writable':
+      return `delegate-writable (role=${operation.role}, ownedPaths=${operation.ownedPaths.join(',') || '(none)'})`
     case 'unknown':
       return 'unknown'
   }
+}
+
+function renderPolicyRuleSection(
+  tagName: 'environment' | 'allow_rules' | 'soft_deny_rules' | 'hard_deny_rules',
+  rules: readonly string[] | undefined
+): string | null {
+  if (!rules || rules.length === 0) return null
+  const lines: string[] = []
+  let usedChars = 0
+  for (const rawRule of rules) {
+    const trimmed = rawRule.trim()
+    if (!trimmed) continue
+    const line = `- ${sanitizePromptText(truncateText(trimmed, MAX_POLICY_RULE_CHARS))}`
+    const cost = line.length + 1
+    if (usedChars + cost > MAX_POLICY_SECTION_CHARS) break
+    lines.push(line)
+    usedChars += cost
+  }
+  if (lines.length === 0) return null
+  return [`<${tagName}>`, ...lines, `</${tagName}>`].join('\n')
+}
+
+function renderPolicyRuleSections(policyRules: AutoClassifierPolicyRules | undefined): string[] {
+  if (!policyRules) return []
+  const rendered: string[] = []
+  for (const [tag, rules] of [
+    ['environment', policyRules.environment],
+    ['allow_rules', policyRules.allow],
+    ['soft_deny_rules', policyRules.softDeny],
+    ['hard_deny_rules', policyRules.hardDeny]
+  ] as const) {
+    const section = renderPolicyRuleSection(tag, rules)
+    if (section !== null) rendered.push(section)
+  }
+  return rendered
 }
 
 function resolveRequestTargetPath(request: ClassifierPromptRequest): string | null {
@@ -257,15 +297,50 @@ function buildClassifierSharedPrefix(
   historyLines.push('</stripped_tool_history>')
   sections.push(historyLines.join('\n'))
 
+  // 4b. Host-supplied declarative policy rules (environment / allow / soft-deny / hard-deny)
+  sections.push(...renderPolicyRuleSections(context.policyRules))
+
   // 5. Target environment, sandbox posture, and exact pending tool call
+  const posture = request.sandboxPosture
+  const effectiveActiveSandbox = request.activeSandbox ?? posture?.engine ?? 'none'
   const derivedSandboxActive =
-    request.activeSandbox === 'seatbelt' || request.activeSandbox === 'bwrap'
+    effectiveActiveSandbox === 'seatbelt' || effectiveActiveSandbox === 'bwrap'
+  const effectiveInWorktree =
+    context.sandboxContext !== undefined
+      ? String(context.sandboxContext.inWorktree)
+      : posture !== undefined
+        ? String(posture.inWorktree)
+        : 'unknown'
+  const effectiveSandboxMode = context.sandboxContext?.sandboxMode ?? posture?.mode ?? 'unknown'
+  const effectiveNetworkPolicy =
+    context.sandboxContext?.networkPolicy ??
+    posture?.networkPolicy ??
+    (context.sandboxContext !== undefined
+      ? context.sandboxContext.denyNetwork
+        ? 'deny'
+        : 'unrestricted'
+      : 'unknown')
+  const effectiveDenyNetwork =
+    context.sandboxContext !== undefined
+      ? String(context.sandboxContext.denyNetwork)
+      : posture !== undefined
+        ? String(posture.networkPolicy === 'deny')
+        : 'unknown'
+  const effectiveSandboxActive =
+    context.sandboxContext !== undefined
+      ? String(context.sandboxContext.sandboxActive)
+      : String(derivedSandboxActive)
+  const effectiveAllowlistDomains =
+    context.sandboxContext?.allowlistDomains ?? posture?.allowlistDomains ?? []
   const sandboxLines: string[] = [
     '<sandbox_context>',
-    `inWorktree: ${context.sandboxContext ? String(context.sandboxContext.inWorktree) : 'unknown'}`,
-    `denyNetwork: ${context.sandboxContext ? String(context.sandboxContext.denyNetwork) : 'unknown'}`,
-    `sandboxActive: ${context.sandboxContext ? String(context.sandboxContext.sandboxActive) : String(derivedSandboxActive)}`,
-    `activeSandbox: ${request.activeSandbox ?? 'none'}`,
+    `sandboxMode: ${effectiveSandboxMode}`,
+    `networkPolicy: ${effectiveNetworkPolicy}`,
+    `inWorktree: ${effectiveInWorktree}`,
+    `allowlistDomains: ${effectiveAllowlistDomains.length > 0 ? sanitizePromptText(effectiveAllowlistDomains.join(', ')) : '(none)'}`,
+    `denyNetwork: ${effectiveDenyNetwork}`,
+    `sandboxActive: ${effectiveSandboxActive}`,
+    `activeSandbox: ${effectiveActiveSandbox}`,
     `cwd: ${sanitizePromptText(request.cwd)}`
   ]
   const permissionSummary = context.permissionSummary?.trim()
@@ -285,6 +360,8 @@ function buildClassifierSharedPrefix(
     approvalReason: truncateText(request.reason, 600)
   }
   if (request.intent !== undefined) pendingPayload.intent = request.intent
+  if (request.approvalMode !== undefined) pendingPayload.approvalMode = request.approvalMode
+  if (request.protectionTier !== undefined) pendingPayload.protectionTier = request.protectionTier
   if (request.isProtected !== undefined) pendingPayload.isProtected = request.isProtected
   if (request.isSensitiveCredential !== undefined) {
     pendingPayload.isSensitiveCredential = request.isSensitiveCredential

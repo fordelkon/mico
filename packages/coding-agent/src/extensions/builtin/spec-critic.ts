@@ -14,7 +14,7 @@ import {
 } from '@mico/ai-providers'
 import { defineExtension, type Extension } from '../types'
 import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
-import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import {
   BashCommandInputSchema,
   hasMaskedExitCode,
@@ -309,11 +309,15 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           // Reject out-of-workspace / traversal / escaping symlink targets before reading.
           return { action: 'allow' }
         }
-        if (resolvedTarget.isProtected) {
-          // Never pre-read protected files (e.g. .env, .git/*) prior to authorization.
+        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
+        if (
+          resolvedTarget.isHardLocked ||
+          resolvedTarget.isSensitiveCredential ||
+          isTier0ProtectedRelativePath(displayPath)
+        ) {
+          // Never pre-read Tier 0 hard-locked or credential files (e.g. .env, .git/*) prior to authorization.
           return { action: 'allow' }
         }
-        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
         if (!state.baselineContents.has(displayPath)) {
           try {
             state.baselineContents.set(displayPath, await readFile(resolvedTarget.path, 'utf8'))

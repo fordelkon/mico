@@ -4,12 +4,18 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PermissionResponseSchema } from '@mico/protocol/schemas'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/governance-store'
+import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import { defineAgentTool, registerTool, type ToolOperation } from '../../tools/contract'
-import { buildApprovalReason } from './permission-policy'
+import { buildApprovalReason, canAutoApprove, canDelegateToClassifier } from './permission-policy'
 import {
   authorizeTool,
+  createReadOnlyGrantView,
+  extractSimpleBashTokens,
   rememberDenials,
   SessionApprovalRules,
+  suggestSessionRule,
+  ToolClassifierBlockedError,
   type AuthorizationAuditRecord,
   type PermissionClassificationRequest,
   type PermissionClassificationVerdict,
@@ -1055,8 +1061,9 @@ describe('tool permissions', () => {
     })
     const firstReg = await registry.execute(writeCall, signal)
     const secondReg = await registry.execute({ ...writeCall, toolCallId: 'write-repeat' }, signal)
-    expect(firstReg.trace.errorKind).toBe('denied')
-    expect(secondReg.trace.errorKind).toBe('denied')
+    expect(firstReg.trace.errorKind).toBe('blocked')
+    expect(secondReg.trace.errorKind).toBe('blocked')
+    expect(firstReg.result.output).toContain('Auto Mode blocked this action')
     expect(registryClassify).toHaveBeenCalledTimes(1)
   })
 
@@ -1184,17 +1191,17 @@ describe('tool permissions', () => {
       )
     ).rejects.toThrow('Permission denied')
 
-    // 2. Protected file writes (DESIGN.md, .zshrc) bypass classifier.
+    // 2. Tier-0 hard-locked file writes (.zshrc, .git/config) bypass classifier.
     await expect(
       authorizeTool(
         {
-          toolCallId: 'w-design',
+          toolCallId: 'w-zshrc',
           toolName: 'Write',
-          input: { file_path: 'DESIGN.md', content: 'x' }
+          input: { file_path: '.zshrc', content: 'x' }
         },
         cwd,
         signal,
-        { kind: 'file-write', path: 'DESIGN.md', allowMissing: true },
+        { kind: 'file-write', path: '.zshrc', allowMissing: true },
         { classifyPermission, requestApproval }
       )
     ).rejects.toThrow('Permission denied')
@@ -1223,5 +1230,490 @@ describe('tool permissions', () => {
 
     expect(classifyPermission).not.toHaveBeenCalled()
     expect(requestApproval).toHaveBeenCalledTimes(4)
+  })
+
+  it('user runs in auto mode with kernel sandbox when executing Bash or editing manifests, then safe Bash auto-runs and Tier-1 classifies', async () => {
+    const cwd = await createTemporaryWorkspace('mico-auto-containment-')
+    await mkdir(join(cwd, '.git'), { recursive: true })
+    await writeFile(join(cwd, '.env'), 'SECRET=1\n')
+    const signal = new AbortController().signal
+
+    const kernelPosture: SandboxPosture = {
+      engine: 'seatbelt',
+      mode: 'workspace-write',
+      networkPolicy: 'allowlist-proxy',
+      failClosed: true,
+      allowlistDomains: ['registry.npmjs.org'],
+      inWorktree: false
+    }
+    const unsandboxedPosture: SandboxPosture = {
+      engine: 'none',
+      mode: 'workspace-write',
+      networkPolicy: 'unrestricted',
+      failClosed: false,
+      allowlistDomains: [],
+      inWorktree: false
+    }
+
+    const classifiedCalls: string[] = []
+    const classifyPermission = vi.fn<
+      (request: PermissionClassificationRequest) => Promise<PermissionClassificationVerdict>
+    >(async (request) => {
+      classifiedCalls.push(`${request.toolName}:${request.toolCallId}`)
+      return { decision: 'allow', rationale: 'Explicitly requested in user intent' }
+    })
+    const requestApproval = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+
+    // 1. Kernel-contained standard Bash in auto mode fast-paths with ZERO prompt and ZERO classifier calls.
+    const fastBash = await authorizeTool(
+      { toolCallId: 'b-fast', toolName: 'Bash', input: { command: 'node scripts/build.mjs' } },
+      cwd,
+      signal,
+      { kind: 'command', intent: 'standard' },
+      {
+        approvalMode: 'auto',
+        sandboxPosture: kernelPosture,
+        classifyPermission,
+        requestApproval
+      }
+    )
+    expect(fastBash.decision).toBe('auto_approved')
+    expect(classifyPermission).not.toHaveBeenCalled()
+    expect(requestApproval).not.toHaveBeenCalled()
+
+    // 2. Writable delegation fast-paths when kernel-contained and free of Tier-0 paths.
+    expect(
+      canAutoApprove(
+        { kind: 'delegate-writable', role: 'coder', ownedPaths: ['src/app.ts'] },
+        undefined,
+        { approvalMode: 'auto', sandboxPosture: kernelPosture }
+      )
+    ).toBe(true)
+    expect(
+      canAutoApprove(
+        { kind: 'delegate-writable', role: 'coder', ownedPaths: ['.git/config'] },
+        undefined,
+        { approvalMode: 'auto', sandboxPosture: kernelPosture }
+      )
+    ).toBe(false)
+    expect(
+      canDelegateToClassifier(
+        { kind: 'delegate-writable', role: 'coder', ownedPaths: ['.env'] },
+        undefined,
+        { approvalMode: 'auto', sandboxPosture: kernelPosture }
+      )
+    ).toBe(false)
+
+    // 3. Out-of-sandbox Bash in auto mode does NOT fast-path; it routes to Auto-Classifier.
+    const outOfSandboxBash = await authorizeTool(
+      {
+        toolCallId: 'b-unsandboxed',
+        toolName: 'Bash',
+        input: { command: 'node scripts/build.mjs' }
+      },
+      cwd,
+      signal,
+      { kind: 'command', intent: 'standard' },
+      {
+        approvalMode: 'auto',
+        sandboxPosture: unsandboxedPosture,
+        classifyPermission,
+        requestApproval
+      }
+    )
+    expect(outOfSandboxBash.decision).toBe('auto_approved')
+    expect(classifyPermission).toHaveBeenCalledTimes(1)
+
+    // 4. Tier-1 manifests (package.json, Cargo.toml) delegate to Auto-Classifier in auto mode.
+    const pkgWrite = await authorizeTool(
+      {
+        toolCallId: 'w-pkg',
+        toolName: 'Write',
+        input: { file_path: 'package.json', content: '{"name":"demo"}' }
+      },
+      cwd,
+      signal,
+      { kind: 'file-write', path: 'package.json', allowMissing: true },
+      {
+        approvalMode: 'auto',
+        sandboxPosture: kernelPosture,
+        classifyPermission,
+        requestApproval
+      }
+    )
+    const cargoWrite = await authorizeTool(
+      {
+        toolCallId: 'w-cargo',
+        toolName: 'Write',
+        input: { file_path: 'Cargo.toml', content: '[package]\nname = "demo"\n' }
+      },
+      cwd,
+      signal,
+      { kind: 'file-write', path: 'Cargo.toml', allowMissing: true },
+      {
+        approvalMode: 'auto',
+        sandboxPosture: kernelPosture,
+        classifyPermission,
+        requestApproval
+      }
+    )
+    expect(pkgWrite.decision).toBe('auto_approved')
+    expect(cargoWrite.decision).toBe('auto_approved')
+    expect(classifyPermission).toHaveBeenCalledTimes(3)
+    expect(classifiedCalls).toHaveLength(3)
+
+    // 5. Tier-0 paths (.git/config, .env) stay hard-locked: never fast-pathed, never delegated to classifier.
+    for (const tier0Path of ['.git/config', '.env']) {
+      await expect(
+        authorizeTool(
+          {
+            toolCallId: `w-t0-${tier0Path}`,
+            toolName: 'Write',
+            input: { file_path: tier0Path, content: 'tamper' }
+          },
+          cwd,
+          signal,
+          { kind: 'file-write', path: tier0Path, allowMissing: true },
+          {
+            approvalMode: 'auto',
+            sandboxPosture: kernelPosture,
+            classifyPermission,
+            requestApproval
+          }
+        )
+      ).rejects.toThrow('Permission denied')
+    }
+    expect(classifyPermission).toHaveBeenCalledTimes(3)
+    expect(requestApproval).toHaveBeenCalledTimes(2)
+
+    // 6. Plan mode allows only read_only commands; dont-ask fails closed without prompting.
+    expect(
+      canAutoApprove({ kind: 'command', intent: 'read_only' }, undefined, { approvalMode: 'plan' })
+    ).toBe(true)
+    expect(
+      canAutoApprove({ kind: 'command', intent: 'workspace_verify' }, undefined, {
+        approvalMode: 'plan',
+        autoAllowSafeCommands: true
+      })
+    ).toBe(false)
+    await expect(
+      authorizeTool(
+        writeCall,
+        cwd,
+        signal,
+        { kind: 'file-write', path: 'created.txt', allowMissing: true },
+        { approvalMode: 'dont-ask', requestApproval }
+      )
+    ).rejects.toThrow('Approval mode is dont-ask')
+    expect(requestApproval).toHaveBeenCalledTimes(2)
+  })
+
+  it('user configures destructive Bash or drifted MCP schema when matching grants, then destructive carve-out and digest mismatch block', async () => {
+    const cwd = await createTemporaryWorkspace('mico-destructive-digest-')
+    const signal = new AbortController().signal
+    const rules = new SessionApprovalRules()
+
+    // Harmless redirection (2>&1) and safe env override (CI=1) are accepted for simple prefix tokens.
+    expect(extractSimpleBashTokens('CI=1 pnpm test src/a.test.ts 2>&1')).toEqual([
+      'pnpm',
+      'test',
+      'src/a.test.ts'
+    ])
+    // Unsafe env overrides and destructive commands are rejected by the AST carve-out.
+    expect(extractSimpleBashTokens('NODE_OPTIONS=--require=/tmp/pwn.js pnpm test')).toBeNull()
+    expect(extractSimpleBashTokens('git push origin main')).toBeNull()
+    expect(extractSimpleBashTokens('git reset --hard HEAD~1')).toBeNull()
+    expect(extractSimpleBashTokens('pnpm publish')).toBeNull()
+    expect(extractSimpleBashTokens('docker rm -f app')).toBeNull()
+
+    expect(
+      suggestSessionRule(
+        { toolCallId: 'b-push', toolName: 'Bash', input: { command: 'git push origin main' } },
+        cwd,
+        { kind: 'command', intent: 'standard' }
+      )
+    ).toBeUndefined()
+
+    // Even if a user grants `git`, destructive subcommands (`git push`, `git reset`) never match!
+    expect(await rules.addRule(cwd, { scope: 'bash_prefix', value: 'git status' })).toBe(true)
+    expect(await rules.addRule(cwd, { scope: 'bash_prefix', value: 'git push' })).toBe(false)
+    const matchedSafe = await rules.matches(
+      { toolCallId: 'b-ok', toolName: 'Bash', input: { command: 'CI=1 git status --short 2>&1' } },
+      cwd,
+      { kind: 'command', intent: 'read_only' }
+    )
+    expect(matchedSafe).toEqual({ scope: 'bash_prefix', value: 'git status' })
+
+    // MCP rule bound to schemaDigest v1 fails closed when the tool schema drifts to v2.
+    const serverId = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const digestV1 = 'a'.repeat(64)
+    const digestV2 = 'b'.repeat(64)
+    expect(
+      await rules.addRule(
+        cwd,
+        { scope: 'mcp_tool', value: `${serverId}:create_issue` },
+        { schemaDigest: digestV1 }
+      )
+    ).toBe(true)
+
+    const denyPrompt = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+    const allowedSameDigest = await authorizeTool(
+      {
+        toolCallId: 'mcp-v1',
+        toolName: 'CallMcpTool',
+        input: { serverId, tool: 'create_issue', arguments: {} }
+      },
+      cwd,
+      signal,
+      {
+        kind: 'mcp',
+        server: {
+          serverId,
+          serverName: 'Tracker',
+          target: 'https://tracker.example/mcp',
+          schemaDigest: digestV1
+        },
+        schemaDigest: digestV1
+      },
+      { sessionRules: rules, requestApproval: denyPrompt }
+    )
+    expect(allowedSameDigest.decision).toBe('session_rule_approved')
+
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'mcp-v2',
+          toolName: 'CallMcpTool',
+          input: { serverId, tool: 'create_issue', arguments: {} }
+        },
+        cwd,
+        signal,
+        {
+          kind: 'mcp',
+          server: {
+            serverId,
+            serverName: 'Tracker',
+            target: 'https://tracker.example/mcp',
+            schemaDigest: digestV2
+          },
+          schemaDigest: digestV2
+        },
+        { sessionRules: rules, requestApproval: denyPrompt }
+      )
+    ).rejects.toThrow('Permission denied')
+    expect(denyPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('user approves with durable grant or child grant view when authorizing tools, then grant persists and child cannot widen it', async () => {
+    const cwd = await createTemporaryWorkspace('mico-durable-grant-')
+    const otherCwd = await createTemporaryWorkspace('mico-durable-other-')
+    const signal = new AbortController().signal
+    const serverId = '34710ed7-1966-47ad-9c03-7971e2c26817'
+    const digestV1 = 'c'.repeat(64)
+    const digestV2 = 'd'.repeat(64)
+
+    const stored: StoredApprovalGrant[] = []
+    const usedIds: string[] = []
+    const grantStore: ApprovalGrantStorePort = {
+      findMatchingGrant(input) {
+        return (
+          stored.find(
+            (grant) =>
+              grant.revokedAt === null &&
+              grant.matcherKind === input.matcherKind &&
+              grant.schemaDigest === (input.schemaDigest ?? '') &&
+              (grant.matcherKind === 'bash_prefix'
+                ? input.matcherValue === grant.matcherValue ||
+                  input.matcherValue.startsWith(`${grant.matcherValue} `)
+                : grant.matcherValue === input.matcherValue)
+          ) ?? null
+        )
+      },
+      createGrant(input) {
+        const record: StoredApprovalGrant = {
+          id: `grant-${stored.length + 1}`,
+          scope: input.scope,
+          sessionId: input.sessionId ?? null,
+          branchId: input.branchId ?? null,
+          projectId: input.projectId ?? null,
+          matcherKind: input.matcherKind,
+          matcherValue: input.matcherValue,
+          canonicalCwd: input.canonicalCwd ?? null,
+          schemaDigest: input.schemaDigest ?? '',
+          createdAt: 1_000,
+          expiresAt: input.expiresAt ?? null,
+          revokedAt: null
+        }
+        stored.push(record)
+        return record
+      },
+      recordUse(grantId) {
+        usedIds.push(grantId)
+        return stored.find((grant) => grant.id === grantId) ?? null
+      },
+      listGrants() {
+        return [...stored]
+      },
+      revokeGrant() {
+        return false
+      },
+      revokeAllGrants() {
+        return 0
+      },
+      revokeBySchemaDrift() {
+        return 0
+      }
+    }
+
+    const waitTransitions: boolean[] = []
+    let confirmedCount = 0
+    const pauseEvents: string[] = []
+
+    const first = await authorizeTool(
+      {
+        toolCallId: 'mcp-grant-1',
+        toolName: 'CallMcpTool',
+        input: { serverId, tool: 'list_issues', arguments: {} }
+      },
+      cwd,
+      signal,
+      {
+        kind: 'mcp',
+        server: {
+          serverId,
+          serverName: 'Tracker',
+          target: 'https://tracker.example/mcp',
+          schemaDigest: digestV1
+        },
+        schemaDigest: digestV1
+      },
+      {
+        approvalGrants: grantStore,
+        grantContext: { sessionId: 'sess-1', projectId: 'proj-1' },
+        onHumanApprovalConfirmed: () => {
+          confirmedCount += 1
+        },
+        onApprovalWaitChange: (waiting) => {
+          waitTransitions.push(waiting)
+        },
+        pauseTimer: (reason) => {
+          pauseEvents.push(`pause:${reason}`)
+          return () => {
+            pauseEvents.push(`resume:${reason}`)
+          }
+        },
+        requestApproval: async () => ({
+          approved: true,
+          grant: {
+            scope: 'session',
+            matcherKind: 'mcp_tool',
+            matcherValue: `${serverId}:list_issues`,
+            schemaDigest: digestV1
+          }
+        })
+      }
+    )
+
+    expect(first).toEqual({ decision: 'user_approved', grantId: 'grant-1' })
+    expect(confirmedCount).toBe(1)
+    expect(waitTransitions).toEqual([true, false])
+    expect(pauseEvents).toEqual(['pause:approval', 'resume:approval'])
+
+    // Subsequent call with matching digest hits durable grant and records use without prompting.
+    const denyPrompt = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
+    const second = await authorizeTool(
+      {
+        toolCallId: 'mcp-grant-2',
+        toolName: 'CallMcpTool',
+        input: { serverId, tool: 'list_issues', arguments: {} }
+      },
+      cwd,
+      signal,
+      {
+        kind: 'mcp',
+        server: {
+          serverId,
+          serverName: 'Tracker',
+          target: 'https://tracker.example/mcp',
+          schemaDigest: digestV1
+        },
+        schemaDigest: digestV1
+      },
+      {
+        approvalGrants: grantStore,
+        grantContext: { sessionId: 'sess-1', projectId: 'proj-1' },
+        requestApproval: denyPrompt
+      }
+    )
+    expect(second.decision).toBe('session_rule_approved')
+    expect(second.grantId).toBe('grant-1')
+    expect(usedIds).toEqual(['grant-1'])
+    expect(denyPrompt).not.toHaveBeenCalled()
+
+    // Drifted digest misses durable grant and prompts fail-closed.
+    await expect(
+      authorizeTool(
+        {
+          toolCallId: 'mcp-grant-drift',
+          toolName: 'CallMcpTool',
+          input: { serverId, tool: 'list_issues', arguments: {} }
+        },
+        cwd,
+        signal,
+        {
+          kind: 'mcp',
+          server: {
+            serverId,
+            serverName: 'Tracker',
+            target: 'https://tracker.example/mcp',
+            schemaDigest: digestV2
+          },
+          schemaDigest: digestV2
+        },
+        {
+          approvalGrants: grantStore,
+          grantContext: { sessionId: 'sess-1', projectId: 'proj-1' },
+          requestApproval: denyPrompt
+        }
+      )
+    ).rejects.toThrow('Permission denied')
+
+    // Read-only grant view enforces allowedTools, cwdConstraint, mcpGate, and blocks widening.
+    const childView = createReadOnlyGrantView(grantStore, {
+      allowedTools: ['CallMcpTool'],
+      cwdConstraint: cwd,
+      mcpGate: (sid, tool) => sid === serverId && tool === 'list_issues'
+    })
+    await expect(
+      childView.findMatchingGrant({
+        sessionId: 'sess-1',
+        matcherKind: 'mcp_tool',
+        matcherValue: `${serverId}:list_issues`,
+        canonicalCwd: cwd,
+        schemaDigest: digestV1
+      })
+    ).resolves.toMatchObject({ id: 'grant-1' })
+    await expect(
+      childView.findMatchingGrant({
+        sessionId: 'sess-1',
+        matcherKind: 'mcp_tool',
+        matcherValue: `${serverId}:list_issues`,
+        canonicalCwd: otherCwd,
+        schemaDigest: digestV1
+      })
+    ).resolves.toBeNull()
+    expect(() =>
+      childView.createGrant({
+        scope: 'session',
+        sessionId: 'sess-1',
+        matcherKind: 'bash_prefix',
+        matcherValue: 'pnpm test'
+      })
+    ).toThrow('Read-only approval grant view cannot create or widen parent grants.')
+
+    // Verify ToolClassifierBlockedError exposes blocked errorKind + classifierBlocked marker.
+    const blockedErr = new ToolClassifierBlockedError('Auto Mode blocked this action: test', 'test')
+    expect(blockedErr.errorKind).toBe('blocked')
+    expect(blockedErr.classifierBlocked).toBe(true)
   })
 })

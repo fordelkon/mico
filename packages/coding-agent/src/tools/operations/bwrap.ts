@@ -1,23 +1,30 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, statSync, unlinkSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import {
-  isProtectedWorkspaceFileName,
-  normalizePolicySegment
-} from '../../workspace/fs/path-policy'
+import { normalizePolicySegment } from '../../workspace/fs/path-policy'
 import {
   PROTECTED_FILES,
   PROTECTED_SEGMENT_SEQUENCES,
   PROTECTED_SKILL_ROOTS,
   PROTECTED_SUBPATHS,
   canonicalizePath,
+  isTier0ProtectedFileName,
+  isValidTcpPort,
   resolveDefaultDeniedHostReadPaths,
-  resolveDeniedReadTargets
+  resolveDeniedReadTargets,
+  resolveEffectiveNetworkPolicy
 } from './sandbox'
-import type { BwrapArgsOptions, ShellConfig } from './types'
+import type {
+  BwrapArgsOptions,
+  EgressProxyChildEnv,
+  EgressProxyEndpoint,
+  ShellConfig
+} from './types'
 
 const LINUX_BWRAP_EXEC = 'bwrap'
+const BWRAP_EGRESS_SOCKET_PATH = '/run/mico-egress.sock'
+const BWRAP_EGRESS_SOCKET_ENV_VAR = 'MICO_EGRESS_PROXY_SOCKET'
 const MAX_NESTED_SCAN_DEPTH = 4
 const MAX_NESTED_SCAN_NODES = 2_000
 const DEFAULT_MAX_BWRAP_ARGV_BYTES = 64 * 1024
@@ -39,8 +46,8 @@ type HardenedBwrapArgsOptions = BwrapArgsOptions & {
    */
   denyHostCredentialReads?: boolean
   /**
-   * When true (default), bind `/dev/null` read-only over non-existent top-level protected
-   * file paths so sandboxed commands cannot create new `.env`, `.envrc`, `.npmrc`, etc.
+   * When true (default), bind `/dev/null` read-only over non-existent top-level Tier-0
+   * protected file paths so sandboxed commands cannot create new `.env`, `.envrc`, `.npmrc`, etc.
    */
   maskMissingProtectedFiles?: boolean
   /**
@@ -58,6 +65,8 @@ type HardenedBwrapArgsOptions = BwrapArgsOptions & {
 
 type BwrapInvocation = {
   args: string[]
+  /** Environment variables exposing mounted host egress proxy endpoints inside bwrap. */
+  env: Readonly<EgressProxyChildEnv>
   /** Removes any empty mount-point stub files left in `cwd` by `bwrap` for missing targets. */
   cleanup: () => void
 }
@@ -110,6 +119,34 @@ function isBwrapAvailable(): boolean {
     cachedBwrapAvailable = false
   }
   return cachedBwrapAvailable
+}
+
+function buildBwrapEgressEnv(egressProxy?: EgressProxyEndpoint): EgressProxyChildEnv {
+  if (egressProxy === undefined) return {}
+  const env: EgressProxyChildEnv = {}
+  const trimmedSocket = egressProxy.unixSocketPath?.trim()
+  if (trimmedSocket) {
+    env[BWRAP_EGRESS_SOCKET_ENV_VAR] = BWRAP_EGRESS_SOCKET_PATH
+  }
+  if (isValidTcpPort(egressProxy.httpPort)) {
+    const httpUrl = `http://127.0.0.1:${egressProxy.httpPort}`
+    env.HTTP_PROXY = httpUrl
+    env.HTTPS_PROXY = httpUrl
+    env.http_proxy = httpUrl
+    env.https_proxy = httpUrl
+    env.ALL_PROXY = httpUrl
+    env.all_proxy = httpUrl
+  }
+  if (isValidTcpPort(egressProxy.socksPort)) {
+    const socksUrl = `socks5h://127.0.0.1:${egressProxy.socksPort}`
+    env.ALL_PROXY = socksUrl
+    env.all_proxy = socksUrl
+  }
+  if (Object.keys(env).length > 0) {
+    env.NO_PROXY = 'localhost,127.0.0.1'
+    env.no_proxy = 'localhost,127.0.0.1'
+  }
+  return env
 }
 
 function pathExistsOrSymlink(targetPath: string): boolean {
@@ -176,8 +213,8 @@ function collectStrictAncestorsWithinCwd(canonicalCwd: string, targetPath: strin
 
 /**
  * Performs a bounded breadth-first scan of `canonicalCwd` (depth <= 4, node cap <= 2000,
- * skipping `.git` and `node_modules`) to discover existing nested protected directories and files
- * including `.env.*`, `.yarnrc.*`, and `.cargo/config.toml`.
+ * skipping `.git` and `node_modules`) to discover existing nested Tier-0 protected directories
+ * and files including `.env.*` (excluding safe templates), `.yarnrc.*`, and `.cargo/config.toml`.
  */
 function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtectedPath[] {
   const found = new Map<string, CollectedProtectedPath>()
@@ -196,7 +233,7 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
     }
   }
 
-  // Seed direct top-level protected sequences (e.g. `.cargo/config.toml`) and skill roots.
+  // Seed direct top-level Tier-0 protected sequences (e.g. `.cargo/config.toml`).
   for (const sequence of PROTECTED_SEGMENT_SEQUENCES) {
     const target = join(canonicalCwd, ...sequence)
     if (existsSync(target)) recordExisting(target, true)
@@ -251,7 +288,7 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
         continue
       }
 
-      if (isProtectedWorkspaceFileName(entry.name)) {
+      if (isTier0ProtectedFileName(entry.name)) {
         recordExisting(entryPath, isTopLevel)
       }
     }
@@ -268,6 +305,16 @@ function buildBwrapInvocation(
   options?: HardenedBwrapArgsOptions
 ): BwrapInvocation {
   const canonicalCwd = canonicalizePath(cwd)
+  const isReadOnly = options?.sandboxMode === 'read-only'
+  const effectiveNetworkPolicy = resolveEffectiveNetworkPolicy(options)
+  const isolateNetwork =
+    effectiveNetworkPolicy === 'deny' || effectiveNetworkPolicy === 'allowlist-proxy'
+  const rawUnixSocketPath =
+    effectiveNetworkPolicy === 'allowlist-proxy'
+      ? options?.egressProxy?.unixSocketPath?.trim()
+      : undefined
+  const mountedUnixSocketPath = rawUnixSocketPath ? resolve(rawUnixSocketPath) : undefined
+
   const baseArgs = [
     '--ro-bind',
     '/',
@@ -279,16 +326,20 @@ function buildBwrapInvocation(
     '/proc',
     '--die-with-parent',
     '--tmpfs',
-    '/tmp',
-    '--bind',
-    canonicalCwd,
-    canonicalCwd,
-    '--new-session',
-    '--cap-drop',
-    'ALL',
-    '--unshare-ipc',
-    '--unshare-uts'
+    '/tmp'
   ]
+
+  if (isReadOnly) {
+    // `/` is already `--ro-bind / /`; only re-expose `canonicalCwd` read-only if it lives
+    // underneath the fresh `--tmpfs /tmp` mount.
+    if (isWithinDirectory('/tmp', canonicalCwd)) {
+      baseArgs.push('--ro-bind', canonicalCwd, canonicalCwd)
+    }
+  } else {
+    baseArgs.push('--bind', canonicalCwd, canonicalCwd)
+  }
+
+  baseArgs.push('--new-session', '--cap-drop', 'ALL', '--unshare-ipc', '--unshare-uts')
 
   const maxArgvBytes =
     options?.maxArgvBytes !== undefined &&
@@ -305,7 +356,10 @@ function buildBwrapInvocation(
 
   let usedBytes =
     measureArgvBytes(baseArgs) +
-    (options?.denyNetwork === true ? measureArgvBytes(['--unshare-net']) : 0)
+    (isolateNetwork ? measureArgvBytes(['--unshare-net']) : 0) +
+    (mountedUnixSocketPath !== undefined
+      ? measureArgvBytes(['--bind', mountedUnixSocketPath, BWRAP_EGRESS_SOCKET_PATH])
+      : 0)
 
   const pinnedAncestors = new Set<string>()
   const protectedMounts: string[] = []
@@ -342,10 +396,12 @@ function buildBwrapInvocation(
       } else {
         continue
       }
-      for (const ancestor of collectStrictAncestorsWithinCwd(canonicalCwd, deniedTarget)) {
-        if (!pinnedAncestors.has(ancestor) && !deniedDirSet.has(ancestor)) {
-          pinnedAncestors.add(ancestor)
-          usedBytes += measureArgvBytes(['--bind', ancestor, ancestor])
+      if (!isReadOnly) {
+        for (const ancestor of collectStrictAncestorsWithinCwd(canonicalCwd, deniedTarget)) {
+          if (!pinnedAncestors.has(ancestor) && !deniedDirSet.has(ancestor)) {
+            pinnedAncestors.add(ancestor)
+            usedBytes += measureArgvBytes(['--bind', ancestor, ancestor])
+          }
         }
       }
     } catch {
@@ -359,76 +415,78 @@ function buildBwrapInvocation(
     }
   }
 
-  // 2. Collect existing protected paths (top-level priority first, then nested shallowest-first).
-  const existingProtected = collectExistingProtectedPaths(canonicalCwd)
-  const topLevelProtected = existingProtected.filter((entry) => entry.isTopLevel)
-  const nestedProtected = existingProtected.filter((entry) => !entry.isTopLevel)
+  if (!isReadOnly) {
+    // 2. Collect existing Tier-0 protected paths (top-level priority first, then nested shallowest-first).
+    const existingProtected = collectExistingProtectedPaths(canonicalCwd)
+    const topLevelProtected = existingProtected.filter((entry) => entry.isTopLevel)
+    const nestedProtected = existingProtected.filter((entry) => !entry.isTopLevel)
 
-  const addProtectedEntry = (entry: CollectedProtectedPath, enforceArgvCap: boolean): boolean => {
-    if (protectedSet.has(entry.path) || deniedTargetSet.has(entry.path)) return true
-    const neededAncestors = collectStrictAncestorsWithinCwd(canonicalCwd, entry.path).filter(
-      (ancestor) =>
-        !pinnedAncestors.has(ancestor) &&
-        !deniedDirSet.has(ancestor) &&
-        !protectedDirSet.has(ancestor)
-    )
-    let entryBytes = measureArgvBytes(['--ro-bind', entry.path, entry.path])
-    for (const ancestor of neededAncestors) {
-      entryBytes += measureArgvBytes(['--bind', ancestor, ancestor])
-    }
-    if (enforceArgvCap && usedBytes + entryBytes > maxArgvBytes) {
-      return false
-    }
-    usedBytes += entryBytes
-    for (const ancestor of neededAncestors) {
-      pinnedAncestors.add(ancestor)
-    }
-    if (entry.isDirectory) {
-      protectedDirSet.add(entry.path)
-      if (pinnedAncestors.delete(entry.path)) {
-        usedBytes -= measureArgvBytes(['--bind', entry.path, entry.path])
+    const addProtectedEntry = (entry: CollectedProtectedPath, enforceArgvCap: boolean): boolean => {
+      if (protectedSet.has(entry.path) || deniedTargetSet.has(entry.path)) return true
+      const neededAncestors = collectStrictAncestorsWithinCwd(canonicalCwd, entry.path).filter(
+        (ancestor) =>
+          !pinnedAncestors.has(ancestor) &&
+          !deniedDirSet.has(ancestor) &&
+          !protectedDirSet.has(ancestor)
+      )
+      let entryBytes = measureArgvBytes(['--ro-bind', entry.path, entry.path])
+      for (const ancestor of neededAncestors) {
+        entryBytes += measureArgvBytes(['--bind', ancestor, ancestor])
       }
-    }
-    protectedSet.add(entry.path)
-    protectedMounts.push(entry.path)
-    return true
-  }
-
-  for (const entry of topLevelProtected) {
-    addProtectedEntry(entry, false)
-  }
-
-  // 3. Mask non-existent top-level protected files with read-only `/dev/null` stubs before
-  //    spending remaining argv budget on deep nested protected files.
-  if (options?.maskMissingProtectedFiles !== false) {
-    for (const relativeFile of PROTECTED_FILES) {
-      const protectedPath = join(canonicalCwd, relativeFile)
-      if (
-        protectedSet.has(protectedPath) ||
-        deniedTargetSet.has(protectedPath) ||
-        pathExistsOrSymlink(protectedPath)
-      ) {
-        continue
+      if (enforceArgvCap && usedBytes + entryBytes > maxArgvBytes) {
+        return false
       }
-      const entryBytes = measureArgvBytes(['--ro-bind', '/dev/null', protectedPath])
-      if (usedBytes + entryBytes > maxArgvBytes) continue
       usedBytes += entryBytes
-      protectedSet.add(protectedPath)
-      stubTargets.push(protectedPath)
+      for (const ancestor of neededAncestors) {
+        pinnedAncestors.add(ancestor)
+      }
+      if (entry.isDirectory) {
+        protectedDirSet.add(entry.path)
+        if (pinnedAncestors.delete(entry.path)) {
+          usedBytes -= measureArgvBytes(['--bind', entry.path, entry.path])
+        }
+      }
+      protectedSet.add(entry.path)
+      protectedMounts.push(entry.path)
+      return true
     }
-  }
 
-  // 4. Add nested protected paths and their ancestor pins while staying within the argv budget.
-  let nestedAdded = 0
-  for (const entry of nestedProtected) {
-    if (nestedAdded >= maxProtectedPaths) break
-    if (!addProtectedEntry(entry, true)) break
-    nestedAdded += 1
+    for (const entry of topLevelProtected) {
+      addProtectedEntry(entry, false)
+    }
+
+    // 3. Mask non-existent top-level Tier-0 protected files with read-only `/dev/null` stubs before
+    //    spending remaining argv budget on deep nested protected files.
+    if (options?.maskMissingProtectedFiles !== false) {
+      for (const relativeFile of PROTECTED_FILES) {
+        const protectedPath = join(canonicalCwd, relativeFile)
+        if (
+          protectedSet.has(protectedPath) ||
+          deniedTargetSet.has(protectedPath) ||
+          pathExistsOrSymlink(protectedPath)
+        ) {
+          continue
+        }
+        const entryBytes = measureArgvBytes(['--ro-bind', '/dev/null', protectedPath])
+        if (usedBytes + entryBytes > maxArgvBytes) continue
+        usedBytes += entryBytes
+        protectedSet.add(protectedPath)
+        stubTargets.push(protectedPath)
+      }
+    }
+
+    // 4. Add nested Tier-0 protected paths and their ancestor pins while staying within the argv budget.
+    let nestedAdded = 0
+    for (const entry of nestedProtected) {
+      if (nestedAdded >= maxProtectedPaths) break
+      if (!addProtectedEntry(entry, true)) break
+      nestedAdded += 1
+    }
   }
 
   // 5. Assemble final bwrap arguments in strict top-down mount order:
   //    base flags -> writable ancestor pins -> read-only protected mounts -> `/dev/null` stubs
-  //    -> denied-read masks -> optional `--unshare-net` -> `-- <shell> <command>`.
+  //    -> denied-read masks -> optional `--unshare-net` & egress UDS mount -> `-- <shell> <command>`.
   const args: string[] = [...baseArgs]
 
   const orderedAncestors = [...pinnedAncestors]
@@ -459,11 +517,18 @@ function buildBwrapInvocation(
     }
   }
 
-  if (options?.denyNetwork === true) {
+  if (isolateNetwork) {
     args.push('--unshare-net')
   }
 
+  if (mountedUnixSocketPath !== undefined) {
+    args.push('--bind', mountedUnixSocketPath, BWRAP_EGRESS_SOCKET_PATH)
+  }
+
   args.push('--', shell.executable, ...shell.arguments, command)
+
+  const env =
+    effectiveNetworkPolicy === 'allowlist-proxy' ? buildBwrapEgressEnv(options?.egressProxy) : {}
 
   const cleanup = (): void => {
     for (const stubPath of stubTargets) {
@@ -478,7 +543,7 @@ function buildBwrapInvocation(
     }
   }
 
-  return { args, cleanup }
+  return { args, env, cleanup }
 }
 
 function buildBwrapArgs(
@@ -493,7 +558,10 @@ function buildBwrapArgs(
 
 export {
   buildBwrapArgs,
+  buildBwrapEgressEnv,
   buildBwrapInvocation,
+  BWRAP_EGRESS_SOCKET_ENV_VAR,
+  BWRAP_EGRESS_SOCKET_PATH,
   DEFAULT_MAX_BWRAP_ARGV_BYTES,
   DEFAULT_MAX_BWRAP_PROTECTED_PATHS,
   isBwrapAvailable,

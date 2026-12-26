@@ -14,6 +14,7 @@ import {
   PYTHON_NET_MODULES,
   SCP_RSYNC_VALUE_FLAGS,
   SCRIPT_INTERPRETER_PROGRAMS,
+  VERIFY_SCRIPT_RE,
   WGET_OUTBOUND_LONG_FLAGS
 } from './command-catalog'
 import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from './parser'
@@ -155,6 +156,49 @@ function extractScpRsyncOperands(args: readonly ShellWord[]): string[] {
     operands.push(v)
   }
   return operands
+}
+
+type PackageManagerSubcommand = {
+  sub?: string
+  next?: string
+}
+
+function extractPackageManagerSubcommand(
+  prog: string,
+  args: readonly ShellWord[]
+): PackageManagerSubcommand {
+  let cursor = 0
+  while (cursor < args.length) {
+    const v = args[cursor].value
+    if (v === '--') {
+      cursor += 1
+      break
+    }
+    if (prog === 'pnpm' && (v === '--filter' || v === '-F' || v === '--dir' || v === '-C')) {
+      cursor += 2
+      continue
+    }
+    if (prog === 'npm' && (v === '-w' || v === '--workspace' || v === '--prefix' || v === '-C')) {
+      cursor += 2
+      continue
+    }
+    if ((prog === 'yarn' || prog === 'bun') && (v === '--cwd' || v === '--filter')) {
+      cursor += 2
+      continue
+    }
+    if (prog === 'cargo' && (v === '-C' || v === '--manifest-path')) {
+      cursor += 2
+      continue
+    }
+    if (v.startsWith('-')) {
+      cursor += 1
+      continue
+    }
+    break
+  }
+  const sub = args[cursor]?.value.toLowerCase()
+  const next = args[cursor + 1]?.value.toLowerCase()
+  return { sub, next }
 }
 
 function collectNetworkDirection(
@@ -404,7 +448,10 @@ function collectNetworkDirection(
               state.outbound = true
             }
           } else {
-            const sub = args.find((a) => !a.value.startsWith('-'))?.value.toLowerCase()
+            const { sub, next } = extractPackageManagerSubcommand(prog, args)
+            const isBunVerifyScript =
+              (sub !== undefined && VERIFY_SCRIPT_RE.test(sub)) ||
+              (sub === 'run' && next !== undefined && VERIFY_SCRIPT_RE.test(next))
             if (sub === 'publish') {
               state.outbound = true
             } else if (
@@ -416,18 +463,12 @@ function collectNetworkDirection(
               sub === 'dlx'
             ) {
               state.inbound = true
-            } else if (
-              sub !== 'test' &&
-              sub !== 'lint' &&
-              sub !== 'typecheck' &&
-              sub !== 'build' &&
-              (hasPositionalScriptOperand(prog, args) || hasStdin)
-            ) {
+            } else if (!isBunVerifyScript && (hasPositionalScriptOperand(prog, args) || hasStdin)) {
               state.outbound = true
             }
           }
         } else {
-          const sub = args.find((a) => !a.value.startsWith('-'))?.value.toLowerCase()
+          const { sub } = extractPackageManagerSubcommand(prog, args)
           if (sub === 'publish') state.outbound = true
           else if (
             sub === 'install' ||

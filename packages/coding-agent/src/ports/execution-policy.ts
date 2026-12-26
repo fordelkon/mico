@@ -1,4 +1,9 @@
-import type { PermissionMode } from '@mico/protocol'
+import type {
+  ApprovalMode,
+  PermissionMode,
+  SandboxMode,
+  SandboxNetworkPolicy
+} from '@mico/protocol'
 
 type ToolProfile = 'minimal' | 'read-only' | 'standard' | 'full'
 
@@ -14,8 +19,16 @@ interface TurnExecutionPolicy {
   readOnly?: boolean
   /** Optional tool profile override for this turn. */
   allowedToolProfile?: ToolProfile
-  /** Optional permission mode override applied even when the request specifies a mode. */
+  /** Optional legacy permission mode override applied even when the request specifies a mode. */
   permissionModeOverride?: PermissionMode
+  /** Optional orthogonal approval mode override for this turn. */
+  approvalModeOverride?: ApprovalMode
+  /** Optional filesystem containment mode override for this turn. */
+  sandboxModeOverride?: SandboxMode
+  /** Optional sandbox egress network policy for this turn. */
+  networkPolicy?: SandboxNetworkPolicy
+  /** Optional domain allowlist enforced when `networkPolicy === 'allowlist-proxy'`. */
+  allowlistDomains?: readonly string[]
   /** When true, disables automatic pre-turn and mid-turn compaction for this turn. */
   disableCompaction?: boolean
 }

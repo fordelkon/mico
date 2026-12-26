@@ -2,13 +2,27 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { LINUX_BWRAP_EXEC, buildBwrapInvocation, isBwrapAvailable } from './bwrap'
+import { createEgressProxy, type EgressProxy } from '../../governance/sandbox/egress-proxy'
+import {
+  DEFAULT_DEV_ALLOWLIST_DOMAINS,
+  type SandboxMode,
+  type SandboxPosture
+} from '../../governance/sandbox/sandbox-posture'
+import {
+  BWRAP_EGRESS_SOCKET_ENV_VAR,
+  BWRAP_EGRESS_SOCKET_PATH,
+  LINUX_BWRAP_EXEC,
+  buildBwrapInvocation,
+  isBwrapAvailable
+} from './bwrap'
 import { scrubbedParentEnv, waitForChildProcess } from './process'
-import { canonicalizePath } from './sandbox'
+import { canonicalizePath, isValidTcpPort, resolveEffectiveNetworkPolicy } from './sandbox'
 import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
 import type {
   ActiveBashSandbox,
   BashOperations,
+  EgressProxyChildEnv,
+  EgressProxyEndpoint,
   LocalBashOperationsOptions,
   LocalBashSandboxMode,
   ShellConfig
@@ -22,7 +36,7 @@ type HardenedLocalBashOperationsOptions = LocalBashOperationsOptions & {
    */
   denyHostCredentialReads?: boolean
   /**
-   * When true (default), Linux `bwrap` masks missing top-level protected files with
+   * When true (default), Linux `bwrap` masks missing top-level Tier-0 protected files with
    * read-only `/dev/null` stubs and cleans up any created empty mountpoints after exit.
    */
   maskMissingProtectedFiles?: boolean
@@ -69,6 +83,62 @@ function resolveActiveBashSandbox(
   return 'none'
 }
 
+function buildEgressProxyEnv(egressProxy?: EgressProxyEndpoint): EgressProxyChildEnv {
+  if (egressProxy === undefined) return {}
+  const env: EgressProxyChildEnv = {}
+  if (isValidTcpPort(egressProxy.httpPort)) {
+    const httpUrl = `http://127.0.0.1:${egressProxy.httpPort}`
+    env.HTTP_PROXY = httpUrl
+    env.HTTPS_PROXY = httpUrl
+    env.ALL_PROXY = httpUrl
+    env.http_proxy = httpUrl
+    env.https_proxy = httpUrl
+    env.all_proxy = httpUrl
+  }
+  if (isValidTcpPort(egressProxy.socksPort)) {
+    const socksUrl = `socks5h://127.0.0.1:${egressProxy.socksPort}`
+    env.ALL_PROXY = socksUrl
+    env.all_proxy = socksUrl
+  }
+  if (egressProxy.unixSocketPath?.trim()) {
+    env[BWRAP_EGRESS_SOCKET_ENV_VAR] = BWRAP_EGRESS_SOCKET_PATH
+  }
+  if (Object.keys(env).length > 0) {
+    env.NO_PROXY = 'localhost,127.0.0.1'
+    env.no_proxy = 'localhost,127.0.0.1'
+  }
+  return env
+}
+
+/**
+ * Resolves the effective kernel containment posture for local Bash execution.
+ */
+function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {}): SandboxPosture {
+  const mode: SandboxMode = options.sandboxMode ?? 'workspace-write'
+  const requestedSandbox: LocalBashSandboxMode = options.sandbox ?? 'none'
+  const engine: ActiveBashSandbox =
+    mode === 'full-access'
+      ? 'none'
+      : resolveActiveBashSandbox(requestedSandbox, options.spawnProcess !== undefined)
+  const networkPolicy =
+    mode === 'full-access' ? 'unrestricted' : resolveEffectiveNetworkPolicy(options)
+  const allowlistDomains: readonly string[] =
+    options.allowlistDomains !== undefined
+      ? [...options.allowlistDomains]
+      : networkPolicy === 'allowlist-proxy'
+        ? [...DEFAULT_DEV_ALLOWLIST_DOMAINS]
+        : []
+
+  return {
+    engine,
+    mode,
+    networkPolicy,
+    failClosed: Boolean(options.failClosed),
+    allowlistDomains,
+    inWorktree: Boolean(options.inWorktree)
+  }
+}
+
 function sandboxUnavailableErrorMessage(mode: LocalBashSandboxMode): string {
   if (mode === 'seatbelt') {
     return 'OS sandbox "seatbelt" was requested with failClosed enabled, but /usr/bin/sandbox-exec is unavailable on this platform or environment. Disable failClosed or run on macOS outside nested sandboxes.'
@@ -84,83 +154,134 @@ function createLocalBashOperations(
 ): BashOperations {
   const spawnFn = options.spawnProcess ?? spawn
   const requestedSandbox: LocalBashSandboxMode = options.sandbox ?? 'none'
-  const activeSandbox = resolveActiveBashSandbox(
-    requestedSandbox,
-    options.spawnProcess !== undefined
-  )
+  const sandboxMode: SandboxMode = options.sandboxMode ?? 'workspace-write'
+  const bypassSandbox = sandboxMode === 'full-access'
+  const activeSandbox: ActiveBashSandbox = bypassSandbox
+    ? 'none'
+    : resolveActiveBashSandbox(requestedSandbox, options.spawnProcess !== undefined)
+  const effectiveNetworkPolicy = bypassSandbox
+    ? 'unrestricted'
+    : resolveEffectiveNetworkPolicy(options)
   const postExitPipeIdleMs = options.postExitPipeIdleMs ?? DEFAULT_POST_EXIT_PIPE_IDLE_MS
 
   return {
-    exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
-      if (signal.aborted) return Promise.reject(new Error('Command aborted'))
-      if (requestedSandbox !== 'none' && activeSandbox === 'none' && options.failClosed) {
-        return Promise.reject(new Error(sandboxUnavailableErrorMessage(requestedSandbox)))
+    async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
+      if (signal.aborted) throw new Error('Command aborted')
+      if (
+        !bypassSandbox &&
+        requestedSandbox !== 'none' &&
+        activeSandbox === 'none' &&
+        options.failClosed
+      ) {
+        throw new Error(sandboxUnavailableErrorMessage(requestedSandbox))
       }
 
       const shell = getShellConfig()
       const canonicalCwd = canonicalizePath(cwd)
-      const env = options.inheritEnv ? process.env : scrubbedParentEnv()
+
+      let ephemeralProxy: EgressProxy | undefined
+      let egressProxyBinding: EgressProxyEndpoint | undefined = options.egressProxy
+
+      if (effectiveNetworkPolicy === 'allowlist-proxy' && egressProxyBinding === undefined) {
+        const allowlistDomains = options.allowlistDomains ?? DEFAULT_DEV_ALLOWLIST_DOMAINS
+        if (activeSandbox === 'seatbelt') {
+          const proxy = await createEgressProxy({
+            transport: 'tcp',
+            allowlistDomains,
+            onDecision: options.onEgressDecision
+          })
+          ephemeralProxy = proxy
+          egressProxyBinding = { httpPort: proxy.httpPort, socksPort: proxy.socksPort }
+        } else if (activeSandbox === 'bwrap') {
+          const proxy = await createEgressProxy({
+            transport: 'unix',
+            allowlistDomains,
+            onDecision: options.onEgressDecision
+          })
+          ephemeralProxy = proxy
+          egressProxyBinding = { unixSocketPath: proxy.socketPath }
+        }
+      }
+
+      if (signal.aborted) {
+        await ephemeralProxy?.close()
+        throw new Error('Command aborted')
+      }
+
+      const baseEnv: NodeJS.ProcessEnv = options.inheritEnv
+        ? { ...process.env }
+        : scrubbedParentEnv()
+      let env: NodeJS.ProcessEnv =
+        effectiveNetworkPolicy === 'allowlist-proxy' && egressProxyBinding !== undefined
+          ? { ...baseEnv, ...buildEgressProxyEnv(egressProxyBinding) }
+          : baseEnv
 
       let spawnExecutable = shell.executable
       let spawnArgs: string[] = [...shell.arguments, command]
       let bwrapCleanup: (() => void) | undefined
 
-      if (activeSandbox === 'seatbelt') {
-        spawnExecutable = MACOS_SANDBOX_EXEC
-        spawnArgs = [
-          '-p',
-          buildSeatbeltProfile(cwd, {
-            deniedReadPaths: options.deniedReadPaths,
-            denyNetwork: options.denyNetwork,
-            denyHostCredentialReads: options.denyHostCredentialReads
-          }),
-          shell.executable,
-          ...shell.arguments,
-          command
-        ]
-      } else if (activeSandbox === 'bwrap') {
-        spawnExecutable = LINUX_BWRAP_EXEC
-        const invocation = buildBwrapInvocation(cwd, shell, command, options.deniedReadPaths, {
-          denyNetwork: options.denyNetwork,
-          denyHostCredentialReads: options.denyHostCredentialReads,
-          maskMissingProtectedFiles: options.maskMissingProtectedFiles
-        })
-        spawnArgs = invocation.args
-        bwrapCleanup = invocation.cleanup
-      }
-
-      let child: ChildProcess
       try {
-        child = spawnFn(spawnExecutable, spawnArgs, {
+        if (activeSandbox === 'seatbelt') {
+          spawnExecutable = MACOS_SANDBOX_EXEC
+          spawnArgs = [
+            '-p',
+            buildSeatbeltProfile(cwd, {
+              deniedReadPaths: options.deniedReadPaths,
+              sandboxMode,
+              networkPolicy: effectiveNetworkPolicy,
+              egressProxy: egressProxyBinding,
+              denyHostCredentialReads: options.denyHostCredentialReads
+            }),
+            shell.executable,
+            ...shell.arguments,
+            command
+          ]
+        } else if (activeSandbox === 'bwrap') {
+          spawnExecutable = LINUX_BWRAP_EXEC
+          const invocation = buildBwrapInvocation(cwd, shell, command, options.deniedReadPaths, {
+            sandboxMode,
+            networkPolicy: effectiveNetworkPolicy,
+            egressProxy: egressProxyBinding,
+            denyHostCredentialReads: options.denyHostCredentialReads,
+            maskMissingProtectedFiles: options.maskMissingProtectedFiles
+          })
+          spawnArgs = invocation.args
+          bwrapCleanup = invocation.cleanup
+          if (Object.keys(invocation.env).length > 0) {
+            env = { ...env, ...invocation.env }
+          }
+        }
+
+        const child: ChildProcess = spawnFn(spawnExecutable, spawnArgs, {
           cwd,
           env,
           detached: process.platform !== 'win32',
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true
         })
-      } catch (error) {
-        bwrapCleanup?.()
-        return Promise.reject(error instanceof Error ? error : new Error(String(error)))
-      }
 
-      return waitForChildProcess({
-        child,
-        timeoutMs,
-        signal,
-        postExitPipeIdleMs,
-        activeSandbox,
-        canonicalCwd,
-        onStdout,
-        onStderr
-      }).finally(() => {
+        return await waitForChildProcess({
+          child,
+          timeoutMs,
+          signal,
+          postExitPipeIdleMs,
+          activeSandbox,
+          canonicalCwd,
+          onStdout,
+          onStderr
+        })
+      } finally {
         bwrapCleanup?.()
-      })
+        await ephemeralProxy?.close()
+      }
     }
   }
 }
 
 export {
+  buildEgressProxyEnv,
   createLocalBashOperations,
   resolveActiveBashSandbox,
+  resolveSandboxPosture,
   type HardenedLocalBashOperationsOptions
 }

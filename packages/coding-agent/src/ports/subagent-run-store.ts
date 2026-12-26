@@ -1,0 +1,139 @@
+import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
+import type {
+  SubagentBudgetSnapshot,
+  SubagentContextMode,
+  SubagentEventRecord,
+  SubagentForkFallbackReason,
+  SubagentRoleId,
+  SubagentRunRecord,
+  SubagentRunState,
+  SubagentUsage,
+  SubagentWorktreeInfo
+} from '@mico/protocol'
+
+interface SubagentWorkerHistorySnapshot {
+  readonly runId: string
+  readonly workerId: string
+  readonly role: SubagentRoleId
+  readonly effectiveContextMode: SubagentContextMode
+  readonly forkPrefix: readonly ChatProviderMessage[]
+  readonly forkTools?: readonly ChatProviderTool[]
+  readonly forkSessionId?: string
+  readonly forkInputBudgetTokens?: number
+  readonly ownedPaths?: readonly string[]
+  readonly verifyCommand?: string
+  readonly messages: readonly ChatProviderMessage[]
+  readonly updatedAt: number
+}
+
+interface SubagentRunProgressUpdate {
+  readonly state?: SubagentRunState
+  readonly effectiveContextMode?: SubagentContextMode
+  readonly forkFallbackReason?: SubagentForkFallbackReason
+  readonly budget?: SubagentBudgetSnapshot
+  readonly usage?: SubagentUsage
+  readonly worktree?: SubagentWorktreeInfo
+  readonly pendingApprovalId?: string | null
+  readonly summary?: string
+  readonly startedAt?: number
+  readonly updatedAt: number
+  readonly history?: SubagentWorkerHistorySnapshot
+}
+
+interface SubagentRunSettlement {
+  readonly state: SubagentRunState
+  readonly effectiveContextMode?: SubagentContextMode
+  readonly forkFallbackReason?: SubagentForkFallbackReason
+  readonly budget: SubagentBudgetSnapshot
+  readonly usage: SubagentUsage
+  readonly worktree?: SubagentWorktreeInfo
+  readonly summary?: string
+  readonly artifactHandle?: string
+  readonly structuredOutput?: JsonValue
+  readonly error?: string
+  readonly finishedAt: number
+  readonly updatedAt: number
+  readonly history: SubagentWorkerHistorySnapshot
+}
+
+interface SubagentWorktreeStateUpdate {
+  readonly state?: SubagentRunState
+  readonly worktree: SubagentWorktreeInfo
+  readonly summary?: string
+  readonly error?: string
+  readonly finishedAt?: number
+  readonly updatedAt: number
+}
+
+interface SubagentSteeringEntry {
+  readonly id: string
+  readonly runId: string
+  readonly message: string
+  readonly disableTools?: boolean
+  readonly createdAt: number
+}
+
+interface ListSubagentRunsFilter {
+  readonly sessionId?: string
+  readonly parentRunId?: string
+  readonly states?: readonly SubagentRunState[]
+}
+
+interface ListSubagentEventsOptions {
+  readonly limit?: number
+  readonly afterTimestamp?: number
+}
+
+/**
+ * Durable persistence port for multi-agent runs, milestone events, steering queues,
+ * worktree lifecycle transitions, and full worker message histories for resume/recovery.
+ */
+interface SubagentRunStorePort {
+  createRun(
+    run: SubagentRunRecord,
+    initialHistory?: SubagentWorkerHistorySnapshot
+  ): void | Promise<void>
+  updateRunProgress(
+    runId: string,
+    update: SubagentRunProgressUpdate
+  ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  settleRun(
+    runId: string,
+    settlement: SubagentRunSettlement
+  ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  updateWorktreeState(
+    runId: string,
+    update: SubagentWorktreeStateUpdate
+  ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  appendEvent(event: SubagentEventRecord): void | Promise<void>
+  enqueueSteering(entry: SubagentSteeringEntry): void | Promise<void>
+  consumePendingSteering(
+    runId: string
+  ): readonly SubagentSteeringEntry[] | Promise<readonly SubagentSteeringEntry[]>
+  getRun(runId: string): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  listRuns(
+    filter?: ListSubagentRunsFilter
+  ): readonly SubagentRunRecord[] | Promise<readonly SubagentRunRecord[]>
+  listEvents(
+    runId: string,
+    options?: ListSubagentEventsOptions
+  ): readonly SubagentEventRecord[] | Promise<readonly SubagentEventRecord[]>
+  loadWorkerHistory(
+    runId: string
+  ): SubagentWorkerHistorySnapshot | null | Promise<SubagentWorkerHistorySnapshot | null>
+  recoverInterrupted(
+    sessionId?: string,
+    now?: number
+  ): readonly SubagentRunRecord[] | Promise<readonly SubagentRunRecord[]>
+}
+
+export type {
+  ListSubagentEventsOptions,
+  ListSubagentRunsFilter,
+  SubagentRunProgressUpdate,
+  SubagentRunSettlement,
+  SubagentRunStorePort,
+  SubagentSteeringEntry,
+  SubagentWorkerHistorySnapshot,
+  SubagentWorktreeStateUpdate
+}

@@ -5,6 +5,7 @@ import type {
   ProviderUsage,
   ThinkingSelection
 } from '@mico/ai-providers'
+import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
 import * as z from 'zod'
 
 import type { ClassifyPermissionFn, PermissionClassificationRequest } from '../types'
@@ -35,10 +36,20 @@ type ClassifierToolHistoryEntry = {
   readonly decision?: string
 }
 
+type AutoClassifierPolicyRules = {
+  readonly environment?: readonly string[]
+  readonly allow?: readonly string[]
+  readonly softDeny?: readonly string[]
+  readonly hardDeny?: readonly string[]
+}
+
 type AutoClassifierSandboxContext = {
   readonly inWorktree: boolean
   readonly denyNetwork: boolean
   readonly sandboxActive: boolean
+  readonly sandboxMode?: SandboxMode
+  readonly networkPolicy?: SandboxNetworkPolicy
+  readonly allowlistDomains?: readonly string[]
 }
 
 type AutoClassifierContext = {
@@ -47,6 +58,7 @@ type AutoClassifierContext = {
   readonly rootEvidence?: readonly RetainedIntentEntry[]
   readonly strippedToolHistory?: readonly ClassifierToolHistoryEntry[]
   readonly sandboxContext?: AutoClassifierSandboxContext
+  readonly policyRules?: AutoClassifierPolicyRules
   readonly permissionSummary?: string
 }
 
@@ -75,10 +87,13 @@ type ClassifierPromptRequest = Pick<
   | 'input'
   | 'reason'
   | 'targetPath'
+  | 'protectionTier'
   | 'isProtected'
   | 'isSensitiveCredential'
   | 'intent'
   | 'activeSandbox'
+  | 'sandboxPosture'
+  | 'approvalMode'
   | 'mcp'
 >
 
@@ -86,6 +101,8 @@ type AutoPermissionClassifierOptions = {
   readonly provider?: ChatProvider
   readonly resolveProvider?: () => ChatProvider | undefined
   readonly stage1Provider?: ChatProvider
+  readonly resolveStage1Provider?: () => ChatProvider | undefined
+  readonly policyRules?: AutoClassifierPolicyRules
   readonly textGeneration?: TextGeneration
   readonly getContext: () => AutoClassifierContext | Promise<AutoClassifierContext>
   readonly breaker?: AutoClassifierCircuitBreaker
@@ -107,6 +124,7 @@ type AutoPermissionClassifier = {
 
 export {
   type AutoClassifierContext,
+  type AutoClassifierPolicyRules,
   type AutoClassifierRiskLevel,
   AutoClassifierRiskLevelSchema,
   type AutoClassifierSandboxContext,

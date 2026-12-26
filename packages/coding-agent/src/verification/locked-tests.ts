@@ -3,6 +3,7 @@ import {
   collectWorkspaceTextFiles,
   computeFileSha256,
   formatWorkspaceDisplayPath,
+  isTier0OrSensitiveTarget,
   MAX_WORKSPACE_SNAPSHOT_FILES,
   type ResolveWorkspacePathGuard,
   type WorkspaceTextFileCandidate
@@ -89,7 +90,7 @@ export async function captureLockedTestBaselines(
     if (out.has(normalized)) continue
     try {
       const resolvedTarget = await resolvePath(absCwd, normalized)
-      if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) continue
+      if (isTier0OrSensitiveTarget(normalized, resolvedTarget)) continue
       const sha256 = await computeFileSha256(resolvedTarget.path)
       if (sha256 !== null) {
         out.set(formatWorkspaceDisplayPath(absCwd, resolvedTarget.path), {
@@ -114,7 +115,7 @@ export async function captureLockedTestBaselines(
     if (!matchesLockedTestPattern(candidate.displayPath, patterns)) continue
     try {
       const resolvedTarget = await resolvePath(absCwd, candidate.displayPath)
-      if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) continue
+      if (isTier0OrSensitiveTarget(candidate.displayPath, resolvedTarget)) continue
       const sha256 = await computeFileSha256(resolvedTarget.path)
       if (sha256 !== null) {
         out.set(candidate.displayPath, {

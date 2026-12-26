@@ -3,9 +3,19 @@ import type { AutoClassifierCircuitBreaker } from './circuit-breaker'
 import { type AutoClassifierStage2Judgment, AutoClassifierStage2JudgmentSchema } from './types'
 
 function parseStage1Token(raw: string): 'ALLOW' | 'FLAG' | null {
-  const normalized = raw.trim().toUpperCase()
-  if (normalized === 'ALLOW') return 'ALLOW'
-  if (normalized === 'FLAG') return 'FLAG'
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  // Permit single-token markdown/quote wrapping or trailing punctuation (e.g. "ALLOW.", "`ALLOW`", "**FLAG**!")
+  // while continuing to fail closed on multi-word prose or conflicting tokens.
+  const unwrapped = trimmed
+    .replace(/[.!?,;:]+$/u, '')
+    .replace(/^(?:`{1,3}|["'*_]+)\s*/u, '')
+    .replace(/\s*(?:`{1,3}|["'*_]+)$/u, '')
+    .replace(/[.!?,;:]+$/u, '')
+    .trim()
+    .toUpperCase()
+  if (unwrapped === 'ALLOW') return 'ALLOW'
+  if (unwrapped === 'FLAG') return 'FLAG'
   return null
 }
 

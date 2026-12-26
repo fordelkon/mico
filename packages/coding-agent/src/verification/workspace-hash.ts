@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
+import { isTier0ProtectedRelativePath } from '../workspace/fs/path-policy'
 import { MAX_ANTI_CHEAT_FILE_BYTES } from './anti-cheat'
 
 const MAX_OSCILLATION_FILES = 32
@@ -22,7 +23,6 @@ const WORKSPACE_SCAN_SKIP_DIRS = new Set([
   '.claude',
   '.vscode',
   '.husky',
-  '.github',
   '.cursor',
   '.codex',
   '.pi',
@@ -69,8 +69,18 @@ const BINARY_FILE_EXTENSIONS = new Set([
 
 export interface WorkspacePathGuardResult {
   readonly path: string
+  readonly isHardLocked?: boolean
   readonly isProtected: boolean
   readonly isSensitiveCredential: boolean
+}
+
+export function isTier0OrSensitiveTarget(
+  displayPath: string,
+  resolvedTarget: WorkspacePathGuardResult
+): boolean {
+  if (resolvedTarget.isSensitiveCredential) return true
+  if (resolvedTarget.isHardLocked !== undefined) return resolvedTarget.isHardLocked
+  return resolvedTarget.isProtected && isTier0ProtectedRelativePath(displayPath)
 }
 
 export type ResolveWorkspacePathGuard = (
@@ -213,7 +223,7 @@ export async function captureWorkspaceSnapshot(
       const info = await stat(candidate.fullPath)
       if (!info.isFile() || info.size > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES) continue
       const resolvedTarget = await resolvePath(absCwd, candidate.displayPath)
-      if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) continue
+      if (isTier0OrSensitiveTarget(candidate.displayPath, resolvedTarget)) continue
       const rawBuffer = await readFile(candidate.fullPath)
       if (isLikelyBinaryBuffer(rawBuffer)) continue
       const text = rawBuffer.toString('utf8')
@@ -246,7 +256,7 @@ export async function syncWorkspaceSnapshotEntry(
   if (!snapshot) return
   try {
     const resolvedTarget = await resolvePath(cwd, displayPath)
-    if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) return
+    if (isTier0OrSensitiveTarget(displayPath, resolvedTarget)) return
     const info = await stat(fullPath)
     if (!info.isFile() || info.size > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES) return
     const rawBuffer = await readFile(fullPath)
@@ -330,7 +340,7 @@ export async function reconcileWorkspaceSnapshot(
 
       // Newly created file not present in prior snapshot.
       const resolvedTarget = await input.resolvePath(absCwd, candidate.displayPath)
-      if (resolvedTarget.isProtected || resolvedTarget.isSensitiveCredential) continue
+      if (isTier0OrSensitiveTarget(candidate.displayPath, resolvedTarget)) continue
       const rawBuffer = await readFile(candidate.fullPath)
       if (isLikelyBinaryBuffer(rawBuffer)) continue
       const text = rawBuffer.toString('utf8')

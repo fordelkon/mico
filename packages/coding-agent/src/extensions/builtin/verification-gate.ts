@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import {
   computeAntiCheatIssueSignature,
   formatAntiCheatContinuationPrompt,
@@ -366,8 +366,14 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         } catch {
           return { action: 'allow' }
         }
-        if (resolvedTarget.isProtected) return { action: 'allow' }
         const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
+        if (
+          resolvedTarget.isHardLocked ||
+          resolvedTarget.isSensitiveCredential ||
+          isTier0ProtectedRelativePath(displayPath)
+        ) {
+          return { action: 'allow' }
+        }
         await capturePreEditBaselineIfAbsent(
           resolvedTarget.path,
           displayPath,

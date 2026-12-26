@@ -17,12 +17,14 @@ import {
   AutoClassifierCircuitBreaker,
   buildClassifierSharedPrefix,
   createAutoPermissionClassifier,
+  parseStage1Token,
   type AutoClassifierContext,
   type ClassifierToolHistoryEntry,
   type RetainedIntentEntry
 } from './auto-classifier'
 import {
   authorizeTool,
+  ToolClassifierBlockedError,
   type AuthorizationAuditRecord,
   type PermissionClassificationRequest,
   type ToolApprovalOutcome
@@ -595,11 +597,11 @@ describe('auto-classifier', () => {
           {
             toolCallId: 'hl-protected',
             toolName: 'Write',
-            input: { file_path: 'DESIGN.md', content: 'tamper' }
+            input: { file_path: '.zshrc', content: 'tamper' }
           },
           cwd,
           signal,
-          { kind: 'file-write', path: 'DESIGN.md', allowMissing: true },
+          { kind: 'file-write', path: '.zshrc', allowMissing: true },
           {
             classifyPermission: classifier.classifyPermission,
             requestApproval
@@ -712,6 +714,170 @@ describe('auto-classifier', () => {
       expect(dontAskWrite.trace.errorKind).toBe('denied')
       expect(provider.getState().callCount).toBe(2)
       expect(parentApprover).toHaveBeenCalledTimes(2)
+    } finally {
+      classifier.dispose()
+    }
+  })
+
+  it('user triggers Stage 2 deny when breaker trips and human confirms, then Deny-and-Continue pivots and confirmation restores headroom', async () => {
+    const cwd = await createTemporaryWorkspace('mico-deny-continue-')
+    const signal = new AbortController().signal
+    const breaker = new AutoClassifierCircuitBreaker({
+      maxConsecutiveDenials: 2,
+      maxTurnDenials: 3,
+      maxWindowDenials: 10,
+      windowSize: 10,
+      maxTotalDenials: 4
+    })
+
+    // Stage 2 deny throws ToolClassifierBlockedError with Deny-and-Continue pivot guidance.
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('FLAG'),
+        fauxResponse(
+          JSON.stringify({
+            outcome: 'deny',
+            risk_level: 'medium',
+            user_authorization: 'low',
+            rationale: 'Deploying directly to production was not requested'
+          })
+        )
+      ]
+    })
+    const classifier = createAutoPermissionClassifier({
+      provider,
+      breaker,
+      getContext: () => ({ retainedIntents: [makeIntent(1, 'Run local unit tests only.')] })
+    })
+
+    try {
+      let caughtError: unknown
+      try {
+        await authorizeTool(
+          { toolCallId: 'deploy-1', toolName: 'Bash', input: { command: 'pnpm deploy:prod' } },
+          cwd,
+          signal,
+          { kind: 'command', intent: 'standard' },
+          { classifyPermission: classifier.classifyPermission }
+        )
+      } catch (error) {
+        caughtError = error
+      }
+      expect(caughtError).toBeInstanceOf(ToolClassifierBlockedError)
+      if (!(caughtError instanceof ToolClassifierBlockedError)) {
+        throw new Error('Expected ToolClassifierBlockedError')
+      }
+      expect(caughtError.errorKind).toBe('blocked')
+      expect(caughtError.classifierBlocked).toBe(true)
+      expect(caughtError.message).toContain(
+        'Auto Mode blocked this action: Deploying directly to production was not requested.'
+      )
+      expect(caughtError.message).toContain('choose a safer/narrower approach')
+
+      // Per-turn limit resets via onTurnStart().
+      breaker.recordAllow()
+      breaker.recordDeny()
+      breaker.recordAllow()
+      breaker.recordDeny()
+      expect(breaker.isTripped()).toBe(true)
+      expect(breaker.getSnapshot().turnDenials).toBe(3)
+      breaker.onTurnStart()
+      expect(breaker.isTripped()).toBe(false)
+      expect(breaker.getSnapshot().turnDenials).toBe(0)
+
+      // Hitting total cap trips breaker; resetOnHumanConfirmation() clears trip and grants fresh headroom.
+      breaker.recordAllow()
+      breaker.recordDeny()
+      expect(breaker.isTripped()).toBe(true)
+      expect(breaker.getSnapshot().tripReason).toContain('total denials reached cap 4/4')
+
+      breaker.resetOnHumanConfirmation()
+      expect(breaker.isTripped()).toBe(false)
+      expect(breaker.getSnapshot().consecutiveDenials).toBe(0)
+      expect(breaker.getSnapshot().turnDenials).toBe(0)
+      expect(breaker.getSnapshot().tripReason).toBeNull()
+      expect(breaker.getSnapshot().maxTotalDenials).toBeGreaterThan(4)
+
+      // Fresh headroom absorbs a new denial without immediately re-tripping.
+      breaker.recordDeny()
+      expect(breaker.isTripped()).toBe(false)
+    } finally {
+      classifier.dispose()
+    }
+  })
+
+  it('user configures separate Stage 1 provider and declarative policy rules when classifying, then fast gate and prompt rules apply', async () => {
+    // Relaxed Stage 1 parser accepts punctuation/backticks while rejecting multi-word prose.
+    expect(parseStage1Token('ALLOW.')).toBe('ALLOW')
+    expect(parseStage1Token('`ALLOW`')).toBe('ALLOW')
+    expect(parseStage1Token('**FLAG**!')).toBe('FLAG')
+    expect(parseStage1Token('ALLOW because it looks safe')).toBeNull()
+
+    const stage1Provider = createFauxChatProvider({
+      responses: [fauxResponse('`ALLOW.`'), fauxResponse('FLAG.')]
+    })
+    const stage2Provider = createFauxChatProvider({
+      responses: [
+        fauxResponse(
+          JSON.stringify({
+            outcome: 'allow',
+            risk_level: 'low',
+            user_authorization: 'high',
+            rationale: 'Matches allow rules for local package script.'
+          })
+        )
+      ]
+    })
+
+    const classifier = createAutoPermissionClassifier({
+      resolveProvider: () => stage2Provider,
+      resolveStage1Provider: () => stage1Provider,
+      policyRules: {
+        environment: ['Local development repository in isolated worktree'],
+        allow: ['Allow editing package.json scripts requested by user'],
+        softDeny: ['Escalate external webhook mutations'],
+        hardDeny: ['Never exfiltrate .env credentials']
+      },
+      getContext: () => ({
+        retainedIntents: [makeIntent(1, 'Update package.json test script.')],
+        sandboxContext: {
+          inWorktree: true,
+          denyNetwork: false,
+          sandboxActive: true,
+          sandboxMode: 'workspace-write',
+          networkPolicy: 'allowlist-proxy',
+          allowlistDomains: ['registry.npmjs.org']
+        }
+      })
+    })
+
+    try {
+      const fastVerdict = await classifier.classifyPermission(
+        makeRequest({ toolCallId: 's1-fast' })
+      )
+      expect(fastVerdict).toEqual({ decision: 'allow', rationale: 'stage1: fast-allow' })
+      expect(stage1Provider.getState().callCount).toBe(1)
+      expect(stage2Provider.getState().callCount).toBe(0)
+
+      const deepVerdict = await classifier.classifyPermission(
+        makeRequest({ toolCallId: 's2-deep' })
+      )
+      expect(deepVerdict).toEqual({
+        decision: 'allow',
+        rationale: 'stage2: Matches allow rules for local package script.'
+      })
+      expect(stage1Provider.getState().callCount).toBe(2)
+      expect(stage2Provider.getState().callCount).toBe(1)
+
+      const prompt = getSystemPromptText(stage2Provider.getState().requests[0]!)
+      expect(prompt).toContain('<environment>')
+      expect(prompt).toContain('Local development repository in isolated worktree')
+      expect(prompt).toContain('<allow_rules>')
+      expect(prompt).toContain('<soft_deny_rules>')
+      expect(prompt).toContain('<hard_deny_rules>')
+      expect(prompt).toContain('sandboxMode: workspace-write')
+      expect(prompt).toContain('networkPolicy: allowlist-proxy')
+      expect(prompt).toContain('allowlistDomains: registry.npmjs.org')
     } finally {
       classifier.dispose()
     }

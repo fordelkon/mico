@@ -19,8 +19,9 @@ type ToolOperation =
   | { kind: 'file-read'; path: string }
   | { kind: 'file-write'; path: string; allowMissing: boolean }
   | { kind: 'command'; intent?: BashCommandIntent; riskNotice?: string }
-  | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']> }
+  | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']>; schemaDigest?: string }
   | { kind: 'memory-write'; scope: 'user' | 'project' }
+  | { kind: 'delegate-writable'; role: string; ownedPaths: readonly string[] }
   | { kind: 'unknown' }
 
 export type {

@@ -19,6 +19,8 @@ import {
 } from './prompt-builder'
 import { evaluateStage2Judgment, parseStage1Token, parseStage2Judgment } from './response-parser'
 import {
+  type AutoClassifierContext,
+  type AutoClassifierPolicyRules,
   type AutoPermissionClassifier,
   type AutoPermissionClassifierOptions,
   DEFAULT_AUTO_CLASSIFIER_TIMEOUT_MS
@@ -26,6 +28,42 @@ import {
 
 const STAGE1_MAX_OUTPUT_CHARS = 64
 const STAGE2_MAX_OUTPUT_CHARS = 1_024
+
+function mergeRuleList(
+  base: readonly string[] | undefined,
+  extra: readonly string[] | undefined
+): readonly string[] | undefined {
+  if (!base?.length && !extra?.length) return undefined
+  if (!base?.length) return extra
+  if (!extra?.length) return base
+  return [...base, ...extra]
+}
+
+type MutableAutoClassifierPolicyRules = {
+  environment?: readonly string[]
+  allow?: readonly string[]
+  softDeny?: readonly string[]
+  hardDeny?: readonly string[]
+}
+
+function mergePolicyRules(
+  base: AutoClassifierPolicyRules | undefined,
+  extra: AutoClassifierPolicyRules | undefined
+): AutoClassifierPolicyRules | undefined {
+  if (!base) return extra
+  if (!extra) return base
+  const environment = mergeRuleList(base.environment, extra.environment)
+  const allow = mergeRuleList(base.allow, extra.allow)
+  const softDeny = mergeRuleList(base.softDeny, extra.softDeny)
+  const hardDeny = mergeRuleList(base.hardDeny, extra.hardDeny)
+  if (!environment && !allow && !softDeny && !hardDeny) return undefined
+  const merged: MutableAutoClassifierPolicyRules = {}
+  if (environment) merged.environment = environment
+  if (allow) merged.allow = allow
+  if (softDeny) merged.softDeny = softDeny
+  if (hardDeny) merged.hardDeny = hardDeny
+  return merged
+}
 
 function resolveTimeoutMs(timeoutMs: number | undefined): number {
   if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
@@ -148,7 +186,10 @@ function createAutoPermissionClassifier(
       }
 
       const stage2Provider = options.resolveProvider ? options.resolveProvider() : options.provider
-      const stage1Provider = options.stage1Provider ?? stage2Provider
+      const stage1Provider =
+        (options.resolveStage1Provider
+          ? options.resolveStage1Provider()
+          : options.stage1Provider) ?? stage2Provider
       if (!stage1Provider || !stage2Provider) {
         return {
           decision: 'escalate',
@@ -157,7 +198,10 @@ function createAutoPermissionClassifier(
       }
 
       const telemetry = options.getTelemetry ? options.getTelemetry() : options.telemetry
-      const sharedPrefix = buildClassifierSharedPrefix(request, context)
+      const mergedRules = mergePolicyRules(options.policyRules, context.policyRules)
+      const effectiveContext: AutoClassifierContext =
+        mergedRules !== undefined ? { ...context, policyRules: mergedRules } : context
+      const sharedPrefix = buildClassifierSharedPrefix(request, effectiveContext)
 
       // Stage 1: Fast Gate (single-token ALLOW or FLAG, thinking disabled, short prompt cache)
       const stage1GenRequest: TextGenerationRequest = {

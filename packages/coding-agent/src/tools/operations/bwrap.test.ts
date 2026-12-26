@@ -4,7 +4,12 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { buildBwrapArgs, buildBwrapInvocation } from './bwrap'
+import {
+  BWRAP_EGRESS_SOCKET_ENV_VAR,
+  BWRAP_EGRESS_SOCKET_PATH,
+  buildBwrapArgs,
+  buildBwrapInvocation
+} from './bwrap'
 import type { ShellConfig } from './types'
 
 const TEST_SHELL: ShellConfig = { executable: '/bin/sh', arguments: ['-c'] }
@@ -151,10 +156,10 @@ describe('Linux bwrap sandbox hardening', () => {
     expect(cwdBindCount).toBe(1)
   })
 
-  it('user builds bwrap args on a deep repo when argv cap is tight, then security flags denied paths and root protections stay within budget', async () => {
+  it('user builds bwrap args on a deep repo when argv cap is tight, then core flags denied paths and Tier-0 locks stay in budget', async () => {
     const cwd = await createTemporaryWorkspace('mico-bwrap-argv-cap-')
     const canonicalCwd = await realpath(cwd)
-    await writeFile(join(cwd, 'package.json'), '{"name":"root"}\n')
+    await writeFile(join(cwd, '.gitconfig'), '[user]\nname = test\n')
     const deniedSecret = join(canonicalCwd, 'top-secret.db')
     await writeFile(deniedSecret, 'secret\n')
 
@@ -182,14 +187,14 @@ describe('Linux bwrap sandbox hardening', () => {
     expect(args).toContain('--die-with-parent')
     expect(args).toContain('--unshare-net')
 
-    // Denied-read target and top-level root protections are never starved by deep nested files.
+    // Denied-read target and top-level Tier-0 root protections are never starved by deep nested files.
     expect(findBindMountIndex(args, '--ro-bind', '/dev/null', deniedSecret)).toBeGreaterThan(-1)
     expect(
       findBindMountIndex(
         args,
         '--ro-bind',
-        join(canonicalCwd, 'package.json'),
-        join(canonicalCwd, 'package.json')
+        join(canonicalCwd, '.gitconfig'),
+        join(canonicalCwd, '.gitconfig')
       )
     ).toBeGreaterThan(-1)
 
@@ -212,6 +217,38 @@ describe('Linux bwrap sandbox hardening', () => {
       expect(parentPin).toBeGreaterThan(-1)
       expect(parentPin).toBeLessThan(mount.index)
     }
+  })
+
+  it('user builds bwrap invocation in read-only and allowlist-proxy modes when mounting UDS, then cwd bind is omitted and socket mounts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bwrap-ro-proxy-')
+    const canonicalCwd = await realpath(cwd)
+    const deniedFile = join(canonicalCwd, 'providers.db')
+    await writeFile(deniedFile, 'db\n')
+    const socketPath = join(canonicalCwd, 'egress.sock')
+
+    const invocation = buildBwrapInvocation(cwd, TEST_SHELL, 'echo ro-proxy', [deniedFile], {
+      sandboxMode: 'read-only',
+      networkPolicy: 'allowlist-proxy',
+      egressProxy: { unixSocketPath: socketPath },
+      denyHostCredentialReads: false
+    })
+
+    // Writable `--bind canonicalCwd canonicalCwd` is omitted in read-only mode.
+    expect(findBindMountIndex(invocation.args, '--bind', canonicalCwd, canonicalCwd)).toBe(-1)
+    // Denied-read files are still masked in read-only mode.
+    expect(
+      findBindMountIndex(invocation.args, '--ro-bind', '/dev/null', deniedFile)
+    ).toBeGreaterThan(-1)
+    // Network namespace stays isolated while the host UDS egress proxy is mounted at `/run/mico-egress.sock`.
+    expect(invocation.args).toContain('--unshare-net')
+    expect(
+      findBindMountIndex(invocation.args, '--bind', socketPath, BWRAP_EGRESS_SOCKET_PATH)
+    ).toBeGreaterThan(-1)
+    expect(invocation.env).toEqual({
+      [BWRAP_EGRESS_SOCKET_ENV_VAR]: BWRAP_EGRESS_SOCKET_PATH,
+      NO_PROXY: 'localhost,127.0.0.1',
+      no_proxy: 'localhost,127.0.0.1'
+    })
   })
 
   it('user runs bwrap cleanup when stubs symlinks and non-empty files exist, then only 0-byte materialized stubs are removed idempotently', async () => {
