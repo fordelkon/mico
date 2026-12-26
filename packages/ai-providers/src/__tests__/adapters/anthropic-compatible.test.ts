@@ -134,19 +134,22 @@ describe('Anthropic-compatible provider', () => {
     })
   })
 
-  it('user gets a rejected stream when a tool call is cut off, then the error says why', async () => {
+  it('user receives message_stop when a tool block is still open, then the stream fails without releasing input', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(
         new Response(
-          'event: content_block_start\ndata: {"index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read","input":{}}}\n\n'
+          'event: content_block_start\ndata: {"index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read","input":{}}}\n\nevent: message_stop\ndata: {}\n\n'
         )
       )
     const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const stream = await provider.stream(streamInput('Read.'))
+    const events: string[] = []
 
-    await expect(collect(await provider.stream(streamInput('Read.')))).rejects.toMatchObject({
+    await expect(Array.fromAsync(stream, (part) => events.push(part.type))).rejects.toMatchObject({
       kind: 'incomplete_stream'
     })
+    expect(events).toEqual(['tool-input-start'])
   })
 
   it('user gets a retried stream when x-api-key is rejected, then bearer auth is used', async () => {

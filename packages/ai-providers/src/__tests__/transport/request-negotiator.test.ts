@@ -101,18 +101,29 @@ describe('request negotiator', () => {
     })
   })
 
-  it('user sees server failures stay observable when the endpoint errors, then no retry hides them', async () => {
-    const { variants, attempt } = createRecorder([statusResponse(500)])
-    const negotiate = createRequestNegotiator({
-      supportsFallbackAuth: true,
-      supportsFallbackThinking: true
-    })
+  it.each([{ statuses: [500] }, { statuses: [401, 422, 429] }, { statuses: [400, 401] }])(
+    'user gets $statuses when negotiating, then retries stop and the next request keeps its defaults',
+    async ({ statuses }) => {
+      const { variants, attempt } = createRecorder(
+        [...statuses, 200].map((status) => statusResponse(status))
+      )
+      const negotiate = createRequestNegotiator({
+        supportsFallbackAuth: true,
+        supportsFallbackThinking: true
+      })
+      const request = { thinkingEffort: 'high', features: ['cacheControl'], attempt } as const
 
-    const response = await negotiate({ thinkingEffort: 'high', attempt })
-
-    expect(response.status).toBe(500)
-    expect(variants).toHaveLength(1)
-  })
+      expect((await negotiate(request)).status).toBe(statuses.at(-1))
+      expect(variants).toHaveLength(statuses.length)
+      expect((await negotiate(request)).status).toBe(200)
+      expect(variants.at(-1)).toEqual({
+        includeThinking: true,
+        useFallbackThinking: false,
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      })
+    }
+  )
 
   it('user gets optional feature stripped when a gateway returns 422, then rejection is remembered', async () => {
     const { variants, attempt } = createRecorder([statusResponse(422), statusResponse(200)])

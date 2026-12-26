@@ -58,16 +58,14 @@ describe('public provider failures', () => {
           headers: { 'retry-after': '3' }
         }
       )
-      const secondResponse = response.clone()
-      await expect(consume(providerWithResponse(provider, response))).rejects.toMatchObject({
+      const result = consume(providerWithResponse(provider, response))
+      await expect(result).rejects.toMatchObject({
         name: 'ProviderError',
         kind: 'rate_limit',
         status: 429,
         retryAfterMs: 3000
       })
-      await expect(consume(providerWithResponse(provider, secondResponse))).rejects.not.toThrow(
-        'secret prompt'
-      )
+      await expect(result).rejects.not.toThrow('secret prompt')
     }
   )
 
@@ -491,11 +489,12 @@ describe('public provider failures', () => {
         { provider: 'ollama', baseUrl: 'https://provider.test', modelId: 'model' },
         streamDependencies(vi.fn<typeof fetch>().mockRejectedValue(failure))
       )
-      await expect(consume(provider)).rejects.toMatchObject({
+      const result = consume(provider)
+      await expect(result).rejects.toMatchObject({
         name: 'ProviderError',
         kind: 'transport'
       })
-      await expect(consume(provider)).rejects.not.toThrow('secret URL')
+      await expect(result).rejects.not.toThrow('secret URL')
     }
   )
 
@@ -503,9 +502,13 @@ describe('public provider failures', () => {
     'user receives malformed JSON from %s when reading, then diagnostics hide payload contents',
     async (provider) => {
       const body = provider === 'ollama' ? 'private prompt\n' : 'data: private prompt\n\n'
-      await expect(consume(providerWithResponse(provider, new Response(body)))).rejects.not.toThrow(
-        'private prompt'
-      )
+      const result = consume(providerWithResponse(provider, new Response(body)))
+      const parseError = { message: expect.stringContaining('JSON parse failed') }
+      const diagnostic = provider.startsWith('openai')
+        ? parseError
+        : { name: 'ProviderError', kind: 'provider' }
+      await expect(result).rejects.toMatchObject(diagnostic)
+      await expect(result).rejects.not.toThrow('private prompt')
     }
   )
 

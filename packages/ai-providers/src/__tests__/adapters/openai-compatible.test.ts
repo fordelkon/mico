@@ -127,25 +127,31 @@ describe('OpenAI-compatible provider', () => {
   it.each([
     {
       label: 'a call has no ID',
+      emitted: [],
       body: 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n'
     },
     {
-      label: 'a call is truncated before EOF',
-      body: 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{"}}]}}]}\n\n'
+      label: 'stop leaves a call pending before EOF',
+      emitted: ['tool-input-start', 'tool-input-delta'],
+      body: 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{"}}]},"finish_reason":"stop"}]}\n\n'
     },
     {
-      label: 'DONE ends pending calls without length',
-      body: 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\\"path\\":"}}]}}]}\n\ndata: [DONE]\n\n'
+      label: 'stop leaves a call pending before DONE',
+      emitted: ['tool-input-start', 'tool-input-delta'],
+      body: 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\\"path\\":"}}]},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
     }
   ])(
     'user gets an incomplete stream error when $label, then partial tool calls never run',
-    async ({ body }) => {
+    async ({ body, emitted }) => {
       const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body))
       const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+      const stream = await provider.stream(streamInput('Read.'))
+      const events: string[] = []
 
-      await expect(collect(await provider.stream(streamInput('Read.')))).rejects.toMatchObject({
-        kind: 'incomplete_stream'
-      })
+      await expect(Array.fromAsync(stream, (part) => events.push(part.type))).rejects.toMatchObject(
+        { kind: 'incomplete_stream' }
+      )
+      expect(events).toEqual(emitted)
     }
   )
 
