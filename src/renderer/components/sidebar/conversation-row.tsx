@@ -25,7 +25,6 @@ import {
 
 import './conversation-row.css'
 
-const DELETE_ANIMATION_FALLBACK_MS = 400
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
@@ -55,9 +54,10 @@ type ConversationRowProps = {
   isResponding: boolean
   now?: number
   selected: boolean
-  onDeleteConversation: (conversationId: string) => Promise<void>
+  deleting?: boolean
+  deleteError?: string
   onRenameConversation: (conversationId: string, title: string) => Promise<void>
-  onRequestDelete?: (conversation: Conversation, confirm: () => void) => void
+  onRequestDelete: (conversation: Conversation) => void
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   shortcutNumber?: number
   glidingHighlightItemProps?: GlidingHighlightItemProps<HTMLLIElement>
@@ -70,7 +70,8 @@ function ConversationRowComponent({
   isResponding,
   now,
   selected,
-  onDeleteConversation,
+  deleting = false,
+  deleteError,
   onRenameConversation,
   onRequestDelete,
   onSelectConversation,
@@ -79,16 +80,12 @@ function ConversationRowComponent({
 }: ConversationRowProps): React.JSX.Element {
   const [fallbackNow] = React.useState(() => Date.now())
   const [editing, setEditing] = React.useState(false)
-  const [deleting, setDeleting] = React.useState(false)
-  const [deleteConfirmationOpen, setDeleteConfirmationOpen] = React.useState(false)
   const [draft, setDraft] = React.useState(conversation.title)
   const [savingTitle, setSavingTitle] = React.useState(false)
   const [actionError, setActionError] = React.useState<string | null>(null)
   const errorId = React.useId()
   const compactingHintId = React.useId()
   const renamePendingRef = React.useRef(false)
-  const deletePendingRef = React.useRef(false)
-  const deleteFallbackTimeoutRef = React.useRef<number | null>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
   const buttonRef = React.useRef<HTMLButtonElement>(null)
   const titleRef = React.useRef<HTMLSpanElement>(null)
@@ -202,76 +199,11 @@ function ConversationRowComponent({
     }
   }
 
-  const clearDeleteFallbackTimeout = React.useCallback((): void => {
-    if (deleteFallbackTimeoutRef.current !== null) {
-      window.clearTimeout(deleteFallbackTimeoutRef.current)
-      deleteFallbackTimeoutRef.current = null
-    }
-  }, [])
-
-  React.useEffect(() => () => clearDeleteFallbackTimeout(), [clearDeleteFallbackTimeout])
-
-  const deleteConversation = async (): Promise<void> => {
-    clearDeleteFallbackTimeout()
-    if (deletePendingRef.current) return
-    deletePendingRef.current = true
-    try {
-      await onDeleteConversation(conversation.id)
-    } catch (error) {
-      setDeleting(false)
-      setActionError(error instanceof Error ? error.message : 'Could not delete chat. Try again.')
-    } finally {
-      deletePendingRef.current = false
-    }
-  }
-
-  const confirmDelete = (): void => {
-    if (deleting || deletePendingRef.current || isCompacting) return
-
-    setDeleteConfirmationOpen(false)
-    setActionError(null)
-    setDeleting(true)
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      // Do not delay deletion behind an animation the user asked to suppress.
-      void deleteConversation()
-      return
-    }
-
-    // Complete deletion even if CSS animationend is suppressed (e.g. offscreen or hidden tab).
-    clearDeleteFallbackTimeout()
-    deleteFallbackTimeoutRef.current = window.setTimeout(() => {
-      deleteFallbackTimeoutRef.current = null
-      void deleteConversation()
-    }, DELETE_ANIMATION_FALLBACK_MS)
-  }
-
-  const confirmDeleteRef = React.useRef(confirmDelete)
-  React.useLayoutEffect(() => {
-    confirmDeleteRef.current = confirmDelete
-  })
-
   const requestDelete = (): void => {
-    if (deleting || deletePendingRef.current || isCompacting) return
-
-    if (onRequestDelete) {
-      onRequestDelete(conversation, () => confirmDeleteRef.current())
-    } else {
-      setDeleteConfirmationOpen(true)
-    }
+    if (!deleting && !isCompacting) onRequestDelete(conversation)
   }
 
-  const handleDeleteAnimationEnd = (event: React.AnimationEvent<HTMLLIElement>): void => {
-    if (
-      !deleting ||
-      event.currentTarget !== event.target ||
-      (event.animationName && event.animationName !== 'conversation-row-delete')
-    ) {
-      return
-    }
-
-    void deleteConversation()
-  }
-
+  const rowError = actionError ?? deleteError
   const shortcutLabel = shortcutNumber !== undefined && !isMacPlatform() ? 'Alt' : '⌘'
   const relativeTime = formatCompactRelativeTime(conversation.lastActivityAt, now ?? fallbackNow)
   const timestampIso =
@@ -299,7 +231,6 @@ function ConversationRowComponent({
           data-deleting={deleting || undefined}
           data-responding={isResponding || undefined}
           {...glidingHighlightItemProps}
-          onAnimationEnd={handleDeleteAnimationEnd}
         >
           {editing ? (
             <Input
@@ -317,6 +248,7 @@ function ConversationRowComponent({
               onKeyDown={(event) => {
                 event.stopPropagation()
 
+                if (event.nativeEvent.isComposing) return
                 if (event.key === 'Enter') {
                   event.preventDefault()
                   void commitRename(true)
@@ -355,7 +287,7 @@ function ConversationRowComponent({
               >
                 {conversation.title}
               </span>
-              {shortcutNumber !== undefined && (
+              {!deleting && shortcutNumber !== undefined && (
                 <Kbd className="conversation-row__shortcut" ink={false}>
                   {shortcutLabel} {shortcutNumber}
                 </Kbd>
@@ -411,19 +343,16 @@ function ConversationRowComponent({
               )}
             </div>
           )}
-          {actionError && (
+          {deleting && (
+            <div className="conversation-row__meta">
+              <ConversationRowStatus label="Deleting chat" />
+            </div>
+          )}
+          {rowError && (
             <p className="px-2.5 py-1 text-xs text-destructive" id={errorId} role="alert">
-              {actionError}
+              {rowError}
             </p>
           )}
-          {!onRequestDelete ? (
-            <DeleteChatDialog
-              chatTitle={conversation.title}
-              onConfirm={confirmDelete}
-              onOpenChange={setDeleteConfirmationOpen}
-              open={deleteConfirmationOpen}
-            />
-          ) : null}
         </SidebarMenuItem>
       </ContextMenuTrigger>
       <ContextMenuContent>

@@ -73,6 +73,7 @@ function ResearchLimitsDisclosure({
 
   return (
     <SettingsAdvancedDisclosure
+      revealFor={['agents-research']}
       customizedCount={customizedCount}
       onReset={handleResetDefaults}
       resetDisabled={saving}
@@ -123,6 +124,7 @@ function ResearchWorkersSection({
       >
         <Toggle
           aria-label="Enable delegation"
+          data-settings-fallback={research.enabled ? undefined : 'agents-profiles'}
           checked={research.enabled}
           disabled={saving}
           id={delegationId}

@@ -15,7 +15,11 @@ import {
   useProviderLibraryActions
 } from './components/providers/provider-library'
 import { useReadingLayout } from './components/settings/appearances/reading-preferences'
-import { type SettingsPage, settingsItems } from './components/settings/settings-catalog'
+import {
+  type SettingsDeepHit,
+  type SettingsPage,
+  settingsItems
+} from './components/settings/settings-catalog'
 import { SettingsPageSkeleton } from './components/settings/settings-shell'
 import { AppSidebar } from './components/sidebar/app-sidebar'
 import {
@@ -80,7 +84,7 @@ function AppContent(): React.JSX.Element {
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [activePage, setActivePage] = React.useState<'chat' | 'settings'>(readPersistedActivePage)
   const [settingsPage, setSettingsPage] = React.useState<SettingsPage>(readPersistedSettingsPage)
-  const [settingsAnchor, setSettingsAnchor] = React.useState<string | null>(null)
+  const [settingsTarget, setSettingsTarget] = React.useState<SettingsDeepHit | null>(null)
   const [taskNotification, setTaskNotification] = React.useState<{
     title: string
     sessionId: string
@@ -138,14 +142,18 @@ function AppContent(): React.JSX.Element {
       if (leavingSettingsRef.current) return
       leavingSettingsRef.current = true
       try {
-        // Every settings exit observes the same draft and workspace snapshot boundary.
+        // Finish provider edits before leaving. Workspace checks can complete in the background.
         await commitProviderDrafts()
         void refreshCapabilities().catch(() => undefined)
-        await refreshProjects().catch(() => undefined)
+        void refreshProjects().catch(() => undefined)
         const nextAction = pendingExitActionRef.current
         pendingExitActionRef.current = null
         activePageRef.current = 'chat'
-        if (nextAction) runPaperTransition('settings', nextAction)
+        if (nextAction)
+          runPaperTransition('settings', () => {
+            setSettingsTarget(null)
+            nextAction()
+          })
       } finally {
         pendingExitActionRef.current = null
         leavingSettingsRef.current = false
@@ -221,26 +229,28 @@ function AppContent(): React.JSX.Element {
   )
 
   const handleSelectSettingsPage = React.useCallback(
-    (page: SettingsPage): void => {
+    (page: SettingsPage, hit?: SettingsDeepHit): void => {
+      const navigate = (): void => {
+        setSettingsTarget(hit ? { ...hit } : null)
+        setSettingsPage(page)
+      }
       if (activePageRef.current === 'settings') {
-        if (page === settingsPage) return
-        React.startTransition(() => {
-          setSettingsPage(page)
-        })
+        navigate()
         return
       }
 
       activePageRef.current = 'settings'
       runPaperTransition('settings', () => {
-        setSettingsPage(page)
+        navigate()
         setActivePage('settings')
       })
     },
-    [settingsPage]
+    []
   )
 
   // Keep every sidebar selection on the same conversation handoff path.
   const activeConversationId = activeConversation?.id ?? null
+  const { pendingConversationId } = workspace.session
   const handleSelectConversation = React.useCallback(
     (conversationId: string, options?: { focusComposer?: boolean }): void => {
       if (activePageRef.current === 'settings') {
@@ -259,12 +269,8 @@ function AppContent(): React.JSX.Element {
     [activeConversationId, leaveSettings, selectConversation]
   )
 
-  const handleSelectSettingsAnchor = React.useCallback((anchor: string | null): void => {
-    setSettingsAnchor(anchor)
-  }, [])
-
   const handleAnchorConsumed = React.useCallback((): void => {
-    setSettingsAnchor(null)
+    setSettingsTarget(null)
   }, [])
 
   const handleOpenTaskSession = React.useCallback((): void => {
@@ -291,7 +297,7 @@ function AppContent(): React.JSX.Element {
       <AppSidebar
         awaitingApprovalIds={awaitingApprovalIds}
         compactingConversationIds={workspace.compactions.compactingConversationIds}
-        activeConversationId={workspace.session.activeConversation?.id ?? null}
+        activeConversationId={pendingConversationId ?? activeConversationId}
         conversations={workspace.conversations}
         isLoading={workspace.isLoadingConversations}
         projects={workspace.session.projects}
@@ -303,7 +309,6 @@ function AppContent(): React.JSX.Element {
         onRenameConversation={workspace.renameConversation}
         onSelectConversation={handleSelectConversation}
         onSelectProject={handleSelectProject}
-        onSelectSettingsAnchor={handleSelectSettingsAnchor}
         onSelectSettingsPage={handleSelectSettingsPage}
         settingsPage={settingsPage}
         settingsActive={activePage === 'settings'}
@@ -317,7 +322,7 @@ function AppContent(): React.JSX.Element {
         {activePage === 'settings' ? (
           <React.Suspense fallback={<SettingsPageSkeleton />}>
             <SettingsMain
-              anchorId={settingsAnchor}
+              target={settingsTarget}
               onAnchorConsumed={handleAnchorConsumed}
               page={settingsPage}
               contextMeasurement={workspace.responses.contextMeasurement}
@@ -329,6 +334,12 @@ function AppContent(): React.JSX.Element {
           </React.Suspense>
         ) : (
           <ChatMain
+            onConfigureProvider={() => handleSelectSettingsPage('providers')}
+            loadingTitle={
+              pendingConversationId
+                ? workspace.conversations.find((item) => item.id === pendingConversationId)?.title
+                : undefined
+            }
             reloadConversation={workspace.reloadConversation}
             session={workspace.session}
             responses={workspace.responses}

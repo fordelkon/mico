@@ -122,7 +122,7 @@ function McpSettings(): React.JSX.Element {
                   <ServerIcon aria-hidden="true" className="size-3.5" />
                   Installed ({state.serverCount})
                 </TabsTrigger>
-                <TabsTrigger value="marketplace">
+                <TabsTrigger data-settings-anchor="settings-mcp-marketplace" value="marketplace">
                   <StoreIcon aria-hidden="true" className="size-3.5" />
                   Marketplace
                 </TabsTrigger>

@@ -9,7 +9,9 @@ import {
 import { ChevronRightIcon, RotateCcwIcon } from 'lucide-react'
 import * as React from 'react'
 
+import type { SettingsDeepHit } from './settings-catalog'
 import { settingsRowListClass } from './settings-controls'
+import { useSettingsSearchState } from './settings-search-target'
 import {
   SettingsAlert,
   type SettingsAlertProps,
@@ -147,6 +149,7 @@ function SettingsSectionCard({
       )}
       data-settings-anchor={anchorId}
       id={anchorId}
+      tabIndex={anchorId ? -1 : undefined}
     >
       {hasHeader ? (
         <div
@@ -224,6 +227,7 @@ function SettingsDetails({
 type SettingsAdvancedPlacement = 'card-footer' | 'standalone' | 'dialog'
 
 type SettingsAdvancedDisclosureProps = {
+  revealFor?: readonly SettingsDeepHit['id'][]
   title?: string
   summary?: React.ReactNode
   customizedCount?: number
@@ -239,6 +243,7 @@ type SettingsAdvancedDisclosureProps = {
 }
 
 function SettingsAdvancedDisclosure({
+  revealFor,
   title = 'Advanced',
   summary,
   customizedCount = 0,
@@ -252,8 +257,9 @@ function SettingsAdvancedDisclosure({
   contentClassName,
   children
 }: SettingsAdvancedDisclosureProps): React.JSX.Element {
-  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(() =>
-    defaultOpen === 'when-customized' ? customizedCount > 0 : Boolean(defaultOpen)
+  const [uncontrolledOpen, setUncontrolledOpen] = useSettingsSearchState<boolean>(
+    defaultOpen === 'when-customized' ? customizedCount > 0 : defaultOpen,
+    (id) => (revealFor?.includes(id) ? true : undefined)
   )
   const isOpen = controlledOpen ?? uncontrolledOpen
   const handleOpenChange = (next: boolean): void => {

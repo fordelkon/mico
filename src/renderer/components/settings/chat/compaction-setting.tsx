@@ -33,6 +33,7 @@ function CompactionSetting({
             ? 'Summarizes older turns when estimated or reported input exceeds the budget.'
             : 'Summarizes older turns before a new reply when estimated input reaches this share of the budget.'
       }
+      searchHit="chat-compaction"
       title="Auto-compaction"
     >
       <RadioSelect

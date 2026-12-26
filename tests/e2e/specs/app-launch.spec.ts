@@ -2,6 +2,24 @@ import { expect, test } from '../fixtures/electron.fixture'
 import { waitForAppReady } from '../utils/wait-helpers'
 
 test.describe('App launch', () => {
+  test('user chooses settings when searching from chat, then can edit a nested option', async ({
+    mainWindow
+  }) => {
+    await waitForAppReady(mainWindow)
+    await mainWindow.emulateMedia({ reducedMotion: 'reduce' })
+    await mainWindow.keyboard.press('ControlOrMeta+k')
+    await mainWindow.getByPlaceholder('Search chats and actions...').fill('Appearance settings')
+    await mainWindow.getByText('Appearance settings', { exact: true }).click()
+    await expect(mainWindow.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
+    const search = mainWindow.getByRole('combobox', { name: 'Search settings' })
+    await search.fill('Prompt cache retention')
+    await mainWindow.getByRole('option', { name: /Prompt cache retention/ }).click()
+    const control = mainWindow.getByRole('group', { name: 'Prompt cache retention' })
+    await expect(control.getByRole('button', { pressed: true })).toBeFocused()
+    await mainWindow.getByRole('button', { name: 'Back to chat' }).click()
+    await expect(mainWindow.getByRole('textbox', { name: 'Message' })).toBeVisible()
+  })
+
   test('user starts the app when it launches, then the window opens with the composer ready', async ({
     electronApp,
     mainWindow

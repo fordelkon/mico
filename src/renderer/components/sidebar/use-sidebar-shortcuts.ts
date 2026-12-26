@@ -60,6 +60,7 @@ function useSidebarShortcuts({
     if (!settingsActive) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing || event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
       const isMacOS = isMacPlatform()
       const modifierPressed = isMacOS ? event.metaKey : event.ctrlKey
       const isFindShortcut =
@@ -70,8 +71,7 @@ function useSidebarShortcuts({
         !event.altKey &&
         event.key === '/' &&
         !isEditableElement(event.target) &&
-        !isEditableElement(document.activeElement) &&
-        !document.querySelector('[role="dialog"], [role="alertdialog"]')
+        !isEditableElement(document.activeElement)
 
       if (!isFindShortcut && !isSlashShortcut) return
 

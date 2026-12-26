@@ -21,12 +21,13 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import {
   moreSettings,
+  type SettingsDeepHit,
   type SettingsPage,
-  searchSettings,
-  settingsItems
+  searchSettings
 } from '../settings/settings-catalog'
 import {
   type ConversationGroup,
+  type ConversationDeletion,
   ConversationNavigation,
   getVisibleConversations,
   groupSidebarConversations
@@ -56,16 +57,11 @@ type AppSidebarProps = {
   onRenameConversation: (conversationId: string, title: string) => Promise<void>
   onSelectConversation: (conversationId: string, options?: { focusComposer?: boolean }) => void
   onSelectProject: (project: WorkspaceProject) => void
-  onSelectSettingsAnchor?: (anchor: string | null) => void
-  onSelectSettingsPage?: (page: SettingsPage) => void
+  onSelectSettingsPage?: (page: SettingsPage, hit?: SettingsDeepHit) => void
   settingsPage?: SettingsPage
   settingsActive: boolean
   toolbarPortalTarget?: HTMLElement | null
 }
-
-const pageLabelById = new Map<SettingsPage, string>(
-  settingsItems.map((item) => [item.page, item.label])
-)
 
 function AppSidebar({
   awaitingApprovalIds,
@@ -82,7 +78,6 @@ function AppSidebar({
   onRenameConversation,
   onSelectConversation,
   onSelectProject,
-  onSelectSettingsAnchor,
   onSelectSettingsPage,
   settingsPage = 'providers',
   settingsActive,
@@ -115,6 +110,28 @@ function AppSidebar({
     setSearchOpen(true)
   }, [])
   const [expandedListIds, setExpandedListIds] = React.useState<ReadonlySet<string>>(() => new Set())
+  // The sidebar stays mounted when a group closes or Settings replaces the chat list.
+  const [deletions, setDeletions] = React.useState<ReadonlyMap<string, ConversationDeletion>>(
+    () => new Map()
+  )
+  const confirmDelete = React.useCallback(
+    async (id: string): Promise<void> => {
+      if (deletions.get(id)?.pending || compactingConversationIds?.has(id)) return
+      setDeletions((previous) => new Map(previous).set(id, { pending: true }))
+      try {
+        await onDeleteConversation(id)
+        setDeletions((previous) => {
+          const next = new Map(previous)
+          next.delete(id)
+          return next
+        })
+      } catch (cause) {
+        const error = cause instanceof Error ? cause.message : 'Could not delete chat. Try again.'
+        setDeletions((previous) => new Map(previous).set(id, { pending: false, error }))
+      }
+    },
+    [compactingConversationIds, deletions, onDeleteConversation]
+  )
   const handleToggleExpandedList = React.useCallback((listId: string): void => {
     setExpandedListIds((current) => {
       const next = new Set(current)
@@ -129,13 +146,15 @@ function AppSidebar({
   } | null>(null)
   const handleConversationSelection = React.useCallback(
     (id: string, options?: { focusComposer?: boolean }): void => {
+      if (deletions.get(id)?.pending) return
       setSelectionRequest((previous) => ({ id, key: (previous?.key ?? 0) + 1 }))
       if (options) onSelectConversation(id, options)
       else onSelectConversation(id)
     },
-    [onSelectConversation]
+    [deletions, onSelectConversation]
   )
   const [filter, setFilter] = React.useState('')
+  const settingsResultsId = React.useId()
   const [activeResultIndex, setActiveResultIndex] = React.useState(0)
   const settingsSearchInputRef = React.useRef<HTMLInputElement>(null)
   const resultItemRefs = React.useRef<Map<number, HTMLButtonElement | null>>(new Map())
@@ -159,13 +178,14 @@ function AppSidebar({
     }
   }
   const selectSettings = React.useCallback(
-    (page: SettingsPage, anchor?: string): void => {
+    (page: SettingsPage, hit?: SettingsDeepHit): void => {
       if (moreSettings.some((item) => item.page === page)) setShowMore(true)
-      onSelectSettingsPage?.(page)
-      onSelectSettingsAnchor?.(anchor ?? null)
-      if (!settingsActive) onOpenSettings()
+      if (onSelectSettingsPage) {
+        if (hit) onSelectSettingsPage(page, hit)
+        else onSelectSettingsPage(page)
+      } else if (!settingsActive) onOpenSettings()
     },
-    [onOpenSettings, onSelectSettingsAnchor, onSelectSettingsPage, settingsActive]
+    [onOpenSettings, onSelectSettingsPage, settingsActive]
   )
   const handleResetSidebarWidth = React.useCallback((): void => {
     if (!resize) return
@@ -180,28 +200,18 @@ function AppSidebar({
   )
   const flatSearchResults = React.useMemo<SettingsSearchResult[]>(
     () => [
-      ...searchMatches.pages.map((item) => ({
-        kind: 'page' as const,
-        id: `page:${item.page}`,
-        page: item.page,
-        label: item.label,
-        Icon: item.Icon
-      })),
-      ...searchMatches.deepHits.map((hit) => ({
-        kind: 'hit' as const,
-        id: `hit:${hit.id}`,
-        page: hit.page,
-        anchor: hit.anchor,
-        title: hit.title,
-        pageLabel: pageLabelById.get(hit.page) ?? hit.page
-      }))
+      ...searchMatches.pages.map(({ page }) => ({ page })),
+      ...searchMatches.deepHits.map((hit) => ({ page: hit.page, hit }))
     ],
     [searchMatches]
   )
   const [prevFilter, setPrevFilter] = React.useState(filter)
   if (prevFilter !== filter) {
     setPrevFilter(filter)
-    setActiveResultIndex(0)
+    const exact = flatSearchResults.findIndex(
+      ({ hit }) => hit?.title.toLowerCase() === trimmedFilter.toLowerCase()
+    )
+    setActiveResultIndex(Math.max(0, exact))
   }
   const boundedResultIndex =
     flatSearchResults.length > 0 ? Math.min(activeResultIndex, flatSearchResults.length - 1) : 0
@@ -400,6 +410,7 @@ function AppSidebar({
               onFilterChange={setFilter}
               onSelectSettings={selectSettings}
               resultItemRefs={resultItemRefs}
+              resultsId={settingsResultsId}
               settingsSearchInputRef={settingsSearchInputRef}
             />
           ) : null}
@@ -415,6 +426,7 @@ function AppSidebar({
                 onSelectSettings={selectSettings}
                 onToggleShowMore={() => setShowMore((current) => !current)}
                 resultItemRefs={resultItemRefs}
+                resultsId={settingsResultsId}
                 searchMatches={searchMatches}
                 settingsPage={settingsPage}
                 showMore={showMore}
@@ -423,6 +435,7 @@ function AppSidebar({
               <ConversationNavigation
                 awaitingApprovalIds={awaitingApprovalIds}
                 compactingConversationIds={compactingConversationIds}
+                deletions={deletions}
                 expandedListIds={expandedListIds}
                 groups={groups}
                 isLoading={isLoading}
@@ -434,7 +447,7 @@ function AppSidebar({
                 onToggleExpandedList={handleToggleExpandedList}
                 onToggleGroup={handleToggleGroup}
                 shortcutIndexes={shortcutIndexes}
-                onDeleteConversation={onDeleteConversation}
+                onDeleteConversation={confirmDelete}
                 onRenameConversation={onRenameConversation}
                 onSelectConversation={handleConversationSelection}
                 onSelectProject={onSelectProject}
@@ -475,7 +488,11 @@ function AppSidebar({
 
       {toolbarPortalTarget ? createPortal(toolbar, toolbarPortalTarget) : toolbar}
       <SidebarCommandDialog
-        conversations={conversations}
+        conversations={
+          deletions.size
+            ? conversations.filter(({ id }) => !deletions.get(id)?.pending)
+            : conversations
+        }
         onNewChat={onNewChat}
         onOpenChange={handleSearchOpenChange}
         onOpenSettings={onOpenSettings}

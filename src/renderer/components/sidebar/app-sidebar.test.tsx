@@ -1,7 +1,7 @@
 import { SidebarProvider } from '@mico/ui'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { Conversation } from '@renderer/types/chat'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -632,7 +632,7 @@ describe('AppSidebar', () => {
     const more = screen.getByRole('button', { name: 'More settings' })
     expect(more).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('button', { name: 'Network' })).not.toBeInTheDocument()
-    const search = screen.getByRole('textbox', { name: 'Search settings' })
+    const search = screen.getByRole('combobox', { name: 'Search settings' })
     await user.type(search, 'timeout{Enter}')
     expect(onSelectSettingsPage).toHaveBeenCalledWith('network')
     expect(search).toHaveValue('timeout')
@@ -674,7 +674,7 @@ describe('AppSidebar', () => {
       await user.click(screen.getByRole('option', { name: label }))
 
       expect(onSelectSettingsPage).toHaveBeenCalledWith(page)
-      expect(onOpenSettings).toHaveBeenCalledOnce()
+      expect(onOpenSettings).not.toHaveBeenCalled()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     }
   )
@@ -862,29 +862,113 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('button', { name: 'Hooks' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('user focuses settings search with Cmd+F and navigates deep hits when pressing arrows and Enter, then page and anchor open', async () => {
+  it('user enters an exact setting title when a page also matches, then Enter opens that setting', async () => {
     const user = userEvent.setup()
     const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
-    const onSelectSettingsAnchor = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsAnchor']>>()
+    renderSidebar({ settingsActive: true, onSelectSettingsPage })
+    const search = screen.getByRole('combobox', { name: 'Search settings' })
+    await user.type(search, 'prompt cache retention{Enter}')
+    expect(screen.getByRole('option', { name: 'Chat' })).toHaveAttribute('aria-selected', 'false')
+    expect(onSelectSettingsPage).toHaveBeenCalledWith(
+      'chat',
+      expect.objectContaining({ id: 'chat-cache-retention' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Clear settings search' }))
+    expect(search).toHaveFocus()
+    expect(search).not.toHaveAttribute('aria-activedescendant')
+  })
+
+  it('user navigates settings search when composing text, then only a committed choice opens', async () => {
+    const user = userEvent.setup()
+    const onSelectSettingsPage = vi.fn<NonNullable<AppSidebarProps['onSelectSettingsPage']>>()
+    const onBackFromSettings = vi.fn<() => void>()
     renderSidebar({
       settingsActive: true,
       settingsPage: 'general',
       onSelectSettingsPage,
-      onSelectSettingsAnchor
+      onBackFromSettings
     })
 
     fireEvent.keyDown(window, { key: 'f', metaKey: true })
-    const search = screen.getByRole('textbox', { name: 'Search settings' })
+    const search = screen.getByRole('combobox', { name: 'Search settings' })
     expect(search).toHaveFocus()
 
     await user.type(search, 'auto-compaction')
-    expect(screen.getByText('Auto-compaction threshold')).toBeVisible()
+    const match = screen.getByRole('option', { name: /Auto-compaction threshold/ })
+    fireEvent.keyDown(search, { key: 'ArrowDown', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+    expect(onSelectSettingsPage).not.toHaveBeenCalled()
+    expect(search).toHaveValue('auto-compaction')
 
-    await user.keyboard('{ArrowDown}{Enter}')
-    expect(onSelectSettingsPage).toHaveBeenCalledWith('chat')
-    expect(onSelectSettingsAnchor).toHaveBeenCalledWith('settings-chat-context')
+    await user.keyboard('{ArrowDown}')
+    expect(match).toHaveAttribute('aria-selected', 'true')
+    expect(search).toHaveAttribute('aria-activedescendant', match.id)
+    await user.keyboard('{Enter}')
+    expect(onSelectSettingsPage).toHaveBeenCalledWith(
+      'chat',
+      expect.objectContaining({ id: 'chat-compaction', anchor: 'settings-chat-context' })
+    )
 
     await user.keyboard('{Escape}')
     expect(search).toHaveValue('')
+    expect(onBackFromSettings).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(onBackFromSettings).toHaveBeenCalledOnce()
   })
+
+  it.each([false, true])(
+    'user leaves when deleting with reduced motion=%s, then can retry on return',
+    async (reducedMotion) => {
+      // jsdom does not expose the OS motion preference or deliver CSS animation events.
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        addEventListener: vi.fn<MediaQueryList['addEventListener']>(),
+        removeEventListener: vi.fn<MediaQueryList['removeEventListener']>()
+      }))
+      const user = userEvent.setup()
+      const pending = Promise.withResolvers<void>()
+      const remove = vi
+        .fn<AppSidebarProps['onDeleteConversation']>()
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValue(undefined)
+      const view = (settingsActive: boolean) => (
+        <SidebarProvider>
+          <AppSidebar
+            {...sidebarProps}
+            settingsActive={settingsActive}
+            onDeleteConversation={remove}
+          />
+        </SidebarProvider>
+      )
+      const { rerender } = render(view(false))
+      const requestDelete = async (): Promise<void> => {
+        fireEvent.contextMenu(screen.getByRole('button', { name: 'First conversation' }))
+        await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+      }
+      const confirm = async (): Promise<void> => {
+        await requestDelete()
+        await user.click(
+          within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete chat' })
+        )
+      }
+      await requestDelete()
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(remove).not.toHaveBeenCalled()
+      await confirm()
+      expect(screen.getByRole('status', { name: 'Deleting chat' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'First conversation' })).toBeDisabled()
+      rerender(view(true))
+      expect(remove).toHaveBeenCalledOnce()
+      expect(remove).toHaveBeenCalledWith('conversation-1')
+      await act(async () => pending.reject(new Error('Delete failed. Try again.')))
+      rerender(view(false))
+      expect(screen.getByRole('alert')).toHaveTextContent('Delete failed. Try again.')
+      expect(screen.getByRole('button', { name: 'First conversation' })).toBeEnabled()
+      await confirm()
+      expect(remove).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    }
+  )
 })

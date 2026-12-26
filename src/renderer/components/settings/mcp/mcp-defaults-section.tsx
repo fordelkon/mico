@@ -24,6 +24,7 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
   return (
     <div data-settings-anchor="settings-mcp-defaults" id="settings-mcp-defaults">
       <SettingsAdvancedDisclosure
+        revealFor={['mcp-defaults']}
         customizedCount={customizedCount}
         onReset={() => {
           void patch({ mcp: DEFAULT_MCP_POLICY })
@@ -50,6 +51,7 @@ function GlobalMcpDefaults(): React.JSX.Element | null {
         <SettingsRow
           help="Default timeout for discovery and tool calls unless overridden per server (5–120 sec)."
           htmlFor={timeoutId}
+          searchHit="mcp-defaults"
           title="Default request timeout"
         >
           <SettingsNumberInput

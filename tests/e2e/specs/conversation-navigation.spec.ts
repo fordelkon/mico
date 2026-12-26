@@ -124,7 +124,7 @@ test('user selects a sidebar project when leaving a conversation, then its empty
   await sendUserMessage(app.window, 'A project conversation')
   const row = sidebar.locator('.conversation-row').first()
   await expect(row.locator('.conversation-row__title')).toHaveText('E2E conversation')
-  await row.hover()
+  await expect(row.locator('.conversation-row__actions')).toHaveCSS('pointer-events', 'auto')
   await row.getByRole('button', { name: 'More actions' }).click()
   await app.window.getByRole('menuitem', { name: 'Rename', exact: true }).click()
   await app.window.getByLabel('Conversation title').fill('Project conversation')

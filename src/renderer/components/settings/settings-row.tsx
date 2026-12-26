@@ -1,6 +1,7 @@
 import { IconTooltipButton } from '@mico/ui'
 import { RotateCcwIcon } from 'lucide-react'
 import type * as React from 'react'
+import type { SettingsDeepHit } from './settings-catalog'
 import { SettingsHelpTip } from './settings-shell'
 
 function joinClasses(...parts: Array<string | false | undefined>): string {
@@ -11,6 +12,7 @@ const INTERACTIVE_ROW_TARGET_SELECTOR =
   'button, input, select, textarea, a, label, [role="switch"], [role="combobox"], [role="slider"], [role="button"], [role="checkbox"], [role="radio"], [role="spinbutton"], [contenteditable="true"]'
 
 interface SettingsRowProps {
+  searchHit?: SettingsDeepHit['id']
   title: React.ReactNode
   tooltip?: React.ReactNode
   tooltipLabel?: string
@@ -27,6 +29,7 @@ interface SettingsRowProps {
 }
 
 function SettingsRow({
+  searchHit,
   title,
   tooltip,
   tooltipLabel,
@@ -120,7 +123,10 @@ function SettingsRow({
           </div>
         ) : null}
       </div>
-      <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2">
+      <div
+        className="flex min-w-0 max-w-full shrink-0 items-center gap-2"
+        data-settings-hit={searchHit}
+      >
         {onReset ? (
           <IconTooltipButton
             className="size-6 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3"

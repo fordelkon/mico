@@ -1,14 +1,14 @@
 import type { SettingsPage } from './settings-catalog'
 
-interface SettingsDeepHit {
+interface SettingsHitDefinition {
   id: string
   title: string
   page: SettingsPage
-  anchor?: string
+  anchor: string
   keywords: string
 }
 
-const settingsDeepHits: readonly SettingsDeepHit[] = [
+const settingsDeepHits = [
   // General
   {
     id: 'general-titles',
@@ -271,7 +271,7 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     id: 'mcp-marketplace',
     title: 'MCP Marketplace & presets',
     page: 'mcp',
-    anchor: 'settings-mcp-servers',
+    anchor: 'settings-mcp-marketplace',
     keywords: 'marketplace presets install server templates catalog'
   },
   {
@@ -409,6 +409,8 @@ const settingsDeepHits: readonly SettingsDeepHit[] = [
     anchor: 'settings-about-version',
     keywords: 'version electron chromium node platform sandbox seatbelt bubblewrap license'
   }
-]
+] as const satisfies readonly SettingsHitDefinition[]
+
+type SettingsDeepHit = (typeof settingsDeepHits)[number]
 
 export { type SettingsDeepHit, settingsDeepHits }

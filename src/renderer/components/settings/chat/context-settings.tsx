@@ -112,6 +112,7 @@ function ContextSettings(): React.JSX.Element {
             onChange={(compactionModel) => void patch({ compactionModel })}
           />
           <SettingsAdvancedDisclosure
+            revealFor={['chat-cache-retention', 'chat-input-budget']}
             title="Advanced context & caching"
             customizedCount={advancedCustomizedCount}
             resetDisabled={saving}
@@ -125,6 +126,7 @@ function ContextSettings(): React.JSX.Element {
           >
             <SettingsRow
               help="Reuses stable prompt prefixes across turns to reduce latency and input cost."
+              searchHit="chat-cache-retention"
               title="Prompt cache retention"
               tooltip="Short keeps cache for 5 minutes; Long keeps cache for 1 hour on Anthropic and 24 hours on OpenAI Responses."
             >
@@ -144,6 +146,7 @@ function ContextSettings(): React.JSX.Element {
             <SettingsRow
               help="Optional ceiling below the model window. Leave blank for automatic limits."
               htmlFor="context-input-budget-cap"
+              searchHit="chat-input-budget"
               title="Input token limit"
               tooltip="Accepts 4,096 to 2,000,000 tokens."
             >

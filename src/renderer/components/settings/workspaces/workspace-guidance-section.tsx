@@ -99,6 +99,7 @@ function WorkspaceGuidanceSection({
           </SettingsRow>
           {projects.length > 0 ? (
             <SettingsAdvancedDisclosure
+              revealFor={['workspaces-guidance']}
               customizedCount={perProjectOverrides}
               onReset={() => {
                 void onPatch((current) => ({

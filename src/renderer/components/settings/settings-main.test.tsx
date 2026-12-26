@@ -1,12 +1,14 @@
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary as PersistedProviderLibrary } from '@shared/data/schemas/provider'
-import type { ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
+import type { PreferencesAPI, ProvidersAPI, WindowControlsAPI } from '@shared/ipc/contracts'
+import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { settingsDeepHits } from './settings-catalog'
 import { SettingsMain } from './settings-main'
 
 type CustomProvider = PersistedProviderLibrary['customProviders'][number]
@@ -142,6 +144,66 @@ beforeEach(() => {
 })
 
 describe('SettingsMain', () => {
+  it('user picks another field when preferences are loading, then only the last field gets focus', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<PreferencesAPI['get']>>>()
+    const preferences = PreferencesSchema.parse({
+      desktop: {},
+      skills: {},
+      agents: {},
+      workspace: {}
+    })
+    stubWindowApi({
+      providers: providerApi,
+      windowControls: windowControlsApi,
+      preferences: { get: () => pending.promise, onChange: () => () => undefined }
+    })
+    const consumed = vi.fn<() => void>()
+    const view = (id: string) => (
+      <ProviderLibraryProvider>
+        <SettingsMain
+          page="chat"
+          target={settingsDeepHits.find((hit) => hit.id === id)}
+          onAnchorConsumed={consumed}
+        />
+      </ProviderLibraryProvider>
+    )
+    const { rerender } = render(view('chat-cache-retention'))
+    await screen.findByText('Loading compaction settings')
+    rerender(view('chat-input-budget'))
+    expect(consumed).not.toHaveBeenCalled()
+    await act(async () => pending.resolve(preferences))
+    const budget = await screen.findByRole('spinbutton', { name: 'Input token limit in tokens' })
+    expect(budget).toHaveFocus()
+    expect(consumed).toHaveBeenCalledOnce()
+    rerender(view('chat-cache-retention'))
+    expect(screen.getByRole('button', { name: 'Short' })).toHaveFocus()
+  })
+
+  it('user searches for unavailable profiles when delegation is off, then the switch stays off and receives focus', async () => {
+    const preferences = PreferencesSchema.parse({
+      desktop: {},
+      skills: {},
+      agents: { research: { enabled: false } },
+      workspace: {}
+    })
+    stubWindowApi({
+      providers: providerApi,
+      windowControls: windowControlsApi,
+      preferences: { get: async () => preferences, onChange: () => () => undefined }
+    })
+    render(
+      <ProviderLibraryProvider>
+        <SettingsMain
+          page="agents"
+          target={settingsDeepHits.find((hit) => hit.id === 'agents-profiles')}
+        />
+      </ProviderLibraryProvider>
+    )
+    const toggle = await screen.findByRole('switch', { name: 'Enable delegation' })
+    expect(toggle).toHaveFocus()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+  })
+
   it('user edits during a slow save when closing, then the latest field value is persisted', async () => {
     persistedLibrary = {
       ...persistedLibrary,
@@ -881,6 +943,46 @@ describe('SettingsMain', () => {
     expect(screen.getByRole('searchbox', { name: 'Search providers' })).toHaveValue('Example')
   })
 
+  it('user selects a collapsed field twice when staying on one page, then the field reopens and receives focus', async () => {
+    const user = userEvent.setup()
+    const target = settingsDeepHits.find((hit) => hit.id === 'providers-headers')
+    const view = (selected: boolean) => (
+      <ProviderLibraryProvider>
+        <SettingsMain page="providers" target={selected ? target : null} />
+      </ProviderLibraryProvider>
+    )
+    const { rerender } = render(view(true))
+    await waitForOllama()
+    expect(await screen.findByLabelText('Custom headers')).toHaveFocus()
+    rerender(view(false))
+    await user.click(screen.getByRole('button', { name: /Custom headers & secrets/ }))
+    expect(screen.queryByLabelText('Custom headers')).not.toBeInTheDocument()
+    rerender(view(true))
+    expect(await screen.findByLabelText('Custom headers')).toHaveFocus()
+  })
+
+  it('user resumes editing when a search result loads late, then it cannot steal focus', async () => {
+    const pending = Promise.withResolvers<PersistedProviderLibrary>()
+    providerApi.getLibrary.mockReturnValueOnce(pending.promise)
+    const onAnchorConsumed = vi.fn<() => void>()
+    render(
+      <ProviderLibraryProvider>
+        <input aria-label="New search" />
+        <SettingsMain
+          onAnchorConsumed={onAnchorConsumed}
+          page="providers"
+          target={settingsDeepHits.find((hit) => hit.id === 'providers-headers')}
+        />
+      </ProviderLibraryProvider>
+    )
+    const search = screen.getByLabelText('New search')
+    await userEvent.setup().click(search)
+    expect(onAnchorConsumed).toHaveBeenCalledOnce()
+    await act(async () => pending.resolve(persistedLibrary))
+    await waitForOllama()
+    expect(search).toHaveFocus()
+  })
+
   it('user jumps to a deep settings anchor when SettingsMain opens that page, then the target card scrolls and highlights', async () => {
     const scrollIntoView = vi
       .spyOn(HTMLElement.prototype, 'scrollIntoView')
@@ -890,7 +992,7 @@ describe('SettingsMain', () => {
     try {
       render(
         <SettingsMain
-          anchorId="settings-appearance-code"
+          target={settingsDeepHits.find((hit) => hit.id === 'appearance-code')}
           onAnchorConsumed={onAnchorConsumed}
           page="appearance"
         />
@@ -901,6 +1003,7 @@ describe('SettingsMain', () => {
         const target = document.querySelector('[data-settings-anchor="settings-appearance-code"]')
         expect(target).not.toBeNull()
         expect(target).toHaveAttribute('data-anchor-highlight', 'true')
+        expect(target).toHaveFocus()
         expect(scrollIntoView).toHaveBeenCalled()
         expect(onAnchorConsumed).toHaveBeenCalledOnce()
       })

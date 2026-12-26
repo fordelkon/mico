@@ -3,9 +3,7 @@
 }
 
 .conversation-row[data-deleting="true"] {
-  overflow: hidden;
   pointer-events: none;
-  animation: conversation-row-delete 180ms var(--ll-ease-out) both;
 }
 
 .conversation-row__actions {
@@ -63,12 +61,16 @@
   box-shadow: var(--shadow-hairline);
 }
 
-.conversation-row:hover .conversation-row__meta,
-.conversation-row:focus-within .conversation-row__meta,
+/* Keep the current chat's menu reachable if a refresh moves the row under the pointer. */
+.conversation-row:not([data-deleting], [data-responding]):has([aria-current="page"])
+  .conversation-row__meta,
+.conversation-row:not([data-deleting]):hover .conversation-row__meta,
+.conversation-row:not([data-deleting]):focus-within .conversation-row__meta,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__meta {
   opacity: 0;
 }
 
+.conversation-row:not([data-responding]):has([aria-current="page"]) .conversation-row__actions,
 .conversation-row:hover .conversation-row__actions,
 .conversation-row:focus-within .conversation-row__actions,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__actions {
@@ -76,23 +78,7 @@
   pointer-events: auto;
 }
 
-@keyframes conversation-row-delete {
-  from {
-    max-height: 40px;
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  to {
-    max-height: 0;
-    margin-block: 0;
-    opacity: 0;
-    transform: scale(0.98);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .conversation-row[data-deleting="true"],
   .conversation-row__actions,
   .conversation-row__meta {
     transition: none;

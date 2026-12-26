@@ -161,6 +161,7 @@ function ChatSettings(): React.JSX.Element {
         </SettingsRow>
 
         <SettingsAdvancedDisclosure
+          revealFor={['chat-responses']}
           title="Agent activity"
           customizedCount={activityCustomizedCount}
           onReset={() =>

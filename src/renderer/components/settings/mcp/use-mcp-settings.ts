@@ -7,6 +7,7 @@ import type {
 } from '@shared/ipc/schemas/mcp'
 import * as React from 'react'
 
+import { useSettingsSearchState } from '../settings-search-target'
 import { countSelectedTools } from './mcp-helpers'
 import { MAX_MCP_ALLOWED_TOOLS } from './mcp-validation'
 import { useMcpMarketplace, useMcpServers } from './use-mcp-servers'
@@ -19,10 +20,13 @@ function useMcpSettings() {
   const marketplace = useMcpMarketplace()
   const { value: policy } = usePreferences('agents')
   const includeOnline = policy?.mcp.includeOnline ?? false
-  const [activeTab, setActiveTab] = React.useState<'installed' | 'marketplace'>('installed')
+  const [editing, setEditing] = React.useState<McpSavedServer>()
+  const [activeTab, setActiveTab] = useSettingsSearchState<'installed' | 'marketplace'>(
+    'installed',
+    (id) => (!editing && id === 'mcp-marketplace' ? 'marketplace' : undefined)
+  )
   const requestedOnline = React.useRef<boolean | undefined>(undefined)
   const [installPreset, setInstallPreset] = React.useState<McpMarketplaceServer | null>(null)
-  const [editing, setEditing] = React.useState<McpSavedServer>()
   const [importQueue, setImportQueue] = React.useState<McpServer[]>([])
   const [importTotal, setImportTotal] = React.useState(0)
   const [serverToRemove, setServerToRemove] = React.useState<McpSavedServer | null>(null)
@@ -32,7 +36,7 @@ function useMcpSettings() {
 
   const openMarketplaceTab = React.useCallback((): void => {
     setActiveTab('marketplace')
-  }, [])
+  }, [setActiveTab])
 
   const { load: loadMarketplace } = marketplace
   React.useEffect(() => {

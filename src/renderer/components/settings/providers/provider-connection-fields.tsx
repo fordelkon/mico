@@ -166,6 +166,7 @@ function ProviderConnectionFields({
             aria-describedby={fieldErrors.baseUrl ? `${providerId}-base-url-error` : undefined}
             aria-invalid={fieldErrors.baseUrl ? true : undefined}
             className="font-mono"
+            data-settings-hit="providers-api-keys"
             id={`${providerId}-base-url`}
             ink={false}
             onBlur={onBaseUrlBlur}
@@ -376,6 +377,7 @@ function ProviderConnectionFields({
 
       <div className="border-t border-border-hairline">
         <SettingsAdvancedDisclosure
+          revealFor={['providers-headers']}
           contentClassName="space-y-3 p-4"
           customizedCount={headerCustomizedCount}
           onReset={onResetHeaders}
@@ -391,8 +393,10 @@ function ProviderConnectionFields({
               />
             </div>
             <Textarea
+              aria-describedby={fieldErrors.headers ? `${providerId}-headers-error` : undefined}
               aria-invalid={Boolean(fieldErrors.headers) || undefined}
               className="min-h-24 font-mono text-xs"
+              data-settings-hit="providers-headers"
               id={`${providerId}-headers`}
               ink={false}
               onBlur={onHeadersBlur}
@@ -401,7 +405,9 @@ function ProviderConnectionFields({
               spellCheck={false}
               value={headersText}
             />
-            <FieldError ink={false}>{fieldErrors.headers}</FieldError>
+            <FieldError id={`${providerId}-headers-error`} ink={false}>
+              {fieldErrors.headers}
+            </FieldError>
           </Field>
           <SecretHeadersEditor
             onChange={onSecretHeadersChange}

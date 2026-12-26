@@ -2,7 +2,8 @@ import type { ContextMeasurement } from '@mico/protocol'
 import * as React from 'react'
 
 import { ProvidersSettings } from './providers/providers-settings'
-import type { SettingsPage } from './settings-catalog'
+import type { SettingsDeepHit, SettingsPage } from './settings-catalog'
+import { SettingsSearchTarget } from './settings-search-target'
 import { SettingsPageSkeleton } from './settings-shell'
 
 const SettingsNavigationContext = React.createContext<((page: SettingsPage) => void) | undefined>(
@@ -158,17 +159,9 @@ function renderSettingsPage(
 
 const ANCHOR_PULSE_DURATION_MS = 1400
 
-function findAnchorElement(root: HTMLElement, anchorId: string): HTMLElement | null {
-  const candidates = root.querySelectorAll<HTMLElement>('[data-settings-anchor]')
-  for (const element of candidates) {
-    if (element.dataset.settingsAnchor === anchorId) return element
-  }
-  return null
-}
-
 function SettingsMain({
   page = 'providers',
-  anchorId,
+  target,
   onAnchorConsumed,
   initialProjectId,
   contextMeasurement,
@@ -177,7 +170,7 @@ function SettingsMain({
   onOpenSession
 }: {
   page?: SettingsPage
-  anchorId?: string | null
+  target?: SettingsDeepHit | null
   onAnchorConsumed?: () => void
   initialProjectId?: string
   contextMeasurement?: ContextMeasurement
@@ -189,90 +182,95 @@ function SettingsMain({
   const highlightedElRef = React.useRef<HTMLElement | null>(null)
   const pulseTimerRef = React.useRef<number | undefined>(undefined)
 
-  React.useEffect(() => {
+  const request = target?.page === page ? target : null
+
+  React.useLayoutEffect(() => {
     return () => {
-      if (pulseTimerRef.current !== undefined) {
-        window.clearTimeout(pulseTimerRef.current)
-      }
+      window.clearTimeout(pulseTimerRef.current)
       highlightedElRef.current?.removeAttribute('data-anchor-highlight')
+      highlightedElRef.current = null
     }
-  }, [])
+  }, [page])
 
-  React.useEffect(() => {
-    if (!anchorId) return
+  React.useLayoutEffect(() => {
     const root = containerRef.current
-    if (!root) return
+    if (!request || !root) return
 
-    let disposed = false
-    let observer: MutationObserver | undefined
-    let rafId: number | undefined
-
-    const focusTarget = (target: HTMLElement): void => {
-      if (disposed) return
-      disposed = true
-      observer?.disconnect()
-      if (rafId !== undefined) window.cancelAnimationFrame(rafId)
-
-      if (pulseTimerRef.current !== undefined) {
-        window.clearTimeout(pulseTimerRef.current)
-      }
-      highlightedElRef.current?.removeAttribute('data-anchor-highlight')
-
-      const prefersReducedMotion =
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-      target.scrollIntoView?.({
-        behavior: prefersReducedMotion ? 'auto' : 'smooth',
-        block: 'center'
-      })
-      target.setAttribute('data-anchor-highlight', 'true')
-      highlightedElRef.current = target
-      pulseTimerRef.current = window.setTimeout(() => {
-        if (highlightedElRef.current === target) {
-          target.removeAttribute('data-anchor-highlight')
-          highlightedElRef.current = null
-        }
-        pulseTimerRef.current = undefined
-      }, ANCHOR_PULSE_DURATION_MS)
+    let pending = true
+    const observer = new MutationObserver(locate)
+    const dispose = (): void => {
+      pending = false
+      observer.disconnect()
+      document.removeEventListener('pointerdown', consume, true)
+      document.removeEventListener('keydown', consume, true)
+      document.removeEventListener('wheel', consume, true)
+    }
+    const consume = (): void => {
+      if (!pending) return
+      dispose()
       onAnchorConsumed?.()
     }
 
-    const tryLocate = (): boolean => {
-      const target = findAnchorElement(root, anchorId)
-      if (!target) return false
-      focusTarget(target)
-      return true
+    function locate(): void {
+      if (!pending || !root || !request) return
+      const section =
+        root.querySelector<HTMLElement>(`[data-settings-anchor="${request.anchor}"]`) ??
+        root.querySelector<HTMLElement>(`[data-settings-fallback="${request.id}"]`)
+      if (
+        !section ||
+        section.closest('[hidden]') ||
+        section.querySelector('[data-slot="skeleton"]')
+      )
+        return
+
+      const match = section.querySelector<HTMLElement>(`[data-settings-hit="${request.id}"]`)
+      const field = match?.matches('input:enabled, textarea:enabled, button:enabled')
+        ? match
+        : (match?.querySelector<HTMLElement>(
+            'input:enabled, textarea:enabled, [aria-pressed="true"]:enabled, [role="switch"]:enabled'
+          ) ?? match?.querySelector<HTMLElement>('button[aria-haspopup]:enabled'))
+      const destination = field ?? section
+      if (!field && section.tabIndex < 0 && !section.hasAttribute('tabindex')) section.tabIndex = -1
+      destination.focus({ preventScroll: true })
+      destination.scrollIntoView?.({ behavior: 'instant', block: field ? 'center' : 'start' })
+
+      window.clearTimeout(pulseTimerRef.current)
+      highlightedElRef.current?.removeAttribute('data-anchor-highlight')
+      section.setAttribute('data-anchor-highlight', 'true')
+      highlightedElRef.current = section
+      pulseTimerRef.current = window.setTimeout(() => {
+        section.removeAttribute('data-anchor-highlight')
+        highlightedElRef.current = null
+      }, ANCHOR_PULSE_DURATION_MS)
+      consume()
     }
 
-    if (!tryLocate()) {
-      observer = new MutationObserver(() => {
-        tryLocate()
-      })
-      observer.observe(root, { childList: true, subtree: true })
-      rafId = window.requestAnimationFrame(() => {
-        tryLocate()
-      })
+    locate()
+    if (pending) {
+      // A lazy page or preference load must not pull focus back after the user moves on.
+      observer.observe(root, { childList: true, subtree: true, attributeFilter: ['hidden'] })
+      document.addEventListener('pointerdown', consume, true)
+      document.addEventListener('keydown', consume, true)
+      document.addEventListener('wheel', consume, true)
     }
-
-    return () => {
-      disposed = true
-      observer?.disconnect()
-      if (rafId !== undefined) window.cancelAnimationFrame(rafId)
-    }
-  }, [anchorId, onAnchorConsumed, page])
+    return dispose
+  }, [request, onAnchorConsumed])
 
   return (
     <SettingsNavigationContext.Provider value={onNavigatePage}>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden" ref={containerRef}>
-        <React.Suspense fallback={<SettingsPageFallback />}>
-          {renderSettingsPage(
-            page,
-            initialProjectId,
-            contextMeasurement,
-            activeConversationId,
-            onOpenSession
-          )}
-        </React.Suspense>
-      </div>
+      <SettingsSearchTarget.Provider value={request}>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden" ref={containerRef}>
+          <React.Suspense fallback={<SettingsPageFallback />}>
+            {renderSettingsPage(
+              page,
+              initialProjectId,
+              contextMeasurement,
+              activeConversationId,
+              onOpenSession
+            )}
+          </React.Suspense>
+        </div>
+      </SettingsSearchTarget.Provider>
     </SettingsNavigationContext.Provider>
   )
 }

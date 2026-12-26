@@ -49,7 +49,10 @@ type ConversationGroup = {
   conversations: Conversation[]
 }
 
+type ConversationDeletion = { pending: true; error?: never } | { pending: false; error: string }
+
 type ConversationNavigationProps = {
+  deletions: ReadonlyMap<string, ConversationDeletion>
   awaitingApprovalIds?: ReadonlySet<string>
   // Compaction lives in the chat area; the sidebar only receives which
   // conversations have a pending summary so deletion can stay protected.
@@ -133,6 +136,7 @@ function groupSidebarConversations(
 }
 
 type ConversationListProps = {
+  deletions: ReadonlyMap<string, ConversationDeletion>
   awaitingApprovalIds?: ReadonlySet<string>
   compactingConversationIds?: ReadonlySet<string>
   conversations: Conversation[]
@@ -142,9 +146,8 @@ type ConversationListProps = {
   expanded?: boolean
   now: number
   onToggleExpanded?: () => void
-  onDeleteConversation: (id: string) => Promise<void>
   onRenameConversation: (id: string, title: string) => Promise<void>
-  onRequestDelete: (conversation: Conversation, confirm: () => void) => void
+  onRequestDelete: (conversation: Conversation) => void
   onSelectConversation: (id: string, options?: { focusComposer?: boolean }) => void
   shortcutIndexes: ReadonlyMap<string, number>
 }
@@ -159,7 +162,7 @@ function ConversationList({
   expanded: controlledExpanded,
   now,
   onToggleExpanded,
-  onDeleteConversation,
+  deletions,
   onRenameConversation,
   onRequestDelete,
   onSelectConversation,
@@ -192,7 +195,8 @@ function ConversationList({
           now={now}
           shortcutNumber={commandKeyPressed ? shortcutIndexes.get(conversation.id) : undefined}
           selected={conversation.id === activeConversationId}
-          onDeleteConversation={onDeleteConversation}
+          deleting={deletions.get(conversation.id)?.pending}
+          deleteError={deletions.get(conversation.id)?.error}
           onRenameConversation={onRenameConversation}
           onRequestDelete={onRequestDelete}
           onSelectConversation={onSelectConversation}
@@ -305,6 +309,7 @@ function ConversationNavigation({
   expandedListIds,
   groups,
   isLoading = false,
+  onDeleteConversation,
   recent,
   isGroupOpen,
   onToggleExpandedList,
@@ -317,17 +322,7 @@ function ConversationNavigation({
     const timer = window.setInterval(() => setNow(Date.now()), RELATIVE_TIME_REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [])
-  const [pendingDelete, setPendingDelete] = React.useState<{
-    conversation: Conversation
-    confirm: () => void
-  } | null>(null)
-
-  const handleRequestDelete = React.useCallback(
-    (conversation: Conversation, confirm: () => void): void => {
-      setPendingDelete({ conversation, confirm })
-    },
-    []
-  )
+  const [pendingDelete, setPendingDelete] = React.useState<Conversation | null>(null)
 
   return (
     <>
@@ -343,7 +338,7 @@ function ConversationNavigation({
           expanded={expandedListIds?.has(group.id)}
           group={group}
           now={now}
-          onRequestDelete={handleRequestDelete}
+          onRequestDelete={setPendingDelete}
           onSelectProject={onSelectProject}
           onToggle={() => onToggleGroup(group)}
           onToggleExpanded={onToggleExpandedList ? () => onToggleExpandedList(group.id) : undefined}
@@ -365,7 +360,7 @@ function ConversationNavigation({
             conversations={recent}
             expanded={expandedListIds?.has('recent')}
             now={now}
-            onRequestDelete={handleRequestDelete}
+            onRequestDelete={setPendingDelete}
             onToggleExpanded={
               onToggleExpandedList ? () => onToggleExpandedList('recent') : undefined
             }
@@ -385,11 +380,11 @@ function ConversationNavigation({
         <p className="px-4 py-6 text-xs text-text-tertiary">No chats yet</p>
       )}
       <DeleteChatDialog
-        chatTitle={pendingDelete?.conversation.title}
+        chatTitle={pendingDelete?.title}
         onConfirm={() => {
           const target = pendingDelete
           setPendingDelete(null)
-          target?.confirm()
+          if (target) void onDeleteConversation(target.id)
         }}
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null)
@@ -401,6 +396,7 @@ function ConversationNavigation({
 }
 
 export {
+  type ConversationDeletion,
   type ConversationGroup,
   ConversationNavigation,
   getVisibleConversations,

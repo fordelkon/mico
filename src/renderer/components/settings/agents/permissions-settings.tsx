@@ -473,6 +473,7 @@ function PermissionsSettings(): React.JSX.Element {
               title="Model review"
             >
               <SettingsAdvancedDisclosure
+                revealFor={['permissions-classifier']}
                 title="Models, rules and limits"
                 defaultOpen={false}
                 customizedCount={reviewChangeCount(classifier)}

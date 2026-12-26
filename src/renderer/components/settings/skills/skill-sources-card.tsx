@@ -23,6 +23,7 @@ import {
   settingsRowListClass
 } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
+import { useSettingsSearchState } from '../settings-search-target'
 import { SettingsSectionCard } from '../settings-shell'
 import { sourceLabels, sourceShortLabels } from './skill-presentation'
 
@@ -245,6 +246,9 @@ function SkillSourcesCard({
   onToggle,
   onOpenFolder
 }: SkillSourcesCardProps): React.JSX.Element {
+  const [open, setOpen] = useSettingsSearchState<boolean>(false, (id) =>
+    id === 'skills-discovery' ? true : undefined
+  )
   const workspaceSourceInfos = sourceInfos.filter((item) => item.scope === 'project')
   const userSourceInfos = sourceInfos.filter((item) => item.scope === 'user')
   const activeFolderCount = sourceInfos.filter((item) => item.skillCount > 0).length
@@ -255,9 +259,10 @@ function SkillSourcesCard({
       contentClassName="overflow-hidden"
       padded={false}
     >
-      <Collapsible className="px-4 py-3">
+      <Collapsible className="px-4 py-3" open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger asChild>
           <button
+            data-settings-hit="skills-discovery"
             className="flex w-full cursor-pointer items-center gap-2 rounded-md text-left text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
             type="button"
           >

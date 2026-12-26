@@ -13,6 +13,7 @@ import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react'
 import * as React from 'react'
 import {
   primarySettings,
+  type SettingsDeepHit,
   type SettingsPage,
   searchSettings,
   settingsItems
@@ -22,24 +23,10 @@ const pageLabelById = new Map<SettingsPage, string>(
   settingsItems.map((item) => [item.page, item.label])
 )
 
-type SettingsSearchResult =
-  | {
-      kind: 'page'
-      id: string
-      page: SettingsPage
-      label: string
-      Icon: (typeof settingsItems)[number]['Icon']
-    }
-  | {
-      kind: 'hit'
-      id: string
-      page: SettingsPage
-      anchor?: string
-      title: string
-      pageLabel: string
-    }
+type SettingsSearchResult = { page: SettingsPage; hit?: SettingsDeepHit }
 
 type SidebarSettingsHeaderProps = {
+  resultsId: string
   filter: string
   isFilteringSettings: boolean
   flatSearchResults: readonly SettingsSearchResult[]
@@ -49,10 +36,11 @@ type SidebarSettingsHeaderProps = {
   onBackFromSettings: () => void
   onFilterChange: (value: string) => void
   onActiveResultIndexChange: (index: number) => void
-  onSelectSettings: (page: SettingsPage, anchor?: string) => void
+  onSelectSettings: (page: SettingsPage, hit?: SettingsDeepHit) => void
 }
 
 function SidebarSettingsHeader({
+  resultsId,
   filter,
   isFilteringSettings,
   flatSearchResults,
@@ -64,6 +52,7 @@ function SidebarSettingsHeader({
   onActiveResultIndexChange,
   onSelectSettings
 }: SidebarSettingsHeaderProps): React.JSX.Element {
+  const hasResults = isFilteringSettings && flatSearchResults.length > 0
   return (
     <div className="flex flex-col gap-2 px-3.5 pt-1 pb-2">
       <SidebarMenuButton
@@ -89,17 +78,23 @@ function SidebarSettingsHeader({
           <Search aria-hidden="true" className="size-3.5" />
         </InputGroupAddon>
         <InputGroupInput
+          aria-activedescendant={hasResults ? `${resultsId}-${boundedResultIndex}` : undefined}
+          aria-autocomplete="list"
+          aria-controls={hasResults ? resultsId : undefined}
+          aria-expanded={hasResults}
           aria-label="Search settings"
           className="h-full text-xs md:text-xs placeholder:text-text-tertiary/80"
           onChange={(event) => onFilterChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && filter) {
+            if (event.nativeEvent.isComposing || event.defaultPrevented) return
+            if (event.key === 'Escape') {
               event.preventDefault()
               event.stopPropagation()
-              onFilterChange('')
+              if (filter) onFilterChange('')
+              else onBackFromSettings()
               return
             }
-            if (!isFilteringSettings || flatSearchResults.length === 0) return
+            if (!hasResults) return
             if (event.key === 'ArrowDown') {
               event.preventDefault()
               const next = (boundedResultIndex + 1) % flatSearchResults.length
@@ -115,15 +110,16 @@ function SidebarSettingsHeader({
               resultItemRefs.current.get(next)?.scrollIntoView?.({ block: 'nearest' })
               return
             }
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter') {
               const target = flatSearchResults[boundedResultIndex]
               if (!target) return
               event.preventDefault()
-              onSelectSettings(target.page, target.kind === 'hit' ? target.anchor : undefined)
+              onSelectSettings(target.page, target.hit)
             }
           }}
           placeholder="Search settings..."
           ref={settingsSearchInputRef}
+          role="combobox"
           type="text"
           value={filter}
         />
@@ -132,7 +128,10 @@ function SidebarSettingsHeader({
             <InputGroupButton
               aria-label="Clear settings search"
               className="size-5 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
-              onClick={() => onFilterChange('')}
+              onClick={() => {
+                onFilterChange('')
+                settingsSearchInputRef.current?.focus()
+              }}
               size="icon-xs"
             >
               <X aria-hidden="true" className="size-3" />
@@ -145,6 +144,7 @@ function SidebarSettingsHeader({
 }
 
 type SidebarSettingsNavProps = {
+  resultsId: string
   isFilteringSettings: boolean
   searchMatches: ReturnType<typeof searchSettings>
   flatSearchResults: readonly SettingsSearchResult[]
@@ -153,11 +153,12 @@ type SidebarSettingsNavProps = {
   showMore: boolean
   resultItemRefs: React.RefObject<Map<number, HTMLButtonElement | null>>
   onActiveResultIndexChange: (index: number) => void
-  onSelectSettings: (page: SettingsPage, anchor?: string) => void
+  onSelectSettings: (page: SettingsPage, hit?: SettingsDeepHit) => void
   onToggleShowMore: () => void
 }
 
 function SidebarSettingsNav({
+  resultsId,
   isFilteringSettings,
   searchMatches,
   flatSearchResults,
@@ -185,7 +186,12 @@ function SidebarSettingsNav({
     }
 
     return (
-      <SidebarMenu aria-label="Settings search results" className="relative pb-4">
+      <SidebarMenu
+        aria-label="Settings search results"
+        className="relative pb-4"
+        id={resultsId}
+        role="listbox"
+      >
         {searchMatches.pages.length > 0 ? (
           <li className="px-4 pt-1 pb-1 text-xs font-medium text-text-tertiary" role="presentation">
             Pages
@@ -194,9 +200,13 @@ function SidebarSettingsNav({
         {searchMatches.pages.map(({ page, label, Icon }, pageIndex) => {
           const isSelected = pageIndex === boundedResultIndex
           return (
-            <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={page}>
+            <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={page} role="presentation">
               <SidebarMenuButton
                 aria-current={settingsPage === page ? 'page' : undefined}
+                aria-selected={isSelected}
+                id={`${resultsId}-${pageIndex}`}
+                role="option"
+                tabIndex={-1}
                 className="h-8.5 gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[selected=true]:bg-sidebar-row-active data-[selected=true]:font-medium data-[selected=true]:text-text-primary data-[selected=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3.75 [&_svg]:text-text-tertiary data-[selected=true]:[&_svg]:text-text-primary"
                 data-selected={isSelected || undefined}
                 isActive={isSelected}
@@ -204,7 +214,7 @@ function SidebarSettingsNav({
                   onActiveResultIndexChange(pageIndex)
                   onSelectSettings(page)
                 }}
-                onMouseEnter={() => onActiveResultIndexChange(pageIndex)}
+                onPointerMove={() => onActiveResultIndexChange(pageIndex)}
                 ref={(node) => {
                   resultItemRefs.current.set(pageIndex, node)
                 }}
@@ -232,16 +242,24 @@ function SidebarSettingsNav({
           const isSelected = flatIndex === boundedResultIndex
           const parentLabel = pageLabelById.get(hit.page) ?? hit.page
           return (
-            <SidebarMenuItem className="relative z-10 mx-1.5 my-px" key={hit.id}>
+            <SidebarMenuItem
+              className="relative z-10 mx-1.5 my-px"
+              key={hit.id}
+              role="presentation"
+            >
               <SidebarMenuButton
+                aria-selected={isSelected}
+                id={`${resultsId}-${flatIndex}`}
+                role="option"
+                tabIndex={-1}
                 className="h-auto min-h-10 flex-col items-start gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-sidebar-row-hover hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[selected=true]:bg-sidebar-row-active data-[selected=true]:text-text-primary data-[selected=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100"
                 data-selected={isSelected || undefined}
                 isActive={isSelected}
                 onClick={() => {
                   onActiveResultIndexChange(flatIndex)
-                  onSelectSettings(hit.page, hit.anchor)
+                  onSelectSettings(hit.page, hit)
                 }}
-                onMouseEnter={() => onActiveResultIndexChange(flatIndex)}
+                onPointerMove={() => onActiveResultIndexChange(flatIndex)}
                 ref={(node) => {
                   resultItemRefs.current.set(flatIndex, node)
                 }}

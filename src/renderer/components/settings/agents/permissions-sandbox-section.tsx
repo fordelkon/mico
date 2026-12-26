@@ -305,6 +305,7 @@ function ExecutionSandboxSection({
       ) : null}
 
       <SettingsAdvancedDisclosure
+        revealFor={['permissions-sandbox']}
         customizedCount={sandboxAdvancedCount}
         onReset={() => {
           onPathErrorChange(undefined)

@@ -14,7 +14,7 @@ function rowProps(conversation: Conversation, overrides: Partial<RowProps> = {})
   return {
     conversation,
     isResponding: false,
-    onDeleteConversation: vi.fn<RowProps['onDeleteConversation']>(async () => {}),
+    onRequestDelete: vi.fn<RowProps['onRequestDelete']>(),
     onRenameConversation: vi.fn<RowProps['onRenameConversation']>(async () => {}),
     onSelectConversation: vi.fn<RowProps['onSelectConversation']>(),
     selected: false,
@@ -274,53 +274,27 @@ describe('ConversationRow', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it.each([false, true])(
-    'user deletes a chat when persistence fails with reduced motion=%s, then its row recovers',
-    async (reducedMotion) => {
-      const user = userEvent.setup()
-      // The browser preference is external to jsdom; exercise both deletion paths deterministically.
-      vi.stubGlobal('matchMedia', (query: string) => ({
-        matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
-        media: query,
-        addEventListener: vi.fn<MediaQueryList['addEventListener']>(),
-        removeEventListener: vi.fn<MediaQueryList['removeEventListener']>()
-      }))
-      const remove = vi
-        .fn<(_id: string) => Promise<void>>()
-        .mockRejectedValueOnce(new Error('Could not delete this conversation. Try again.'))
-        .mockResolvedValue(undefined)
-      render(
-        <SidebarProvider>
-          <ConversationRow
-            {...rowProps(
-              { id: 'conversation-1', title: 'Design notes' },
-              { onDeleteConversation: remove }
-            )}
-          />
-        </SidebarProvider>
-      )
-      const requestDelete = async (): Promise<void> => {
-        await user.click(screen.getByRole('button', { name: 'More actions' }))
-        await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-        await user.click(screen.getByRole('button', { name: 'Delete chat' }))
-        if (!reducedMotion) {
-          // jsdom lacks AnimationEvent, so React listens for the WebKit-prefixed completion.
-          // Deliver the named keyframe event explicitly; jsdom does not execute CSS animations.
-          const completion = new Event('webkitAnimationEnd', { bubbles: true })
-          Object.defineProperty(completion, 'animationName', { value: 'conversation-row-delete' })
-          fireEvent(screen.getByRole('listitem'), completion)
-        }
-      }
-      await requestDelete()
-
-      expect(await screen.findByRole('alert')).toHaveTextContent('Try again.')
-      expect(screen.getByRole('button', { name: 'Design notes' })).toBeEnabled()
-      expect(screen.getByRole('listitem')).not.toHaveAttribute('aria-busy')
-      await requestDelete()
-      await waitFor(() => expect(remove).toHaveBeenCalledTimes(2))
-      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    }
-  )
+  it('user presses Enter and Escape while composing when renaming, then the draft stays open', async () => {
+    const rename = vi.fn<RowProps['onRenameConversation']>(async () => {})
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps(
+            { id: 'conversation-1', title: 'Design notes' },
+            { onRenameConversation: rename }
+          )}
+        />
+      </SidebarProvider>
+    )
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Design notes' }), { key: 'F2' })
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    fireEvent.change(input, { target: { value: 'New notes' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('New notes')
+    expect(rename).not.toHaveBeenCalled()
+  })
 
   it('user sees a streaming indicator when responding, then the menu still opens', async () => {
     const user = userEvent.setup()
@@ -383,34 +357,18 @@ describe('ConversationRow', () => {
     expect(screen.getByRole('button', { name: 'Active chat' })).not.toHaveAttribute('aria-pressed')
   })
 
-  it('user deletes a chat when animationend never fires, then the fallback timer completes deletion', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    const remove = vi.fn<(_id: string) => Promise<void>>().mockResolvedValue(undefined)
-
+  it('user requests deletion when opening row actions, then the list can confirm the exact chat', async () => {
+    const user = userEvent.setup()
+    const onRequestDelete = vi.fn<RowProps['onRequestDelete']>()
+    const conversation = { id: 'conversation-1', title: 'Design notes' }
     render(
       <SidebarProvider>
-        <ConversationRow
-          {...rowProps(
-            { id: 'conversation-1', title: 'Design notes' },
-            { onDeleteConversation: remove }
-          )}
-        />
+        <ConversationRow {...rowProps(conversation, { onRequestDelete })} />
       </SidebarProvider>
     )
-
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-    await user.click(screen.getByRole('button', { name: 'Delete chat' }))
-
-    expect(remove).not.toHaveBeenCalled()
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400)
-    })
-
-    expect(remove).toHaveBeenCalledOnce()
-    expect(remove).toHaveBeenCalledWith('conversation-1')
+    expect(onRequestDelete).toHaveBeenCalledWith(conversation)
   })
 
   it('user views conversation rows when listing chats, then row controls avoid per-row ink overlays', () => {
