@@ -25,7 +25,7 @@ function Toggle({
     <Button
       aria-checked={checked}
       className={cn(
-        'group/toggle relative h-5 w-8 rounded-full border border-border bg-secondary p-0 shadow-none transition-[background-color,border-color,transform,scale] duration-150 ease-ui-out after:absolute after:-inset-1.5 hover:bg-secondary active:scale-[0.97] data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:hover:bg-primary/90 motion-reduce:transition-none motion-reduce:active:scale-100',
+        'group/toggle relative h-5 w-8 rounded-full border border-text-tertiary bg-secondary p-0 shadow-none transition-[background-color,border-color,transform,scale] duration-150 ease-ui-out after:absolute after:-inset-1.5 hover:bg-secondary active:scale-[0.97] data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:hover:bg-primary/90 motion-reduce:transition-none motion-reduce:active:scale-100',
         className
       )}
       data-slot="toggle"
@@ -40,7 +40,7 @@ function Toggle({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute left-px size-4 translate-x-0 rounded-full bg-surface-primary shadow-hairline transition-transform duration-160 ease-ui-out will-change-transform dark:bg-background group-data-[state=checked]/toggle:translate-x-3 motion-reduce:transition-none"
+        className="pointer-events-none absolute left-px size-4 translate-x-0 rounded-full bg-text-tertiary shadow-hairline transition-transform duration-160 ease-ui-out will-change-transform group-data-[state=checked]/toggle:translate-x-3 group-data-[state=checked]/toggle:bg-primary-foreground motion-reduce:transition-none forced-colors:bg-[ButtonText] forced-colors:group-data-[state=checked]/toggle:bg-[HighlightText]"
         data-slot="toggle-thumb"
       />
     </Button>

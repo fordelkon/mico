@@ -66,4 +66,4 @@ pnpm exec playwright install chromium
 pnpm --filter @mico/ui test:browser
 ```
 
-[Playwright](playwright.config.ts) runs Chromium against real Storybook stories and styles. [CI](../../.github/workflows/ci.yml) runs browser contracts separately from Vitest coverage. [IconSwap](tests/browser/icon-swap.spec.ts) checks computed opacity, scale and reduced motion. [MessageScroller](tests/browser/message-scroller.spec.ts) checks follow, pause, reading position, reduced motion and resumption. Avoid pinning exact easing or timing.
+[Playwright](playwright.config.ts) runs Chromium against real Storybook stories and styles. [CI](../../.github/workflows/ci.yml) runs browser contracts separately from Vitest coverage. [IconSwap](tests/browser/icon-swap.spec.ts) checks computed opacity, scale and reduced motion. [Toggle](tests/browser/toggle.spec.ts) checks thumb contrast and keyboard activation. [MessageScroller](tests/browser/message-scroller.spec.ts) checks follow, pause, reading position, reduced motion and resumption. Avoid pinning exact easing or timing.

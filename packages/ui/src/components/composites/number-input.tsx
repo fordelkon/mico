@@ -33,6 +33,7 @@ interface NumberInputProps {
   nullable?: boolean
   emptyStartValue?: number
   clearLabel?: string
+  invalidMessage?: string
   disabled?: boolean
   className?: string
   onCommit: (value: number | null) => void | Promise<boolean>
@@ -52,6 +53,7 @@ function NumberInput({
   nullable = false,
   emptyStartValue,
   clearLabel,
+  invalidMessage,
   disabled = false,
   className,
   onCommit
@@ -60,6 +62,7 @@ function NumberInput({
   const [pendingValue, setPendingValue] = React.useState<number | null | undefined>(undefined)
   const inFlightRef = React.useRef(0)
   const mountedRef = React.useRef(true)
+  const errorId = React.useId()
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -91,8 +94,9 @@ function NumberInput({
     [effectiveValue, onCommit]
   )
 
-  return (
+  const field = (
     <NumberField
+      aria-describedby={invalid && invalidMessage ? errorId : undefined}
       aria-label={ariaLabel}
       className={className}
       clearLabel={clearLabel}
@@ -136,6 +140,18 @@ function NumberInput({
       unit={unit}
       value={displayRaw}
     />
+  )
+
+  if (!invalidMessage) return field
+  return (
+    <div className="flex min-w-0 flex-col items-end gap-1">
+      {field}
+      {invalid ? (
+        <p className="max-w-40 text-xs text-danger" id={errorId} role="alert">
+          {invalidMessage}
+        </p>
+      ) : null}
+    </div>
   )
 }
 

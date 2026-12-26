@@ -66,4 +66,4 @@ pnpm exec playwright install chromium
 pnpm --filter @mico/ui test:browser
 ```
 
-[Playwright](playwright.config.ts) 在 Chromium 中使用真实 Storybook 示例与样式。[CI](../../.github/workflows/ci.yml) 分开运行浏览器契约和 Vitest 覆盖率检查。[IconSwap](tests/browser/icon-swap.spec.ts) 检查计算后的不透明度、缩放和减少动效模式。[MessageScroller](tests/browser/message-scroller.spec.ts) 检查跟随、暂停、阅读位置、减少动效与恢复跟随。避免锁定精确的缓动曲线或时长。
+[Playwright](playwright.config.ts) 在 Chromium 中使用真实 Storybook 示例与样式。[CI](../../.github/workflows/ci.yml) 分开运行浏览器契约和 Vitest 覆盖率检查。[IconSwap](tests/browser/icon-swap.spec.ts) 检查计算后的不透明度、缩放和减少动效模式。[Toggle](tests/browser/toggle.spec.ts) 检查滑块对比度和键盘切换。[MessageScroller](tests/browser/message-scroller.spec.ts) 检查跟随、暂停、阅读位置、减少动效与恢复跟随。避免锁定精确的缓动曲线或时长。

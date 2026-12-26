@@ -4,7 +4,8 @@ const restoringFocus = new WeakSet<Document>()
 
 function onOverlayCloseAutoFocus(handler?: (event: Event) => void) {
   return (event: Event) => {
-    if (event.target instanceof Element) {
+    // A deferred close may run after the host window has been torn down.
+    if (globalThis.Element && event.target instanceof globalThis.Element) {
       const owner = event.target.ownerDocument
       restoringFocus.add(owner)
       queueMicrotask(() => restoringFocus.delete(owner))

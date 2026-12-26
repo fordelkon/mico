@@ -40,6 +40,7 @@ function computeSteppedValue(
 
 interface NumberFieldProps {
   'aria-label': string
+  'aria-describedby'?: string
   id?: string
   value: string
   min: number
@@ -65,6 +66,7 @@ interface NumberFieldProps {
 /** A raw string numeric spinbutton field with hold-to-repeat steppers and optional clear action. */
 function NumberField({
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
   id,
   value,
   min,
@@ -297,6 +299,7 @@ function NumberField({
           </button>
         ) : null}
         <input
+          aria-describedby={describedBy}
           aria-invalid={invalid || undefined}
           aria-label={ariaLabel}
           aria-valuemax={max}
