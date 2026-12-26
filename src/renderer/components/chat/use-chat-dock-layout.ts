@@ -1,7 +1,7 @@
 import { useOptionalSidebar } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
 import { COMPACT_SIDEBAR_BREAKPOINT_QUERY, NARROW_VIEWPORT_QUERY } from '@renderer/lib'
-import { getSessionSubagentSummary, selectSubagent } from '@renderer/stores'
+import { selectSubagent } from '@renderer/stores'
 import * as React from 'react'
 import type { SelectedStepKey } from './conversation/context-projection-shared'
 import type { ExternalStepSelection } from './conversation/use-context-projections'
@@ -223,7 +223,7 @@ function useChatDockLayout({
     return () => window.cancelAnimationFrame(frameId)
   }, [dockFocusRestoreNonce, workspaceDockOpen])
 
-  // Cmd+Option+B / Ctrl+Alt+B toggles the right sidebar; Cmd+Option+T / Ctrl+Alt+T opens or closes Terminal.
+  // Cmd+Option+B / Ctrl+Alt+B toggles the right sidebar; T toggles Terminal; A toggles Agents.
   React.useEffect(() => {
     if (!hasWorkspaceDock) return
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -261,12 +261,7 @@ function useChatDockLayout({
         }
         return
       }
-      if (
-        event.code === 'KeyA' &&
-        conversationId &&
-        (getSessionSubagentSummary(conversationId).totalCount > 0 ||
-          (workspaceDockOpen && workspaceDockTab === 'agents'))
-      ) {
+      if (event.code === 'KeyA' && conversationId) {
         event.preventDefault()
         lastOpenedTabRef.current = 'agents'
         if (workspaceDockOpen && workspaceDockTab === 'agents') {

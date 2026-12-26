@@ -7,7 +7,11 @@ import {
   usePendingApprovals
 } from '@renderer/hooks/chat'
 import { COMPACT_SIDEBAR_BREAKPOINT_QUERY, MIN_CHAT_COLUMN_WIDTH } from '@renderer/lib'
-import { syncBubbledSubagentApprovals, useProjectRunningTerminalCount } from '@renderer/stores'
+import {
+  loadSessionSubagents,
+  syncBubbledSubagentApprovals,
+  useProjectRunningTerminalCount
+} from '@renderer/stores'
 import { CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 import { ChatHeader } from './chat-header'
@@ -104,6 +108,13 @@ function ChatMain({
       syncBubbledSubagentApprovals(conversationId, [])
     }
   }, [conversationId, isActiveResponse, pendingApprovals.pending])
+
+  // Preload persisted subagent runs on conversation open/switch so header badges and
+  // SubagentsStatusBar hydrate immediately without requiring the Agents tab to open first.
+  React.useEffect(() => {
+    if (!conversationId) return
+    void loadSessionSubagents(conversationId).catch(() => undefined)
+  }, [conversationId])
 
   if (contextRequest && contextRequest.branchKey !== branchKey) setContextRequest(null)
   React.useLayoutEffect(() => {

@@ -67,7 +67,7 @@ function getExpandedDockWidth(maxAllowedWidth: number, availableWidth?: number):
     availableWidth && availableWidth > 0
       ? availableWidth
       : window.innerWidth || MAX_WORKSPACE_DOCK_WIDTH * 2
-  return clampDockWidth(Math.max(560, Math.floor(referenceWidth * 0.55)), maxAllowedWidth)
+  return clampDockWidth(Math.max(620, Math.floor(referenceWidth * 0.55)), maxAllowedWidth)
 }
 
 function readStoredDockWidth(): number {

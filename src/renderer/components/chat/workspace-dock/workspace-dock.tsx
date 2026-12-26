@@ -131,17 +131,11 @@ function WorkspaceDock({
   const visibleTabs = React.useMemo(
     () =>
       WORKSPACE_DOCK_TABS.filter(({ id }) => {
-        if (id === 'agents') {
-          return (
-            Boolean(sessionId) &&
-            (effectiveSubagentSummary.totalCount > 0 || activeTab === 'agents')
-          )
-        }
-        if (id === 'plan') return Boolean(sessionId)
+        if (id === 'agents' || id === 'plan') return Boolean(sessionId)
         if (id === 'files' || id === 'terminal') return Boolean(projectId)
         return true
       }),
-    [activeTab, effectiveSubagentSummary.totalCount, projectId, sessionId]
+    [projectId, sessionId]
   )
 
   const resolvedActiveTab: WorkspaceDockTab = React.useMemo(() => {
@@ -201,7 +195,7 @@ function WorkspaceDock({
     }
   }, [activeTab, onTabChange, resolvedActiveTab])
 
-  // Direct keyboard shortcuts (⌘⌥1–⌘⌥5 on macOS, Ctrl+Alt+1–5 on Windows/Linux) while Dock is open.
+  // Direct keyboard shortcuts (⌘⌥1–⌘⌥6 on macOS, Ctrl+Alt+1–6 on Windows/Linux) while Dock is open.
   React.useEffect(() => {
     if (!open) return
 
