@@ -21,6 +21,12 @@ test('user reviews an extracted skill when a check passes, then only approval cr
 }) => {
   const page = app.window
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  // Sandboxed hosts can run node --test without prompting. Require the same review on every host.
+  await page.getByRole('button', { name: 'Permissions', exact: true }).click()
+  const skipPrompts = page.getByRole('switch', { name: 'Skip prompts for routine checks' })
+  await skipPrompts.click()
+  await expect(skipPrompts).not.toBeChecked()
+  await expect(skipPrompts).toBeEnabled()
   await page.getByRole('button', { name: 'Skills', exact: true }).click()
   const toggle = page
     .getByRole('region', { name: 'Invocation & trust policy' })
