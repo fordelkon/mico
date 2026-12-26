@@ -34,6 +34,18 @@ function renderAppearanceSettings(): void {
 }
 
 describe('AppearanceSettings', () => {
+  it('user hides the preview when space is tight, then can restore the same theme', async () => {
+    const user = userEvent.setup()
+    renderAppearanceSettings()
+    await user.click(await screen.findByRole('button', { name: 'Hide preview' }))
+    const toggle = screen.getByRole('button', { name: 'Show preview' })
+    const example = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+    expect(example).not.toBeVisible()
+    await user.click(toggle)
+    expect(example).toBeVisible()
+    expect(appearanceApi.setPreference).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     appearanceApi.getThemeState.mockReset()
     appearanceApi.getThemeState.mockResolvedValue(initialTheme)

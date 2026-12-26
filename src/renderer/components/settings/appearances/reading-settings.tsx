@@ -1,7 +1,7 @@
 import { Badge, Button, RadioSelect, Toggle } from '@mico/ui'
 import { type Appearance, getCodeThemes } from '@shared/theme/theme-registry'
-import { FileCode2Icon } from 'lucide-react'
-import type * as React from 'react'
+import { ChevronDownIcon, ChevronUpIcon, FileCode2Icon } from 'lucide-react'
+import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
 import { ChatCodeBlock } from '../../markdown/chat-code-block'
@@ -26,11 +26,10 @@ import {
   useReadingPreferences
 } from './reading-preferences'
 
-const PREVIEW_CODE =
-  "export function normalizeProjectName(rawName: string, fallback = 'Untitled workspace'): string {\n" +
-  "  const normalized = rawName.trim().replace(/\\s+/g, ' ') // collapse whitespace & guard empty\n" +
-  '  return normalized.length > 0 ? normalized : fallback\n' +
-  '}'
+const PREVIEW_CODE = `function label(name: string) {
+  const text = name.trim()
+  return text || 'Untitled'
+}`
 
 const WIDTH_SCALE_PERCENTS = {
   narrow: 52,
@@ -74,6 +73,8 @@ function ReadingPreview({
   editingAppearance: Appearance
 }): React.JSX.Element {
   const preferences = useReadingPreferences()
+  const [collapsed, setCollapsed] = React.useState(false)
+  const previewId = React.useId()
   const { theme } = useAppearance()
   const isEditingOpposite = editingAppearance !== activeAppearance
   const editingPreset =
@@ -95,10 +96,25 @@ function ReadingPreview({
   return (
     <SettingsSectionCard
       action={
-        <Badge ink={false} size="sm" variant="secondary">
-          {editingAppearance === 'light' ? 'Light preview' : 'Dark preview'}
-        </Badge>
+        <>
+          <Badge ink={false} size="sm" variant="secondary">
+            {editingAppearance === 'light' ? 'Light preview' : 'Dark preview'}
+          </Badge>
+          <Button
+            aria-controls={previewId}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Show preview' : 'Hide preview'}
+            ink={false}
+            onClick={() => setCollapsed(!collapsed)}
+            size="icon-xs"
+            type="button"
+            variant="ghost"
+          >
+            {collapsed ? <ChevronDownIcon /> : <ChevronUpIcon />}
+          </Button>
+        </>
       }
+      className={collapsed ? 'appearance-settings__preview-collapsed' : undefined}
       contentClassName="overflow-hidden"
       padded={false}
       title="Preview"
@@ -110,23 +126,25 @@ function ReadingPreview({
             : 'appearance-settings__preview bg-chat-canvas px-4 py-4'
         }
         data-appearance={editingAppearance}
+        id={previewId}
+        hidden={collapsed}
         data-density={preferences.density}
         data-theme-preset={editingPreset}
         style={previewStyle}
       >
         <div className="mx-auto flex w-full max-w-(--chat-column-max-width,48rem) flex-col gap-(--chat-turn-gap,1.75rem)">
-          <div className="flex justify-end">
+          <div className="appearance-settings__example-prompt flex justify-end">
             <div className="max-w-[90%] rounded-2xl bg-chat-user px-(--chat-bubble-px,1rem) py-(--chat-bubble-py,0.5625rem) text-[13px] leading-relaxed text-chat-user-foreground">
               Check edge cases in{' '}
               <code className="rounded bg-inline-code px-1 py-0.5 font-mono text-[0.875em]">
-                normalizeProjectName
+                label
               </code>{' '}
               and tidy up workspace names.
             </div>
           </div>
 
           <div className="flex min-w-0 flex-col gap-2">
-            <div className="inline-flex max-w-full self-start items-center gap-1.5 rounded-md border border-border-hairline bg-surface-well/75 px-2 py-1 font-mono text-[11px] text-text-tertiary tabular-nums">
+            <div className="appearance-settings__example-tool inline-flex max-w-full self-start items-center gap-1.5 rounded-md border border-border-hairline bg-surface-well/75 px-2 py-1 font-mono text-[11px] text-text-tertiary tabular-nums">
               <FileCode2Icon aria-hidden="true" className="size-3 shrink-0 text-text-secondary" />
               <span className="truncate text-text-secondary">Read src/utils.ts</span>
               <span aria-hidden="true">·</span>
@@ -138,16 +156,14 @@ function ReadingPreview({
               data-reply-font={preferences.replyFont}
             >
               <p>
-                Updated{' '}
+                The{' '}
                 <code className="rounded bg-inline-code px-1 py-0.5 font-mono text-[length:var(--md-inline-code-size,0.85em)]">
-                  normalizeProjectName
+                  label
                 </code>{' '}
-                to collapse repeated whitespace and fall back to a default label when empty:
+                function trims workspace names and uses a fallback for empty names.
               </p>
               {preferences.interfaceFont === 'noto' ? (
-                <p className="mt-1.5 text-text-secondary">
-                  CJK sample: 整理工作区名称并折叠多余空白。
-                </p>
+                <p className="mt-1.5 text-text-secondary">CJK sample: 整理工作区名称并处理空值。</p>
               ) : null}
               <ChatCodeBlock
                 code={PREVIEW_CODE}
@@ -160,7 +176,7 @@ function ReadingPreview({
         </div>
       </div>
 
-      {isEditingOpposite ? (
+      {isEditingOpposite && !collapsed ? (
         <div className="border-t border-border-hairline bg-surface-well/60 px-4 py-2 text-[11px] leading-[1.45] text-text-tertiary">
           Previewing {editingAppearance} scheme &amp; code theme while app stays in{' '}
           {activeAppearance} mode.

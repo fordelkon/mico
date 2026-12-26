@@ -2,11 +2,15 @@
   container-name: appearance-workspace;
   container-type: inline-size;
   min-width: 0;
+  min-height: 0;
+  flex: 1;
 }
 
 .appearance-settings__layout {
   display: grid;
+  height: 100%;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 1.75rem;
   min-width: 0;
 }
@@ -16,21 +20,79 @@
   min-width: 0;
   flex-direction: column;
   gap: 1.75rem;
+  overflow-y: auto;
+  padding: 0.5rem;
+  scroll-padding-block: 0.75rem;
+}
+
+.appearance-settings__controls > * {
+  flex-shrink: 0;
 }
 
 .appearance-settings__preview-pane {
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline: 0.5rem;
+}
+
+.appearance-settings__preview-collapsed {
+  gap: 0;
+}
+
+.appearance-settings__preview-collapsed > [data-slot="card"] {
+  display: none;
+}
+
+@container appearance-workspace (width < 56rem) {
+  .appearance-settings__preview-pane {
+    grid-row: 1;
+    max-height: 40vh;
+  }
+
+  .appearance-settings__layout {
+    gap: 0.75rem;
+  }
+
+  .appearance-settings__example-prompt,
+  .appearance-settings__example-tool {
+    display: none;
+  }
+
+  .appearance-settings__preview {
+    max-height: min(12rem, 24vh);
+    overflow: auto;
+    padding-block: 0.625rem;
+  }
+
+  .appearance-settings__preview .chat-reply-type {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: center;
+    column-gap: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  .appearance-settings__preview .chat-reply-type > p {
+    grid-column: 1;
+  }
+
+  .appearance-settings__preview .chat-reply-type [data-slot="code-block"] {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    margin-block: 0;
+    min-width: 0;
+  }
 }
 
 @container appearance-workspace (width >= 56rem) {
   .appearance-settings__layout {
     grid-template-columns: minmax(0, 1fr) 21rem;
-    align-items: start;
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .appearance-settings__preview-pane {
-    position: sticky;
-    top: 1.25rem;
+    padding-block: 0.5rem;
   }
 }
 
