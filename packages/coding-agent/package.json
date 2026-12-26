@@ -19,7 +19,7 @@
     "@mico/ai-providers": "workspace:*",
     "@mico/protocol": "workspace:*",
     "@vscode/ripgrep": "catalog:",
-    "quickjs-emscripten": "^0.32.0",
+    "quickjs-emscripten": "catalog:",
     "yaml": "^2.9.1",
     "zod": "catalog:"
   },

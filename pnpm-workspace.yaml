@@ -19,6 +19,7 @@ catalog:
   ai: ^7.1.9
   jsdom: 31.3.0
   lucide-react: ^1.93.0
+  'quickjs-emscripten': ^0.32.0
   react: ^19.3.1
   react-dom: ^19.3.1
   typescript: ^5.9.3
