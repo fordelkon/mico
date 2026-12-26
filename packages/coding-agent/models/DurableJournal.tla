@@ -1,8 +1,8 @@
 ---- MODULE DurableJournal ----
-\* Maps to: src/main/ai/session/journal/tool-journal.ts (SessionToolJournal),
+\* Maps to: src/main/ai/session/journal/{tool-journal,tool-journal-reconcile}.ts,
 \*          src/main/ai/session/runs.ts (SessionRuns),
 \*          packages/coding-agent/src/tools/registry.ts (ToolRegistry)
-EXTENDS Integers, TLC
+EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT MaxAttempts, MaxCalls
 
@@ -10,14 +10,15 @@ Phases == {"idle", "running", "completed", "failed", "cancelled", "interrupted"}
 TerminalPhases == {"completed", "failed", "cancelled", "interrupted"}
 CallIds == 1..MaxCalls
 
-VARIABLES runPhase, attempt, accepted, started, settled, unknown,
+VARIABLES runPhase, attempt, accepted, started, settled, unknown, reconciled, goalOwned,
           terminalWritten, eventSeq
-vars == <<runPhase, attempt, accepted, started, settled, unknown,
+vars == <<runPhase, attempt, accepted, started, settled, unknown, reconciled, goalOwned,
           terminalWritten, eventSeq>>
 
 CanRetry ==
   /\ runPhase \in {"failed", "interrupted"}
   /\ unknown = {}
+  /\ ~goalOwned
   /\ attempt < MaxAttempts
 
 Init ==
@@ -27,6 +28,8 @@ Init ==
   /\ started = {}
   /\ settled = {}
   /\ unknown = {}
+  /\ reconciled = {}
+  /\ goalOwned \in BOOLEAN
   /\ terminalWritten = FALSE
   /\ eventSeq = 0
 
@@ -110,7 +113,17 @@ RecoverInterrupted ==
   /\ eventSeq' = eventSeq + 1
   /\ UNCHANGED <<attempt, accepted, started, settled, unknown>>
 
-(* Retry is permitted only when turn-wide unknown outcomes are empty. *)
+(* An idle session can record evidence for one interrupted call at a time.
+   All three human verdicts resolve the same barrier. None dispatches a tool. *)
+Reconcile(call) ==
+  /\ runPhase \in TerminalPhases
+  /\ call \in unknown
+  /\ unknown' = unknown \ {call}
+  /\ reconciled' = reconciled \cup {call}
+  /\ eventSeq' = eventSeq + 1
+  /\ UNCHANGED <<runPhase, attempt, accepted, started, settled, terminalWritten>>
+
+(* Call slots are local to an attempt. Goal-owned work must return through Goals. *)
 Retry ==
   /\ CanRetry
   /\ runPhase' = "running"
@@ -118,16 +131,17 @@ Retry ==
   /\ accepted' = {}
   /\ started' = {}
   /\ settled' = {}
+  /\ reconciled' = {}
   /\ terminalWritten' = FALSE
   /\ eventSeq' = eventSeq + 1
-  /\ UNCHANGED unknown
+  /\ UNCHANGED <<unknown, goalOwned>>
 
 Terminated ==
   /\ runPhase \in TerminalPhases
   /\ ~CanRetry
   /\ UNCHANGED vars
 
-Next ==
+RunAction ==
   \/ StartInitial
   \/ (\E call \in CallIds : AcceptCall(call))
   \/ (\E call \in CallIds : StartCall(call))
@@ -137,17 +151,23 @@ Next ==
   \/ Fail
   \/ Cancel
   \/ RecoverInterrupted
-  \/ Retry
   \/ Terminated
+
+Next ==
+  /\ UNCHANGED goalOwned
+  /\ \/ (RunAction /\ UNCHANGED reconciled)
+     \/ (\E call \in CallIds : Reconcile(call))
+     \/ Retry
 
 Spec == Init /\ [][Next]_vars
 
 PhaseInvariant == runPhase \in Phases
 AttemptInvariant == attempt \in 0..MaxAttempts
 CallOrderInvariant == started \subseteq accepted /\ settled \subseteq accepted
-UnknownInvariant == unknown = started \ settled
+UnknownInvariant ==
+  /\ reconciled \subseteq (started \ settled)
+  /\ unknown = started \ (settled \cup reconciled)
 TerminalInvariant == terminalWritten <=> (runPhase \in TerminalPhases)
-RunningInvariant == runPhase = "running" => ~terminalWritten
 
 Invariants ==
   /\ PhaseInvariant
@@ -155,14 +175,22 @@ Invariants ==
   /\ CallOrderInvariant
   /\ UnknownInvariant
   /\ TerminalInvariant
-  /\ RunningInvariant
 
 NoRetryWithUnknown ==
   [][unknown # {} => attempt' = attempt]_vars
 
-NoWriteAfterTerminal ==
+(* Each post-terminal append accounts for exactly one previously unknown call.
+   The original attempt's execution history remains sealed. *)
+TerminalHistorySealed ==
   [][(runPhase \in TerminalPhases /\ runPhase' = runPhase) =>
-      (eventSeq' = eventSeq /\ accepted' = accepted /\ started' = started /\ settled' = settled)]_vars
+      (/\ UNCHANGED <<attempt, accepted, started, settled>>
+       /\ unknown' \subseteq unknown
+       /\ Cardinality(unknown \ unknown') = 1
+       /\ eventSeq' = eventSeq + 1)]_vars
+
+RetryEligibility ==
+  []((ENABLED Retry) <=> (runPhase \in {"failed", "interrupted"} /\ ~goalOwned /\
+                          started \subseteq (settled \cup reconciled) /\ attempt < MaxAttempts))
 
 EventSeqMonotone ==
   [][eventSeq' >= eventSeq]_vars

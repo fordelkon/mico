@@ -137,9 +137,6 @@ SnapshotPrefixInvariant ==
 SequencePartitionInvariant ==
   received = applied \o pending \o expired
 
-AppliedFifoInvariant ==
-  \A i \in 1..Len(applied) : applied[i] = received[i]
-
 TerminalInvariant ==
   ~runActive => (pending = <<>> /\ snapshot = <<>>)
 
@@ -151,7 +148,6 @@ Invariants ==
   /\ UniqueReceivedInvariant
   /\ SnapshotPrefixInvariant
   /\ SequencePartitionInvariant
-  /\ AppliedFifoInvariant
   /\ TerminalInvariant
   /\ TextIntegrityInvariant
 

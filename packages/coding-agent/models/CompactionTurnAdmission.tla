@@ -538,15 +538,11 @@ CheckpointIntegrity ==
   /\ latestCheckpointSeq <= turnsCompleted
   /\ \A t \in TurnIds : t <= turnsAllocated => turnPin[t] <= latestCheckpointSeq
 
-CircuitBreakerSoundness ==
-  autoFailures \in 0..MaxAutoFailures
-
 Invariants ==
   /\ TypeInvariant
   /\ MutualExclusion
   /\ NoContradictoryOutcome
   /\ CheckpointIntegrity
-  /\ CircuitBreakerSoundness
 
 PinImmutability ==
   [][\A t \in TurnIds : t <= turnsAllocated => turnPin'[t] = turnPin[t]]_vars

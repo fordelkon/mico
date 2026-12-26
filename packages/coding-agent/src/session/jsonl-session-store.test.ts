@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -169,9 +169,6 @@ describe('JsonlSessionStore', () => {
 
   it('user hits an initial write failure when target path is a directory, then lazy tree state rolls back to empty', async () => {
     const dir = await createTempDir()
-    const blockedPath = join(dir, 'existing-dir')
-    await mkdir(blockedPath)
-
     const nestedDirPath = join(dir, 'as-dir.jsonl')
     const store = await JsonlSessionStore.open(nestedDirPath, { id: 'sess-dir-fail' })
     await mkdir(nestedDirPath)
@@ -181,7 +178,7 @@ describe('JsonlSessionStore', () => {
     )
     expect(store.tree.size).toBe(0)
     expect(store.tree.leafId).toBeNull()
-    expect(existsSync(blockedPath)).toBe(true)
+    expect((await stat(nestedDirPath)).isDirectory()).toBe(true)
   })
 
   it('user opens a corrupted JSONL file when loading an existing session, then open rejects with a parse error', async () => {

@@ -293,15 +293,22 @@ describe('GoalRunner', () => {
     const blocked = await runner.runGoalStep('goal-unknown', driver, new AbortController().signal)
     expect(blocked.stopped).toBe(true)
     expect(blocked.stopReason).toBe('waiting_reconciliation')
-    expect(blocked.goal.status).toBe('waiting_reconciliation')
-    expect(blocked.goal.spentTurns).toBe(0)
+    expect(blocked.goal).toMatchObject({
+      status: 'waiting_reconciliation',
+      spentTurns: 0,
+      spentSteps: 0,
+      spentDurationMs: 0,
+      spentCostUsd: 0,
+      consecutiveFailures: 0
+    })
+    expect(runner.listAttempts('goal-unknown')).toEqual([])
     expect(executeTurn).not.toHaveBeenCalled()
 
     // Once operator reconciles and resumes, execution proceeds and completes.
     hasUnknown = false
     runner.resumeGoal('goal-unknown')
     const completed = await runner.runGoalStep('goal-unknown', driver, new AbortController().signal)
-    expect(completed.goal.status).toBe('completed')
+    expect(completed.goal).toMatchObject({ status: 'completed', spentTurns: 1, spentSteps: 2 })
     expect(executeTurn).toHaveBeenCalledTimes(1)
   })
 

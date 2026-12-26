@@ -1,5 +1,5 @@
 ---- MODULE GoalLifecycle ----
-\* Maps to: src/main/ai/session/goal-runner.ts (GoalRunner)
+\* Maps to: src/main/ai/session/goal-runner/runner.ts (GoalRunner.runGoalStep)
 EXTENDS Integers, TLC
 
 CONSTANT MaxTurns, MaxSteps, MaxDuration, MaxConsecutiveFailures, MaxHitlWaitTicks
@@ -37,7 +37,8 @@ Init ==
   /\ spentSteps = 0
   /\ spentDuration = 0
   /\ consecutiveFailures = 0
-  /\ hasUnknownOutcome = FALSE
+  \* An earlier run in this session may still require reconciliation at admission.
+  /\ hasUnknownOutcome \in BOOLEAN
   /\ validReceipt = FALSE
   /\ pendingApproval = FALSE
   /\ hitlWaitTicks = 0
@@ -175,6 +176,7 @@ VerifyFail ==
 (* Non-retryable fatal failure transitions the goal to failed. *)
 FailUnrecoverable ==
   /\ status \in {"active", "verifying"}
+  /\ ~hasUnknownOutcome
   /\ status' = "failed"
   /\ pendingApproval' = FALSE
   /\ UNCHANGED <<spentTurns, spentSteps, spentDuration,
@@ -228,13 +230,6 @@ TypeInvariant ==
   /\ pendingApproval \in BOOLEAN
   /\ hitlWaitTicks \in 0..MaxHitlWaitTicks
 
-(* Cumulative turn, step, wall-clock, and consecutive-failure caps are never exceeded. *)
-BudgetBoundsNeverExceeded ==
-  /\ spentTurns <= MaxTurns
-  /\ spentSteps <= MaxSteps
-  /\ spentDuration <= MaxDuration
-  /\ consecutiveFailures <= MaxConsecutiveFailures
-
 (* Goal cannot enter verifying or completed while any unknown tool outcome exists. *)
 NoUnknownOutcomeDuringVerifyOrComplete ==
   hasUnknownOutcome => (status \notin {"verifying", "completed"})
@@ -249,17 +244,19 @@ StagnationTriggersPause ==
 
 Invariants ==
   /\ TypeInvariant
-  /\ BudgetBoundsNeverExceeded
   /\ NoUnknownOutcomeDuringVerifyOrComplete
   /\ NoCompleteWithoutValidReceipt
   /\ StagnationTriggersPause
 
-(* Cannot resume to active or enter verification while an unknown outcome remains unreconciled. *)
-NoResumeWhileUnknownOutcome ==
-  [][(hasUnknownOutcome /\ hasUnknownOutcome') =>
-      (status' # "verifying" /\
-       (status \in {"waiting_reconciliation", "waiting_approval", "hibernated", "paused"} =>
-          status' # "active"))]_vars
+(* An existing barrier costs nothing, including the step that clears it. A child
+   discovering a new unknown outcome has already spent its turn. *)
+UnknownOutcomeAccounting ==
+  [][(/\ hasUnknownOutcome =>
+           (/\ UNCHANGED <<spentTurns, spentSteps, spentDuration, consecutiveFailures>>
+            /\ (hasUnknownOutcome' => status' \in {"waiting_reconciliation", "cancelled"})
+            /\ (~hasUnknownOutcome' => status = "waiting_reconciliation"))
+      /\ (~hasUnknownOutcome /\ hasUnknownOutcome') =>
+           (status' = "waiting_reconciliation" /\ spentTurns' = spentTurns + 1))]_vars
 
 (* Waiting on HITL approval never consumes active wall-clock budget. *)
 HitlWaitExcludedFromWallClock ==

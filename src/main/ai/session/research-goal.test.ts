@@ -289,6 +289,11 @@ describe('Research goal', () => {
       },
       new AbortController().signal
     )
+    expect(runtime.goalRunner.getGoal(id)).toMatchObject({
+      status: 'waiting_reconciliation',
+      spentTurns: 1,
+      spentSteps: 1
+    })
     const recovery = runtime.loadSession(sessionId).recovery
     if (!recovery) throw new Error('Missing recovery record.')
     expect(recovery.retryVia).toBeUndefined()

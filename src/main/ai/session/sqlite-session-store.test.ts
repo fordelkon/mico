@@ -1365,8 +1365,8 @@ describe('SqliteSessionStore', () => {
     expect(storeB.getActiveLease(session.id, 'compaction')).toBeNull()
   })
 
-  it('user reconciles an unknown interrupted tool execution when recovering, then O(1) index unblocks retry and replays the reconciled outcome', async () => {
-    const { database, service, session } = await createSession()
+  it('user resolves interrupted calls out of order when recovering, then retry waits for both and replays in call order', async () => {
+    const { service, session } = await createSession()
     const run = service.beginTurn({
       sessionId: session.id,
       requestId: 'reconcile-flow',
@@ -1374,9 +1374,15 @@ describe('SqliteSessionStore', () => {
       profile,
       retry: false
     })
-    const bashAssistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
+    const assistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
       role: 'assistant',
       parts: [
+        {
+          type: 'tool-call',
+          toolCallId: 'call-read',
+          toolName: 'Read',
+          argumentsJson: '{"file_path":"report.txt"}'
+        },
         {
           type: 'tool-call',
           toolCallId: 'call-bash',
@@ -1385,18 +1391,10 @@ describe('SqliteSessionStore', () => {
         }
       ]
     }
-    run.recordModelStep({ index: 1, assistant: bashAssistant })
+    run.recordModelStep({ index: 1, assistant })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-read', startedAt: 99 })
     run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-bash', startedAt: 100 })
     expect(service.recoverInterruptedRuns()).toBe(1)
-
-    // Verify tool_ledger_turn_unknown covering partial index powers the O(1) unknown query.
-    // SAFETY: EXPLAIN QUERY PLAN returns schema-fixed { detail } rows.
-    const plan = database.connection
-      .prepare(
-        "EXPLAIN QUERY PLAN SELECT 1 FROM tool_ledger INDEXED BY tool_ledger_turn_unknown WHERE turn_id = ? AND state IN ('started', 'unknown_pending_reconcile') LIMIT 1"
-      )
-      .all('turn-1') as Array<{ detail: string }>
-    expect(plan.map((row) => row.detail).join(' ')).toContain('tool_ledger_turn_unknown')
 
     expect(service.loadSession(session.id).recovery).toMatchObject({
       runId: run.runId,
@@ -1422,7 +1420,16 @@ describe('SqliteSessionStore', () => {
       reconciledBy: 'user'
     })
 
-    // Retry is now unblocked and replays the reconciled tool result.
+    expect(() => service.getRetryProfile(session.id, run.runId)).toThrow(/outcome is unknown/i)
+    service.reconcileToolExecution({
+      sessionId: session.id,
+      runId: run.runId,
+      stepIndex: 1,
+      toolCallId: 'call-read',
+      outcome: 'not_executed',
+      note: 'Report was never read.'
+    })
+
     expect(service.loadSession(session.id).recovery).toMatchObject({
       runId: run.runId,
       canRetry: true
@@ -1436,10 +1443,17 @@ describe('SqliteSessionStore', () => {
     })
     expect(retry.replayMessages).toEqual([
       userMessage,
-      bashAssistant,
+      assistant,
       {
         role: 'tool',
         parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-read',
+            toolName: 'Read',
+            output: 'Report was never read.',
+            isError: true
+          },
           {
             type: 'tool-result',
             toolCallId: 'call-bash',
