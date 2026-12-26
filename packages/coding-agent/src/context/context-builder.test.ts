@@ -4,10 +4,6 @@ import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  ContextProjectionArtifactPreviewSchema,
-  ContextProjectionArtifactRequestSchema,
-  ContextProjectionAuxiliaryStepSchema,
-  type ContextProjectionCompactionDecision,
   type ContextProjectionSnapshot,
   ContextProjectionSnapshotSchema,
   type TurnStartRequest
@@ -16,7 +12,6 @@ import { createReasoningSandwichExtension } from '../extensions/builtin/reasonin
 import { defineExtension } from '../extensions'
 import { SessionModelProfile } from '../models/model-profile'
 import { formatMcpServerMapContext } from '../prompt/agent-instructions'
-import { compactPendingContext } from '../runtime/compaction/automatic'
 import { createSessionTurnState } from '../runtime/session-runtime'
 import {
   collectTurnEvents,
@@ -1626,72 +1621,5 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       'custom-note-ext'
     ])
     expect(recordedSnapshots[0]?.blocks.some((b) => b.source === 'extension_context')).toBe(true)
-  })
-
-  it('user checks pre-turn compaction ROI and Wave 2 schemas when gating auto-compact, then telemetry and schemas validate', async () => {
-    const decisions: ContextProjectionCompactionDecision[] = []
-    await compactPendingContext({
-      sessionId: 'sess-roi',
-      budget: 10_000,
-      autoCompactionPercent: 50,
-      captured: { estimate: () => 8_000 },
-      replay: () => [],
-      runtime: {
-        getCompactionSource: () => ({
-          throughSequence: 5,
-          sourceDigest: 'abc',
-          messages: [{ role: 'user', parts: [{ type: 'text', text: 'x'.repeat(2_000) }] }]
-        }),
-        getLatestCheckpointCoverage: () => 0
-      },
-      compactor: {
-        compact: async () => ({ status: 'cancelled' as const }),
-        isAutoCompactionCircuitOpen: () => false
-      },
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      providerId: 'anthropic-compatible',
-      cacheRetention: 'short',
-      remainingSteps: 2,
-      onDecision: (decision) => decisions.push(decision)
-    })
-
-    expect(decisions).toHaveLength(1)
-    expect(decisions[0]?.outcome).toBe('skipped_tail_of_run')
-    expect(decisions[0]?.cacheWriteReadRatio).toBe(12.5)
-    expect(decisions[0]?.remainingSteps).toBe(2)
-
-    expect(
-      ContextProjectionArtifactRequestSchema.safeParse({
-        sessionId: 'sess-1',
-        handle: 'abcdef0123456789abcdef01'
-      }).success
-    ).toBe(true)
-    expect(
-      ContextProjectionArtifactPreviewSchema.safeParse({
-        handle: 'abcdef0123456789abcdef01',
-        text: 'preview',
-        rawBytes: 120,
-        truncated: false,
-        redactedSecretsCount: 0
-      }).success
-    ).toBe(true)
-    expect(
-      ContextProjectionAuxiliaryStepSchema.safeParse({
-        id: 'aux-1',
-        runId: 'run-1',
-        sourceKind: 'critic_step',
-        role: 'spec-critic',
-        modelId: 'claude-sonnet-4-5',
-        providerId: 'anthropic-compatible',
-        inputTokens: 1200,
-        outputTokens: 150,
-        cachedInputTokens: 0,
-        cacheWriteTokens: 0,
-        totalTokens: 1350,
-        durationMs: 920,
-        createdAt: 1_700_000_000_000
-      }).success
-    ).toBe(true)
   })
 })

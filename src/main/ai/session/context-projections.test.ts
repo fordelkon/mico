@@ -5,6 +5,11 @@ import { join } from 'node:path'
 import { CasBlobStore, computeArtifactHandle } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'
 import type { ContextProjectionSnapshot, ExecutionProfileSnapshot } from '@mico/protocol'
+import {
+  ContextProjectionArtifactPreviewSchema,
+  ContextProjectionArtifactRequestSchema,
+  SessionContextProjectionsSchema
+} from '@shared/ipc/schemas/context-projection'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MAX_ARTIFACT_PREVIEW_CHARS, MAX_STORED_PROJECTION_STEPS } from './context-projections'
 import { SqliteSessionStore } from './sqlite-session-store'
@@ -773,7 +778,9 @@ describe('Session context projection persistence', () => {
       createdAt: 1_700_000_002_000
     })
 
-    const overview = store.getSessionContextProjections(session.id)
+    const overview = SessionContextProjectionsSchema.parse(
+      store.getSessionContextProjections(session.id)
+    )
     expect(overview.auxiliarySteps).toEqual([
       {
         id: 'aux-2',
@@ -821,19 +828,19 @@ describe('Session context projection persistence', () => {
       toolName: 'Read'
     })
 
-    const preview = store.readArtifactPreview({
+    const request = ContextProjectionArtifactRequestSchema.parse({
       sessionId: session.id,
       handle: artifactHandle
     })
-    expect(preview).not.toBeNull()
-    expect(preview?.handle).toBe(artifactHandle)
-    expect(preview?.rawBytes).toBe(Buffer.byteLength(rawSecretArtifact, 'utf8'))
-    expect(preview?.truncated).toBe(false)
-    expect(preview?.redactedSecretsCount).toBeGreaterThanOrEqual(3)
-    expect(preview?.text).toContain('[REDACTED_SECRET]')
-    expect(preview?.text).not.toContain('sk-ant-api03-1234567890abcdef1234')
-    expect(preview?.text).not.toContain('AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe')
-    expect(preview?.text).not.toContain('SuperSecretPass99')
+    const preview = ContextProjectionArtifactPreviewSchema.parse(store.readArtifactPreview(request))
+    expect(preview.handle).toBe(artifactHandle)
+    expect(preview.rawBytes).toBe(Buffer.byteLength(rawSecretArtifact, 'utf8'))
+    expect(preview.truncated).toBe(false)
+    expect(preview.redactedSecretsCount).toBeGreaterThanOrEqual(3)
+    expect(preview.text).toContain('[REDACTED_SECRET]')
+    expect(preview.text).not.toContain('sk-ant-api03-1234567890abcdef1234')
+    expect(preview.text).not.toContain('AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe')
+    expect(preview.text).not.toContain('SuperSecretPass99')
 
     // Oversized artifact caps cleanly at MAX_ARTIFACT_PREVIEW_CHARS without splitting surrogate pairs.
     const oversizedArtifact = `${'x'.repeat(MAX_ARTIFACT_PREVIEW_CHARS - 1)}😀 trailing sk-ant-api03-secretvalue1234`

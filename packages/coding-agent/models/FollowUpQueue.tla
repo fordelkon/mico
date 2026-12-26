@@ -116,18 +116,20 @@ Terminated ==
   /\ ~admitting
   /\ UNCHANGED vars
 
+SettleAdmission == CommitConsume \/ RejectStaleHead \/ RollbackTx
+
 Next ==
   \/ (\E id \in Ids, text \in TextValues : AddNew(id, text))
   \/ (\E index \in 1..Len(queueIds), text \in TextValues : EditAny(index, text))
   \/ (\E index \in 1..Len(queueIds) : RemoveAny(index))
   \/ (\E index \in 1..Len(queueIds) - 1 : SwapAnyAdjacent(index))
   \/ PreviewHead
-  \/ CommitConsume
-  \/ RejectStaleHead
-  \/ RollbackTx
+  \/ SettleAdmission
   \/ Terminated
 
-Spec == Init /\ [][Next]_vars
+(* Admission setup and storage eventually respond. Edits may continue indefinitely,
+   so fairness applies to settlement as a whole, never to successful consumption. *)
+Spec == Init /\ [][Next]_vars /\ WF_vars(SettleAdmission)
 
 TypeInvariant ==
   /\ Len(queueIds) <= MaxQueue
@@ -166,4 +168,11 @@ ConsumedMatchesSnapshot ==
 
 AcceptedTextImmutable ==
   [][\A id \in Ids : id \in accepted => acceptedText'[id] = acceptedText[id]]_vars
+
+(* Preserve the queue at settlement, including edits made since preview. *)
+RejectedAdmissionPreservesQueue ==
+  [][(admitting /\ ~admitting' /\ accepted' = accepted) =>
+      UNCHANGED <<queueIds, queueTexts, acceptedText>>]_vars
+
+AdmissionEventuallySettles == admitting ~> ~admitting
 ====

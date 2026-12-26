@@ -124,7 +124,7 @@ StartAutoCompaction ==
                  midTurnCompacted, midTurnCheckpointCommitted,
                  latestCheckpointSeq, sessionProfile, autoFailures>>
 
-(* Mid-turn durable compaction runs at most once per active running turn after all tool
+(* Mid-turn compaction runs at most once per active running turn after all tool
    calls have settled (~hasUnknownOutcome), reusing the active run's ownership so manual
    compaction and session deletion remain strictly mutually exclusive. *)
 StartMidTurnCompaction ==
@@ -154,8 +154,20 @@ StartMidTurnCompaction ==
                  midTurnCheckpointCommitted,
                  latestCheckpointSeq, sessionProfile, autoFailures>>
 
-(* Commits a mid-turn durable checkpoint only if not aborted, no unknown tool outcomes,
-   and session source/profile did not drift; then resumes the active running turn. *)
+(* An outcome can become unsettled while the asynchronous summarizer is running.
+   The commit guard must check again, even when only the working context would change. *)
+ToolOutcomeBecomesUnknown ==
+  /\ turnPhase = "mid_turn_compacting"
+  /\ ~hasUnknownOutcome
+  /\ hasUnknownOutcome' = TRUE
+  /\ UNCHANGED <<sessionDeleted, shutdown, turnPhase, turnsAllocated, turnsCompleted,
+                 activeTurnId, failedTurnId, turnPin, midTurnCompacted, midTurnCheckpointCommitted,
+                 compPhase, compTrigger, compGateHeld, compAborted,
+                 compCapturedSeq, compCapturedProfile, compAttempts,
+                 attemptAccepted, attemptNotice, latestCheckpointSeq, sessionProfile, autoFailures>>
+
+(* An accepted summary replaces working context. Only new completed history advances
+   durable coverage, so the first turn can use a summary without writing a checkpoint. *)
 CommitMidTurnCompaction ==
   /\ turnPhase = "mid_turn_compacting"
   /\ compPhase = "running"
@@ -166,7 +178,7 @@ CommitMidTurnCompaction ==
   /\ compCapturedProfile = sessionProfile
   /\ latestCheckpointSeq' =
        IF compCapturedSeq > latestCheckpointSeq THEN compCapturedSeq ELSE latestCheckpointSeq
-  /\ midTurnCheckpointCommitted' = TRUE
+  /\ midTurnCheckpointCommitted' = (compCapturedSeq > latestCheckpointSeq)
   /\ attemptAccepted' = TRUE
   /\ autoFailures' = 0
   /\ compPhase' = "idle"
@@ -372,6 +384,7 @@ BeginRetryTurn ==
 
 CompleteTurn ==
   /\ turnPhase = "running"
+  /\ ~hasUnknownOutcome
   /\ turnPhase' = "idle"
   /\ turnsCompleted' = IF activeTurnId > turnsCompleted THEN activeTurnId ELSE turnsCompleted
   /\ activeTurnId' = 0
@@ -387,6 +400,7 @@ CompleteTurn ==
 
 FailTurnClean ==
   /\ turnPhase = "running"
+  /\ ~hasUnknownOutcome
   /\ turnPhase' = "idle"
   /\ failedTurnId' = activeTurnId
   /\ activeTurnId' = 0
@@ -479,6 +493,7 @@ Next ==
   \/ BeginTurnAdmission
   \/ StartAutoCompaction
   \/ StartMidTurnCompaction
+  \/ ToolOutcomeBecomesUnknown
   \/ SwitchProfile
   \/ CompactionAbortSignal
   \/ CompactionSettle
@@ -526,7 +541,7 @@ MutualExclusion ==
   /\ ~(compPhase = "running" /\ turnPhase = "running")
   /\ (compTrigger = "auto") <=> (turnPhase = "auto_compacting")
   /\ (compTrigger = "mid_turn") <=> (turnPhase = "mid_turn_compacting")
-  /\ (turnPhase = "mid_turn_compacting") => (activeTurnId > 0 /\ midTurnCompacted /\ ~hasUnknownOutcome)
+  /\ (turnPhase = "mid_turn_compacting") => (activeTurnId > 0 /\ midTurnCompacted)
   /\ (midTurnCheckpointCommitted => midTurnCompacted)
   /\ compGateHeld <=> (compPhase = "running")
   /\ sessionDeleted => (turnPhase = "idle" /\ compPhase = "idle" /\ ~compGateHeld)
@@ -547,20 +562,24 @@ Invariants ==
 PinImmutability ==
   [][\A t \in TurnIds : t <= turnsAllocated => turnPin'[t] = turnPin[t]]_vars
 
+NoNewSummary ==
+  /\ attemptAccepted' => attemptAccepted
+  /\ latestCheckpointSeq' = latestCheckpointSeq
+  /\ midTurnCheckpointCommitted' => midTurnCheckpointCommitted
+
 NoAcceptWithUnknown ==
-  [][hasUnknownOutcome =>
-      (latestCheckpointSeq' = latestCheckpointSeq /\
-       (midTurnCheckpointCommitted' => midTurnCheckpointCommitted))]_vars
+  [][hasUnknownOutcome => NoNewSummary]_vars
 
 NoAcceptAfterAbort ==
-  [][compAborted =>
-      (latestCheckpointSeq' = latestCheckpointSeq /\
-       (midTurnCheckpointCommitted' => midTurnCheckpointCommitted))]_vars
+  [][compAborted => NoNewSummary]_vars
 
 NoAcceptOnProfileDrift ==
-  [][(compPhase = "running" /\ sessionProfile # compCapturedProfile) =>
-      (latestCheckpointSeq' = latestCheckpointSeq /\
-       (midTurnCheckpointCommitted' => midTurnCheckpointCommitted))]_vars
+  [][(compPhase = "running" /\ sessionProfile # compCapturedProfile) => NoNewSummary]_vars
+
+MidTurnCheckpointMatchesCoverage ==
+  [][(turnPhase = "mid_turn_compacting" /\ turnPhase' = "running") =>
+      /\ (midTurnCheckpointCommitted' <=> (attemptAccepted' /\ turnsCompleted > latestCheckpointSeq))
+      /\ latestCheckpointSeq' = IF midTurnCheckpointCommitted' THEN turnsCompleted ELSE latestCheckpointSeq]_vars
 
 CircuitBlocksAutoCompaction ==
   [][autoFailures >= MaxAutoFailures =>
