@@ -1,4 +1,6 @@
+import type { SubagentRunRecord } from '@mico/protocol'
 import { SidebarProvider } from '@mico/ui'
+import { applySubagentEvent, resetSubagentStoreForTests } from '@renderer/stores'
 import type { Conversation } from '@renderer/types/chat'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -23,6 +25,7 @@ function rowProps(conversation: Conversation, overrides: Partial<RowProps> = {})
 }
 
 afterEach(() => {
+  resetSubagentStoreForTests()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -322,6 +325,76 @@ describe('ConversationRow', () => {
     await user.click(screen.getByRole('button', { name: 'More actions' }))
 
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible()
+  })
+
+  it('user leaves a worker running when the reply ends, then sees its status and can use the menu', async () => {
+    const user = userEvent.setup()
+    const conversation = { id: 'session', title: 'Design notes' }
+    const run: SubagentRunRecord = {
+      sessionId: conversation.id,
+      runId: 'run',
+      workerId: 'worker',
+      role: 'explorer',
+      task: 'Review notes',
+      state: 'running',
+      contextMode: 'isolated',
+      isolationMode: 'shared-readonly',
+      sandboxMode: 'read-only',
+      approvalMode: 'ask',
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 4,
+        toolCallsUsed: 1,
+        maxToolCalls: 8,
+        inputTokensUsed: 200,
+        maxInputTokens: 1000,
+        elapsedMs: 1000,
+        timeoutMs: 120000
+      },
+      usage: {
+        inputTokens: 200,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 40,
+        reasoningTokens: 0,
+        totalTokens: 240,
+        stepsWithUsage: 1
+      },
+      createdAt: 1000,
+      updatedAt: 2000
+    }
+    const view = (awaitingApproval: boolean, selected = false) => (
+      <SidebarProvider>
+        <ConversationRow {...rowProps(conversation, { awaitingApproval, selected })} />
+      </SidebarProvider>
+    )
+    const { rerender } = render(view(false))
+    act(() => applySubagentEvent({ type: 'subagent.upsert', sessionId: conversation.id, run }))
+    expect(screen.getByRole('status', { name: 'Agent running in Design notes' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    await user.keyboard('{Escape}')
+    rerender(view(true))
+    expect(screen.getByRole('status', { name: 'Approval needed in Design notes' })).toBeVisible()
+    expect(
+      screen.queryByRole('status', { name: 'Agent running in Design notes' })
+    ).not.toBeInTheDocument()
+    rerender(view(false, true))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    rerender(view(false))
+    expect(screen.getByRole('status', { name: 'Agent running in Design notes' })).toBeVisible()
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: conversation.id,
+        run: { ...run, state: 'completed', updatedAt: 3000 }
+      })
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('user sees the indicator delay offset after 500 ms when appearing, then it holds', async () => {

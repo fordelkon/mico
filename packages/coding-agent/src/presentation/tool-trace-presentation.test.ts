@@ -8,6 +8,83 @@ import {
 } from './tool-trace-presentation'
 
 describe('persisted tool previews', () => {
+  it('user revisits a wait when live updates fill the preview, then each message keeps its sender', () => {
+    const pending = Array.from({ length: 8 }, (_, index) => ({
+      runId: `worker-${index}`,
+      role: 'coder',
+      state: 'running'
+    }))
+    const messages = pending.flatMap(({ runId }) =>
+      Array.from({ length: 4 }, (_, index) => ({ runId, message: `${index} ${'界'.repeat(1022)}` }))
+    )
+    const { presentation } = toStoredToolTrace({
+      toolCallId: 'wait',
+      toolName: 'WaitAgents',
+      input: { runIds: pending.map(({ runId }) => runId) },
+      output: JSON.stringify({ completed: [], pending, messages, timedOut: false }),
+      isError: false,
+      startedAt: 1,
+      finishedAt: 2
+    })
+    if (presentation?.type !== 'read') throw new Error('Missing wait preview.')
+    expect(Buffer.byteLength(presentation.content)).toBeLessThanOrEqual(64 * 1024)
+    expect(JSON.parse(presentation.content)).toMatchObject({
+      pending,
+      messages: messages.map(({ runId, message }) => ({
+        runId,
+        message: expect.stringContaining(message.slice(0, 3))
+      }))
+    })
+  })
+
+  it.each(['SpawnAgent', 'WaitAgents'])(
+    'user revisits %s when reports overflow, then all workers and errors remain visible',
+    (toolName) => {
+      const runs = [
+        {
+          runId: 'r1',
+          role: 'explorer',
+          state: 'completed',
+          summary: '界'.repeat(2400),
+          structuredOutput: { findings: 'x'.repeat(80_000) }
+        },
+        { runId: 'r2', role: 'verifier', state: 'failed', error: '\u0001'.repeat(12_000) },
+        { runId: 'r3', role: 'coder', state: 'waiting_merge', summary: 'Ready for review.' }
+      ]
+      const launchErrors = [{ index: 1, role: 'planner', error: 'Cannot register worker' }]
+      const pending = [{ runId: 'r4', role: 'planner', state: 'running' }]
+      const output = JSON.stringify(
+        toolName === 'SpawnAgent'
+          ? { runs, launchErrors }
+          : { completed: runs, pending, timedOut: true }
+      )
+      const stored = toStoredToolTrace({
+        toolCallId: 'batch',
+        toolName,
+        input: {},
+        output,
+        isError: false,
+        startedAt: 1,
+        finishedAt: 2
+      })
+      const { trace } = parseToolTracePayload(JSON.stringify({ trace: stored }))
+      const preview = toToolTracePart(trace).presentation
+      if (preview?.type !== 'read') throw new Error('Missing worker preview.')
+      expect(preview.isTruncated).toBe(true)
+      expect(Buffer.byteLength(preview.content)).toBeLessThanOrEqual(64 * 1024)
+      const expected = [
+        { runId: 'r1', summary: expect.stringContaining('界') },
+        { runId: 'r2', state: 'failed', error: expect.stringContaining('\u0001') },
+        { runId: 'r3', state: 'waiting_merge', summary: 'Ready for review.' }
+      ]
+      expect(JSON.parse(preview.content)).toMatchObject(
+        toolName === 'SpawnAgent'
+          ? { runs: expected, launchErrors }
+          : { completed: expected, pending, timedOut: true }
+      )
+    }
+  )
+
   it('user revisits large reports when the preview fills, then the last worker and its error are still readable', () => {
     const error = { task: 'Review', status: 'failed', error: 'No findings.' }
     const stored = toStoredToolTrace({
@@ -451,6 +528,15 @@ describe('persisted tool previews', () => {
       },
       output: '{}',
       summary: 'Promoted verifier agent to background.'
+    },
+    {
+      label: 'SpawnAgent partial launch',
+      toolName: 'SpawnAgent',
+      output: JSON.stringify({
+        runs: [{ role: 'explorer', state: 'completed', status: 'settled' }],
+        launchErrors: [{ index: 0, role: 'planner', error: 'Cannot register worker' }]
+      }),
+      summary: 'Started 1 of 2 agents · 1 failed to start.'
     },
     {
       label: 'SpawnAgent parallel batch with failure',

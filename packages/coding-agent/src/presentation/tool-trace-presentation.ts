@@ -1,4 +1,6 @@
 import type { ToolExecutionTrace } from '@mico/agent-core'
+import type { JsonValue } from '@mico/ai-providers'
+import { SUBAGENT_SPILL_BYTES } from '@mico/protocol'
 import {
   type ChatToolTraceInput,
   ChatToolTraceInputSchema,
@@ -40,7 +42,8 @@ const SpawnRunSummarySchema = z.object({
   promotedToBackground: z.boolean().optional()
 })
 const SpawnAgentDetailsSchema = z.object({
-  runs: z.array(SpawnRunSummarySchema).min(1)
+  runs: z.array(SpawnRunSummarySchema).min(1),
+  launchErrors: z.array(z.unknown()).optional()
 })
 const SendAgentDetailsSchema = z.object({
   role: z.string(),
@@ -91,6 +94,10 @@ function summarizeSpawnAgent(
   const data = parseTraceDetails(SpawnAgentDetailsSchema, details, output)
   if (!data) return null
   const { runs } = data
+  if (data.launchErrors?.length) {
+    const failed = data.launchErrors.length
+    return `Started ${runs.length} of ${runs.length + failed} agents · ${failed} failed to start.`
+  }
   if (runs.length === 1) {
     const run = runs[0]
     if (run.status === 'running_in_background') {
@@ -245,6 +252,35 @@ function shortenResearchPreview(output: string): string | undefined {
   return undefined
 }
 
+const AgentPreviewTextSchema = z.string()
+
+// Keep run IDs, launch positions and wait groups intact for the conversation cards.
+// Full structured reports and file lists remain in the original tool result.
+function shortenAgentPreview(output: string): string | undefined {
+  let batch: JsonValue
+  try {
+    batch = JSON.parse(output)
+  } catch {
+    return undefined
+  }
+  for (let limit = SUBAGENT_SPILL_BYTES; limit >= 1; limit = Math.floor(limit / 2)) {
+    const preview = JSON.stringify(batch, (key, value: JsonValue) => {
+      if (key === 'structuredOutput' || key === 'appliedFiles' || key === 'worktreePath') {
+        return undefined
+      }
+      if (key === 'summary' || key === 'error' || key === 'message') {
+        const text = AgentPreviewTextSchema.safeParse(value).data
+        if (text && text.length > limit) {
+          return `${text.slice(0, limit).toWellFormed()}… [Preview shortened]`
+        }
+      }
+      return value
+    })
+    if (Buffer.byteLength(preview) <= TOOL_TRACE_PRESENTATION_MAX_BYTES) return preview
+  }
+  return undefined
+}
+
 function writeOperationFromDetails(
   details: ToolExecutionTrace['details']
 ): 'created' | 'replaced' | undefined {
@@ -277,11 +313,14 @@ function toToolTracePresentation(
       Buffer.byteLength(JSON.stringify(presentation.edits)) > TOOL_TRACE_PRESENTATION_MAX_BYTES
     return { ...presentation, edits: isTruncated ? [] : presentation.edits, isTruncated }
   }
-  if (
-    toolName === 'DelegateResearch' &&
-    Buffer.byteLength(output) > TOOL_TRACE_PRESENTATION_MAX_BYTES
-  ) {
-    const content = shortenResearchPreview(output)
+  const shortenPreview =
+    toolName === 'DelegateResearch'
+      ? shortenResearchPreview
+      : toolName === 'SpawnAgent' || toolName === 'WaitAgents'
+        ? shortenAgentPreview
+        : undefined
+  if (shortenPreview && Buffer.byteLength(output) > TOOL_TRACE_PRESENTATION_MAX_BYTES) {
+    const content = shortenPreview(output)
     if (content) return { ...presentation, content, isTruncated: true }
   }
   const preview = truncateToolPresentationText(presentation.content)

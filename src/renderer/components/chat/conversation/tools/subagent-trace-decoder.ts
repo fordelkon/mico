@@ -11,6 +11,7 @@ import {
   decodeToolOutputText,
   isJsonArray,
   isJsonObject,
+  isJsonString,
   parseJsonText,
   readBoolean,
   readEnum,
@@ -45,6 +46,7 @@ type DecodedSubagentEntry = {
   readonly worktreeState?: SubagentWorktreeState
   readonly delivery?: string
   readonly mode?: string
+  readonly messages?: readonly string[]
 }
 
 type MutableSubagentEntry = {
@@ -163,9 +165,10 @@ function decodeOutputRunEntry(
 
 function decodeSpawnInputSpecs(input: JsonObject | undefined): readonly SpawnInputSpec[] {
   if (!input) return []
-  if (isJsonArray(input.agents) && input.agents.length > 0) {
+  const agents = isJsonString(input.agents) ? parseJsonText(input.agents) : input.agents
+  if (isJsonArray(agents) && agents.length > 0) {
     const specs: SpawnInputSpec[] = []
-    for (const item of input.agents) {
+    for (const item of agents) {
       if (!isJsonObject(item)) continue
       const role = readString(item.role, { trim: true, min: 1 }) ?? 'explorer'
       const title = readString(item.title, { trim: true, min: 1 })
@@ -196,6 +199,21 @@ function parseJsonObjectFromOutput<T>(rawOutput: T): JsonObject | undefined {
   return isJsonObject(parsed) ? parsed : undefined
 }
 
+function readWorkerMessages(value: JsonValue | undefined): Map<string, Set<string>> {
+  const byRun = new Map<string, Set<string>>()
+  if (!isJsonArray(value)) return byRun
+  for (const item of value) {
+    if (!isJsonObject(item)) continue
+    const runId = readString(item.runId, { trim: true, min: 1 })
+    const message = readString(item.message, { trim: true, min: 1 })
+    if (!runId || !message) continue
+    const messages = byRun.get(runId) ?? new Set<string>()
+    messages.add(message)
+    byRun.set(runId, messages)
+  }
+  return byRun
+}
+
 function decodeSubagentTrace<TInput, TOutput>(
   toolName: SubagentCardToolName,
   rawInput: TInput,
@@ -209,10 +227,36 @@ function decodeSubagentTrace<TInput, TOutput>(
     const entries: DecodedSubagentEntry[] = []
 
     if (output && isJsonArray(output.runs) && output.runs.length > 0) {
-      output.runs.forEach((rawRun, index) => {
-        if (!isJsonObject(rawRun)) return
+      // Only registered workers have an ID. Reinsert failed launches before matching titles.
+      const ordered = output.runs.filter(isJsonObject)
+      if (isJsonArray(output.launchErrors)) {
+        const failures = new Map<number, JsonObject>()
+        for (const item of output.launchErrors) {
+          if (!isJsonObject(item)) continue
+          const index = readInt(item.index, {
+            min: 0,
+            max: ordered.length + output.launchErrors.length - 1
+          })
+          if (index === undefined) continue
+          failures.set(index, {
+            state: 'failed',
+            status: 'launch_failed',
+            role: item.role ?? 'agent',
+            title:
+              item.title ??
+              inputSpecs[index]?.title ??
+              inputSpecs[index]?.task ??
+              `Assignment ${index + 1}`,
+            error: item.error ?? 'Worker failed to start.'
+          })
+        }
+        for (const [index, failure] of [...failures].sort(([a], [b]) => a - b)) {
+          ordered.splice(index, 0, failure)
+        }
+      }
+      ordered.forEach((rawRun, index) =>
         entries.push(decodeOutputRunEntry(rawRun, inputSpecs[index]))
-      })
+      )
     } else if (output && (readString(output.runId) || readString(output.workerId))) {
       entries.push(decodeOutputRunEntry(output, inputSpecs[0]))
     } else {
@@ -292,8 +336,12 @@ function decodeSubagentTrace<TInput, TOutput>(
         }
       }
       if (isJsonArray(output.pending)) {
+        const messages = readWorkerMessages(output.messages)
         for (const item of output.pending) {
-          if (isJsonObject(item)) entries.push(decodeOutputRunEntry(item))
+          if (!isJsonObject(item)) continue
+          const entry = decodeOutputRunEntry(item)
+          const updates = entry.runId && messages.get(entry.runId)
+          entries.push(updates ? { ...entry, messages: [...updates] } : entry)
         }
       }
     }

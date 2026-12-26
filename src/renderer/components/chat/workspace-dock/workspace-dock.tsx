@@ -394,6 +394,7 @@ function WorkspaceDock({
           <AgentsTab
             active={open && resolvedActiveTab === 'agents'}
             dockWidth={isNarrowViewport ? undefined : effectiveWidth}
+            isResponding={isResponding}
             sessionId={sessionId}
             onRespondApproval={onRespondApproval}
           />

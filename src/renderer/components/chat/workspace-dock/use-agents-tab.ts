@@ -9,6 +9,7 @@ import {
   abortSubagent,
   type BubbledSubagentApproval,
   discardSubagentWorktree,
+  getSubagentRun,
   hydrateSubagentDetail,
   isRunActive,
   isRunWaitingMerge,
@@ -143,15 +144,6 @@ function formatCompactTokens(tokens: number): string {
   return `${Math.round(tokens)} tok`
 }
 
-function formatElapsedDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0s'
-  const totalSeconds = Math.max(1, Math.round(ms / 1_000))
-  if (totalSeconds < 60) return `${totalSeconds}s`
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
-}
-
 function isRunNeedsAttention(run: SubagentRunRecord): boolean {
   return (
     run.state === 'waiting_approval' ||
@@ -191,18 +183,6 @@ function flattenFilteredTree(
   return result
 }
 
-function findRunInTree(
-  nodes: readonly SubagentTreeNode[],
-  runId: string
-): SubagentRunRecord | null {
-  for (const node of nodes) {
-    if (node.run.runId === runId) return node.run
-    const nested = findRunInTree(node.children, runId)
-    if (nested) return nested
-  }
-  return null
-}
-
 function getActionErrorMessage(
   cause: Error | string | number | boolean | null | undefined,
   fallback: string
@@ -214,6 +194,7 @@ function getActionErrorMessage(
 type UseAgentsTabOptions = {
   readonly sessionId: string
   readonly active?: boolean
+  readonly isResponding?: boolean
   readonly dockWidth?: number
   readonly rootRef: React.RefObject<HTMLDivElement | null>
   readonly treeListRef: React.RefObject<HTMLUListElement | null>
@@ -222,6 +203,7 @@ type UseAgentsTabOptions = {
 function useAgentsTab({
   sessionId,
   active = true,
+  isResponding,
   dockWidth,
   rootRef,
   treeListRef
@@ -233,8 +215,18 @@ function useAgentsTab({
   }>({ runId: null, tab: 'activity' })
   const [observedWidth, setObservedWidth] = React.useState<number | null>(null)
   const [focusedRunId, setFocusedRunId] = React.useState<string | null>(null)
-  const [listRefreshing, setListRefreshing] = React.useState(false)
+  const [refreshRevision, setRefreshRevision] = React.useState(0)
+  const [listResult, setListResult] = React.useState<{
+    sessionId: string
+    revision: number
+    error: string | null
+  } | null>(null)
+  const listRefreshing =
+    listResult?.sessionId !== sessionId || listResult.revision !== refreshRevision
+  const listError = listRefreshing ? null : listResult.error
   const [actionBusy, setActionBusy] = React.useState(false)
+  const [pendingMessages, setPendingMessages] = React.useState<ReadonlySet<string>>(() => new Set())
+  const [pendingWrapUps, setPendingWrapUps] = React.useState<ReadonlySet<string>>(() => new Set())
   const [actionFeedback, setActionFeedback] = React.useState<AgentsActionFeedback | null>(null)
   const [mergeFeedback, setMergeFeedback] = React.useState<WorktreeMergeFeedback | null>(null)
 
@@ -275,22 +267,20 @@ function useAgentsTab({
   )
   const allFlatItems = React.useMemo(() => flattenFilteredTree(tree, 'all'), [tree])
 
-  const selectedRunFromTree = React.useMemo(
-    () => (selectedRunId ? findRunInTree(tree, selectedRunId) : null),
-    [selectedRunId, tree]
-  )
-
   const effectiveSelectedRunId = React.useMemo((): string | null => {
-    if (selectedRunId && selectedRunFromTree) return selectedRunId
-    if (selectedRunId && tree.length === 0) return selectedRunId
+    if (
+      selectedRunId &&
+      (allFlatItems.length === 0 || allFlatItems.some(({ run }) => run.runId === selectedRunId))
+    )
+      return selectedRunId
     if (isSplitLayout) {
       return visibleItems[0]?.run.runId ?? allFlatItems[0]?.run.runId ?? null
     }
     return null
-  }, [allFlatItems, isSplitLayout, selectedRunFromTree, selectedRunId, tree.length, visibleItems])
+  }, [allFlatItems, isSplitLayout, selectedRunId, visibleItems])
 
   const detail = useSubagentDetail(sessionId || null, effectiveSelectedRunId)
-  const selectedRun = selectedRunFromTree ?? detail?.run ?? null
+  const selectedRun = useSubagentRun(sessionId, effectiveSelectedRunId) ?? detail?.run ?? null
   const parentRun = useSubagentRun(sessionId || null, selectedRun?.parentRunId ?? null)
 
   const activeInspectorTab: AgentsInspectorSubTab =
@@ -310,17 +300,35 @@ function useAgentsTab({
     )
   }, [bubbledApprovals, effectiveSelectedRunId])
 
-  // Load session subagent runs when opening or changing session.
+  // Ignore responses from an earlier session or refresh without dropping live runs.
   React.useEffect(() => {
     if (!sessionId || !active) return
-    void loadSessionSubagents(sessionId)
-  }, [active, sessionId])
+    let current = true
+    const finish = (error: string | null): void => {
+      if (current) setListResult({ sessionId, revision: refreshRevision, error })
+    }
+    void loadSessionSubagents(sessionId).then(
+      () => finish(null),
+      (cause: Error | string) => finish(getActionErrorMessage(cause, 'Could not load agents.'))
+    )
+    return () => {
+      current = false
+    }
+  }, [active, refreshRevision, sessionId])
 
-  // Refresh only at worker checkpoints, never on individual streaming tokens.
+  // A new parent turn can restore resume support after reopening a saved chat.
   React.useEffect(() => {
     if (!sessionId || !effectiveSelectedRunId || !active) return
     void hydrateSubagentDetail(sessionId, effectiveSelectedRunId, { force: true })
-  }, [active, effectiveSelectedRunId, sessionId, selectedRun?.budget.stepsUsed, selectedRun?.state])
+  }, [
+    active,
+    effectiveSelectedRunId,
+    isResponding,
+    refreshRevision,
+    sessionId,
+    selectedRun?.budget.stepsUsed,
+    selectedRun?.state
+  ])
 
   // Lazily fetch worktree diff when the Changes sub-tab is active for a worktree-backed worker.
   const hasWorktree = Boolean(selectedRun?.worktree && selectedRun.worktree.state !== 'none')
@@ -444,36 +452,44 @@ function useAgentsTab({
   )
 
   const handleRefresh = React.useCallback((): void => {
-    if (!sessionId) return
-    setListRefreshing(true)
-    void loadSessionSubagents(sessionId)
-      .then(() => {
-        if (effectiveSelectedRunId) {
-          return hydrateSubagentDetail(sessionId, effectiveSelectedRunId, { force: true })
-        }
-        return null
-      })
-      .finally(() => setListRefreshing(false))
-  }, [effectiveSelectedRunId, sessionId])
+    setRefreshRevision((revision) => revision + 1)
+  }, [])
 
   const handleRefreshWorktreeDiff = React.useCallback((): void => {
     if (!sessionId || !effectiveSelectedRunId) return
     void loadSubagentWorktreeDiff(sessionId, effectiveSelectedRunId)
   }, [effectiveSelectedRunId, sessionId])
 
-  const handleSteer = React.useCallback(
-    async (message: string): Promise<boolean> => {
+  const handleMessage = React.useCallback(
+    async (message: string, mode: 'steer' | 'resume'): Promise<boolean> => {
       if (!sessionId || !effectiveSelectedRunId) return false
       const trimmed = message.trim()
       if (!trimmed) return false
-      setActionBusy(true)
+      setPendingMessages((current) => new Set(current).add(effectiveSelectedRunId))
       setActionFeedback(null)
       try {
-        await steerSubagent(sessionId, effectiveSelectedRunId, trimmed)
+        const send = mode === 'steer' ? steerSubagent : resumeSubagent
+        const result = await send(sessionId, effectiveSelectedRunId, trimmed)
+        const state = result.run?.state ?? result.state
+        if (result.error || state === 'failed' || state === 'timeout' || state === 'aborted') {
+          setActionFeedback((current) =>
+            current?.runId === effectiveSelectedRunId && state === 'aborted'
+              ? current
+              : {
+                  runId: effectiveSelectedRunId,
+                  tone: 'error',
+                  message:
+                    result.error ||
+                    result.run?.error ||
+                    `Agent status is ${formatSubagentStateLabel(state).toLowerCase()}.`
+                }
+          )
+          return false
+        }
         setActionFeedback({
           runId: effectiveSelectedRunId,
           tone: 'success',
-          message: 'Steering message delivered.'
+          message: result.delivery === 'resumed' ? 'Agent resumed.' : 'Steering message delivered.'
         })
         return true
       } catch (cause) {
@@ -482,44 +498,16 @@ function useAgentsTab({
           tone: 'error',
           message: getActionErrorMessage(
             cause instanceof Error ? cause : null,
-            'Could not steer this agent.'
+            mode === 'steer' ? 'Could not steer this agent.' : 'Could not resume this agent.'
           )
         })
         return false
       } finally {
-        setActionBusy(false)
-      }
-    },
-    [effectiveSelectedRunId, sessionId]
-  )
-
-  const handleResume = React.useCallback(
-    async (message: string): Promise<boolean> => {
-      if (!sessionId || !effectiveSelectedRunId) return false
-      const trimmed = message.trim()
-      if (!trimmed) return false
-      setActionBusy(true)
-      setActionFeedback(null)
-      try {
-        await resumeSubagent(sessionId, effectiveSelectedRunId, trimmed)
-        setActionFeedback({
-          runId: effectiveSelectedRunId,
-          tone: 'success',
-          message: 'Agent resumed.'
+        setPendingMessages((current) => {
+          const next = new Set(current)
+          next.delete(effectiveSelectedRunId)
+          return next
         })
-        return true
-      } catch (cause) {
-        setActionFeedback({
-          runId: effectiveSelectedRunId,
-          tone: 'error',
-          message: getActionErrorMessage(
-            cause instanceof Error ? cause : null,
-            'Could not resume this agent.'
-          )
-        })
-        return false
-      } finally {
-        setActionBusy(false)
       }
     },
     [effectiveSelectedRunId, sessionId]
@@ -527,16 +515,18 @@ function useAgentsTab({
 
   const handleWrapUp = React.useCallback(async (): Promise<void> => {
     if (!sessionId || !effectiveSelectedRunId) return
-    setActionBusy(true)
-    setActionFeedback(null)
+    // Wrap-up waits for the report. Keep Cancel and the other workers available.
+    setPendingWrapUps((current) => new Set(current).add(effectiveSelectedRunId))
+    setActionFeedback({
+      runId: effectiveSelectedRunId,
+      tone: 'success',
+      message: 'Wrap-up requested.'
+    })
     try {
       await wrapUpSubagent(sessionId, effectiveSelectedRunId)
-      setActionFeedback({
-        runId: effectiveSelectedRunId,
-        tone: 'success',
-        message: 'Wrap-up requested.'
-      })
     } catch (cause) {
+      const current = getSubagentRun(sessionId, effectiveSelectedRunId)
+      if (!current || !isRunActive(current.state)) return
       setActionFeedback({
         runId: effectiveSelectedRunId,
         tone: 'error',
@@ -546,7 +536,11 @@ function useAgentsTab({
         )
       })
     } finally {
-      setActionBusy(false)
+      setPendingWrapUps((current) => {
+        const next = new Set(current)
+        next.delete(effectiveSelectedRunId)
+        return next
+      })
     }
   }, [effectiveSelectedRunId, sessionId])
 
@@ -640,7 +634,10 @@ function useAgentsTab({
   const attentionCount = allFlatItems.filter(({ run }) => isRunNeedsAttention(run)).length
 
   const currentFeedback =
-    actionFeedback && actionFeedback.runId === effectiveSelectedRunId ? actionFeedback : null
+    actionFeedback?.runId === effectiveSelectedRunId &&
+    (actionFeedback.tone !== 'success' || (selectedRun && isRunActive(selectedRun.state)))
+      ? actionFeedback
+      : null
   const currentMergeFeedback =
     mergeFeedback && mergeFeedback.runId === effectiveSelectedRunId ? mergeFeedback.response : null
 
@@ -662,7 +659,10 @@ function useAgentsTab({
     siblingCount: cyclePool.length,
     siblingIndex: selectedCycleIndex,
     listRefreshing,
+    listError,
     actionBusy,
+    sendingMessage: effectiveSelectedRunId !== null && pendingMessages.has(effectiveSelectedRunId),
+    requestingWrapUp: effectiveSelectedRunId !== null && pendingWrapUps.has(effectiveSelectedRunId),
     currentFeedback,
     currentMergeFeedback,
     setFocusedRunId,
@@ -671,8 +671,7 @@ function useAgentsTab({
     handleTreeKeyDown,
     handleRefresh,
     handleRefreshWorktreeDiff,
-    handleSteer,
-    handleResume,
+    handleMessage,
     handleWrapUp,
     handleAbort,
     handleMergeWorktree,
@@ -688,7 +687,6 @@ export {
   type FlattenedAgentTreeItem,
   flattenFilteredTree,
   formatCompactTokens,
-  formatElapsedDuration,
   formatEventKindLabel,
   formatRoleLabel,
   formatSubagentStateLabel,

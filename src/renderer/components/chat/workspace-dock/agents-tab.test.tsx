@@ -82,6 +82,166 @@ describe('AgentsTab', () => {
     resetSubagentStoreForTests()
   })
 
+  it('user retries when the agent list fails to load, then sees the running worker', async () => {
+    const user = userEvent.setup()
+    const run = createRun({ runId: 'retry' })
+    const listRuns = vi
+      .fn<AgentsAPI['listRuns']>()
+      .mockRejectedValueOnce(new Error('Session storage is busy.'))
+      .mockResolvedValue([run])
+    stubWindowApi({ agents: { listRuns } })
+    render(<AgentsTab dockWidth={420} sessionId={run.sessionId} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Session storage is busy.')
+    expect(screen.queryByText('No subagents in this session')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(run.title!)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('user resumes when the worker fails immediately, then sees the failure and keeps the draft', async () => {
+    const user = userEvent.setup()
+    const run = createRun({ runId: 'resume', state: 'completed' })
+    const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
+      runId: run.runId,
+      workerId: run.workerId,
+      role: run.role,
+      delivery: 'resumed',
+      state: 'failed',
+      error: 'The model is unavailable.'
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, events: [], hasHistory: true }),
+        resume
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId={run.sessionId} />)
+    const input = await screen.findByRole('textbox', { name: 'Resume agent with follow-up' })
+    await user.type(input, 'Check again{Enter}')
+    expect(await screen.findByText('The model is unavailable.')).toBeVisible()
+    expect(input).toHaveValue('Check again')
+    expect(screen.queryByText('Agent resumed.')).not.toBeInTheDocument()
+  })
+
+  it('user cancels when a resume acknowledgement is late, then the worker stays stopped', async () => {
+    const user = userEvent.setup()
+    const run = createRun({ runId: 'late', state: 'completed' })
+    const { sessionId, runId, workerId, role } = run
+    const running = createRun({ runId, state: 'running', updatedAt: 3000 })
+    let current = run
+    const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['resume']>>>()
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run: current, events: [], hasHistory: true }),
+        resume: () => pending.promise,
+        abort: async () => {
+          current = createRun({ runId, state: 'aborted', updatedAt: 4000 })
+          return { runId, workerId, mode: 'abort', state: 'aborted' }
+        }
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId={sessionId} />)
+    const input = await screen.findByRole('textbox', { name: 'Resume agent with follow-up' })
+    await user.type(input, 'Check release{Enter}')
+    current = running
+    act(() => applySubagentEvent({ type: 'subagent.upsert', sessionId, run: running }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('Agent cancelled.')).toBeVisible()
+    await act(async () => {
+      pending.resolve({
+        runId,
+        workerId,
+        role,
+        delivery: 'resumed',
+        state: 'running',
+        run: running
+      })
+      await pending.promise
+    })
+    expect(screen.getByRole('treeitem')).toHaveTextContent('Aborted')
+    expect(screen.queryByText('Agent resumed.')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Resume agent with follow-up' })).toHaveValue(
+      'Check release'
+    )
+  })
+
+  it('user cancels during wrap-up when a report stalls, then a late receipt cannot restart the worker', async () => {
+    const user = userEvent.setup()
+    let run = createRun({ runId: 'slow', state: 'running' })
+    const { runId, sessionId, workerId } = run
+    const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['wrapUp']>>>()
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, events: [], hasHistory: true }),
+        wrapUp: () => pending.promise,
+        abort: async () => {
+          run = { ...run, state: 'aborted', updatedAt: 3000 }
+          return { runId, workerId, mode: 'abort', state: 'aborted' }
+        }
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId={sessionId} />)
+    const wrap = await screen.findByRole('button', { name: 'Force Wrap-Up' })
+    await user.click(wrap)
+    expect(wrap).toBeDisabled()
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(cancel).toBeEnabled()
+    await user.click(cancel)
+    expect(await screen.findByText('Agent cancelled.')).toBeVisible()
+    await act(async () => {
+      pending.resolve({ runId, workerId, mode: 'wrap_up', state: 'wrapping_up' })
+      await pending.promise
+    })
+    expect(screen.getByRole('treeitem')).toHaveTextContent('Aborted')
+    expect(screen.getByText('Agent cancelled.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+  })
+
+  it('user resumes when a worker starts, then sees a later failure replace the launch notice', async () => {
+    const user = userEvent.setup()
+    let run = createRun({ runId: 'follow-up', state: 'completed' })
+    const { sessionId, runId, workerId, role } = run
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, events: [], hasHistory: true }),
+        resume: async () => {
+          run = { ...run, state: 'running', updatedAt: 3000 }
+          return { runId, workerId, role, delivery: 'resumed', state: run.state, run }
+        }
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId={sessionId} />)
+    const input = await screen.findByRole('textbox', { name: 'Resume agent with follow-up' })
+    await user.type(input, 'Continue{Enter}')
+    expect(await screen.findByText('Agent resumed.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    run = { ...run, state: 'failed', error: 'Connection lost.', updatedAt: 4000 }
+    act(() => applySubagentEvent({ type: 'subagent.upsert', sessionId, run }))
+    expect(await screen.findByText('Connection lost.')).toBeVisible()
+    expect(screen.queryByText('Agent resumed.')).not.toBeInTheDocument()
+  })
+
+  it('user opens a saved run when the coordinator is offline, then can resume after a new chat turn', async () => {
+    const run = createRun({ runId: 'saved', state: 'completed' })
+    const detail = { run, events: [], hasHistory: true }
+    const reason = 'Start a new chat turn to resume this worker.'
+    const getRunDetail = vi
+      .fn<AgentsAPI['getRunDetail']>()
+      .mockResolvedValueOnce({ ...detail, resumeUnavailableReason: reason })
+      .mockResolvedValue(detail)
+    stubWindowApi({ agents: { listRuns: async () => [run], getRunDetail } })
+    const { rerender } = render(<AgentsTab dockWidth={680} sessionId={run.sessionId} />)
+    expect(await screen.findByText(reason)).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Resume agent with follow-up' })).toBeDisabled()
+    rerender(<AgentsTab dockWidth={680} sessionId={run.sessionId} isResponding />)
+    await waitFor(() => expect(screen.queryByText(reason)).not.toBeInTheDocument())
+    expect(screen.getByRole('textbox', { name: 'Resume agent with follow-up' })).toBeEnabled()
+  })
+
   it('user opens the queue when workers start, then sees the oldest waiting task', async () => {
     const user = userEvent.setup()
     const older = createRun({ runId: 'older', state: 'queued', createdAt: 1_000 })
@@ -595,6 +755,7 @@ describe('AgentsTab', () => {
     expect(resume).toHaveBeenCalledWith({
       sessionId: 'session-1',
       runId: 'coder-1',
+      wait: false,
       message: 'Add unit tests'
     })
 

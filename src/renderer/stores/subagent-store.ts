@@ -46,6 +46,7 @@ type SubagentDetailEntry = {
   readonly deltas: SubagentDetailDeltas
   readonly thinking?: boolean
   readonly hasHistory: boolean
+  readonly resumeUnavailableReason?: string
   readonly loading: boolean
   readonly loaded: boolean
   readonly error: string | null
@@ -956,6 +957,7 @@ function hydrateSubagentDetail(
           transcript: response.transcript,
           deltas: replayed ? EMPTY_DELTAS : deltas,
           hasHistory: response.hasHistory,
+          resumeUnavailableReason: response.resumeUnavailableReason,
           loading: false,
           loaded: true,
           error: null,
@@ -1001,6 +1003,23 @@ function selectSubagent(sessionId: string, runId: string | null): void {
   emitKeyed(selectedRunListeners, sessionId)
 }
 
+// A push or a cancellation can settle the worker before its message receipt arrives.
+function reconcileMessageReceipt(
+  sessionId: string,
+  previous: SubagentRunRecord | null,
+  response: AgentsSteerResponse
+): AgentsSteerResponse {
+  const current = getSubagentRun(sessionId, response.runId)
+  if (current !== previous) {
+    if (!current) return response
+    if (!response.run || current.updatedAt >= response.run.updatedAt) {
+      return { ...response, run: current, state: current.state }
+    }
+  }
+  if (response.run) upsertRunRecord(sessionId, response.run)
+  return response
+}
+
 /** Steers a running subagent mid-run with a new instruction. */
 async function steerSubagent(
   sessionId: string,
@@ -1011,11 +1030,9 @@ async function steerSubagent(
   if (!steerApi) {
     throw new Error('Subagent steering is unavailable.')
   }
+  const previous = getSubagentRun(sessionId, runId)
   const response = await steerApi({ sessionId, runId, message })
-  if (response.run) {
-    upsertRunRecord(sessionId, response.run)
-  }
-  return response
+  return reconcileMessageReceipt(sessionId, previous, response)
 }
 
 /** Requests a graceful tool-free wrap-up synthesis turn on a running subagent. */
@@ -1030,8 +1047,17 @@ async function wrapUpSubagent(
   }
   const request: AgentsWrapUpRequest = { sessionId, runId }
   if (reason !== undefined) request.reason = reason
+  const previous = getSubagentRun(sessionId, runId)
   const response = await wrapUpApi(request)
-  const existing = runsBySession.get(sessionId)?.get(runId)
+  const existing = getSubagentRun(sessionId, runId)
+  // The same worker can be cancelled or resumed while the previous report is pending.
+  if (
+    existing &&
+    (!isRunActive(existing.state) ||
+      (previous?.startedAt !== undefined && existing.startedAt !== previous.startedAt))
+  ) {
+    return { ...response, state: existing.state, summary: existing.summary }
+  }
   if (existing && existing.state !== response.state) {
     upsertRunRecord(sessionId, {
       ...existing,
@@ -1084,11 +1110,10 @@ async function resumeSubagent(
   if (!resumeApi) {
     throw new Error('Subagent resume is unavailable.')
   }
-  const response = await resumeApi({ sessionId, runId, message })
-  if (response.run) {
-    upsertRunRecord(sessionId, response.run)
-  }
-  return response
+  // The dock follows progress over agents:event and must stay available for cancellation.
+  const previous = getSubagentRun(sessionId, runId)
+  const response = await resumeApi({ sessionId, runId, message, wait: false })
+  return reconcileMessageReceipt(sessionId, previous, response)
 }
 
 /** Loads the redacted unified diff for a subagent's isolated worktree with deduplication. */

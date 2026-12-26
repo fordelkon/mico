@@ -30,7 +30,7 @@ import {
 import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { useTraceScroll } from '../conversation/tools/use-trace-scroll'
-import { formatSubagentSteps } from '../subagent-steps'
+import { formatElapsedDuration, formatSubagentSteps } from '../subagent-steps'
 import { AgentsApprovalStrip } from './agents-approval-strip'
 import { AgentsConversation } from './agents-conversation'
 import { AgentsWorktreeDiff } from './agents-worktree-diff'
@@ -38,7 +38,6 @@ import {
   type AgentsActionFeedback,
   type AgentsInspectorSubTab,
   formatCompactTokens,
-  formatElapsedDuration,
   formatEventKindLabel,
   formatRoleLabel,
   formatSubagentStateLabel
@@ -120,6 +119,8 @@ interface AgentsInspectorPaneProps {
   readonly siblingCount: number
   readonly siblingIndex: number
   readonly actionBusy: boolean
+  readonly sendingMessage: boolean
+  readonly requestingWrapUp: boolean
   readonly feedback: AgentsActionFeedback | null
   readonly mergeResult: AgentsMergeWorktreeResponse | null
   readonly enableApprovalShortcuts?: boolean
@@ -128,8 +129,8 @@ interface AgentsInspectorPaneProps {
   readonly onSelectRun: (runId: string) => void
   readonly onSelectSibling: (direction: -1 | 1) => void
   readonly onSubTabChange: (tab: AgentsInspectorSubTab) => void
-  readonly onSteer: (message: string) => Promise<boolean>
-  readonly onResume: (message: string) => Promise<boolean>
+  readonly onMessage: (message: string, mode: 'steer' | 'resume') => Promise<boolean>
+  readonly onRefresh: () => void
   readonly onWrapUp: () => Promise<void>
   readonly onAbort: () => Promise<void>
   readonly onRefreshWorktreeDiff: () => void
@@ -150,6 +151,8 @@ function AgentsInspectorPane({
   siblingCount,
   siblingIndex,
   actionBusy,
+  sendingMessage,
+  requestingWrapUp,
   feedback,
   mergeResult,
   enableApprovalShortcuts = true,
@@ -158,8 +161,8 @@ function AgentsInspectorPane({
   onSelectRun,
   onSelectSibling,
   onSubTabChange,
-  onSteer,
-  onResume,
+  onMessage,
+  onRefresh,
   onWrapUp,
   onAbort,
   onRefreshWorktreeDiff,
@@ -203,11 +206,14 @@ function AgentsInspectorPane({
   }
 
   const active = isRunActive(run.state)
-  const isWrappingUp = run.state === 'wrapping_up'
+  const isWrappingUp = run.state === 'wrapping_up' || (active && requestingWrapUp)
   const hasWorktree = Boolean(run.worktree && run.worktree.state !== 'none')
   const worktreeFileCount =
     detail?.worktreeDiff?.files.length ?? run.worktree?.diffStat?.filesChanged ?? 0
-  const canResume = !active && Boolean(detail?.hasHistory)
+  const resumeUnavailableReason =
+    !active && detail?.hasHistory ? detail.resumeUnavailableReason : undefined
+  const canResume = !active && Boolean(detail?.hasHistory) && !resumeUnavailableReason
+  const composerDisabled = actionBusy || sendingMessage || isWrappingUp || (!active && !canResume)
 
   const deltas = detail?.deltas
   const liveTerminalText = [deltas?.stdout, deltas?.stderr].filter(Boolean).join('\n')
@@ -218,8 +224,8 @@ function AgentsInspectorPane({
 
   const submitComposer = async (): Promise<void> => {
     const trimmed = composerText.trim()
-    if (!trimmed || actionBusy || (!active && !canResume)) return
-    const ok = active ? await onSteer(trimmed) : await onResume(trimmed)
+    if (!trimmed || composerDisabled) return
+    const ok = await onMessage(trimmed, active ? 'steer' : 'resume')
     if (ok) {
       onComposerChange('')
     }
@@ -401,14 +407,14 @@ function AgentsInspectorPane({
             {feedback.tone === 'error' ? (
               <CircleAlertIcon aria-hidden="true" className="size-3.5" />
             ) : null}
-            <p className="col-start-2">{feedback.message}</p>
+            <p className="col-start-2 max-h-24 overflow-auto wrap-anywhere">{feedback.message}</p>
           </Alert>
         </div>
       ) : null}
 
       {activeSubTab === 'changes' ? (
         <AgentsWorktreeDiff
-          actionBusy={actionBusy}
+          actionBusy={actionBusy || sendingMessage}
           diff={detail?.worktreeDiff ?? null}
           error={detail?.worktreeDiffError ?? null}
           loading={detail?.worktreeDiffLoading ?? false}
@@ -469,7 +475,7 @@ function AgentsInspectorPane({
                   </details>
                 )}
               </div>
-            ) : !active && run.error ? (
+            ) : !active && run.error && run.error !== feedback?.message ? (
               <Alert
                 className="rounded-lg border-0 px-3 py-2 text-xs"
                 ink={false}
@@ -487,7 +493,18 @@ function AgentsInspectorPane({
                 variant="destructive"
               >
                 <CircleAlertIcon aria-hidden="true" className="size-3.5" />
-                <p className="col-start-2">{detail.error}</p>
+                <p className="col-start-2 wrap-anywhere">{detail.error}</p>
+                <Button
+                  className="col-start-2 w-fit"
+                  disabled={detail.loading}
+                  ink={false}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                  onClick={onRefresh}
+                >
+                  Retry details
+                </Button>
               </Alert>
             ) : null}
 
@@ -595,18 +612,27 @@ function AgentsInspectorPane({
           void submitComposer()
         }}
       >
+        {resumeUnavailableReason ? (
+          <p className="mb-2 text-xs text-text-secondary wrap-anywhere" role="status">
+            {resumeUnavailableReason}
+          </p>
+        ) : null}
         <div className="flex items-end gap-2">
           <Textarea
             aria-label={active ? 'Steer agent' : 'Resume agent with follow-up'}
             className="max-h-28 min-h-9 min-w-0 flex-1 resize-none rounded-lg text-[13px] leading-relaxed md:text-[13px]"
-            disabled={actionBusy || (!active && !canResume)}
+            disabled={composerDisabled}
             ink={false}
             placeholder={
               active
                 ? 'Message this agent…'
                 : canResume
                   ? 'Send a follow-up…'
-                  : 'History is unavailable for resuming this agent.'
+                  : resumeUnavailableReason
+                    ? 'Resume unavailable'
+                    : detail?.loading
+                      ? 'Loading agent history…'
+                      : 'History is unavailable for resuming this agent.'
             }
             rows={1}
             value={composerText}
@@ -627,7 +653,7 @@ function AgentsInspectorPane({
             }}
           />
           <Button
-            disabled={actionBusy || !composerText.trim() || (!active && !canResume)}
+            disabled={composerDisabled || !composerText.trim()}
             ink={false}
             size="sm"
             type="submit"

@@ -14,6 +14,7 @@ import {
 } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
 import type { GlidingHighlightItemProps } from '@renderer/hooks/use-gliding-highlight'
+import { useSessionSubagentSummary } from '@renderer/stores'
 import type { Conversation } from '@renderer/types/chat'
 import { MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
@@ -204,6 +205,11 @@ function ConversationRowComponent({
   }
 
   const rowError = actionError ?? deleteError
+  // The open chat already shows its agents. Keep its always-visible menu and approval priority.
+  const agents = useSessionSubagentSummary(
+    selected || isResponding || awaitingApproval ? null : conversation.id
+  )
+  const workerRunning = agents.runningCount + agents.wrappingUpCount > 0
   const shortcutLabel = shortcutNumber !== undefined && !isMacPlatform() ? 'Alt' : '⌘'
   const relativeTime = formatCompactRelativeTime(conversation.lastActivityAt, now ?? fallbackNow)
   const timestampIso =
@@ -218,7 +224,7 @@ function ConversationRowComponent({
     !deleting &&
     shortcutNumber === undefined &&
     !awaitingApproval &&
-    (isResponding || relativeTime !== null)
+    (isResponding || workerRunning || relativeTime !== null)
   const dropdownCompactingHintId = `${compactingHintId}-dropdown`
   const contextCompactingHintId = `${compactingHintId}-context`
 
@@ -334,8 +340,10 @@ function ConversationRowComponent({
           )}
           {showTrailingMeta && (
             <div className="conversation-row__meta">
-              {isResponding ? (
-                <ConversationRowStatus />
+              {isResponding || workerRunning ? (
+                <ConversationRowStatus
+                  label={workerRunning ? `Agent running in ${conversation.title}` : undefined}
+                />
               ) : (
                 <time className="conversation-row__time" dateTime={timestampIso}>
                   {relativeTime}

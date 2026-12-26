@@ -1002,7 +1002,8 @@ describe('ChatMain', () => {
       'aria-selected',
       'true'
     )
-    expect(within(agentsDock).getByText('No subagents in this session')).toBeVisible()
+    expect(within(agentsDock).getByText('Loading agents…')).toBeVisible()
+    expect(await within(agentsDock).findByText('No subagents in this session')).toBeVisible()
     fireEvent.keyDown(window, { key: 'a', code: 'KeyA', ctrlKey: true, altKey: true })
     expect(
       screen.queryByRole('complementary', { name: 'Workspace inspector' })

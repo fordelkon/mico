@@ -554,6 +554,7 @@ describe('subagent-store', () => {
     expect(resume).toHaveBeenCalledWith({
       sessionId: 'session-1',
       runId: 'coder-1',
+      wait: false,
       message: 'Finish implementing'
     })
 

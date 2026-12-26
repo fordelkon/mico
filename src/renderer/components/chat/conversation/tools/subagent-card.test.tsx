@@ -45,7 +45,93 @@ const timedOutRun: SubagentRunRecord = {
 describe('Subagent card', () => {
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     resetSubagentStoreForTests()
+  })
+
+  it('user sends a follow-up when the turn limit is reached, then sees only the failed message and its target', async () => {
+    const user = userEvent.setup()
+    const inspect = vi.fn<(runId: string) => void>()
+    const run: SubagentRunRecord = {
+      ...timedOutRun,
+      title: 'Review API',
+      state: 'partial_budget',
+      summary: 'Old report',
+      error: 'Old failure'
+    }
+    const { runId, sessionId } = run
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    render(
+      <ToolTrace
+        sessionId={sessionId}
+        onOpenAgent={inspect}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'send',
+          toolName: 'SendAgent',
+          state: 'output-error',
+          input: { runId, message: 'Continue with verification' },
+          errorText: 'Turn worker limit exceeded (6/6 used).'
+        }}
+      />
+    )
+    expect(screen.getByText('Review API')).toBeVisible()
+    expect(screen.getByText('Message agent')).toBeVisible()
+    expect(screen.getByText('Failed')).toBeVisible()
+    expect(screen.getByText('Turn worker limit exceeded (6/6 used).')).toBeVisible()
+    expect(
+      screen.queryByText(/Old report|Old failure|Budget reached|steps used|540 tok/)
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Report for / })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Inspect' }))
+    expect(inspect).toHaveBeenCalledWith(runId)
+  })
+
+  it('user sees a denied stop when the worker is still active, then the card explains the denied operation', () => {
+    const run: SubagentRunRecord = { ...timedOutRun, state: 'running', title: 'Check dependencies' }
+    const { runId, sessionId } = run
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    render(
+      <ToolTrace
+        sessionId={sessionId}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'stop',
+          toolName: 'StopAgent',
+          state: 'output-denied',
+          approval: { id: 'denied-stop', approved: false, reason: 'Keep the worker active.' },
+          input: { runId }
+        }}
+      />
+    )
+    expect(screen.getByText('Check dependencies')).toBeVisible()
+    expect(screen.getByText('Stop agent')).toBeVisible()
+    expect(screen.getByText('Denied')).toBeVisible()
+    expect(screen.getByText('Keep the worker active.')).toBeVisible()
+    expect(screen.queryByText('Running')).not.toBeInTheDocument()
+  })
+
+  it('user starts a new task when the tool call ID repeats, then a failed launch never opens the earlier worker', () => {
+    const run = { ...timedOutRun, parentToolCallId: 'reused', title: 'Previous task' }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: run.sessionId, run })
+    render(
+      <ToolTrace
+        sessionId={run.sessionId}
+        onOpenAgent={vi.fn<(runId: string) => void>()}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'reused',
+          toolName: 'SpawnAgent',
+          state: 'output-error',
+          input: { title: 'New task', task: 'Check modules' },
+          errorText: 'No worker starts remain.'
+        }}
+      />
+    )
+    expect(screen.getByText('New task')).toBeVisible()
+    expect(screen.getByText('No worker starts remain.')).toBeVisible()
+    expect(screen.queryByText('Previous task')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Inspect' })).not.toBeInTheDocument()
   })
 
   it('user expands one saved report when a batch settles, then can inspect it separately', async () => {
@@ -82,6 +168,10 @@ describe('Subagent card', () => {
         }}
       />
     )
+    const progress = screen.getByRole('status', { name: 'Batch progress' })
+    expect(progress).toHaveTextContent('2 agents')
+    expect(progress).toHaveTextContent('1 budget reached')
+    expect(progress).toHaveTextContent('1 failed')
     expect(screen.getByText('Budget reached')).toBeVisible()
     expect(screen.getByText(/Changes awaiting review/)).toBeVisible()
     expect(screen.queryByText(/No file changes/)).not.toBeInTheDocument()
@@ -121,6 +211,9 @@ describe('Subagent card', () => {
         }}
       />
     )
+    const progress = screen.getByRole('status', { name: 'Batch progress' })
+    expect(progress).toHaveTextContent('1 running')
+    expect(progress).toHaveTextContent('1 completed')
     expect(screen.getByText('Running')).toBeVisible()
     expect(screen.getByText('Wait timed out. Pending agents were left running.')).toBeVisible()
     act(() => {
@@ -130,12 +223,164 @@ describe('Subagent card', () => {
         run: timedOutRun
       })
     })
+    expect(progress).toHaveTextContent('1 timed out')
+    expect(progress).not.toHaveTextContent('running')
+    expect(progress).toHaveTextContent('1 completed')
     expect(screen.getByText('Timed out')).toBeVisible()
+    expect(screen.queryByText(/Wait timed out/)).not.toBeInTheDocument()
     expect(screen.getByText('Active time limit reached after 120 seconds.')).toBeVisible()
     expect(screen.queryByRole('button', { name: /^Report for / })).not.toBeInTheDocument()
-    expect(screen.getByText(/6 total steps/)).toBeVisible()
+    expect(screen.getByText(/6 steps used/)).toBeVisible()
+    expect(screen.queryByText(/6 of 5/)).not.toBeInTheDocument()
     expect(screen.queryByText('Running')).not.toBeInTheDocument()
     expect(screen.getByText('Completed')).toBeVisible()
+  })
+
+  it('user waits for a worker when updates arrive, then sees plain text until the report replaces it', () => {
+    render(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'wait-one',
+          toolName: 'WaitAgents',
+          state: 'output-available',
+          input: { runIds: ['b'] },
+          output: {
+            timedOut: true,
+            pending: [{ runId: 'b', state: 'running' }],
+            messages: [
+              { runId: 'b', message: '**Found** a race' },
+              { runId: 'b', message: 'Checking the fix' }
+            ]
+          }
+        }}
+      />
+    )
+    expect(screen.getByText(/Wait timed out/)).toBeVisible()
+    expect(screen.getByText('**Found** a race')).toBeVisible()
+    expect(screen.getByText('Checking the fix')).toBeVisible()
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session',
+        run: { ...timedOutRun, state: 'completed', error: undefined, summary: 'Race fixed' }
+      })
+    })
+    expect(screen.getByText('Race fixed')).toBeVisible()
+    expect(screen.queryByText(/Wait timed out|Found|Checking the fix/)).not.toBeInTheDocument()
+  })
+
+  it('user follows a worker when steps are unlimited, then usage never implies a zero limit', () => {
+    const { runId, sessionId } = timedOutRun
+    render(
+      <ToolTrace
+        sessionId={sessionId}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'unlimited',
+          toolName: 'WaitAgents',
+          state: 'output-available',
+          input: { runIds: [runId] },
+          output: { pending: [{ runId, state: 'running', stepsUsed: 1 }] }
+        }}
+      />
+    )
+    expect(screen.getByText(/1 step used/)).toBeVisible()
+    for (const [stepsUsed, label] of [
+      [0, '0 steps used'],
+      [1, '1 step used'],
+      [6, '6 steps used']
+    ] as const) {
+      const run: SubagentRunRecord = {
+        ...timedOutRun,
+        state: 'running',
+        budget: { ...timedOutRun.budget, stepsUsed, maxSteps: 0 },
+        error: undefined,
+        summary: undefined,
+        updatedAt: Date.now()
+      }
+      act(() => applySubagentEvent({ type: 'subagent.upsert', sessionId, run }))
+      expect(screen.queryByText(/\/0 steps|of 0 steps/)).not.toBeInTheDocument()
+      expect(screen.getByText(/steps? used/)).toHaveTextContent(label)
+    }
+  })
+
+  it('user follows parallel tools when one ends, then sees the active tool and paused duration', async () => {
+    vi.useFakeTimers()
+    const run: SubagentRunRecord = {
+      ...timedOutRun,
+      budget: { ...timedOutRun.budget, elapsedMs: 62_000, stepsUsed: 1 },
+      state: 'running',
+      updatedAt: Date.now(),
+      error: undefined,
+      summary: undefined
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run })
+    render(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn',
+          toolName: 'SpawnAgent',
+          state: 'output-available',
+          input: { agents: [{ title: 'Coding' }, { title: 'Review' }] },
+          output: {
+            runs: [
+              { runId: 'b', state: 'running' },
+              { runId: 'c', state: 'queued' }
+            ]
+          }
+        }}
+      />
+    )
+    const progress = screen.getByRole('status', { name: 'Batch progress' })
+    expect(progress).toHaveTextContent('1 queued')
+    expect(screen.getByText(/1 of 5 steps used/)).toBeVisible()
+    const tool = (toolName: string, phase: 'start' | 'end') => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session',
+        event: {
+          id: `${toolName}-${phase}`,
+          kind: 'tool_call',
+          runId: run.runId,
+          workerId: run.workerId,
+          role: run.role,
+          sessionId: run.sessionId,
+          toolCallId: toolName,
+          toolName,
+          payload: { phase, step: 2 },
+          timestamp: Date.now()
+        }
+      })
+    }
+    act(() => {
+      tool('Bash', 'start')
+      tool('Read', 'start')
+      tool('Read', 'end')
+    })
+    expect(screen.getByText('Using Bash')).toBeVisible()
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(screen.getByText('1m 5s')).toBeVisible()
+    act(() => {
+      tool('Bash', 'end')
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session',
+        run: {
+          ...run,
+          state: 'waiting_approval',
+          budget: { ...run.budget, elapsedMs: 65_000 },
+          updatedAt: Date.now()
+        }
+      })
+    })
+    expect(screen.queryByText('Using Bash')).not.toBeInTheDocument()
+    expect(progress).toHaveTextContent('1 waiting approval')
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(screen.getByText('1m 5s')).toBeVisible()
   })
 
   it('user resumes a failed worker when its old report is saved, then sees only new results', () => {
