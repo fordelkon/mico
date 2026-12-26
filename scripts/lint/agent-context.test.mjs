@@ -110,7 +110,9 @@ describe('Project context hook', () => {
     expect(core).toContain('CONTRACT packages/agent-core/README.md')
     expect(core).not.toContain('CONTRACT packages/coding-agent/README.md')
 
-    const coding = f.run('packages/coding-agent/src/harness/minimal.ts', { tool: 'Edit' })
+    const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts', {
+      tool: 'Edit'
+    })
     expect(coding).toContain('CONTRACT docs/agent-guide.md')
     expect(coding).toContain('CONTRACT packages/coding-agent/README.md')
     expect(coding).not.toContain('CONTRACT packages/agent-core/README.md')
@@ -119,7 +121,7 @@ describe('Project context hook', () => {
     expect(coreIndex).toContain('CONTRACT packages/agent-core/README.md')
     expect(coreIndex).toContain('CONTRACT docs/design.md')
 
-    const codingTest = f.run('packages/coding-agent/src/harness/minimal.test.ts', {
+    const codingTest = f.run('packages/coding-agent/src/presets/create-agent-session.test.ts', {
       tool: 'Write'
     })
     expect(codingTest).toContain('CONTRACT packages/coding-agent/README.md')
@@ -241,7 +243,7 @@ describe('Project context hook', () => {
     const core = f.run('packages/agent-core/src/loop/model-loop.ts')
     expect(core).toContain('Project context from packages/agent-core/README.md:')
 
-    const coding = f.run('packages/coding-agent/src/harness/minimal.ts')
+    const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts')
     expect(coding).toContain('Project context from packages/coding-agent/README.md:')
   })
 })
