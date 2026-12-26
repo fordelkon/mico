@@ -1,3 +1,4 @@
+import type { SessionExecutionModesPatch } from '@main/ai/session'
 import { IpcError } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 
@@ -7,6 +8,7 @@ import type { DomainHandlers, IpcServices } from './types'
 type SessionChannel =
   | IpcChannel.Sessions_SetThinkingEffort
   | IpcChannel.Sessions_SetModelEntry
+  | IpcChannel.Sessions_SetExecutionModes
   | IpcChannel.Sessions_Compact
   | IpcChannel.Sessions_CancelCompact
   | IpcChannel.Sessions_Manage
@@ -49,6 +51,18 @@ function createSessionHandlers({
     },
     [IpcChannel.Sessions_SetModelEntry]: ({ sessionId, modelEntryId }) =>
       sessionHost.agent.setSessionModelEntry(sessionId, modelEntryId),
+    [IpcChannel.Sessions_SetExecutionModes]: ({ sessionId, sandboxMode, approvalMode }) => {
+      const patch: SessionExecutionModesPatch = {}
+      if (sandboxMode !== undefined) patch.sandboxMode = sandboxMode
+      if (approvalMode !== undefined) patch.approvalMode = approvalMode
+      if (sessionHost.updateExecutionModes) {
+        return sessionHost.updateExecutionModes(sessionId, patch)
+      }
+      if (sessionHost.sessions.updateExecutionModes) {
+        return sessionHost.sessions.updateExecutionModes(sessionId, patch)
+      }
+      throw new IpcError('UNAVAILABLE', 'Session execution mode controls are unavailable.')
+    },
     [IpcChannel.Sessions_Compact]: (request, { event }) =>
       senderGate.runCompaction(event, request, () => sessionHost.agent.compact(request.sessionId)),
     [IpcChannel.Sessions_CancelCompact]: (request, { event }) =>
@@ -66,17 +80,20 @@ function createSessionHandlers({
       return sessionHost.sessions.toolRecovery(request)
     },
     [IpcChannel.Sessions_List]: () => sessionHost.sessions.listSessions(),
-    [IpcChannel.Sessions_Create]: ({ title, projectId }) => {
+    [IpcChannel.Sessions_Create]: ({ title, projectId, sandboxMode, approvalMode }) => {
       const context = projectId
         ? workspace.getActiveProjectContext(projectId)
         : workspace.getDefaultWorkspaceContext()
 
-      return sessionHost.sessions.createSession({
+      const createInput: Parameters<IpcServices['sessionHost']['sessions']['createSession']>[0] = {
         title,
         defaultProfile: null,
         projectId: context.projectId,
         cwd: context.rootPath
-      })
+      }
+      if (sandboxMode !== undefined) createInput.sandboxMode = sandboxMode
+      if (approvalMode !== undefined) createInput.approvalMode = approvalMode
+      return sessionHost.sessions.createSession(createInput)
     },
     [IpcChannel.Sessions_Delete]: (sessionId) => sessionHost.sessions.deleteSession(sessionId),
     [IpcChannel.Sessions_Load]: (sessionId) => sessionHost.sessions.loadSession(sessionId),

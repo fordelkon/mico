@@ -1,0 +1,245 @@
+import {
+  assertWritableWorkerSandboxSupported,
+  type ToolPermissionOptions
+} from '@mico/coding-agent'
+import { BUILTIN_SUBAGENT_PROFILES, READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
+import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
+import { describe, expect, it } from 'vitest'
+
+import { createAgentPolicy } from './agent-policy'
+import { WorktreeManager } from './worktree-manager'
+
+const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = async () => ({
+  decision: 'escalate',
+  reason: 'manual review'
+})
+
+describe('createAgentPolicy', () => {
+  it('user configures sandbox network policy and allowed domains when resolving policy, then posture and execution policy reflect them', () => {
+    const settings = AgentSettingsSchema.parse({
+      defaultSandboxMode: 'workspace-write',
+      defaultApprovalMode: 'ask',
+      sandbox: {
+        mode: 'auto',
+        networkPolicy: 'allowlist-proxy',
+        allowedDomains: ['registry.npmjs.org', 'api.github.com']
+      }
+    })
+
+    const policy = createAgentPolicy(settings, 'proj-1', {
+      inWorktree: true
+    })
+
+    expect(policy.sandboxMode).toBe('workspace-write')
+    expect(policy.approvalMode).toBe('ask')
+    expect(policy.networkPolicy).toBe('allowlist-proxy')
+    expect(policy.allowlistDomains).toEqual(['registry.npmjs.org', 'api.github.com'])
+    expect(policy.sandboxPosture).toMatchObject({
+      mode: 'workspace-write',
+      networkPolicy: 'allowlist-proxy',
+      allowlistDomains: ['registry.npmjs.org', 'api.github.com'],
+      inWorktree: true
+    })
+    expect(policy.autoAllowSafeCommands).toBe(true)
+  })
+
+  it('user switches a session to auto approval mode when autoClassify toggle is off, then classifier unlocks without double opt-in', () => {
+    const settings = AgentSettingsSchema.parse({
+      permissions: {
+        autoClassify: {
+          enabled: false,
+          timeoutMs: 11_000
+        }
+      }
+    })
+
+    const askPolicy = createAgentPolicy(settings, 'proj-1', {
+      approvalMode: 'ask',
+      classifyPermission: dummyClassifier
+    })
+    expect(askPolicy.classifyPermission).toBeUndefined()
+
+    const autoPolicy = createAgentPolicy(settings, 'proj-1', {
+      approvalMode: 'auto',
+      classifyPermission: dummyClassifier
+    })
+    expect(autoPolicy.approvalMode).toBe('auto')
+    expect(autoPolicy.classifyPermission).toBe(dummyClassifier)
+    expect(autoPolicy.classifyPermissionTimeoutMs).toBe(11_000)
+
+    const optInSettings = AgentSettingsSchema.parse({
+      permissions: {
+        autoClassify: { enabled: true, timeoutMs: 9_000 }
+      }
+    })
+    const optInAskPolicy = createAgentPolicy(optInSettings, 'proj-1', {
+      approvalMode: 'ask',
+      classifyPermission: dummyClassifier
+    })
+    expect(optInAskPolicy.classifyPermission).toBe(dummyClassifier)
+    expect(optInAskPolicy.classifyPermissionTimeoutMs).toBe(9_000)
+  })
+
+  it('user runs a scheduled or research turn when overrides pin read-only dont-ask, then sandbox and classifier stay locked down', () => {
+    const settings = AgentSettingsSchema.parse({
+      defaultSandboxMode: 'full-access',
+      defaultApprovalMode: 'auto',
+      permissions: {
+        autoClassify: { enabled: true }
+      },
+      sandbox: {
+        mode: 'auto',
+        networkPolicy: 'deny'
+      }
+    })
+
+    const policy = createAgentPolicy(settings, 'proj-1', {
+      sandboxMode: 'full-access',
+      approvalMode: 'auto',
+      sandboxModeOverride: 'read-only',
+      approvalModeOverride: 'dont-ask',
+      classifyPermission: dummyClassifier
+    })
+
+    expect(policy.sandboxModeOverride).toBe('read-only')
+    expect(policy.approvalModeOverride).toBe('dont-ask')
+    expect(policy.sandboxMode).toBe('read-only')
+    expect(policy.approvalMode).toBe('dont-ask')
+    expect(policy.sandboxPosture?.mode).toBe('read-only')
+    expect(policy.classifyPermission).toBeUndefined()
+    expect(policy.subagents).toEqual({ enabled: false })
+  })
+
+  it('user resolves turn policy with workspace cwd when OS sandbox is supported, then coder profile and worktree isolation attach', () => {
+    const settings = AgentSettingsSchema.parse({
+      defaultSandboxMode: 'workspace-write',
+      sandbox: {
+        mode: 'auto',
+        networkPolicy: 'allowlist-proxy',
+        allowedDomains: ['registry.npmjs.org']
+      },
+      research: {
+        enabled: true,
+        allowFork: true
+      }
+    })
+    const worktrees = new WorktreeManager()
+    const cwd = process.cwd()
+    const sandboxSupported = (() => {
+      try {
+        assertWritableWorkerSandboxSupported({ sandbox: 'auto' })
+        return true
+      } catch {
+        return false
+      }
+    })()
+
+    const policy = createAgentPolicy(settings, 'proj-1', {
+      cwd,
+      worktrees,
+      userDataDir: '/tmp/mico-user-data'
+    })
+
+    expect(policy.subagents?.enabled).toBe(true)
+    expect(policy.subagents?.maxDelegationDepth).toBe(2)
+    expect(policy.subagents?.maxActiveWorkers).toBe(8)
+    expect(policy.subagents?.allowFork).toBe(true)
+    expect(policy.subagents?.replaceBuiltInProfiles).toBe(true)
+    const profileIds = policy.subagents?.profiles?.map((profile) => profile.id) ?? []
+    const expectedIds = (
+      sandboxSupported ? BUILTIN_SUBAGENT_PROFILES : READONLY_BUILTIN_SUBAGENT_PROFILES
+    ).map((profile) => profile.id)
+    const expectedResources = sandboxSupported ? worktrees.forWorkspace(cwd) : undefined
+
+    expect(profileIds).toEqual(expectedIds)
+    expect(profileIds.includes('coder')).toBe(sandboxSupported)
+    expect(policy.subagents?.worktreePool).toBe(expectedResources?.worktreePool)
+    expect(policy.subagents?.fileLeases).toBe(expectedResources?.fileLeases)
+    expect(policy.subagents?.worktreeBash?.sandbox).toBe(sandboxSupported ? 'auto' : undefined)
+    expect(policy.subagents?.worktreeBash?.failClosed).toBe(sandboxSupported ? true : undefined)
+    expect(policy.subagents?.worktreeBash?.networkPolicy).toBe(
+      sandboxSupported ? 'allowlist-proxy' : undefined
+    )
+    expect(policy.subagents?.worktreeBash?.denyNetwork).toBe(sandboxSupported ? false : undefined)
+    expect(policy.subagents?.worktreeBash?.allowlistDomains).toEqual(
+      sandboxSupported ? ['registry.npmjs.org'] : undefined
+    )
+    expect(policy.subagents?.patchTransaction).toEqual(
+      sandboxSupported
+        ? {
+            verifySandboxMode: 'auto',
+            verifyDenyNetwork: false,
+            preserveWorktreeOnPatchFailure: true
+          }
+        : undefined
+    )
+  })
+
+  it('user disables OS sandbox or omits workspace cwd when resolving turn policy, then writable coder profile is excluded', () => {
+    const unsandboxedSettings = AgentSettingsSchema.parse({
+      sandbox: { mode: 'none', networkPolicy: 'deny' },
+      research: { enabled: true }
+    })
+    const worktrees = new WorktreeManager()
+
+    const unsandboxedPolicy = createAgentPolicy(unsandboxedSettings, 'proj-1', {
+      cwd: process.cwd(),
+      worktrees
+    })
+    expect(unsandboxedPolicy.subagents?.enabled).toBe(true)
+    expect(unsandboxedPolicy.subagents?.profiles?.map((profile) => profile.id)).toEqual(
+      READONLY_BUILTIN_SUBAGENT_PROFILES.map((profile) => profile.id)
+    )
+    expect(unsandboxedPolicy.subagents?.worktreePool).toBeUndefined()
+
+    const noCwdSettings = AgentSettingsSchema.parse({
+      sandbox: { mode: 'auto', networkPolicy: 'deny' },
+      research: { enabled: true }
+    })
+    const noCwdPolicy = createAgentPolicy(noCwdSettings, 'proj-1', { worktrees })
+    expect(noCwdPolicy.subagents?.enabled).toBe(true)
+    expect(noCwdPolicy.subagents?.profiles?.map((profile) => profile.id)).toEqual(
+      READONLY_BUILTIN_SUBAGENT_PROFILES.map((profile) => profile.id)
+    )
+    expect(noCwdPolicy.subagents?.worktreePool).toBeUndefined()
+  })
+
+  it('user disables research or sets read-only tool access when resolving policy, then subagent orchestration turns off', () => {
+    const researchOff = createAgentPolicy(
+      AgentSettingsSchema.parse({ research: { enabled: false } }),
+      'proj-1',
+      { cwd: process.cwd() }
+    )
+    expect(researchOff.subagents).toEqual({ enabled: false })
+
+    const readOnlyTools = createAgentPolicy(
+      AgentSettingsSchema.parse({ toolAccess: 'read-only', research: { enabled: true } }),
+      'proj-1',
+      { cwd: process.cwd() }
+    )
+    expect(readOnlyTools.subagents).toEqual({ enabled: false })
+  })
+
+  it('user configures codeMode setting when resolving policy, then boolean and loadout strings map with approvalReplay and editPlan', () => {
+    const offPolicy = createAgentPolicy(AgentSettingsSchema.parse({ codeMode: false }), 'proj-1', {
+      cwd: process.cwd()
+    })
+    expect(offPolicy.codeMode).toEqual({ loadout: 'off' })
+
+    const onPolicy = createAgentPolicy(AgentSettingsSchema.parse({ codeMode: true }), 'proj-1', {
+      cwd: process.cwd()
+    })
+    expect(onPolicy.codeMode).toEqual({
+      loadout: 'hybrid',
+      approvalReplay: { enabled: true },
+      editPlan: { enabled: true }
+    })
+
+    const readOnlyPolicy = createAgentPolicy(
+      AgentSettingsSchema.parse({ codeMode: true, toolAccess: 'read-only' }),
+      'proj-1',
+      { cwd: process.cwd() }
+    )
+    expect(readOnlyPolicy.codeMode).toEqual({ loadout: 'off' })
+  })
+})

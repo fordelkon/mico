@@ -8,7 +8,10 @@ import {
   type ToolApprovalRequest
 } from '@mico/coding-agent'
 import {
+  type ApprovalGrantRequest,
   type PermissionResponse,
+  type SuggestedApprovalGrant,
+  SuggestedApprovalGrantSchema,
   SuggestedSessionRuleSchema,
   type ToolPermissionData,
   ToolPermissionDataSchema
@@ -24,6 +27,7 @@ type ToolApprovalDecision =
   | {
       approved: true
       sessionRule?: PermissionSessionRule
+      grant?: ApprovalGrantRequest
       modifiedInput?: ApprovalToolInput
     }
   | {
@@ -48,6 +52,7 @@ type PendingPermission = {
   ownerId: string
   isDangerous: boolean
   suggestedSessionRule?: SuggestedSessionRule
+  suggestedGrant?: SuggestedApprovalGrant
   allowEditInput: boolean
   settle: (state: 'approved' | 'denied' | 'cancelled', outcome?: ToolApprovalDecision) => void
 }
@@ -126,6 +131,10 @@ class ToolApprovals {
     const suggestedSessionRule = SuggestedSessionRuleSchema.safeParse(
       deriveSuggestedSessionRule(request, intent)
     ).data
+    const suggestedGrant =
+      intent === 'dangerous'
+        ? undefined
+        : SuggestedApprovalGrantSchema.safeParse(request.suggestedGrant).data
     const data: ToolPermissionData = {
       approvalId: randomUUID(),
       toolCallId: request.toolCallId,
@@ -138,6 +147,13 @@ class ToolApprovals {
     if (request.mcp) data.mcp = { ...request.mcp }
     if (intent !== undefined) data.intent = intent
     if (suggestedSessionRule !== undefined) data.suggestedSessionRule = suggestedSessionRule
+    if (suggestedGrant !== undefined) data.suggestedGrant = suggestedGrant
+    if (request.sandboxMode !== undefined) data.sandboxMode = request.sandboxMode
+    if (request.approvalMode !== undefined) data.approvalMode = request.approvalMode
+    if (request.containment !== undefined) data.containment = { ...request.containment }
+    if (request.classifierVerdict !== undefined) {
+      data.classifierVerdict = { ...request.classifierVerdict }
+    }
     if (request.allowEditInput !== undefined) {
       data.allowEditInput = request.allowEditInput
     } else if (
@@ -198,20 +214,29 @@ class ToolApprovals {
         signal.removeEventListener('abort', abort)
 
         if (state === 'approved' && durableApprovalId && this.#durableStore) {
-          const decisionPayload: {
-            [key: string]: string | { scope: string; value: string }
-          } =
+          const decisionPayload: NonNullable<
+            Parameters<DurableApprovalStore['decide']>[2]['decisionPayload']
+          > =
             outcome?.approved && outcome.modifiedInput !== undefined
               ? { decision: 'modify_and_allow' }
-              : outcome?.approved && outcome.sessionRule !== undefined
+              : outcome?.approved && outcome.grant !== undefined
                 ? {
-                    decision: 'allow_session_rule',
-                    sessionRule: {
-                      scope: outcome.sessionRule.scope,
-                      value: outcome.sessionRule.value
+                    decision: 'allow_grant',
+                    grant: {
+                      scope: outcome.grant.scope,
+                      matcherKind: outcome.grant.matcherKind,
+                      matcherValue: outcome.grant.matcherValue
                     }
                   }
-                : { decision: 'allow' }
+                : outcome?.approved && outcome.sessionRule !== undefined
+                  ? {
+                      decision: 'allow_session_rule',
+                      sessionRule: {
+                        scope: outcome.sessionRule.scope,
+                        value: outcome.sessionRule.value
+                      }
+                    }
+                  : { decision: 'allow' }
           let decided: ReturnType<DurableApprovalStore['decide']> | undefined
           try {
             decided = this.#durableStore.decide(durableApprovalId, request.ownerId, {
@@ -280,6 +305,7 @@ class ToolApprovals {
         ownerId: request.ownerId,
         isDangerous: intent === 'dangerous',
         suggestedSessionRule,
+        suggestedGrant,
         allowEditInput: data.allowEditInput === true,
         settle
       })
@@ -338,6 +364,43 @@ class ToolApprovals {
       pending.settle('approved', {
         approved: true,
         sessionRule: { ...response.sessionRule }
+      })
+      return
+    }
+    if (response.decision === 'allow_grant') {
+      if (pending.isDangerous) {
+        throw new Error('Approval grants cannot be created for dangerous commands.')
+      }
+      if (!response.grant) {
+        throw new Error('An approval grant is required when approving with allow_grant.')
+      }
+      if (!pending.suggestedGrant) {
+        throw new Error('This approval does not allow creating a persistent grant.')
+      }
+      if (
+        pending.suggestedGrant.matcherKind !== response.grant.matcherKind ||
+        pending.suggestedGrant.matcherValue !== response.grant.matcherValue
+      ) {
+        throw new Error(
+          'This approval grant does not match the pending approval. Review the current request.'
+        )
+      }
+      if (
+        pending.suggestedGrant.schemaDigest !== undefined &&
+        response.grant.schemaDigest !== undefined &&
+        response.grant.schemaDigest !== pending.suggestedGrant.schemaDigest
+      ) {
+        throw new Error(
+          'This approval grant schema digest does not match the pending approval. Review the current request.'
+        )
+      }
+      const grant: ApprovalGrantRequest = { ...response.grant }
+      if (pending.suggestedGrant.schemaDigest !== undefined) {
+        grant.schemaDigest = pending.suggestedGrant.schemaDigest
+      }
+      pending.settle('approved', {
+        approved: true,
+        grant
       })
       return
     }

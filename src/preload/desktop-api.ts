@@ -172,6 +172,14 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
       ...mapInvoke(ipcManifest.invoke.appearance),
       ...mapEvents(ipcManifest.events.appearance)
     },
+    approvals: {
+      ...mapInvoke(ipcManifest.invoke.approvals),
+      ...mapEvents(ipcManifest.events.approvals)
+    },
+    agents: {
+      ...mapInvoke(ipcManifest.invoke.agents),
+      ...mapEvents(ipcManifest.events.agents)
+    },
     attachments: mapInvoke(ipcManifest.invoke.attachments),
     chat: {
       ...mapInvoke(ipcManifest.invoke.chat),

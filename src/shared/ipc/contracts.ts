@@ -29,6 +29,36 @@ import {
 import { ThemePreferencesSchema, ThemeStateSchema } from '../data/schemas/theme'
 import { WorkspaceProjectSchema } from '../data/schemas/workspace'
 import { IpcChannel, ipcManifest } from '../IpcChannel'
+import {
+  AgentsAbortRequestSchema,
+  AgentsDiscardWorktreeRequestSchema,
+  AgentsDiscardWorktreeResponseSchema,
+  AgentsGetRunDetailRequestSchema,
+  AgentsGetRunDetailResponseSchema,
+  AgentsListRunsRequestSchema,
+  AgentsListRunsResponseSchema,
+  AgentsMergeWorktreeRequestSchema,
+  AgentsMergeWorktreeResponseSchema,
+  AgentsResumeRequestSchema,
+  AgentsSteerRequestSchema,
+  AgentsSteerResponseSchema,
+  AgentsStopResponseSchema,
+  AgentsWorktreeDiffRequestSchema,
+  AgentsWorktreeDiffResponseSchema,
+  AgentsWrapUpRequestSchema,
+  SubagentIpcEventSchema
+} from './schemas/agents'
+import {
+  ApprovalGrantsChangedEventSchema,
+  ApprovalGrantsListSchema,
+  GetContainmentStatusRequestSchema,
+  ListApprovalGrantsRequestSchema,
+  RevokeAllGrantsRequestSchema,
+  RevokeAllGrantsResultSchema,
+  RevokeGrantRequestSchema,
+  RevokeGrantResultSchema,
+  SandboxContainmentStatusSchema
+} from './schemas/approvals'
 import { CodeDocumentPartsSchema } from './schemas/attachments'
 import {
   ContextProjectionArtifactPreviewSchema,
@@ -77,7 +107,8 @@ import { SecretRequestSchema, SecretViewSchema } from './schemas/secrets'
 import {
   CompactionOutcomeSchema,
   CompactionRequestSchema,
-  CreateSessionRequestSchema
+  CreateSessionRequestSchema,
+  SetSessionExecutionModesRequestSchema
 } from './schemas/sessions'
 import {
   SkillDeleteRequestSchema,
@@ -334,6 +365,76 @@ const invokeContracts = {
     output: completion,
     invalidMessage: 'Invalid session model'
   },
+  [IpcChannel.Sessions_SetExecutionModes]: {
+    input: SetSessionExecutionModesRequestSchema,
+    output: SessionSummarySchema,
+    invalidMessage: 'Invalid session execution modes'
+  },
+  [IpcChannel.Approvals_ListGrants]: {
+    input: ListApprovalGrantsRequestSchema,
+    output: ApprovalGrantsListSchema,
+    invalidMessage: 'Invalid approval grant query'
+  },
+  [IpcChannel.Approvals_RevokeGrant]: {
+    input: RevokeGrantRequestSchema,
+    output: RevokeGrantResultSchema,
+    invalidMessage: 'Invalid approval grant revocation request'
+  },
+  [IpcChannel.Approvals_RevokeAllGrants]: {
+    input: RevokeAllGrantsRequestSchema,
+    output: RevokeAllGrantsResultSchema,
+    invalidMessage: 'Invalid approval grants revocation request'
+  },
+  [IpcChannel.Approvals_GetContainmentStatus]: {
+    input: GetContainmentStatusRequestSchema,
+    output: SandboxContainmentStatusSchema,
+    invalidMessage: 'Invalid containment status request'
+  },
+  [IpcChannel.Agents_ListRuns]: {
+    input: AgentsListRunsRequestSchema,
+    output: AgentsListRunsResponseSchema,
+    invalidMessage: 'Invalid subagent runs query'
+  },
+  [IpcChannel.Agents_GetRunDetail]: {
+    input: AgentsGetRunDetailRequestSchema,
+    output: AgentsGetRunDetailResponseSchema,
+    invalidMessage: 'Invalid subagent run detail request'
+  },
+  [IpcChannel.Agents_Steer]: {
+    input: AgentsSteerRequestSchema,
+    output: AgentsSteerResponseSchema,
+    invalidMessage: 'Invalid subagent steer request'
+  },
+  [IpcChannel.Agents_WrapUp]: {
+    input: AgentsWrapUpRequestSchema,
+    output: AgentsStopResponseSchema,
+    invalidMessage: 'Invalid subagent wrap-up request'
+  },
+  [IpcChannel.Agents_Abort]: {
+    input: AgentsAbortRequestSchema,
+    output: AgentsStopResponseSchema,
+    invalidMessage: 'Invalid subagent abort request'
+  },
+  [IpcChannel.Agents_Resume]: {
+    input: AgentsResumeRequestSchema,
+    output: AgentsSteerResponseSchema,
+    invalidMessage: 'Invalid subagent resume request'
+  },
+  [IpcChannel.Agents_WorktreeDiff]: {
+    input: AgentsWorktreeDiffRequestSchema,
+    output: AgentsWorktreeDiffResponseSchema,
+    invalidMessage: 'Invalid subagent worktree diff request'
+  },
+  [IpcChannel.Agents_MergeWorktree]: {
+    input: AgentsMergeWorktreeRequestSchema,
+    output: AgentsMergeWorktreeResponseSchema,
+    invalidMessage: 'Invalid subagent worktree merge request'
+  },
+  [IpcChannel.Agents_DiscardWorktree]: {
+    input: AgentsDiscardWorktreeRequestSchema,
+    output: AgentsDiscardWorktreeResponseSchema,
+    invalidMessage: 'Invalid subagent worktree discard request'
+  },
   [IpcChannel.Workspaces_List]: { input: empty, output: z.array(WorkspaceProjectSchema) },
   [IpcChannel.Workspaces_AddFromDialog]: {
     input: empty,
@@ -457,6 +558,8 @@ const eventContracts = {
   [IpcChannel.Preferences_Changed]: PreferencesSchema,
   [IpcChannel.Tasks_Triggered]: TaskTriggeredEventSchema,
   [IpcChannel.Appearance_ThemeChanged]: ThemeStateSchema,
+  [IpcChannel.Approvals_GrantsChanged]: ApprovalGrantsChangedEventSchema,
+  [IpcChannel.Agents_Event]: SubagentIpcEventSchema,
   [IpcChannel.Chat_TurnEvent]: TurnStreamEventSchema,
   [IpcChannel.Sessions_TitleUpdated]: z.object({
     sessionId: SessionIdSchema,
@@ -499,7 +602,9 @@ type AckDomainApi<D extends keyof AckManifest> = {
   [M in keyof AckManifest[D]]: IpcAckEventMethod
 }
 
+type AgentsAPI = InvokeDomainApi<'agents'> & EventDomainApi<'agents'>
 type AppearanceAPI = InvokeDomainApi<'appearance'> & EventDomainApi<'appearance'>
+type ApprovalsAPI = InvokeDomainApi<'approvals'> & EventDomainApi<'approvals'>
 type AttachmentsAPI = InvokeDomainApi<'attachments'>
 type ChatAPI = InvokeDomainApi<'chat'> & EventDomainApi<'chat'>
 type McpAPI = InvokeDomainApi<'mcp'>
@@ -524,6 +629,8 @@ type DesktopApi = {
   preferences: PreferencesAPI
   tasks: TasksAPI
   appearance: AppearanceAPI
+  approvals: ApprovalsAPI
+  agents: AgentsAPI
   attachments: AttachmentsAPI
   chat: ChatAPI
   mcp: McpAPI
@@ -568,7 +675,9 @@ function eventSchema<C extends EventChannel>(channel: C): z.ZodType<IpcEventPayl
 
 export {
   type AckChannel,
+  type AgentsAPI,
   type AppearanceAPI,
+  type ApprovalsAPI,
   type AttachmentsAPI,
   type ChatAPI,
   type DesktopApi,

@@ -115,12 +115,30 @@ function mergePreferences(current: StoredPreferences, patch: PreferencePatch): S
         nextHarness.editFeedback = harness.editFeedback
       }
     }
+    let nextPermissions = current.agents.permissions
+    if (permissions) {
+      const { autoClassify, ...restPermissions } = permissions
+      nextPermissions = {
+        ...current.agents.permissions,
+        ...restPermissions,
+        autoClassify: autoClassify
+          ? {
+              ...current.agents.permissions.autoClassify,
+              ...autoClassify,
+              rules: autoClassify.rules
+                ? {
+                    ...current.agents.permissions.autoClassify.rules,
+                    ...autoClassify.rules
+                  }
+                : current.agents.permissions.autoClassify.rules
+            }
+          : current.agents.permissions.autoClassify
+      }
+    }
     nextAgents = {
       ...current.agents,
       ...rest,
-      permissions: permissions
-        ? { ...current.agents.permissions, ...permissions }
-        : current.agents.permissions,
+      permissions: nextPermissions,
       sandbox: sandbox ? { ...current.agents.sandbox, ...sandbox } : current.agents.sandbox,
       mcp: mcp ? { ...current.agents.mcp, ...mcp } : current.agents.mcp,
       research: research ? { ...current.agents.research, ...research } : current.agents.research,

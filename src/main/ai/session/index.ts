@@ -1,6 +1,7 @@
 export {
   SessionHost,
   type AutoClassifierResolver,
+  type SessionExecutionModesPatch,
   type SessionHostOptions,
   type DesktopSessions
 } from './session-host'
@@ -114,3 +115,10 @@ export type {
 } from './sqlite-session-store'
 
 export { readUsage } from './usage'
+export {
+  canonicalizeWorkspaceCwd,
+  DEFAULT_STALE_WORKTREE_MAX_AGE_MS,
+  WorktreeManager,
+  type WorkspaceIsolationResources,
+  type WorktreeManagerOptions
+} from './worktree-manager'

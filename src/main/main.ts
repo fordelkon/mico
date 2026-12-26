@@ -172,6 +172,16 @@ async function createMainServices(): Promise<MainServices> {
   sessionHost.sessions.recoverInterruptedRuns()
   sessionHost.goalRunner.recoverActiveGoals()
   sessionHost.durableApprovals.expireStale()
+  void workspace
+    .listProjects()
+    .then((projects) =>
+      Promise.allSettled(
+        projects
+          .filter((project) => project.available)
+          .map((project) => sessionHost.worktrees.pruneStaleForWorkspace(project.rootPath))
+      )
+    )
+    .catch(() => undefined)
 
   let tray: SystemTray
   const mainWindow = new MainWindow({
@@ -220,7 +230,7 @@ async function createMainServices(): Promise<MainServices> {
   disposer.register('catalogDatabase', () => catalogDatabase.close())
   disposer.register('memories', () => memories.close())
   disposer.register('models', () => models.close())
-  disposer.register('agent', () => sessionHost.agent.dispose())
+  disposer.register('agent', () => sessionHost.dispose())
   disposer.register('terminal', () => terminal.dispose())
   disposer.register('tasks', () => tasks.dispose())
 

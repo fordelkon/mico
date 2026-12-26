@@ -1,12 +1,22 @@
 import { join } from 'node:path'
 import {
+  assertWritableWorkerSandboxSupported,
   type CodingAgentOptions,
   createLocalBashOperations,
-  resolveActiveBashSandbox,
+  type OrchestrationRootEvidence,
+  resolveSandboxPosture,
+  type SubagentWiringOptions,
   type ToolInterceptors,
   type ToolPermissionOptions
 } from '@mico/coding-agent'
-import { READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
+import {
+  type ApprovalMode,
+  BUILTIN_SUBAGENT_PROFILES,
+  type CodeModeLoadout,
+  READONLY_BUILTIN_SUBAGENT_PROFILES,
+  type SandboxMode,
+  type SubagentProfile
+} from '@mico/protocol'
 import {
   type AgentSettings,
   HookInputFieldsSchema,
@@ -16,15 +26,35 @@ import {
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
 import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
 import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
+import type { WorktreeManager } from './worktree-manager'
 
 type TurnPolicy = ReturnType<NonNullable<CodingAgentOptions['resolveTurnPolicy']>>
+type MutableSubagentWiringOptions = {
+  -readonly [K in keyof SubagentWiringOptions]: SubagentWiringOptions[K]
+}
+
+const DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH = 2
+const DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS = 8
 
 type AgentPolicyContext = {
   desktop?: DesktopSettings
   workspace?: WorkspacePreferences
   network?: NetworkPreferences
   userDataDir?: string
+  cwd?: string | null
+  worktrees?: Pick<WorktreeManager, 'forWorkspace'>
+  maxDelegationDepth?: number
+  getRootEvidence?: () => OrchestrationRootEvidence | undefined
+  resolveSubagentProvider?: SubagentWiringOptions['resolveProvider']
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
+  sandboxModeOverride?: SandboxMode
+  approvalModeOverride?: ApprovalMode
+  inWorktree?: boolean
   classifyPermission?: ToolPermissionOptions['classifyPermission']
+  onHumanApprovalConfirmed?: ToolPermissionOptions['onHumanApprovalConfirmed']
+  approvalGrants?: ToolPermissionOptions['approvalGrants']
+  grantContext?: ToolPermissionOptions['grantContext']
 }
 
 function buildDeniedReadPaths(
@@ -50,6 +80,109 @@ function buildDeniedReadPaths(
     if (trimmed && !denied.includes(trimmed)) denied.push(trimmed)
   }
   return denied
+}
+
+function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): SubagentProfile[] {
+  return research.roles.map((role) => ({
+    id: role.id,
+    name: role.name,
+    description: `Read-only research role (${role.name}).`,
+    instructions: role.instructions,
+    allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult'],
+    mcpGate: { readOnlyOnly: true, excludeDestructive: true },
+    contextMode: 'isolated',
+    permissionMode: 'default',
+    sandboxMode: 'read-only',
+    modelKey: role.model ? `profile:${role.model}` : undefined,
+    maxSteps: research.steps,
+    maxToolCalls: 16,
+    maxInputTokens: 48_000,
+    timeoutMs: research.timeout * 1_000,
+    canDelegate: false
+  }))
+}
+
+function buildSubagentPolicy(
+  settings: AgentSettings,
+  effectiveSandboxMode: SandboxMode,
+  deniedReadPaths: readonly string[],
+  context: AgentPolicyContext
+): SubagentWiringOptions {
+  const { research, sandbox } = settings
+  if (
+    !research.enabled ||
+    settings.toolAccess !== 'default' ||
+    context.sandboxModeOverride === 'read-only'
+  ) {
+    return { enabled: false }
+  }
+
+  const trimmedCwd = context.cwd?.trim()
+  const hasWorkspaceCwd = Boolean(trimmedCwd)
+  let writableSupported = false
+  if (hasWorkspaceCwd && effectiveSandboxMode !== 'read-only') {
+    try {
+      assertWritableWorkerSandboxSupported({ sandbox: sandbox.mode })
+      writableSupported = true
+    } catch {
+      writableSupported = false
+    }
+  }
+
+  const baseProfiles = writableSupported
+    ? BUILTIN_SUBAGENT_PROFILES
+    : READONLY_BUILTIN_SUBAGENT_PROFILES
+  const customProfiles = mapCustomResearchRolesToProfiles(research)
+  const profiles = customProfiles.length > 0 ? [...baseProfiles, ...customProfiles] : baseProfiles
+
+  const subagents: MutableSubagentWiringOptions = {
+    enabled: true,
+    maxDelegationDepth: context.maxDelegationDepth ?? DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH,
+    maxActiveWorkers: DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
+    allowFork: research.allowFork,
+    profiles,
+    replaceBuiltInProfiles: true
+  }
+
+  if (writableSupported && trimmedCwd) {
+    const effectiveWorktreeNetworkPolicy = sandbox.denyNetwork ? 'deny' : sandbox.networkPolicy
+    const configuredAllowlist =
+      sandbox.allowedDomains.length > 0 ? [...sandbox.allowedDomains] : undefined
+    const workspaceIsolation = context.worktrees?.forWorkspace(trimmedCwd)
+    if (workspaceIsolation) {
+      subagents.worktreePool = workspaceIsolation.worktreePool
+      subagents.fileLeases = workspaceIsolation.fileLeases
+    }
+    subagents.worktreeBash = {
+      sandbox: sandbox.mode,
+      failClosed: true,
+      networkPolicy: effectiveWorktreeNetworkPolicy,
+      denyNetwork: effectiveWorktreeNetworkPolicy === 'deny',
+      allowlistDomains: configuredAllowlist,
+      deniedReadPaths
+    }
+    subagents.patchTransaction = {
+      verifySandboxMode: sandbox.mode,
+      verifyDenyNetwork: effectiveWorktreeNetworkPolicy === 'deny',
+      preserveWorktreeOnPatchFailure: true
+    }
+  }
+
+  if (context.getRootEvidence) {
+    subagents.getRootEvidence = context.getRootEvidence
+  }
+  if (context.resolveSubagentProvider) {
+    subagents.resolveProvider = context.resolveSubagentProvider
+  }
+
+  return subagents
+}
+
+function resolveCodeModeSetting(setting: AgentSettings['codeMode']): CodeModeLoadout {
+  if (setting === 'off' || setting === 'hybrid' || setting === 'code-only') {
+    return setting
+  }
+  return setting ? 'hybrid' : 'off'
 }
 
 /** Each attempt gets its own budget. Delegated reads share their parent's interceptor. */
@@ -120,17 +253,52 @@ function createAgentPolicy(
   const discoverGuidance =
     projectOverride?.discoverGuidance ?? context.workspace?.discoverGuidance ?? true
 
+  const defaultApprovalMode: ApprovalMode =
+    settings.defaultApprovalMode !== 'ask'
+      ? settings.defaultApprovalMode
+      : settings.defaultPermissionMode === 'acceptEdits'
+        ? 'accept-edits'
+        : 'ask'
+  const effectiveSandboxMode: SandboxMode =
+    context.sandboxModeOverride ?? context.sandboxMode ?? settings.defaultSandboxMode
+  const effectiveApprovalMode: ApprovalMode =
+    context.approvalModeOverride ?? context.approvalMode ?? defaultApprovalMode
+
   const deniedReadPaths = buildDeniedReadPaths(context.userDataDir, sandbox.deniedReadPaths)
-  const activeSandbox = resolveActiveBashSandbox(sandbox.mode)
+  const configuredAllowlist =
+    sandbox.allowedDomains.length > 0 ? [...sandbox.allowedDomains] : undefined
+  const sandboxPosture = resolveSandboxPosture({
+    sandbox: sandbox.mode,
+    sandboxMode: effectiveSandboxMode,
+    networkPolicy: sandbox.networkPolicy,
+    denyNetwork: sandbox.denyNetwork,
+    allowlistDomains: configuredAllowlist,
+    failClosed: sandbox.failClosed,
+    deniedReadPaths,
+    inWorktree: context.inWorktree
+  })
+  const activeSandbox = sandboxPosture.engine
   const bashOperations = createLocalBashOperations({
     sandbox: sandbox.mode,
+    sandboxMode: sandboxPosture.mode,
+    networkPolicy: sandboxPosture.networkPolicy,
+    allowlistDomains:
+      sandboxPosture.allowlistDomains.length > 0 ? sandboxPosture.allowlistDomains : undefined,
     failClosed: sandbox.failClosed,
-    denyNetwork: sandbox.denyNetwork,
-    deniedReadPaths
+    denyNetwork: sandboxPosture.networkPolicy === 'deny',
+    deniedReadPaths,
+    inWorktree: sandboxPosture.inWorktree
   })
 
   const policy: TurnPolicy = {
     defaultPermissionMode: settings.defaultPermissionMode,
+    defaultSandboxMode: settings.defaultSandboxMode,
+    defaultApprovalMode,
+    sandboxMode: effectiveSandboxMode,
+    approvalMode: effectiveApprovalMode,
+    networkPolicy: sandboxPosture.networkPolicy,
+    allowlistDomains: [...sandboxPosture.allowlistDomains],
+    sandboxPosture,
     onlyBuiltInTools:
       settings.toolAccess === 'default'
         ? undefined
@@ -141,18 +309,17 @@ function createAgentPolicy(
     maxSteps: maxSteps || undefined,
     maxDurationMs: maxMinutes ? maxMinutes * 60_000 : undefined,
     disableResearch: !research.enabled,
-    codeMode:
-      settings.codeMode && settings.toolAccess === 'default' ? { enabled: true } : undefined,
-    delegateTask:
-      settings.delegateTask && research.enabled && settings.toolAccess === 'default'
-        ? {
-            enabled: true,
-            allowFork: research.allowFork,
-            maxDelegationDepth: 1,
-            profiles: READONLY_BUILTIN_SUBAGENT_PROFILES,
-            replaceBuiltInProfiles: true
-          }
-        : undefined,
+    codeMode: (() => {
+      const loadout =
+        settings.toolAccess === 'default' ? resolveCodeModeSetting(settings.codeMode) : 'off'
+      if (loadout === 'off') return { loadout: 'off' }
+      return {
+        loadout,
+        approvalReplay: { enabled: true },
+        editPlan: { enabled: true }
+      }
+    })(),
+    subagents: buildSubagentPolicy(settings, effectiveSandboxMode, deniedReadPaths, context),
     maxTotalWorkerTokens: research.workerTokens || undefined,
     maxConsecutiveResearchFailures: research.consecutiveFailures || undefined,
     researchLimits: {
@@ -180,7 +347,27 @@ function createAgentPolicy(
     interceptors
   }
 
-  if (permissions.autoClassify.enabled && context.classifyPermission) {
+  if (context.sandboxModeOverride !== undefined) {
+    policy.sandboxModeOverride = context.sandboxModeOverride
+  }
+  if (context.approvalModeOverride !== undefined) {
+    policy.approvalModeOverride = context.approvalModeOverride
+  }
+  if (context.onHumanApprovalConfirmed !== undefined) {
+    policy.onHumanApprovalConfirmed = context.onHumanApprovalConfirmed
+  }
+  if (context.approvalGrants !== undefined) {
+    policy.approvalGrants = context.approvalGrants
+  }
+  if (context.grantContext !== undefined) {
+    policy.grantContext = context.grantContext
+  }
+
+  const isPinnedNonAuto =
+    context.approvalModeOverride !== undefined && context.approvalModeOverride !== 'auto'
+  const autoClassifyUnlocked =
+    !isPinnedNonAuto && (permissions.autoClassify.enabled || effectiveApprovalMode === 'auto')
+  if (autoClassifyUnlocked && context.classifyPermission) {
     policy.classifyPermission = context.classifyPermission
     policy.classifyPermissionTimeoutMs = permissions.autoClassify.timeoutMs
   }
@@ -200,4 +387,4 @@ function createAgentPolicy(
   return policy
 }
 
-export { type AgentPolicyContext, createAgentPolicy }
+export { type AgentPolicyContext, buildDeniedReadPaths, buildSubagentPolicy, createAgentPolicy }

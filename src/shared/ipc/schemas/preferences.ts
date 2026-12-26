@@ -1,9 +1,15 @@
-import { PermissionModeSchema, ThinkingSelectionSchema } from '@mico/protocol/schemas'
+import {
+  ApprovalModeSchema,
+  PermissionModeSchema,
+  SandboxModeSchema,
+  ThinkingSelectionSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 import {
   AgentPermissionsPatchSchema,
   AgentResearchPatchSchema,
   AgentSettingsSchema,
+  CodeModeSettingSchema,
   EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,
   HookRuleSchema,
@@ -92,9 +98,11 @@ const HarnessSettingsPatchSchema = z.strictObject({
 })
 
 const AgentSettingsPatchSchema = z.strictObject({
-  codeMode: z.boolean().optional(),
+  codeMode: CodeModeSettingSchema.optional(),
   delegateTask: z.boolean().optional(),
   defaultPermissionMode: PermissionModeSchema.optional(),
+  defaultSandboxMode: SandboxModeSchema.optional(),
+  defaultApprovalMode: ApprovalModeSchema.optional(),
   toolAccess: z.enum(['default', 'read-only', 'none']).optional(),
   permissions: AgentPermissionsPatchSchema.optional(),
   sandbox: SandboxSettingsPatchSchema.optional(),
@@ -134,7 +142,7 @@ const LegacyPreferencesMigrationSchema = z.strictObject({
 
 type Preferences = z.output<typeof PreferencesSchema>
 type DesktopSettings = Preferences['desktop']
-type PreferencePatch = z.input<typeof PreferencePatchSchema>
+type PreferencePatch = z.output<typeof PreferencePatchSchema>
 type CacheRetentionSetting = z.output<typeof CacheRetentionSchema>
 type ThinkingDepthPreference = z.output<typeof ThinkingDepthPreferenceSchema>
 type LegacyPreferencesMigration = z.output<typeof LegacyPreferencesMigrationSchema>
