@@ -7,6 +7,10 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 10
+    # These releases are an unrelated npm name scanner, predating the TLA+ model checker.
+    ignore:
+      - dependency-name: tla
+        versions: ['1.0.0', '1.0.1', '3.0.0']
     groups:
       npm-non-major:
         update-types:
