@@ -450,65 +450,136 @@ describe('runModelLoop', () => {
     ).toEqual(['call-a', 'call-b'])
   })
 
-  it('user uses a custom tool port when onExecutionSettled is omitted, then results emit and journal once at batch end', async () => {
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([
-          fauxToolCall('Read', { path: 'one.ts' }, 'call-1'),
-          fauxToolCall('Read', { path: 'two.ts' }, 'call-2')
-        ]),
-        fauxResponse('Finished.')
-      ]
-    })
-    const emittedOutputs: string[] = []
-    const endedEventIds: string[] = []
-    const settledTraces: ToolExecutionTrace[] = []
-    const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
+  it.each([
+    { scenario: 'distinct IDs without callbacks', secondId: 'b', early: false },
+    { scenario: 'distinct IDs with only the second callback', secondId: 'b', early: true },
+    { scenario: 'repeated IDs without callbacks', secondId: 'a', early: false },
+    { scenario: 'repeated IDs with only the second callback', secondId: 'a', early: true }
+  ])(
+    'user runs a batch when the port sees $scenario, then results publish once and replay in order',
+    async ({ secondId, early }) => {
+      const requests: ChatProviderStreamInput[] = []
+      const input = scriptedInput(
+        [
+          [
+            {
+              type: 'tool-input-available',
+              toolCallId: 'a',
+              toolName: 'Read',
+              input: { path: 'a.ts' }
+            },
+            {
+              type: 'tool-input-available',
+              toolCallId: secondId,
+              toolName: 'Read',
+              input: { path: 'b.ts' }
+            }
+          ],
+          [{ type: 'text-delta', id: 'done', delta: 'Done.' }]
+        ],
+        requests
+      )
+      const steps: AgentStep[] = []
+      const outputs: unknown[] = []
+      const ends: string[] = []
+      const traces: string[] = []
+      const journal: ToolExecutionSettled[] = []
 
-    const registry: ToolExecutionPort = {
-      executeBatch: async ({ calls }) =>
-        calls.map((call) => makeExecution(call.toolCallId, call.toolName, `out:${call.toolCallId}`))
-    }
-
-    await runModelLoop({
-      provider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run tools.' }] }],
-      registry,
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      emit: (chunk) => {
-        if (chunk.type === 'tool-output-available') emittedOutputs.push(chunk.toolCallId)
-      },
-      onToolResult: (trace) => settledTraces.push(trace),
-      journal: {
-        recordModelStep: () => {},
-        recordToolExecutionStarted: () => {},
-        recordToolExecutionSettled: settledJournal
-      },
-      onEvent: (event) => {
-        if (event.type === 'tool_execution_end') {
-          endedEventIds.push(event.execution.result.toolCallId)
+      await runModelLoop({
+        ...input,
+        registry: {
+          executeBatch: async ({ calls, callbacks }) => {
+            const results = calls.map((call, index) =>
+              makeToolExecution(call, { output: `out-${index}` })
+            )
+            if (early) callbacks?.onExecutionSettled?.(structuredClone(results[1]))
+            return results
+          }
+        },
+        emit: (chunk) => {
+          if (chunk.type === 'tool-output-available') outputs.push(chunk.output)
+        },
+        onEvent: (event) => {
+          if (event.type === 'tool_execution_end') ends.push(event.execution.result.output)
+        },
+        onStep: (step) => steps.push(step),
+        onToolResult: (trace) => traces.push(trace.output),
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: (entry) => journal.push(entry)
         }
-      }
-    })
+      })
 
-    expect(emittedOutputs).toEqual(['call-1', 'call-2'])
-    expect(endedEventIds).toEqual(['call-1', 'call-2'])
-    expect(settledTraces.map((trace) => trace.toolCallId)).toEqual(['call-1', 'call-2'])
-    expect(settledJournal).toHaveBeenCalledTimes(2)
-    expect(settledJournal).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        index: 1,
-        result: expect.objectContaining({ toolCallId: 'call-1', output: 'out:call-1' })
-      })
+      const replay = [
+        { type: 'tool-result', toolName: 'Read', toolCallId: 'a', output: 'out-0', isError: false },
+        {
+          type: 'tool-result',
+          toolName: 'Read',
+          toolCallId: secondId,
+          output: 'out-1',
+          isError: false
+        }
+      ]
+      const published = early ? [replay[1], replay[0]] : replay
+      const expected = published.map((result) => result.output)
+      expect(outputs).toEqual(expected)
+      expect(ends).toEqual(expected)
+      expect(traces).toEqual(expected)
+      expect(journal.map(({ index, result }) => ({ index, result }))).toEqual(
+        published.map((result) => ({ index: 1, result }))
+      )
+      expect(steps[0].toolResults).toEqual(replay)
+      expect(requests[1].messages).toContainEqual({ role: 'tool', parts: replay })
+    }
+  )
+
+  it('user receives a valid call followed by invalid input when IDs repeat, then replay keeps the error second', async () => {
+    const requests: ChatProviderStreamInput[] = []
+    const input = scriptedInput(
+      [
+        [
+          { type: 'tool-input-available', toolCallId: 'a', toolName: 'Read', input: {} },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'a',
+            toolName: 'Read',
+            input: '{',
+            errorText: 'Invalid JSON.'
+          }
+        ],
+        [{ type: 'text-delta', id: 'done', delta: 'Done.' }]
+      ],
+      requests
     )
-    expect(settledJournal).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        index: 1,
-        result: expect.objectContaining({ toolCallId: 'call-2', output: 'out:call-2' })
-      })
+    await runModelLoop({ ...input, registry: createToolPort() })
+
+    const replay = requests[1].messages.find((message) => message.role === 'tool')
+    expect(replay?.parts).toMatchObject([
+      { isError: false, output: 'ok' },
+      { isError: true, output: expect.stringContaining('Invalid JSON.') }
+    ])
+  })
+
+  it('user gets a warning when malformed calls share IDs with changing successful reads, then the third failure is counted', async () => {
+    const rounds: ProviderStreamPart[][] = ['a', 'b', 'c'].map((path) => [
+      {
+        type: 'tool-input-error',
+        toolCallId: 'dup',
+        toolName: 'Read',
+        input: '{',
+        errorText: 'Invalid JSON.'
+      },
+      { type: 'tool-input-available', toolCallId: 'dup', toolName: 'Read', input: { path } }
+    ])
+    const steps: AgentStep[] = []
+    await runModelLoop({
+      ...scriptedInput([...rounds, [{ type: 'text-delta', id: 'done', delta: 'Done.' }]]),
+      registry: createToolPort(),
+      onStep: (step) => steps.push(step)
+    })
+    expect(steps[2].continuationPrompt).toContain(
+      'The tool "Read" has failed with identical arguments 3 times recently.'
     )
   })
 
@@ -894,69 +965,6 @@ describe('runModelLoop', () => {
     ])
   })
 
-  it('user receives duplicate toolCallIds in one turn when the provider misbehaves, then each result pairs once', async () => {
-    const requests: ChatProviderStreamInput[] = []
-    const input = scriptedInput(
-      [
-        [
-          {
-            type: 'tool-input-available',
-            toolCallId: 'dup-1',
-            toolName: 'Read',
-            input: { path: 'a.ts' }
-          },
-          {
-            type: 'tool-input-available',
-            toolCallId: 'dup-1',
-            toolName: 'Read',
-            input: { path: 'b.ts' }
-          }
-        ],
-        [{ type: 'text-delta', id: 'done', delta: 'Done.' }]
-      ],
-      requests
-    )
-    const steps: AgentStep[] = []
-    const traces: ToolExecutionTrace[] = []
-    const settledJournal = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
-
-    await runModelLoop({
-      ...input,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call, index) => makeExecution(call.toolCallId, call.toolName, `out-${index}`))
-      },
-      onStep: (step) => steps.push(step),
-      onToolResult: (trace) => traces.push(trace),
-      journal: {
-        recordModelStep: () => {},
-        recordToolExecutionStarted: () => {},
-        recordToolExecutionSettled: settledJournal
-      }
-    })
-
-    expect(steps[0]?.toolResults).toEqual([
-      {
-        type: 'tool-result',
-        toolCallId: 'dup-1',
-        toolName: 'Read',
-        output: 'out-0',
-        isError: false
-      },
-      {
-        type: 'tool-result',
-        toolCallId: 'dup-1',
-        toolName: 'Read',
-        output: 'out-1',
-        isError: false
-      }
-    ])
-    expect(traces.map((trace) => trace.output)).toEqual(['out-0', 'out-1'])
-    expect(settledJournal).toHaveBeenCalledTimes(2)
-    const replayedTool = requests[1]?.messages.find((message) => message.role === 'tool')
-    expect(replayedTool?.role === 'tool' ? replayedTool.parts : []).toHaveLength(2)
-  })
-
   it('user omits emit and overrides thinkingEffort in prepareStep when running tools, then step counts and effort advance', async () => {
     const provider = createFauxChatProvider({
       responses: [
@@ -1131,159 +1139,69 @@ describe('runModelLoop', () => {
     expect(transformed[0]?.parts).toEqual([{ type: 'text', text: 'Initial answer.' }])
   })
 
-  it('user interleaves failing Edit with succeeding Read five times when key order varies, then warns at three and disables tools at five', async () => {
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxToolCall('Edit', { file_path: 'a.ts', old: 'x' }, 'e1')]),
-        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r1')]),
-        fauxResponse([fauxToolCall('Edit', { old: 'x', file_path: 'a.ts' }, 'e2')]),
-        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r2')]),
-        fauxResponse([fauxToolCall('Edit', { file_path: 'a.ts', old: 'x' }, 'e3')]),
-        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r3')]),
-        fauxResponse([fauxToolCall('Edit', { old: 'x', file_path: 'a.ts' }, 'e4')]),
-        fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, 'r4')]),
-        fauxResponse([fauxToolCall('Edit', { file_path: 'a.ts', old: 'x' }, 'e5')]),
-        fauxResponse('Final summary without tools.')
-      ]
-    })
-    const steps: AgentStep[] = []
-    const observedToolsAllowed: boolean[] = []
+  it.each([
+    { failing: 'Edit', succeeding: 'Read', stride: 2 },
+    { failing: 'Bash', succeeding: 'Grep', stride: 1 }
+  ])(
+    'user repeats $failing when $succeeding succeeds, then the third failure warns and the fifth withdraws tools',
+    async ({ failing, succeeding, stride }) => {
+      const responses = [1, 2, 3, 4, 5].flatMap((round) => {
+        if (failing === 'Bash') {
+          return [
+            fauxResponse([
+              fauxToolCall('Grep', { pattern: 'foo' }, `g${round}`),
+              fauxToolCall('Bash', { command: 'pnpm test' }, `b${round}`)
+            ])
+          ]
+        }
+        // Equivalent Edit inputs may arrive in a different key order across steps.
+        const input = round % 2 ? { file_path: 'a.ts', old: 'x' } : { old: 'x', file_path: 'a.ts' }
+        const edit = fauxResponse([fauxToolCall('Edit', input, `e${round}`)])
+        if (round === 5) return [edit]
+        return [edit, fauxResponse([fauxToolCall('Read', { file_path: 'a.ts' }, `r${round}`)])]
+      })
+      const provider = createFauxChatProvider({
+        responses: [...responses, fauxResponse('Final summary without tools.')]
+      })
+      const steps: AgentStep[] = []
+      const observedToolsAllowed: boolean[] = []
 
-    await runModelLoop({
-      provider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Fix a.ts' }] }],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) => {
-            if (call.toolName === 'Edit') {
-              return {
-                result: {
-                  type: 'tool-result' as const,
-                  toolCallId: call.toolCallId,
-                  toolName: call.toolName,
-                  output: 'old_string not found',
-                  isError: true
-                },
-                trace: {
-                  ...call,
-                  output: 'old_string not found',
-                  isError: true,
-                  startedAt: 1,
-                  finishedAt: 2,
-                  durationMs: 1
-                }
-              }
-            }
-            return makeExecution(call.toolCallId, call.toolName, 'file body')
+      await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run checks.' }] }],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        registry: createToolPort((call) =>
+          makeToolExecution(call, {
+            output: call.toolName === failing ? 'failed' : 'ok',
+            isError: call.toolName === failing
           })
-      },
-      prepareStep: (history, toolsAllowed) => {
-        observedToolsAllowed.push(toolsAllowed)
-        return {
-          messages: [...history],
-          tools: [
-            { name: 'Read', description: 'Read', inputSchema: { type: 'object' } },
-            { name: 'Edit', description: 'Edit', inputSchema: { type: 'object' } }
-          ]
-        }
-      },
-      onStep: (step) => steps.push(step)
-    })
+        ),
+        prepareStep: (history, toolsAllowed) => {
+          observedToolsAllowed.push(toolsAllowed)
+          return {
+            messages: [...history],
+            tools: [succeeding, failing].map((name) => ({
+              name,
+              description: name,
+              inputSchema: { type: 'object' }
+            }))
+          }
+        },
+        onStep: (step) => steps.push(step)
+      })
 
-    expect(steps[4]?.continuationPrompt).toContain(
-      'The tool "Edit" has failed with identical arguments 3 times recently.'
-    )
-    expect(steps[6]?.continuationPrompt).toBeUndefined()
-    expect(steps[8]?.continuationPrompt).toContain(
-      'The tool "Edit" has failed with identical arguments 5 times recently. Tools are disabled'
-    )
-    expect(observedToolsAllowed.slice(0, 9)).toEqual(Array(9).fill(true))
-    expect(observedToolsAllowed[9]).toBe(false)
-    expect(provider.getState().requests[9]?.toolChoice).toBe('none')
-  })
-
-  it('user runs concurrent partial-success batches when Bash keeps failing beside Grep, then warns at three and disables tools at five', async () => {
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([
-          fauxToolCall('Grep', { pattern: 'foo' }, 'g1'),
-          fauxToolCall('Bash', { command: 'pnpm test' }, 'b1')
-        ]),
-        fauxResponse([
-          fauxToolCall('Grep', { pattern: 'foo' }, 'g2'),
-          fauxToolCall('Bash', { command: 'pnpm test' }, 'b2')
-        ]),
-        fauxResponse([
-          fauxToolCall('Grep', { pattern: 'foo' }, 'g3'),
-          fauxToolCall('Bash', { command: 'pnpm test' }, 'b3')
-        ]),
-        fauxResponse([
-          fauxToolCall('Grep', { pattern: 'foo' }, 'g4'),
-          fauxToolCall('Bash', { command: 'pnpm test' }, 'b4')
-        ]),
-        fauxResponse([
-          fauxToolCall('Grep', { pattern: 'foo' }, 'g5'),
-          fauxToolCall('Bash', { command: 'pnpm test' }, 'b5')
-        ]),
-        fauxResponse('Blocked on Bash.')
-      ]
-    })
-    const steps: AgentStep[] = []
-    const observedToolsAllowed: boolean[] = []
-
-    await runModelLoop({
-      provider,
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run checks.' }] }],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      registry: {
-        executeBatch: async ({ calls }) =>
-          calls.map((call) =>
-            call.toolName === 'Bash'
-              ? {
-                  result: {
-                    type: 'tool-result' as const,
-                    toolCallId: call.toolCallId,
-                    toolName: call.toolName,
-                    output: 'exit code 1',
-                    isError: true
-                  },
-                  trace: {
-                    ...call,
-                    output: 'exit code 1',
-                    isError: true,
-                    startedAt: 1,
-                    finishedAt: 2,
-                    durationMs: 1
-                  }
-                }
-              : makeExecution(call.toolCallId, call.toolName, 'match')
-          )
-      },
-      prepareStep: (history, toolsAllowed) => {
-        observedToolsAllowed.push(toolsAllowed)
-        return {
-          messages: [...history],
-          tools: [
-            { name: 'Grep', description: 'Grep', inputSchema: { type: 'object' } },
-            { name: 'Bash', description: 'Bash', inputSchema: { type: 'object' } }
-          ]
-        }
-      },
-      onStep: (step) => steps.push(step)
-    })
-
-    expect(steps[2]?.continuationPrompt).toContain(
-      'The tool "Bash" has failed with identical arguments 3 times recently.'
-    )
-    expect(steps[4]?.continuationPrompt).toContain(
-      'The tool "Bash" has failed with identical arguments 5 times recently. Tools are disabled'
-    )
-    expect(observedToolsAllowed[5]).toBe(false)
-    expect(provider.getState().requests[5]?.toolChoice).toBe('none')
-  })
+      expect(steps[2 * stride].continuationPrompt).toContain(
+        `The tool "${failing}" has failed with identical arguments 3 times recently.`
+      )
+      expect(steps[3 * stride].continuationPrompt).toBeUndefined()
+      expect(steps[4 * stride].continuationPrompt).toContain(
+        `The tool "${failing}" has failed with identical arguments 5 times recently. Tools are disabled`
+      )
+      expect(observedToolsAllowed).toEqual([...responses.map(() => true), false])
+      expect(provider.getState().requests.at(-1)?.toolChoice).toBe('none')
+    }
+  )
 
   it('user edits two files in one batch when sibling targets succeed, then unrelated failures still escalate while same-target success clears', () => {
     const guard = new RepeatedToolFailures()

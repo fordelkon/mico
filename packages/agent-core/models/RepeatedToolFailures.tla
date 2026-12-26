@@ -16,8 +16,8 @@ TargetOf == [key \in Keys |-> CASE
        [] OTHER -> "command-a"]
 NoKey == "<none>"
 
-VARIABLES previous, count, recentFailures, counts, warned, disabled
-vars == <<previous, count, recentFailures, counts, warned, disabled>>
+VARIABLES previous, count, recentFailures, counts, warned, issued, disabled
+vars == <<previous, count, recentFailures, counts, warned, issued, disabled>>
 
 Values(sequence) == { sequence[index] : index \in 1..Len(sequence) }
 
@@ -52,12 +52,14 @@ Init ==
   /\ recentFailures = <<>>
   /\ counts = [k \in Keys |-> 0]
   /\ warned = {}
+  /\ issued = {}
   /\ disabled = FALSE
 
 EmptyResults ==
   /\ previous # NoKey
   /\ previous' = NoKey
   /\ count' = 0
+  /\ issued' = {}
   /\ UNCHANGED <<recentFailures, counts, warned, disabled>>
 
 ObserveSuccess(key) ==
@@ -67,6 +69,7 @@ ObserveSuccess(key) ==
   /\ recentFailures' = PurgeMatching(recentFailures, key, TargetOf[key])
   /\ counts' = PurgeCounts(counts, key, TargetOf[key])
   /\ warned' = PurgeWarned(warned, key, TargetOf[key])
+  /\ issued' = {}
   /\ UNCHANGED disabled
 
 ObserveFailure(key) ==
@@ -98,6 +101,7 @@ ObserveFailure(key) ==
          /\ recentFailures' = trimmed
          /\ counts' = nextCounts
          /\ warned' = evictedWarned \cup newWarning
+         /\ issued' = newWarning
          /\ disabled' = (disabled \/ (nextCount >= StopAfter) \/ (occurrences >= StopAfter))
 
 (*
@@ -118,6 +122,7 @@ ObserveMixedBatch(okKey, failKey) ==
           /\ recentFailures' = purgedSeq
           /\ counts' = purgedCounts
           /\ warned' = purgedWarned
+          /\ issued' = {}
           /\ UNCHANGED disabled
         ELSE
           LET extended == Append(purgedSeq, failKey)
@@ -143,6 +148,7 @@ ObserveMixedBatch(okKey, failKey) ==
               /\ recentFailures' = trimmed
               /\ counts' = nextCounts
               /\ warned' = evictedWarned \cup newWarning
+              /\ issued' = newWarning
               /\ disabled' = (disabled \/ (occurrences >= StopAfter))
 
 Next ==
@@ -170,6 +176,7 @@ ConsecutiveInvariant ==
 WarningInvariant ==
   /\ warned \subseteq Keys
   /\ warned \subseteq Values(recentFailures)
+  /\ issued \subseteq warned
 
 DisabledGateInvariant ==
   count >= StopAfter => disabled
@@ -186,4 +193,16 @@ Invariants ==
   /\ OscillationDisables
 
 MonotoneWithdrawal == [][disabled => disabled']_vars
+
+\* Derive expected warning events from the actual window independently
+\* of the incremental counts. Keep a warning latched until full eviction.
+WindowWarnings ==
+  [][ /\ issued' = {k \in Keys :
+                      /\ k \notin warned
+                      /\ Occurrences(recentFailures', k) \in WarnAfter..(StopAfter - 1)}
+      /\ warned' = (warned \cap Values(recentFailures')) \cup issued' ]_vars
+
+NoEarlyWithdrawal ==
+  [][(~disabled /\ disabled') =>
+       (count' >= StopAfter \/ \E k \in Keys : Occurrences(recentFailures', k) >= StopAfter)]_vars
 ====

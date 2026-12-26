@@ -28,8 +28,7 @@ interface InvalidToolEntry {
 
 interface AssistantResponse {
   assistant: ChatProviderAssistantMessage
-  calls: ToolCall[]
-  invalidEntries: InvalidToolEntry[]
+  toolEntries: (ToolCall | InvalidToolEntry)[]
   finishReason?: TelemetryFinishReason
   usage?: ProviderUsage
   toolTelemetry?: TelemetryContext
@@ -101,8 +100,7 @@ async function readAssistantStream({
 }: AssistantStreamInput): Promise<AssistantResponse> {
   const span = startModelStepSpan(telemetry, `model_step:${stepNumber}`, stepNumber)
   const stream = retry.stream(provider, request, span?.startAttempt)
-  const invalidEntries: InvalidToolEntry[] = []
-  const calls: ToolCall[] = []
+  const toolEntries: AssistantResponse['toolEntries'] = []
   const parts: ChatProviderAssistantMessage['parts'] = []
   const reasoningParts = new Map<string, ChatProviderReasoningPart>()
   let finishReason: TelemetryFinishReason | undefined
@@ -188,7 +186,7 @@ async function readAssistantStream({
           toolName: chunk.toolName,
           argumentsJson: '{}'
         })
-        invalidEntries.push({
+        toolEntries.push({
           result: {
             type: 'tool-result',
             toolCallId: chunk.toolCallId,
@@ -211,7 +209,7 @@ async function readAssistantStream({
         emit(chunk)
         continue
       }
-      calls.push(call)
+      toolEntries.push(call)
       parts.push({
         type: 'tool-call',
         toolCallId: call.toolCallId,
@@ -244,7 +242,7 @@ async function readAssistantStream({
   if (provider.provider !== undefined) assistant.provider = provider.provider
   if (provider.modelId !== undefined) assistant.modelId = provider.modelId
   if (continuation) assistant.replay = continuation
-  return { assistant, calls, invalidEntries, finishReason, usage, toolTelemetry: span?.children }
+  return { assistant, toolEntries, finishReason, usage, toolTelemetry: span?.children }
 }
 
 export { readAssistantStream, type AssistantResponse, type InvalidToolEntry }

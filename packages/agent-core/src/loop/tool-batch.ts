@@ -1,4 +1,4 @@
-import type { ChatProviderAssistantMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
+import type { ChatProviderToolResultPart } from '@mico/ai-providers'
 import type { UIMessageChunk } from 'ai'
 import * as z from 'zod'
 import type {
@@ -23,6 +23,7 @@ import {
   type TelemetrySpanStatus
 } from '../telemetry'
 import type { AssistantResponse, InvalidToolEntry } from './assistant-stream'
+import { stableStringify } from './repeated-tool-failures'
 
 const TRUNCATED_TOOL_CALL_MESSAGE =
   'This tool call was truncated by the model output token limit and was not executed. Retry with concise arguments.'
@@ -63,7 +64,7 @@ interface BatchContext {
 }
 
 interface ToolBatch {
-  calls: ToolCall[]
+  calls: (ToolCall | null)[]
   execute(context: BatchContext): Promise<ChatProviderToolResultPart[]>
 }
 
@@ -73,34 +74,33 @@ function prepareToolBatch(
   toolsAllowed: boolean,
   registry: ToolExecutionPort | undefined
 ): ToolBatch | undefined {
-  if (!response.calls.length && !response.invalidEntries.length) return undefined
+  if (!response.toolEntries.length) return undefined
   const blocked = !toolsAllowed || response.finishReason === 'length'
-  const calls = blocked ? [] : response.calls
+  const entries = response.toolEntries.map((entry): ToolCall | InvalidToolEntry => {
+    if ('result' in entry || !blocked) return entry
+    return {
+      result: {
+        type: 'tool-result',
+        toolCallId: entry.toolCallId,
+        toolName: entry.toolName,
+        output: toolsAllowed
+          ? TRUNCATED_TOOL_CALL_MESSAGE
+          : 'This call did not run. Tools are disabled for this step.',
+        isError: true
+      },
+      input: entry.input,
+      errorKind: toolsAllowed ? 'execution' : 'blocked'
+    }
+  })
+  const calls = entries.filter((entry): entry is ToolCall => !('result' in entry))
   if (!registry && calls.length) {
     throw new Error('The model requested a tool outside a project session.')
   }
-  const invalid = [...response.invalidEntries]
-  if (blocked) {
-    for (const call of response.calls) {
-      invalid.push({
-        result: {
-          type: 'tool-result',
-          toolCallId: call.toolCallId,
-          toolName: call.toolName,
-          output: toolsAllowed
-            ? TRUNCATED_TOOL_CALL_MESSAGE
-            : 'This call did not run. Tools are disabled for this step.',
-          isError: true
-        },
-        input: call.input,
-        errorKind: toolsAllowed ? 'execution' : 'blocked'
-      })
-    }
-  }
 
   return {
-    calls,
-    execute: (context) => executeToolBatch(context, response, calls, invalid, registry)
+    calls: entries.map((entry) => ('result' in entry ? null : entry)),
+    execute: (context) =>
+      executeToolBatch(context, response.toolTelemetry, calls, entries, registry)
   }
 }
 
@@ -163,13 +163,13 @@ function recordToolSpan(
 /** Publish each fact as soon as known. Only replay waits for assistant submission order. */
 async function executeToolBatch(
   { step, signal, journal, onToolResult, onEvent, emit, pauseTimer }: BatchContext,
-  { assistant, toolTelemetry: telemetry }: AssistantResponse,
+  telemetry: TelemetryContext | undefined,
   calls: ToolCall[],
-  invalid: InvalidToolEntry[],
+  entries: AssistantResponse['toolEntries'],
   registry: ToolExecutionPort | undefined
 ): Promise<ChatProviderToolResultPart[]> {
   const started = new Map<string, TelemetrySpanStart[]>()
-  const settled = new Map<string, number>()
+  const settled: ToolExecution[] = []
 
   const start = (call: ToolCall, startedAt: number): void => {
     journal?.recordToolExecutionStarted({ index: step, toolCallId: call.toolCallId, startedAt })
@@ -205,7 +205,9 @@ async function executeToolBatch(
     emitToolResult(execution.result, emit)
   }
 
-  for (const entry of invalid) settle(invalidExecution(entry))
+  for (const entry of entries) {
+    if ('result' in entry) settle(invalidExecution(entry))
+  }
   let executions: ToolExecution[] = []
   if (registry && calls.length) {
     try {
@@ -219,8 +221,7 @@ async function executeToolBatch(
         onExecutionStarted: start,
         onExecutionSettled: (execution) => {
           settle(execution)
-          const id = execution.result.toolCallId
-          settled.set(id, (settled.get(id) ?? 0) + 1)
+          settled.push(execution)
         }
       }
       const batchRequest: ToolBatchRequest =
@@ -248,36 +249,63 @@ async function executeToolBatch(
     }
   }
 
-  // Ports can omit settlement callbacks. Count occurrences because IDs can repeat.
-  for (const execution of executions) {
-    const id = execution.result.toolCallId
-    const count = settled.get(id) ?? 0
-    if (count) settled.set(id, count - 1)
-    else settle(execution)
+  if (settled.length < executions.length) {
+    for (const execution of missingSettlements(executions, settled)) settle(execution)
   }
-  return orderToolResults(assistant, [
-    ...invalid.map((entry) => entry.result),
-    ...executions.map((execution) => execution.result)
-  ])
+  return orderToolResults(entries, executions)
+}
+
+// Ports may deliver only some callbacks, in any order, including copies. Avoid
+// serializing payloads on the normal full-callback and unique-ID paths.
+function missingSettlements(
+  executions: ToolExecution[],
+  settled: ToolExecution[]
+): ToolExecution[] {
+  if (!settled.length) return executions
+  const ids = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { result } of executions) {
+    if (ids.has(result.toolCallId)) repeated.add(result.toolCallId)
+    ids.add(result.toolCallId)
+  }
+  const key = (execution: ToolExecution): string =>
+    repeated.has(execution.result.toolCallId)
+      ? stableStringify({ ...execution, trace: { ...execution.trace } })
+      : `id:${execution.result.toolCallId}`
+  const counts = new Map<string, number>()
+  for (const execution of settled) {
+    const id = key(execution)
+    counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return executions.filter((execution) => {
+    const id = key(execution)
+    const count = counts.get(id) ?? 0
+    if (!count) return true
+    counts.set(id, count - 1)
+    return false
+  })
 }
 
 function orderToolResults(
-  assistant: ChatProviderAssistantMessage,
-  allResults: ChatProviderToolResultPart[]
+  entries: AssistantResponse['toolEntries'],
+  executions: ToolExecution[]
 ): ChatProviderToolResultPart[] {
   const resultsByToolCallId = new Map<
     string,
     { results: ChatProviderToolResultPart[]; next: number }
   >()
-  for (const result of allResults) {
+  for (const { result } of executions) {
     const queue = resultsByToolCallId.get(result.toolCallId)
     if (queue) queue.results.push(result)
     else resultsByToolCallId.set(result.toolCallId, { results: [result], next: 0 })
   }
   const results: ChatProviderToolResultPart[] = []
-  for (const part of assistant.parts) {
-    if (part.type !== 'tool-call') continue
-    const queue = resultsByToolCallId.get(part.toolCallId)
+  for (const entry of entries) {
+    if ('result' in entry) {
+      results.push(entry.result)
+      continue
+    }
+    const queue = resultsByToolCallId.get(entry.toolCallId)
     const next =
       queue && queue.next < queue.results.length ? queue.results[queue.next++] : undefined
     if (next) results.push(next)

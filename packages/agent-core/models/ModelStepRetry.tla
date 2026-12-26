@@ -5,15 +5,18 @@ EXTENDS Integers, TLC
 
 CONSTANT MaxSteps, MaxAttempts, MaxRetryAfterMs
 
-VARIABLES step, attemptsStarted, retries, inFlight, waiting, observed,
+VARIABLES step, wrapUpUsed, toolsAllowed, attemptsStarted, retries, inFlight, waiting, observed,
           aborted, settled, retryAfterMs
-vars == <<step, attemptsStarted, retries, inFlight, waiting, observed,
+stepState == <<step, wrapUpUsed, toolsAllowed>>
+vars == <<stepState, attemptsStarted, retries, inFlight, waiting, observed,
           aborted, settled, retryAfterMs>>
 
 DelayValues == 0..(MaxRetryAfterMs + 1)
 
 Init ==
   /\ step = 1
+  /\ wrapUpUsed = FALSE
+  /\ toolsAllowed = TRUE
   /\ attemptsStarted = 0
   /\ retries = 0
   /\ inFlight = FALSE
@@ -32,14 +35,14 @@ StartRequest ==
   /\ attemptsStarted' = attemptsStarted + 1
   /\ inFlight' = TRUE
   /\ observed' = FALSE
-  /\ UNCHANGED <<step, retries, waiting, aborted, settled, retryAfterMs>>
+  /\ UNCHANGED <<stepState, retries, waiting, aborted, settled, retryAfterMs>>
 
 ObserveChunk ==
   /\ inFlight
   /\ ~observed
   /\ ~aborted
   /\ observed' = TRUE
-  /\ UNCHANGED <<step, attemptsStarted, retries, inFlight, waiting,
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, inFlight, waiting,
                  aborted, settled, retryAfterMs>>
 
 RetryWithinCeiling(delay) ==
@@ -52,7 +55,7 @@ RetryWithinCeiling(delay) ==
   /\ waiting' = TRUE
   /\ retries' = retries + 1
   /\ retryAfterMs' = delay
-  /\ UNCHANGED <<step, attemptsStarted, observed, aborted, settled>>
+  /\ UNCHANGED <<stepState, attemptsStarted, observed, aborted, settled>>
 
 FailOverCeiling(delay) ==
   /\ delay \in DelayValues
@@ -63,7 +66,7 @@ FailOverCeiling(delay) ==
   /\ inFlight' = FALSE
   /\ settled' = TRUE
   /\ retryAfterMs' = delay
-  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed, aborted>>
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, waiting, observed, aborted>>
 
 FailRetryExhausted ==
   /\ inFlight
@@ -72,7 +75,7 @@ FailRetryExhausted ==
   /\ retries = MaxAttempts - 1
   /\ inFlight' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, waiting, observed,
                  aborted, retryAfterMs>>
 
 FailAfterObserved ==
@@ -81,7 +84,7 @@ FailAfterObserved ==
   /\ ~aborted
   /\ inFlight' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, waiting, observed,
                  aborted, retryAfterMs>>
 
 FailNonRetryable ==
@@ -89,13 +92,19 @@ FailNonRetryable ==
   /\ ~aborted
   /\ inFlight' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, waiting, observed,
                  aborted, retryAfterMs>>
 
 AdvanceStep ==
   /\ inFlight
   /\ ~aborted
-  /\ step < MaxSteps
+  \* At the limit only a nonblank, approved wrap-up can advance.
+  \* Missing or rejected prompts settle via CompleteTurn.
+  /\ IF step < MaxSteps
+     THEN UNCHANGED <<wrapUpUsed, toolsAllowed>>
+     ELSE /\ ~wrapUpUsed
+          /\ wrapUpUsed' = TRUE
+          /\ toolsAllowed' = FALSE
   /\ step' = step + 1
   /\ inFlight' = FALSE
   /\ observed' = FALSE
@@ -106,7 +115,7 @@ CompleteTurn ==
   /\ ~aborted
   /\ inFlight' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<step, attemptsStarted, retries, waiting, observed,
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, waiting, observed,
                  aborted, retryAfterMs>>
 
 AbortRequest ==
@@ -116,13 +125,13 @@ AbortRequest ==
   /\ inFlight' = FALSE
   /\ waiting' = FALSE
   /\ settled' = TRUE
-  /\ UNCHANGED <<step, attemptsStarted, retries, observed, retryAfterMs>>
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, observed, retryAfterMs>>
 
 FinishBackoff ==
   /\ waiting
   /\ ~aborted
   /\ waiting' = FALSE
-  /\ UNCHANGED <<step, attemptsStarted, retries, inFlight, observed,
+  /\ UNCHANGED <<stepState, attemptsStarted, retries, inFlight, observed,
                  aborted, settled, retryAfterMs>>
 
 NextNoStutter ==
@@ -147,13 +156,16 @@ Next == NextNoStutter \/ Terminated
 Spec == Init /\ [][Next]_vars /\ WF_vars(NextNoStutter)
 
 AttemptBudgetInvariant ==
-  /\ step \in 1..MaxSteps
-  /\ attemptsStarted \in 0..(MaxSteps + MaxAttempts - 1)
+  /\ step \in 1..(MaxSteps + 1)
+  /\ attemptsStarted \in 0..(MaxSteps + MaxAttempts)
   /\ retries \in 0..(MaxAttempts - 1)
   /\ retries <= attemptsStarted
   /\ attemptsStarted <= step + retries
 
 PhaseInvariant == ~(inFlight /\ waiting)
+WrapUpInvariant ==
+  /\ wrapUpUsed <=> (step = MaxSteps + 1)
+  /\ wrapUpUsed => ~toolsAllowed
 TerminalInvariant == settled => (~inFlight /\ ~waiting)
 RetryCeilingInvariant == waiting => retryAfterMs <= MaxRetryAfterMs
 AbortImpliesSettled == aborted => settled
@@ -161,6 +173,7 @@ AbortImpliesSettled == aborted => settled
 Invariants ==
   /\ AttemptBudgetInvariant
   /\ PhaseInvariant
+  /\ WrapUpInvariant
   /\ TerminalInvariant
   /\ RetryCeilingInvariant
   /\ AbortImpliesSettled
@@ -168,5 +181,6 @@ Invariants ==
 NoRetryAfterOutput == [][observed /\ inFlight => ~waiting']_vars
 AbortTerminal == [][aborted => aborted' /\ ~inFlight' /\ ~waiting']_vars
 RetryMonotone == [][retries' >= retries]_vars
+SharedBudgetAcrossSteps == [][(step' # step) => retries' = retries]_vars
 EventuallySettled == <>settled
 ====

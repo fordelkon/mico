@@ -64,21 +64,12 @@ function toolTargetKey(toolName: string, input: ToolCall['input'] | null): strin
 }
 
 function pairCallsAndResults(
-  calls: readonly ToolCall[],
+  calls: readonly (ToolCall | null)[],
   results: readonly ChatProviderToolResultPart[]
 ): PairedToolResult[] {
-  // Keep a cursor per call ID instead of shifting arrays for every result. A
-  // provider can repeat an ID in one batch, and Array#shift makes that pairing
-  // quadratic for such malformed batches.
-  const inputQueues = new Map<string, { inputs: ToolCall['input'][]; next: number }>()
-  for (const call of calls) {
-    const queue = inputQueues.get(call.toolCallId)
-    if (queue) queue.inputs.push(call.input)
-    else inputQueues.set(call.toolCallId, { inputs: [call.input], next: 0 })
-  }
-  return results.map((result) => {
-    const queue = inputQueues.get(result.toolCallId)
-    const input = queue && queue.next < queue.inputs.length ? queue.inputs[queue.next++] : null
+  // The batch restores submission order, including null slots for invalid calls.
+  return results.map((result, index) => {
+    const input = calls[index]?.input ?? null
     return {
       result,
       key: toolRequestKey(result.toolName, input),
@@ -108,7 +99,10 @@ class RepeatedToolFailures {
     return this.count < SUMMARIZE_AFTER && !this.oscillationDisabled
   }
 
-  observe(calls: ToolCall[], results: ChatProviderToolResultPart[]): string | undefined {
+  observe(
+    calls: readonly (ToolCall | null)[],
+    results: ChatProviderToolResultPart[]
+  ): string | undefined {
     if (!results.length) {
       this.previous = undefined
       this.count = 0
@@ -243,4 +237,4 @@ class RepeatedToolFailures {
 
 class ToolLoopError extends Error {}
 
-export { RepeatedToolFailures, ToolLoopError, toolRequestKey }
+export { RepeatedToolFailures, ToolLoopError, stableStringify, toolRequestKey }
