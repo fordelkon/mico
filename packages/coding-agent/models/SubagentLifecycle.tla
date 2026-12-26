@@ -17,9 +17,9 @@ PermLevels == {0, 1}
 
 Min(a, b) == IF a <= b THEN a ELSE b
 
-VARIABLES parentPerm, state, depth, perm, toolsEnabled, promoted,
+VARIABLES parentPerm, state, depth, perm, inheritedLimit, toolsEnabled, promoted,
           activeRuns, invocationsLeft, shutdownRequested, sessionDone
-vars == <<parentPerm, state, depth, perm, toolsEnabled, promoted,
+vars == <<parentPerm, state, depth, perm, inheritedLimit, toolsEnabled, promoted,
           activeRuns, invocationsLeft, shutdownRequested, sessionDone>>
 
 ActiveWorkers == {w \in Workers : state[w] \in ActiveStates}
@@ -34,6 +34,7 @@ Init ==
   /\ state = [w \in Workers |-> "unused"]
   /\ depth = [w \in Workers |-> 0]
   /\ perm = [w \in Workers |-> 0]
+  /\ inheritedLimit = [w \in Workers |-> parentPerm]
   /\ toolsEnabled = [w \in Workers |-> FALSE]
   /\ promoted = [w \in Workers |-> FALSE]
   /\ activeRuns = [w \in Workers |-> 0]
@@ -59,7 +60,7 @@ SpawnFromRoot(w, isBg, reqPerm) ==
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = TRUE]
   /\ promoted' = [promoted EXCEPT ![w] = FALSE]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 1]
-  /\ UNCHANGED <<parentPerm, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, shutdownRequested, sessionDone>>
 
 \* Running worker at depth < MaxDepth delegates to a nested child under the same global active cap.
 SpawnNested(p, c, isBg, reqPerm) ==
@@ -78,6 +79,7 @@ SpawnNested(p, c, isBg, reqPerm) ==
   /\ state' = [state EXCEPT ![c] = IF isBg THEN "running_bg" ELSE "running_fg"]
   /\ depth' = [depth EXCEPT ![c] = depth[p] + 1]
   /\ perm' = [perm EXCEPT ![c] = Min(perm[p], reqPerm)]
+  /\ inheritedLimit' = [inheritedLimit EXCEPT ![c] = perm[p]]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![c] = TRUE]
   /\ promoted' = [promoted EXCEPT ![c] = FALSE]
   /\ activeRuns' = [activeRuns EXCEPT ![c] = 1]
@@ -90,7 +92,7 @@ PromoteToBackground(w) ==
   /\ state[w] = "running_fg"
   /\ state' = [state EXCEPT ![w] = "running_bg"]
   /\ promoted' = [promoted EXCEPT ![w] = TRUE]
-  /\ UNCHANGED <<parentPerm, depth, perm, toolsEnabled, activeRuns,
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, toolsEnabled, activeRuns,
                  invocationsLeft, shutdownRequested, sessionDone>>
 
 \* Layer-3 soft wrap-up (100% budget or StopAgent({ mode: 'wrap_up' })): disables tools for 1 final synthesis turn.
@@ -100,7 +102,7 @@ EnterWrapUp(w) ==
   /\ state[w] \in {"running_fg", "running_bg"}
   /\ state' = [state EXCEPT ![w] = "wrapping_up"]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
-  /\ UNCHANGED <<parentPerm, depth, perm, promoted, activeRuns,
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, activeRuns,
                  invocationsLeft, shutdownRequested, sessionDone>>
 
 \* Final tool-free synthesis turn settles cleanly as partial_budget with full history persisted.
@@ -110,7 +112,7 @@ SettleWrapUp(w) ==
   /\ state' = [state EXCEPT ![w] = "partial_budget"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
-  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
 \* Worker finishes normally within budget.
 CompleteWorker(w) ==
@@ -119,7 +121,7 @@ CompleteWorker(w) ==
   /\ state' = [state EXCEPT ![w] = "completed"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
-  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
 \* Worker fails cleanly (persisting full history for potential SendAgent resume).
 FailWorker(w) ==
@@ -128,7 +130,7 @@ FailWorker(w) ==
   /\ state' = [state EXCEPT ![w] = "failed"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
-  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
 \* SendAgent resumes any settled worker strictly when not in flight and under global active cap.
 ResumeWorker(w, isBg) ==
@@ -143,14 +145,14 @@ ResumeWorker(w, isBg) ==
   /\ state' = [state EXCEPT ![w] = IF isBg THEN "running_bg" ELSE "running_fg"]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = TRUE]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 1]
-  /\ UNCHANGED <<parentPerm, depth, perm, promoted, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, shutdownRequested, sessionDone>>
 
 \* Host shutdown / drain(): stops new spawns immediately; all fg & bg active workers must drain.
 RequestShutdown ==
   /\ ~sessionDone
   /\ ~shutdownRequested
   /\ shutdownRequested' = TRUE
-  /\ UNCHANGED <<parentPerm, state, depth, perm, toolsEnabled, promoted,
+  /\ UNCHANGED <<parentPerm, inheritedLimit, state, depth, perm, toolsEnabled, promoted,
                  activeRuns, invocationsLeft, sessionDone>>
 
 \* Aborted running foreground, background, or wrapping-up worker drains cleanly and releases its slot.
@@ -160,7 +162,7 @@ DrainOnShutdown(w) ==
   /\ state' = [state EXCEPT ![w] = "aborted"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
-  /\ UNCHANGED <<parentPerm, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
 \* Session terminates once all foreground and background active workers have settled or drained.
 FinishSession ==
@@ -168,7 +170,7 @@ FinishSession ==
   /\ ActiveWorkers = {}
   /\ (shutdownRequested \/ invocationsLeft = 0)
   /\ sessionDone' = TRUE
-  /\ UNCHANGED <<parentPerm, state, depth, perm, toolsEnabled, promoted,
+  /\ UNCHANGED <<parentPerm, inheritedLimit, state, depth, perm, toolsEnabled, promoted,
                  activeRuns, invocationsLeft, shutdownRequested>>
 
 NextNoStutter ==
@@ -183,6 +185,7 @@ NextNoStutter ==
   \/ RequestShutdown
   \/ (\E w \in Workers : DrainOnShutdown(w))
   \/ FinishSession
+
 
 Terminated ==
   /\ sessionDone
@@ -201,6 +204,7 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeInvariant ==
   /\ parentPerm \in PermLevels
+  /\ inheritedLimit \in [Workers -> PermLevels]
   /\ invocationsLeft \in 0..MaxInvocations
   /\ shutdownRequested \in BOOLEAN
   /\ sessionDone \in BOOLEAN
@@ -226,7 +230,11 @@ WrapUpDisablesTools ==
 
 MonotonicPermissionNarrowing ==
   \A w \in Workers :
-    state[w] # "unused" => perm[w] <= parentPerm
+    state[w] # "unused" => (perm[w] <= inheritedLimit[w] /\ inheritedLimit[w] <= parentPerm)
+
+\* A resumed worker must also respect its own earlier, possibly narrower, grant.
+NoPermissionIncrease ==
+  [][\A w \in Workers : state[w] # "unused" => perm'[w] <= perm[w]]_vars
 
 ResumeMutualExclusion ==
   \A w \in Workers :

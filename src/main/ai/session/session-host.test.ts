@@ -3085,6 +3085,10 @@ describe('SessionHost', () => {
       })
       expect(result).toMatchObject({ committed: false, rolledBack: true, stage: 'verify_failed' })
       expect(result.reason).toMatch(/sandbox/i)
+      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({
+        state: 'waiting_merge',
+        worktree: { state: 'ready_for_merge' }
+      })
       expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 1')
       expect(await readFile(join(lease.worktreePath, 'app.ts'), 'utf8')).toContain('version = 2')
     } finally {
