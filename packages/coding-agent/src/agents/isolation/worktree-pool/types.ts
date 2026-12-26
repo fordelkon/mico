@@ -1,9 +1,13 @@
 import * as z from 'zod'
 import type { HardenedLocalBashOperationsOptions } from '../../../tools/operations/bash'
 import type { ActiveBashSandbox, LocalBashSandboxMode } from '../../../tools/operations/types'
+import type { FileLeaseRegistry } from '../file-leases'
+import type { ExecutePatchTransactionInput } from '../patch-transaction/types'
 
 const DEFAULT_MAX_ACTIVE_WORKTREES = 8
 const META_FILE_SUFFIX = '.meta.json'
+
+type WorktreeLeaseLifecycleState = 'active' | 'ready_for_merge'
 
 const WorktreeMetadataSchema = z.strictObject({
   entryId: z.string().min(1),
@@ -18,6 +22,15 @@ const WorktreeMetadataSchema = z.strictObject({
 })
 type WorktreeMetadata = z.infer<typeof WorktreeMetadataSchema>
 
+interface WorktreeAcquireOptions {
+  /** Retain worktree in `ready_for_merge` after worker completion (used by `mergeMode: 'manual'`). */
+  readonly keepAliveOnComplete?: boolean
+  /** Optional leased paths recorded alongside the worktree for manual merge validation. */
+  readonly ownedPaths?: readonly string[]
+  /** Optional denied read paths merged with pool defaults when processing `.worktreeinclude`. */
+  readonly deniedReadPaths?: readonly string[]
+}
+
 interface WorktreeLease {
   readonly workerId: string
   readonly entryId: string
@@ -29,6 +42,20 @@ interface WorktreeLease {
   readonly headSha: string | null
   readonly createdAt: number
   readonly baseFileHashes: ReadonlyMap<string, string>
+  readonly keepAliveOnComplete: boolean
+  readonly state: WorktreeLeaseLifecycleState
+  readonly ownedPaths?: readonly string[]
+  readonly includedPaths?: readonly string[]
+}
+
+type WorktreeMergeOptions = Omit<
+  ExecutePatchTransactionInput,
+  'mainCwd' | 'worktreePath' | 'baseFileHashes'
+> & {
+  /** Clean up worktree automatically after a committed patch transaction (default `true`). */
+  readonly cleanupOnCommit?: boolean
+  /** Optional callback to release external file leases upon commit. */
+  readonly releaseLeases?: () => void
 }
 
 interface WorktreePoolOptions {
@@ -36,6 +63,8 @@ interface WorktreePoolOptions {
   readonly poolRootDir?: string
   readonly gitExecutable?: string
   readonly maxActiveWorktrees?: number
+  readonly deniedReadPaths?: readonly string[]
+  readonly fileLeases?: FileLeaseRegistry
   readonly now?: () => number
 }
 
@@ -65,7 +94,10 @@ export {
   DEFAULT_MAX_ACTIVE_WORKTREES,
   META_FILE_SUFFIX,
   WorktreeMetadataSchema,
+  type WorktreeAcquireOptions,
   type WorktreeLease,
+  type WorktreeLeaseLifecycleState,
+  type WorktreeMergeOptions,
   type WorktreeMetadata,
   type WorktreePoolOptions,
   type WorktreeProtectedPaths,

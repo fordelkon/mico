@@ -1,7 +1,8 @@
 ---- MODULE WorktreeMergeGate ----
-\* Maps to: packages/coding-agent/src/workspace/file-leases.ts (FileLeaseRegistry)
-\*          packages/coding-agent/src/workspace/worktree-pool.ts (WorktreePool)
-\*          packages/coding-agent/src/workspace/patch-transaction.ts (executePatchTransaction)
+\* Maps to: packages/coding-agent/src/agents/isolation/file-leases/registry.ts (FileLeaseRegistry)
+\*          packages/coding-agent/src/agents/isolation/worktree-pool/pool.ts (WorktreePool)
+\*          packages/coding-agent/src/agents/isolation/worktree-pool/diff.ts (inspectWorktreeDiff)
+\*          packages/coding-agent/src/agents/isolation/patch-transaction/transaction.ts (executePatchTransaction)
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT MaxWorkers
@@ -9,12 +10,14 @@ CONSTANT MaxWorkers
 Workers == 1..MaxWorkers
 Files == {"a", "b"}
 Versions == {0, 1, 2}
-WorktreeStates == {"idle", "active", "verifying", "committed", "rolled_back", "cleaned"}
+MergeModes == {"auto", "manual"}
+WorktreeStates ==
+  {"idle", "active", "ready_for_merge", "verifying", "committed", "rolled_back", "discarded", "cleaned"}
 
-VARIABLES mainTree, leases, wtState, wtBaseTree, wtTree, backupTree,
-          mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed
-vars == <<mainTree, leases, wtState, wtBaseTree, wtTree, backupTree,
-          mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed>>
+VARIABLES mainTree, leases, wtState, mergeMode, wtBaseTree, wtTree, backupTree,
+          mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed, diffInspected
+vars == <<mainTree, leases, wtState, mergeMode, wtBaseTree, wtTree, backupTree,
+          mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed, diffInspected>>
 
 Touched(w) == {f \in Files : wtTree[w][f] # wtBaseTree[w][f]}
 AnyWorkerLeased(f) == \E w \in Workers : f \in leases[w]
@@ -24,6 +27,7 @@ Init ==
   /\ mainTree = ZeroTree
   /\ leases = [w \in Workers |-> {}]
   /\ wtState = [w \in Workers |-> "idle"]
+  /\ mergeMode = [w \in Workers |-> "auto"]
   /\ wtBaseTree = [w \in Workers |-> ZeroTree]
   /\ wtTree = [w \in Workers |-> ZeroTree]
   /\ backupTree = ZeroTree
@@ -31,16 +35,20 @@ Init ==
   /\ preMergeTree = ZeroTree
   /\ lastVerifyFailed = FALSE
   /\ externalDriftUsed = FALSE
+  /\ diffInspected = [w \in Workers |-> FALSE]
 
 \* Worker acquires an exclusive lease on one unleased file and snapshots mainTree into an isolated worktree.
-AcquireWorktreeAndLease(w, f) ==
+AcquireWorktreeAndLease(w, f, mode) ==
   /\ wtState[w] = "idle"
   /\ mergeLock = 0
   /\ ~AnyWorkerLeased(f)
+  /\ mode \in MergeModes
   /\ wtState' = [wtState EXCEPT ![w] = "active"]
+  /\ mergeMode' = [mergeMode EXCEPT ![w] = mode]
   /\ leases' = [leases EXCEPT ![w] = {f}]
   /\ wtBaseTree' = [wtBaseTree EXCEPT ![w] = mainTree]
   /\ wtTree' = [wtTree EXCEPT ![w] = mainTree]
+  /\ diffInspected' = [diffInspected EXCEPT ![w] = FALSE]
   /\ lastVerifyFailed' = FALSE
   /\ UNCHANGED <<mainTree, backupTree, mergeLock, preMergeTree, externalDriftUsed>>
 
@@ -50,23 +58,42 @@ WorkerEdit(w, f) ==
   /\ f \in leases[w]
   /\ wtTree[w][f] = wtBaseTree[w][f]
   /\ wtTree' = [wtTree EXCEPT ![w][f] = 1]
-  /\ UNCHANGED <<mainTree, leases, wtState, wtBaseTree, backupTree,
+  /\ UNCHANGED <<mainTree, leases, wtState, mergeMode, wtBaseTree, backupTree,
+                 mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed, diffInspected>>
+
+\* Manual-merge worker finishes execution and retains worktree + file leases in ready_for_merge.
+MarkReadyForMerge(w) ==
+  /\ wtState[w] = "active"
+  /\ mergeMode[w] = "manual"
+  /\ Touched(w) # {}
+  /\ wtState' = [wtState EXCEPT ![w] = "ready_for_merge"]
+  /\ UNCHANGED <<mainTree, leases, mergeMode, wtBaseTree, wtTree, backupTree,
+                 mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed, diffInspected>>
+
+\* Non-mutating diff inspection reads worktree against wtBaseTree without touching mainTree, wtTree, or leases.
+InspectDiff(w) ==
+  /\ wtState[w] \in {"active", "ready_for_merge"}
+  /\ ~diffInspected[w]
+  /\ diffInspected' = [diffInspected EXCEPT ![w] = TRUE]
+  /\ UNCHANGED <<mainTree, leases, wtState, mergeMode, wtBaseTree, wtTree, backupTree,
                  mergeLock, preMergeTree, lastVerifyFailed, externalDriftUsed>>
 
 \* Simulates an external mutation in mainCwd causing base drift after worktree creation.
 ExternalMainDrift(f) ==
   /\ ~externalDriftUsed
   /\ mergeLock = 0
-  /\ \E w \in Workers : wtState[w] = "active"
+  /\ \E w \in Workers : wtState[w] \in {"active", "ready_for_merge"}
   /\ mainTree[f] = 0
   /\ mainTree' = [mainTree EXCEPT ![f] = 2]
   /\ externalDriftUsed' = TRUE
   /\ lastVerifyFailed' = FALSE
-  /\ UNCHANGED <<leases, wtState, wtBaseTree, wtTree, backupTree, mergeLock, preMergeTree>>
+  /\ UNCHANGED <<leases, wtState, mergeMode, wtBaseTree, wtTree, backupTree,
+                 mergeLock, preMergeTree, diffInspected>>
 
-\* Stages 1-4a: Lease gate + PlanFence base currency check + shadow-git backup + staged apply.
+\* Auto-merge Stages 1-4a: Lease gate + PlanFence base currency check + shadow-git backup + staged apply.
 BeginPatchApply(w) ==
   /\ wtState[w] = "active"
+  /\ mergeMode[w] = "auto"
   /\ mergeLock = 0
   /\ Touched(w) # {}
   /\ Touched(w) \subseteq leases[w]
@@ -78,18 +105,46 @@ BeginPatchApply(w) ==
   /\ wtState' = [wtState EXCEPT ![w] = "verifying"]
   /\ mergeLock' = w
   /\ lastVerifyFailed' = FALSE
-  /\ UNCHANGED <<leases, wtBaseTree, wtTree, externalDriftUsed>>
+  /\ UNCHANGED <<leases, mergeMode, wtBaseTree, wtTree, externalDriftUsed, diffInspected>>
+
+\* Explicit ManualMerge from ready_for_merge: enforces the exact same PlanFence + backup + verify pipeline.
+ManualMerge(w) ==
+  /\ wtState[w] = "ready_for_merge"
+  /\ mergeMode[w] = "manual"
+  /\ mergeLock = 0
+  /\ Touched(w) # {}
+  /\ Touched(w) \subseteq leases[w]
+  /\ \A f \in Touched(w) : mainTree[f] = wtBaseTree[w][f]
+  /\ backupTree' = mainTree
+  /\ preMergeTree' = mainTree
+  /\ mainTree' = [f \in Files |-> IF f \in Touched(w) THEN wtTree[w][f] ELSE mainTree[f]]
+  /\ wtState' = [wtState EXCEPT ![w] = "verifying"]
+  /\ mergeLock' = w
+  /\ lastVerifyFailed' = FALSE
+  /\ UNCHANGED <<leases, mergeMode, wtBaseTree, wtTree, externalDriftUsed, diffInspected>>
+
+\* Explicit ManualDiscard from ready_for_merge: releases leases immediately without modifying mainTree.
+ManualDiscard(w) ==
+  /\ wtState[w] = "ready_for_merge"
+  /\ mergeMode[w] = "manual"
+  /\ mergeLock # w
+  /\ wtState' = [wtState EXCEPT ![w] = "discarded"]
+  /\ leases' = [leases EXCEPT ![w] = {}]
+  /\ lastVerifyFailed' = FALSE
+  /\ UNCHANGED <<mainTree, mergeMode, wtBaseTree, wtTree, backupTree,
+                 mergeLock, preMergeTree, externalDriftUsed, diffInspected>>
 
 \* Stage 2 (PlanFence) rejection: base drift detected; reject without touching mainTree.
 RejectOnBaseDrift(w) ==
-  /\ wtState[w] = "active"
+  /\ wtState[w] \in {"active", "ready_for_merge"}
   /\ mergeLock = 0
   /\ Touched(w) # {}
   /\ \E f \in Touched(w) : mainTree[f] # wtBaseTree[w][f]
   /\ wtState' = [wtState EXCEPT ![w] = "rolled_back"]
   /\ leases' = [leases EXCEPT ![w] = {}]
   /\ lastVerifyFailed' = FALSE
-  /\ UNCHANGED <<mainTree, wtBaseTree, wtTree, backupTree, mergeLock, preMergeTree, externalDriftUsed>>
+  /\ UNCHANGED <<mainTree, mergeMode, wtBaseTree, wtTree, backupTree,
+                 mergeLock, preMergeTree, externalDriftUsed, diffInspected>>
 
 \* Stage 5a: Verification succeeded -> commit changes, release merge lock and file leases.
 VerifyPass(w) ==
@@ -99,7 +154,8 @@ VerifyPass(w) ==
   /\ leases' = [leases EXCEPT ![w] = {}]
   /\ mergeLock' = 0
   /\ lastVerifyFailed' = FALSE
-  /\ UNCHANGED <<mainTree, wtBaseTree, wtTree, backupTree, preMergeTree, externalDriftUsed>>
+  /\ UNCHANGED <<mainTree, mergeMode, wtBaseTree, wtTree, backupTree,
+                 preMergeTree, externalDriftUsed, diffInspected>>
 
 \* Stage 5b: Verification failed -> atomic rollback restores mainTree byte-for-byte from backupTree.
 VerifyFailRollback(w) ==
@@ -110,22 +166,27 @@ VerifyFailRollback(w) ==
   /\ leases' = [leases EXCEPT ![w] = {}]
   /\ mergeLock' = 0
   /\ lastVerifyFailed' = TRUE
-  /\ UNCHANGED <<wtBaseTree, wtTree, backupTree, preMergeTree, externalDriftUsed>>
+  /\ UNCHANGED <<mergeMode, wtBaseTree, wtTree, backupTree, preMergeTree,
+                 externalDriftUsed, diffInspected>>
 
-\* Cleanup or Orphan Janitor removes finished or abandoned worktrees and releases any held leases.
+\* Cleanup or Orphan Janitor removes finished, discarded, or abandoned worktrees and releases held leases.
 CleanupWorktree(w) ==
-  /\ wtState[w] \in {"active", "committed", "rolled_back"}
+  /\ wtState[w] \in {"active", "committed", "rolled_back", "discarded"}
   /\ mergeLock # w
   /\ wtState' = [wtState EXCEPT ![w] = "cleaned"]
   /\ leases' = [leases EXCEPT ![w] = {}]
-  /\ UNCHANGED <<mainTree, wtBaseTree, wtTree, backupTree, mergeLock,
-                 preMergeTree, lastVerifyFailed, externalDriftUsed>>
+  /\ UNCHANGED <<mainTree, mergeMode, wtBaseTree, wtTree, backupTree, mergeLock,
+                 preMergeTree, lastVerifyFailed, externalDriftUsed, diffInspected>>
 
 NextNoStutter ==
-  \/ (\E w \in Workers, f \in Files : AcquireWorktreeAndLease(w, f))
+  \/ (\E w \in Workers, f \in Files, mode \in MergeModes : AcquireWorktreeAndLease(w, f, mode))
   \/ (\E w \in Workers, f \in Files : WorkerEdit(w, f))
+  \/ (\E w \in Workers : MarkReadyForMerge(w))
+  \/ (\E w \in Workers : InspectDiff(w))
   \/ (\E f \in Files : ExternalMainDrift(f))
   \/ (\E w \in Workers : BeginPatchApply(w))
+  \/ (\E w \in Workers : ManualMerge(w))
+  \/ (\E w \in Workers : ManualDiscard(w))
   \/ (\E w \in Workers : RejectOnBaseDrift(w))
   \/ (\E w \in Workers : VerifyPass(w))
   \/ (\E w \in Workers : VerifyFailRollback(w))
@@ -140,6 +201,7 @@ Next == NextNoStutter \/ Terminated
 
 Fairness ==
   /\ \A w \in Workers : WF_vars(VerifyPass(w) \/ VerifyFailRollback(w))
+  /\ \A w \in Workers : WF_vars(ManualMerge(w) \/ RejectOnBaseDrift(w) \/ ManualDiscard(w))
   /\ \A w \in Workers : WF_vars(CleanupWorktree(w))
   /\ WF_vars(NextNoStutter)
 
@@ -155,8 +217,10 @@ TypeInvariant ==
   /\ \A w \in Workers :
        /\ leases[w] \subseteq Files
        /\ wtState[w] \in WorktreeStates
+       /\ mergeMode[w] \in MergeModes
        /\ wtBaseTree[w] \in [Files -> Versions]
        /\ wtTree[w] \in [Files -> Versions]
+       /\ diffInspected[w] \in BOOLEAN
 
 DisjointFileLeases ==
   \A w1 \in Workers, w2 \in Workers :
@@ -171,7 +235,7 @@ FailedVerifyRestoresOriginalTreeHash ==
 
 LeasesReleasedOnTerminal ==
   \A w \in Workers :
-    wtState[w] \in {"idle", "committed", "rolled_back", "cleaned"} => leases[w] = {}
+    wtState[w] \in {"idle", "committed", "rolled_back", "discarded", "cleaned"} => leases[w] = {}
 
 Invariants ==
   /\ TypeInvariant
@@ -180,9 +244,19 @@ Invariants ==
   /\ FailedVerifyRestoresOriginalTreeHash
   /\ LeasesReleasedOnTerminal
 
+InspectDiffIsNonMutating ==
+  [][\A w \in Workers :
+      (diffInspected[w] = FALSE /\ diffInspected'[w] = TRUE)
+        => (mainTree' = mainTree /\ wtTree' = wtTree /\ leases' = leases /\ wtState' = wtState)]_vars
+
+ManualDiscardPreservesMainTree ==
+  [][\A w \in Workers :
+      (wtState[w] = "ready_for_merge" /\ wtState'[w] = "discarded")
+        => (mainTree' = mainTree /\ leases'[w] = {})]_vars
+
 NoApplyOnBaseDrift ==
   [][\A w \in Workers :
-      (wtState[w] = "active" /\ wtState'[w] = "verifying")
+      (wtState[w] \in {"active", "ready_for_merge"} /\ wtState'[w] = "verifying")
         => (\A f \in Touched(w) : mainTree[f] = wtBaseTree[w][f])]_vars
 
 RollbackRestoresMainTree ==
@@ -192,7 +266,8 @@ RollbackRestoresMainTree ==
 
 OrphanCleanupLiveness ==
   \A w \in Workers :
-    (wtState[w] \in {"active", "committed", "rolled_back"}) ~> (wtState[w] = "cleaned")
+    (wtState[w] \in {"active", "ready_for_merge", "committed", "rolled_back", "discarded"})
+      ~> (wtState[w] = "cleaned")
 
 MergeLockEventuallyReleased ==
   (mergeLock # 0) ~> (mergeLock = 0)

@@ -11,12 +11,20 @@ import {
   PROTECTED_DIRECTORY_NAMES,
   PROTECTED_SEGMENT_SEQUENCES,
   PROTECTED_SKILL_ROOT_PATHS,
+  TIER1_MANIFEST_DIRECTORY_NAMES,
+  getPathProtectionTier,
   isProtectedWorkspaceFileName,
+  isTier0ProtectedRelativePath,
   normalizePolicySegment,
   resolveWorkspacePath
 } from '../../../workspace/fs/path-policy'
-import { matchesAnyLeasePattern, normalizeWorkspaceRelativePath } from '../file-leases'
-import { computeWorkspaceFileHashes } from '../worktree-pool'
+import {
+  compileLeasePattern,
+  matchesAnyLeasePattern,
+  matchesCompiledLease,
+  normalizeWorkspaceRelativePath
+} from '../file-leases/patterns'
+import { computeWorkspaceFileHashes } from '../worktree-pool/hash'
 import type {
   ExecutePatchTransactionInput,
   PatchTransactionResult,
@@ -24,6 +32,9 @@ import type {
 } from './types'
 
 const PROTECTED_DIRECTORY_SET = new Set<string>(PROTECTED_DIRECTORY_NAMES)
+const TIER1_DIRECTORY_SET = new Set<string>(
+  TIER1_MANIFEST_DIRECTORY_NAMES.map(normalizePolicySegment)
+)
 const NORMALIZED_SKILL_ROOTS: readonly (readonly string[])[] = PROTECTED_SKILL_ROOT_PATHS.map(
   (directory) => directory.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
 )
@@ -54,6 +65,58 @@ function isProtectedRelativePath(relPath: string): boolean {
     PROTECTED_SEGMENT_SEQUENCES.some((sequence) => containsSegmentSequence(segments, sequence)) ||
     isProtectedWorkspaceFileName(basename(relPath))
   )
+}
+
+function hasGlobWildcard(segment: string): boolean {
+  return /[*?[\]]/.test(segment)
+}
+
+/**
+ * Tier-1 manifests (`package.json`, `Cargo.toml`, `Makefile`, `.github/**`, `AGENTS.md`, etc.)
+ * are permitted through the patch security gate ONLY when explicitly targeted by `ownedPaths`,
+ * never via overbroad whole-workspace wildcards (`**`, `.`) or unrelated directory globs.
+ */
+function isTier1ExplicitlyLeased(
+  normalizedRel: string,
+  ownedPaths: readonly string[] | undefined
+): boolean {
+  if (!ownedPaths || ownedPaths.length === 0) return false
+  const relSegments = normalizedRel.split('/').filter(Boolean).map(normalizePolicySegment)
+  const relBase = relSegments.at(-1)
+  const isInTier1Dir = relSegments.some((segment) => TIER1_DIRECTORY_SET.has(segment))
+
+  for (const rawPattern of ownedPaths) {
+    let compiled
+    try {
+      compiled = compileLeasePattern(rawPattern)
+    } catch {
+      continue
+    }
+    if (compiled.isWholeWorkspace) continue
+    if (!matchesCompiledLease(compiled, normalizedRel)) continue
+
+    if (isInTier1Dir) {
+      if (
+        compiled.segments.some((segment) =>
+          TIER1_DIRECTORY_SET.has(normalizePolicySegment(segment))
+        )
+      ) {
+        return true
+      }
+      continue
+    }
+
+    const lastSegment = compiled.segments.at(-1)
+    if (
+      lastSegment !== undefined &&
+      !hasGlobWildcard(lastSegment) &&
+      relBase !== undefined &&
+      normalizePolicySegment(lastSegment) === relBase
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 async function hashSinglePath(fullPath: string): Promise<string | null> {
@@ -184,7 +247,8 @@ type ExtractSecurityGateOutcome =
 
 /**
  * Stage 1: Extracts added/modified/deleted file sets vs `baseFileHashes` and enforces
- * workspace containment, symlink safety, protected paths, file leases, and added-line anti-cheat.
+ * workspace containment, symlink safety, Tier-0 hard-blocked paths, explicitly leased
+ * Tier-1 manifests, file leases, and added-line anti-cheat.
  */
 async function runExtractAndSecurityGate(
   mainCwd: string,
@@ -285,7 +349,7 @@ async function runExtractAndSecurityGate(
       // Deleted file does not exist in worktree.
     }
 
-    // Check containment and protected paths against mainCwd via path-policy.
+    // Check containment and protection tier against mainCwd via path-policy.
     let resolvedMainTarget
     try {
       resolvedMainTarget = await resolveWorkspacePath(mainCwd, normalizedRel, {
@@ -308,8 +372,23 @@ async function runExtractAndSecurityGate(
       }
     }
 
-    if (resolvedMainTarget.isProtected || isProtectedRelativePath(normalizedRel)) {
+    const relTier = getPathProtectionTier(normalizedRel)
+    const effectiveTier =
+      resolvedMainTarget.protectionTier <= relTier ? resolvedMainTarget.protectionTier : relTier
+
+    if (
+      effectiveTier === 0 ||
+      resolvedMainTarget.isHardLocked ||
+      isTier0ProtectedRelativePath(normalizedRel)
+    ) {
+      // Tier-0 credentials, git hooks, shell profiles, and agent settings are ALWAYS hard-blocked.
       protectedPaths.push(normalizedRel)
+    } else if (effectiveTier === 1) {
+      // Tier-1 manifests (package.json, Cargo.toml, Makefile, .github/**, AGENTS.md)
+      // are allowed ONLY when explicitly covered by ownedPaths.
+      if (!isTier1ExplicitlyLeased(normalizedRel, input.ownedPaths)) {
+        protectedPaths.push(normalizedRel)
+      }
     }
 
     if (
@@ -389,6 +468,7 @@ export {
   createDefaultVerifyCommandRunner,
   hashSinglePath,
   isProtectedRelativePath,
+  isTier1ExplicitlyLeased,
   runExtractAndSecurityGate,
   withWorkspaceMergeLock
 }
