@@ -1,10 +1,14 @@
 import {
+  type ApprovalMode,
   type ChatDocumentPart,
   type ChatSkillInvocationPart,
   MAX_STEERING_LENGTH,
   type ModelReasoningCapabilities,
   type PermissionMode,
-  type ThinkingSelection
+  type SandboxMode,
+  type SessionExecutionModes,
+  type ThinkingSelection,
+  toLegacyPermissionMode
 } from '@mico/protocol'
 import { Paper } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -38,6 +42,9 @@ type FollowUpAction = (text: string, onRecovered?: () => void) => Promise<boolea
 type ChatComposerProps = {
   approval?: React.ReactNode
   hasActiveApproval?: boolean
+  sandboxMode?: SandboxMode
+  approvalMode?: ApprovalMode
+  onExecutionModesChange?: (patch: Partial<SessionExecutionModes>) => void
   permissionMode?: PermissionMode
   onPermissionModeChange?: (mode: PermissionMode) => void
   canAddProject?: boolean
@@ -80,6 +87,9 @@ type ChatComposerProps = {
 function ChatComposer({
   approval,
   hasActiveApproval: externalHasActiveApproval,
+  sandboxMode,
+  approvalMode,
+  onExecutionModesChange,
   permissionMode = 'default',
   onPermissionModeChange,
   canAddProject = false,
@@ -180,6 +190,22 @@ function ChatComposer({
   // IME composition hides the highlight mirror so the native glyphs and
   // underline stay visible; the keydown guard keeps awaiting confirmation.
   const [isComposing, setIsComposing] = React.useState(false)
+
+  const resolvedSandboxMode: SandboxMode = sandboxMode ?? 'workspace-write'
+  const resolvedApprovalMode: ApprovalMode =
+    approvalMode ?? (permissionMode === 'acceptEdits' ? 'accept-edits' : 'ask')
+  const handleExecutionModesChange = React.useMemo(() => {
+    if (onExecutionModesChange) return onExecutionModesChange
+    if (!onPermissionModeChange) return undefined
+    return (patch: Partial<SessionExecutionModes>): void => {
+      onPermissionModeChange(
+        toLegacyPermissionMode({
+          sandboxMode: patch.sandboxMode ?? resolvedSandboxMode,
+          approvalMode: patch.approvalMode ?? resolvedApprovalMode
+        })
+      )
+    }
+  }, [onExecutionModesChange, onPermissionModeChange, resolvedApprovalMode, resolvedSandboxMode])
 
   const isDisabled = mode === 'disabled' || draft.isSending
   const configurationDisabled = mode !== 'send' || draft.isSending || isSelecting
@@ -441,13 +467,14 @@ function ChatComposer({
             onAttachmentErrorChange={handleAttachmentError}
             onDismissSkills={skills.dismiss}
             onDocumentsChange={draftActions.setDocuments}
-            onPermissionModeChange={onPermissionModeChange}
+            onExecutionModesChange={handleExecutionModesChange}
             onQueue={() => submitFollowUp('queue')}
             onSelectModel={selectModel}
             onSteer={() => submitFollowUp('steer')}
             onStop={onStop}
             onThinkingEffortChange={onThinkingEffortChange}
-            permissionMode={permissionMode}
+            approvalMode={resolvedApprovalMode}
+            sandboxMode={resolvedSandboxMode}
             projectPath={projectPath}
             reasoningCapabilities={reasoningCapabilities}
             showFollowUps={showFollowUps}

@@ -6,7 +6,9 @@ import {
   TooltipTrigger
 } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
+import { EMPTY_SUBAGENT_SUMMARY, type SubagentSessionSummary } from '@renderer/stores'
 import {
+  BotIcon,
   FileDiffIcon,
   FolderTreeIcon,
   ListChecksIcon,
@@ -81,6 +83,8 @@ function renderCompactTabIcon(
       return <FolderTreeIcon aria-hidden="true" className="size-3.5" />
     case 'terminal':
       return <TerminalIcon aria-hidden="true" className="size-3.5" />
+    case 'agents':
+      return <BotIcon aria-hidden="true" className="size-3.5" />
     case 'plan':
       return <ListChecksIcon aria-hidden="true" className="size-3.5" />
     case 'context':
@@ -100,6 +104,7 @@ interface WorkspaceDockHeaderProps {
   readonly editedCount: number
   readonly blockerCount: number
   readonly terminalRunningCount: number
+  readonly subagentSummary?: SubagentSessionSummary
   readonly contextBudgetPct: number | null
   readonly onTabChange: (tab: WorkspaceDockTab) => void
   readonly onTabListKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void
@@ -120,6 +125,7 @@ function WorkspaceDockHeader({
   editedCount,
   blockerCount,
   terminalRunningCount,
+  subagentSummary = EMPTY_SUBAGENT_SUMMARY,
   contextBudgetPct,
   onTabChange,
   onTabListKeyDown,
@@ -150,6 +156,17 @@ function WorkspaceDockHeader({
                 ? `Plan (${blockerCount} ${blockerCount === 1 ? 'blocker' : 'blockers'})`
                 : 'Plan'
             const changesAriaLabel = editedCount > 0 ? `Changes (${editedCount})` : 'Changes'
+            const agentsActiveCount = subagentSummary.runningCount + subagentSummary.wrappingUpCount
+            const agentsAriaLabel =
+              subagentSummary.waitingApprovalCount > 0
+                ? `Agents (${subagentSummary.waitingApprovalCount} waiting approval)`
+                : agentsActiveCount > 0
+                  ? `Agents (${agentsActiveCount} active)`
+                  : subagentSummary.waitingMergeCount > 0
+                    ? `Agents (${subagentSummary.waitingMergeCount} ready to merge)`
+                    : subagentSummary.totalCount > 0
+                      ? `Agents (${subagentSummary.totalCount})`
+                      : 'Agents'
             const contextAriaLabel =
               contextBudgetPct !== null ? `Context (${contextBudgetPct}%)` : 'Context'
             const compactAriaLabel =
@@ -157,9 +174,11 @@ function WorkspaceDockHeader({
                 ? planAriaLabel
                 : tab.id === 'changes'
                   ? changesAriaLabel
-                  : tab.id === 'context'
-                    ? contextAriaLabel
-                    : tab.label
+                  : tab.id === 'agents'
+                    ? agentsAriaLabel
+                    : tab.id === 'context'
+                      ? contextAriaLabel
+                      : tab.label
             const shortcutHint = formatTabShortcutHint(tabIndex, platform)
             const contextToneClass = getContextBudgetToneClass(contextBudgetPct)
 
@@ -176,9 +195,11 @@ function WorkspaceDockHeader({
                         ? compactAriaLabel
                         : tab.id === 'plan' && blockerCount > 0
                           ? planAriaLabel
-                          : tab.id === 'context' && contextBudgetPct !== null
-                            ? contextAriaLabel
-                            : undefined
+                          : tab.id === 'agents' && subagentSummary.totalCount > 0
+                            ? agentsAriaLabel
+                            : tab.id === 'context' && contextBudgetPct !== null
+                              ? contextAriaLabel
+                              : undefined
                     }
                     aria-selected={selected}
                     className={cn(
@@ -229,6 +250,23 @@ function WorkspaceDockHeader({
                             className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
                           />
                         ) : null}
+                        {tab.id === 'agents' &&
+                        (subagentSummary.waitingApprovalCount > 0 ||
+                          agentsActiveCount > 0 ||
+                          subagentSummary.waitingMergeCount > 0 ||
+                          subagentSummary.failedOrPartialCount > 0) ? (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'absolute top-1 right-1 size-1.5 rounded-full',
+                              subagentSummary.waitingApprovalCount > 0
+                                ? 'bg-warning'
+                                : agentsActiveCount > 0 || subagentSummary.waitingMergeCount > 0
+                                  ? 'bg-brand'
+                                  : 'bg-destructive'
+                            )}
+                          />
+                        ) : null}
                         {tab.id === 'plan' && blockerCount > 0 ? (
                           <span
                             aria-hidden="true"
@@ -263,6 +301,42 @@ function WorkspaceDockHeader({
                             aria-hidden="true"
                             className="size-1.5 shrink-0 rounded-full bg-success"
                           />
+                        ) : null}
+                        {tab.id === 'agents' && subagentSummary.totalCount > 0 ? (
+                          <>
+                            <span
+                              className={cn(
+                                'text-[11px] tabular-nums',
+                                subagentSummary.waitingApprovalCount > 0
+                                  ? 'font-medium text-warning'
+                                  : agentsActiveCount > 0
+                                    ? 'font-medium text-brand'
+                                    : 'text-text-tertiary'
+                              )}
+                            >
+                              {subagentSummary.waitingApprovalCount > 0
+                                ? subagentSummary.waitingApprovalCount
+                                : agentsActiveCount > 0
+                                  ? agentsActiveCount
+                                  : subagentSummary.totalCount}
+                            </span>
+                            {subagentSummary.waitingApprovalCount > 0 ||
+                            agentsActiveCount > 0 ||
+                            subagentSummary.waitingMergeCount > 0 ||
+                            subagentSummary.failedOrPartialCount > 0 ? (
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-1.5 shrink-0 rounded-full',
+                                  subagentSummary.waitingApprovalCount > 0
+                                    ? 'bg-warning'
+                                    : agentsActiveCount > 0 || subagentSummary.waitingMergeCount > 0
+                                      ? 'bg-brand'
+                                      : 'bg-destructive'
+                                )}
+                              />
+                            ) : null}
+                          </>
                         ) : null}
                         {tab.id === 'plan' && blockerCount > 0 ? (
                           <span

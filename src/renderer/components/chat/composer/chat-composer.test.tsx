@@ -1,4 +1,4 @@
-import type { ChatDocumentPart, PermissionMode } from '@mico/protocol'
+import type { ApprovalMode, ChatDocumentPart, PermissionMode, SandboxMode } from '@mico/protocol'
 import { ProviderLibraryProvider } from '@renderer/components/providers/provider-library'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
@@ -1014,7 +1014,7 @@ describe('ChatComposer', () => {
     expect(screen.queryByRole('listbox', { name: 'Commands and skills' })).toBeNull()
   })
 
-  it.each(['Qwen 3 8B', 'Thinking effort: Medium', 'Tool permissions: Ask'])(
+  it.each(['Qwen 3 8B', 'Thinking effort: Medium', 'Tool permissions: Workspace · Ask'])(
     'user opens %s when the command menu is open, then the menus do not stack',
     async (name) => {
       const user = userEvent.setup()
@@ -1088,15 +1088,20 @@ describe('ChatComposer', () => {
     ])
   })
 
-  it('user changes tool permissions when selecting an option, then the mode updates and the menu closes', async () => {
+  it('user changes tool permissions when selecting containment and approval options, then the pair updates and the menu closes', async () => {
     const user = userEvent.setup()
     function PermissionComposer(): React.JSX.Element {
-      const [permissionMode, setPermissionMode] = React.useState<PermissionMode>('default')
+      const [sandboxMode, setSandboxMode] = React.useState<SandboxMode>('workspace-write')
+      const [approvalMode, setApprovalMode] = React.useState<ApprovalMode>('ask')
       return (
         <ChatComposer
           {...props}
-          permissionMode={permissionMode}
-          onPermissionModeChange={setPermissionMode}
+          approvalMode={approvalMode}
+          sandboxMode={sandboxMode}
+          onExecutionModesChange={(patch) => {
+            if (patch.sandboxMode !== undefined) setSandboxMode(patch.sandboxMode)
+            if (patch.approvalMode !== undefined) setApprovalMode(patch.approvalMode)
+          }}
           projectLabel="Mico"
           projectPath="/projects/mico"
         />
@@ -1105,18 +1110,31 @@ describe('ChatComposer', () => {
     renderWithLibrary(<PermissionComposer />)
     await waitForModelButton('Qwen 3 8B')
 
-    const askButton = screen.getByRole('button', { name: 'Tool permissions: Ask' })
+    const askButton = screen.getByRole('button', { name: 'Tool permissions: Workspace · Ask' })
+    expect(askButton).toHaveAttribute('data-sandbox-mode', 'workspace-write')
+    expect(askButton).toHaveAttribute('data-approval-mode', 'ask')
     expect(askButton).toHaveAttribute('data-permission-mode', 'default')
-    expect(askButton).toHaveTextContent('Ask')
+    expect(askButton).toHaveTextContent('Workspace · Ask')
 
     await user.click(askButton)
     await user.click(screen.getByRole('menuitemradio', { name: 'Auto-edit' }))
 
-    const autoEditButton = screen.getByRole('button', { name: 'Tool permissions: Auto-edit' })
+    const autoEditButton = screen.getByRole('button', {
+      name: 'Tool permissions: Workspace · Auto-edit'
+    })
     expect(autoEditButton).toBeVisible()
-    expect(autoEditButton).toHaveTextContent('Auto-edit')
+    expect(autoEditButton).toHaveTextContent('Workspace · Auto-edit')
+    expect(autoEditButton).toHaveAttribute('data-approval-mode', 'accept-edits')
     expect(autoEditButton).toHaveAttribute('data-permission-mode', 'acceptEdits')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    await user.click(autoEditButton)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Read-only' }))
+    const readOnlyButton = screen.getByRole('button', {
+      name: 'Tool permissions: Read-only · Auto-edit'
+    })
+    expect(readOnlyButton).toHaveAttribute('data-sandbox-mode', 'read-only')
+    expect(readOnlyButton).toHaveAttribute('data-permission-mode', 'default')
   })
 
   it('user starts a chat without a workspace when the composer mounts, then the workspace pill is clearly labeled', () => {

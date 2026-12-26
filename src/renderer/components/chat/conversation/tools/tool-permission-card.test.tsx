@@ -459,4 +459,99 @@ describe('tool permission card', () => {
     fireEvent.keyDown(textarea, { key: 'Escape' })
     expect(respond).not.toHaveBeenCalled()
   })
+
+  it('user approves with a suggested grant when offered, then allow_grant includes scope, matcher, and schema digest', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const digest = 'a'.repeat(64)
+    const grantPermission: ToolPermissionData = {
+      ...permission,
+      suggestedGrant: {
+        scope: 'workspace',
+        matcherKind: 'mcp_tool',
+        matcherValue: 'server-1:deploy',
+        label: 'Allow "deploy" in this workspace',
+        schemaDigest: digest
+      },
+      suggestedSessionRule: {
+        scope: 'mcp_tool',
+        value: 'server-1:deploy',
+        label: 'Legacy session rule'
+      }
+    }
+
+    render(<ToolPermissionCard permission={grantPermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText('Allow "deploy" in this workspace')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Allow in workspace' }))
+
+    expect(respond).toHaveBeenCalledWith({
+      approvalId: grantPermission.approvalId,
+      decision: 'allow_grant',
+      grant: {
+        scope: 'workspace',
+        matcherKind: 'mcp_tool',
+        matcherValue: 'server-1:deploy',
+        schemaDigest: digest
+      }
+    })
+  })
+
+  it('user reviews an Auto Mode escalated card when containment and worker origin are attached, then badges, rationale, and jump action appear', async () => {
+    const user = userEvent.setup()
+    const onJumpToWorker = vi.fn<() => void>()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const escalatedPermission: ToolPermissionData = {
+      ...permission,
+      containment: {
+        backend: 'seatbelt',
+        active: true,
+        networkPolicy: 'deny'
+      },
+      classifierVerdict: {
+        decision: 'escalate',
+        rationale: 'Command touches release artifacts.'
+      }
+    }
+
+    const { rerender } = render(
+      <ToolPermissionCard
+        enableGlobalShortcuts={false}
+        isActive
+        onRespond={respond}
+        originContext={{
+          workerLabel: 'Worker 2',
+          role: 'coder',
+          onJumpToWorker
+        }}
+        permission={escalatedPermission}
+      />
+    )
+
+    expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.getByText('Auto Mode asked for your review')).toBeVisible()
+    expect(screen.getByText('Command touches release artifacts.')).toBeVisible()
+    expect(screen.getByText('Worker 2')).toBeVisible()
+    expect(screen.getByText('coder')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'View worker' }))
+    expect(onJumpToWorker).toHaveBeenCalledOnce()
+
+    // Global keyboard shortcuts stay disabled when embedded in multi-card approval strips.
+    fireEvent.keyDown(window, { key: 'Enter' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(respond).not.toHaveBeenCalled()
+
+    rerender(
+      <ToolPermissionCard
+        isActive
+        onRespond={respond}
+        permission={{
+          ...escalatedPermission,
+          containment: { backend: 'none', active: false, networkPolicy: 'unrestricted' }
+        }}
+      />
+    )
+    expect(screen.getByText('Unsandboxed')).toBeVisible()
+  })
 })

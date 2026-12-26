@@ -9,12 +9,13 @@ import {
 } from '@renderer/lib'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 
-type WorkspaceDockTab = 'changes' | 'files' | 'terminal' | 'plan' | 'context'
+type WorkspaceDockTab = 'changes' | 'files' | 'terminal' | 'agents' | 'plan' | 'context'
 
 interface DockTabButtonRefs {
   changes: HTMLButtonElement | null
   files: HTMLButtonElement | null
   terminal: HTMLButtonElement | null
+  agents: HTMLButtonElement | null
   plan: HTMLButtonElement | null
   context: HTMLButtonElement | null
 }
@@ -30,6 +31,7 @@ const WORKSPACE_DOCK_TABS: readonly WorkspaceDockTabDefinition[] = [
   { id: 'changes', label: 'Changes' },
   { id: 'files', label: 'Files' },
   { id: 'terminal', label: 'Terminal' },
+  { id: 'agents', label: 'Agents' },
   { id: 'plan', label: 'Plan' },
   { id: 'context', label: 'Context' }
 ]
@@ -104,10 +106,10 @@ function readInitialDesktopPlatform(): DesktopPlatform | null {
 }
 
 function readShortcutDigitIndex(event: KeyboardEvent): number | null {
-  if (event.code >= 'Digit1' && event.code <= 'Digit5') {
+  if (event.code >= 'Digit1' && event.code <= 'Digit6') {
     return Number(event.code.slice(5)) - 1
   }
-  if (event.key >= '1' && event.key <= '5') {
+  if (event.key >= '1' && event.key <= '6') {
     return Number(event.key) - 1
   }
   return null

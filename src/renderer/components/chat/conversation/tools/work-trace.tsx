@@ -17,6 +17,7 @@ import {
   ClockIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { CodeModeTraceDetails, isCodeModeTool, summarizeCodeModeText } from './code-mode-trace'
 import {
   decodeJsonObject,
   hasOnlyKeys,
@@ -28,7 +29,7 @@ import {
   readStringArray
 } from './json-decode'
 import { getMcpTrace } from './mcp-trace'
-import { getProgramTrace } from './program-trace'
+import { decodeSubagentTrace, isSubagentCardTool } from './subagent-trace-decoder'
 import { readTaskProgress, TaskProgressDetails } from './task-progress-details'
 import type { ToolActivityPart, ToolActivityState } from './tool-trace'
 
@@ -326,7 +327,8 @@ function firstNonEmptyLine(text: string): string {
 function getWorkTrace(
   part: ToolActivityPart,
   presentation: ChatToolTracePresentation | undefined,
-  state: ToolActivityState
+  state: ToolActivityState,
+  sessionId?: string
 ): WorkTrace | null {
   if (part.toolName === 'SearchMcpTools' || part.toolName === 'CallMcpTool') {
     const mcp = getMcpTrace(part, presentation)
@@ -343,16 +345,43 @@ function getWorkTrace(
       )
     }
   }
-  if (part.toolName === 'RunToolProgram') {
-    const program = getProgramTrace(part, presentation, state === 'executing')
-    if (!program) return null
+  if (isCodeModeTool(part.toolName)) {
+    const summary = summarizeCodeModeText(part, presentation, state)
     return {
-      ...program,
+      text: summary.text,
+      isError: summary.isError,
       details: (
-        <WorkDetails flush label="Read sequence">
-          {program.details}
+        <WorkDetails flush label="Code Mode execution">
+          <CodeModeTraceDetails
+            part={part}
+            presentation={presentation}
+            sessionId={sessionId}
+            showSummaryBadges
+            state={state}
+          />
         </WorkDetails>
       )
+    }
+  }
+  if (isSubagentCardTool(part.toolName)) {
+    const rawOutput = 'output' in part ? part.output : undefined
+    const decoded = decodeSubagentTrace(part.toolName, part.input, rawOutput)
+    const count = decoded.entries.length
+    const isError =
+      part.state === 'output-error' ||
+      decoded.entries.some((entry) => entry.state === 'failed' || entry.status === 'failed')
+    const firstSummary = decoded.entries[0]?.error ?? decoded.entries[0]?.summary
+    const text =
+      firstSummary ??
+      (count > 1
+        ? `${count} agents`
+        : decoded.entries[0]
+          ? `${decoded.entries[0].role}${decoded.entries[0].state ? ` (${decoded.entries[0].state})` : ''}`
+          : '')
+    return {
+      text,
+      isError,
+      details: null
     }
   }
   const research = part.toolName === 'DelegateResearch'

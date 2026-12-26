@@ -7,7 +7,7 @@ import {
   usePendingApprovals
 } from '@renderer/hooks/chat'
 import { COMPACT_SIDEBAR_BREAKPOINT_QUERY, MIN_CHAT_COLUMN_WIDTH } from '@renderer/lib'
-import { useProjectRunningTerminalCount } from '@renderer/stores'
+import { syncBubbledSubagentApprovals, useProjectRunningTerminalCount } from '@renderer/stores'
 import { CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 import { ChatHeader } from './chat-header'
@@ -16,6 +16,7 @@ import { ChatApproval } from './composer/chat-approval'
 import { ChatComposer } from './composer/chat-composer'
 import { chatComposerDrafts } from './composer/draft/composer-drafts'
 import { FollowUpPanel } from './composer/follow-up-panel'
+import { SubagentsStatusBar } from './composer/subagents-status-bar'
 import { ContextReport } from './conversation/context-report'
 import { ToolRecovery } from './conversation/tool-recovery'
 import { EmptyConversation } from './empty-conversation'
@@ -83,6 +84,7 @@ function ChatMain({
     externalSelection,
     registerTriggerRef,
     openWorkspaceDock,
+    openAgent,
     handleHeaderOpenTab,
     closeWorkspaceDock,
     handleDockTabChange
@@ -93,6 +95,15 @@ function ChatMain({
     activeProjectId,
     hasWorkspaceDock
   })
+
+  // Mirror active turn subagent approvals into the headless subagent store for the Agents tab.
+  React.useEffect(() => {
+    if (!conversationId) return
+    syncBubbledSubagentApprovals(conversationId, isActiveResponse ? pendingApprovals.pending : [])
+    return () => {
+      syncBubbledSubagentApprovals(conversationId, [])
+    }
+  }, [conversationId, isActiveResponse, pendingApprovals.pending])
 
   if (contextRequest && contextRequest.branchKey !== branchKey) setContextRequest(null)
   React.useLayoutEffect(() => {
@@ -181,8 +192,12 @@ function ChatMain({
         session.activeConversation && session.transcript ? (
           <ChatApproval
             key={session.activeConversation.id}
+            agentsTabOpen={workspaceDockOpen && workspaceDockTab === 'agents'}
             isActive={isActiveResponse}
+            isNarrowViewport={isNarrowViewport}
+            sessionId={session.activeConversation.id}
             source={session.transcript}
+            onOpenAgent={openAgent}
           />
         ) : undefined
       }
@@ -192,6 +207,8 @@ function ChatMain({
       focusKey={session.composerFocusKey + focusAfterClose}
       hasActiveApproval={hasActiveApproval}
       mode={composerMode}
+      approvalMode={session.approvalMode}
+      sandboxMode={session.sandboxMode}
       permissionMode={session.permissionMode}
       projectId={session.activeProject?.id ?? null}
       projectLabel={session.activeProject?.name ?? null}
@@ -206,6 +223,7 @@ function ChatMain({
       onContext={() =>
         setContextRequest((current) => ({ branchKey, revision: (current?.revision ?? 0) + 1 }))
       }
+      onExecutionModesChange={session.setExecutionModes}
       onModelSelected={session.refreshCapabilities}
       onPermissionModeChange={session.setPermissionMode}
       onProjectSelected={session.selectProjectForNewChat}
@@ -307,6 +325,7 @@ function ChatMain({
                     </>
                   }
                   onInspectContext={handleInspectContext}
+                  onOpenAgent={openAgent}
                   onRetry={responses.canRetry ? responses.retryResponse : undefined}
                 />
               </React.Suspense>
@@ -334,6 +353,11 @@ function ChatMain({
         >
           {isConversationOpen ? (
             <div className="flex w-full flex-col gap-2">
+              <SubagentsStatusBar
+                conversationId={conversationId}
+                onOpenAgent={openAgent}
+                onOpenAgentsTab={() => openWorkspaceDock('agents')}
+              />
               {responses.steering && <SteeringFeedback steering={responses.steering} />}
               {responses.followUps && (
                 <FollowUpPanel
@@ -374,6 +398,7 @@ function ChatMain({
           onCompact={handleCompact}
           onOpenExternalFile={openExternalFile}
           onOpenExternalTerminal={openExternalTerminal}
+          onRespondApproval={pendingApprovals.respond}
           onTabChange={handleDockTabChange}
         />
       )}

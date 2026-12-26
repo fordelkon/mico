@@ -1,7 +1,11 @@
 import type { ContextMeasurement } from '@mico/protocol'
-import { resetTerminalStoreForTests } from '@renderer/stores'
+import {
+  applySubagentEvent,
+  resetSubagentStoreForTests,
+  resetTerminalStoreForTests
+} from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
-import type { TerminalAPI } from '@shared/ipc/contracts'
+import type { AgentsAPI, TerminalAPI } from '@shared/ipc/contracts'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { SessionPlanState } from '@shared/ipc/schemas/plan-state'
@@ -178,11 +182,13 @@ function ControlledWorkspaceDock({
 
 beforeEach(() => {
   resetTerminalStoreForTests()
+  resetSubagentStoreForTests()
 })
 
 afterEach(() => {
   cleanup()
   resetTerminalStoreForTests()
+  resetSubagentStoreForTests()
   window.localStorage.removeItem(WORKSPACE_DOCK_WIDTH_STORAGE_KEY)
   if (originalApiDescriptor) {
     Object.defineProperty(window, 'api', originalApiDescriptor)
@@ -646,5 +652,70 @@ describe('WorkspaceDock', () => {
     expect(await screen.findByText('1 failed run')).toBeVisible()
     expect(screen.getByText('2 tool failures')).toBeVisible()
     expect(diagnosticsMock).toHaveBeenCalledWith('session-1')
+  })
+
+  it('user sees Agents tab auto-show when subagents exist, then direct shortcut switches to the Agents panel', async () => {
+    const run = {
+      runId: 'run-dock-1',
+      sessionId: 'session-1',
+      workerId: 'worker-dock-1',
+      role: 'explorer',
+      title: 'Inspect IPC layer',
+      task: 'Review IPC schemas',
+      state: 'waiting_approval' as const,
+      contextMode: 'isolated' as const,
+      isolationMode: 'shared-readonly' as const,
+      sandboxMode: 'read-only' as const,
+      approvalMode: 'ask' as const,
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 6,
+        toolCallsUsed: 2,
+        maxToolCalls: 16,
+        inputTokensUsed: 500,
+        maxInputTokens: 48_000,
+        elapsedMs: 1_000,
+        timeoutMs: 120_000
+      },
+      usage: {
+        inputTokens: 500,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 100,
+        reasoningTokens: 0,
+        totalTokens: 600,
+        stepsWithUsage: 1
+      },
+      createdAt: 1_000,
+      updatedAt: 2_000
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        windowControls: { platform: 'linux' },
+        agents: {
+          listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+          getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+            run,
+            events: [],
+            hasHistory: true
+          })
+        }
+      }
+    })
+
+    render(<ControlledWorkspaceDock initialTab="changes" />)
+
+    const tablist = screen.getByRole('tablist', { name: 'Workspace panels' })
+    const agentsTab = within(tablist).getByRole('tab', { name: 'Agents (1 waiting approval)' })
+    expect(agentsTab).toBeVisible()
+
+    // With 6 visible tabs (Changes, Files, Terminal, Agents, Plan, Context), Ctrl+Alt+4 activates Agents.
+    fireEvent.keyDown(window, { key: '4', code: 'Digit4', ctrlKey: true, altKey: true })
+    expect(agentsTab).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('Inspect IPC layer')).toBeVisible()
   })
 })

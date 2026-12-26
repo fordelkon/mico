@@ -11,10 +11,13 @@ import {
   WIN32_HEADER_SAFE_RIGHT_PX,
   WORKSPACE_DOCK_WIDTH_STORAGE_KEY
 } from '@renderer/lib'
+import { type SubagentSessionSummary, useSessionSubagentSummary } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
+import type { ChatAPI } from '@shared/ipc/contracts'
 import * as React from 'react'
 import { ContextProjectionWorkbench } from '../conversation/context-projection-inspector'
 import type { ExternalStepSelection } from '../conversation/use-context-projections'
+import { AgentsTab } from './agents-tab'
 import { ChangesTab } from './changes-tab'
 import type { ChatFileActivity } from './chat-file-activity'
 import { FilesTab } from './files-tab'
@@ -47,6 +50,8 @@ interface WorkspaceDockProps {
   blockerCount: number
   terminalRunningCount?: number
   onTerminalRunningCountChange?: (count: number) => void
+  subagentSummary?: SubagentSessionSummary
+  onRespondApproval?: ChatAPI['respondToPermission']
   activeTab: WorkspaceDockTab
   onTabChange: (tab: WorkspaceDockTab) => void
   contextMeasurement?: ContextMeasurement
@@ -78,6 +83,8 @@ function WorkspaceDock({
   blockerCount,
   terminalRunningCount = 0,
   onTerminalRunningCountChange,
+  subagentSummary,
+  onRespondApproval,
   activeTab,
   onTabChange,
   contextMeasurement,
@@ -118,14 +125,23 @@ function WorkspaceDock({
     path: null
   }))
 
+  const storeSubagentSummary = useSessionSubagentSummary(sessionId || null)
+  const effectiveSubagentSummary = subagentSummary ?? storeSubagentSummary
+
   const visibleTabs = React.useMemo(
     () =>
       WORKSPACE_DOCK_TABS.filter(({ id }) => {
+        if (id === 'agents') {
+          return (
+            Boolean(sessionId) &&
+            (effectiveSubagentSummary.totalCount > 0 || activeTab === 'agents')
+          )
+        }
         if (id === 'plan') return Boolean(sessionId)
         if (id === 'files' || id === 'terminal') return Boolean(projectId)
         return true
       }),
-    [projectId, sessionId]
+    [activeTab, effectiveSubagentSummary.totalCount, projectId, sessionId]
   )
 
   const resolvedActiveTab: WorkspaceDockTab = React.useMemo(() => {
@@ -150,6 +166,7 @@ function WorkspaceDock({
     changes: null,
     files: null,
     terminal: null,
+    agents: null,
     plan: null,
     context: null
   })
@@ -158,9 +175,10 @@ function WorkspaceDock({
   const platform = domPlatform ?? parseDesktopPlatform(getDesktopApi()?.windowControls?.platform)
   const isWin32 = platform === 'win32'
   const effectiveTabStripWidth = effectiveWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
-  const compactTabsThreshold =
-    visibleTabs.length < WORKSPACE_DOCK_TABS.length
-      ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
+  const compactTabsThreshold = !projectId
+    ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
+    : visibleTabs.length >= 6
+      ? COMPACT_TABS_WIDTH_THRESHOLD + 56
       : COMPACT_TABS_WIDTH_THRESHOLD
   const isIconOnlyTabs = !isNarrowViewport && effectiveTabStripWidth < compactTabsThreshold
   const selectedFilePath = selectedFileState.sessionId === fileScope ? selectedFileState.path : null
@@ -294,6 +312,7 @@ function WorkspaceDock({
         panelId={panelId}
         platform={platform}
         resolvedActiveTab={resolvedActiveTab}
+        subagentSummary={effectiveSubagentSummary}
         terminalRunningCount={terminalRunningCount}
         visibleTabs={visibleTabs}
         onClose={onClose}
@@ -348,6 +367,13 @@ function WorkspaceDock({
             touchedPaths={fileActivity.touchedPaths}
             onOpenExternalFile={onOpenExternalFile}
             onSelectFilePath={handleSelectFilePath}
+          />
+        ) : resolvedActiveTab === 'agents' ? (
+          <AgentsTab
+            active={open && resolvedActiveTab === 'agents'}
+            dockWidth={isNarrowViewport ? undefined : effectiveWidth}
+            sessionId={sessionId}
+            onRespondApproval={onRespondApproval}
           />
         ) : resolvedActiveTab === 'plan' ? (
           <PlanTab
@@ -424,8 +450,8 @@ function WorkspaceDock({
       >
         <SheetTitle className="sr-only">Workspace inspector</SheetTitle>
         <SheetDescription className="sr-only">
-          Inspect session changes, workspace files, interactive terminal, task plan, and context
-          projections.
+          Inspect session changes, workspace files, interactive terminal, delegated subagents, task
+          plan, and context projections.
         </SheetDescription>
         {dockContent}
       </SheetContent>

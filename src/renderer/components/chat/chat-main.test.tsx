@@ -12,12 +12,18 @@ import {
   type ChatResponseSlice,
   useChatWorkspaceState
 } from '@renderer/hooks/chat'
-import { resetTerminalStoreForTests, resetWorkspaceStoreForTests } from '@renderer/stores'
+import {
+  applySubagentEvent,
+  resetSubagentStoreForTests,
+  resetTerminalStoreForTests,
+  resetWorkspaceStoreForTests
+} from '@renderer/stores'
 import { createProviderLibraryFixture, stubWindowApi } from '@renderer/test/window-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type {
+  AgentsAPI,
   ChatAPI,
   ProvidersAPI,
   SessionsAPI,
@@ -53,6 +59,9 @@ function createSessionSlice(): ChatActiveSessionSlice {
     activeConversation: { id: 'conversation-1', title: 'New chat' },
     activeSession: null,
     transcript: null,
+    sandboxMode: 'workspace-write',
+    approvalMode: 'ask',
+    setExecutionModes: vi.fn<ChatActiveSessionSlice['setExecutionModes']>(),
     permissionMode: 'default',
     setPermissionMode: vi.fn<ChatActiveSessionSlice['setPermissionMode']>(),
     thinkingEffort: 'medium',
@@ -358,6 +367,7 @@ describe('ChatMain', () => {
 
   afterEach(() => {
     cleanup()
+    resetSubagentStoreForTests()
     resetTerminalStoreForTests()
     resetWorkspaceStoreForTests()
     activeViewportStub?.restore()
@@ -367,6 +377,7 @@ describe('ChatMain', () => {
   })
 
   beforeEach(async () => {
+    resetSubagentStoreForTests()
     resetTerminalStoreForTests()
     resetWorkspaceStoreForTests()
     // These scenarios verify layout and approvals after the lazy transcript is available.
@@ -1506,5 +1517,130 @@ describe('ChatMain', () => {
     expect(
       screen.getByText('Review the pending approval above, or type a follow-up.')
     ).toBeVisible()
+  })
+
+  it('user clicks Inspect on a SpawnAgent card or status bar when a worker awaits approval, then Right Dock opens on that worker', async () => {
+    const user = userEvent.setup()
+    const subagentRun = {
+      runId: 'run-chat-1',
+      sessionId: 'conversation-1',
+      parentToolCallId: 'tc-spawn-1',
+      workerId: 'worker-chat-1',
+      role: 'coder',
+      title: 'Patch login handler',
+      task: 'Update login validation',
+      state: 'waiting_approval' as const,
+      contextMode: 'isolated' as const,
+      isolationMode: 'worktree' as const,
+      sandboxMode: 'workspace-write' as const,
+      approvalMode: 'ask' as const,
+      delegationDepth: 1,
+      pendingApprovalId: '00000000-0000-4000-8000-000000000055',
+      budget: {
+        stepsUsed: 2,
+        maxSteps: 10,
+        toolCallsUsed: 3,
+        maxToolCalls: 32,
+        inputTokensUsed: 2_000,
+        maxInputTokens: 64_000,
+        elapsedMs: 3_000,
+        timeoutMs: 180_000
+      },
+      usage: {
+        inputTokens: 2_000,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 500,
+        reasoningTokens: 0,
+        totalTokens: 2_500,
+        stepsWithUsage: 2
+      },
+      worktree: {
+        state: 'ready_for_merge' as const,
+        branchName: 'mico/login',
+        mergePolicy: 'manual' as const
+      },
+      createdAt: 1_000,
+      updatedAt: 2_000
+    }
+    const subagentApproval: ToolPermissionData = {
+      ...pendingPermission,
+      approvalId: '00000000-0000-4000-8000-000000000055',
+      toolCallId: 'tc-sub-bash-1',
+      sourceSubagent: {
+        subagentRunId: 'run-chat-1',
+        workerId: 'worker-chat-1',
+        role: 'coder'
+      }
+    }
+
+    const session = {
+      ...createSessionSlice(),
+      transcript: await createTranscript({
+        id: 'conversation-1',
+        messages: [
+          {
+            id: 'assistant-spawn',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'dynamic-tool',
+                toolCallId: 'tc-spawn-1',
+                toolName: 'SpawnAgent',
+                state: 'input-available',
+                input: {
+                  role: 'coder',
+                  title: 'Patch login handler',
+                  task: 'Update login validation'
+                }
+              },
+              {
+                type: 'data-tool-permission',
+                data: subagentApproval
+              }
+            ]
+          }
+        ]
+      })
+    }
+
+    stubWindowApi({
+      ...window.api,
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([subagentRun]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run: subagentRun,
+          events: [],
+          hasHistory: true
+        })
+      }
+    })
+
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'conversation-1', run: subagentRun })
+    })
+
+    renderChatMain({ session })
+
+    // SubagentsStatusBar surfaces amber approval CTA and worktree ready CTA.
+    const statusBar = screen.getByRole('region', { name: 'Subagent activity' })
+    expect(within(statusBar).getByRole('button', { name: '1 agent needs approval' })).toBeVisible()
+    expect(within(statusBar).getByRole('button', { name: '1 worktree ready' })).toBeVisible()
+
+    // ChatApproval shows worker origin context with View worker jump button.
+    const composerApproval = screen.getByRole('group', { name: 'Pending tool approval' })
+    expect(within(composerApproval).getByText('worker-chat-1')).toBeVisible()
+    expect(within(composerApproval).getByRole('button', { name: 'View worker' })).toBeVisible()
+
+    // SpawnAgent card renders inline with Inspect button that opens Right Dock on the Agents tab.
+    const transcript = await screen.findByLabelText('Messages')
+    await user.click(within(transcript).getByRole('button', { name: 'Inspect' }))
+
+    const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    expect(await within(dock).findByText('Update login validation')).toBeVisible()
+    expect(within(dock).getByRole('tab', { name: /Agents/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
   })
 })

@@ -197,38 +197,31 @@ describe('ToolTrace', () => {
     )
   })
 
-  it('user inspects a read sequence when its second step fails, then the error and dependency stay visible', () => {
+  it('user inspects a Code Mode trace when execution fails, then the error and program code stay visible', () => {
     const part = {
       type: 'dynamic-tool' as const,
-      toolName: 'RunToolProgram',
-      toolCallId: 'read-chain',
+      toolName: 'RunCode',
+      toolCallId: 'code-mode-fail',
       input: {
-        steps: [
-          { tool: 'Glob', input: { pattern: '*.txt' }, select: { skip: 1, take: 1 } },
-          { tool: 'Read', input: { file_path: { from_step: 1 } } }
-        ]
+        code: 'const files = await tools.glob({ pattern: "*.txt" })\nreturn files'
       }
     }
-    const { rerender } = render(
+    const { rerender } = render(<ToolTrace part={{ ...part, state: 'input-available' }} />)
+    fireEvent.click(screen.getByRole('button', { name: /Code mode Running/i }))
+    const region = screen.getByRole('region', { name: 'Code Mode execution' })
+    expect(region).toHaveTextContent('tools.glob')
+
+    rerender(
       <ToolTrace
         part={{
           ...part,
-          state: 'input-available',
-          liveOutput: { stderr: '', stdout: '', preview: 'Started step 2.\n' }
+          state: 'output-error',
+          errorText: 'TypeError: missing file'
         }}
       />
     )
-    fireEvent.click(screen.getByRole('button', { name: /Read sequence Step 2 of 2/ }))
-    const sequence = screen.getByRole('region', { name: 'Read sequence' })
-    expect(sequence).toHaveTextContent('From step 1')
-    rerender(
-      <ToolTrace
-        part={{ ...part, state: 'output-error', errorText: 'Step 2 (Read) failed. Missing file.' }}
-      />
-    )
-    expect(sequence).toHaveTextContent('Missing file.')
-    expect(sequence).not.toHaveTextContent('Final result')
-    expect(screen.getByRole('button', { name: /Read sequence Failed/ })).toHaveAttribute(
+    expect(region).toHaveTextContent('TypeError: missing file')
+    expect(screen.getByRole('button', { name: /Code mode Failed/i })).toHaveAttribute(
       'aria-expanded',
       'true'
     )

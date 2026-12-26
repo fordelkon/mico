@@ -139,6 +139,16 @@ function ToolTracePresentationView({
         showLineNumbers={false}
       />
     )
+  if (presentation.type === 'code-program')
+    return (
+      <ToolCodePreview
+        content={presentation.content}
+        isStreaming={isStreaming}
+        label="Code Mode output"
+        language="text"
+        showLineNumbers={false}
+      />
+    )
   if (presentation.type === 'write')
     return (
       <WriteToolTrace

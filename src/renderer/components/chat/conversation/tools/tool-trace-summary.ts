@@ -8,6 +8,7 @@ import {
 import type { DynamicToolUIPart } from 'ai'
 import { editPreview } from './edit-preview'
 import { formatGenericToolPayload } from './generic-tool-trace'
+import { describeSubagentToolInput, isSubagentCardTool } from './subagent-trace-decoder'
 import { stripTerminalControlSequences } from './terminal-output'
 import { parseToolTraceInput } from './tool-trace-input'
 
@@ -178,8 +179,15 @@ function getRunningSummary(toolName: string): string {
       Glob: 'Searching…',
       Grep: 'Searching…',
       Read: 'Reading file…',
+      RunCode: 'Running code…',
+      RunCodeProgram: 'Running code…',
       LoadSkill: 'Loading skill…',
       ReadSkillResource: 'Reading skill resource…',
+      SpawnAgent: 'Spawning agent…',
+      SendAgent: 'Messaging agent…',
+      WaitAgents: 'Waiting for agents…',
+      StopAgent: 'Stopping agent…',
+      DelegateTask: 'Delegating task…',
       Write: 'Writing file…'
     }[toolName] ?? 'Running…'
   )
@@ -281,6 +289,15 @@ function getToolSummary(
         return { chip: '(No output)', kind: 'message', isError: false, text: '(No output)' }
       return compactOutputSummary(content)
     }
+    case 'RunCode':
+    case 'RunCodeProgram': {
+      const content = presentation?.type === 'code-program' ? presentation.content : output
+      if (content === undefined)
+        return { chip: 'Done', kind: 'message', isError: false, text: 'Completed.' }
+      if (!content.trim())
+        return { chip: '(No output)', kind: 'message', isError: false, text: '(No output)' }
+      return compactOutputSummary(content)
+    }
     default:
       return { chip: 'Done', kind: 'message', isError: false, text: 'Completed.' }
   }
@@ -376,8 +393,12 @@ function getBashActionVerb(state: ToolActivityState): string | null {
 
 /** A timeline summary uses the same validated input as the tool row. */
 function getToolActivityLabel(part: ToolActivityPart): string {
-  const input = parseToolInput(part)
   const action = getToolPresentation(part.toolName).activityLabel
+  if (isSubagentCardTool(part.toolName)) {
+    const subagentTarget = describeSubagentToolInput(part.toolName, part.input).detail
+    return [action, subagentTarget].filter(Boolean).join(' ')
+  }
+  const input = parseToolInput(part)
   const target = input ? describeTool(part.toolName, input).detail : null
   return [action, target].filter(Boolean).join(' ')
 }

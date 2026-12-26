@@ -48,18 +48,22 @@ function MessageText({
 
 type ChatMessageProps = {
   message: MicoUIMessage
+  sessionId?: string
   isStreaming: boolean
   feedback?: React.ReactNode
   onInspectContext?: () => void
+  onOpenAgent?: (runId: string) => void
   pendingLabel?: string
   showActions?: boolean
 }
 
 function ChatMessageComponent({
   message,
+  sessionId,
   isStreaming,
   feedback,
   onInspectContext,
+  onOpenAgent,
   pendingLabel,
   showActions = false
 }: ChatMessageProps): React.JSX.Element {
@@ -147,12 +151,14 @@ function ChatMessageComponent({
                 ) : block.type === 'activity' ? (
                   <AgentActivityTimeline
                     id={`${message.id}-${index}`}
+                    sessionId={sessionId}
                     // Any later block — interim or final text — closed this step,
                     // so it settles instead of staying live for the rest of the turn.
                     isSettled={index < assistantBlocks.length - 1}
                     isStreaming={isStreaming}
                     isRetrying={isStreaming && Boolean(feedback)}
                     parts={block.parts}
+                    onOpenAgent={onOpenAgent}
                   />
                 ) : (
                   <Bubble align="start" ink={false} variant="ghost" className="w-full">

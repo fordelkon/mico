@@ -5,6 +5,7 @@ import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { CodeModeTrace, isCodeModeTool, useHasExemptCodeModeTool } from './tools/code-mode-trace'
 import { ThinkingTrace } from './tools/thinking-trace'
 import {
   getToolActivityLabel,
@@ -85,16 +86,20 @@ function AgentLoadingIndicator({ label = 'Thinking' }: { label?: string }): Reac
 /** The timeline owns order and disclosure; the transcript owns scroll following. */
 const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   id,
+  sessionId,
   isSettled = false,
   isStreaming,
   isRetrying = false,
-  parts
+  parts,
+  onOpenAgent
 }: {
   id: string
+  sessionId?: string
   isSettled?: boolean
   isStreaming: boolean
   isRetrying?: boolean
   parts: AgentActivityPart[]
+  onOpenAgent?: (runId: string) => void
 }): React.JSX.Element {
   const isLive = isStreaming && !isSettled && !isRetrying
   // Keep details open when the user watched this turn stream live so finishing
@@ -144,14 +149,25 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   // user inspected a row while it ran, keep that row and its viewport mounted.
   // Successful delegations and progress updates can still report failures or blockers.
   const { foldTimeline } = useReadingPreferences()
+  const hasExemptCodeMode = useHasExemptCodeModeTool(tools, isLive)
   const canFold =
     foldTimeline &&
     (!isStreaming || isSettled) &&
     segments.length >= 4 &&
     tools.length > 0 &&
     completed.length === tools.length &&
+    !hasExemptCodeMode &&
     !tools.some(({ toolName }) =>
-      ['DelegateResearch', 'RecordTaskProgress', 'ReadTaskProgress'].includes(toolName)
+      [
+        'DelegateResearch',
+        'DelegateTask',
+        'SpawnAgent',
+        'SendAgent',
+        'WaitAgents',
+        'StopAgent',
+        'RecordTaskProgress',
+        'ReadTaskProgress'
+      ].includes(toolName)
     )
   const waitingForNextPart = isLive && liveLabel === 'Working'
   const waitingKey = waitingForNextPart ? `${id}:${parts.length}:${liveLabel}` : null
@@ -243,8 +259,15 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
                   }
                   text={segment.parts.map((part) => part.text).join('\n\n')}
                 />
+              ) : isCodeModeTool(segment.part.toolName) ? (
+                <CodeModeTrace isActive={isLive} part={segment.part} sessionId={sessionId} />
               ) : (
-                <ToolTrace isActive={isLive} part={segment.part} />
+                <ToolTrace
+                  isActive={isLive}
+                  part={segment.part}
+                  sessionId={sessionId}
+                  onOpenAgent={onOpenAgent}
+                />
               )}
             </div>
           ))}

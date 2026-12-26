@@ -2,6 +2,7 @@ import {
   type ChatToolTracePresentation,
   type JsonObject,
   type JsonValue,
+  MAX_CODE_PROGRAM_CHARS,
   type SingleEditHunk,
   TOOL_TRACE_PRESENTATION_MAX_BYTES,
   type ToolTraceEditEntry,
@@ -26,8 +27,18 @@ const MAX_PATH_CHARS = 4_096
 const MAX_ADDITIONAL_EDITS = 19
 const MAX_PRESENTATION_EDITS = 100
 
-const TRACE_MODES = ['files', 'content', 'isolated', 'fork'] as const
-const SIMPLE_PRESENTATION_TYPES = ['bash', 'read', 'search'] as const
+const TRACE_MODES = [
+  'files',
+  'content',
+  'isolated',
+  'fork',
+  'fresh',
+  'all',
+  'any',
+  'wrap_up',
+  'abort'
+] as const
+const SIMPLE_PRESENTATION_TYPES = ['bash', 'read', 'search', 'code-program'] as const
 const WRITE_OPERATIONS = ['created', 'replaced', 'unknown'] as const
 const SINGLE_EDIT_HUNK_KEYS = new Set(['old_string', 'new_string', 'replace_all'])
 
@@ -171,6 +182,7 @@ function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
   const query = readOptionalString(record, 'query')
   const glob = readOptionalString(record, 'glob')
   const command = readOptionalString(record, 'command', { max: MAX_COMMAND_CHARS })
+  const code = readOptionalString(record, 'code', { max: MAX_CODE_PROGRAM_CHARS })
   const content = readOptionalString(record, 'content')
   const expectedHash = readOptionalString(record, 'expected_hash')
   const filePath = readOptionalString(record, 'file_path')
@@ -186,6 +198,7 @@ function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
     !query.ok ||
     !glob.ok ||
     !command.ok ||
+    !code.ok ||
     !content.ok ||
     !expectedHash.ok ||
     !filePath.ok ||
@@ -261,6 +274,7 @@ function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
     mode,
     glob: glob.value,
     command: command.value,
+    code: code.value,
     content: content.value,
     expected_hash: expectedHash.value,
     file_path: filePath.value,

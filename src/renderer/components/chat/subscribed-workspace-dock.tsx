@@ -1,5 +1,7 @@
 import type { ContextMeasurement } from '@mico/protocol'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
+import { useSessionSubagentSummary } from '@renderer/stores'
+import type { ChatAPI } from '@shared/ipc/contracts'
 import * as React from 'react'
 import type { ExternalStepSelection } from './conversation/use-context-projections'
 import { extractChatFileActivity } from './workspace-dock/chat-file-activity'
@@ -23,6 +25,7 @@ interface SubscribedWorkspaceDockProps {
   onOpenExternalTerminal?: () => void
   externalTerminalLabel?: string
   terminalRunningCount: number
+  onRespondApproval?: ChatAPI['respondToPermission']
   availableWidth: number
   isNarrowViewport: boolean
   open: boolean
@@ -46,12 +49,14 @@ function SubscribedWorkspaceDock({
   onOpenExternalTerminal,
   externalTerminalLabel,
   terminalRunningCount,
+  onRespondApproval,
   availableWidth,
   isNarrowViewport,
   open,
   onClose
 }: SubscribedWorkspaceDockProps): React.JSX.Element | null {
   const { messages } = useConversationTranscript(open ? source : null, { throttleMs: 250 })
+  const subagentSummary = useSessionSubagentSummary(sessionId || null)
   const fileActivity = React.useMemo(
     () => extractChatFileActivity(messages, projectRootPath),
     [messages, projectRootPath]
@@ -79,11 +84,13 @@ function SubscribedWorkspaceDock({
       projectId={projectId}
       projectRootPath={projectRootPath}
       sessionId={sessionId}
+      subagentSummary={subagentSummary}
       terminalRunningCount={terminalRunningCount}
       onClose={onClose}
       onCompact={onCompact}
       onOpenExternalFile={onOpenExternalFile}
       onOpenExternalTerminal={onOpenExternalTerminal}
+      onRespondApproval={onRespondApproval}
       onTabChange={onTabChange}
     />
   )

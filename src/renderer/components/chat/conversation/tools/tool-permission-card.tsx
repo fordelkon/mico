@@ -1,8 +1,21 @@
-import type { PermissionResponse, ToolPermissionData } from '@mico/protocol'
-import { Alert, Badge, Paper, Textarea } from '@mico/ui'
+import type {
+  ApprovalGrantRequest,
+  ApprovalGrantScope,
+  PermissionResponse,
+  ToolPermissionData
+} from '@mico/protocol'
+import { Alert, Badge, Button, Paper, Textarea } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
 import type { ChatAPI } from '@shared/ipc/contracts'
-import { CircleAlertIcon, PlugIcon, ShieldAlertIcon, TerminalIcon } from 'lucide-react'
+import {
+  ArrowUpRightIcon,
+  BotIcon,
+  CircleAlertIcon,
+  PlugIcon,
+  ShieldAlertIcon,
+  SparklesIcon,
+  TerminalIcon
+} from 'lucide-react'
 import * as React from 'react'
 
 import { editPreview } from './edit-preview'
@@ -11,6 +24,25 @@ import { getToolCodeLanguage } from './tool-code-preview'
 import { ToolPermissionActions } from './tool-permission-actions'
 import { ToolPermissionDetails, ToolPermissionStatus } from './tool-permission-preview'
 import { parseToolTraceInput } from './tool-trace-input'
+
+type ToolPermissionOriginContext = {
+  workerLabel: string
+  role: string
+  onJumpToWorker?: () => void
+}
+
+function persistentGrantActionLabel(scope: ApprovalGrantScope): string {
+  switch (scope) {
+    case 'workspace':
+      return 'Allow in workspace'
+    case 'global':
+      return 'Always allow'
+    case 'turn':
+      return 'Allow in turn'
+    case 'session':
+      return 'Allow in session'
+  }
+}
 
 function isShortcutBlockedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -43,12 +75,16 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   pendingPosition,
   nextPreview,
   isActive,
+  originContext,
+  enableGlobalShortcuts = true,
   onRespond
 }: {
   permission: ToolPermissionData
   pendingPosition?: string
   nextPreview?: string
   isActive: boolean
+  originContext?: ToolPermissionOriginContext
+  enableGlobalShortcuts?: boolean
   onRespond: ChatAPI['respondToPermission']
 }): React.JSX.Element {
   const [submitting, setSubmitting] = React.useState(false)
@@ -61,10 +97,24 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const pending = isActive && permission.state === 'pending'
   const editing = editingApprovalId === permission.approvalId
   const isDangerous = permission.intent === 'dangerous'
-  const suggestedRule = !isDangerous ? permission.suggestedSessionRule : undefined
+  const suggestedGrant = !isDangerous ? permission.suggestedGrant : undefined
+  const suggestedRule =
+    !isDangerous && !suggestedGrant ? permission.suggestedSessionRule : undefined
+  const persistentBannerLabel = suggestedGrant?.label ?? suggestedRule?.label
+  const persistentAllowLabel = suggestedGrant
+    ? persistentGrantActionLabel(suggestedGrant.scope)
+    : suggestedRule
+      ? 'Allow in session'
+      : undefined
   const isBashEdit = permission.toolName === 'Bash'
   const canEditInput = permission.allowEditInput ?? isBashEdit
   const modSymbol = isMacPlatform() ? '⌘' : 'Ctrl+'
+  const containmentBadge = permission.containment
+    ? permission.containment.active && permission.containment.backend !== 'none'
+      ? { label: 'Sandboxed', variant: 'secondary' as const }
+      : { label: 'Unsandboxed', variant: 'warning' as const }
+    : null
+  const classifierRationale = permission.classifierVerdict?.rationale?.trim() || undefined
 
   const submitResponse = React.useCallback(
     async (response: PermissionResponse): Promise<void> => {
@@ -82,6 +132,35 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     },
     [onRespond]
   )
+
+  const submitPersistentAllow = React.useCallback((): void => {
+    if (suggestedGrant) {
+      const grant: ApprovalGrantRequest = {
+        scope: suggestedGrant.scope,
+        matcherKind: suggestedGrant.matcherKind,
+        matcherValue: suggestedGrant.matcherValue
+      }
+      if (suggestedGrant.schemaDigest !== undefined) {
+        grant.schemaDigest = suggestedGrant.schemaDigest
+      }
+      void submitResponse({
+        approvalId: permission.approvalId,
+        decision: 'allow_grant',
+        grant
+      })
+      return
+    }
+    if (suggestedRule) {
+      void submitResponse({
+        approvalId: permission.approvalId,
+        decision: 'allow_session_rule',
+        sessionRule: {
+          scope: suggestedRule.scope,
+          value: suggestedRule.value
+        }
+      })
+    }
+  }, [permission.approvalId, submitResponse, suggestedGrant, suggestedRule])
 
   const input = React.useMemo(() => parseToolTraceInput(permission.input), [permission.input])
   const deny = React.useCallback(() => {
@@ -153,7 +232,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   }, [draftText, isBashEdit, permission.approvalId, permission.input, submitResponse])
 
   React.useEffect(() => {
-    if (!pending || submitting || editing) return
+    if (!enableGlobalShortcuts || !pending || submitting || editing) return
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing) return
@@ -194,17 +273,10 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         !event.ctrlKey &&
         !event.altKey &&
         event.key.toLowerCase() === 'a' &&
-        suggestedRule
+        (suggestedGrant || suggestedRule)
       ) {
         event.preventDefault()
-        void submitResponse({
-          approvalId: permission.approvalId,
-          decision: 'allow_session_rule',
-          sessionRule: {
-            scope: suggestedRule.scope,
-            value: suggestedRule.value
-          }
-        })
+        submitPersistentAllow()
         return
       }
 
@@ -227,11 +299,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     canEditInput,
     deny,
     editing,
+    enableGlobalShortcuts,
     isDangerous,
     pending,
     permission.approvalId,
+    submitPersistentAllow,
     submitResponse,
     submitting,
+    suggestedGrant,
     suggestedRule
   ])
 
@@ -251,6 +326,8 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       ? TerminalIcon
       : ShieldAlertIcon
 
+  const hasHeaderMeta = Boolean(isDangerous || pendingPosition || containmentBadge)
+
   return (
     <Paper
       aria-label={`Approval for ${permission.toolName}`}
@@ -268,6 +345,32 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-2.5 left-0 w-[3px] rounded-r-full bg-danger-border"
         />
+      )}
+      {originContext && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-well/65 px-2.5 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <BotIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-secondary" />
+            <span className="truncate font-medium text-text-primary">
+              {originContext.workerLabel}
+            </span>
+            <Badge className="shrink-0" ink={false} size="sm" variant="secondary">
+              {originContext.role}
+            </Badge>
+          </div>
+          {originContext.onJumpToWorker && (
+            <Button
+              className="h-6 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
+              ink={false}
+              onClick={originContext.onJumpToWorker}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              <span>View worker</span>
+              <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+            </Button>
+          )}
+        </div>
       )}
       <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border-hairline pb-3">
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -288,7 +391,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             <p className="text-xs text-text-secondary">{permission.reason}</p>
           </div>
         </div>
-        {(isDangerous || pendingPosition) && (
+        {hasHeaderMeta && (
           <div className="flex shrink-0 items-center gap-2">
             {pendingPosition && (
               <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-text-tertiary">
@@ -300,6 +403,16 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
                 )}
               </span>
             )}
+            {containmentBadge && (
+              <Badge
+                className="shrink-0 font-medium"
+                ink={false}
+                size="sm"
+                variant={containmentBadge.variant}
+              >
+                {containmentBadge.label}
+              </Badge>
+            )}
             {isDangerous && (
               <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
                 High risk
@@ -308,6 +421,28 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
           </div>
         )}
       </div>
+
+      {classifierRationale && (
+        <div
+          aria-label="Auto Mode review rationale"
+          className={
+            permission.classifierVerdict?.decision === 'deny'
+              ? 'flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-surface/65 px-2.5 py-2 text-xs text-text-primary'
+              : 'flex items-start gap-2 rounded-lg border border-border-subtle bg-surface-well/65 px-2.5 py-2 text-xs text-text-secondary'
+          }
+          role="note"
+        >
+          <SparklesIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-brand" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-medium text-text-primary">
+              {permission.classifierVerdict?.decision === 'deny'
+                ? 'Auto Mode flagged this request'
+                : 'Auto Mode asked for your review'}
+            </p>
+            <p className="leading-relaxed text-text-secondary">{classifierRationale}</p>
+          </div>
+        </div>
+      )}
 
       <ToolPermissionDetails
         draftText={draftText}
@@ -326,9 +461,9 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         submitting={submitting}
       />
 
-      {!editing && suggestedRule && (
+      {!editing && persistentBannerLabel && (
         <p className="rounded-lg bg-surface-well/65 px-2.5 py-1.5 text-xs text-text-secondary">
-          {suggestedRule.label}
+          {persistentBannerLabel}
         </p>
       )}
 
@@ -358,9 +493,11 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         onCancelEdit={cancelEdit}
         onDeny={deny}
         onSubmitModified={submitModified}
+        onSubmitPersistentAllow={persistentAllowLabel ? submitPersistentAllow : undefined}
         onSubmitResponse={submitResponse}
+        persistentAllowLabel={persistentAllowLabel}
+        showShortcuts={enableGlobalShortcuts}
         submitting={submitting}
-        suggestedRule={suggestedRule}
       />
 
       {(editError || error) && (
@@ -373,4 +510,4 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   )
 })
 
-export { ToolPermissionCard, ToolPermissionStatus }
+export { ToolPermissionCard, type ToolPermissionOriginContext, ToolPermissionStatus }
