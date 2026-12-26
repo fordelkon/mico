@@ -97,7 +97,7 @@ function registerIpc(
     ...createApprovalHandlers({ ...services, senderGate }),
     ...createTaskHandlers(services),
     ...createMemoryHandlers(services),
-    ...createMcpHandlers(services, dependencies),
+    ...createMcpHandlers({ ...services, senderGate }, dependencies),
     ...createSkillHandlers(services, dependencies),
     ...createChatHandlers({ ...services, senderGate }),
     ...createSessionHandlers({ ...services, senderGate }),

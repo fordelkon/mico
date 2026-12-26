@@ -439,6 +439,31 @@ describe('Memory source lookup', () => {
 })
 
 describe('MCP discovery', () => {
+  it('user cancels when discovering tools, then only the matching request stops', async () => {
+    const { handlers, event, discover } = createHarness()
+    const requestId = crypto.randomUUID()
+    const pending = Promise.withResolvers<Awaited<ReturnType<McpServers['discover']>>>()
+    discover.mockReturnValue(pending.promise)
+    const opening = handlers.get(IpcChannel.Mcp_Discover)?.(event, {
+      id: crypto.randomUUID(),
+      requestId,
+      name: 'Remote',
+      transport: 'http',
+      url: 'https://example.com/mcp',
+      allowedTools: [],
+      enabled: false
+    })
+    await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce())
+    const signal = discover.mock.calls[0][1]
+    const cancel = handlers.get(IpcChannel.Mcp_CancelDiscovery)
+    await cancel?.(event, crypto.randomUUID())
+    expect(signal?.aborted).toBe(false)
+    await cancel?.(event, requestId)
+    expect(signal?.aborted).toBe(true)
+    pending.reject(new Error('Stopped'))
+    await expect(opening).resolves.toBeNull()
+  })
+
   it('user cancels when asked to run an MCP program, then discovery never starts', async () => {
     const { handlers, event, confirmMcpProgram, discover } = createHarness()
     const request = {

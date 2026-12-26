@@ -9,6 +9,7 @@ export enum IpcChannel {
   Preferences_Changed = 'preferences:changed',
   Tasks_Manage = 'tasks:manage',
   Tasks_Triggered = 'tasks:triggered',
+  Tasks_RunningChanged = 'tasks:running-changed',
   Sessions_Diagnostics = 'sessions:diagnostics',
   Sessions_CacheDiagnostics = 'sessions:cache-diagnostics',
   /** Returns recent turn diagnostics and per-step context projection summaries. */
@@ -23,6 +24,7 @@ export enum IpcChannel {
   Sessions_ToolRecovery = 'sessions:tool-recovery',
   Mcp_List = 'mcp:list',
   Mcp_Discover = 'mcp:discover',
+  Mcp_CancelDiscovery = 'mcp:cancel-discovery',
   Mcp_Save = 'mcp:save',
   Mcp_Remove = 'mcp:remove',
   /** Fetches curated built-in and online MCP marketplace presets plus detected local runtimes. */
@@ -266,6 +268,7 @@ export const ipcManifest = {
     mcp: {
       list: IpcChannel.Mcp_List,
       discover: IpcChannel.Mcp_Discover,
+      cancelDiscovery: IpcChannel.Mcp_CancelDiscovery,
       save: IpcChannel.Mcp_Save,
       remove: IpcChannel.Mcp_Remove,
       marketplace: IpcChannel.Mcp_Marketplace,
@@ -349,7 +352,8 @@ export const ipcManifest = {
       onChange: IpcChannel.Preferences_Changed
     },
     tasks: {
-      onTriggered: IpcChannel.Tasks_Triggered
+      onTriggered: IpcChannel.Tasks_Triggered,
+      onRunningChanged: IpcChannel.Tasks_RunningChanged
     },
     appearance: {
       onThemeChange: IpcChannel.Appearance_ThemeChanged

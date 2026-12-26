@@ -239,6 +239,11 @@ const stdio = z.object({
     .optional()
 })
 const McpServerSchema = z.discriminatedUnion('transport', [http, stdio])
+const discoveryRequest = { requestId: z.uuid().optional() }
+const McpDiscoveryRequestSchema = z.discriminatedUnion('transport', [
+  http.extend(discoveryRequest),
+  stdio.extend(discoveryRequest)
+])
 const summary = {
   discovery: McpDiscoverySchema.optional(),
   connectionStatus: z.enum(['idle', 'opening', 'active', 'changed']).optional(),
@@ -338,6 +343,7 @@ export {
   MIN_MCP_TIMEOUT_MS,
   McpAvailableRuntimesSchema,
   McpDiscoverySchema,
+  McpDiscoveryRequestSchema,
   McpMarketplaceMethodSchema,
   McpMarketplaceParamSchema,
   McpMarketplaceRequestSchema,

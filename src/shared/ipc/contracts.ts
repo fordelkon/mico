@@ -75,6 +75,7 @@ import {
 import { FollowUpRequestSchema, FollowUpsSchema } from './schemas/follow-ups'
 import {
   McpDiscoverySchema,
+  McpDiscoveryRequestSchema,
   McpMarketplaceRequestSchema,
   McpMarketplaceResponseSchema,
   McpServerIdSchema,
@@ -217,7 +218,11 @@ const invokeContracts = {
     invalidMessage: 'Invalid session ID'
   },
   [IpcChannel.Mcp_List]: { input: empty, output: McpServersSchema },
-  [IpcChannel.Mcp_Discover]: { input: McpServerSchema, output: McpDiscoverySchema.nullable() },
+  [IpcChannel.Mcp_Discover]: {
+    input: McpDiscoveryRequestSchema,
+    output: McpDiscoverySchema.nullable()
+  },
+  [IpcChannel.Mcp_CancelDiscovery]: { input: z.uuid(), output: empty },
   [IpcChannel.Mcp_Save]: { input: McpServerSchema, output: McpServersSchema },
   [IpcChannel.Mcp_Remove]: { input: McpServerIdSchema, output: McpServersSchema },
   [IpcChannel.Mcp_Marketplace]: {
@@ -557,6 +562,7 @@ const invokeContracts = {
 const eventContracts = {
   [IpcChannel.Preferences_Changed]: PreferencesSchema,
   [IpcChannel.Tasks_Triggered]: TaskTriggeredEventSchema,
+  [IpcChannel.Tasks_RunningChanged]: z.uuid().nullable(),
   [IpcChannel.Appearance_ThemeChanged]: ThemeStateSchema,
   [IpcChannel.Approvals_GrantsChanged]: ApprovalGrantsChangedEventSchema,
   [IpcChannel.Agents_Event]: SubagentIpcEventSchema,

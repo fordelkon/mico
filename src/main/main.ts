@@ -205,6 +205,10 @@ async function createMainServices(): Promise<MainServices> {
       const win = mainWindow.getWindow()
       if (win) sendIpcEvent(win.webContents, IpcChannel.Tasks_Triggered, event)
     },
+    onRunningChanged: (taskId) => {
+      const win = mainWindow.getWindow()
+      if (win) sendIpcEvent(win.webContents, IpcChannel.Tasks_RunningChanged, taskId)
+    },
     runReadonlyTask: async (task, effectivePrompt) => {
       const context = task.projectId
         ? workspace.getActiveProjectContext(task.projectId)

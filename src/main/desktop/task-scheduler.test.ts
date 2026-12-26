@@ -123,6 +123,40 @@ describe('TaskScheduler', () => {
     )
   })
 
+  it('user reopens tasks when a background run is active, then sees the same run through completion', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-running-'))
+    dirs.push(dir)
+    const pending = Promise.withResolvers<{ sessionId: string }>()
+    const changes: (string | null)[] = []
+    const scheduler = new TaskScheduler({
+      userDataDir: dir,
+      onRunningChanged: (id) => changes.push(id),
+      runReadonlyTask: () => pending.promise
+    })
+    schedulers.push(scheduler)
+    await scheduler.initialize()
+    const id = crypto.randomUUID()
+    await scheduler.manage({
+      action: 'save',
+      task: {
+        id,
+        title: 'Review',
+        prompt: 'Check the tests.',
+        cadence: 'manual',
+        time: '09:00',
+        projectId: null,
+        mode: 'run-readonly'
+      }
+    })
+    const run = scheduler.manage({ action: 'run-now', id })
+    const active = await scheduler.manage({ action: 'list' })
+    pending.resolve({ sessionId: 'session-1' })
+    const result = await run
+    expect(active.runningTaskId).toBe(id)
+    expect(result.runningTaskId).toBeUndefined()
+    expect(changes).toEqual([id, null])
+  })
+
   it('user migrates legacy localStorage tasks when launching twice, then tasks import once without duplicates', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mico-tasks-migrate-'))
     dirs.push(dir)

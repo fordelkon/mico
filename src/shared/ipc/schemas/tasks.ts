@@ -58,6 +58,7 @@ const TasksRequestSchema = z.discriminatedUnion('action', [
 ])
 
 const TasksViewSchema = z.strictObject({
+  runningTaskId: z.uuid().optional(),
   tasks: z.array(ScheduledTaskViewSchema).max(MAX_SCHEDULED_TASKS)
 })
 

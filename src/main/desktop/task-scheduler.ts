@@ -42,6 +42,7 @@ interface TaskSchedulerDependencies {
   now?: () => number
   createId?: () => string
   onTriggered?: (event: TaskTriggeredEvent) => void
+  onRunningChanged?: (taskId: string | null) => void
   focusWindow?: () => void
   runReadonlyTask?: (
     task: StoredScheduledTask,
@@ -125,7 +126,7 @@ class TaskScheduler {
   private readonly onResume = (): void => {
     void this.tick()
   }
-  private runningTask = false
+  private runningTaskId?: string
   private stopped = false
 
   constructor(private readonly dependencies: TaskSchedulerDependencies) {
@@ -309,7 +310,7 @@ class TaskScheduler {
       return
     }
 
-    if (this.runningTask) {
+    if (this.runningTaskId) {
       await this.recordOutcome(task.id, {
         lastRunAt: nowMs,
         lastRunStatus: 'skipped',
@@ -319,8 +320,9 @@ class TaskScheduler {
       return
     }
 
-    this.runningTask = true
+    this.runningTaskId = task.id
     try {
+      this.dependencies.onRunningChanged?.(task.id)
       const { sessionId } = await this.dependencies.runReadonlyTask(task, effectivePrompt)
       await this.recordOutcome(task.id, {
         lastRunAt: this.now(),
@@ -362,7 +364,8 @@ class TaskScheduler {
         error: message
       })
     } finally {
-      this.runningTask = false
+      this.runningTaskId = undefined
+      this.dependencies.onRunningChanged?.(null)
     }
   }
 
@@ -412,7 +415,10 @@ class TaskScheduler {
   }
 
   private toView(doc: StoredTasksDocument, nowMs: number): TasksView {
-    return { tasks: doc.tasks.map((task) => toTaskView(task, nowMs)) }
+    return {
+      runningTaskId: this.runningTaskId,
+      tasks: doc.tasks.map((task) => toTaskView(task, nowMs))
+    }
   }
 }
 
