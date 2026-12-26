@@ -147,13 +147,14 @@ function WorkspaceDock({
     setTerminalEverOpened(true)
   }
 
-  const { sessionDiagnostics, handleDiagnosticsChange } = useWorkspaceDockDiagnostics({
-    sessionId,
-    messageCount: messages.length,
-    isResponding,
-    open,
-    resolvedActiveTab
-  })
+  const { sessionDiagnostics, handleDiagnosticsChange, refreshDiagnostics } =
+    useWorkspaceDockDiagnostics({
+      sessionId,
+      messageCount: messages.length,
+      isResponding,
+      open,
+      resolvedActiveTab
+    })
 
   const asideRef = React.useRef<HTMLElement | null>(null)
   const tabRefs = React.useRef<DockTabButtonRefs>({
@@ -256,7 +257,8 @@ function WorkspaceDock({
 
   const handleTabListKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>): void => {
-      const currentIndex = visibleTabs.findIndex((tab) => tab.id === resolvedActiveTab)
+      // Moving focus must not start a terminal. Native button activation handles Enter and Space.
+      const currentIndex = visibleTabs.findIndex((tab) => tabRefs.current[tab.id] === event.target)
       if (currentIndex < 0) return
 
       let nextIndex: number | null = null
@@ -273,10 +275,9 @@ function WorkspaceDock({
       if (nextIndex === null) return
       event.preventDefault()
       const nextTab = visibleTabs[nextIndex].id
-      onTabChange(nextTab)
       tabRefs.current[nextTab]?.focus()
     },
-    [onTabChange, resolvedActiveTab, visibleTabs]
+    [visibleTabs]
   )
 
   const handleAsideKeyDown = React.useCallback(
@@ -341,7 +342,10 @@ function WorkspaceDock({
           </div>
         ) : null}
 
-        {resolvedActiveTab === 'changes' ? (
+        <React.Activity
+          key={`changes:${fileScope}`}
+          mode={resolvedActiveTab === 'changes' ? 'visible' : 'hidden'}
+        >
           <ChangesTab
             activity={fileActivity}
             isResponding={isResponding}
@@ -350,19 +354,26 @@ function WorkspaceDock({
             projectRootPath={projectRootPath}
             onSelectFile={handleJumpToFile}
           />
-        ) : resolvedActiveTab === 'files' ? (
-          <FilesTab
-            dockWidth={isNarrowViewport ? undefined : effectiveWidth}
-            externalEditorLabel={externalEditorLabel}
-            isResponding={isResponding}
-            projectId={projectId}
-            projectRootPath={projectRootPath}
-            selectedFilePath={selectedFilePath}
-            touchedPaths={fileActivity.touchedPaths}
-            onOpenExternalFile={onOpenExternalFile}
-            onSelectFilePath={handleSelectFilePath}
-          />
-        ) : resolvedActiveTab === 'agents' ? (
+        </React.Activity>
+        {projectId && (
+          <React.Activity
+            key={`files:${fileScope}`}
+            mode={resolvedActiveTab === 'files' ? 'visible' : 'hidden'}
+          >
+            <FilesTab
+              dockWidth={isNarrowViewport ? undefined : effectiveWidth}
+              externalEditorLabel={externalEditorLabel}
+              isResponding={isResponding}
+              projectId={projectId}
+              projectRootPath={projectRootPath}
+              selectedFilePath={selectedFilePath}
+              touchedPaths={fileActivity.touchedPaths}
+              onOpenExternalFile={onOpenExternalFile}
+              onSelectFilePath={handleSelectFilePath}
+            />
+          </React.Activity>
+        )}
+        {resolvedActiveTab === 'agents' ? (
           <AgentsTab
             active={open && resolvedActiveTab === 'agents'}
             dockWidth={isNarrowViewport ? undefined : effectiveWidth}
@@ -372,6 +383,7 @@ function WorkspaceDock({
         ) : resolvedActiveTab === 'plan' ? (
           <PlanTab
             diagnostics={sessionDiagnostics}
+            onRefreshDiagnostics={refreshDiagnostics}
             isResponding={isResponding}
             messages={messages}
             sessionId={sessionId}

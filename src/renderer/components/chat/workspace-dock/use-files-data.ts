@@ -110,15 +110,21 @@ function useFilesData({
         ])
       : null
 
+  // The search key already includes the relevant paths. Text-only stream updates
+  // replace the activity map without changing what the host needs to search.
+  const readSearchPaths = React.useEffectEvent(() =>
+    filterMode === 'touched' ? [...normalizedTouchedMap.keys()] : undefined
+  )
   React.useEffect(() => {
     if (!projectId || !searchKey) return
+    const paths = readSearchPaths()
     let cancelled = false
     const timer = window.setTimeout(() => {
       void desktopApi.workspaces
         .listFiles({
           projectId,
           query: trimmedQuery,
-          paths: filterMode === 'touched' ? [...normalizedTouchedMap.keys()] : undefined
+          paths
         })
         .then(
           (data) => {
@@ -138,7 +144,7 @@ function useFilesData({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [filterMode, normalizedTouchedMap, projectId, searchKey, trimmedQuery])
+  }, [projectId, searchKey, trimmedQuery])
 
   const activeTreeState: TreeState =
     !searchKey || !projectId

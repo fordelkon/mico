@@ -567,6 +567,41 @@ describe('FilesTab', () => {
     ]
   }
 
+  it('user searches when text streams, then the in-flight search still returns', async () => {
+    const user = userEvent.setup()
+    const results = createDeferred<WorkspaceFileTree>()
+    const listFiles = vi
+      .fn<typeof window.api.workspaces.listFiles>()
+      .mockResolvedValueOnce({ ...sampleTree, truncated: true })
+      .mockReturnValue(results.promise)
+    installWorkspacesApi({ listFiles })
+    const files = () => (
+      <FilesTab
+        projectId="proj-1"
+        selectedFilePath={null}
+        touchedPaths={new Map([['README.md', 'read']])}
+        isResponding
+        onSelectFilePath={() => undefined}
+      />
+    )
+    const { rerender } = render(files())
+    expect(await screen.findByText(/Partial tree/)).toBeVisible()
+    await user.type(screen.getByLabelText('Search workspace files'), 'target')
+    await waitFor(() =>
+      expect(listFiles).toHaveBeenCalledWith(expect.objectContaining({ query: 'target' }))
+    )
+    rerender(files())
+    await act(async () => {
+      results.resolve({
+        projectId: 'proj-1',
+        truncated: false,
+        entries: [{ kind: 'file', name: 'target.ts', path: 'deep/target.ts', depth: 1 }]
+      })
+    })
+    expect(screen.getByRole('button', { name: /target\.ts/ })).toBeVisible()
+    expect(listFiles).toHaveBeenCalledTimes(2)
+  })
+
   it('user searches when the initial tree is truncated, then deep files appear in search and Touched', async () => {
     const user = userEvent.setup()
     const deepFile = 'src/deeper/target.ts'

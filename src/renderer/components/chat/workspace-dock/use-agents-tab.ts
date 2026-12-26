@@ -552,11 +552,14 @@ function useAgentsTab({
     setActionBusy(true)
     setActionFeedback(null)
     try {
-      await abortSubagent(sessionId, effectiveSelectedRunId)
+      const result = await abortSubagent(sessionId, effectiveSelectedRunId)
       setActionFeedback({
         runId: effectiveSelectedRunId,
         tone: 'warning',
-        message: 'Agent cancelled.'
+        message:
+          result.state === 'aborted'
+            ? 'Agent cancelled.'
+            : `Current status: ${formatSubagentStateLabel(result.state)}.`
       })
     } catch (cause) {
       setActionFeedback({

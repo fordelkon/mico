@@ -106,7 +106,10 @@ function useWorkspaceDockDiagnostics({
   const sessionDiagnostics =
     diagnosticsState.sessionId === sessionId ? diagnosticsState.report : null
 
-  return { sessionDiagnostics, handleDiagnosticsChange }
+  const refreshDiagnostics = React.useCallback(() => {
+    setDiagnosticsRefreshNonce((prev) => prev + 1)
+  }, [])
+  return { sessionDiagnostics, handleDiagnosticsChange, refreshDiagnostics }
 }
 
 export { useWorkspaceDockDiagnostics }

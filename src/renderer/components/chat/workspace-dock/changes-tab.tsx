@@ -164,6 +164,7 @@ function ChangesTab({
                   aria-label={`Loaded git diffs: ${gitTotals.added} additions, ${gitTotals.removed} deletions`}
                   className="ml-0.5 flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums"
                 >
+                  <span className="text-text-tertiary">Loaded</span>
                   <span className="text-(--chat-diff-added)">+{gitTotals.added}</span>
                   <span className="text-(--chat-diff-removed)">-{gitTotals.removed}</span>
                 </span>

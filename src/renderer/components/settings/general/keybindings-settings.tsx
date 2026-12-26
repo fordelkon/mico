@@ -122,10 +122,17 @@ function KeybindingsSettings(): React.JSX.Element {
             keywords: 'terminal shell console xterm dock'
           },
           {
+            id: 'toggle-agents',
+            title: 'Toggle agents',
+            help: 'Show or hide the agents panel in an open conversation.',
+            keys: [mod, altMod, 'A'],
+            keywords: 'workers delegation subagents dock'
+          },
+          {
             id: 'switch-dock-tabs',
             title: 'Switch dock tabs',
-            help: 'Jump directly to tabs 1–5 inside the workspace dock.',
-            keys: [mod, altMod, '1–5'],
+            help: 'Jump to a visible tab by position. Use arrow keys to browse and Enter to open.',
+            keys: [mod, altMod, '1–6'],
             keywords: 'dock tab files diff changes terminal preview'
           }
         ]

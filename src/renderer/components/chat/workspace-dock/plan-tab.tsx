@@ -43,6 +43,7 @@ interface PlanTabProps {
   sessionId: string
   messages: readonly MicoUIMessage[]
   diagnostics?: SessionDiagnostics | null
+  onRefreshDiagnostics?: () => void
   isResponding?: boolean
   onSelectFile?: (relativePath: string) => void
 }
@@ -64,6 +65,7 @@ function PlanTab({
   sessionId,
   messages,
   diagnostics,
+  onRefreshDiagnostics,
   isResponding,
   onSelectFile
 }: PlanTabProps): React.JSX.Element {
@@ -240,6 +242,7 @@ function PlanTab({
   const copyFeedback = copyFeedbackState?.sessionId === sessionId ? copyFeedbackState.message : ''
 
   const handleRefresh = (): void => {
+    onRefreshDiagnostics?.()
     setRefreshTrigger((prev) => ({
       sessionId,
       nonce: prev.nonce + 1,
@@ -287,24 +290,26 @@ function PlanTab({
               <span>Live</span>
             </span>
           )}
-          <IconTooltipButton
-            className="size-6 rounded-md text-text-secondary hover:bg-surface-hover hover:text-foreground"
-            disabled={loading}
-            icon={
-              loading ? (
-                <Spinner aria-hidden="true" className="size-3 motion-reduce:animate-none" />
-              ) : (
-                <RefreshCwIcon aria-hidden="true" className="size-3" />
-              )
-            }
-            ink={false}
-            label="Refresh"
-            size="icon-xs"
-            tooltip="Refresh plan"
-            tooltipSide="bottom"
-            type="button"
-            onClick={handleRefresh}
-          />
+          {(hasAnyContent || loading) && (
+            <IconTooltipButton
+              className="size-6 rounded-md text-text-secondary hover:bg-surface-hover hover:text-foreground"
+              disabled={loading}
+              icon={
+                loading ? (
+                  <Spinner aria-hidden="true" className="size-3 motion-reduce:animate-none" />
+                ) : (
+                  <RefreshCwIcon aria-hidden="true" className="size-3" />
+                )
+              }
+              ink={false}
+              label="Refresh"
+              size="icon-xs"
+              tooltip="Refresh plan"
+              tooltipSide="bottom"
+              type="button"
+              onClick={handleRefresh}
+            />
+          )}
         </div>
       </div>
 

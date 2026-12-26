@@ -71,7 +71,7 @@ function SubscribedWorkspaceDock({
       activeTab={activeTab}
       availableWidth={availableWidth}
       blockerCount={blockerCount}
-      canCompact={canCompact}
+      canCompact={canCompact && messages.length > 0}
       contextMeasurement={contextMeasurement}
       externalEditorLabel={externalEditorLabel}
       externalSelection={externalSelection}

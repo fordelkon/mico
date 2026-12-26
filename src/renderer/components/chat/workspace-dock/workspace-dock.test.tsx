@@ -199,6 +199,44 @@ afterEach(() => {
 })
 
 describe('WorkspaceDock', () => {
+  it('user passes Terminal when browsing tabs, then no shell starts', async () => {
+    const user = userEvent.setup()
+    const list = vi.fn<TerminalAPI['list']>().mockResolvedValue({ sessions: [] })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { terminal: { list }, workspaces: { listFiles: async () => sampleTree } }
+    })
+    render(<ControlledWorkspaceDock initialTab="files" />)
+    const tabs = within(screen.getByRole('tablist', { name: 'Workspace panels' }))
+    const files = tabs.getByRole('tab', { name: 'Files' })
+    files.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(tabs.getByRole('tab', { name: 'Terminal' })).toHaveFocus()
+    expect(files).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{ArrowRight}')
+    expect(tabs.getByRole('tab', { name: /^Agents/ })).toHaveFocus()
+    await user.keyboard('{Home}{Enter}')
+    expect(tabs.getByRole('tab', { name: /^Changes/ })).toHaveAttribute('aria-selected', 'true')
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  it('user switches panels when filtering, then Files and Changes keep their filters', async () => {
+    const user = userEvent.setup()
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { workspaces: { listFiles: async () => sampleTree } }
+    })
+    render(<ControlledWorkspaceDock />)
+    const tabs = within(screen.getByRole('tablist', { name: 'Workspace panels' }))
+    await user.click(screen.getByRole('tab', { name: 'Git' }))
+    await user.click(tabs.getByRole('tab', { name: 'Files' }))
+    await user.type(screen.getByLabelText('Search workspace files'), 'app')
+    await user.click(tabs.getByRole('tab', { name: /^Changes/ }))
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(tabs.getByRole('tab', { name: 'Files' }))
+    expect(screen.getByLabelText('Search workspace files')).toHaveValue('app')
+  })
+
   it('user opens the dock when drafting a first message, then Agents and Plan appear only after session creation', () => {
     const { rerender } = render(
       <ControlledWorkspaceDock initialTab="plan" sessionId="" messages={[]} />
