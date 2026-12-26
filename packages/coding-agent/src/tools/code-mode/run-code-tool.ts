@@ -405,9 +405,14 @@ function didToolCallMutateWorkspace(toolName: string, args: JsonObject): boolean
   }
   if (toolName !== 'SpawnAgent') return false
 
-  const roleParsed = NonEmptyStringSchema.safeParse(args.role)
-  if (roleParsed.success && roleParsed.data === 'coder') return true
-  return Array.isArray(args.ownedPaths) && args.ownedPaths.length > 0
+  const specs = Array.isArray(args.agents) ? args.agents : [args]
+  return specs.some(
+    (spec) =>
+      isJsonObject(spec) &&
+      (spec.role === 'coder' ||
+        spec.isolationMode === 'worktree' ||
+        (Array.isArray(spec.ownedPaths) && spec.ownedPaths.length > 0))
+  )
 }
 
 function toStoredReplayRecord(

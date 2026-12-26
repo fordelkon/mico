@@ -1,5 +1,11 @@
 import type { JsonObject } from '@mico/ai-providers'
-import { McpCallResultSchema } from '@mico/protocol/schemas'
+import {
+  McpCallResultSchema,
+  SendAgentInputSchema,
+  SpawnAgentSpecSchema,
+  StopAgentInputSchema,
+  WaitAgentsInputSchema
+} from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 import type { CodeModeToolDescriptor } from '../../../ports/code-mode'
@@ -75,12 +81,34 @@ const RESERVED_TS_KEYWORDS = new Set([
 ])
 
 const AGENT_OPS: readonly CodeModeAgentOp[] = ['spawn', 'send', 'wait', 'stop', 'list']
+
+function agentInput(schema: z.ZodType): string {
+  const input = z.toJSONSchema(schema, { io: 'input' })
+  return jsonSchemaToTypeScript(z.record(z.string(), z.json()).parse(input))
+}
+
+// The protocol owns task fields. The bridge adds the legacy background alias and
+// represents the single-task/batch refinement that JSON Schema cannot express here.
 const AGENT_DECLARATIONS = {
-  spawn:
-    '  function spawn(input: { role: string; task: string; background?: boolean; runInBackground?: boolean; ownedPaths?: string[] }): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; error?: string }> }>;',
-  send: '  function send(input: { runId: string; message: string }): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;',
-  wait: '  function wait(input: { runIds: string[]; timeoutMs?: number }): Promise<{ completed: unknown[]; pending: unknown[]; timedOut: boolean }>;',
-  stop: '  function stop(input: { runId: string; mode?: "wrap_up" | "abort"; reason?: string }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;',
+  get spawn() {
+    return [
+      `  type SpawnTask = ${agentInput(SpawnAgentSpecSchema)};`,
+      '  type SpawnInput = ((SpawnTask & { agents?: never }) | { agents: SpawnTask[]; task?: never }) & { background?: boolean; runInBackground?: boolean };',
+      '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }> }>;'
+    ].join('\n')
+  },
+  get send() {
+    return `  function send(input: ${agentInput(SendAgentInputSchema)}): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;`
+  },
+  get wait() {
+    return [
+      '  type WaitResult = { runId: string; workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };',
+      `  function wait(input: ${agentInput(WaitAgentsInputSchema)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>;`
+    ].join('\n')
+  },
+  get stop() {
+    return `  function stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;`
+  },
   list: '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;'
 } satisfies Record<CodeModeAgentOp, string>
 const STORE_OPS: readonly CodeModeStoreOp[] = ['get', 'set', 'delete', 'keys']

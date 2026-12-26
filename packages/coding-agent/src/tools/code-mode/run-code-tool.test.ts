@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { JsonValue } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import type { CodeModeExecutionEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -8,6 +9,7 @@ import * as z from 'zod'
 import { TurnObservations } from '../../context/observations'
 import type { CodeModeStoreMutation, CodeModeStorePort } from '../../ports/code-mode'
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
+import { createWorkspaceTools } from '../../runtime/workspace-tools'
 import { createBashTool } from '../bash-tool'
 import { registerTool } from '../contract'
 import { createNestedToolCallRunner } from '../execution/nested-runner'
@@ -75,9 +77,107 @@ function buildRunnerFromRegistry(registry: ToolRegistry, mcpTools: readonly McpT
   })
 }
 
+function createAgentPort(
+  list: AgentOrchestrationPort['list'] = async () => []
+): AgentOrchestrationPort {
+  return {
+    spawn: vi.fn<AgentOrchestrationPort['spawn']>(),
+    send: vi.fn<AgentOrchestrationPort['send']>(),
+    wait: vi.fn<AgentOrchestrationPort['wait']>(),
+    stop: vi.fn<AgentOrchestrationPort['stop']>(),
+    list,
+    promoteToBackground: vi.fn<AgentOrchestrationPort['promoteToBackground']>(),
+    inspectWorktreeDiff: vi.fn<AgentOrchestrationPort['inspectWorktreeDiff']>(),
+    mergeWorktree: vi.fn<AgentOrchestrationPort['mergeWorktree']>(),
+    discardWorktree: vi.fn<AgentOrchestrationPort['discardWorktree']>(),
+    drain: vi.fn<AgentOrchestrationPort['drain']>()
+  }
+}
+
 describe('RunCode unified Code Mode tool', () => {
   afterEach(async () => {
     await removeTemporaryPaths()
+  })
+
+  it('user requests a batch when using Code Mode, then the SDK covers spawning and waiting for any result', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-batch-')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('First'), fauxResponse('Second')]
+    })
+    const registry = createWorkspaceTools(cwd, {
+      codeMode: { loadout: 'code-only' },
+      subagents: { provider },
+      excludeTools: ['StopAgent']
+    })
+    const result = await registry.execute(
+      {
+        toolCallId: 'batch',
+        toolName: 'RunCode',
+        input: {
+          code: `
+          const declarations = (await api()).split('declare namespace agents {')[1]
+          const { runs } = await agents.spawn({ agents: [
+            { task: 'Check first', contextMode: 'fresh' },
+            { role: 'verifier', task: 'Check second' }
+          ], runInBackground: true })
+          const runIds = runs.map(run => run.runId)
+          const first = await agents.wait({ runIds, mode: 'any' })
+          const all = await agents.wait({ runIds })
+          return { declarations, first: first.completed.length, reports: all.completed.map(r => r.summary).sort() }
+        `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.result.isError).toBe(false)
+    const { declarations, first, reports } = JSON.parse(result.result.output)
+    expect(declarations).toContain('agents:')
+    expect(declarations).toContain('runInBackground?')
+    expect(declarations).toContain('contextMode?')
+    expect(declarations).toContain('mode?: "all" | "any"')
+    expect(declarations).not.toContain('function stop(')
+    expect(first).toBeGreaterThan(0)
+    expect(reports).toEqual(['First', 'Second'])
+    expect(result.trace.details).toMatchObject({ mutatedWorkspace: false })
+  })
+
+  it('user mixes writable and read-only workers when batching, then the run is marked as mutating', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-write-')
+    const coordinator = createAgentPort()
+    coordinator.spawnOperation = () => ({
+      kind: 'delegate-writable',
+      role: 'coder',
+      ownedPaths: ['src/a.ts']
+    })
+    coordinator.spawn = async (input) => ({
+      runs: (input.agents ?? []).map((spec, i) => ({
+        role: spec.role ?? 'explorer',
+        runId: 'r' + i,
+        workerId: 'w' + i,
+        state: 'completed',
+        status: 'settled',
+        delegationDepth: 1
+      }))
+    })
+    const registry = createWorkspaceTools(cwd, {
+      subagents: { coordinator },
+      requestApproval: async () => true
+    })
+    const result = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'write-batch',
+        input: {
+          code: `return (await agents.spawn({ agents: [
+        { task: 'Review' },
+        { role: 'coder', task: 'Edit', ownedPaths: ['src/a.ts'] }
+      ] })).runs.length`
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.result.output).toBe('2')
+    expect(result.trace.details).toMatchObject({ mutatedWorkspace: true })
   })
 
   it('user runs RunCode with Bash, store, agents, and spill when invoking TypeScript, then metrics and events emit', async () => {
@@ -113,18 +213,7 @@ describe('RunCode unified Code Mode tool', () => {
     const events: CodeModeExecutionEvent[] = []
     const spilledPayloads: string[] = []
     const listAgents = vi.fn<AgentOrchestrationPort['list']>().mockResolvedValue([])
-    const agentsPort: AgentOrchestrationPort = {
-      spawn: vi.fn<AgentOrchestrationPort['spawn']>(),
-      send: vi.fn<AgentOrchestrationPort['send']>(),
-      wait: vi.fn<AgentOrchestrationPort['wait']>(),
-      stop: vi.fn<AgentOrchestrationPort['stop']>(),
-      list: listAgents,
-      promoteToBackground: vi.fn<AgentOrchestrationPort['promoteToBackground']>(),
-      inspectWorktreeDiff: vi.fn<AgentOrchestrationPort['inspectWorktreeDiff']>(),
-      mergeWorktree: vi.fn<AgentOrchestrationPort['mergeWorktree']>(),
-      discardWorktree: vi.fn<AgentOrchestrationPort['discardWorktree']>(),
-      drain: vi.fn<AgentOrchestrationPort['drain']>()
-    }
+    const agentsPort = createAgentPort(listAgents)
 
     const runCodeTool = createRunCodeTool({
       runner: buildRunnerFromRegistry(innerRegistry),
