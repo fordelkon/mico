@@ -248,12 +248,20 @@ describe('ToolBatchScheduler and AsyncRwLock concurrency gate', () => {
     expect(started).toEqual(['fail-1', 'sibling-2'])
   })
 
-  it('user double-releases a lock guard when using AsyncRwLock directly, then lock counts remain sound', async () => {
+  it('user reads during a write when an old lock is released twice, then only the completed write is visible', async () => {
     const lock = new AsyncRwLock(1)
-    const release = await lock.acquireWrite()
-    release()
-    release()
-    const value = await lock.withReadLock(async () => 'ok')
-    expect(value).toBe('ok')
+    const releaseFirst = await lock.acquireWrite()
+    releaseFirst()
+
+    const releaseSecond = await lock.acquireWrite()
+    let value = 'in progress'
+    const read = lock.withReadLock(async () => value)
+    releaseFirst()
+    // Let any prematurely admitted reader run while the second writer still owns the lock.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    value = 'complete'
+    releaseSecond()
+
+    await expect(read).resolves.toBe('complete')
   })
 })

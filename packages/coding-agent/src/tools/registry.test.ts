@@ -80,8 +80,8 @@ describe('ToolRegistry', () => {
     })
   }
 
-  it('user sees an error result when calling an unknown tool, then nothing executes', async () => {
-    const { result } = await (await createRegistry()).execute(
+  it('user calls an unknown tool when running a task, then the trace reports a missing tool', async () => {
+    const { result, trace } = await (await createRegistry()).execute(
       { toolCallId: 'call-1', toolName: 'unknown', input: {} },
       new AbortController().signal
     )
@@ -93,10 +93,12 @@ describe('ToolRegistry', () => {
       output: 'Tool "unknown" is unavailable.',
       isError: true
     })
+    expect(trace.errorKind).toBe('not_found')
+    expect(trace.durationMs).toBeGreaterThanOrEqual(0)
   })
 
-  it('user sees an error when tool input fails validation, then the tool never runs', async () => {
-    const { result } = await (await createRegistry()).execute(
+  it('user supplies a number when Read expects a file path, then the trace reports invalid input', async () => {
+    const { result, trace } = await (await createRegistry()).execute(
       { toolCallId: 'call-2', toolName: 'Read', input: { file_path: 1 } },
       new AbortController().signal
     )
@@ -108,12 +110,11 @@ describe('ToolRegistry', () => {
       isError: true
     })
     expect(result.output).toContain('Invalid tool input.')
+    expect(trace.errorKind).toBe('validation')
   })
 
-  it('user sees a tool error when execution fails, then the failure is captured', async () => {
-    const registry = await createRegistry()
-
-    const { result } = await registry.execute(
+  it('user reads a missing file when running a task, then the trace reports an execution failure', async () => {
+    const { result, trace } = await (await createRegistry()).execute(
       { toolCallId: 'call-3', toolName: 'Read', input: { file_path: 'missing.txt' } },
       new AbortController().signal
     )
@@ -125,6 +126,7 @@ describe('ToolRegistry', () => {
       isError: true
     })
     expect(result.output).toContain('ENOENT')
+    expect(trace.errorKind).toBe('execution')
   })
 
   it('user writes after a command when tools are submitted in order, then the command sees no new file', async () => {
@@ -150,26 +152,6 @@ describe('ToolRegistry', () => {
       )
     ).map(({ result }) => result)
 
-    expect(results.map((result) => result.isError)).toEqual([false, false])
-  })
-
-  it('user reads files of different sizes when submitting a batch, then results retain submission order', async () => {
-    const cwd = await createTemporaryWorkspace('mico-tool-registry-')
-    await writeFile(join(cwd, 'big.txt'), 'x'.repeat(200 * 1024))
-    await writeFile(join(cwd, 'small.txt'), 'small')
-    const registry = createWorkspaceTools(cwd)
-
-    const results = (
-      await registry.executeBatch(
-        [
-          { toolCallId: 'call-slow', toolName: 'Read', input: { file_path: 'big.txt' } },
-          { toolCallId: 'call-fast', toolName: 'Read', input: { file_path: 'small.txt' } }
-        ],
-        new AbortController().signal
-      )
-    ).map(({ result }) => result)
-
-    expect(results.map((result) => result.toolCallId)).toEqual(['call-slow', 'call-fast'])
     expect(results.map((result) => result.isError)).toEqual([false, false])
   })
 
@@ -211,7 +193,9 @@ describe('ToolRegistry', () => {
       }
     })
     expect(peak).toBe(6)
-    expect(executions.map(({ result }) => result.output)).toEqual(calls.map((c) => c.toolCallId))
+    expect(executions.map(({ result }) => result)).toMatchObject(
+      calls.map(({ toolCallId }) => ({ toolCallId, output: toolCallId, isError: false }))
+    )
   })
 
   it('user changes a queued read when another call is reviewed, then reads the original file', async () => {
@@ -325,7 +309,7 @@ describe('ToolRegistry', () => {
     expect(deltas.every((delta) => delta.length <= 16 * 1024)).toBe(true)
   })
 
-  it('user receives classified error kinds and duration when tools fail at distinct stages, then traces stay typed', async () => {
+  it('user reviews traces when tools are refused, then hook blocks and approval denials are distinct', async () => {
     const cwd = await createTemporaryWorkspace('mico-tool-registry-')
     const signal = new AbortController().signal
     const registry = createWorkspaceTools(cwd, {
@@ -336,19 +320,6 @@ describe('ToolRegistry', () => {
             : undefined
       }
     })
-
-    const notFound = await registry.execute(
-      { toolCallId: 'missing-tool', toolName: 'Nope', input: {} },
-      signal
-    )
-    expect(notFound.trace.errorKind).toBe('not_found')
-    expect(notFound.trace.durationMs).toBeGreaterThanOrEqual(0)
-
-    const validation = await registry.execute(
-      { toolCallId: 'bad-input', toolName: 'Read', input: { file_path: 42 } },
-      signal
-    )
-    expect(validation.trace.errorKind).toBe('validation')
 
     const blocked = await registry.execute(
       { toolCallId: 'blocked-hook', toolName: 'Read', input: { file_path: 'a.txt' } },
@@ -361,12 +332,6 @@ describe('ToolRegistry', () => {
       signal
     )
     expect(denied.trace.errorKind).toBe('denied')
-
-    const execution = await registry.execute(
-      { toolCallId: 'missing-file', toolName: 'Read', input: { file_path: 'absent.txt' } },
-      signal
-    )
-    expect(execution.trace.errorKind).toBe('execution')
   })
 
   it('user configures tool interceptors when executing calls, then modify, ask, block, fail-closed, and after hooks apply', async () => {
