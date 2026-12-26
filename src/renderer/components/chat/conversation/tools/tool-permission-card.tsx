@@ -106,6 +106,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const [draftText, setDraftText] = React.useState('')
   const [editError, setEditError] = React.useState<string | null>(null)
   const [feedback, setFeedback] = React.useState('')
+  const card = React.useRef<HTMLElement>(null)
 
   const pending = isActive && permission.state === 'pending'
   const editing = editingApprovalId === permission.approvalId
@@ -255,6 +256,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return
       if (isShortcutBlockedTarget(event.target)) return
+      if (!['Enter', 'Escape', 'a', 'A', 'e', 'E'].includes(event.key)) return
+      // A different approval may be open in the agent inspector. Never let
+      // window listener order decide which operation receives the answer.
+      if (
+        document.querySelectorAll('[data-approval-shortcuts]').length > 1 &&
+        !card.current?.contains(document.activeElement)
+      )
+        return
 
       const noModifiers = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
       const modifiedEnter =
@@ -341,9 +350,11 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
 
   return (
     <Paper
+      ref={card}
       aria-label={`Approval for ${permission.toolName}`}
       className="relative min-w-0 space-y-2.5 rounded-[14px] p-3.5 text-foreground [--ll-paper:var(--surface-primary)]"
       data-dangerous={isDangerous ? 'true' : undefined}
+      data-approval-shortcuts={enableGlobalShortcuts ? 'true' : undefined}
       ink={true}
       radius={14}
       role="group"

@@ -153,7 +153,8 @@ function ToolPermissionDetails({
             disabled={submitting}
             onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return
+              if (submitting || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+                return
               if (event.key === 'Escape') {
                 event.preventDefault()
                 onCancelEdit()
@@ -166,7 +167,7 @@ function ToolPermissionDetails({
                 !event.shiftKey
               ) {
                 event.preventDefault()
-                onSubmitModified()
+                if (!event.repeat) onSubmitModified()
               }
             }}
             spellCheck={false}

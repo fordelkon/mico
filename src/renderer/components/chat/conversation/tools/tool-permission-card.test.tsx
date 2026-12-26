@@ -16,6 +16,34 @@ const permission: ToolPermissionData = {
 }
 
 describe('tool permission card', () => {
+  it('user reviews two approvals when pressing a shortcut, then only the focused request can be answered', () => {
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const second = {
+      ...permission,
+      approvalId: '00000000-0000-4000-8000-000000000002',
+      toolCallId: 'bash-2'
+    }
+    render(
+      <>
+        <ToolPermissionCard permission={permission} isActive onRespond={respond} />
+        <ToolPermissionCard permission={second} isActive onRespond={respond} />
+      </>
+    )
+
+    fireEvent.keyDown(window, { key: 'Enter' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(respond).not.toHaveBeenCalled()
+    const deny = screen.getAllByRole('button', { name: 'Deny' })[1]
+    deny.focus()
+    fireEvent.keyDown(deny, { key: 'Escape' })
+    expect(respond).toHaveBeenCalledExactlyOnceWith({
+      approvalId: second.approvalId,
+      decision: 'deny'
+    })
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(respond).toHaveBeenCalledOnce()
+  })
+
   it('user reviews a proposed memory when it spans projects, then scope, quote, exceptions and evidence precede approval', async () => {
     const user = userEvent.setup()
     const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
