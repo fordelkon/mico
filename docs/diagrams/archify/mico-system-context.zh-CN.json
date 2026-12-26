@@ -8,8 +8,8 @@
     "quality_profile": "showcase",
     "parentHref": "mico-architecture.zh-CN.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "entries": {
@@ -43,9 +43,14 @@
       "explanation": "用户选择工作区、模型和权限模式，查看流式输出，并审批会产生外部影响的操作。",
       "sources": [
         {
-          "path": "README.md",
-          "line": 1,
-          "end_line": 18
+          "path": "src/renderer/App.tsx",
+          "line": 291,
+          "end_line": 335
+        },
+        {
+          "path": "src/main/ai/session/approvals.ts",
+          "line": 338,
+          "end_line": 368
         }
       ]
     },
@@ -57,14 +62,14 @@
       "explanation": "渲染进程负责产品界面和浏览器状态，通过预加载层提供的具名 API 请求原生操作。",
       "sources": [
         {
-          "path": "src/renderer/main.tsx",
-          "line": 7,
-          "end_line": 15
+          "path": "src/renderer/App.tsx",
+          "line": 79,
+          "end_line": 88
         },
         {
-          "path": "src/renderer/hooks/chat/use-chat-workspace.ts",
-          "line": 61,
-          "end_line": 80
+          "path": "src/renderer/api/desktop-client.ts",
+          "line": 13,
+          "end_line": 30
         }
       ]
     },
@@ -77,13 +82,18 @@
       "sources": [
         {
           "path": "src/preload/index.ts",
-          "line": 1,
-          "end_line": 15
+          "line": 5,
+          "end_line": 9
         },
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 44,
-          "end_line": 76
+          "line": 74,
+          "end_line": 101
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 119,
+          "end_line": 125
         }
       ]
     },
@@ -92,22 +102,22 @@
       "type": "backend",
       "label": "Electron 主进程",
       "sublabel": "IPC · SessionHost · 生命周期",
-      "explanation": "Electron 主进程检查调用方，打开会话与服务商存储，并将项目设置、本地记忆和已审核的 MCP 目录绑定到 SessionHost。",
+      "explanation": "主进程校验请求，并管理四个数据库连接、工作区服务、审批和关停。",
       "sources": [
         {
-          "path": "src/main/main.ts",
-          "line": 38,
-          "end_line": 76
-        },
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 36,
-          "end_line": 79
-        },
-        {
           "path": "src/main/ipc/define-channel.ts",
-          "line": 45,
-          "end_line": 78
+          "line": 63,
+          "end_line": 89
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 80,
+          "end_line": 91
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 154
         }
       ]
     },
@@ -115,18 +125,23 @@
       "id": "agent_runtime",
       "type": "backend",
       "label": "共享代理运行时",
-      "sublabel": "CodingAgent · AgentCore",
+      "sublabel": "CodingAgent · runModelLoop",
       "explanation": "共享包准备上下文、执行模型步骤并检查工具权限，提供持久会话和无界面运行两种入口。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 183,
-          "end_line": 235
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 455,
+          "end_line": 467
         },
         {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 315,
-          "end_line": 341
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 690,
+          "end_line": 719
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
+          "line": 784,
+          "end_line": 810
         }
       ],
       "drilldowns": [
@@ -146,18 +161,23 @@
       "id": "session_db",
       "type": "database",
       "label": "会话数据库",
-      "sublabel": "SQLite 日志与检查点",
+      "sublabel": "sessions.db · WAL",
       "explanation": "会话存储记录执行意图、工具结果、检查点、对话记录投影及恢复状态。",
       "sources": [
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 431,
-          "end_line": 475
+          "path": "src/main/data/sessions/database.ts",
+          "line": 24,
+          "end_line": 48
         },
         {
-          "path": "src/main/ai/session/journal/checkpoints.ts",
-          "line": 1,
-          "end_line": 80
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 489,
+          "end_line": 497
         }
       ]
     },
@@ -165,23 +185,23 @@
       "id": "provider_db",
       "type": "database",
       "label": "服务商数据库",
-      "sublabel": "模型与服务商密钥",
-      "explanation": "服务商数据库保存 API 密钥和模型设置。会话日志单独保存不含密钥的执行配置。",
+      "sublabel": "providers.db · WAL",
+      "explanation": "模型服务将供应商配置与回合历史分开存储。主进程将密钥库接入供应商配置。",
       "sources": [
         {
-          "path": "src/main/data/providers/schema.ts",
-          "line": 1,
-          "end_line": 26
+          "path": "src/main/data/providers/database.ts",
+          "line": 25,
+          "end_line": 47
         },
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 75,
-          "end_line": 126
+          "line": 225,
+          "end_line": 234
         },
         {
-          "path": "packages/coding-agent/src/models/model-profile.ts",
-          "line": 35,
-          "end_line": 86
+          "path": "src/main/main.ts",
+          "line": 86,
+          "end_line": 91
         }
       ]
     },
@@ -190,17 +210,22 @@
       "type": "external",
       "label": "已注册工作区",
       "sublabel": "项目文件与进程",
-      "explanation": "文件工具检查工作区内的规范路径并执行审批策略。终端进程有独立的控制机制。系统沙箱需要显式启用，并取决于平台支持。",
+      "explanation": "策略检查文件目标和命令意图。实际隔离效果取决于沙箱模式与可用的强制措施。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/operations/types.ts",
-          "line": 62,
-          "end_line": 91
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 54,
-          "end_line": 101
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 549,
+          "end_line": 563
+        },
+        {
+          "path": "src/main/ai/session/agent-policy.ts",
+          "line": 256,
+          "end_line": 282
         }
       ]
     },
@@ -213,13 +238,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 21,
-          "end_line": 67
+          "line": 52,
+          "end_line": 59
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 89,
+          "end_line": 107
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 59,
-          "end_line": 92
+          "line": 259,
+          "end_line": 328
         }
       ],
       "drilldowns": [
@@ -235,22 +265,69 @@
       "type": "external",
       "label": "已审核的 MCP 服务",
       "sublabel": "本地进程或 HTTP 服务",
-      "explanation": "本地搜索读取缓存的工具定义。发起调用需要用户批准、配置版本仍有效，且服务端当前的工具定义与审核结果一致。",
+      "explanation": "获准调用时检查已保存的修订。无变更且匹配的热连接可为非破坏性工具复用近期校验。破坏性工具必须重新读取目录。",
       "sources": [
         {
           "path": "src/main/ai/mcp/servers.ts",
-          "line": 378,
-          "end_line": 434
+          "line": 328,
+          "end_line": 350
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 179,
+          "end_line": 212
         },
         {
           "path": "packages/coding-agent/src/tools/mcp-tools.ts",
-          "line": 544,
-          "end_line": 590
+          "line": 1146,
+          "end_line": 1169
+        }
+      ]
+    },
+    {
+      "id": "memory_db",
+      "type": "database",
+      "label": "记忆历史",
+      "sublabel": "memory.db · WAL",
+      "explanation": "桌面端为回合提供记忆上下文，记忆数据库单独连接。",
+      "sources": [
+        {
+          "path": "src/main/data/memory/database.ts",
+          "line": 19,
+          "end_line": 39
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 78,
-          "end_line": 101
+          "path": "src/main/main.ts",
+          "line": 125
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 231,
+          "end_line": 239
+        }
+      ]
+    },
+    {
+      "id": "catalog_db",
+      "type": "database",
+      "label": "本地目录",
+      "sublabel": "catalog.db · WAL",
+      "explanation": "工作区和 MCP 服务共用目录存储。协议模式按服务器和修订记录。",
+      "sources": [
+        {
+          "path": "src/main/data/catalog/database.ts",
+          "line": 24,
+          "end_line": 47
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 125
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 138,
+          "end_line": 151
         }
       ]
     }
@@ -269,7 +346,14 @@
     {
       "kind": "region",
       "label": "Electron 主进程 · 外部操作授权",
-      "wraps": ["main_host", "agent_runtime", "session_db", "provider_db"]
+      "wraps": [
+        "main_host",
+        "agent_runtime",
+        "session_db",
+        "provider_db",
+        "memory_db",
+        "catalog_db"
+      ]
     },
     {
       "kind": "region",
@@ -283,70 +367,226 @@
       "from": "user",
       "to": "renderer",
       "label": "交互",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 291,
+          "end_line": 335
+        },
+        {
+          "path": "src/renderer/App.tsx",
+          "line": 79,
+          "end_line": 88
+        }
+      ]
     },
     {
       "id": "renderer-preload",
       "from": "renderer",
       "to": "preload",
       "label": "window.api",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/renderer/api/desktop-client.ts",
+          "line": 13,
+          "end_line": 30
+        },
+        {
+          "path": "src/preload/index.ts",
+          "line": 5,
+          "end_line": 9
+        }
+      ]
     },
     {
       "id": "preload-main",
       "from": "preload",
       "to": "main_host",
       "label": "类型化 IPC 调用",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/preload/index.ts",
+          "line": 5,
+          "end_line": 9
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 63,
+          "end_line": 89
+        }
+      ]
     },
     {
       "id": "main-preload-events",
       "from": "main_host",
       "to": "preload",
       "label": "已校验的回合事件",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 74,
+          "end_line": 100
+        }
+      ]
     },
     {
       "id": "main-runtime",
       "from": "main_host",
       "to": "agent_runtime",
-      "label": "启动已准入回合",
-      "variant": "emphasis"
+      "label": "启动回合",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 72
+        }
+      ]
     },
     {
       "id": "runtime-provider",
       "from": "agent_runtime",
       "to": "provider_endpoint",
       "label": "HTTP(S) 响应流",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 93,
+          "end_line": 103
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 89
+        }
+      ]
     },
     {
       "id": "runtime-session",
       "from": "agent_runtime",
       "to": "session_db",
       "label": "日志与检查点",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 698,
+          "end_line": 713
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
+        }
+      ]
     },
     {
       "id": "main-provider-db",
       "from": "main_host",
       "to": "provider_db",
       "label": "模型与服务商设置",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/main.ts",
+          "line": 86,
+          "end_line": 91
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 225,
+          "end_line": 234
+        }
+      ]
     },
     {
       "id": "runtime-workspace",
       "from": "agent_runtime",
       "to": "workspace",
-      "label": "已授权的工具操作",
-      "variant": "security"
+      "label": "授权操作",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 435,
+          "end_line": 457
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        }
+      ]
     },
     {
       "id": "main-mcp",
       "from": "main_host",
       "to": "mcp_server",
       "label": "已审核的 MCP 调用",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 328,
+          "end_line": 350
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 260,
+          "end_line": 288
+        }
+      ]
+    },
+    {
+      "id": "main-memory",
+      "from": "main_host",
+      "to": "memory_db",
+      "label": "范围内召回",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/main.ts",
+          "line": 125
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "line": 231,
+          "end_line": 239
+        }
+      ]
+    },
+    {
+      "id": "main-catalog",
+      "from": "main_host",
+      "to": "catalog_db",
+      "label": "技能与 MCP",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/main.ts",
+          "line": 118,
+          "end_line": 125
+        },
+        {
+          "path": "src/main/ai/mcp/servers.ts",
+          "line": 138,
+          "end_line": 151
+        }
+      ]
     }
   ],
   "cards": [

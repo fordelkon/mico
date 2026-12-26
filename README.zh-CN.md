@@ -19,25 +19,27 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 - **选择模型。** 连接 Ollama、LM Studio 或兼容 OpenAI Responses、Chat Completions 和 Anthropic Messages 的端点。支持推理强度的模型可以单独调整。
 - **调用项目技能。** 用 `$` 显式调用经过静态检查与信任分级的技能，用 `/compact` 汇总已完成的历史。开启 **Settings → Skills → Suggest reusable skills** 后，验证成功时可审核模型提炼的工作流。批准后会保存为[仅手动调用的项目技能](packages/coding-agent/src/tools/save-skill.ts)。
 - **继续长对话。** 输入 `/context` 在对话本地查看上次请求的估算输入、剩余空间与 8 桶 token 归因分布。智能体可通过 `FoldContext` 折叠已完成的子调查、用 `ReadToolResult` 检索或切片完整的 CAS 持久化工具输出，或在空闲时执行 `/compact` 汇总历史。通过 **Runs** 查看规范化的执行尝试、工具结果、检查点、用户更正和已上报的用量。
-- **连接 MCP 工具。** 在 **Settings → MCP servers** 中发现并选择可信本地程序或 HTTP 服务提供的工具。每次调用都需要单独审批。参阅[接入指南与限制](docs/architecture/session-runtime.zh-CN.md#mcp)。
+- **连接 MCP 工具。** 在 **Settings → MCP servers** 中发现并选择可信本地程序或 HTTP 服务提供的工具。出现审批提示时请检查目标和参数。参阅[接入指南与限制](docs/architecture/session-runtime.zh-CN.md#mcp)。
 - **复用记忆。** 让 Mico 记住跨项目的个人偏好，或只在当前工作区生效的规则。在 **Settings → Memory** 中可以查看来源、修改或忘记记忆。
-- **拆分项目调研。** 跟踪只读工作者，展开报告并检查失败原因。通过读取序列查看前后步骤怎样传递数据。智能体保存进度后，可以在项目名旁打开 **Handoff**，查看阻塞项、复制下一步计划并检查已完成工作。
+- **协同处理任务。** 在右侧 **Agents** 查看子智能体的运行状态、审批与执行记录。对于使用独立工作树的任务，在 **Changes** 检查差异和冲突。是否能写入取决于工作区、角色与操作系统隔离能力。
+- **跟踪代码执行。** 展开 `RunCode` 查看嵌套工具调用。打开项目旁的 **Handoff** 检查已完成工作、阻塞项与下一步。
 - **调整工作区。** 选择浅色、深色或跟随系统的外观，切换主题预设和代码高亮主题，调整侧栏宽度或使用快捷键导航。
 
 ## 架构导览
 
-桌面端和无界面入口共用[模型循环](packages/agent-core/src/loop/model-loop.ts)、[工具注册表](packages/coding-agent/src/tools/registry.ts)和[模型服务适配器](packages/ai-providers/README.zh-CN.md)。两条路径各自由宿主管理会话并决定操作能否执行。
+桌面与无界面会话都由 [CodingAgent](packages/coding-agent/src/runtime/coding-agent.ts) 执行。它在运行前核对输入预算，调用[模型循环](packages/agent-core/src/loop/model-loop.ts)，再把获准的操作交给[工具注册表](packages/coding-agent/src/tools/registry.ts)。宿主决定历史如何保存、谁能批准操作。
 
-| 入口 | 调用路径 | 历史与授权 |
+| 入口 | 到达运行时的路径 | 历史与授权 |
 | --- | --- | --- |
-| 桌面端 | React → 隔离的预加载层 → Electron 主进程 IPC → [SessionHost](src/main/ai/session/session-host.ts) → `CodingAgent` | 四个 WAL 模式 SQLite 数据库承载代际隔离 MVCC 租约、SHA-256 CAS Blob、规范化步骤与 8 状态工具账本、双时态记忆以及 FTS5 技能/MCP 目录。审批请求交给所属窗口；工具已启动但结果未知时，原回合不可重试。 |
-| 无界面 | [最小或工作区运行框架](packages/coding-agent/README.zh-CN.md#入口选型) → `AgentController` | 两者都使用内存会话树。工作区模式可持久化为 JSONL。两者默认使用 `auto-approve`。接入不可信工作区前，请先配置工具范围和审批策略。 |
+| 桌面 | React → [渲染端 API](src/renderer/api/) → 隔离预加载层 → [主进程 IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | 四个 SQLite 数据库分别保存会话、记忆、目录和模型配置。所属窗口负责交互审批。已启动的工具结果未知时，原回合不能重试。 |
+| 无界面 | [createAgentSession](packages/coding-agent/README.zh-CN.md#入口选型) → 内部宿主 | 默认使用内存会话树与最小工具配置，可选 JSONL。默认拒绝需要审批的操作。 |
+| 测试 | [@mico/eval](packages/eval/README.zh-CN.md) 的 `createTestHarness` → 同一会话工厂 | 在临时工作区使用脚本化模型。此测试助手默认自动批准。 |
 
-**跟踪一次项目请求。** 桌面端在创建运行记录前，为输出预留空间并检查必要输入。每个模型步骤都会按预算组装对话历史、相关记忆和可选的技能候选项。MCP 检索只读取已审核的本地目录。真正调用服务器前，还要经过单独审批并重新核对工具定义。
+**跟踪一次请求。** 对话传输层先订阅，再发起请求。主进程校验发送方和参数。文本可在模型步骤完成前显示，最终工具结果先写入日志再发布。MCP 检索读取本地目录，实际调用另行授权并复核目录。
 
 ![桌面架构中渲染进程、预加载层、主进程和智能体包的依赖关系](docs/diagrams/mico-architecture.zh-CN.svg)
 
-[交互式桌面总览](docs/diagrams/mico-architecture.zh-CN.html) · [上下文与审批流程](docs/diagrams/mico-context-assembly.zh-CN.html) · [架构总览](docs/architecture/README.zh-CN.md) · [按行为定位源码](docs/architecture/layered-harness.zh-CN.md#按行为定位源码) · [架构决策记录](docs/adr/README.md)
+[交互式桌面总览](docs/diagrams/mico-architecture.zh-CN.html) · [上下文与审批流程](docs/diagrams/mico-context-assembly.zh-CN.html) · [架构总览](docs/architecture/README.zh-CN.md) · [按行为定位源码](docs/architecture/layered-harness.zh-CN.md#按行为定位源码) · [架构决策记录](docs/adr/README.zh-CN.md)
 
 在 GitHub 上可以直接查看 SVG。要使用交互式图表，请在本地打开 HTML，并将所有图保留在 [docs/diagrams](docs/diagrams/) 同一目录下，以便离线跳转。九张 Archify 图均提供中英文版本，图内跳转保持当前语言。
 
@@ -76,6 +78,9 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 | 编程智能体包 | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
 | 智能体核心循环 | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | 模型服务适配器 | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
+| 共享协议 | [Protocol](packages/protocol/README.md) | [共享协议](packages/protocol/README.zh-CN.md) |
+| 评测与夹具 | [Evaluation package](packages/eval/README.md) | [评测包](packages/eval/README.zh-CN.md) |
+| 共享组件 | [UI package](packages/ui/README.md) | [共享 UI](packages/ui/README.zh-CN.md) |
 
 ## 快速开始
 
@@ -107,7 +112,8 @@ Mico 从上下文窗口中扣除最大输出量，计算输入和摘要请求的
 - **Context → Edit limits** 会更新与 Providers 页面相同的模型条目，使用该模型的其他对话会同步生效。**Auto-compaction** 可在估算输入预算达到 70%、80% 或 90% 时自动汇总已完成回合；选择 **Off** 则仅保留硬输入上限与手动 `/compact`。**Compaction model** 默认跟随对话模型；若改选其他服务商，手动和自动摘要请求会将包含工具结果在内的已完成历史发送给该服务商。
 - **Tools** 会作用于所有对话的下一个回合。**Read-only** 将工具限制为 Read、Glob 与 Grep；**No tools** 在禁用工具调用的同时仍保留项目指导、显式技能上下文与已保存上下文。使用 **Default** 工具时，可将 **Skill selection** 设为 **Manual** 以隐藏自动目录并仅用 `$` 显式调用技能。
 - **Settings → General → Tool model** 控制用于生成对话标题的模型与推理深度。所选模型仅接收首条用户消息；对话中的工具调用仍由对话模型执行。
-- **General → Behavior** 默认以 **Ask** 模式启动新对话。**Accept edits** 允许常规工作区文件编辑自动执行，但命令执行、受保护路径、记忆修改与 MCP 调用仍需审核。权限配置与钩子还可以施加更严格的规则。
+- **Settings → Permissions** 分别设置新对话的访问范围和审批方式，默认 **Workspace · Ask**。可在输入框内调整。**Auto** 可能调用模型判断请求并产生费用。可在 **Approval grants** 查看或撤销已有授权。
+- **Settings → Agents → Code checks → Code Mode** 控制 `RunCode` 的可用性。使用默认工具集时，可选择 **Off**、**Hybrid** 或 **Code-only**。默认的 **Hybrid** 同时提供代码执行和常规工具。
 
 Ollama 使用原生 API。使用 LM Studio 时，先启动其本地服务，再添加兼容 Chat Completions 的服务商。支持的协议和基础 URL 规则见[模型服务指南](packages/ai-providers/README.zh-CN.md#支持的-provider)。
 
@@ -122,22 +128,23 @@ Ollama 使用原生 API。使用 LM Studio 时，先启动其本地服务，再�
 | `pnpm typecheck` | 检查应用和各工作区包的类型 |
 | `pnpm test:lint` | 只检查代码，不修改文件 |
 | `pnpm test` | 运行应用和工作区单元测试 |
-| `pnpm test:coverage` | 检查应用及四个包的覆盖率 |
-| `pnpm verify:tla` | 验证全部 12 个 TLA+ 形式化模型（覆盖重试、队列、压缩、MVCC 记忆、审批与 MCP 重验） |
+| `pnpm test:coverage` | 检查应用及六个包的覆盖率 |
+| `pnpm verify:tla` | 验证所有自动发现的 TLA+ 模型（覆盖重试、队列、压缩、MVCC 记忆、审批与 MCP 重验） |
 | `pnpm eval --suite context-offline` | 无须凭据即可检查上下文预算、记忆召回和工具发现 |
+| `pnpm eval --suite code-mode-offline` | 离线检查嵌套调用、授权重放、存储和工作线程中断 |
 | `pnpm eval --suite context-live --protocol both` | 通过两个已配置的端点比较模型行为。**会消耗 API 额度。** 参阅[配置和限制](docs/architecture/evaluation-and-verification.zh-CN.md#在线上下文评测)。 |
 | `pnpm build` | 完成类型检查并构建应用 |
 | `pnpm test:e2e --project=electron` | 构建后运行本地 Electron 场景 |
 
-如需打包，请在对应平台执行 `pnpm build:mac`、`pnpm build:win` 或 `pnpm build:linux`。打包和发布细节见 [CI 与发布流程](docs/ci.md)。
+如需打包，请在对应平台执行 `pnpm build:mac`、`pnpm build:win` 或 `pnpm build:linux`。打包和发布细节见 [CI 与发布流程](docs/ci.zh-CN.md)。
 
-- [设计原则与模块归属](docs/design.md)
+- [设计原则与模块归属](docs/design.zh-CN.md)
 - [架构总览](docs/architecture/README.zh-CN.md)
-- [共用 UI 组件](packages/ui/README.md)
+- [共用 UI 组件](packages/ui/README.zh-CN.md)
 - [编程智能体指南](#编程智能体如何工作)
-- [开发与验证](docs/agent-guide.md)
-- [Electron 测试与隔离](tests/e2e/README.md)
-- [智能体贡献指南](AGENTS.md)和[可选上下文加载机制](docs/agent-context-loading.md)
+- [开发与验证](docs/agent-guide.zh-CN.md)
+- [Electron 测试与隔离](tests/e2e/README.zh-CN.md)
+- [智能体贡献指南](AGENTS.md)和[可选上下文加载机制](docs/agent-context-loading.zh-CN.md)
 
 ## 设计参考
 

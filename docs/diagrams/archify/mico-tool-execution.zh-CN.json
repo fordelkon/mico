@@ -8,8 +8,8 @@
     "quality_profile": "showcase",
     "parentHref": "mico-coding-agent.zh-CN.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "views": [
       {
@@ -82,18 +82,13 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 315,
-          "end_line": 337
+          "line": 447,
+          "end_line": 470
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 51,
-          "end_line": 86
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 281,
-          "end_line": 290
+          "line": 71,
+          "end_line": 103
         }
       ]
     },
@@ -108,13 +103,18 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 176,
-          "end_line": 193
+          "line": 77,
+          "end_line": 103
         },
         {
           "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 116,
-          "end_line": 186
+          "line": 1188,
+          "end_line": 1218
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1283,
+          "end_line": 1298
         }
       ]
     },
@@ -130,18 +130,18 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 176,
-          "end_line": 210
+          "line": 195,
+          "end_line": 230
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 470,
-          "end_line": 475
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 360,
+          "end_line": 370
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 81,
-          "end_line": 99
+          "line": 312,
+          "end_line": 337
         }
       ]
     },
@@ -156,18 +156,13 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 231,
-          "end_line": 266
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 209,
-          "end_line": 227
+          "line": 258,
+          "end_line": 285
         },
         {
           "path": "packages/coding-agent/src/session/tool-replay.ts",
           "line": 7,
-          "end_line": 28
+          "end_line": 29
         }
       ]
     },
@@ -181,19 +176,19 @@
       "explanation": "调度器为每项输入保存不可变副本。相邻调用只有在各自工具都将本次输入标为可安全并发时，才可重叠执行。串行调用会隔开前后两组。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 245,
-          "end_line": 266
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 149,
+          "end_line": 173
         },
         {
           "path": "packages/coding-agent/src/tools/execution/batch.ts",
-          "line": 16,
-          "end_line": 40
+          "line": 193,
+          "end_line": 211
         },
         {
           "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
-          "line": 93,
-          "end_line": 101
+          "line": 149,
+          "end_line": 152
         }
       ]
     },
@@ -208,18 +203,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
-          "line": 103,
-          "end_line": 151
+          "line": 159,
+          "end_line": 205
         },
         {
           "path": "packages/coding-agent/src/tools/execution/batch.ts",
-          "line": 38,
-          "end_line": 73
+          "line": 162,
+          "end_line": 175
         },
         {
           "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 121,
-          "end_line": 133
+          "line": 1199,
+          "end_line": 1218
         }
       ]
     },
@@ -230,22 +225,22 @@
       "type": "security",
       "label": "检查权限",
       "sublabel": "prepare · authorizeTool",
-      "explanation": "注册表先校验输入，再申请审批。即使在 acceptEdits 模式下，受保护写入（含 SaveSkill）、记忆变更和 MCP 调用也需要审批。策略可以直接阻止危险命令。",
+      "explanation": "宿主分别选择隔离和审批策略。策略拦截会阻止执行。无需强制审批时，匹配的规则或持久授权可放行。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/permission-policy.ts",
-          "line": 11,
-          "end_line": 33
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 54,
-          "end_line": 100
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 307,
+          "end_line": 389
         },
         {
-          "path": "packages/coding-agent/src/tools/save-skill.ts",
-          "line": 25,
-          "end_line": 66
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 400,
+          "end_line": 474
         }
       ]
     },
@@ -260,18 +255,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 183,
-          "end_line": 186
+          "line": 1321,
+          "end_line": 1335
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 155,
-          "end_line": 174
+          "line": 174,
+          "end_line": 184
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 462,
-          "end_line": 469
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 360,
+          "end_line": 370
         }
       ]
     },
@@ -282,22 +277,22 @@
       "type": "backend",
       "label": "执行操作",
       "sublabel": "prepared.execute",
-      "explanation": "执行前先将启动事件写入日志。MCP 在审批后复核配置、参数和实时工具定义。已发送的外部调用不会自动重发。执行中断可能留下尚未结算的启动记录。",
+      "explanation": "注册表在执行前记录启动。MCP 调用检查服务器修订和目录时效性。破坏性工具必须实时读取目录。",
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 226,
-          "end_line": 264
+          "line": 1321,
+          "end_line": 1335
         },
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 390,
-          "end_line": 432
-        },
-        {
-          "path": "src/main/ai/mcp/servers.ts",
+          "path": "src/main/ai/mcp/revalidation.ts",
           "line": 179,
-          "end_line": 253
+          "end_line": 212
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp-tools.ts",
+          "line": 1146,
+          "end_line": 1169
         }
       ]
     },
@@ -308,22 +303,22 @@
       "type": "security",
       "label": "请求审批",
       "sublabel": "获批后复核文件路径",
-      "explanation": "ToolApprovals 接收所属窗口的决定。批准后，authorizeTool 返回前会重新核对文件目标。用户拒绝或路径检查失败都会阻止执行。本次尝试中，工作区工具会记住已拒绝的工具和对应输入。",
+      "explanation": "由所属窗口决定。批准后重新检查文件目标。参数被修改时需要重新准备操作。",
       "sources": [
         {
           "path": "src/main/ai/session/approvals.ts",
-          "line": 11,
-          "end_line": 68
+          "line": 338,
+          "end_line": 368
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 80,
-          "end_line": 100
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
+          "line": 549,
+          "end_line": 563
         },
         {
-          "path": "packages/coding-agent/src/tools/permissions.ts",
-          "line": 37,
-          "end_line": 50
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1250,
+          "end_line": 1278
         }
       ]
     },
@@ -338,13 +333,13 @@
       "sources": [
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 100,
-          "end_line": 130
+          "line": 398,
+          "end_line": 417
         },
         {
-          "path": "packages/coding-agent/src/session/tool-replay.ts",
-          "line": 12,
-          "end_line": 24
+          "path": "src/main/ai/session/runs.ts",
+          "line": 423,
+          "end_line": 445
         }
       ]
     },
@@ -355,17 +350,17 @@
       "type": "security",
       "label": "阻止重试",
       "sublabel": "检查工作区",
-      "explanation": "对于最近一次失败或中断的尝试，SessionRuns 会检查本轮是否有工具结果未知。未结算的启动记录会阻止重试，也会阻止桌面存储接受压缩检查点。",
+      "explanation": "存在未结算的启动记录时，该回合不能重试。先核对外部状态，再决定下一步。回合内压缩也会跳过未解决的操作。",
       "sources": [
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 249,
-          "end_line": 269
+          "line": 489,
+          "end_line": 497
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 291,
-          "end_line": 297
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 581,
+          "end_line": 600
         }
       ]
     }
@@ -376,7 +371,19 @@
       "from": "filter",
       "to": "batch",
       "label": "符合条件",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 149,
+          "end_line": 173
+        }
+      ]
     },
     {
       "id": "withhold",
@@ -384,13 +391,37 @@
       "to": "skipped",
       "label": "无效、禁用或截断",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 77,
+          "end_line": 103
+        }
+      ]
     },
     {
       "id": "inspect",
       "from": "batch",
       "to": "review",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "line": 149,
+          "end_line": 173
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "line": 159,
+          "end_line": 205
+        }
+      ]
     },
     {
       "id": "blocked",
@@ -398,13 +429,37 @@
       "to": "skipped",
       "label": "钩子阻止",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "line": 159,
+          "end_line": 205
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 77,
+          "end_line": 103
+        }
+      ]
     },
     {
       "id": "prepare",
       "from": "review",
       "to": "policy",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "line": 159,
+          "end_line": 205
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        }
+      ]
     },
     {
       "id": "reject",
@@ -412,14 +467,38 @@
       "to": "skipped",
       "label": "无效或拒绝",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 77,
+          "end_line": 103
+        }
+      ]
     },
     {
       "id": "allow",
       "from": "policy",
       "to": "start",
       "label": "允许",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1321,
+          "end_line": 1335
+        }
+      ]
     },
     {
       "id": "ask",
@@ -427,7 +506,19 @@
       "to": "approval",
       "label": "请求",
       "role": "branch",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        },
+        {
+          "path": "src/main/ai/session/approvals.ts",
+          "line": 338,
+          "end_line": 368
+        }
+      ]
     },
     {
       "id": "decision",
@@ -435,21 +526,57 @@
       "to": "policy",
       "label": "决定",
       "role": "return",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/ai/session/approvals.ts",
+          "line": 338,
+          "end_line": 368
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        }
+      ]
     },
     {
       "id": "invoke",
       "from": "start",
       "to": "execute",
       "label": "已保存",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1321,
+          "end_line": 1335
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1321,
+          "end_line": 1335
+        }
+      ]
     },
     {
       "id": "complete",
       "from": "execute",
       "to": "settle",
       "label": "成功或失败",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1321,
+          "end_line": 1335
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        }
+      ]
     },
     {
       "id": "skipped-result",
@@ -457,14 +584,38 @@
       "to": "settle",
       "label": "错误结果",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 77,
+          "end_line": 103
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        }
+      ]
     },
     {
       "id": "ordered",
       "from": "settle",
       "to": "replay",
       "label": "全部完成",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 258,
+          "end_line": 285
+        }
+      ]
     },
     {
       "id": "unresolved",
@@ -472,7 +623,19 @@
       "to": "unknown",
       "label": "恢复时缺少结果",
       "role": "error",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1321,
+          "end_line": 1335
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 398,
+          "end_line": 417
+        }
+      ]
     },
     {
       "id": "prevent-retry",
@@ -480,7 +643,19 @@
       "to": "stop",
       "label": "有风险",
       "role": "error",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 398,
+          "end_line": 417
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 489,
+          "end_line": 497
+        }
+      ]
     }
   ],
   "cards": [

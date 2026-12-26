@@ -10,13 +10,13 @@
 
 ## 1. 从一条消息到一次模型请求
 
-一个会话包含多个用户回合。重试会让同一回合产生多次执行尝试。每次尝试又可以分成多个模型步骤，步骤之间可以执行工具。
+一个会话包含多个用户回合。重试会让同一回合产生新的执行尝试。每次尝试可分成多个模型步骤，步骤之间可以执行工具。本文跟随桌面请求。[无头会话](../../packages/coding-agent/README.zh-CN.md#入口选型)共用同一回合执行器，使用内存存储与可选的 JSONL 历史。桌面租约、恢复界面和按窗口审批由 Electron 宿主负责。
 
 ![Turn 生命周期、失败关闭安全闸门与工具批处理](../diagrams/harness/02-execution-workflow.zh-CN.svg)
 
 *图中展示请求从准入、[授权](#5-授权与外部工具)、执行到结算的过程。[交互式架构浏览器](../diagrams/harness-explorer.html)提供各阶段的源码链接。*
 
-1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
+1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
 2. [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 协调活动请求与摘要任务。[TurnExecutor](../../packages/coding-agent/src/runtime/turn/executor.ts) 管理回复生命周期，委托[回合准入](../../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查输入预算。同一会话同时只能有一条活动回复，其他会话可独立运行。
 3. [SQLite 会话存储](../../src/main/ai/session/sqlite-session-store.ts)在范式化的 `sessions.db`（[`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts)）中开启 MVCC 事务。[SessionRuns](../../src/main/ai/session/runs.ts) 在 `session_leases` 中获取带纪元防护的 `run` 租约（`run` / `compaction` / `delete` 租约纪元），为新回合固定最新检查点、记录执行配置，将消息正文存入去重的 [CAS Blob 存储](../../src/main/data/cas-blob-store.ts)（`blobs`，>= 2 KiB 自动 gzip 压缩），并在同一事务中消费匹配的追问队首。准备期间切换的默认模型对后续新回合生效；重试沿用原配置和原检查点。[Models](../../src/main/ai/models/models.ts) 允许修正 API 密钥，但原模型或端点变更会阻止重试。详见[存储与持久性](storage-and-durability.zh-CN.md)。
 4. [服务商工厂](../../packages/ai-providers/src/create-provider.ts)在适配器序列化前规整历史。[模型循环](../../packages/agent-core/src/loop/model-loop.ts)收集[助手响应流](../../packages/agent-core/src/loop/assistant-stream.ts)，将模型步骤写入 `model_steps`，再[派发可执行调用](../../packages/agent-core/src/loop/tool-batch.ts)。若模型同时请求读取 A 和 B 而 B 先完成，桌面端会立即记录并显示 B，下一步模型仍按 A、B 顺序接收结果；恢复时[工具重放](../../packages/coding-agent/src/session/tool-replay.ts)还原相同顺序。[标题生成](../../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求，不影响正文回复。
@@ -54,16 +54,16 @@
 
 Mico 将目录中的技能描述上限设为 1,024 个 UTF-16 单元，同时保留完整 `SKILL.md` 供查阅；为兼容跨客户端技能文档，接受字符串或字符串列表形式的 `allowed-tools`（实际工具权限与审批仍严格遵循 Mico 的设置与钩子）。完整契约见[工具、技能与 MCP](tools-skills-mcp.zh-CN.md)。
 
-1. **Stat-Gate 缓存、6 规则 Lint 与信任分级。** [快照构建器](../../packages/coding-agent/src/skills/snapshot.ts)在 `dev`/`ino`/`mtime`/`size` stat 闸门后缓存已解析文档（最多 2,048 条 / 16 MiB），并将元数据镜像到 SQLite [`catalog.db`](../../src/main/data/catalog/catalog-store.ts) 供 FTS5 检索。项目根目录优先于同名用户技能，禁用优胜项不会启用被遮蔽副本。每个技能都会经过 6 规则静态 [Linter](../../packages/coding-agent/src/skills/lint.ts)（`name-matches-folder`、`desc-max-length`、`desc-has-use-when`、`desc-has-negative-trigger`、`body-max-lines` <= 500、`excessive-verification`）、仅限正向子句的 TF-IDF 余弦冲突检测（阈值 `0.45`，先剥离负向触发句）以及静态[信任分级](../../packages/coding-agent/src/skills/trust.ts)（`SAFE`、`CAUTION`、`UNSAFE`、`REJECT`）。凡评定为 `REJECT`（下载并执行、密钥外泄、Shell 持久化、提示词注入、隐藏双向/零宽控制符）的技能均**自动禁用模型调用**，并在 **Settings → Skills** 显示诊断。
-2. **L0 领域地图与本轮建议。** [目录模块](../../packages/coding-agent/src/prompt/agent-instructions.ts)在 4 KiB 内列出允许模型调用的技能；放不下时优先列出项目子集，否则回退为 <= 1 KiB 的公平注水领域聚类地图（而非直接留空）。未显式调用技能时，Hybrid BM25 可用本轮请求前 8,192 个 UTF-16 单元，在独立 2 KiB 额度内建议最多 3 个候选。建议不授予权限。
-3. **分面检索与适用性闸门加载。** [`SearchSkills`](../../packages/coding-agent/src/tools/skill-tools.ts) 使用 Hybrid BM25 排序并支持 `scope`（`project` | `user`）、`domain` 与 `trustGrade` 分面过滤（每页最多 16 KiB）。`LoadSkill` 返回指令（最多 256 KiB），并在开头附加适用性闸门提醒，要求核查前置条件、跳过无关检查项。`ReadSkillResource` 读取技能目录内相对路径 UTF-8 文本（最多 48 KiB）。这些工具均不能执行脚本。
+1. [技能快照](../../packages/coding-agent/src/skills/snapshot.ts)处理重名并对选中的技能分级。项目技能优先于同名用户技能。被拒绝的技能不能自动调用。
+2. 精简的[技能目录](../../packages/coding-agent/src/skills/catalog-builder.ts)帮助模型发现技能。未显式调用技能时，可在输入预算内附加相关建议。建议不会授予权限。
+3. [`SearchSkills`](../../packages/coding-agent/src/tools/skill-tools.ts) 对匹配项排序，`LoadSkill` 读取指令，`ReadSkillResource` 读取技能目录中的相对路径资源。这些操作只读取内容，不运行脚本。
 4. **显式 `$` 调用。** 使用 **$** 选择允许用户调用的技能会直接附带其指令，并仅为该精确 ID 授予本次请求的手动访问权限。重试复用已接受指令，开启新回合才会读取更新。
 
 ### 保存可复用流程
 
 若希望在修复非直观问题（如 Windows 路径分隔符不一致）后收到沉淀建议，请开启 **Settings → Skills → Suggest reusable skills**（默认关闭）并保持 **Workspace · .agents** 启用。
 
-在桌面端完整工作区配置下，`Edit` 或 `Write` 成功后紧跟一次可识别的通过态 `Bash` 检查（如 `pnpm test`，排除 `pnpm test || true` 这类掩盖退出码的命令）会触发一次提醒；保存前再次修改文件会关闭该窗口。批准 [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) 前请核对提案（即使开启 `acceptEdits` 也必须审批）。弹窗前，`SaveSkill` 执行 **4 道校验闸门**：
+在桌面端完整工作区配置下，`Edit` 或 `Write` 成功后紧跟一次可识别的通过态 `Bash` 检查（如 `pnpm test`，排除 `pnpm test || true` 这类掩盖退出码的命令）会触发一次提醒；保存前再次修改文件会关闭该窗口。批准 [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) 前请核对提案（即使开启 `accept-edits` 也必须审批）。弹窗前，`SaveSkill` 执行 **4 道校验闸门**：
 
 1. 知识安全扫描（`unsafeKnowledgeReason`）与受保护规范路径验证。
 2. 静态信任分级（`gradeSkillTrust`）——拦截 `REJECT`。
@@ -76,92 +76,92 @@ Mico 将目录中的技能描述上限设为 1,024 个 UTF-16 单元，同时保
 
 | 已知条件 | 代理可以怎么做 |
 | --- | --- |
-| 已知文件或搜索条件 | [`Read`](../../packages/coding-agent/src/tools/filesystem/read-tool.ts) 接受 1-based `offset`，每页最多 2,000 个完整行或 256 KiB。未指定范围读取大文件（> 24 KiB 或 > 500 行）时，覆盖 **29** 种扩展名（[`symbol-outline.ts`](../../packages/coding-agent/src/workspace/symbol-outline.ts)：11 种核心代码 + 7 种扩展代码 + 11 种文档/配置/标记格式）返回最多 40 行原样头部（<= 8 KiB）与最多 80 个符号行号范围的 JumpTable。8 类高噪声锁文件（`pnpm-lock.yaml`、`package-lock.json`、`yarn.lock`、`Cargo.lock`、`bun.lock`、`composer.lock`、`poetry.lock`、`Gemfile.lock`）要求 `limit` <= 200 或改用 `Grep`。`Glob` 查找路径；独立安全调用可并发执行。 |
-| 需要运行检查或查看命令输出 | [`Bash`](../../packages/coding-agent/src/tools/bash-tool.ts) 在过滤环境变量的非登录 Shell 中前台执行，流式输出去除 ANSI 转义码的文本。内联采集保留首尾共 256 KiB；超出时通过 **512 KiB 溢写前 CAS 采集**将完整输出落库，并在截断提示中附带持久化 `ReadToolResult` 句柄。 |
-| 下一步路径依赖上一步结果 | [`RunToolProgram`](../../packages/coding-agent/src/tools/tool-program.ts) 在本地串联 1–8 个只读步骤，最终结果限 16 KiB。 |
-| 多个问题可以独立调查 | [`DelegateResearch`](../../packages/coding-agent/src/tools/delegate-research-tool.ts) 启动带 Premise-Guard 校验和可选 KV-Cache `fork` 模式的只读子代理。 |
+| 已知文件或搜索条件 | [`Read`](../../packages/coding-agent/src/tools/filesystem/read-tool.ts) 的 `offset` 从 1 开始。未指定范围读取较大的[受支持文件](../../packages/coding-agent/src/workspace/outline/types.ts)时，可能返回文件头与符号范围。指定 `offset` 和 `limit` 读取所需行。读取生成的锁文件时将上限设为 200 行以内，或用 `Grep` 搜索。 |
+| 需要运行检查或查看命令输出 | [`Bash`](../../packages/coding-agent/src/tools/bash-tool.ts) 流式返回前台命令输出。截断结果可附带 `ReadToolResult` 句柄，指向最多 512 KiB 的较大采集内容。超出采集上限的字节无法通过句柄恢复。 |
+| 下一步路径依赖上一步结果 | [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在独立的 QuickJS-WASM 工作线程中执行短程序。每次嵌套调用仍经过工具注册表。 |
+| 多个问题可以独立调查 | [`SpawnAgent`](../../packages/coding-agent/src/agents/orchestration/tools.ts) 把任务分派给一个或多个子代理。在 [Agents 标签页](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx)跟踪它们。 |
 | 文件变动或输出截断后需回看原文 | [`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 在持久化 CAS 索引中检索或切片，无需重复执行原工具。核实文件现状请用 `Read`。 |
 | 用户已授权修复 | [`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) 先精确匹配再保守模糊匹配，保留 UTF-8 BOM 与换行符；[`Write`](../../packages/coding-agent/src/tools/filesystem/write-tool.ts) 创建或替换文件。同路径改动经 [`FileMutationQueue`](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts) 串行化。语法检查不能证明行为正确，应核对 diff 并通过 `Bash` 运行测试。 |
 
 ### 依赖上一步结果的读取
 
-假设 `ci/latest.txt` 第一行是失败日志的相对路径：
+假设 `ci/latest.txt` 只包含一条日志相对路径。以下是 `RunCode` 请求的 `code` 字段。它限定读取范围，最多返回五条匹配行。
 
-```json
-{
-  "steps": [
-    { "tool": "Read", "input": { "file_path": "ci/latest.txt" }, "select": { "take": 1 } },
-    { "tool": "Read", "input": { "file_path": { "from_step": 1 } }, "select": { "contains": "AssertionError", "take": 5 } }
-  ]
-}
+```js
+const index = await tools.read({ file_path: 'ci/latest.txt', offset: 1, limit: 1 })
+const log = await tools.read({ file_path: index.content.trim(), offset: 1, limit: 200 })
+return log.content.split('\n').filter(line => line.includes('AssertionError')).slice(0, 5)
 ```
 
-`from_step` 从 1 开始编号，传递字符串不超过 4,096 个 UTF-16 单元。前向或自引用在读文件和审批前即被拒绝。每步均校验解析后参数、路径、钩子与权限；筛选按字面 `contains`、`skip`、`take` 与可选 `count` 执行。
+在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/coding-agent/src/governance/sandbox/code-mode/replay-runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
 
 ### 委派独立调查
 
-[`DelegateResearch`](../../packages/coding-agent/src/tools/delegate-research-tool.ts) 运行隔离或分叉只读子代理（即便 `fork` 继承父代理的 Token-0 工具声明以保持 KV-Cache 前缀一致，执行层仍严格限定仅允许 `Read`、`Glob`、`Grep`）。
+排查 CI 时，可以让 explorer 定位失败断言，同时让 verifier 核对证据。[角色配置](../../packages/protocol/src/types/subagent.ts)定义工具与预算。[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)限制委派深度与共用并发数。桌面策略默认最多两层、八个活跃子代理。子代理只能收窄继承的权限。分叉可以复用已结算的父级前缀，模型路由不同、前缀不可用或缓存已冷却时改用隔离上下文。
 
-- **Premise-Guard 前提守卫。** 派发前，若任务文本出现未标注来源的 `Fact:` 或 `Memory:` 行且未提供 `[checked: path:line]`、`[memory: scope/key]`、`[hypothesis]` 标签或结构化 `premises` 数组，将失败关闭拒绝。只要提供了 `[memory: ...]` 前提，子代理必须在报告末尾输出 `Premise Verdicts:` 小节，逐项标记 `confirmed`、`contradicted (evidence)` 或 `not checked`。
-- **隔离模式与 `fork` 模式。** 默认 `isolated` 模式仅发送任务与项目指导（32,000 token 预算）。`fork` 模式深拷贝父代理已结算前缀（剥离未结算的工具调用尾消息）并复用父工具定义与 `sessionId` 以命中 KV 缓存（默认 128,000 token 预算）；前缀过冷、不可用或受限时自动回退到隔离模式。
-- **限额与结算。** 默认上限：每次调用 3 题、每父尝试 6 个子代理、5 个模型步（4 轮读取、8 次读取调用）、单次读取历史 4,096 字节、流序列化 512 KiB、每份报告 8,192 UTF-16 单元、超时 120 秒。报告按分派顺序返回；取消向下传播并等待收尾（由 [`DelegateResearch.tla`](../../packages/coding-agent/models/DelegateResearch.tla) 验证）。
+- `SpawnAgent` 启动前台或后台任务。`SendAgent` 向运行中的任务发出纠正，或根据已保存的历史恢复符合条件的已结算任务。
+- `WaitAgents` 可等待任一或全部指定任务。等待超时会返回当前状态，未结束的子代理继续运行。
+- `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
 
-[工作区工具](../../packages/coding-agent/src/tools/workspace-tools.ts) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md)
+[桌面策略](../../src/main/ai/session/agent-policy.ts)仅在工作区与沙箱支持时提供可写角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)需要非空的 `ownedPaths`、独占文件租约和独立工作树。手动合并模式下，任务可能停留在 `waiting_merge`。应用或丢弃修改前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。
+
+[工作区工具](../../packages/coding-agent/src/runtime/workspace-tools.ts) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md)
 
 ## 5. 授权与外部工具
 
 桌面宿主在派发前记录工具意图。[批量调度器](../../packages/coding-agent/src/tools/execution/batch.ts)保存输入快照，并在 [beforeToolCall 钩子](../../packages/coding-agent/src/tools/execution/interceptors.ts)改写参数时重判并发资格；钩子异常或超时均失败关闭。[注册表](../../packages/coding-agent/src/tools/registry.ts)准备最终参数、核查权限，并在副作用发生前记录启动事件。[ToolApprovals](../../src/main/ai/session/approvals.ts) 仅接受发起窗口的决定（由 [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) 验证）；[渲染端队列](../../src/renderer/hooks/chat/pending-approvals.ts)独立于会话流跟踪待审批卡片。
 
+[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置 **Containment**（Workspace、Read-only、Full）与 **Approval**（Ask、Auto-edit、Auto、Plan）。[默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。判断实际隔离情况时请核对沙箱后端与网络策略。定时只读回合使用协议中的额外模式 `dont-ask`，需要提示审批的调用会被拒绝。
+
 | 操作 | 执行前应核查的内容 |
 | --- | --- |
-| 本地文件 | [路径策略](../../packages/coding-agent/src/tools/path-policy.ts)校验请求路径与规范真实路径，并在审批后复检。`acceptEdits` 覆盖普通工作区写入，但项目指导、技能目录、钩子、构建配置和 Shell 启动文件始终受保护。 |
-| 命令 | `Bash` 在过滤环境的非登录 Shell 运行，两种模式默认均需审批。宿主可选配自动放行已分类安全命令、阻断危险命令或启用操作系统沙箱（`seatbelt`/`bwrap`）。失败后需检查工作区。 |
-| 持久修改 | `RememberMemory`、`ForgetMemory` 与 `SaveSkill` 在两种模式下均需审批。测试通过、已存偏好或本轮纠正都不授予写入权限。 |
-| 拒绝 | [权限层](../../packages/coding-agent/src/tools/permissions.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/tools/permission-policy.ts)重新评估。 |
-| **致命三元组（Lethal Trifecta）守卫** | 当会话**同时**读取过私密工作区/记忆数据（`Read`、`SearchMemory`、`Grep` 或封闭世界 MCP）**且**摄取过不可信开放世界 MCP 输出（`openWorldHint !== false`）时，后续任何非只读开放世界 `CallMcpTool` 都会强制弹出 Lethal Trifecta 风险确认警告。 |
+| 本地文件 | [路径策略](../../packages/coding-agent/src/workspace/fs/path-policy.ts)检查请求路径与规范路径。非只读模式下，`accept-edits` 可以放行普通写入。[受保护路径](../../packages/coding-agent/src/governance/policy/permission-policy.ts)适用更严格的规则。分类器不能放行硬锁定目标和敏感凭据的写入。 |
+| 命令 | 安全读取与验证命令可能自动运行。在 Auto 下，普通 Shell 命令要满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)才符合自动放行策略。Plan 允许自动运行只读命令。危险命令可能被直接拦截。 |
+| 持久修改 | `RememberMemory`、`ForgetMemory` 与 `SaveSkill` 需要授权。测试通过、已存偏好与本轮纠正都不授予写入权限。 |
+| 拒绝 | [权限层](../../packages/coding-agent/src/governance/policy/evaluator.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)重新评估。 |
+| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/policy/taint-gate.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 记忆。 |
+
+[授权检查](../../packages/coding-agent/src/governance/policy/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/policy/classifier-gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/policy/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/stores/approval-grants-repo.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
 
 ### MCP
 
-Mico 在项目会话中开放你勾选的 MCP 工具。配置阶段审核服务器，执行阶段**在两种权限模式下都逐次单独审批外部调用**。服务器配置明文存于 `mcp-servers.json`（上限 16 MiB——切勿在连接字段填入密钥，不支持 OAuth 与自定义授权头），并将启用工具镜像至 [`catalog.db`](../../src/main/data/catalog/catalog-store.ts) 供 FTS5 检索。
+Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器。默认策略会在外部调用前请求审批。会话规则可以授权特定服务器上的特定工具。仅发现或本地检索工具不会授予权限。
 
 [上下文组装交互图](../diagrams/mico-context-assembly.zh-CN.html) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md) · [接入编程代理](../../packages/coding-agent/README.zh-CN.md#接入-mcp-工具)
 
-#### 发现、检索与 Presenter 防火墙
+#### 设置与发现
 
-- **添加与导入。** 在 **Settings → MCP servers → Add server** 配置 Streamable HTTP（HTTPS，或仅限 `localhost`/`127.0.0.1`/`[::1]` 的 HTTP，不跟随重定向、不带浏览器凭据）或本地 stdio（经原生确认，在你用户主目录无沙箱运行）。**Import JSON → Preview**（[`import-servers.tsx`](../../src/renderer/components/settings/mcp/import-servers.tsx)）支持 `mcpServers` 中 1–64 个命名条目（不含请求头、环境变量和密钥）。更改目标或重新发现会清空草稿选择；保存改动、关闭开关或移除前原权限保持生效。
-- **双元工具声明。** Token-0 仅声明 `SearchMcpTools` 与 `CallMcpTool`，无论连接多少外部工具，提示词前缀始终字节稳定。[`SearchMcpTools`](../../packages/coding-agent/src/tools/mcp-tools.ts) 在本地通过 Hybrid BM25 检索已启用工具，支持 `namespace`、`serverId`、`serverName`、`readOnly`、`excludeDestructive`、`openWorld`、`exactTool` 与 `includeSchema` 分面。超过 16 个工具或 12 KiB 参数定义时，多命中关键词搜索默认延迟 schema 并返回 5 条摘要；传入 `serverId`、`exactTool` 和 `includeSchema: true` 获取完整 schema。
-- **出站 Presenter 防火墙与 CAS 溢写。** `CallMcpTool` 在审批前校验配置版本与 <= 16 KiB 参数。返回结果严格按序经过 Presenter 防火墙：**密钥脱敏**（PEM 私钥与常见 Bearer/API 令牌）→ 可选 **`extract`** JSON 字段投影（最多 32 条点分/数组路径）→ **空字段裁剪** → **12 KiB 内联上限**（32 KiB 封包上限）。发生截断时，脱敏后的完整输出溢写到持久化 CAS 存储并返回 24 位十六进制 `handle` 供 `ReadToolResult` 回读。描述、schema 与返回值一律视为不可信数据。
+1. 打开 **Settings → MCP servers → Add server**。使用 HTTPS、本机回环 HTTP，或为 stdio 选择可信的本地可执行文件。本地服务器运行在工作区工具沙箱之外。
+2. 使用 **Import JSON → Preview servers** 时，[导入器](../../src/renderer/components/settings/mcp/mcp-import-parser.ts)接受 `mcpServers`、`servers` 或单台服务器定义。草稿默认禁用，未选择任何工具。检查被丢弃的字段和隔离的凭据名称。通过 **Secrets** 为 HTTP 请求头或进程环境变量绑定凭据。不要在 URL、参数或明文设置中放入令牌。
+3. 发现目录、检查工具、勾选所需项并保存。[`SearchMcpTools`](../../packages/coding-agent/src/tools/mcp-tools.ts) 可返回摘要、完整 schema 或 `format: 'ts_stub'`。使用 `nextOffset` 翻页，通过 `serverId`、`exactTool` 与 `includeSchema: true` 请求完整 schema。
 
-#### 双协议、热 TTL 复验与 SERF 错误
+#### 调用前后
 
-- **双协议与连接池单飞队列。** [`Connection`](../../src/main/ai/mcp/connection.ts) 优先协商现代无状态 `2026-07-28` MCP 协议（`Mcp-Name` 与镜像 `Mcp-Param-*` 头仅限定于 `tools/call`），仅在首次探测时回退传统有状态会话初始化。已批准调用按服务器与配置版本单飞排队，支持按服务器配置 **5s–120s** 超时（默认 **30s**）；连接空闲 5 分钟回收（`DELETE` 清理限 3 秒，退出等待限 5 秒）。
-- **60 秒热 TTL 快路径 vs 强制实时复验。** 派发前，[`McpServers`](../../src/main/ai/mcp/servers.ts) 核验服务器身份、版本与工具定义。对于**非破坏性工具**（`destructiveHint === false`），若连接池热启动且已验证、未标脏且在 **60 秒热 TTL**（`DEFAULT_CATALOG_TTL_MS`）内，可跳过冗余 `tools/list`；而任何**破坏性**（默认 `destructiveHint !== false`，失败关闭）、**冷启动**、**已标脏**（`catalogDirty`）或**已过期**调用都必须先做实时复验（由 [`McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla) 验证）。派发前复用连接故障允许重连一次；已派发调用永不自动重放。
-- **SERF 错误分类。** 失败统一归一化为 9 类有界结构化错误包：`validation`、`auth`、`rate_limit`、`timeout`、`transport`、`tool_error`、`schema_drift`、`not_found`、`unknown`。
+[`CallMcpTool`](../../packages/coding-agent/src/tools/mcp-tools.ts) 在审批前检查已保存的版本和参数。[宿主](../../src/main/ai/mcp/revalidation.ts)在派发前再次检查。仅当工具明确标为非破坏性，且连接已验证、仍在有效期内、目录没有变化时，才可以跳过刷新。破坏性工具、冷连接、已标脏或已过期的连接必须实时核验。[连接池](../../src/main/ai/mcp/pool.ts)在派发前最多重连一次，派发后不自动重试。
+
+返回文本视为不可信内容。Mico 在字段提取和截断之前对可识别的密钥脱敏。如果结果溢写到存储，代理可以用返回的句柄调用 `ReadToolResult`。详见[目录与调用前重验](tools-skills-mcp.zh-CN.md#mcp-目录与调用前重验)和[重验模型](../../src/main/ai/mcp/models/McpCallRevalidation.tla)。
 
 | 范围 | 当前限制 |
 | --- | --- |
 | [保存配置](../../src/shared/ipc/schemas/mcp.ts) | **64** 台服务器、跨服务器共 **2,048** 个已选工具、**16 MiB** `mcp-servers.json`（+ `catalog.db` FTS5 镜像）。 |
 | 单台服务器发现上限 | **512** 个上报工具（含被排除项）、**64** 页、**2 MiB** 目录。 |
-| 超时与连接池 | 单服务器可配 **5s–120s**（默认 **30s**）；**60s** 热目录 TTL；**5 分钟**空闲回收。 |
-| [输入校验](../../src/main/ai/mcp/tool-input.ts) | 对象 schema 上限 16 KiB、128 节点、深度 8；1–64 字符 ASCII 属性名；不支持正则/引用/组合。 |
+| [超时与缓存](../../src/shared/ipc/schemas/agent-settings.ts) | 超时 5–120 秒，默认 30 秒。目录复用窗口 0–300 秒，默认 60 秒。 |
+| [输入校验](../../src/main/ai/mcp/tool-input.ts) | 最多 16 KiB、展开后 256 个节点、深度 10。支持有界的本地引用与可空联合类型。拒绝循环、远程引用和正则表达式。 |
 | [模型可见工具](../../packages/coding-agent/src/tools/mcp-tools.ts) | 16 KiB 调用参数；最多 32 条 `extract` 路径；32 KiB 搜索/结果封包；12 KiB 内联 Presenter 上限。 |
 
 ## 6. 输入越来越长时会发生什么
 
-[上下文估算器](../../packages/coding-agent/src/context/context-estimator.ts)按启发式统计消息与工具（每 4 个 ASCII 码点 1 token、每个非 ASCII 码点 1 token），并结合服务商上报的实际输入 token 按会话更新 **EMA Token 校准乘子**（`alpha = 0.3`，钳位在 `[0.6, 1.8]`）。
+[上下文估算器](../../packages/coding-agent/src/context/context-estimator.ts)估算消息与工具声明。服务商报告输入用量后，Mico 可据此校准会话估算。用 `/context` 查看最近一次测量。
 
-**确定请求额度。** 已知[模型窗口](../../packages/coding-agent/src/contracts/context-budget.ts)替代桌面端 48,000 估算 token 回退值，预留配置的 `maxTokens`（未设时取窗口四分之一向上取整，上限 16,384）。新回合前，[自动压缩准入](../../packages/coding-agent/src/runtime/compaction/automatic.ts)从上次上报用量中扣除已回收的观察 token；若仍需压缩且通过缓存重建 ROI 闸门与 3 次失败熔断器，则在记录本轮用户消息前做一次摘要并重新测量。
+**回合开始前**，Mico 在[模型窗口](../../packages/protocol/src/context-budget.ts)中预留输出空间。未知窗口时桌面默认输入额度为 48,000 个估算 token。[准入阶段](../../packages/coding-agent/src/runtime/compaction/automatic.ts)可在记录新用户回合前对已完成前缀生成摘要并重新估算。
 
-**回合执行期间**，[请求投影](../../packages/coding-agent/src/context/provider-input.ts)在副本上依次运行 **4 阶段降压流水线**（详见[上下文与记忆](context-and-memory.zh-CN.md)）：
+**回合执行期间**，[请求投影](../../packages/coding-agent/src/context/provider-input.ts)缩短历史副本。[压缩逻辑](../../packages/coding-agent/src/context/compression/)限制单条观察结果的大小，精简重复或过时的读取，并可将已结算的写入参数替换为引用。[`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 可摘要一段已完成的调查。日志保留原始执行事实。
 
-1. **阶段 1 — 准入裁顶、确定性压缩、去重与空闲清扫。** 应用工具历史上限（默认 64 KiB，入队观察 32 KiB）。缩短结构化 JSON 使用 [`smart-crusher.ts`](../../packages/coding-agent/src/context/smart-crusher.ts)（保留键名、高熵标识与数组边界样本）；缩短 diff、grep 列表与测试/构建日志使用 [`log-crusher.ts`](../../packages/coding-agent/src/context/log-crusher.ts)（原样保留因果报错、堆栈与汇总行）。> 512 字节的重复结果折叠为共享 CAS 句柄的 128 字节预览；配额单调锁存不反弹；缓存 TTL 过期后将冷旧观察（>= 2 步前）清扫至 512 字节。
-2. **阶段 2 — 锯齿式降压回收（75% / 85%）。** 超预算时，第一阶段成批将非最新批次的旧观察压缩至预算 **75%**（遵守 2 步热窗口：冷非错 → 冷报错 → 热小项 → 热大项 → 热报错），一次前缀改写换取多步缓存稳定；第二阶段按时间顺序二分缩短至预算 **85%**（先非错后最新批次报错）。回溯改写会使受影响的 OpenAI Responses 续接 ID 失效。
-3. **阶段 3 — 零 LLM 剪枝与写入归档。** `snipSupersededExplorations` 将目标文件后续已被修改或重读的旧只读 `Read`/`Glob`/`Grep` 观察零模型调用折叠为单行 CAS 句柄回执；仍超限时，`archiveWrites` 将已结算配对的 `Write`/`Edit` 参数替换为路径与不可执行的 `archivedArguments` 引用（日志保留原文）。
-4. **阶段 4 — 模型主动折叠（`FoldContext`）。** 模型可调用 [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 提交 `spanKey`、精炼 `gist`（<= 2,048 字符）及可选 `coveredToolCallIds`，在不改写持久化历史的前提下折叠已完成的探索片段，原始观察仍可通过 `ReadToolResult` 回读。若必要输入仍超限，则在发送前停止，便于检查已完成操作、执行 `/compact` 后继续。
+**步骤之间**，若已启用回合内压缩，历史含工具结果、没有未决结果且请求估算超出预算，[执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)最多尝试一次回合内压缩，保留尾部纠正。必要输入仍无法放入预算时停止派发。先检查已完成操作，再压缩或缩小下一次请求范围。详见[上下文与记忆](context-and-memory.zh-CN.md#观察生命周期确定性压缩与上下文折叠)。
 
 ### 回读当时的原始结果
 
-缩短预览、`Bash` 512 KiB 溢写前采集、`CallMcpTool` 溢写输出、归档编辑参数与折叠片段均携带 24 位十六进制 CAS 句柄（`ReadToolResult handle=…`）。桌面端的 [`TurnObservations`](../../packages/coding-agent/src/context/observations.ts) 由**持久化 SQLite CAS + FTS5 存储**（`sessions.db` 中的 `blobs`、`artifact_handles`、`artifact_chunks`、`artifact_chunks_fts`）支撑，重启后依然有效，覆盖 `Read`、`Glob`、`Grep`、`Bash`、`RunToolProgram`、已归档编辑与溢写的 `CallMcpTool` 输出。
+缩短预览、`Bash` 512 KiB 溢写前采集、`CallMcpTool` 溢写输出、归档编辑参数与折叠片段均携带 24 位十六进制 CAS 句柄（`ReadToolResult handle=…`）。桌面端的 [`TurnObservations`](../../packages/coding-agent/src/context/observations.ts) 由**持久化 SQLite CAS + FTS5 存储**（`sessions.db` 中的 `blobs`、`artifact_handles`、`artifact_chunks`、`artifact_chunks_fts`）支撑，重启后依然有效，覆盖 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`、已归档编辑与溢写的 `CallMcpTool` 输出。
 
 [`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 永不重跑原工具，支持 **4 种检索模式**：
 
@@ -180,17 +180,16 @@ Mico 在项目会话中开放你勾选的 MCP 工具。配置阶段审核服务�
 
 ## 7. 检查点能保留什么
 
-会话空闲时使用 `/compact`。桌面[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)处理手动与自动压缩，与[工作区 Harness](../../packages/coding-agent/src/harness/compaction.ts) 共用[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)，两端各自运行 `onBeforeCompact` / `onAfterCompact` 钩子。
+会话空闲时使用 `/compact`。桌面与[无头会话](../../packages/coding-agent/src/runtime/agent-host.ts)共用[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)、[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)和已配置的 `onBeforeCompact` / `onAfterCompact` 钩子。
 
 ![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](../diagrams/harness/04-session-tree-compaction.zh-CN.svg)
 
-*工作区 Harness 使用会话树，桌面端基于 SQLite 已完成历史记录检查点；两者均确保重放边界两侧工具调用与结果成对完整。*
+*无头会话使用会话树。桌面端根据 SQLite 历史记录检查点。两者均确保切点两侧的工具调用和结果成对。*
 
-1. **覆盖范围、ROI 闸门与 3 次失败熔断器。** 从最新检查点向后选择安全完成前缀（存在更早未覆盖历史且最近完整回合 <= 8,000 估算 token 时可保留在摘要外）。对软性自动触发，**缓存重建 ROI 闸门**（`cut-point.ts`）在剩余步数 <= 2 或 KV 缓存重建成本高于预期收益时跳过压缩；硬性模型窗口保护始终优先于 ROI。自动压缩连续失败 3 次触发**熔断器**（`MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES = 3`），暂停自动压缩直至手动 `/compact` 或重置。
-2. **5 类 TypeCompact 分诊与持久约束合并。** [切点提取器](../../packages/coding-agent/src/context/compaction/cut-point.ts)将用户陈述分为 5 类（`constraint`、`procedural`、`preference`、`belief`、`episodic`），将已持久化的 MVCC `session_constraints` 与经验证的检查点约束合并（忽略代码块、工具输出与伪造标签；最多 12 条 / 每条 240 字 / 合计 1,600 字），并提取文件活动、`<verified-dead-ends>` 与 `<eviction-landmarks>`（最多 16 个保留 CAS 句柄）。新发现的约束同步写入持久化 `session_constraints`，使其在后续压缩中继续隔离于 `<session-constraints>`。
-3. **热缓存前缀 vs JSONL 回退规划。** 条件满足时（同模型且无扩展自定义指令），热缓存压缩复用在线前缀并设 `toolChoice: 'none'`（默认 128,000 token / 1 MiB 上限）；否则切换为有序 [JSONL 分批](../../packages/coding-agent/src/context/compaction/summary-input.ts)（省略推理，每批 32,000 token，源数据上限 8 MiB，最多 4 次溢出折半、总计 64 次请求）。在 `maxSummaryChars`（默认 20,000）内，优先为约束、文件活动、`<verified-dead-ends>` 与 `<eviction-landmarks>` 预留空间，再容纳模型正文。
-4. **确定性校验与虚假通过声明清洗。** 提交前，[`validateCompactionSummary`](../../packages/coding-agent/src/context/compaction/summarizer.ts) 逐项校验非空正文、必留约束、已修改文件、不存在捏造路径，以及是否存在与未解决失败 `Bash` 检查矛盾的虚假通过声明——并确定性清除虚假通过子句、追加显式未解决失败提示。
-5. **原子提交。** 桌面端复核覆盖范围、源摘要值与执行配置后，经[检查点日志](../../src/main/ai/session/journal/checkpoints.ts)写入检查点。失败或取消保持原检查点不变；重放清除可能拉回已覆盖历史的续接 ID，同时保留合法签名推理。
+1. [切点逻辑](../../packages/coding-agent/src/context/compaction/cut-point.ts)选择安全前缀。自动压缩达到软阈值后，如果后续步骤节省的用量不足以抵消重建缓存的成本，[成本检查](../../packages/coding-agent/src/context/compaction/economics.ts)可以推迟摘要。模型窗口硬上限优先。
+2. 摘要生成器为约束、文件活动与重要观察结果的句柄保留空间。它可复用兼容的热缓存提示词，或发送去除推理的[有序批次](../../packages/coding-agent/src/context/compaction/summary-input.ts)。
+3. 校验阶段检查遗漏的约束与误报成功的陈述。Windows 测试失败的信息在摘要后仍需可见。接受和失败规则详见[压缩与知识分级](context-and-memory.zh-CN.md#压缩与知识分级治理)。
+4. **原子提交。** 桌面端复核覆盖范围、源摘要值与执行配置后，经[检查点日志](../../src/main/ai/session/journal/checkpoints.ts)写入检查点。失败或取消保持原检查点不变；重放清除可能拉回已覆盖历史的续接 ID，同时保留合法签名推理。
 
 ## 8. 记忆、任务进度与日志
 
@@ -199,16 +198,17 @@ Mico 在项目会话中开放你勾选的 MCP 工具。配置阶段审核服务�
 | 记录 | 适用范围与更新规则 |
 | --- | --- |
 | 工具日志与 CAS | [执行事实](../../src/main/ai/session/journal/tool-journal.ts)归属对应尝试；缩短模型视图绝不篡改持久化记录或 Blob。 |
-| **PlanFence v2** 任务交接 | [`RecordTaskProgress`](../../packages/coding-agent/src/tools/task-progress-tool.ts) 替换本会话的 `goal`、`completed`、`next` 与 `blockers`，记录 `.git/HEAD`、文件及 **`#symbol`** 片段 SHA-256 指纹（> 1 MiB 文件用大小与修改时间）以及 **`memoryDependencies`**（`scope`/`key`/`revision`）。`ReadTaskProgress` 与检查点后自动提醒会检测变更文件、变动符号或漂移的记忆版本（经 `checkRevisions()`）。生效的纠正会使旧提醒失效，直至重新记录进度。 |
+| **PlanFence v3** 任务交接 | [`RecordTaskProgress`](../../packages/coding-agent/src/tools/task-progress-tool.ts) 记录目标、进度、下一步与阻塞项，并按可用情况保留文件或符号指纹、Git HEAD 与记忆版本。`ReadTaskProgress` 读取交接信息。 |
 | 双时态 MVCC 记忆 | 存于工作区外 SQLite [`memory.db`](../../src/main/data/memory/migrations.ts)（`0001_memory_mvcc_bitemporal`）：每个作用域（`user` 或 `project`）上限 **10,000 条活动记录**与 1,000 个墓碑标记，单条正文 <= 4 KiB。每次写入分配单调 `commit_seq` 并追加不可变 `memory_versions` 行（支持 `getVersionHistory`、`asOf`、非破坏性 `rollback`），由 [`MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) 验证。 |
 | 检查点 | 单个会话已完成前缀的有损摘要，不保存偏好也不授予命令权限。 |
 
+存在有效计划时，[操作前检查](../../packages/coding-agent/src/runtime/turn/plan-fence-gate.ts)会在 Edit 或 Write 前核实相关依赖。命中保护范围、调用 ApplyEditPlan、运行不属于已识别验证的非只读 Bash 命令，或调用没有只读标记的 MCP 工具时，会检查全部依赖。与自身编辑记录哈希一致的改动会被忽略。首次发现漂移会拦截修改，需重新读取输入并通过 `RecordTaskProgress` 更新计划。更新后再次漂移会要求确认。
+
 ### 保存的知识如何进入请求
 
-* **预览与快照隔离。** **Settings → Memory** 支持预览召回并配置自动召回、项目纳入与主题上限（0–3）。`openContext()` 固定 `snapshotCommitSeq` 提供回合快照隔离与读己之写，`checkRevisions()` 则查询实时头版本支撑 PlanFence v2。
-* **4 槽位 TypeRetrieve + `taskPhase` + Hybrid BM25。** [召回引擎](../../src/main/ai/memory/recall.ts)对长请求兼取首尾（<= 4,096 UTF-16 单元），确定性分类 `taskPhase`（`planning_or_qa`、`focused_execution`、`verification`），大语料先经 `memory_fts` 预筛前 64 条，再以 Hybrid BM25 精排（非对称词干、中英文停用词、中文双字、1 编辑 Damerau-Levenshtein 拼写容错、40 字符邻近加权与漂移惩罚）。在 **8 KiB** 预算内按 4 槽位装填：**Slot 0** 固定 `constraint`/`hard_guardrail`（专留 2.5 KiB）→ **Slot 1** 显式提及键 → **Slot 2** 条件 `preference`/`default_policy` → **Slot 3** BM25 主题（`procedural`、`belief` 及 `planning_or_qa` 下的 `episodic`）。项目键先于排除拒绝项遮蔽共享键。
-* **6 状态证据核验与编辑前提示。** [证据核验](../../src/main/ai/memory/evidence.ts)将绑定的文件/符号分为 6 态：`fresh`、`moved`（归一化 token SHA 一致或 >= 0.92 token Jaccard 唯一匹配同文件符号）、`changed`、`unresolved`、`missing`、`unverified`。成功执行 **`Read`**（以及未经 `Read` 直接 `Edit`/`Write` 时的回退）时，[`forFilePath`](../../src/main/ai/memory/memories.ts) 返回最多 **3** 条路径绑定候选，并按会话每路径去重注入最多 **2** 行编辑前提示（已拒绝项标注为反例警告）。
-* **检索、污点加固与兄弟键清扫。** `SearchMemory` 检索完整记录（默认 10 条、上限 20 条 / 16 KiB）并返回证据优先的 `abstained`、`unmatchedTerms` 与 `corpusMissing`。写入在两种模式下均需审批、强制乐观并发（`expectedRevision`）并通过[安全检查](../../src/main/ai/memory/safety.ts)。**污点加固**强制给代理写入打标 `sourceKind: 'assistant'` 与上下文 `taintLevel`，并在 `untrusted_context` 下禁止写入 `hard_guardrail`（界面保存打标 `sourceKind: 'user'`）。`ForgetMemory` 执行 FTS5 **兄弟键清扫**，在回执中返回最多 5 个词项重叠的 `relatedActiveKeys`，避免遗留过期关联规则。不存在后台自动提取。
+* **预览与快照隔离。** **Settings → Memory** 支持预览召回并配置自动召回、项目纳入与主题上限（0–3）。`openContext()` 固定 `snapshotCommitSeq` 提供回合快照隔离与读己之写，`checkRevisions()` 则查询实时头版本支撑 PlanFence v3。
+* [检索](../../src/main/ai/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../src/main/ai/memory/evidence.ts)可以标记移动、变更或丢失的源文件。执行前应对照工作区核实过期指导。
+* 记忆写入需要授权与[安全检查](../../src/main/ai/memory/safety.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
 
 [记忆契约](../../packages/coding-agent/src/memory/schema.ts) · [版本过滤](../../packages/coding-agent/src/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
 
@@ -220,7 +220,7 @@ Mico 在项目会话中开放你勾选的 MCP 工具。配置阶段审核服务�
 | --- | --- |
 | 首个流分片前的临时服务商故障 | 在共享额度内[重试已准备步骤](../../packages/agent-core/src/loop/model-step-retry.ts)（默认每次尝试 4 次，保留已结算工具，由 [`ModelStepRetry.tla`](../../packages/agent-core/models/ModelStepRetry.tla) 验证）。流内 `overloaded_error` 归为可重试 `rate_limit`；HTTP 429 配额/计费耗尽为不可重试 `quota`；`maxRetryAfterMs` 拒绝过长等待。流开始后失败不自动重试。 |
 | 服务商报告输出长度上限 | 无工具调用时允许续写一次，再次触限则失败。截断的工具调用不执行，直接以错误结算供模型精简重试。 |
-| 达到 `maxSteps` 上限 | 准备下一步前抛出 `StepLimitError`（`CodingAgent` 中映射为 `step_limit`）。 |
+| 达到 `maxSteps` 后仍需下一步 | 主回合抛出 `StepLimitError`（`step_limit`）。[子代理循环](../../packages/coding-agent/src/agents/orchestration/runner.ts)可通过 `onStepLimit` 请求额外一次禁用工具的收尾。模型擅自发起的工具调用仍会被拦截。 |
 | 重复或交替工具失败 | [循环守卫](../../packages/agent-core/src/loop/repeated-tool-failures.ts)（由 [`RepeatedToolFailures.tla`](../../packages/agent-core/models/RepeatedToolFailures.tla) 验证）跟踪连续相同失败批次及 20 条失败滑动窗口：3 次警告、5 次禁用工具（仍保留工具声明维持缓存），成功后清理对应目标失败计数。 |
 | 连续三轮单操作修改同一路径 | 工具与预算允许时，提醒模型检查 diff 并验证行为。 |
 | 准备卡住或用户取消 | 释放只读等待并等待已启动工具结算；未知结果在核实对账前阻止不安全重试。 |
@@ -228,9 +228,11 @@ Mico 在项目会话中开放你勾选的 MCP 工具。配置阶段审核服务�
 
 ## 10. 如何检查一次运行
 
-打开 **Runs** 查看状态、耗时、模型步骤、工具结果、纠正计数、检查点与可用用量（缺失用量保持 `null`/未知）。[诊断查询](../../src/main/ai/session/diagnostics.ts)直接在范式化表（`runs`、`model_steps`、`tool_ledger`、`turn_steering`、`context_checkpoints`、`compaction_notices`）上执行零扫描 SQLite CTE 聚合，无需扫描原始 JSON 事件载荷或按字节截断，输出精确计数（`sampled: false`），并配合 `getSessionCacheDiagnostics` 提供提示词缓存指标（`cachedInputTokens`、`cacheWriteTokens`、`cachedSteps`、`cacheWriteSteps`）。
+打开 **Runs** 查看状态、模型步骤、工具结果、纠正与用量。[诊断查询](../../src/main/ai/session/diagnostics.ts)聚合规范化记录并单列辅助模型用量。缺失用量视为未知。对于中断的工具，请先[检查调用参数](../../src/main/ai/session/tool-recovery.ts)和工作区实际状态，再确认结果。确认只记录决定，不会重新执行工具。
 
-运行 `/context` 可在会话内即时检查最近一次准入请求的估算详情（回复进行中亦可用）；该本地命令不创建回合也不请求模型。[上下文测量事件](../../packages/coding-agent/src/contracts/context-measurement.ts)报告校准后的输入估算、上限、`shortenedToolResults`、`archivedToolInputs`、`cacheHitRate`、根目录 `guidanceDiagnostics`（`AGENTS.md` > 32 KiB 膨胀告警）以及 **8 桶**可加总 Token 瀑布分布：
+要了解某项上下文为何被纳入或省略，打开[上下文投影检查器](../../src/renderer/components/chat/conversation/context-projection-inspector.tsx)。[投影记录器](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts)按步骤记录项目指导、技能、MCP、交接与记忆的选择依据。排查时应区分预算不足和目录为空。
+
+运行 `/context` 可在会话内即时检查最近一次准入请求的估算详情（回复进行中亦可用）；该本地命令不创建回合也不请求模型。[上下文测量事件](../../packages/protocol/src/types/context-measurement.ts)报告校准后的输入估算、上限、`shortenedToolResults`、`archivedToolInputs`、`cacheHitRate`、根目录 `guidanceDiagnostics`（`AGENTS.md` > 32 KiB 膨胀告警）以及 **8 桶**可加总 Token 瀑布分布：
 
 1. `systemAndTools`（含各工具声明 token 统计）
 2. `workspaceGuidance`
@@ -241,4 +243,4 @@ Mico 在项目会话中开放你勾选的 MCP 工具。配置阶段审核服务�
 7. `toolObservations`
 8. `reasoning`
 
-仅凭运行完成不能证明诊断正确：应逐一核对失败断言、审批记录、纠正位置与任务交接状态。详见[评测与验证](evaluation-and-verification.zh-CN.md)及[架构契约](../design.md#main-ai-modules)。
+仅凭运行完成不能证明诊断正确：应逐一核对失败断言、审批记录、纠正位置与任务交接状态。详见[评测与验证](evaluation-and-verification.zh-CN.md)及[架构契约](../design.zh-CN.md#主进程-ai-模块)。

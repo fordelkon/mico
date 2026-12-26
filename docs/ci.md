@@ -1,183 +1,76 @@
 # CI and release procedures
 
+[简体中文](ci.zh-CN.md) · [Local verification](agent-guide.md#verification) · [Electron testing](../tests/e2e/README.md)
+
 ## Workflow ownership
 
-| Workflow | Responsibility | Trigger | Trust & cost boundary |
-| --- | --- | --- | --- |
-| `ci.yml` (`CI`) | Scoped validation pipeline: `Workflow checks` (SHA-256-verified `actionlint` v1.7.12), `Dependency review` (PR & merge queue), `Lint & format` (with `.eslintcache`), `Typecheck`, 5-project `Tests / <project>` coverage matrix (with cached Chromium UI browser tests), `Formal & offline evals` ([17 TLA+ model checks](architecture/evaluation-and-verification.md#formal-verification-tla), `harness-lint`, `subsystem-offline`, `negative-control`), `E2E / <os>` (`windows-latest` and `macos-latest`, skipped when `skip_e2e: true`), and the single `CI` aggregate gate | `pull_request`, `push` (`main`), `merge_group`, `workflow_dispatch`, reusable `workflow_call(ref, skip_e2e)` | Read-only (`contents: read`), no secrets, zero paid API cost |
-| `release.yml` (`Release`) | Resolve and verify a version tag against `package.json`, run reusable `ci.yml` (`Validate`, with `skip_e2e: true`), build and smoke-test Windows x64 and macOS arm64 installers, attest SLSA build provenance, and publish verified assets with `SHA256SUMS.txt` | `push` (`tags: ['v*']`), `workflow_dispatch(tag)` | `contents: read` for validation and build; write permissions (`contents: write`, `actions: read`, `id-token: write`, `attestations: write`) isolated to `publish` behind `environment: release` |
-| `provider-checks.yml` (`Provider checks`) | Real-provider E2E checks against configured paid endpoints, with manual `os`, `protocol`, `include_memory`, and `run_context_live` options | `workflow_dispatch` only | `contents: read`, `environment: e2e` API secrets, billable provider calls |
+| Workflow | Trigger | Permissions and cost |
+| --- | --- | --- |
+| [CI](../.github/workflows/ci.yml) | Pull requests, pushes to `main`, merge queue, manual dispatch and reusable calls with `ref` and `skip_e2e` | `contents: read`. Uses offline checks and loopback Electron tests without paid provider calls. |
+| [Release](../.github/workflows/release.yml) | A `v*` tag push or manual dispatch with an existing tag | Validation and builds are read-only. Only `publish` receives write permissions in the `release` environment. |
+| [Provider checks](../.github/workflows/provider-checks.yml) | Manual dispatch only | `contents: read` and credentials from the `e2e` environment. **Calls can incur provider charges.** |
 
-The three workflows live in [`.github/workflows`](../.github/workflows) and are
-separated cleanly by trigger, trust/permissions, and cost. Shared workspace
-setup uses `setup-workspace`, which installs pnpm, Node, and workspace
-dependencies; jobs and workflows that launch or package Electron (`E2E / <os>`
-in `ci.yml`, `provider-checks.yml`, and `release.yml`) opt in with
-`electron: 'true'` to cache and verify the Electron runtime binary. `ci.yml`
-uses a hardcoded `ci-` concurrency prefix so reusable `workflow_call`
-invocations from `release.yml` never collide with `release-*` or `ci-main`
-runs. Executable development commands remain defined in
-[`package.json`](../package.json), including `build:bundle` for bundling
-without re-running `typecheck` in CI jobs that already depend on type checks.
+[Workspace setup](../.github/actions/setup-workspace/action.yml) installs pnpm, selects Node from [`.nvmrc`](../.nvmrc) and runs `pnpm install --frozen-lockfile`. Jobs launching or packaging Electron set `electron: 'true'` to cache and check the runtime binary. [`build:bundle`](../package.json) bundles the app without type-checking it. CI runs type checking as a separate job.
 
-**Evolution boundary:** Keep `ci.yml` strictly read-only (`contents: read`). If
-future security tooling requires `security-events: write` (for example,
-`zizmor` or CodeQL SARIF upload), `schedule`, or `pull_request_target`, split
-it into a dedicated `security.yml` workflow rather than elevating `ci.yml`'s
-permissions—doing so would break `release.yml`'s read-only `workflow_call`
-trust boundary.
+[Electron build configuration](../electron.vite.config.ts) declares a separate [Code Mode worker](../packages/coding-agent/src/governance/sandbox/code-mode/worker-entry.ts) alongside the main process. Keep the external QuickJS runtime available when packaging. The Grep smoke scenario does not exercise this worker.
+
+Keep reusable CI read-only so Release can call it with the same permissions. Put jobs that need elevated permissions or privileged triggers in a separate workflow. CI cancels superseded runs on the same PR or on `main`. Release serializes runs per tag without cancelling a run in progress.
 
 ## Change selection and required checks
 
-The shared `select-scope` action classifies changed paths into four boolean
-outputs (`code`, `harness`, `workflows`, `deps`) using a shallow pull-request
-checkout (`fetch-depth: 2`) or push diff (`fetch-depth: 0`), failing open when
-no reliable diff is available. `ci.yml` runs `select-scope` once in a fast
-`Scope` job on `ubuntu-latest` before spinning up validation, matrix, or
-desktop runners:
+[Scope selection](../.github/actions/select-scope/action.yml) compares a PR merge against its first parent when available, with a base comparison as fallback. Pushes use the previous and current commits. Scopes accumulate across changed paths.
 
-- Documentation-only changes set `code=false`, `harness=false`,
-  `workflows=false`, and `deps=false`, skipping expensive jobs while the
-  required `CI` aggregate gate still succeeds.
-- Agent instruction and harness-only changes (`AGENTS.md`, `CLAUDE.md`,
-  `.agents/*`, `.claude/*`) set `harness=true` (with `code=false`), running
-  `harness-lint` in `Formal & offline evals` while skipping lint/typecheck,
-  unit coverage, and Electron E2E.
-- GitHub metadata changes under `.github/**` set `workflows=true` and run
-  `Workflow checks`. Changes to `.github/workflows/*` or `.github/actions/*`
-  also set `code=true`, running both `Workflow checks` and full CI;
-  non-workflow repository configuration such as `.github/dependabot.yml` or
-  `.github/release.yml` sets `workflows=true` with `code=false`, running
-  `Workflow checks` alone.
-- Dependency manifest and lockfile changes (`pnpm-lock.yaml`, `package.json`,
-  `packages/*/package.json`, `pnpm-workspace.yaml`) set `deps=true`, running
-  `Dependency review` on `pull_request` and `merge_group` events alongside
-  source checks.
-- Source changes set `code=true`, running `Lint & format`, `Typecheck`, all
-  five `Tests / <project>` coverage jobs, `Formal & offline evals`, and
-  `E2E / <os>`.
-- Merge Queue (`merge_group`) runs fail open with all scopes set to `true` for
-  full pre-merge execution.
-- Release validation (`workflow_call` from `release.yml`) checks the resolved
-  tag commit in full with `skip_e2e: true`, since `release.yml`'s `build` job
-  runs Electron source regression directly before packaging.
+| Changed paths | Checks selected |
+| --- | --- |
+| Only `docs/**`, matching READMEs, `CONTRIBUTING.md` or license files | Scope and aggregate gate |
+| `AGENTS.md`, `CLAUDE.md`, `.agents/**`, `.claude/**` | Harness lint in **Formal & offline evals** |
+| `.github/workflows/**` or `.github/actions/**` | Workflow checks and all code checks |
+| Other `.github/**` metadata | Workflow checks only |
+| Root or package manifests, `pnpm-lock.yaml`, `pnpm-workspace.yaml` | Code checks plus dependency review on PRs and merge groups |
+| Other files, including test and lint scripts | Code checks |
 
-Configure Branch Protection and Merge Queue rules to require the single **`CI`**
-aggregate check (`ci` job in `ci.yml`). It strictly enforces exact `success`
-versus `skipped` outcomes across every job (`Workflow checks`,
-`Dependency review`, `Lint & format`, `Typecheck`, `Tests / <project>`,
-`Formal & offline evals`, and `E2E / <os>`), allowing documentation-, harness-,
-or metadata-only pull requests that skip unaffected jobs to merge cleanly while
-gating code, dependency, and workflow changes across all applicable checks and
-platforms. Packaged smoke is a release prerequisite rather than a regular PR
-check. Removing or renaming a workflow or job does not update repository rules
-automatically.
+A merge group or missing reliable diff selects all scopes. Dependency review still requires a PR or merge group. Reusable calls with a nonempty `ref` select code and harness only. Release passes the resolved commit and `skip_e2e: true` because its build matrix runs source E2E directly.
 
-Each coverage job writes a summary table to `$GITHUB_STEP_SUMMARY` and uploads
-its own report. See [coverage gates and local commands](testing.md#coverage-gate)
-for source scopes and the relationship between package and application coverage.
-Dependabot maintains pinned Action revisions and weekly npm updates (with a
-3-day npm cooldown), and `Dependency review` in `ci.yml` guards pull-request
-and merge-queue dependency changes.
+Require the **CI** aggregate job in branch protection and merge queue rules. It checks that Scope succeeded, then compares each job with its expected `success` or `skipped` result. Check the summary for scope flags, expected outcomes and actual results. Update repository rules separately when renaming or removing jobs.
 
 ## Internal application verification
 
-The `E2E / <os>` matrix in `ci.yml` runs source regression on `windows-latest`
-and `macos-latest` for pull requests, merge queue runs, and main pushes,
-emitting GitHub check annotations alongside HTML and list reports on CI.
-Release validation builds and smoke-tests Windows x64 (`windows-latest`) and
-macOS arm64 (`macos-15`) applications. Windows
-builds are unsigned. macOS builds use ad hoc signing without notarization,
-disable hardened runtime for this verification path, and verify bundle
-integrity with `codesign --verify --deep --strict`. See
-[E2E procedures](../tests/e2e/README.md) for test behavior, artifacts, and
-local execution.
+- **Workflow checks** verifies the pinned `actionlint` archive checksum before checking workflows. **Dependency review** fails at high severity. [Dependabot](../.github/dependabot.yml) checks npm and GitHub Actions weekly with a three-day npm cooldown.
+- **Lint & format** runs `pnpm format:check` and `pnpm test:lint`. **Typecheck** runs `pnpm typecheck`.
+- **Tests** runs five coverage jobs for app, agent-core, coding-agent, UI and providers. [Root Vitest](../vitest.config.mts) includes protocol and eval in the app run. Local `pnpm test:coverage` also generates individual reports for those two packages. See [coverage scopes](testing.md#coverage-gate). The UI job also runs Chromium against Storybook.
+- **Formal & offline evals** runs `harness-lint`. For code changes it also runs [TLA+ verification](architecture/evaluation-and-verification.md#formal-verification-tla), `subsystem-offline` and `negative-control`.
+- **E2E** bundles and runs `pnpm test:e2e --project=electron` on `windows-latest` and `macos-latest` when code checks are enabled and E2E is not skipped. CI retains coverage reports, available eval reports and UI or Electron failure evidence for seven days.
 
-The manual Provider checks workflow uses the `e2e` environment. Configure
-`MICO_E2E_API_KEY` as a secret and at least one complete endpoint/model variable
-pair: `MICO_E2E_OPENAI_BASE_URL` with `MICO_E2E_OPENAI_MODEL`, or
-`MICO_E2E_ANTHROPIC_BASE_URL` with `MICO_E2E_ANTHROPIC_MODEL`. Manual dispatch
-supports selecting the runner `os` (`windows-latest` or `macos-latest`),
-opting into the paid online memory lifecycle test (`include_memory`), and
-running the paid `context-live` suite (`run_context_live`) for `protocol`
-(`both`, `openai`, or `anthropic`, uploading `context-live-results`). These
-checks can incur provider charges.
+### Manual provider checks
+
+In the `e2e` environment configure `MICO_E2E_API_KEY` as a secret and at least one complete endpoint/model pair as variables. See [credentials and isolation](../tests/e2e/README.md#real-provider-checks). The workflow requires configuration before running `real-provider` on the selected Windows or macOS runner.
+
+**Every configured protocol is eligible for paid chat checks.** `include_memory` adds the online memory lifecycle. The `protocol` input only filters the optional `run_context_live` evaluation. Its default `both` requires both endpoint/model pairs. When enabled, available live reports are uploaded as `context-live-results`. CI retries may repeat billable requests.
 
 ## Release prerequisites
 
-Create the repository's `release` environment. If it restricts deployment tags,
-allow the version tags used for publishing; required reviewers approve only the
-final `publish` job (a single approval gate, since `build` holds no signing
-secrets). No signing certificates, signing secrets, or separate personal access
-token are required. The publishing job uses `GITHUB_TOKEN` with declared
-`contents: write`, `actions: read`, `id-token: write`, and
-`attestations: write` permissions.
+Configure the repository's `release` environment to allow version tags. If reviewers are required, they gate only the final publish job. It uses `GITHUB_TOKEN` with `contents: write`, `actions: read`, `id-token: write` and `attestations: write`. The workflow requires no personal access token or signing certificate.
 
-[`electron-builder.release.cjs`](../electron-builder.release.cjs) inherits the
-application's base build configuration and derives GitHub update metadata from
-the repository, scoping macOS naming rules under `mac` and `dmg` and Windows
-naming under `nsis`. Windows installers are unsigned. macOS builds use ad hoc
-signing without notarization and disable hardened runtime to avoid Electron
-framework library validation failures with ad hoc signatures. Downloaded
-applications may show Windows SmartScreen or macOS Gatekeeper warnings.
-Automatic GitHub release notes categories are configured in
-[`.github/release.yml`](../.github/release.yml).
+[Release configuration](../electron-builder.release.cjs) extends [the base builder configuration](../electron-builder.yml) and requires `GITHUB_REPOSITORY` in `owner/repo` form. Windows builds are unsigned. macOS uses ad hoc signing with hardened runtime and notarization disabled. Downloaded files may trigger SmartScreen or Gatekeeper. Smoke tests exercise packaged apps directly. Installer execution and downloaded-file acceptance remain unverified.
 
 ## Publishing a version
 
-Run `pnpm release 0.0.1-beta.1 --dry-run` to preview the version and tag
-offline. This skips repository checks and makes no changes.
+Preview the target offline with `pnpm release beta --dry-run`. The [release script](../scripts/release.mjs) reads the root version and skips repository checks and writes in preview mode.
 
-For a live release, authenticate with `gh auth login` and use a clean `main`
-checkout synced with `origin/main`. The command needs permission to push the
-branch and tag to GitHub. **Omitting `--dry-run` starts publication.**
+**Omitting `--dry-run` starts publication.** For a live release, authenticate GitHub CLI and use clean `main` synchronized with `origin/main`, a single GitHub push URL, and permission to push both branch and tag.
 
-| Command | Target |
+| Argument to `pnpm release` | Target |
 | --- | --- |
-| `pnpm release 0.0.1-beta.1` | Publish the exact prerelease as `v0.0.1-beta.1` |
-| `pnpm release 0.0.1` | Publish the exact stable version as `v0.0.1` |
-| `pnpm release beta` | Start the next patch at `-beta.1` or increment the current beta |
-| `pnpm release patch` | Increment the patch or promote a prerelease to stable |
-| `pnpm release minor` / `pnpm release major` | Apply the corresponding SemVer increment |
+| `1.2.3-beta.1` or `v1.2.3` | Exact canonical version, including a possible downgrade. Build metadata is rejected. |
+| `beta` | Start a beta or increment the current beta |
+| `patch` | Increment the patch or promote a prerelease to stable |
+| `minor` or `major` | Corresponding SemVer increment |
 
-Explicit versions accept an optional `v` prefix and can select a lower version.
-The command checks for an unused tag and an active workflow. It commits the
-root package version if changed, creates an annotated tag, and pushes both
-refs atomically. It then watches the matching Release run with `gh` and checks
-the published tag, prerelease status, and EXE, DMG, and ZIP assets.
+The script checks that the tag is unused locally and remotely and the workflow is active. It commits a changed root version, creates an annotated tag, pushes both refs atomically and watches the matching Release run. It checks the published tag, prerelease status and EXE, DMG and ZIP assets.
 
-If Git rejects the push, inspect the local commit and tag before retrying.
-If monitoring stops after the push, check `gh run list --workflow release.yml`
-and `gh release view <tag>` before taking further action. To start Release for
-an existing unpublished tag, use
-`gh workflow run release.yml --ref <tag> -f tag=<tag>`.
+1. **Validate version** resolves the tag to a commit and checks it against that commit's package version. **Validate** runs reusable CI on the resolved commit.
+2. **Build** runs source regression before packaging Windows x64 NSIS on `windows-latest` and macOS arm64 DMG/ZIP on `macos-15`. It verifies macOS with `codesign --verify --deep --strict`, runs [packaged smoke](../tests/e2e/README.md#packaged-application-smoke) and retains release assets for 14 days. Failure evidence, including any smoke log, is retained for seven days.
+3. **Publish** rechecks the tag, downloads this run's assets, rejects an empty set or conflicting names, generates `SHA256SUMS.txt` and attests build provenance. It creates a draft with [generated notes](../.github/release.yml) or resumes a draft targeting the exact same commit. Prereleases leave the latest stable release unchanged.
+4. After publication it checks metadata, each staged asset's name and size, and download reachability using HEAD with a range request fallback for HTTP 405. The summary reports SHA-256 values computed on the staged files. A reachability check does not verify downloaded bytes.
 
-Release resolves the existing tag to an immutable commit and requires the tag to
-match that commit's package version. The `Validate` job calls reusable `ci.yml`
-against that commit with `skip_e2e: true` (running lint and formatting,
-typecheck, 5-project coverage, and formal/offline evals) before `build` runs
-`windows-latest` x64 NSIS and `macos-15` arm64 DMG/ZIP builds.
-Each `build` job caches `electron-builder` tools, runs `pnpm run build:bundle`
-and Electron source regression, packages the platform artifacts, verifies the
-macOS `.app` bundle signature with `codesign --verify --deep --strict`, and
-runs `packaged-smoke` against the packaged application.
-
-Only the final `publish` job has repository write permission and requires
-`release` environment approval. It downloads the current run's verified assets,
-checks that the tag still resolves to the validated commit, stages assets into
-a flat directory (failing on empty downloads or duplicate filenames), generates
-`SHA256SUMS.txt`, issues SLSA build provenance attestations via
-`actions/attest-build-provenance`, creates or safely resumes a same-commit
-draft with release notes categorized by [`.github/release.yml`](../.github/release.yml),
-uploads all staged assets including `SHA256SUMS.txt`, and publishes the release.
-After publishing, it reads back the live release via `gh release view` to verify
-tag, non-draft and prerelease status, exact byte sizes for every staged asset,
-and HTTP 2xx download reachability (failing loudly on any error), then writes a
-Markdown release summary table to `$GITHUB_STEP_SUMMARY`. Prereleases are
-marked accordingly and do not replace the latest stable release. Runs for the
-same tag are serialized without cancellation.
-
-Application smoke tests verify startup and exercised application behavior. They
-do not establish installer behavior or downloaded-file Gatekeeper/SmartScreen
-acceptance. GitHub publication requires verification in the configured release
-environment.
+If the push fails, inspect the local commit and tag before retrying. If monitoring or verification fails after the push, check `gh run list --workflow release.yml` and `gh release view <tag>` first. A release may already be public. To dispatch for an existing unpublished tag, use `gh workflow run release.yml --ref <tag> -f tag=<tag>`.

@@ -1,6 +1,8 @@
 # Styling Principles
 
-Apply these rules when changing CSS, component styling, or themes. Keep visual decisions at the narrowest owner that can express them; preserve public styling contracts unless intentionally changing them.
+[简体中文](styling.zh-CN.md) · [Shared components](../packages/ui/README.md) · [Appearance lifecycle](architecture/desktop-host.md#renderer-stores-and-appearance)
+
+Use this guide for CSS, components and themes. Preserve public styling contracts unless a change is intentional.
 
 ## Separate Theme Values from Component Behavior
 
@@ -8,7 +10,7 @@ Apply these rules when changing CSS, component styling, or themes. Keep visual d
 - Keep preset selectors and palette values at the theme boundary; never branch on presets inside components.
 - Put palette changes in presets, shared semantic defaults in the shared theme, product visual relationships in the renderer, and layout/interaction changes in the owning component.
 - Derive product colors and effects from semantic tokens when intentional; add explicit appearance or preset overrides only when derivation falls short.
-- Use the app's resolved appearance state; components never infer light/dark mode or select presets. Keep app colors separate from syntax-highlighting themes.
+- Consume the resolved appearance from [`useAppearance`](../src/renderer/components/appearance-provider.tsx). The [store](../src/renderer/stores/appearance-store.ts) applies `data-appearance`, `data-theme-preset`, `.dark` and `color-scheme` at the root. Components should never infer appearance or branch on presets. Keep syntax highlighting separate from app colors.
 - Looseleaf `--ll-*` paper, ink, and shadow tokens bridge from Mico semantic tokens across light, `.dark`, and presets. Never hardcode paper or surface colors on components in ways that bypass this bridge and break presets or dark mode.
 
 Shared contracts live in [the UI theme](../packages/ui/src/styles/theme.css) and [the Looseleaf ink layer](../packages/ui/src/styles/looseleaf-ink.css); product derivations live in [the renderer theme](../src/renderer/assets/theme.css); palette overrides live in [theme presets](../src/renderer/assets/theme-presets.css).
@@ -35,17 +37,19 @@ Shared contracts live in [the UI theme](../packages/ui/src/styles/theme.css) and
 - Inspect inheritance, primitive defaults, and winning declarations before adding overrides. Fix the owning rule when possible and delete obsolete utilities, props, or no-op class merges.
 - Scope selectors to the owning component or region via intentional classes, state attributes, and slots rather than incidental DOM structure; keep unavoidable third-party structure hooks narrow and documented.
 - Reuse accessible and existing state attributes; group coordinated state rules instead of scattering equivalent conditions across descendants.
-- Preserve theme cascade order: shared defaults, product derivations, then preset overrides. Account for specificity, variable scope, and import order, and verify resolved values.
+- Preserve [the renderer import order](../src/renderer/assets/tailwind.css) from shared defaults through product derivations to preset overrides. Check specificity, variable scope and computed values.
 - Use `!important` only for a concrete constraint ordinary ownership or cascade cannot solve; scope narrowly and document why rather than stacking selectors.
 
 ## Preserve Interaction and Accessibility
 
 - Keep hover, focus, active, selected, and disabled states distinguishable. Hover-revealed actions must stay keyboard-accessible, and decorative layers—including Looseleaf `svg[data-ink]` overlays—must remain `pointer-events: none` and `aria-hidden="true"` so they never intercept input.
-- Drive Looseleaf ink state layers and density (`calm` / `compact`) from host attributes in `looseleaf-ink.css`, preserving scoped reduced-motion and `forced-colors` fallbacks without overriding unrelated component transitions.
+- Drive Looseleaf ink states and density from host attributes in `looseleaf-ink.css`. The stylesheet starts with comfortable spacing and supplies `calm` and `compact` overrides. Preserve scoped reduced-motion and `forced-colors` fallbacks without overriding unrelated component transitions.
 - Preserve foreground/background contrast across appearances and presets, including muted text, borders, destructive actions, and overlays.
 - Keep scroll and overflow ownership explicit: let flex/grid children shrink and contain wide content at its viewport rather than clipping overflow to hide layout defects.
 - Animate only required properties, provide reduced-motion behavior preserving state and usability, and keep platform drag regions separate from interactive controls.
 
 ## Verify the Changed Contract
+
+For desktop layout, inspect both the maximized [startup window](../src/main/desktop/main-window.ts) and its restored bounds on a small display. The [Agents tab](../src/renderer/components/chat/workspace-dock/use-agents-tab.ts) switches between a single pane and a split view at 600 px of dock width. Check keyboard selection, focus return and long output on both sides of that breakpoint.
 
 Apply [repository verification requirements](agent-guide.md#verification). Inspect UI behavior, layout, or styling changes in the running app across affected appearances and presets, interaction states (loading/error, keyboard focus, hover/active/disabled), window resizing, streaming, scrolling, and reduced motion. For shared `@mico/ui` changes, also inspect standalone Storybook rendering so renderer overrides do not mask missing defaults. Check runtime console errors and report observed cases and gaps; static checks or existing CSS never prove visual or interaction correctness.

@@ -1,59 +1,14 @@
 # @mico/ui
 
-`@mico/ui` is Mico's private workspace React component library (`workspace:*`),
-built on [shadcn/ui](https://ui.shadcn.com/) conventions, Radix UI primitives,
-Tailwind CSS v4, and the Looseleaf paper-and-ink layer.
+[简体中文](README.zh-CN.md) · [Styling and verification](../../docs/styling.md) · [Public exports and scripts](package.json)
 
-Keep `@mico/ui` free of business logic, IPC, and domain stores. It owns
-reusable, accessible primitives, composites, theme tokens, and decorative ink
-rendering; product compositions live in `src/renderer/`.
-
-## Theme, Typography, and Looseleaf Ink CSS
-
-Import the shared theme once from the application stylesheet:
-
-```css
-@import '@mico/ui/styles/theme.css';
-```
-
-- [`src/styles/theme.css`](src/styles/theme.css): light and `.dark` semantic
-  tokens (`--surface-*`, `--text-*`, `--border-*`, `--brand`, `--danger`,
-  `--success`, `--warning`), Tailwind v4 `@theme inline` utility mappings,
-  bundled `@fontsource/*` fonts (`Noto Sans SC`, `Noto Serif SC`,
-  `JetBrains Mono Variable`), `@import "./looseleaf-ink.css"`, and
-  `@import "./controls.css"`.
-- [`src/styles/controls.css`](src/styles/controls.css): shared component styles
-  for gliding list highlights (`.gliding-highlight-pill`), `SegmentedControl`,
-  and `NumberField`/`NumberInput`, including reduced-motion fallbacks.
-- [`src/styles/looseleaf-ink.css`](src/styles/looseleaf-ink.css) (also exported
-  as `@mico/ui/styles/looseleaf-ink.css`): bundles `Kevin Sans`
-  (`KevinSans-*.woff2`, `--font-family-stamp`), derives `--ll-*` paper/ink
-  tokens from Mico's semantic tokens so light mode, `.dark`, and renderer
-  presets bridge automatically, defines Tailwind `calm:` and `compact:` custom
-  variants (`[data-density]`), styles `svg[data-ink]` state layers, and scopes
-  reduced-motion and `forced-colors` fallbacks.
-
-See [styling principles](../../docs/styling.md) for token ownership and cascade rules.
-
-## Looseleaf SVG Ink Engine
-
-The SVG ink engine lives in [`src/lib/ink/`](src/lib/ink/index.ts). `@mico/ui`
-re-exports the React runtime (`InkProvider`, `InkDefs`, `InkLayer`, `InkSvg`,
-`useInk`, `useDensity`, `useInkSeed`, `useInkScope`, `useInkContext`);
-`@mico/ui/lib/ink` exposes the full engine, geometry/pen builders, and component
-recipes under [`src/lib/ink/recipes/`](src/lib/ink/recipes/index.ts).
-
-- `InkProvider` supplies density (`calm` default, `compact`, `comfortable`),
-  motion, direction, CSS-derived knobs, and one deduplicated `<InkDefs />`
-  grain-mask block (CSP-safe inline PNG data URIs).
-- Recipes emit cached, deterministic, `pointer-events: none` / `aria-hidden`
-  SVG overlays whose interactive layers hydrate lazily on state transitions.
+Mico's private React library owns accessible primitives, reusable composites, motion hooks and the Looseleaf paper-and-ink theme. It follows shadcn/ui composition patterns and uses Radix UI and Tailwind CSS. Keep business rules, IPC and application stores in the renderer. Pass data and callbacks through props.
 
 ## Components and Usage
 
-Import from [`@mico/ui`](src/index.ts) or narrower subpaths
-(`@mico/ui/components/...`, `@mico/ui/hooks/...`, `@mico/ui/lib/ink`,
-`@mico/ui/lib/...`):
+For example, the renderer's [permission selector](../../src/renderer/components/chat/composer/composer-permission-selector.tsx) owns containment and approval choices. The shared [dropdown primitives](src/components/primitives/dropdown-menu.tsx) own the reusable menu controls.
+
+Use [`@mico/ui`](src/index.ts) or a public subpath such as `@mico/ui/components/primitives/button` or `@mico/ui/hooks/use-mobile`.
 
 ```tsx
 import { Button, IconTooltipButton } from '@mico/ui'
@@ -67,80 +22,48 @@ export const Example = () => (
 )
 ```
 
-- **Primitives** ([`src/components/primitives/index.ts`](src/components/primitives/index.ts)):
-  34 composable building blocks across chat/content (including `MessageScroller`),
-  stationery surfaces (including `Paper`, `Card`, `Stamp`), forms/feedback, and
-  navigation/overlays. Notable contract: `SidebarProvider.resize.collapseThreshold`
-  collapses during pointer drags below the unclamped width only when finite,
-  nonnegative, and below `minWidth`; otherwise resizing clamps, skips
-  `collapsible="none"`, and retains the expanded width.
-- **Composites** ([`src/components/composites/index.ts`](src/components/composites/index.ts)):
-  10 composite modules (`IconSwap`, `IconMenuButton`, `IconTooltipButton`,
-  `NumberField`, `NumberInput`, `RadioSelect`, `SearchPopover`,
-  `SearchableListbox`, `SearchableSelectListbox`, `SegmentedControl`, `Toggle`).
-- **Hooks** ([`src/hooks/`](src/hooks/)): shared React hooks (`useIsMobile`,
-  `useGlidingHighlight`, `useListReorderAnimation`).
+| Need | Owner |
+| --- | --- |
+| Buttons, fields, overlays, `MessageScroller`, `Paper` and other building blocks | [Primitives](src/components/primitives/index.ts) |
+| Icon controls, number inputs, searchable lists, segmented controls and toggles | [Composites](src/components/composites/index.ts) |
+| Moving selection highlights or animating reorders | [useGlidingHighlight](src/hooks/use-gliding-highlight.ts) and [useListReorderAnimation](src/hooks/use-list-reorder-animation.ts), both exported from the root |
+| Mobile breakpoint | [useIsMobile](src/hooks/use-mobile.ts) via the hook subpath |
 
-## Project Structure
+The [sidebar entry](src/components/primitives/sidebar.tsx) combines [state and resize configuration](src/components/primitives/sidebar/context.tsx), [shell and resize handle](src/components/primitives/sidebar/shell.tsx) and [menu parts](src/components/primitives/sidebar/menu.tsx). A pointer drag can collapse an expanded sidebar when the unclamped width drops below a finite, nonnegative `resize.collapseThreshold` less than `minWidth`. Keyboard resizing and `collapsible="none"` clamp width without triggering collapse.
 
-```text
-src/
-├── __tests__/      # Unit contracts mirroring source ownership
-├── components/     # primitives/ and composites/
-├── hooks/          # Shared React hooks
-├── lib/            # Shared utilities and Looseleaf ink engine (lib/ink/)
-├── styles/         # theme.css, looseleaf-ink.css, KevinSans fonts
-└── index.ts        # Public entry point
-stories/            # Storybook stories for observable states
-test/               # Shared Vitest setup
-tests/browser/      # Playwright CSS/browser contracts against Storybook
+## Theme, Typography, and Looseleaf Ink CSS
+
+Import the shared theme once, as in [the renderer stylesheet](../../src/renderer/assets/tailwind.css).
+
+```css
+@import '@mico/ui/styles/theme.css';
 ```
 
-Mirror source ownership under `src/__tests__/` (e.g.
-`src/__tests__/components/primitives/`, `src/__tests__/components/composites/`,
-`src/__tests__/lib/ink/`); never place flat test files at the test root.
+- [theme.css](src/styles/theme.css) supplies light and dark semantic tokens, Tailwind utility mappings and bundled Noto Sans SC, Noto Serif SC and JetBrains Mono Variable fonts.
+- It includes [controls.css](src/styles/controls.css) for shared controls and [looseleaf-ink.css](src/styles/looseleaf-ink.css) for Kevin Sans, paper, ink, density and motion. Derive `--ll-*` values from semantic tokens so renderer presets work without component overrides.
+
+## Looseleaf SVG Ink Engine
+
+The root exports `InkProvider`, `InkDefs`, `InkLayer`, `InkSvg` and ink hooks. [`@mico/ui/lib/ink`](src/lib/ink/index.ts) adds geometry, pen builders and [recipes](src/lib/ink/recipes/index.ts). `InkProvider` supplies density (`calm` by default, `compact` or `comfortable`), motion, direction and shared grain masks. Keep decorative overlays deterministic, hidden from assistive technology and transparent to pointer events.
 
 ## Development
 
-Run from the repository root:
+Place components under [`src/components/`](src/components/), support standard props and `className`, and preserve `asChild` where supported. Add observable states to [Storybook](stories/). Mirror the source path under [`src/__tests__/`](src/__tests__/) for unit contracts, including [ink engine tests](src/__tests__/lib/ink/).
 
-```bash
-pnpm --filter @mico/ui storybook        # Start Storybook
-pnpm --filter @mico/ui test             # Run unit and ink-engine tests
-pnpm --filter @mico/ui typecheck        # Type-check package and Storybook config
-pnpm --filter @mico/ui build:storybook  # Build static Storybook
+Run from the repository root.
+
+```sh
+pnpm --filter @mico/ui storybook
+pnpm --filter @mico/ui test
+pnpm --filter @mico/ui typecheck
+pnpm --filter @mico/ui build:storybook
 ```
-
-When adding a component, place source in `src/components/`, follow shadcn/ui
-composition patterns (`className`, standard props, `asChild` where supported),
-keep business logic out, add a Storybook story for observable states, and add
-unit tests in the matching `src/__tests__/` path. Ink engine unit tests live in
-`src/__tests__/lib/ink/` (`engine.test.ts`, `react-runtime.test.tsx`,
-`recipes.test.ts`).
 
 ### Browser contracts
 
-```bash
-pnpm exec playwright install chromium   # Once locally (CI installs Linux deps)
-pnpm --filter @mico/ui test:browser     # Run Playwright browser contracts
+```sh
+pnpm exec playwright install chromium
+pnpm --filter @mico/ui test:browser
 ```
 
-[playwright.config.ts](playwright.config.ts) runs Chromium against Storybook via
-Playwright's `webServer` (reusing a local server if running; fresh in CI). The
-UI matrix job in [the Test workflow](../../.github/workflows/test.yml) runs
-these contracts alongside Vitest coverage.
-
-Tests load real stories and Tailwind CSS through Storybook without copied CSS or
-injected visibility rules:
-
-- [`tests/browser/icon-swap.spec.ts`](tests/browser/icon-swap.spec.ts): `IconSwap`
-  computed opacity and Tailwind v4 `scale` across From → To → From, intermediate
-  transition seeking, and zero animations under reduced motion (jsdom owns
-  mounted icons and `aria-hidden`; `toBeVisible()` alone misses `opacity: 0`).
-- [`tests/browser/message-scroller.spec.ts`](tests/browser/message-scroller.spec.ts):
-  `MessageScroller` auto-follow at end, wheel-up pause preserving reading
-  position across appends, live `reducedMotion` switch jumping immediately
-  without transition, and auto-follow resumption.
-
-Browser contracts do not pin exact timing/easing and do not count toward Vitest
-unit coverage.
+[Playwright](playwright.config.ts) runs Chromium against real Storybook stories and styles. [CI](../../.github/workflows/ci.yml) runs browser contracts separately from Vitest coverage. [IconSwap](tests/browser/icon-swap.spec.ts) checks computed opacity, scale and reduced motion. [MessageScroller](tests/browser/message-scroller.spec.ts) checks follow, pause, reading position, reduced motion and resumption. Avoid pinning exact easing or timing.

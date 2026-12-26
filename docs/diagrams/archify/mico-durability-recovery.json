@@ -8,8 +8,8 @@
     "quality_profile": "showcase",
     "parentHref": "mico-architecture.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "33ee83c1eb5a16fbbfce68a629746e9c16d858aa"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "mode": "hidden"
@@ -19,7 +19,7 @@
         "id": "admission",
         "label": "Admission and pinning",
         "focus": ["subscribe", "gate", "admit", "budget", "compact", "pin"],
-        "note": "The request is measured before a run opens. Compaction is bounded and failure keeps the request pending."
+        "note": "A new turn checks its budget before opening a run. A remaining hard overflow rejects admission."
       },
       {
         "id": "settlement",
@@ -100,10 +100,14 @@
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 185,
-          "end_line": 224
+          "line": 205,
+          "end_line": 215
         },
-        { "path": "src/preload/desktop-api.ts", "line": 43, "end_line": 70 }
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 320,
+          "end_line": 325
+        }
       ]
     },
     {
@@ -116,8 +120,16 @@
       "width": 112,
       "explanation": "Main derives the window owner, verifies the frame and parses the request before starting a turn.",
       "sources": [
-        { "path": "src/main/ipc/define-channel.ts", "line": 45, "end_line": 78 },
-        { "path": "src/main/ipc/register.ts", "line": 134, "end_line": 159 }
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 63,
+          "end_line": 90
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        }
       ]
     },
     {
@@ -132,13 +144,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 183,
-          "end_line": 235
+          "line": 647,
+          "end_line": 669
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 120,
-          "end_line": 147
+          "line": 690,
+          "end_line": 719
         }
       ]
     },
@@ -153,19 +165,14 @@
       "explanation": "New requests reserve output space within a known model window. A lower explicit host limit still applies. If required input exceeds the allowance, admission needs a safe checkpoint and a second estimate that fits.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 125,
-          "end_line": 139
-        },
-        {
-          "path": "packages/coding-agent/src/contracts/context-budget.ts",
-          "line": 8,
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
           "end_line": 20
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 72,
-          "end_line": 153
+          "line": 148,
+          "end_line": 193
         }
       ]
     },
@@ -181,13 +188,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 77,
-          "end_line": 152
+          "line": 208,
+          "end_line": 235
         },
         {
-          "path": "packages/coding-agent/src/context/compaction/summarizer.ts",
-          "line": 341,
-          "end_line": 400
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 276,
+          "end_line": 311
         }
       ]
     },
@@ -196,20 +203,20 @@
       "lane": "ipc",
       "col": 1,
       "type": "database",
-      "label": "Keep pending",
-      "sublabel": "pending",
+      "label": "Reject input",
+      "sublabel": "No new run",
       "width": 112,
       "explanation": "A remaining hard overflow stops admission before a new run opens. The caller can shorten the pending input or compact eligible history manually.",
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 125,
-          "end_line": 152
+          "line": 290,
+          "end_line": 311
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 182,
-          "end_line": 239
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 90,
+          "end_line": 96
         }
       ]
     },
@@ -219,12 +226,25 @@
       "col": 3,
       "type": "database",
       "label": "Pin run",
-      "sublabel": "run pin",
+      "sublabel": "Lease + profile",
       "width": 112,
-      "explanation": "The session transaction records the run, execution profile and user message and pins the source checkpoint for later replay.",
+      "explanation": "A new turn pins its checkpoint, acquires the run lease and records the lease epoch and execution profile in the transaction.",
       "sources": [
-        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 410, "end_line": 451 },
-        { "path": "src/main/ai/session/journal/checkpoints.ts", "line": 1, "end_line": 80 }
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 236,
+          "end_line": 272
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 129,
+          "end_line": 157
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 300,
+          "end_line": 325
+        }
       ]
     },
     {
@@ -237,8 +257,21 @@
       "width": 112,
       "explanation": "Tool intent and model-step identity are durable before an operation is dispatched, which makes recovery distinguish unstarted work from uncertain work.",
       "sources": [
-        { "path": "src/main/ai/session/journal/event-log.ts", "line": 1, "end_line": 100 },
-        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 }
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 148,
+          "end_line": 168
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
+        }
       ]
     },
     {
@@ -252,9 +285,21 @@
       "width": 112,
       "explanation": "After the model step is recorded, eligible calls enter the tool registry. The registry validates and authorizes the operation before emitting the execution start.",
       "sources": [
-        { "path": "packages/agent-core/src/loop/model-loop.ts", "line": 316, "end_line": 336 },
-        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 161, "end_line": 200 },
-        { "path": "packages/coding-agent/src/tools/registry.ts", "line": 228, "end_line": 244 }
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1321,
+          "end_line": 1335
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 174,
+          "end_line": 184
+        }
       ],
       "drilldowns": [
         {
@@ -274,8 +319,16 @@
       "width": 112,
       "explanation": "Recovery looks for a result for every journaled tool start. An unmatched start blocks retry of that turn because the external effect may already have happened.",
       "sources": [
-        { "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 },
-        { "path": "src/main/ai/session/journal/tool-journal.ts", "line": 81, "end_line": 111 }
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 398,
+          "end_line": 417
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 423,
+          "end_line": 445
+        }
       ]
     },
     {
@@ -288,12 +341,20 @@
       "width": 112,
       "explanation": "A final tool result is journaled before its completed trace is published. Text deltas, tool output previews and cancellation notifications can appear earlier.",
       "sources": [
-        { "path": "src/main/ai/session/sqlite-session-store.ts", "line": 452, "end_line": 481 },
-        { "path": "packages/agent-core/src/loop/tool-batch.ts", "line": 144, "end_line": 216 },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 350,
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 360,
           "end_line": 370
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 312,
+          "end_line": 337
         }
       ]
     },
@@ -306,7 +367,18 @@
       "sublabel": "inspect first",
       "width": 112,
       "explanation": "The host rejects retries of this turn while a started operation has no known result. Inspect the workspace or external service before deciding what to do next.",
-      "sources": [{ "path": "src/main/ai/session/runs.ts", "line": 245, "end_line": 267 }]
+      "sources": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 489,
+          "end_line": 497
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 410,
+          "end_line": 417
+        }
+      ]
     },
     {
       "id": "publish",
@@ -316,10 +388,18 @@
       "label": "Publish events",
       "sublabel": "events",
       "width": 112,
-      "explanation": "Main validates and sends durable turn events only to the owning renderer while the sender remains valid.",
+      "explanation": "Main coalesces turn events for the owning renderer. Losing its frame or failing delivery aborts its turns. Live deltas can precede settlement.",
       "sources": [
-        { "path": "src/main/ipc/renderer-sender-gate.ts", "line": 37, "end_line": 55 },
-        { "path": "src/main/ipc/define-channel.ts", "line": 66, "end_line": 79 }
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 72
+        },
+        {
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 40,
+          "end_line": 58
+        }
       ]
     },
     {
@@ -334,8 +414,13 @@
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 185,
-          "end_line": 245
+          "line": 205,
+          "end_line": 215
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 227,
+          "end_line": 269
         }
       ]
     },
@@ -349,9 +434,21 @@
       "width": 112,
       "explanation": "Startup marks unfinished runs as interrupted. An eligible retry later restores the pinned checkpoint and profile. Startup never reruns a tool.",
       "sources": [
-        { "path": "src/main/main.ts", "line": 56, "end_line": 81 },
-        { "path": "src/main/ai/session/runs.ts", "line": 221, "end_line": 270 },
-        { "path": "src/main/ai/session/journal/replay.ts", "line": 1, "end_line": 88 }
+        {
+          "path": "src/main/main.ts",
+          "line": 172,
+          "end_line": 187
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 423,
+          "end_line": 445
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 212,
+          "end_line": 224
+        }
       ]
     },
     {
@@ -362,10 +459,18 @@
       "label": "Drain and close",
       "sublabel": "shutdown",
       "width": 112,
-      "explanation": "On quit, main closes admission, starts bounded MCP shutdown, flushes drafts and waits for agent work before closing storage.",
+      "explanation": "On quit, main stops admission, starts MCP shutdown and drains agent work before disposing resources in reverse order.",
       "sources": [
-        { "path": "src/main/main.ts", "line": 195, "end_line": 222 },
-        { "path": "src/main/ai/mcp/servers.ts", "line": 436, "end_line": 453 }
+        {
+          "path": "src/main/main.ts",
+          "line": 365,
+          "end_line": 380
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 228,
+          "end_line": 235
+        }
       ]
     }
   ],
@@ -375,21 +480,57 @@
       "from": "subscribe",
       "to": "gate",
       "label": "startTurn",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 215
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 63,
+          "end_line": 90
+        }
+      ]
     },
     {
       "id": "admission",
       "from": "gate",
       "to": "admit",
       "label": "owner + request",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 63,
+          "end_line": 90
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 647,
+          "end_line": 669
+        }
+      ]
     },
     {
       "id": "measure",
       "from": "admit",
       "to": "budget",
       "label": "estimated input",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 647,
+          "end_line": 669
+        },
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        }
+      ]
     },
     {
       "id": "needs-compact",
@@ -397,7 +538,19 @@
       "to": "compact",
       "label": "over budget",
       "role": "branch",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 208,
+          "end_line": 235
+        }
+      ]
     },
     {
       "id": "compact-again",
@@ -405,7 +558,19 @@
       "to": "budget",
       "label": "re-measure",
       "role": "return",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 208,
+          "end_line": 235
+        },
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        }
+      ]
     },
     {
       "id": "reject",
@@ -413,35 +578,95 @@
       "to": "reject",
       "label": "still oversized",
       "role": "branch",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 208,
+          "end_line": 235
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 290,
+          "end_line": 311
+        }
+      ]
     },
     {
       "id": "fits",
       "from": "budget",
       "to": "pin",
       "label": "fits",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/protocol/src/context-budget.ts",
+          "line": 9,
+          "end_line": 20
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 236,
+          "end_line": 272
+        }
+      ]
     },
     {
       "id": "pin-intent",
       "from": "pin",
       "to": "intent",
       "label": "run handle",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 236,
+          "end_line": 272
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        }
+      ]
     },
     {
       "id": "intent-dispatch",
       "from": "intent",
       "to": "dispatch",
       "label": "durable intent",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 447,
+          "end_line": 470
+        },
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        }
+      ]
     },
     {
       "id": "dispatch-settle",
       "from": "dispatch",
       "to": "settle",
       "label": "complete result",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        }
+      ]
     },
     {
       "id": "check-unknown",
@@ -449,14 +674,38 @@
       "to": "unknown",
       "label": "recovery check",
       "role": "branch",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/registry.ts",
+          "line": 1239,
+          "end_line": 1278
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 398,
+          "end_line": 417
+        }
+      ]
     },
     {
       "id": "unknown-block",
       "from": "unknown",
       "to": "block",
       "label": "unmatched start",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 398,
+          "end_line": 417
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 489,
+          "end_line": 497
+        }
+      ]
     },
     {
       "id": "known-settle",
@@ -464,29 +713,77 @@
       "to": "settle",
       "label": "known outcome",
       "role": "return",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 398,
+          "end_line": 417
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        }
+      ]
     },
     {
       "id": "settle-publish",
       "from": "settle",
       "to": "publish",
       "label": "durable settlement",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 72
+        }
+      ]
     },
     {
       "id": "publish-display",
       "from": "publish",
       "to": "display",
       "label": "validated event",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 72
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 215
+        }
+      ]
     },
     {
-      "id": "restart-drain",
-      "from": "restart",
-      "to": "drain",
-      "label": "shutdown drain",
+      "id": "drain-restart",
+      "from": "drain",
+      "to": "restart",
+      "label": "next launch",
       "role": "branch",
-      "variant": "security"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/main/main.ts",
+          "line": 365,
+          "end_line": 380
+        },
+        {
+          "path": "src/main/main.ts",
+          "line": 172,
+          "end_line": 187
+        }
+      ]
     }
   ],
   "cards": [
@@ -494,7 +791,7 @@
       "dot": "cyan",
       "title": "Why settlement comes first",
       "items": [
-        "Tool intent is durable intent first.",
+        "The accepted step records intent. The start record marks the point just before execution.",
         "Complete tool outcomes are journaled before display publication, so replay can preserve order without guessing."
       ]
     },
@@ -511,7 +808,7 @@
       "title": "Admission is reversible",
       "items": [
         "Compaction can be attempted once before beginTurn.",
-        "A failed or oversized admission keeps the pending request and opens no run."
+        "An optional summary can fail while input still fits. A remaining hard overflow blocks the new run."
       ]
     }
   ]

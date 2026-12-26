@@ -2,12 +2,12 @@
   "id": "05-mini-harness-roadmap",
   "diagramType": "roadmap",
   "title": {
-    "en": "Mico · Implemented features and roadmap",
-    "zh": "Mico · 当前能力与演进路线"
+    "en": "Mico · Integrating a host",
+    "zh": "Mico · 接入会话宿主"
   },
   "subtitle": {
-    "en": "Read the status on each node. Working features and proposals share a phase when they address the same design problem.",
-    "zh": "每个节点标明实现状态。处理同一设计问题的现有能力和后续提案可能位于同一阶段。"
+    "en": "Choose a session setup on the left. Follow each row through the runtime to its verification boundary.",
+    "zh": "从左侧选择会话配置，沿各行查看执行路径和验证位置。"
   },
   "direction": "LR",
   "canvas": {
@@ -20,24 +20,24 @@
       "role": "harness",
       "tone": "emerald",
       "label": {
-        "en": "Phase A · Landed",
-        "zh": "阶段 A · 已落地"
+        "en": "1 · Entry points",
+        "zh": "1 · 接入方式"
       }
     },
     {
       "role": "roadmap",
       "tone": "amber",
       "label": {
-        "en": "NEXT · Near-Term Evolution",
-        "zh": "近期演进 · 隔离与可观测"
+        "en": "2 · Execution",
+        "zh": "2 · 运行路径"
       }
     },
     {
       "role": "extension",
       "tone": "violet",
       "label": {
-        "en": "HORIZON · Autonomous Frontier",
-        "zh": "远期前沿 · 自治与评测"
+        "en": "3 · Verification",
+        "zh": "3 · 验证边界"
       }
     }
   ],
@@ -45,12 +45,12 @@
     {
       "id": "grp-phase-a",
       "label": {
-        "en": "Phase A · Foundation Complete",
-        "zh": "阶段 A · 基座已落地"
+        "en": "1 · Entry points",
+        "zh": "1 · 接入方式"
       },
       "badge": {
-        "en": "LANDED",
-        "zh": "已落地"
+        "en": "INPUT",
+        "zh": "输入"
       },
       "tone": "emerald",
       "x": 36,
@@ -62,12 +62,12 @@
     {
       "id": "grp-phase-b",
       "label": {
-        "en": "Phase B · Near-Term Evolution",
-        "zh": "阶段 B · 近期演进"
+        "en": "2 · Execution",
+        "zh": "2 · 运行路径"
       },
       "badge": {
-        "en": "NEXT",
-        "zh": "下一阶段"
+        "en": "RUN",
+        "zh": "执行"
       },
       "tone": "amber",
       "x": 436,
@@ -79,62 +79,49 @@
     {
       "id": "grp-phase-c",
       "label": {
-        "en": "Phase C · Autonomous Horizon",
-        "zh": "阶段 C · 前沿探索"
+        "en": "3 · Verification",
+        "zh": "3 · 验证边界"
       },
       "badge": {
-        "en": "HORIZON",
-        "zh": "前沿地平线"
+        "en": "CHECK",
+        "zh": "检查"
       },
       "tone": "violet",
       "x": 836,
       "y": 124,
       "w": 368,
       "h": 884,
-      "dashed": true
+      "dashed": false
     }
   ],
   "nodes": [
     {
-      "id": "n-a-l0-l1",
+      "id": "n-provider",
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "LANDED · L0 + L1",
-        "zh": "已落地 · L0 + L1"
+        "en": "Provider",
+        "zh": "模型服务"
       },
       "title": {
-        "en": "Provider Substrate & Policy-Free Core",
-        "zh": "零 SDK 协议基座与无策略核心"
+        "en": "Select a provider",
+        "zh": "选择模型服务"
       },
       "subtitle": {
-        "en": "Acyclic create-provider, FauxChatProvider & AgentHistoryPort controller.",
-        "zh": "无环 create-provider、仿真 Provider 与 AgentHistoryPort 核心控制器。"
+        "en": "Inject a configured provider into a session.",
+        "zh": "把配置好的模型服务传入会话。"
       },
-      "code": "@mico/ai-providers + @mico/agent-core",
+      "code": "createChatProvider",
       "sources": [
         "packages/ai-providers/src/create-provider.ts",
-        "packages/ai-providers/src/index.ts",
-        "packages/ai-providers/src/faux-provider.ts",
-        "packages/agent-core/src/agent-controller.ts"
+        "packages/ai-providers/src/provider-registry.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts"
       ],
-      "symbols": [
-        "createChatProvider",
-        "createFauxChatProvider",
-        "AgentController",
-        "AgentHistoryPort",
-        "runModelLoop"
-      ],
+      "symbols": ["createChatProvider"],
       "invariants": {
-        "en": [
-          "Negotiates toolChoiceNone ahead of cacheControl/promptCacheKey; L1 sliding-window failure guard keeps tools + toolChoice: 'none' on cached withdrawal.",
-          "L2/L3 compose L1 AgentController via AgentHistoryPort; architecture/process-imports enforces zero Node builtins in agent-core and acyclic ai-providers."
-        ],
-        "zh": [
-          "L0 优先协商 toolChoiceNone 保前缀缓存；L1 滑动窗口捕获跨工具振荡并在缓存态以 toolChoice: 'none' 保留工具声明。",
-          "L2/L3 经 AgentHistoryPort 组合 L1 AgentController；lint 强制 agent-core 零 Node 内置依赖及 ai-providers 无环约束。"
-        ]
+        "en": ["The stream must end with a provider finish event."],
+        "zh": ["响应流必须提供结束事件。"]
       },
       "x": 52,
       "y": 172,
@@ -142,62 +129,31 @@
       "h": 148
     },
     {
-      "id": "n-a-l2",
+      "id": "n-l2",
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "LANDED · L2",
-        "zh": "已落地 · L2"
+        "en": "L2",
+        "zh": "L2"
       },
       "title": {
-        "en": "createMinimalHarness (4-Tool)",
-        "zh": "createMinimalHarness（四工具极简）"
+        "en": "Minimal session",
+        "zh": "最小会话"
       },
       "subtitle": {
-        "en": "4-tool harness, 29-ext symbol outline, log/smart-crusher & FoldContext.",
-        "zh": "四工具极简集、29 扩展名符号大纲、双压缩器与 FoldContext。"
+        "en": "Set cwd and provider. Keep approval requests closed by default.",
+        "zh": "传入 cwd 和模型服务。默认拒绝审批请求。"
       },
-      "code": "createMinimalHarness / symbol-outline / FoldContext",
+      "code": "createAgentSession",
       "sources": [
-        "packages/coding-agent/src/harness/minimal.ts",
-        "packages/coding-agent/src/tools/workspace-tools.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
-        "packages/coding-agent/src/workspace/symbol-outline.ts",
-        "packages/coding-agent/src/context/log-crusher.ts",
-        "packages/coding-agent/src/context/smart-crusher.ts",
-        "packages/coding-agent/src/tools/path-policy.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
-        "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/prompt/system-prompt.ts"
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-host.ts"
       ],
-      "symbols": [
-        "createMinimalHarness",
-        "createWorkspaceTools",
-        "createFoldContextTool",
-        "ALL_OUTLINE_EXTENSIONS",
-        "crushLogOrDiffObservation",
-        "crushStructuredJsonObservation",
-        "ToolProfile",
-        "ToolInterceptors",
-        "classifyBashCommandIntent",
-        "buildSeatbeltProfile",
-        "WorkspaceOperations",
-        "buildSystemPrompt",
-        "buildAttributedContextMessages"
-      ],
+      "symbols": ["createAgentSession"],
       "invariants": {
-        "en": [
-          "Landed: 29-extension zero-dep symbol-outline JumpTables, deterministic log-crusher (diffs/grep/logs) + smart-crusher (JSON), and model-initiated FoldContext overlays.",
-          "Minimal prompt (<600t) isolates untrusted AGENTS.md/skills in role: 'user'; NFKC protected paths, classifyBashCommandIntent, and opt-in Seatbelt/bwrap enforce defense-in-depth."
-        ],
-        "zh": [
-          "已落地：29 扩展名零依赖 symbol-outline 跳转大纲、确定性 log-crusher/smart-crusher 压缩器，以及零 LLM 额外调用的 FoldContext 折叠工具。",
-          "minimal 提示词（<600t）将不可信指引/技能隔离于 user 角色；NFKC 保护路径、Bash 意图识别与可选 Seatbelt/bwrap 构成纵深防御。"
-        ]
+        "en": ["Both tool and prompt profiles default to minimal."],
+        "zh": ["工具和提示配置均默认为 minimal。"]
       },
       "x": 52,
       "y": 338,
@@ -205,59 +161,31 @@
       "h": 148
     },
     {
-      "id": "n-a-l3",
+      "id": "n-l3",
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "LANDED · L3",
-        "zh": "已落地 · L3"
+        "en": "L3",
+        "zh": "L3"
       },
       "title": {
-        "en": "createWorkspaceHarness",
-        "zh": "createWorkspaceHarness（可扩展）"
+        "en": "Workspace session",
+        "zh": "工作区会话"
       },
       "subtitle": {
-        "en": "SessionTree, Hybrid BM25, skill lint+trust & TypeCompact compaction.",
-        "zh": "SessionTree、混合 BM25、技能 lint+trust 与 TypeCompact 压缩。"
+        "en": "Use one session factory. Select tools, guidance and skill discovery.",
+        "zh": "使用同一会话工厂，选择工具、指引与技能发现。"
       },
-      "code": "WorkspaceHarness / hybrid-bm25 / lint+trust",
+      "code": "AgentSessionOptions",
       "sources": [
-        "packages/coding-agent/src/harness/workspace.ts",
-        "packages/coding-agent/src/search/hybrid-bm25.ts",
-        "packages/coding-agent/src/skills/lint.ts",
-        "packages/coding-agent/src/skills/trust.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/extensions/builtin/frontier.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
-        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
-        "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/extensions/runner.ts",
-        "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/context/compaction/cut-point.ts"
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts"
       ],
-      "symbols": [
-        "createWorkspaceHarness",
-        "searchHybridBm25",
-        "lintSkillDocument",
-        "gradeSkillTrust",
-        "SessionTree",
-        "ExtensionRunner",
-        "generateCompactionSummary",
-        "validateCompactionSummary",
-        "classifyKnowledgeEntry",
-        "findSafeCutPoint"
-      ],
+      "symbols": ["AgentSessionOptions"],
       "invariants": {
-        "en": [
-          "Landed: multilingual Hybrid BM25 (negative-trigger splitting, CJK bigrams, abstention), 6-rule skills/lint + 4-grade skills/trust, and 5-class TypeCompact compaction with 16 CAS landmarks & validateCompactionSummary.",
-          "Adds cache-rebuild ROI gate, 3-failure circuit breaker, checkpointWorkspace/rewindWorkspace rollback, diff-first SpecCritic, ReasoningSandwich & file:line VerificationGate."
-        ],
-        "zh": [
-          "已落地：多语种混合 BM25（负向触发切分、CJK 二元组与弃权）、6 规则技能 lint 与 4 级信任评级，以及含 16 条 CAS 地标与 validateCompactionSummary 的 TypeCompact 压缩。",
-          "配套缓存重建 ROI 门禁、3 次失败熔断、checkpointWorkspace/rewindWorkspace 回滚、Diff 级 SpecCritic、ReasoningSandwich 与 file:line 校验。"
-        ]
+        "en": ["Use sessionFile for optional JSONL persistence."],
+        "zh": ["按需设置 sessionFile，保存 JSONL。"]
       },
       "x": 52,
       "y": 504,
@@ -265,65 +193,32 @@
       "h": 148
     },
     {
-      "id": "n-a-l4",
+      "id": "n-l4",
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "LANDED · L4",
-        "zh": "已落地 · L4"
+        "en": "L4",
+        "zh": "L4"
       },
       "title": {
-        "en": "4-DB MVCC, Bi-Temporal & MCP",
-        "zh": "四库 MVCC、双时态记忆与 MCP"
+        "en": "Desktop turn",
+        "zh": "桌面回合"
       },
       "subtitle": {
-        "en": "4 WAL DBs (CAS+FTS5), bi-temporal memory, PlanFence v2 & MCP firewall.",
-        "zh": "四 WAL 库（CAS+FTS5）、双时态记忆、PlanFence v2 与 MCP 防火墙。"
+        "en": "Pass the window owner and the validated request into the agent.",
+        "zh": "将窗口归属和已校验的请求交给智能体。"
       },
-      "code": "sessions/memory/catalog/providers DBs + McpServers",
+      "code": "SessionHost",
       "sources": [
-        "packages/coding-agent/src/runtime/coding-agent.ts",
-        "packages/coding-agent/src/tools/task-progress-tool.ts",
-        "packages/coding-agent/src/tools/mcp-tools.ts",
         "src/main/ai/session/session-host.ts",
-        "src/main/ai/session/sqlite-session-store.ts",
-        "src/main/data/sessions/migrations.ts",
-        "src/main/data/cas-blob-store.ts",
-        "src/main/data/mvcc.ts",
-        "src/main/data/memory/database.ts",
-        "src/main/data/memory/migrations.ts",
-        "src/main/ai/memory/memories.ts",
-        "src/main/data/catalog/database.ts",
-        "src/main/data/catalog/catalog-store.ts",
-        "src/main/data/providers/database.ts",
-        "src/main/ai/mcp/servers.ts",
-        "src/main/ipc/renderer-sender-gate.ts",
-        "src/main/ai/memory/recall.ts"
+        "src/main/ipc/handlers/chat.ts",
+        "src/main/ipc/define-channel.ts"
       ],
-      "symbols": [
-        "CodingAgent",
-        "SessionHost",
-        "CasBlobStore",
-        "SessionLeaseManager",
-        "MemoryDatabase",
-        "Memories",
-        "CatalogStore",
-        "McpServers",
-        "presentMcpCallOutput",
-        "findStaleTaskDependencies",
-        "RendererSenderGate",
-        "selectRecallRecords"
-      ],
+      "symbols": ["SessionHost"],
       "invariants": {
-        "en": [
-          "Landed: 4 SQLite WAL DBs (sessions.db, memory.db, catalog.db, providers.db) with MVCC leases, gzip CAS blobs + FTS5, and bi-temporal memory (asOf/rollback + TypeRetrieve guardrail pinning).",
-          "Landed: MCP 60s warm-TTL vs forced destructive revalidation, outbound Presenter firewall redaction, Lethal Trifecta guard, and PlanFence v2 symbol + memory dependency staleness."
-        ],
-        "zh": [
-          "已落地：4 个 SQLite WAL 库（sessions/memory/catalog/providers.db）配备 MVCC 租约、gzip CAS + FTS5，以及支持 asOf/rollback 与硬约束钉住的双时态记忆库。",
-          "已落地：MCP 60s 热 TTL 与破坏性全量复验、出站 Presenter 防火墙脱敏、Lethal Trifecta 护栏及 PlanFence v2 符号与记忆依赖过期检测。"
-        ]
+        "en": ["The requesting window owns approval decisions."],
+        "zh": ["发起请求的窗口持有审批权。"]
       },
       "x": 52,
       "y": 670,
@@ -331,63 +226,28 @@
       "h": 148
     },
     {
-      "id": "n-a-l5",
+      "id": "n-l5",
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "LANDED · L5",
-        "zh": "已落地 · L5"
+        "en": "L5",
+        "zh": "L5"
       },
       "title": {
-        "en": "12 TLA+ Models, Offline & A/B Eval",
-        "zh": "12 个 TLA+ 模型与离线/AB 评测"
+        "en": "Evaluation fixture",
+        "zh": "评测夹具"
       },
       "subtitle": {
-        "en": "12 TLA+ specs, 5-trial offline eval, 23 paired A/B scenarios & 5 live probes.",
-        "zh": "12 个 TLA+ 规约、5 项离线评测、23 个配对 A/B 场景与 5 个在线探针。"
+        "en": "Isolate the workspace and script a model response.",
+        "zh": "隔离工作区并编排模型响应。"
       },
-      "code": "12 TLA+ / context-offline / pnpm eval",
-      "sources": [
-        "packages/coding-agent/src/harness/test.ts",
-        "scripts/eval/context-offline.mjs",
-        "scripts/eval/context-live.mjs",
-        "scripts/eval/run.mjs",
-        "packages/coding-agent/src/eval/runner.ts",
-        "packages/coding-agent/src/eval/grader.ts",
-        "packages/coding-agent/src/eval/statistics.ts",
-        "src/main/ai/memory/models/MemoryStoreMvcc.tla",
-        "src/main/ai/mcp/models/McpCallRevalidation.tla",
-        "src/main/ai/session/models/ApprovalSenderLifecycle.tla",
-        "packages/coding-agent/models/DurableJournal.tla",
-        "packages/coding-agent/models/CompactionTurnAdmission.tla",
-        "packages/coding-agent/models/SessionTree.tla",
-        "packages/coding-agent/models/FileMutationQueue.tla",
-        "packages/coding-agent/models/FollowUpQueue.tla",
-        "packages/coding-agent/models/SteeringQueue.tla",
-        "packages/coding-agent/models/DelegateResearch.tla",
-        "packages/agent-core/models/ModelStepRetry.tla",
-        "packages/agent-core/models/RepeatedToolFailures.tla"
-      ],
-      "symbols": [
-        "createTestHarness",
-        "runContextOffline",
-        "runContextLive",
-        "runPairedEvalSuite",
-        "exactMcNemarTest",
-        "MemoryStoreMvcc",
-        "McpCallRevalidation",
-        "ApprovalSenderLifecycle"
-      ],
+      "code": "createTestHarness",
+      "sources": ["packages/eval/src/test-harness.ts", "packages/eval/src/index.ts"],
+      "symbols": ["createTestHarness"],
       "invariants": {
-        "en": [
-          "Landed: 12 formal TLA+ models (including MemoryStoreMvcc.tla, McpCallRevalidation.tla, ApprovalSenderLifecycle.tla) verify concurrency, MVCC & crash invariants.",
-          "Landed: 5-trial zero-network offline suite (context-offline.mjs), 23 paired A/B coding scenarios with hidden checks + McNemar stats, and 5 live context probes."
-        ],
-        "zh": [
-          "已落地：12 个形式化 TLA+ 模型（含 MemoryStoreMvcc.tla、McpCallRevalidation.tla、ApprovalSenderLifecycle.tla）校验并发、MVCC 与崩溃不变量。",
-          "已落地：5 项零网络离线套件（context-offline.mjs）、23 个含隐藏检查与 McNemar 统计的配对 A/B 场景及 5 个真实模型探针。"
-        ]
+        "en": ["Use cleanup() to dispose of the session and temporary files."],
+        "zh": ["使用 cleanup() 释放会话与临时文件。"]
       },
       "x": 52,
       "y": 836,
@@ -395,47 +255,31 @@
       "h": 148
     },
     {
-      "id": "n-b-vfs",
+      "id": "n-policy",
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
       "badge": {
-        "en": "NEXT · Isolation",
-        "zh": "近期 · 沙箱解耦"
+        "en": "Policy",
+        "zh": "权限"
       },
       "title": {
-        "en": "Virtual / Sandboxed WorkspaceOps",
-        "zh": "虚拟化与沙箱 WorkspaceOperations"
+        "en": "Check authority",
+        "zh": "检查授权"
       },
       "subtitle": {
-        "en": "Optional Seatbelt and bwrap today. Virtual paths remain planned.",
-        "zh": "已支持可选 Seatbelt 与 bwrap。虚拟路径仍在规划中。"
+        "en": "The registry prepares a call before applying permission policy.",
+        "zh": "注册表准备工具调用，再应用权限策略。"
       },
-      "code": "Seam: path-policy.ts + operations/",
+      "code": "authorizeTool",
       "sources": [
-        "packages/coding-agent/src/tools/path-policy.ts",
-        "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
-        "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
-        "packages/coding-agent/src/tools/operations/types.ts"
+        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/governance/policy/evaluator.ts"
       ],
-      "symbols": [
-        "resolveWorkspacePath",
-        "WorkspaceOperations",
-        "buildSeatbeltProfile",
-        "withFileMutationQueue"
-      ],
+      "symbols": ["authorizeTool"],
       "invariants": {
-        "en": [
-          "Shell sandboxing is opt-in. The auto selector can fall back to no sandbox on unsupported hosts.",
-          "Virtual paths must preserve post-approval identity checks before they can replace local path resolution."
-        ],
-        "zh": [
-          "Shell 沙箱需主动启用。宿主不支持时，自动选择可能退回无沙箱模式。",
-          "虚拟路径必须保留审批后的身份复验，才能取代本地路径解析。"
-        ]
+        "en": ["A denied action has no execution start."],
+        "zh": ["被拒绝的操作不产生执行启动记录。"]
       },
       "x": 452,
       "y": 172,
@@ -443,41 +287,32 @@
       "h": 186
     },
     {
-      "id": "n-b-desktop-tree",
+      "id": "n-history",
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
       "badge": {
-        "en": "NEXT · Desktop UX",
-        "zh": "近期 · 桌面交互"
+        "en": "History",
+        "zh": "历史"
       },
       "title": {
-        "en": "Opt-In Mid-Turn Compact & Tree UI",
-        "zh": "桌面步间压缩与会话树分支 UI"
+        "en": "Choose a branch",
+        "zh": "选择分支"
       },
       "subtitle": {
-        "en": "MVCC session_branches & context_folds landed in DB; desktop tree UI & mid-compact remain.",
-        "zh": "sessions.db 已落地分支与折叠表；桌面会话树交互 UI 与步间压缩仍待开放。"
+        "en": "In-memory sessions retain the active leaf and optional JSONL history.",
+        "zh": "内存会话记录当前叶节点，可选用 JSONL 历史。"
       },
-      "code": "Seam: session-tree.ts + sessions/migrations.ts",
+      "code": "SessionTree",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/runtime/turn/executor.ts",
-        "packages/coding-agent/src/runtime/turn/settlement.ts",
-        "packages/coding-agent/src/runtime/session-runtime.ts",
-        "src/main/data/sessions/migrations.ts",
-        "src/main/ai/session/sqlite-session-store.ts"
+        "packages/coding-agent/src/session/memory-session-store.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts"
       ],
-      "symbols": ["SessionTree", "TurnExecutor", "SqliteSessionStore", "sessionMigrations"],
+      "symbols": ["SessionTree"],
       "invariants": {
-        "en": [
-          "Schema ready: sessions.db already models session_branches and context_folds under 0001_mvcc_session_store.",
-          "Next: expose interactive branch navigation, bookmarks, and opt-in desktop mid-turn cut-point compaction over typed IPC."
-        ],
-        "zh": [
-          "存储就绪：sessions.db 已在 0001_mvcc_session_store 中建好 session_branches 与 context_folds 表。",
-          "下一步：经类型化 IPC 开放交互式分支切换、书签导航与桌面按需步间安全压缩。"
-        ]
+        "en": ["Changing the active branch selects a different replay prefix."],
+        "zh": ["切换分支会改变重放前缀。"]
       },
       "x": 452,
       "y": 382,
@@ -485,49 +320,32 @@
       "h": 186
     },
     {
-      "id": "n-b-telemetry",
+      "id": "n-journal",
       "group": "grp-phase-b",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "LANDED · Observability",
-        "zh": "已落地 · 显式观测"
+        "en": "Journal",
+        "zh": "日志"
       },
       "title": {
-        "en": "Telemetry, 8-Bucket EMA & Folding",
-        "zh": "显式遥测、8 桶 EMA 与上下文折叠"
+        "en": "Record a run",
+        "zh": "记录运行"
       },
       "subtitle": {
-        "en": "Zero-ALS TelemetryContext, EMA [0.6, 1.8], 8-bucket breakdown & Stage 1–4 pressure.",
-        "zh": "零 ALS 遥测、EMA [0.6, 1.8]、8 桶归因与四阶段上下文压缩折叠已落地。"
+        "en": "A desktop handle journals steps, starts and settlements.",
+        "zh": "桌面运行句柄记录模型步骤、工具启动和结算。"
       },
-      "code": "telemetry.ts / context-estimator.ts / provider-input.ts",
+      "code": "SqliteSessionStore",
       "sources": [
-        "packages/agent-core/src/telemetry.ts",
-        "packages/agent-core/src/loop/model-loop.ts",
-        "packages/coding-agent/src/harness/controller.ts",
-        "packages/coding-agent/src/context/context-estimator.ts",
-        "packages/coding-agent/src/contracts/context-measurement.ts",
-        "packages/coding-agent/src/context/provider-input.ts",
-        "packages/coding-agent/src/context/replay-anchors.ts"
+        "src/main/ai/session/sqlite-session-store.ts",
+        "src/main/ai/session/stores/turn-handle.ts",
+        "src/main/ai/session/journal/tool-journal.ts"
       ],
-      "symbols": [
-        "TelemetryContext",
-        "createTelemetryCollector",
-        "updateTokenCalibration",
-        "measureContextBreakdown",
-        "snipSupersededExplorations",
-        "ReplayAnchors"
-      ],
+      "symbols": ["SqliteSessionStore"],
       "invariants": {
-        "en": [
-          "Landed: @mico/agent-core stays 100% Node-free with explicit TelemetryContext spans and null-safe usage accounting.",
-          "Landed: [0.6, 1.8] EMA calibration, exact 8-bucket ContextTokenBreakdown, Stage 3 snip, FoldContext overlays & ReplayAnchors hygiene."
-        ],
-        "zh": [
-          "已落地：显式传递 TelemetryContext，@mico/agent-core 保持 100% 零 Node 内置依赖且缺失用量保持 null ≠ 0。",
-          "已落地：[0.6, 1.8] EMA 校准、精确 8 桶归因、阶段 3 剪裁、FoldContext 折叠与 ReplayAnchors 锚点清洗。"
-        ]
+        "en": ["A final tool result must be durable before publication."],
+        "zh": ["最终工具结果须先持久化再发布。"]
       },
       "x": 452,
       "y": 592,
@@ -535,37 +353,32 @@
       "h": 186
     },
     {
-      "id": "n-b-subagent",
+      "id": "n-trials",
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
       "badge": {
-        "en": "NEXT · Delegation",
-        "zh": "近期 · 通用子代理"
+        "en": "Trials",
+        "zh": "试验"
       },
       "title": {
-        "en": "Programmable Subagent Runner",
-        "zh": "通用可编程 Subagent Runner"
+        "en": "Exercise the same loop",
+        "zh": "运行同一循环"
       },
       "subtitle": {
-        "en": "Generalize bounded worker runner with custom prompt, tool profile & model beyond DelegateResearch.",
-        "zh": "超越只读 DelegateResearch，抽象支持自定义提示词、工具子集、模型与预算上限的通用子代理。"
+        "en": "The isolated test helper chooses automatic approval and a faux provider.",
+        "zh": "隔离的测试助手选择自动批准和脚本化模型。"
       },
-      "code": "Seam: delegate-research-tool.ts + minimal.ts",
+      "code": "createAgentSession",
       "sources": [
-        "packages/coding-agent/src/tools/delegate-research-tool.ts",
-        "packages/coding-agent/src/harness/minimal.ts"
+        "packages/eval/src/test-harness.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-host.ts"
       ],
-      "symbols": ["createMinimalHarness", "ToolRegistry", "withActiveTools"],
+      "symbols": ["createAgentSession"],
       "invariants": {
-        "en": [
-          "Target: compose subagents directly on createMinimalHarness + narrowed ToolRegistry.",
-          "Retains hard step, tool-call, input-token, byte-volume & timeout ceilings."
-        ],
-        "zh": [
-          "演进目标：直接复用 createMinimalHarness 与 withActiveTools 裁剪注册表构建子代理。",
-          "保持硬性步数、调用次数、输入 Token、输出字节与超时上限。"
-        ]
+        "en": ["Keep automatic approval inside a controlled fixture."],
+        "zh": ["自动批准仅用于受控夹具。"]
       },
       "x": 452,
       "y": 802,
@@ -573,41 +386,32 @@
       "h": 186
     },
     {
-      "id": "n-c-worktree",
+      "id": "n-tools",
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "HORIZON · Multi-Agent",
-        "zh": "前沿 · 隔离写 Worker"
+        "en": "Tools",
+        "zh": "工具"
       },
       "title": {
-        "en": "Worktree-Isolated Writable Workers",
-        "zh": "Worktree 隔离可写子代理"
+        "en": "Check a denial",
+        "zh": "检查拒绝结果"
       },
       "subtitle": {
-        "en": "Per-worker git worktrees + git merge-tree --write-tree conflict probing & patch gates.",
-        "zh": "独立 git worktree、git merge-tree 内存冲突探测与可审阅 Patch 审批门禁。"
+        "en": "Inspect the recorded result and verify the target remains unchanged.",
+        "zh": "检查记录的结果，并核对目标未改变。"
       },
-      "code": "Builds on: Virtual WorkspaceOps + authorizeTool",
+      "code": "prepareToolBatch",
       "sources": [
-        "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
-        "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/tools/permissions.ts",
-        "packages/coding-agent/src/tools/filesystem/edit-diff.ts"
+        "packages/agent-core/src/loop/tool-batch.ts",
+        "packages/coding-agent/src/governance/policy/evaluator.ts",
+        "packages/coding-agent/src/tools/registry.ts"
       ],
-      "symbols": ["WorkspaceOperations", "authorizeTool", "generateWindowedDiff"],
+      "symbols": ["prepareToolBatch"],
       "invariants": {
-        "en": [
-          "Harness & secrets stay outside sandbox; git merge-tree --write-tree probes conflicts in-memory.",
-          "Must beat single-agent control in paired A/B evals before enabling parallel write fleets."
-        ],
-        "zh": [
-          "编排器与凭据常驻沙箱外，以 git merge-tree --write-tree 实现零修改内存冲突检测。",
-          "落地前须在配对 A/B 评测中相对单代理对照组证明净收益高于多代理成本税。"
-        ]
+        "en": ["An error result can exist without a tool start."],
+        "zh": ["没有启动记录的工具也可能有错误结果。"]
       },
       "x": 852,
       "y": 172,
@@ -615,40 +419,31 @@
       "h": 186
     },
     {
-      "id": "n-c-memory",
+      "id": "n-replay",
       "group": "grp-phase-c",
       "role": "storage",
       "tone": "violet",
       "badge": {
-        "en": "HORIZON · Vector Memory",
-        "zh": "前沿 · 向量记忆整合"
+        "en": "Replay",
+        "zh": "重放"
       },
       "title": {
-        "en": "Vector Recall & Async Consolidation",
-        "zh": "向量语义检索与后台记忆整合"
+        "en": "Verify tree integrity",
+        "zh": "验证树的完整性"
       },
       "subtitle": {
-        "en": "Evaluate optional embeddings & background consolidation atop landed MVCC + Hybrid BM25.",
-        "zh": "在已落地的双时态 MVCC 与混合 BM25 基线上，评估可选向量检索与后台整合。"
+        "en": "Check parents, branch selection and rollback after a rejected write.",
+        "zh": "检查父节点、分支选择和写入失败后的回滚。"
       },
-      "code": "Builds on: memory.db MVCC + hybrid-bm25.ts",
+      "code": "SessionTree",
       "sources": [
-        "src/main/data/memory/database.ts",
-        "src/main/ai/memory/memories.ts",
-        "src/main/ai/memory/recall.ts",
-        "packages/coding-agent/src/search/hybrid-bm25.ts",
-        "packages/coding-agent/src/memory/schema.ts"
+        "packages/coding-agent/src/session/session-tree.ts",
+        "packages/coding-agent/models/SessionTree.tla"
       ],
-      "symbols": ["MemoryDatabase", "Memories", "selectRecallRecords", "searchHybridBm25"],
+      "symbols": ["SessionTree"],
       "invariants": {
-        "en": [
-          "Baseline landed: bi-temporal MVCC memory.db (asOf/rollback), FTS5, Hybrid BM25, and TypeRetrieve guardrail pinning.",
-          "Open frontier: evaluate local embeddings & async cross-session consolidation on paraphrases/drift while keeping writes under approval."
-        ],
-        "zh": [
-          "基线已落地：双时态 MVCC memory.db（asOf/rollback）、FTS5、混合 BM25 与 TypeRetrieve 硬约束钉住。",
-          "前沿方向：在同义改写、过期证据与项目隔离基准上验证本地向量检索与后台整合，写入仍须显式审批。"
-        ]
+        "en": ["Exercise JSONL decoding separately from the finite model."],
+        "zh": ["JSONL 解析需要在有限状态模型之外单独验证。"]
       },
       "x": 852,
       "y": 382,
@@ -656,47 +451,32 @@
       "h": 186
     },
     {
-      "id": "n-c-evals",
+      "id": "n-recovery",
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "HORIZON · Continuous Eval",
-        "zh": "前沿 · 持续评测回归"
+        "en": "Recovery",
+        "zh": "恢复"
       },
       "title": {
-        "en": "CI Live Gates & TLA+ Trace Replay",
-        "zh": "持续在线回归与 TLA+ 轨迹对账"
+        "en": "Inspect missing outcomes",
+        "zh": "检查未决结果"
       },
       "subtitle": {
-        "en": "Automate cross-model live drift gates & TLA+ trace conformance atop landed L5 evals.",
-        "zh": "在已落地的 12 TLA+ 与 23 场景评测之上，扩展跨模型漂移门禁与轨迹一致性校验。"
+        "en": "A started tool with no settlement blocks retry of the affected turn.",
+        "zh": "已启动但未结算的工具会阻止原回合重试。"
       },
-      "code": "Builds on: 12 TLA+ + @mico/coding-agent/eval",
+      "code": "recoverInterruptedRuns",
       "sources": [
-        "packages/coding-agent/src/eval/runner.ts",
-        "packages/coding-agent/src/eval/grader.ts",
-        "packages/coding-agent/src/eval/statistics.ts",
-        "scripts/eval/run.mjs",
-        "scripts/eval/context-live.mjs",
-        "packages/coding-agent/src/eval/trial-execution.ts"
+        "src/main/ai/session/runs.ts",
+        "src/main/ai/session/journal/tool-journal.ts",
+        "src/main/ai/session/tool-recovery.ts"
       ],
-      "symbols": [
-        "runPairedEvalSuite",
-        "gradeScenarioWorkspace",
-        "exactMcNemarTest",
-        "runContextLive",
-        "executeTrial"
-      ],
+      "symbols": ["recoverInterruptedRuns"],
       "invariants": {
-        "en": [
-          "Baseline landed in Phase A: 12 TLA+ models, 5-trial offline eval, 23 paired A/B coding scenarios & 5 live context probes.",
-          "Open frontier: scheduled multi-provider benchmark tracking, automated regression budgets, and runtime-event-to-TLA+ trace validation."
-        ],
-        "zh": [
-          "阶段 A 基线已落地：12 个 TLA+ 模型、5 项离线评测、23 个配对 A/B 编码场景与 5 个在线探针。",
-          "前沿方向：周期性多厂商模型漂移基线追踪、自动回归预算门禁与运行时事件流对 TLA+ 规约轨迹一致性校验。"
-        ]
+        "en": ["Check the external state before deciding how to proceed."],
+        "zh": ["先核对外部状态，再决定如何继续。"]
       },
       "x": 852,
       "y": 592,
@@ -704,45 +484,32 @@
       "h": 186
     },
     {
-      "id": "n-c-parked",
+      "id": "n-evidence",
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "HORIZON · Autonomy",
-        "zh": "前沿 · 长程任务"
+        "en": "Evidence",
+        "zh": "证据"
       },
       "title": {
-        "en": "Durable Parked Tasks & Schedulers",
-        "zh": "持久化挂起任务与可恢复调度"
+        "en": "Run local checks",
+        "zh": "执行本地检查"
       },
       "subtitle": {
-        "en": "Add background resumption & target reconciliation atop MVCC leases & PlanFence v2.",
-        "zh": "基于已落地的 MVCC 租约、tool_ledger 与 PlanFence v2，扩展后台挂起恢复与对账。"
+        "en": "Select an explicit offline suite. Compare the report with the expected outcome.",
+        "zh": "显式选择离线套件，对照预期检查报告。"
       },
-      "code": "Builds on: sessions.db MVCC + PlanFence v2",
+      "code": "pnpm eval --suite context-offline",
       "sources": [
-        "src/main/data/sessions/migrations.ts",
-        "src/main/data/mvcc.ts",
-        "src/main/ai/session/sqlite-session-store.ts",
-        "packages/coding-agent/src/tools/task-progress-tool.ts",
-        "packages/coding-agent/src/session/jsonl-session-store.ts"
+        "scripts/eval/run.mjs",
+        "scripts/eval/context-offline.mjs",
+        "packages/eval/src/index.ts"
       ],
-      "symbols": [
-        "SessionLeaseManager",
-        "SqliteSessionStore",
-        "RECORD_TASK_PROGRESS",
-        "JsonlSessionStore"
-      ],
+      "symbols": ["runContextOffline"],
       "invariants": {
-        "en": [
-          "Baseline landed: MVCC session_leases, tool_ledger unknown-outcome reconciliation states & PlanFence v2 dependencies.",
-          "Open frontier: background parked-task scheduler with idempotency reconciliation, restart-safe hard budgets & explicit re-authorization."
-        ],
-        "zh": [
-          "基线已落地：MVCC session_leases 租约、tool_ledger 未知副作用对账状态与 PlanFence v2 依赖指纹。",
-          "前沿方向：后台挂起任务调度器、幂等目标态对账、跨重启硬预算与显式重新授权门禁。"
-        ]
+        "en": ["Leaving out the suite selects a billable baseline."],
+        "zh": ["省略套件名会选中收费基线。"]
       },
       "x": 852,
       "y": 802,
@@ -753,8 +520,8 @@
   "edges": [
     {
       "id": "e1-l2-vfs",
-      "from": "n-a-l2",
-      "to": "n-b-vfs",
+      "from": "n-l2",
+      "to": "n-policy",
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
@@ -763,8 +530,8 @@
     },
     {
       "id": "e2-l3-tree",
-      "from": "n-a-l3",
-      "to": "n-b-desktop-tree",
+      "from": "n-l3",
+      "to": "n-history",
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
@@ -773,8 +540,8 @@
     },
     {
       "id": "e3-l4-tel",
-      "from": "n-a-l4",
-      "to": "n-b-telemetry",
+      "from": "n-l4",
+      "to": "n-journal",
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
@@ -783,8 +550,8 @@
     },
     {
       "id": "e4-l5-sub",
-      "from": "n-a-l5",
-      "to": "n-b-subagent",
+      "from": "n-l5",
+      "to": "n-trials",
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",
@@ -793,8 +560,8 @@
     },
     {
       "id": "e5-vfs-wt",
-      "from": "n-b-vfs",
-      "to": "n-c-worktree",
+      "from": "n-policy",
+      "to": "n-tools",
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",
@@ -802,8 +569,8 @@
     },
     {
       "id": "e6-tree-mem",
-      "from": "n-b-desktop-tree",
-      "to": "n-c-memory",
+      "from": "n-history",
+      "to": "n-replay",
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",
@@ -811,8 +578,8 @@
     },
     {
       "id": "e7-tel-eval",
-      "from": "n-b-telemetry",
-      "to": "n-c-evals",
+      "from": "n-journal",
+      "to": "n-recovery",
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",
@@ -820,8 +587,8 @@
     },
     {
       "id": "e8-sub-parked",
-      "from": "n-b-subagent",
-      "to": "n-c-parked",
+      "from": "n-trials",
+      "to": "n-evidence",
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",

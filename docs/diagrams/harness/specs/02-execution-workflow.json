@@ -157,7 +157,7 @@
         "packages/coding-agent/src/skills/lint.ts",
         "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/session/session-store.ts",
-        "packages/coding-agent/src/contracts/context-budget.ts"
+        "packages/protocol/src/context-budget.ts"
       ],
       "symbols": [
         "TurnExecutor",
@@ -294,9 +294,8 @@
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
-        "packages/coding-agent/src/harness/active-tools.ts",
-        "packages/coding-agent/src/tools/execution/interceptors.ts",
-        "packages/coding-agent/src/tools/registry.ts"
+        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/execution/interceptors.ts"
       ],
       "symbols": [
         "ExtensionRunner",
@@ -379,9 +378,9 @@
       },
       "code": "authorizeTool / Lethal Trifecta / McpServers",
       "sources": [
-        "packages/coding-agent/src/tools/path-policy.ts",
+        "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/coding-agent/src/tools/permissions.ts",
+        "packages/coding-agent/src/governance/policy/evaluator.ts",
         "packages/coding-agent/src/runtime/turn/context.ts",
         "packages/coding-agent/src/runtime/session-runtime.ts",
         "src/main/ai/session/approvals.ts",
@@ -596,20 +595,16 @@
       },
       "code": "getSteering() -> { texts, apply() }",
       "sources": [
+        "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/agent-core/src/loop/model-loop.ts",
-        "packages/agent-core/src/agent-controller.ts",
         "src/main/ai/session/journal/steering.ts"
       ],
-      "symbols": ["getSteering", "SessionSteering", "SteeringReceipt", "QueueMode"],
+      "symbols": ["getSteering", "steerTurn"],
       "invariants": {
         "en": [
-          "Snapshot-then-apply ensures retried failed requests never lose queued steering.",
-          "Supports 'all' batch drain or 'one-at-a-time' pacing."
+          "The executor snapshots pending steering through the turn handle. Applying that snapshot leaves later arrivals for a subsequent step."
         ],
-        "zh": [
-          "先快照后提交确保瞬态重试时不会丢失用户转向指令。",
-          "支持一次性合并注入或逐条推进两种队列模式。"
-        ]
+        "zh": ["执行器通过回合句柄对待处理的更正取快照，应用时为后续步骤保留之后到达的更正。"]
       },
       "x": 82,
       "y": 900,
@@ -635,16 +630,9 @@
       },
       "code": "prepareNextStep / FoldContext / runAfterModelStep",
       "sources": [
-        "packages/agent-core/src/loop/model-loop.ts",
-        "packages/coding-agent/src/harness/controller.ts",
-        "packages/coding-agent/src/harness/compaction.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
-        "packages/coding-agent/src/context/provider-input.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/extensions/builtin/frontier.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-gate.ts",
-        "packages/coding-agent/src/extensions/builtin/spec-critic.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts"
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+        "packages/coding-agent/src/runtime/compaction/automatic.ts"
       ],
       "symbols": [
         "prepareNextStep",
@@ -657,13 +645,9 @@
       ],
       "invariants": {
         "en": [
-          "FoldContext collapses completed exploration spans into <=2048-char gists with zero extra LLM calls and zero durable history mutation; raw outputs remain reachable via ReadToolResult.",
-          "L3 workspace harness can compact at a safe cut between steps; L4 checks budget before dispatch; onAfterModelStep drives VerificationGate & diff-first SpecCritic."
+          "The shared executor checks the projected budget between steps. Unresolved tool outcomes and an open compaction breaker prevent mid-turn summarization."
         ],
-        "zh": [
-          "FoldContext 将已完成探索片段折叠为 <=2048 字符摘要（零额外 LLM 调用、不修改持久历史），原始观测仍可通过 ReadToolResult 取回。",
-          "L3 可按安全切点步间压缩；L4 发送前复检预算；onAfterModelStep 驱动含 file:line 校验的 VerificationGate 与 Diff 级 SpecCritic。"
-        ]
+        "zh": ["共用执行器在步骤间检查预算。工具结果未决或压缩熔断器开启时跳过回合内摘要。"]
       },
       "x": 468,
       "y": 900,
@@ -689,7 +673,7 @@
       },
       "code": "FollowUpQueue / SessionFollowUps",
       "sources": [
-        "packages/agent-core/src/agent-controller.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/presentation/display.ts",
         "packages/coding-agent/src/presentation/tool-trace-presentation.ts",
         "packages/coding-agent/src/extensions/runner.ts",

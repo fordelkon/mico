@@ -8,8 +8,8 @@
     "quality_profile": "showcase",
     "parentHref": "mico-architecture.zh-CN.html",
     "repository": {
-      "url": "https://github.com/fordelkon/mico.git",
-      "revision": "7fe934da414928cefabdb131c775653358641d79"
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
     },
     "legend": {
       "mode": "hidden"
@@ -100,23 +100,23 @@
       "col": 0,
       "type": "frontend",
       "label": "先监听再发送",
-      "sublabel": "window.api.chat",
-      "explanation": "ElectronChatTransport 先注册 onTurnEvent，再通过预加载接口调用 startTurn。新请求包含会话 ID、请求 ID、最新用户消息、思考强度和权限模式。",
+      "sublabel": "@renderer/api",
+      "explanation": "传输层先订阅事件，回合通过请求 ID 和会话 ID 关联所选模型与权限设置。",
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 185,
-          "end_line": 186
+          "line": 205,
+          "end_line": 215
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 268,
-          "end_line": 297
+          "line": 320,
+          "end_line": 325
         },
         {
-          "path": "src/preload/desktop-api.ts",
-          "line": 43,
-          "end_line": 69
+          "path": "src/renderer/api/desktop-client.ts",
+          "line": 13,
+          "end_line": 30
         }
       ],
       "width": 144
@@ -128,22 +128,22 @@
       "type": "security",
       "label": "核实发送方",
       "sublabel": "主框架、URL 与输入",
-      "explanation": "主进程检查请求是否来自可信的主框架，并校验请求内容。IPC 处理器从发送方取得所属窗口 ID，绑定事件回调，再通过 SessionHost.agent 启动本轮对话。",
+      "explanation": "主进程校验发送方与参数。处理器先挂接子智能体事件，再接入回合流并将窗口归属传给 SessionHost.agent。",
       "sources": [
         {
-          "path": "src/main/ipc/register.ts",
-          "line": 134,
-          "end_line": 159
-        },
-        {
           "path": "src/main/ipc/define-channel.ts",
-          "line": 45,
-          "end_line": 58
+          "line": 63,
+          "end_line": 90
         },
         {
-          "path": "src/main/ipc/register.ts",
-          "line": 208,
-          "end_line": 226
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 72
         }
       ],
       "width": 144
@@ -159,18 +159,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 120,
-          "end_line": 147
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 193,
-          "end_line": 242
+          "line": 647,
+          "end_line": 669
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 64,
-          "end_line": 153
+          "line": 276,
+          "end_line": 311
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 212,
+          "end_line": 224
         }
       ],
       "width": 144,
@@ -189,22 +189,22 @@
       "type": "database",
       "label": "创建运行记录",
       "sublabel": "beginTurn",
-      "explanation": "同一事务记录用户消息、本次运行和执行配置，固定检查点。若消息来自队列，还会移除匹配的队首项。存储层在提交前检查历史重放。",
+      "explanation": "存储层固定检查点，获取租约，记录执行配置并返回本次运行的句柄。",
       "sources": [
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 410,
-          "end_line": 451
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 690,
+          "end_line": 719
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 300,
+          "end_line": 325
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 84,
-          "end_line": 112
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 162,
-          "end_line": 183
+          "line": 236,
+          "end_line": 272
         }
       ],
       "width": 144
@@ -227,19 +227,19 @@
       ],
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 639,
-          "end_line": 668
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 326,
-          "end_line": 366
+          "line": 528,
+          "end_line": 533
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 293,
-          "end_line": 338
+          "line": 425,
+          "end_line": 456
         }
       ],
       "width": 144
@@ -254,19 +254,14 @@
       "explanation": "模型循环先把响应写入日志，再准备批量工具调用。若没有工具调用、用户纠正或其他继续执行的理由，循环返回，代理完成本次回复。",
       "sources": [
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 462,
-          "end_line": 465
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 457,
+          "end_line": 470
         },
         {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 324,
-          "end_line": 350
-        },
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 360,
-          "end_line": 395
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 356,
+          "end_line": 370
         }
       ],
       "width": 144
@@ -289,18 +284,18 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 155,
-          "end_line": 210
+          "line": 195,
+          "end_line": 230
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 231,
-          "end_line": 251
+          "line": 253,
+          "end_line": 282
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 466,
-          "end_line": 475
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 360,
+          "end_line": 370
         }
       ],
       "width": 144
@@ -316,18 +311,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 64,
-          "end_line": 70
+          "line": 63,
+          "end_line": 69
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 480,
-          "end_line": 481
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 393,
+          "end_line": 399
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 186,
-          "end_line": 220
+          "line": 387,
+          "end_line": 409
         }
       ],
       "width": 144
@@ -342,19 +337,14 @@
       "explanation": "代理完成扩展清理，发送完成元数据并发布 finish 事件。清理期间迟到的取消信号无法撤销已完成的运行。",
       "sources": [
         {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 67,
+          "end_line": 75
+        },
+        {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 393,
-          "end_line": 401
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 64,
-          "end_line": 76
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 111,
-          "end_line": 121
+          "line": 734,
+          "end_line": 753
         }
       ],
       "width": 144
@@ -366,22 +356,22 @@
       "type": "messagebus",
       "label": "推送回合事件",
       "sublabel": "chat:turn-event",
-      "explanation": "RendererSenderGate 检查发送方和框架是否仍然存在。主进程逐条校验事件，再发给请求方所在的渲染进程。预加载脚本将事件内容交给已注册的监听器。",
+      "explanation": "主进程合并回合更新，检查发送方与框架是否可用，再交给所属渲染端。预加载层向订阅者分发事件。",
       "sources": [
         {
-          "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 37,
-          "end_line": 55
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
         },
         {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 66,
-          "end_line": 79
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 40,
+          "end_line": 58
         },
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 54,
-          "end_line": 70
+          "line": 74,
+          "end_line": 96
         }
       ],
       "width": 144
@@ -397,13 +387,8 @@
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 185,
-          "end_line": 229
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 231,
-          "end_line": 245
+          "line": 205,
+          "end_line": 269
         }
       ],
       "width": 144
@@ -419,8 +404,8 @@
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 246,
-          "end_line": 269
+          "line": 270,
+          "end_line": 290
         }
       ],
       "width": 144
@@ -435,14 +420,14 @@
       "explanation": "主进程提供调用方的窗口标识。执行器仅取消所属窗口 ID 和请求 ID 同时匹配的工作。IPC 请求会等待这些执行任务结算。",
       "sources": [
         {
-          "path": "src/main/ipc/register.ts",
-          "line": 237,
-          "end_line": 238
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 88,
+          "end_line": 92
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 161,
-          "end_line": 167
+          "line": 242,
+          "end_line": 249
         }
       ],
       "width": 144
@@ -459,13 +444,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 98,
+          "line": 99,
           "end_line": 109
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 393,
-          "end_line": 408
+          "line": 764,
+          "end_line": 770
         }
       ],
       "width": 144
@@ -481,18 +466,18 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 104,
+          "line": 105,
           "end_line": 109
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 482,
-          "end_line": 486
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 393,
+          "end_line": 399
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 186,
-          "end_line": 268
+          "line": 387,
+          "end_line": 409
         }
       ],
       "width": 144
@@ -504,42 +489,114 @@
       "from": "send",
       "to": "verify",
       "label": "startTurn",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 215
+        },
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 63,
+          "end_line": 90
+        }
+      ]
     },
     {
       "id": "bind",
       "from": "verify",
       "to": "prepare",
       "label": "窗口 ID",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/define-channel.ts",
+          "line": 63,
+          "end_line": 90
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 647,
+          "end_line": 669
+        }
+      ]
     },
     {
       "id": "admit",
       "from": "prepare",
       "to": "begin",
       "label": "预算内",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 647,
+          "end_line": 669
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 690,
+          "end_line": 719
+        }
+      ]
     },
     {
       "id": "start",
       "from": "begin",
       "to": "stream",
       "label": "运行句柄",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 690,
+          "end_line": 719
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        }
+      ]
     },
     {
       "id": "journal",
       "from": "stream",
       "to": "record",
       "label": "步骤完成",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 457,
+          "end_line": 470
+        }
+      ]
     },
     {
       "id": "request-tools",
       "from": "record",
       "to": "tools",
       "label": "工具批次",
-      "role": "branch"
+      "role": "branch",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 457,
+          "end_line": 470
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        }
+      ]
     },
     {
       "id": "replay",
@@ -547,7 +604,19 @@
       "to": "stream",
       "label": "结果",
       "role": "return",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        }
+      ]
     },
     {
       "id": "model-events",
@@ -555,7 +624,19 @@
       "to": "relay",
       "label": "片段",
       "role": "async",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 471,
+          "end_line": 489
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        }
+      ]
     },
     {
       "id": "tool-events",
@@ -563,35 +644,95 @@
       "to": "relay",
       "label": "工具输出",
       "role": "async",
-      "variant": "dashed"
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 195,
+          "end_line": 230
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        }
+      ]
     },
     {
       "id": "done",
       "from": "record",
       "to": "commit",
       "label": "循环结束",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 457,
+          "end_line": 470
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 63,
+          "end_line": 69
+        }
+      ]
     },
     {
       "id": "saved",
       "from": "commit",
       "to": "finish",
       "label": "已保存",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 63,
+          "end_line": 69
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 67,
+          "end_line": 75
+        }
+      ]
     },
     {
       "id": "publish",
       "from": "finish",
       "to": "relay",
       "label": "finish",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 67,
+          "end_line": 75
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        }
+      ]
     },
     {
       "id": "push",
       "from": "relay",
       "to": "receive",
       "label": "预加载",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 269
+        }
+      ]
     },
     {
       "id": "user-stop",
@@ -599,28 +740,76 @@
       "to": "stop",
       "label": "停止",
       "role": "branch",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 205,
+          "end_line": 269
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 270,
+          "end_line": 290
+        }
+      ]
     },
     {
       "id": "request-abort",
       "from": "stop",
       "to": "match",
       "label": "abortTurn",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 270,
+          "end_line": 290
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 88,
+          "end_line": 92
+        }
+      ]
     },
     {
       "id": "signal",
       "from": "match",
       "to": "abort",
       "label": "匹配成功",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 88,
+          "end_line": 92
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 99,
+          "end_line": 109
+        }
+      ]
     },
     {
       "id": "cancel-run",
       "from": "abort",
       "to": "cancelled",
       "label": "结算",
-      "variant": "security"
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 99,
+          "end_line": 109
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "line": 105,
+          "end_line": 109
+        }
+      ]
     }
   ],
   "cards": [

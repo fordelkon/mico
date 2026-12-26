@@ -1,27 +1,29 @@
 # Testing Principles
 
-Apply when writing, changing, reviewing, or auditing tests. Tests earn their cost by protecting observable behavior, invariants, or contracts. Lint carries mechanical rules; review carries judgment. Verification: [agent guide](agent-guide.md#verification).
+[简体中文](testing.zh-CN.md) · [Project verification](agent-guide.md#verification) · [Coverage](#coverage-gate)
+
+Use this guide when writing, reviewing or auditing tests. Protect observable behavior, invariants and contracts. Lint enforces mechanical rules. Review determines whether the test detects a credible regression.
 
 ## Authoring Gate
 
-Answer all four before adding or changing a test:
+Consider these questions before adding or changing a test.
 
 1. What observable behavior, invariant, or contract does it protect?
 2. What credible regression would fail it?
-3. Why would existing coverage miss it? One primary owner proves each contract at its strongest boundary; another layer needs a distinct risk (transport, lifecycle). Extend table-driven cases first.
+3. Why would existing coverage miss it? One primary owner proves each contract at its strongest boundary. Another layer needs a distinct risk (transport, lifecycle). Extend table-driven cases first.
 4. Does it need a test-only export, flag, wrapper, or hook? Test through the real boundary.
 
-Missing an answer blocks authoring; code changes and coverage alone never justify a test. Screen against the rules below.
+Answer every question before proceeding. A code change or a coverage gap alone does not justify adding a test.
 
-## Test Behavior, Not Implementation
+## Verify observable behavior
 
-- Assert observable behavior and invariants (including failure/edge cases) to survive refactors; inspect broken contracts after reorganization before rewriting or deleting.
-- Assert delegation only at an explicit seam (`src/main/ipc/register.test.ts`).
-- Regression fixes must fail pre-fix for the intended reason and pass post-fix once at the owner boundary (not every layer); disclose if baseline repro is unavailable.
+- Check outcomes and failure cases that should survive a refactor. Investigate broken contracts after reorganization before rewriting or deleting tests.
+- Assert delegation only at an explicit boundary such as [IPC registration](../src/main/ipc/register.test.ts).
+- Prove the regression once at the owning boundary. It must fail before the fix for the intended reason and pass afterward. Disclose when baseline reproduction is unavailable.
 
 ## Low-Value Patterns and Retention
 
-Reject tests that only:
+Reject a test whose only purpose fits one of these patterns.
 
 - Run code without asserting outcomes, self-compare, or copy identities.
 - Mirror fixtures, inventories, manifests, exports, or source text instead of testing contracts.
@@ -38,27 +40,37 @@ Retain public API, protocol, config, migration, storage, security, platform, def
 
 ## Write the Scenario, Then the Code
 
-- Write the scenario first. Each `it`/`test` starts with `user` as one Given/When/Then sentence (`user cannot place a duplicate order when resubmitting, then is charged only once`); `describe` names the unit/feature.
+- Write the scenario first. Each `it`/`test` starts with `user` as one Given/When/Then sentence (`user cannot place a duplicate order when resubmitting, then is charged only once`). `describe` names the unit/feature.
 - Keep titles one line (≈80 chars), visible outcome in `then` (never mechanism), one scenario per test, refactor-resilient, never confirming existing code.
 
 ## Keep Dependencies Real
 
 - Use real internals (in-memory SQLite, temp dirs, child processes). Stub browser APIs (clipboard, canvas, crypto) only at the seam with a comment.
-- Replace unreachable externals with contract-typed fakes and validate that contract; type stubs (`vi.fn<() => void>()`). Prefer `createFauxChatProvider` (`@mico/ai-providers`) for scripted streams/errors and `createTestHarness` (`@mico/coding-agent`) for isolated temp-workspace agent runs.
+- Replace unavailable external services with contract-typed fakes. Validate their contract and type stubs such as `vi.fn<() => void>()`.
 - Inspect source/types—types alone do not prove faithful behavior. Fakes supply external inputs/failures via production interfaces without test-only seams.
 - Use `vi.useFakeTimers()` + `vi.advanceTimersByTime*()` for timers, and deferreds, abort signals, or awaited iterators for concurrency—never sleep.
 
+| Need | Helper | Scope |
+| --- | --- | --- |
+| Scripted streams and errors | [`createFauxChatProvider`](../packages/ai-providers/src/faux-provider.ts) | Import from `@mico/ai-providers/testing`. |
+| Isolated agent runs in evaluation | [`createTestHarness`](../packages/eval/src/test-harness.ts) | Exported by `@mico/eval`. Respect the [package import rules](../scripts/lint/architecture.mjs). |
+| Session tests within coding-agent | [`createTestAgentSession`](../packages/coding-agent/src/__tests__/session-test-helper.ts) | Keep this helper local to the package. |
+
+Both temporary-workspace helpers call `createAgentSession` with minimal tools and prompts. By default, they auto-approve requests and disable guidance and skill discovery. Override the relevant defaults when testing permissions or discovery. Await `cleanup()` even on failure.
+
 ## Choose the Owning Boundary
 
-- Prove contracts at the narrowest boundary with real internals; module protocol, migration, storage, and security tests need no E2E duplicate.
+- Prove contracts at the narrowest boundary with real internals. Module protocol, migration, storage, and security tests need no E2E duplicate.
 - E2E owns critical user journeys and cross-process integration, faking only external boundaries ([tests/e2e/README.md](../tests/e2e/README.md)).
-- Focused runs aid iteration, not handoff; `package.json` and workflows own commands and CI routing.
+- Use focused runs during iteration. Finish with the required project checks. Scripts and workflows own commands and CI routing.
+
+Separate runtime, persistence and evaluation risks. [RunCode tests](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts) exercise approval replay, nested calls and store commits. [Orchestration tests](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts) and [budget tests](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts) cover delegation, wrap-up and waiting. Cross-restart assertions belong in the [SQLite repository tests](../src/main/ai/session/stores/). [Code Mode](../packages/eval/src/code-mode.test.ts) and [multi-agent](../packages/eval/src/multi-agent.test.ts) evaluations exercise combined scenarios.
 
 ## Audit Existing Tests
 
-Keep discovery read-only; report evidence before editing. Inspect instructions, owners, entries, callers, callees, siblings, overlap, CI routing, and history; batch by owner.
+Keep discovery read-only. Report evidence before editing. Inspect instructions, owners, entries, callers, callees, siblings, overlap, CI routing, and history. Batch by owner.
 
-Before deleting a candidate, record:
+Record the following evidence before deleting a candidate.
 
 - Test name, location, and failure detected.
 - Non-test callers of covered seams.
@@ -66,35 +78,39 @@ Before deleting a candidate, record:
 - History and why the test/seam exists.
 - Unlocked removal, risk, and validation command.
 
-Missing evidence blocks deletion. In one batch, relocate retained regressions, consolidate setup/assertions, and drop obsolete test-only seams/dead paths. Keep uncertain candidates; never write restatement tests or chase deletion count. Never edit while Vitest runs. Report removed categories, simplifications, retained contracts, checks, gaps, and prod vs test line counts.
+Missing evidence blocks deletion. In one batch, relocate retained regressions, consolidate setup/assertions, and drop obsolete test-only seams/dead paths. Keep uncertain candidates. Never write restatement tests or chase deletion count. Never edit while Vitest runs. Report removed categories, simplifications, retained contracts, checks, gaps, and prod vs test line counts.
 
 ## Let Lint Carry the Mechanical Rules
 
-`pnpm test:lint` runs `oxlint --deny-warnings` + check-only ESLint ([.oxlintrc.json](../.oxlintrc.json)):
+`pnpm test:lint` runs `oxlint --deny-warnings` + check-only ESLint ([Oxlint configuration](../.oxlintrc.json)).
 
 | Standard | Enforcement |
 | --- | --- |
 | BDD titles | `anti-slop/require-bdd-test-title` — `user` prefix, `when`/`then`, 140-char cap |
-| No module mocking | `anti-slop/no-module-mocking` — Vitest/Jest module mocking; typed stubs allowed |
+| No module mocking | `anti-slop/no-module-mocking` — Vitest/Jest module mocking. Typed stubs allowed |
 | Deterministic waiting | `anti-slop/no-sleep-in-tests` — sleep helpers, member timers, `waitFor` timeouts |
 | Vitest hygiene | `vitest/no-focused-tests`, `no-disabled-tests`, `no-identical-title`, `no-commented-out-tests`, `expect-expect`, `no-conditional-expect`, `no-test-prefixes`, `valid-title` |
 
-Rules: [tools/oxlint/anti-slop](../tools/oxlint/anti-slop). Lint is syntactic; review enforces value, faithful fakes, timer coverage, and typed stubs. Colocate shared helpers (`packages/coding-agent/src/tools/test-helpers.ts`, `packages/ai-providers/src/__tests__/test-helpers.ts`) without caller flags.
+[Lint rules](../tools/oxlint/anti-slop) check syntax. Review test value, fidelity of fakes, timer coverage and stub types. Colocate shared helpers with the [tools](../packages/coding-agent/src/tools/test-helpers.ts), [runtime](../packages/coding-agent/src/runtime/test-helpers.ts) or [provider tests](../packages/ai-providers/src/__tests__/test-helpers.ts) they serve. Avoid per-caller switches.
 
 ## Coverage Gate
 
-Run `pnpm test:coverage` for all five reports. CI runs parallel matrix jobs, uploads HTML/JSON summaries, and runs `pnpm --filter @mico/ui test:browser` in the UI job.
+The [root scripts](../package.json) run **seven local coverage reports** with `pnpm test:coverage`. The application report runs first, then each of the six packages runs separately with workspace concurrency set to one. The [CI matrix](../.github/workflows/ci.yml) runs **five jobs** in parallel when coverage is selected. Protocol and evaluation contribute to application coverage in CI. Their separate reports run locally.
 
-| Report | Command | Scope |
+| Report and configuration | Command | CI job |
 | --- | --- | --- |
-| Application | `pnpm test:coverage:app` | App + agent packages (main, renderer, agent, SQLite). |
-| Agent core | `pnpm --filter @mico/agent-core test:coverage` | Model loop, retry, text generation. |
-| Coding agent | `pnpm --filter @mico/coding-agent test:coverage` | Tools, skills, context, conversation. |
-| UI | `pnpm --filter @mico/ui test:coverage` | Shared UI components (no Storybook). |
-| Providers | `pnpm --filter @mico/ai-providers test:coverage` | Provider adapters and protocols. |
+| [Application](../vitest.config.mts) | `pnpm test:coverage:app` | `app` |
+| [Agent core](../packages/agent-core/vitest.config.ts) | `pnpm --filter @mico/agent-core test:coverage` | `agent-core` |
+| [Coding agent](../packages/coding-agent/vitest.config.ts) | `pnpm --filter @mico/coding-agent test:coverage` | `coding-agent` |
+| [UI](../packages/ui/vitest.config.ts) | `pnpm --filter @mico/ui test:coverage` | `ui` |
+| [Providers](../packages/ai-providers/vitest.config.ts) | `pnpm --filter @mico/ai-providers test:coverage` | `providers` |
+| [Protocol](../packages/protocol/vitest.config.ts) | `pnpm --filter @mico/protocol test:coverage` | No separate job |
+| [Evaluation](../packages/eval/vitest.config.ts) | `pnpm --filter @mico/eval test:coverage` | No separate job |
 
-Reports write `coverage/index.html` and `coverage/coverage-summary.json`; scopes overlap, so read separately. Vitest enforces statements, branches, functions, and lines—floors <80% hold baselines and rise with behavioral tests, keeping untested files in scope. See [agent-core](../packages/agent-core/README.md) and [coding-agent](../packages/coding-agent/README.md).
+The root report includes main, renderer, shared, protocol, agent core, coding agent and evaluation sources. The main test project also executes preload and script tests, but those sources fall outside the root coverage include list. `pnpm test` runs the root projects followed by UI and provider unit tests. The CI UI job also runs `pnpm --filter @mico/ui test:browser` in Chromium.
+
+Read `coverage/index.html` and `coverage/coverage-summary.json` separately in each report directory because scopes overlap. CI uploads reports for successful jobs. The root and four standalone CI packages set statement, branch, function and line thresholds. Protocol and evaluation have no separate thresholds. Keep untested files in scope and raise lower baselines through behavioral coverage.
 
 ## Verify the Changed Contract
 
-Apply [repository verification](agent-guide.md#verification). After audits, run `git diff --check` and `git diff --numstat` (prod/tooling vs tests). Run owning scripts/builds when dropping source inspections. For lint changes, prove fail on violation and pass on valid code. Report checks and gaps; green CI alone never proves every rule above.
+Apply [repository verification](agent-guide.md#verification). After audits, run `git diff --check` and `git diff --numstat` (prod/tooling vs tests). Run owning scripts and builds when dropping source inspections. For lint changes, prove fail on violation and pass on valid code. Report checks and gaps. Green CI alone never proves every rule above.

@@ -19,21 +19,23 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
 - **Bring project context and skills.** Invoke linted, trust-graded skills with `$` and summarize completed history with `/compact`. Turn on **Settings → Skills → Suggest reusable skills** to review workflows after successful checks. Approved workflows become [manual project skills](packages/coding-agent/src/tools/save-skill.ts).
 - **Continue longer conversations.** Type `/context` to inspect the last request's estimated input, available space, and 8-bucket token breakdown locally. Let the agent fold completed sub-investigations with `FoldContext`, search or slice full CAS-backed tool outputs with `ReadToolResult`, or run `/compact` when idle. Open **Runs** to inspect normalized attempts, tool outcomes, checkpoints, corrections, and usage.
-- **Connect MCP tools.** Open **Settings → MCP servers** to discover and select tools from a trusted local program or HTTP service. Review each call before it runs. See [setup and limits](docs/architecture/session-runtime.md#mcp).
+- **Connect MCP tools.** Open **Settings → MCP servers** to discover and select tools from a trusted local program or HTTP service. Check the destination and arguments when prompted. See [setup and limits](docs/architecture/session-runtime.md#mcp).
 - **Reuse saved knowledge.** Ask Mico to remember a preference across projects or a rule for one workspace. Review its source, edit it or forget it in **Settings → Memory**.
-- **Split up project research.** Follow read-only workers, expand their reports and inspect failures. Open a read sequence to see how one step supplies the next. When the agent saves progress, open **Handoff** beside the project name to review blockers, copy next steps and check completed work.
+- **Follow delegated work.** Open **Agents** in the right sidebar to inspect activity and pending decisions. For isolated worktrees, review diffs and conflicts under **Changes**. Write access depends on the workspace, role and available OS isolation.
+- **Inspect code execution.** Expand `RunCode` to see nested calls. Open **Handoff** beside the project name to review completed work, blockers and next steps.
 - **Make the workspace comfortable.** Choose light, dark, or system appearance, theme presets, and code highlighting themes. Resize the sidebar and navigate with keyboard shortcuts.
 
 ## Architecture maps
 
-The desktop and headless entry points share the [model loop](packages/agent-core/src/loop/model-loop.ts), [tool registry](packages/coding-agent/src/tools/registry.ts) and [provider adapters](packages/ai-providers/README.md). They differ in who owns the session and decides whether an action may run.
+Desktop and headless sessions both run [CodingAgent](packages/coding-agent/src/runtime/coding-agent.ts). It checks the input budget, calls the [model loop](packages/agent-core/src/loop/model-loop.ts) and routes eligible operations through the [tool registry](packages/coding-agent/src/tools/registry.ts). The host supplies storage and approval policy.
 
-| Entry point | Control flow | History and consent |
+| Entry point | Path to the runtime | History and consent |
 | --- | --- | --- |
-| Desktop | React → isolated preload → Electron main → [SessionHost](src/main/ai/session/session-host.ts) → `CodingAgent` | Four WAL-mode SQLite databases store fenced MVCC leases, SHA-256 CAS blobs, normalized steps and 8-state tool ledgers, bi-temporal memory, and FTS5 skill/MCP catalogs. Approval requests go to the owning window; a tool start without a known outcome blocks retry of that turn. |
-| Headless | [Minimal or workspace harness](packages/coding-agent/README.md#entry-points) → `AgentController` | Both use an in-memory session tree. The workspace harness can persist JSONL. Both default to `auto-approve`. Set a tool profile and approval policy before connecting an untrusted workspace. |
+| Desktop | React → [renderer API](src/renderer/api/) → isolated preload → [main IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | Separate SQLite databases hold sessions, memory, catalogs and provider settings. The owning window handles interactive approval. An unknown tool outcome blocks retry of that turn. |
+| Headless | [createAgentSession](packages/coding-agent/README.md#entry-points) → internal host | An in-memory tree supports optional JSONL persistence. The default session uses minimal tools and denies requests for approval. |
+| Tests | [@mico/eval](packages/eval/README.md) supplies `createTestHarness` → same session factory | A temporary workspace and scripted provider isolate the test. This helper defaults to automatic approval. |
 
-**Follow a project request.** The desktop reserves output space and checks required input before opening a run. On each step Mico assembles history, relevant memory and optional skill matches within the available budget. MCP lookup uses the reviewed local catalog. Calling a server requires a separate decision and a fresh check of its definition.
+**Trace a request.** The transport subscribes before sending. Main checks the sender and input. Text can appear while the model step is in progress. The host records final tool results before publishing them. MCP lookup reads a local catalog. Calling the server requires authorization and catalog checks.
 
 ![How the renderer, preload, main process and agent packages connect on desktop.](docs/diagrams/mico-architecture.svg)
 
@@ -76,6 +78,9 @@ Follow a CI investigation from the first message through tool approval, context 
 | Coding agent package | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
 | Agent core loop | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | AI providers | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
+| Protocol contracts | [Protocol](packages/protocol/README.md) | [共享协议](packages/protocol/README.zh-CN.md) |
+| Evaluation and fixtures | [Evaluation package](packages/eval/README.md) | [评测包](packages/eval/README.zh-CN.md) |
+| Shared components | [UI package](packages/ui/README.md) | [共享 UI](packages/ui/README.zh-CN.md) |
 
 ## Get started
 
@@ -107,7 +112,8 @@ In **Settings → Chat**, choose the model and thinking depth for new conversati
 - **Context → Edit limits** updates the same model entry as Providers. Other chats using that model share the change. **Auto-compaction** can summarize completed turns at 70%, 80% or 90% of the estimated input budget. **Off** keeps the hard input limit and manual `/compact`. The **Compaction model** defaults to the conversation model. Choosing another provider sends it completed history, including tool results, for manual and automatic summaries.
 - **Tools** applies to the next turn in every chat. **Read-only** limits tools to Read, Glob and Grep. **No tools** keeps project instructions, explicit skill context and saved context available while disabling calls. With **Default** tools, use **Skill selection → Manual** to omit the automatic catalog and invoke skills with `$`.
 - **Settings → General → Tool model** controls the model and thinking level for chat titles. The selected model receives the first user message. Chat tool calls stay with the conversation model.
-- **General → Behavior** starts new chats in **Ask** mode by default. **Accept edits** lets ordinary workspace edits proceed automatically. Commands, protected paths, memory changes and MCP calls still require review. Permissions and hooks can impose stricter rules.
+- **Settings → Permissions** sets containment and approval separately for new chats. The default is **Workspace · Ask**. Adjust either in the composer. **Auto** may use a model to assess requests and incur charges. Review or revoke existing permissions under **Approval grants**.
+- **Settings → Agents → Code checks → Code Mode** controls `RunCode`. With default tool access, choose **Off**, **Hybrid** or **Code-only**. The **Hybrid** default offers code execution alongside individual tools.
 
 Ollama uses its native API. For LM Studio, start its local server and add a Chat Completions-compatible provider. See the [provider guide](packages/ai-providers/README.md#supported-providers) for supported protocols and base URL behavior.
 
@@ -122,9 +128,10 @@ Model availability, tool calling, and reasoning support depend on the provider a
 | `pnpm typecheck` | Check the application and workspace packages |
 | `pnpm test:lint` | Check lint without modifying files |
 | `pnpm test` | Run application and workspace unit tests |
-| `pnpm test:coverage` | Check coverage for the app and four packages |
-| `pnpm verify:tla` | Verify all 12 TLA+ formal models for retries, queues, compaction, MVCC memory, approvals, and MCP revalidation |
+| `pnpm test:coverage` | Check coverage for the app and all six packages |
+| `pnpm verify:tla` | Verify all discovered TLA+ models for retries, queues, compaction, MVCC memory, approvals, and MCP revalidation |
 | `pnpm eval --suite context-offline` | Check context budgets, recall and tool discovery without API credentials |
+| `pnpm eval --suite code-mode-offline` | Check nested calls, approval replay, branch storage and worker interruption offline |
 | `pnpm eval --suite context-live --protocol both` | Compare model behavior using both configured endpoints. **Consumes API quota.** See [setup and limits](docs/architecture/evaluation-and-verification.md#live-context-evaluation). |
 | `pnpm build` | Type-check and build the application |
 | `pnpm test:e2e --project=electron` | Run local Electron scenarios after building |

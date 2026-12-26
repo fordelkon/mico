@@ -1305,21 +1305,21 @@ opened. The complete license is preserved in
 
 
         <!-- Edge paths -->
-        <path data-edge-from="guard" data-edge-to="finish" data-edge-label="是" data-edge-key="0" data-edge-id="accept" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="292,393;292,465" d="M 292 393 L 292 465" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="buffer" data-edge-to="reason" data-edge-key="1" data-edge-id="await-reason" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="338,243;380,243" d="M 338 243 L 380 243" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="finish" data-edge-to="core" data-edge-key="2" data-edge-id="deliver" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="360,491;392,491" d="M 360 491 L 392 491" class="a-emphasis" data-animate="edge" style="--step: 8;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="reason" data-edge-to="identity" data-edge-label="tool_calls" data-edge-key="3" data-edge-id="finish-tools" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="504,243;570,243" d="M 504 243 L 570 243" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="guard" data-edge-to="finish" data-edge-label="是" data-edge-key="0" data-edge-id="accept" data-edge-authored-index="13" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="292,393;292,465" d="M 292 393 L 292 465" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="buffer" data-edge-to="reason" data-edge-key="1" data-edge-id="await-reason" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="338,243;380,243" d="M 338 243 L 380 243" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="finish" data-edge-to="core" data-edge-key="2" data-edge-id="deliver" data-edge-authored-index="14" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="360,491;392,491" d="M 360 491 L 392 491" class="a-emphasis" data-animate="edge" style="--step: 8;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="reason" data-edge-to="identity" data-edge-label="tool_calls" data-edge-key="3" data-edge-id="finish-tools" data-edge-authored-index="5" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="504,243;570,243" d="M 504 243 L 570 243" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="reason" data-edge-to="limit" data-edge-label="length" data-edge-key="4" data-edge-id="hit-limit" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="442,217;442,145" d="M 442 217 L 442 145" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="identity" data-edge-to="parse" data-edge-label="是" data-edge-key="5" data-edge-id="identify" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="670,243;708,243" d="M 670 243 L 708 243" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="parse" data-edge-to="invalid" data-edge-label="无效" data-edge-key="6" data-edge-id="malformed" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="758,217;758,145" d="M 758 217 L 758 145" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="identity" data-edge-to="parse" data-edge-label="是" data-edge-key="5" data-edge-id="identify" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="670,243;708,243" d="M 670 243 L 708 243" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="parse" data-edge-to="invalid" data-edge-label="无效" data-edge-key="6" data-edge-id="malformed" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="758,217;758,145" d="M 758 217 L 758 145" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="identity" data-edge-to="incomplete" data-edge-label="否" data-edge-key="7" data-edge-id="missing-id" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="620,269;620,341" d="M 620 269 L 620 341" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="parse" data-edge-to="available" data-edge-label="有效" data-edge-key="8" data-edge-id="parsed" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="808,243;846,243" d="M 808 243 L 846 243" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="events" data-edge-to="text" data-edge-label="content" data-edge-key="9" data-edge-id="read-text" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="144,217;144,145" d="M 144 217 L 144 145" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="events" data-edge-to="buffer" data-edge-label="调用" data-edge-key="10" data-edge-id="read-tools" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="190,243;246,243" d="M 190 243 L 246 243" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="guard" data-edge-to="incomplete" data-edge-label="否" data-edge-key="11" data-edge-id="reject" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="344,367;544,367" d="M 344 367 L 544 367" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="buffer" data-edge-to="preview" data-edge-label="ID 与名称" data-edge-key="12" data-edge-id="show-input" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="292,217;292,145" d="M 292 217 L 292 145" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="events" data-edge-to="end" data-edge-label="流结束" data-edge-key="13" data-edge-id="stream-end" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="144,269;144,341" d="M 144 269 L 144 341" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="end" data-edge-to="guard" data-edge-key="14" data-edge-id="verify" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="208,367;240,367" d="M 208 367 L 240 367" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="events" data-edge-to="text" data-edge-label="content" data-edge-key="9" data-edge-id="read-text" data-edge-authored-index="0" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="144,217;144,145" d="M 144 217 L 144 145" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="events" data-edge-to="buffer" data-edge-label="调用" data-edge-key="10" data-edge-id="read-tools" data-edge-authored-index="1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="190,243;246,243" d="M 190 243 L 246 243" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="guard" data-edge-to="incomplete" data-edge-label="否" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="12" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="344,367;544,367" d="M 344 367 L 544 367" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="buffer" data-edge-to="preview" data-edge-label="ID 与名称" data-edge-key="12" data-edge-id="show-input" data-edge-authored-index="2" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="292,217;292,145" d="M 292 217 L 292 145" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="events" data-edge-to="end" data-edge-label="流结束" data-edge-key="13" data-edge-id="stream-end" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="144,269;144,341" d="M 144 269 L 144 341" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="end" data-edge-to="guard" data-edge-key="14" data-edge-id="verify" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="208,367;240,367" d="M 208 367 L 240 367" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
 
         <!-- Nodes -->
         <g id="node-text" data-node-id="text" data-node-label="输出文本" tabindex="0" role="button" aria-label="聚焦输出文本，推理结束后, 事件结果 › 读取响应" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="推理结束后" data-node-context="事件结果 › 读取响应" data-node-card="">
@@ -1512,13 +1512,13 @@ opened. The complete license is preserved in
         </a>
 
         <!-- Edge labels -->
-        <g data-edge-from="guard" data-edge-to="finish" data-edge-label="是" data-edge-key="0" data-edge-id="accept">
+        <g data-edge-from="guard" data-edge-to="finish" data-edge-label="是" data-edge-key="0" data-edge-id="accept" data-edge-authored-index="13">
           <rect x="277" y="419" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="292" y="429" class="t-edge-emphasis" font-size="8" text-anchor="middle">是</text>
         </g>
 
 
-        <g data-edge-from="reason" data-edge-to="identity" data-edge-label="tool_calls" data-edge-key="3" data-edge-id="finish-tools">
+        <g data-edge-from="reason" data-edge-to="identity" data-edge-label="tool_calls" data-edge-key="3" data-edge-id="finish-tools" data-edge-authored-index="5">
           <rect x="508" y="221" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="537" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">tool_calls</text>
         </g>
@@ -1526,11 +1526,11 @@ opened. The complete license is preserved in
           <rect x="422.6" y="171" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
           <text x="442" y="181" class="t-muted" font-size="8" text-anchor="middle">length</text>
         </g>
-        <g data-edge-from="identity" data-edge-to="parse" data-edge-label="是" data-edge-key="5" data-edge-id="identify">
+        <g data-edge-from="identity" data-edge-to="parse" data-edge-label="是" data-edge-key="5" data-edge-id="identify" data-edge-authored-index="6">
           <rect x="674" y="221" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="689" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">是</text>
         </g>
-        <g data-edge-from="parse" data-edge-to="invalid" data-edge-label="无效" data-edge-key="6" data-edge-id="malformed">
+        <g data-edge-from="parse" data-edge-to="invalid" data-edge-label="无效" data-edge-key="6" data-edge-id="malformed" data-edge-authored-index="9">
           <rect x="743" y="171" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="758" y="181" class="t-edge-security" font-size="8" text-anchor="middle">无效</text>
         </g>
@@ -1542,23 +1542,23 @@ opened. The complete license is preserved in
           <rect x="812" y="221" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="827" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">有效</text>
         </g>
-        <g data-edge-from="events" data-edge-to="text" data-edge-label="content" data-edge-key="9" data-edge-id="read-text">
+        <g data-edge-from="events" data-edge-to="text" data-edge-label="content" data-edge-key="9" data-edge-id="read-text" data-edge-authored-index="0">
           <rect x="122.2" y="171" width="43.6" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
           <text x="144" y="181" class="t-muted" font-size="8" text-anchor="middle">content</text>
         </g>
-        <g data-edge-from="events" data-edge-to="buffer" data-edge-label="调用" data-edge-key="10" data-edge-id="read-tools">
+        <g data-edge-from="events" data-edge-to="buffer" data-edge-label="调用" data-edge-key="10" data-edge-id="read-tools" data-edge-authored-index="1">
           <rect x="203" y="223" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="218" y="233" class="t-edge-emphasis" font-size="8" text-anchor="middle">调用</text>
         </g>
-        <g data-edge-from="guard" data-edge-to="incomplete" data-edge-label="否" data-edge-key="11" data-edge-id="reject">
+        <g data-edge-from="guard" data-edge-to="incomplete" data-edge-label="否" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="12">
           <rect x="429" y="347" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="444" y="357" class="t-edge-security" font-size="8" text-anchor="middle">否</text>
         </g>
-        <g data-edge-from="buffer" data-edge-to="preview" data-edge-label="ID 与名称" data-edge-key="12" data-edge-id="show-input">
+        <g data-edge-from="buffer" data-edge-to="preview" data-edge-label="ID 与名称" data-edge-key="12" data-edge-id="show-input" data-edge-authored-index="2">
           <rect x="265.4" y="171" width="53.199999999999996" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
           <text x="292" y="181" class="t-muted" font-size="8" text-anchor="middle">ID 与名称</text>
         </g>
-        <g data-edge-from="events" data-edge-to="end" data-edge-label="流结束" data-edge-key="13" data-edge-id="stream-end">
+        <g data-edge-from="events" data-edge-to="end" data-edge-label="流结束" data-edge-key="13" data-edge-id="stream-end" data-edge-authored-index="10">
           <rect x="124.6" y="295" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
           <text x="144" y="305" class="t-muted" font-size="8" text-anchor="middle">流结束</text>
         </g>

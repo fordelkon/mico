@@ -46,7 +46,7 @@ const DIAGRAM_EYEBROW = {
   workflow: { en: 'WORKFLOW', zh: '执行闭环' },
   'data-flow': { en: 'DATA FLOW', zh: '数据管道' },
   'tree-lifecycle': { en: 'TREE & LIFECYCLE', zh: '会话树与压缩' },
-  roadmap: { en: 'ROADMAP', zh: '演进路线' }
+  roadmap: { en: 'HOST INTEGRATION', zh: '宿主接入' }
 }
 
 const FOOTER_COPY = {
