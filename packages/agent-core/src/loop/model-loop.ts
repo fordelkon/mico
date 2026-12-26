@@ -12,6 +12,7 @@ import {
   emptyAggregatedUsage,
   type AgentEvent,
   type AgentStep,
+  type AggregatedUsage,
   type ExecutionJournal,
   type RetryEvent,
   type ToolExecutionPort,
@@ -66,6 +67,9 @@ interface ModelLoopPrepareStepContext {
   readonly maxSteps?: number
   readonly remainingSteps?: number
   readonly elapsedMs?: number
+  readonly pausedMs?: number
+  readonly totalUsage?: AggregatedUsage
+  readonly toolCallsCount?: number
 }
 
 interface NextStepContext {
@@ -76,6 +80,9 @@ interface NextStepContext {
   maxSteps?: number
   remainingSteps?: number
   elapsedMs?: number
+  readonly pausedMs: number
+  readonly totalUsage: AggregatedUsage
+  readonly toolCallsCount: number
 }
 
 interface AfterStepContext {
@@ -84,7 +91,22 @@ interface AfterStepContext {
   maxSteps?: number
   remainingSteps?: number
   elapsedMs?: number
+  readonly pausedMs: number
+  readonly totalUsage: AggregatedUsage
+  readonly toolCallsCount: number
 }
+
+interface StepLimitContext {
+  readonly step: number
+  readonly maxSteps: number
+  readonly elapsedMs: number
+  readonly pausedMs: number
+  readonly totalUsage: AggregatedUsage
+  readonly toolCallsCount: number
+  readonly messages: readonly ChatProviderMessage[]
+}
+
+type StepLimitDecision = { action: 'wrap_up'; prompt: string } | { action: 'throw' }
 
 interface AfterStepDecision {
   action: 'continue' | 'stop'
@@ -92,6 +114,12 @@ interface AfterStepDecision {
   disableTools?: boolean
   /** Optional user-role guidance appended to history when `action === 'continue'`. */
   continuationPrompt?: string
+}
+
+interface SteeringSnapshot {
+  texts: readonly string[]
+  apply(): void
+  readonly disableTools?: boolean
 }
 
 interface ModelLoopInput {
@@ -106,7 +134,7 @@ interface ModelLoopInput {
   onEvent?: (event: AgentEvent) => void
   journal?: ExecutionJournal
   /** Snapshot updates after the preceding step settles. Commit after request admission, once per logical step. */
-  getSteering?: () => { texts: readonly string[]; apply(): void } | undefined
+  getSteering?: () => SteeringSnapshot | undefined
   prepareStep?: (
     history: readonly ChatProviderMessage[],
     toolsAllowed: boolean,
@@ -119,6 +147,9 @@ interface ModelLoopInput {
     step: AgentStep,
     context: AfterStepContext
   ) => Promise<AfterStepDecision | void> | AfterStepDecision | void
+  onStepLimit?: (
+    context: StepLimitContext
+  ) => Promise<StepLimitDecision | void> | StepLimitDecision | void
   maxSteps?: number
   maxAttempts?: number
   retryDelayMs?: number
@@ -138,9 +169,18 @@ function buildAfterStepContext(
   usage: ProviderUsage | undefined,
   maxSteps: number | undefined,
   completedSteps: number,
-  elapsedMs: number
+  elapsedMs: number,
+  pausedMs: number,
+  totalUsage: AggregatedUsage,
+  toolCallsCount: number
 ): AfterStepContext {
-  const context: AfterStepContext = { history, elapsedMs }
+  const context: AfterStepContext = {
+    history,
+    elapsedMs,
+    pausedMs,
+    totalUsage: { ...totalUsage },
+    toolCallsCount
+  }
   if (usage !== undefined) context.usage = usage
   if (maxSteps !== undefined) {
     context.maxSteps = maxSteps
@@ -166,6 +206,7 @@ async function runModelLoop({
   prepareStep = (history) => ({ messages: [...history] }),
   prepareNextStep,
   onAfterStep,
+  onStepLimit,
   maxSteps,
   maxAttempts = 5,
   retryDelayMs = 1_000,
@@ -198,8 +239,11 @@ async function runModelLoop({
   })
   const failures = new RepeatedToolFailures()
   let toolsWithdrawn = false
+  let stepLimitWrapUpUsed = false
   let outputTokenRecoveries = 0
   let responseCount = 0
+  let currentStepNumber = 0
+  let toolCallsCount = 0
   let finished = false
   let lastStep: AgentStep | undefined
 
@@ -214,7 +258,47 @@ async function runModelLoop({
 
   const turnSpanId = telemetry ? createTelemetryId('turn') : undefined
   const turnStartedAtMs = telemetryNowMs()
-  const getElapsedMs = (): number => Math.max(0, Math.round(telemetryNowMs() - turnStartedAtMs))
+  let activePauseCount = 0
+  let pauseStartedAtMs: number | undefined
+  let activePauseReason: string | undefined
+  let accumulatedPausedMs = 0
+
+  const getRawPausedMs = (now: number): number =>
+    accumulatedPausedMs + (pauseStartedAtMs !== undefined ? Math.max(0, now - pauseStartedAtMs) : 0)
+  const getPausedMs = (now: number = telemetryNowMs()): number =>
+    Math.max(0, Math.round(getRawPausedMs(now)))
+  const getElapsedMs = (now: number = telemetryNowMs()): number =>
+    Math.max(0, Math.round(now - turnStartedAtMs - getRawPausedMs(now)))
+
+  const pauseTimer = (reason: string): (() => void) => {
+    let resumed = false
+    activePauseCount += 1
+    if (activePauseCount === 1) {
+      pauseStartedAtMs = telemetryNowMs()
+      activePauseReason = reason
+      onEvent?.({ type: 'loop_paused', step: currentStepNumber, reason })
+    }
+    return () => {
+      if (resumed) return
+      resumed = true
+      if (activePauseCount <= 0) return
+      activePauseCount -= 1
+      if (activePauseCount === 0) {
+        const now = telemetryNowMs()
+        const intervalMs = pauseStartedAtMs !== undefined ? Math.max(0, now - pauseStartedAtMs) : 0
+        accumulatedPausedMs += intervalMs
+        const resumedReason = activePauseReason ?? reason
+        pauseStartedAtMs = undefined
+        activePauseReason = undefined
+        onEvent?.({
+          type: 'loop_resumed',
+          step: currentStepNumber,
+          reason: resumedReason,
+          pausedMs: Math.max(0, Math.round(intervalMs))
+        })
+      }
+    }
+  }
   let turnStatus: TelemetrySpanStatus = 'ok'
   let turnErrorKind: TelemetrySpanEnd['errorKind']
   if (telemetry && turnSpanId !== undefined) {
@@ -238,7 +322,7 @@ async function runModelLoop({
   try {
     for (;;) {
       signal.throwIfAborted()
-      let steering: { texts: readonly string[]; apply(): void } | undefined
+      let steering: SteeringSnapshot | undefined
       if (finished) {
         steering = responseCount > 0 ? getSteering?.() : undefined
         if (!steering?.texts.length) {
@@ -248,12 +332,41 @@ async function runModelLoop({
         finished = false
       }
       if (maxSteps !== undefined && responseCount >= maxSteps) {
-        throw new StepLimitError(
-          `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
-        )
+        if (!stepLimitWrapUpUsed && onStepLimit !== undefined) {
+          const limitNow = telemetryNowMs()
+          const decision = await onStepLimit({
+            step: responseCount,
+            maxSteps,
+            elapsedMs: getElapsedMs(limitNow),
+            pausedMs: getPausedMs(limitNow),
+            totalUsage: { ...totalUsage },
+            toolCallsCount,
+            messages: [...history]
+          })
+          signal.throwIfAborted()
+          const wrapUpPrompt = decision?.action === 'wrap_up' ? decision.prompt.trim() : ''
+          if (wrapUpPrompt.length > 0) {
+            stepLimitWrapUpUsed = true
+            toolsWithdrawn = true
+            journal?.recordContinuationPrompt?.({ index: responseCount, text: wrapUpPrompt })
+            history = [...history, { role: 'user', parts: [{ type: 'text', text: wrapUpPrompt }] }]
+            onEvent?.({ type: 'continuation_injected', step: responseCount, text: wrapUpPrompt })
+          } else {
+            throw new StepLimitError(
+              `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
+            )
+          }
+        } else {
+          throw new StepLimitError(
+            `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
+          )
+        }
       }
       if (!steering && responseCount > 0) {
         steering = getSteering?.()
+      }
+      if (steering?.disableTools === true) {
+        toolsWithdrawn = true
       }
       const steeringMessages: ChatProviderMessage[] = steering?.texts.length
         ? steering.texts.map(
@@ -263,12 +376,16 @@ async function runModelLoop({
       const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
       const toolsAllowed = !toolsWithdrawn && failures.toolsAllowed
       if (lastStep !== undefined && prepareNextStep !== undefined) {
+        const nextNow = telemetryNowMs()
         const nextStepContext: NextStepContext = {
           step: responseCount + 1,
           history: stepHistory,
           lastStep,
           toolsAllowed,
-          elapsedMs: getElapsedMs()
+          elapsedMs: getElapsedMs(nextNow),
+          pausedMs: getPausedMs(nextNow),
+          totalUsage: { ...totalUsage },
+          toolCallsCount
         }
         if (maxSteps !== undefined) {
           nextStepContext.maxSteps = maxSteps
@@ -282,6 +399,8 @@ async function runModelLoop({
         history = stepHistory
       }
       const stepNumber = responseCount + 1
+      currentStepNumber = stepNumber
+      const prepareNow = telemetryNowMs()
       const prepareContext: ModelLoopPrepareStepContext =
         maxSteps !== undefined
           ? {
@@ -289,12 +408,18 @@ async function runModelLoop({
               toolsAllowed,
               maxSteps,
               remainingSteps: Math.max(0, maxSteps - responseCount),
-              elapsedMs: getElapsedMs()
+              elapsedMs: getElapsedMs(prepareNow),
+              pausedMs: getPausedMs(prepareNow),
+              totalUsage: { ...totalUsage },
+              toolCallsCount
             }
           : {
               step: stepNumber,
               toolsAllowed,
-              elapsedMs: getElapsedMs()
+              elapsedMs: getElapsedMs(prepareNow),
+              pausedMs: getPausedMs(prepareNow),
+              totalUsage: { ...totalUsage },
+              toolCallsCount
             }
       // Projection runs once per logical step; retries reuse this exact request.
       const preparedStep = prepareStep(history, toolsAllowed, prepareContext)
@@ -339,8 +464,17 @@ async function runModelLoop({
       const batch = prepareToolBatch(response, toolsAllowed, registry)
       responseCount = stepNumber
       const toolResults = batch
-        ? await batch.execute({ step: stepNumber, signal, journal, onToolResult, onEvent, emit })
+        ? await batch.execute({
+            step: stepNumber,
+            signal,
+            journal,
+            onToolResult,
+            onEvent,
+            emit,
+            pauseTimer
+          })
         : []
+      toolCallsCount += toolResults.length
       const step: AgentStep = { index: stepNumber, assistant, toolResults }
       const truncatedText = !batch && finishReason === 'length'
       const prompt = batch && toolsAllowed ? failures.observe(batch.calls, toolResults) : undefined
@@ -362,9 +496,19 @@ async function runModelLoop({
             ? 'The model requested tools during a text-only continuation. No calls were executed.'
             : 'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
         )
+      const afterNow = telemetryNowMs()
       const afterDecision = await onAfterStep?.(
         step,
-        buildAfterStepContext(history, usage, maxSteps, responseCount, getElapsedMs())
+        buildAfterStepContext(
+          history,
+          usage,
+          maxSteps,
+          responseCount,
+          getElapsedMs(afterNow),
+          getPausedMs(afterNow),
+          totalUsage,
+          toolCallsCount
+        )
       )
       signal.throwIfAborted()
       lastStep = step
@@ -420,6 +564,7 @@ async function runModelLoop({
   } finally {
     if (telemetry && turnSpanId !== undefined) {
       const finishedAtMs = telemetryNowMs()
+      const totalPausedMs = getPausedMs(finishedAtMs)
       const endSpan: TelemetrySpanEnd = {
         traceId: telemetry.traceId,
         spanId: turnSpanId,
@@ -431,6 +576,7 @@ async function runModelLoop({
         status: turnStatus,
         step: responseCount
       }
+      if (totalPausedMs > 0) endSpan.pausedMs = totalPausedMs
       if (telemetry.parentSpanId !== undefined) endSpan.parentSpanId = telemetry.parentSpanId
       if (turnErrorKind !== undefined) endSpan.errorKind = turnErrorKind
       emitSpanEnd(telemetry, endSpan)
@@ -445,5 +591,7 @@ export type {
   ModelLoopInput,
   ModelLoopPrepareStepContext,
   NextStepContext,
-  PreparedStepInput
+  PreparedStepInput,
+  StepLimitContext,
+  StepLimitDecision
 }

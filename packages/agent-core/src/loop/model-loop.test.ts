@@ -18,6 +18,7 @@ import type { UIMessageChunk } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import {
   addProviderUsage,
+  createTelemetryCollector,
   emptyAggregatedUsage,
   runModelLoop,
   StepLimitError,
@@ -28,9 +29,13 @@ import {
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
   type NextStepContext,
+  type StepLimitContext,
   type ToolCall,
+  type ToolExecution,
   type ToolExecutionPort,
-  type ToolExecutionTrace
+  type ToolExecutionSettled,
+  type ToolExecutionTrace,
+  type ToolOutputDelta
 } from '../index'
 import { createToolPort, deferred, makeToolExecution, providerOf } from '../test-helpers'
 import { RepeatedToolFailures } from './repeated-tool-failures'
@@ -1000,11 +1005,25 @@ describe('runModelLoop', () => {
     expect(seenPrepareContexts).toEqual([
       {
         toolsAllowedArg: true,
-        context: { step: 1, toolsAllowed: true, elapsedMs: expect.any(Number) }
+        context: {
+          step: 1,
+          toolsAllowed: true,
+          elapsedMs: expect.any(Number),
+          pausedMs: 0,
+          totalUsage: emptyAggregatedUsage(),
+          toolCallsCount: 0
+        }
       },
       {
         toolsAllowedArg: true,
-        context: { step: 2, toolsAllowed: true, elapsedMs: expect.any(Number) }
+        context: {
+          step: 2,
+          toolsAllowed: true,
+          elapsedMs: expect.any(Number),
+          pausedMs: 0,
+          totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
+          toolCallsCount: 1
+        }
       }
     ])
     expect(provider.getState().requests[0]?.messages[0]).toEqual({
@@ -1492,9 +1511,36 @@ describe('runModelLoop', () => {
       })
 
       expect(prepareContexts).toEqual([
-        { step: 1, toolsAllowed: true, maxSteps: 3, remainingSteps: 3, elapsedMs: 0 },
-        { step: 2, toolsAllowed: true, maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
-        { step: 3, toolsAllowed: true, maxSteps: 3, remainingSteps: 1, elapsedMs: 50 }
+        {
+          step: 1,
+          toolsAllowed: true,
+          maxSteps: 3,
+          remainingSteps: 3,
+          elapsedMs: 0,
+          pausedMs: 0,
+          totalUsage: emptyAggregatedUsage(),
+          toolCallsCount: 0
+        },
+        {
+          step: 2,
+          toolsAllowed: true,
+          maxSteps: 3,
+          remainingSteps: 2,
+          elapsedMs: 25,
+          pausedMs: 0,
+          totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
+          toolCallsCount: 1
+        },
+        {
+          step: 3,
+          toolsAllowed: true,
+          maxSteps: 3,
+          remainingSteps: 1,
+          elapsedMs: 50,
+          pausedMs: 0,
+          totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
+          toolCallsCount: 2
+        }
       ])
       expect(nextContexts).toEqual([
         { step: 2, maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
@@ -1604,6 +1650,401 @@ describe('runModelLoop', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('user provides onStepLimit wrap_up when maxSteps is reached, then loop runs one tool-free synthesis step and settles', async () => {
+    vi.useFakeTimers()
+    try {
+      const readTool = { name: 'Read', description: 'Read file', inputSchema: { type: 'object' } }
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')], {
+            usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+          }),
+          fauxResponse([fauxToolCall('Read', { path: 'b.ts' }, 'call-2')], {
+            usage: { inputTokens: 140, outputTokens: 30, totalTokens: 170 }
+          }),
+          fauxResponse('Synthesized final summary.')
+        ]
+      })
+      const limitContexts: StepLimitContext[] = []
+      const recordedPrompts: Array<{ index: number; text: string }> = []
+      const events: AgentEvent[] = []
+      const prepareCalls: ModelLoopPrepareStepContext[] = []
+
+      await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Investigate codebase.' }] }],
+        registry: {
+          executeBatch: async ({ calls }) => {
+            vi.advanceTimersByTime(30)
+            return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+          }
+        },
+        thinkingEffort: 'none',
+        maxSteps: 2,
+        signal: new AbortController().signal,
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
+        },
+        prepareStep: (history, _toolsAllowed, context) => {
+          prepareCalls.push(context)
+          return {
+            messages: [...history],
+            tools: [readTool],
+            cacheRetention: 'short'
+          }
+        },
+        onStepLimit: (context) => {
+          limitContexts.push(context)
+          return { action: 'wrap_up', prompt: '  Summarize findings without calling tools.  ' }
+        },
+        onEvent: (event) => events.push(event)
+      })
+
+      expect(limitContexts).toHaveLength(1)
+      expect(limitContexts[0]).toMatchObject({
+        step: 2,
+        maxSteps: 2,
+        elapsedMs: 60,
+        pausedMs: 0,
+        toolCallsCount: 2,
+        totalUsage: {
+          inputTokens: 240,
+          outputTokens: 50,
+          totalTokens: 290,
+          stepsWithUsage: 2
+        }
+      })
+      expect(recordedPrompts).toEqual([
+        { index: 2, text: 'Summarize findings without calling tools.' }
+      ])
+      expect(events).toContainEqual({
+        type: 'continuation_injected',
+        step: 2,
+        text: 'Summarize findings without calling tools.'
+      })
+      expect(prepareCalls[2]).toMatchObject({
+        step: 3,
+        toolsAllowed: false,
+        maxSteps: 2,
+        remainingSteps: 0,
+        toolCallsCount: 2
+      })
+      const finalReq = provider.getState().requests[2]
+      expect(finalReq?.tools).toEqual([readTool])
+      expect(finalReq?.toolChoice).toBe('none')
+      expect(finalReq?.messages.at(-1)).toEqual({
+        role: 'user',
+        parts: [{ type: 'text', text: 'Summarize findings without calling tools.' }]
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'agent_end', steps: 3 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user hits maxSteps again after wrap_up when onStepLimit declines or synthesis continues, then StepLimitError is thrown', async () => {
+    const onStepLimitThrow = vi.fn<NonNullable<ModelLoopInput['onStepLimit']>>(() => ({
+      action: 'throw'
+    }))
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')])]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Loop.' }] }],
+        registry: createToolPort(),
+        thinkingEffort: 'none',
+        maxSteps: 1,
+        signal: new AbortController().signal,
+        onStepLimit: onStepLimitThrow
+      })
+    ).rejects.toBeInstanceOf(StepLimitError)
+    expect(onStepLimitThrow).toHaveBeenCalledTimes(1)
+
+    const onStepLimitOnce = vi.fn<NonNullable<ModelLoopInput['onStepLimit']>>(() => ({
+      action: 'wrap_up',
+      prompt: 'Wrap up now.'
+    }))
+    const continueProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Still not done.')
+      ]
+    })
+    await expect(
+      runModelLoop({
+        provider: continueProvider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Keep going.' }] }],
+        registry: createToolPort(),
+        thinkingEffort: 'none',
+        maxSteps: 1,
+        signal: new AbortController().signal,
+        onStepLimit: onStepLimitOnce,
+        onAfterStep: (step) => (step.index === 2 ? { action: 'continue' } : undefined)
+      })
+    ).rejects.toBeInstanceOf(StepLimitError)
+    expect(onStepLimitOnce).toHaveBeenCalledTimes(1)
+    expect(continueProvider.getState().callCount).toBe(2)
+  })
+
+  it('user returns disableTools in getSteering when stepping, then next step disables tools with toolChoice none', async () => {
+    const readTool = { name: 'Read', description: 'Read file', inputSchema: { type: 'object' } }
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Answering without tools.')
+      ]
+    })
+    let steerPending = true
+    let applied = 0
+    const nextToolsAllowed: boolean[] = []
+    const prepareToolsAllowed: boolean[] = []
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect then answer.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      getSteering: () => {
+        if (!steerPending) return undefined
+        return {
+          texts: ['Stop calling tools and answer now.'],
+          disableTools: true,
+          apply: () => {
+            applied += 1
+            steerPending = false
+          }
+        }
+      },
+      prepareNextStep: ({ toolsAllowed }) => {
+        nextToolsAllowed.push(toolsAllowed)
+      },
+      prepareStep: (history, toolsAllowed) => {
+        prepareToolsAllowed.push(toolsAllowed)
+        return {
+          messages: [...history],
+          tools: [readTool],
+          cacheRetention: 'short'
+        }
+      }
+    })
+
+    expect(applied).toBe(1)
+    expect(nextToolsAllowed).toEqual([false])
+    expect(prepareToolsAllowed).toEqual([true, false])
+    const secondReq = provider.getState().requests[1]
+    expect(secondReq?.tools).toEqual([readTool])
+    expect(secondReq?.toolChoice).toBe('none')
+    expect(secondReq?.messages.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Stop calling tools and answer now.' }]
+    })
+  })
+
+  it('user invokes ref-counted pauseTimer when tools pause with overlaps, then elapsedMs excludes pauses and turn span records pausedMs', async () => {
+    vi.useFakeTimers()
+    try {
+      const collector = createTelemetryCollector({ traceId: 'trace-pause' })
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Bash', { command: 'rm -i foo' }, 'call-1')]),
+          fauxResponse('Finished after approval.')
+        ]
+      })
+      const events: AgentEvent[] = []
+      const observedAfter: Array<Pick<AfterStepContext, 'elapsedMs' | 'pausedMs'>> = []
+      const observedPrepare: Array<Pick<ModelLoopPrepareStepContext, 'elapsedMs' | 'pausedMs'>> = []
+      const observedNext: Array<Pick<NextStepContext, 'elapsedMs' | 'pausedMs'>> = []
+
+      const registry: ToolExecutionPort = {
+        executeBatch: async ({ calls, pauseTimer }) => {
+          vi.advanceTimersByTime(20)
+          const resumeFirst = pauseTimer?.('approval')
+          vi.advanceTimersByTime(100)
+          const resumeSecond = pauseTimer?.('approval')
+          vi.advanceTimersByTime(150)
+          resumeFirst?.()
+          // Calling resume twice must be idempotent and not underflow the active ref-count.
+          resumeFirst?.()
+          vi.advanceTimersByTime(250)
+          resumeSecond?.()
+          vi.advanceTimersByTime(30)
+          return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'approved'))
+        }
+      }
+
+      await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run command.' }] }],
+        registry,
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        telemetry: collector.context,
+        onEvent: (event) => events.push(event),
+        prepareStep: (history, _toolsAllowed, context) => {
+          observedPrepare.push({ elapsedMs: context.elapsedMs, pausedMs: context.pausedMs })
+          return { messages: [...history] }
+        },
+        prepareNextStep: ({ elapsedMs, pausedMs }) => {
+          observedNext.push({ elapsedMs, pausedMs })
+        },
+        onAfterStep: (_step, { elapsedMs, pausedMs }) => {
+          observedAfter.push({ elapsedMs, pausedMs })
+        }
+      })
+
+      const pauseEvents = events.filter(
+        (event) => event.type === 'loop_paused' || event.type === 'loop_resumed'
+      )
+      expect(pauseEvents).toEqual([
+        { type: 'loop_paused', step: 1, reason: 'approval' },
+        { type: 'loop_resumed', step: 1, reason: 'approval', pausedMs: 500 }
+      ])
+      // Wall clock elapsed is 550ms (20 active + 500 paused + 30 active); net active is 50ms.
+      expect(observedAfter).toEqual([
+        { elapsedMs: 50, pausedMs: 500 },
+        { elapsedMs: 50, pausedMs: 500 }
+      ])
+      expect(observedNext).toEqual([{ elapsedMs: 50, pausedMs: 500 }])
+      expect(observedPrepare).toEqual([
+        { elapsedMs: 0, pausedMs: 0 },
+        { elapsedMs: 50, pausedMs: 500 }
+      ])
+      const turnSpan = collector.snapshot().spans.find((span) => span.kind === 'turn')
+      expect(turnSpan?.pausedMs).toBe(500)
+      expect(turnSpan?.durationMs).toBe(550)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user returns structuredContent and nested output deltas when tools run, then payload stays off wire results and deltas validate', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('CodeProgram', { script: 'run()' }, 'parent-1')]),
+        fauxResponse('Done.')
+      ]
+    })
+    const events: AgentEvent[] = []
+    const chunks: UIMessageChunk[] = []
+    const settledJournal: ToolExecutionSettled[] = []
+    const steps: AgentStep[] = []
+    const structuredPayload = { rows: [{ id: 1, ok: true }], nestedCount: 1 }
+
+    const registry: ToolExecutionPort = {
+      executeBatch: async ({ calls, onOutputDelta, callbacks }) => {
+        const call = calls[0]
+        // Plain empty delta must still be ignored by schema validation.
+        onOutputDelta?.({
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          stream: 'stdout',
+          delta: ''
+        })
+        // Nested lifecycle delta with parentToolCallId and nestedCall validates even with empty text delta.
+        onOutputDelta?.({
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          stream: 'preview',
+          delta: '',
+          parentToolCallId: call.toolCallId,
+          nestedCall: {
+            toolCallId: 'child-1',
+            toolName: 'Read',
+            phase: 'end',
+            isError: false,
+            durationMs: 12,
+            summary: 'Read a.ts (10 lines)'
+          }
+        })
+        const execution: ToolExecution = {
+          ...makeExecution(call.toolCallId, call.toolName, 'summary text'),
+          structuredContent: structuredPayload
+        }
+        callbacks?.onExecutionSettled?.(execution)
+        return [execution]
+      }
+    }
+
+    await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run program.' }] }],
+      registry,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      emit: (chunk) => chunks.push(chunk),
+      onStep: (step) => steps.push(step),
+      onEvent: (event) => events.push(event),
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: (settled) => settledJournal.push(settled)
+      }
+    })
+
+    const updateEvents = events.filter(
+      (event): event is Extract<AgentEvent, { type: 'tool_execution_update' }> =>
+        event.type === 'tool_execution_update'
+    )
+    expect(updateEvents).toEqual([
+      {
+        type: 'tool_execution_update',
+        step: 1,
+        delta: {
+          toolCallId: 'parent-1',
+          toolName: 'CodeProgram',
+          stream: 'preview',
+          delta: '',
+          parentToolCallId: 'parent-1',
+          nestedCall: {
+            toolCallId: 'child-1',
+            toolName: 'Read',
+            phase: 'end',
+            isError: false,
+            durationMs: 12,
+            summary: 'Read a.ts (10 lines)'
+          }
+        }
+      }
+    ])
+    const deltaChunks = chunks.filter((chunk) => chunk.type === 'data-tool-output-delta')
+    expect(deltaChunks).toHaveLength(1)
+
+    const endEvent = events.find(
+      (event): event is Extract<AgentEvent, { type: 'tool_execution_end' }> =>
+        event.type === 'tool_execution_end'
+    )
+    expect(endEvent?.execution.structuredContent).toEqual(structuredPayload)
+    expect(settledJournal[0]?.structuredContent).toEqual(structuredPayload)
+
+    // Wire tool-result stays lean without structuredContent.
+    expect(steps[0]?.toolResults).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'parent-1',
+        toolName: 'CodeProgram',
+        output: 'summary text',
+        isError: false
+      }
+    ])
+    const replayedToolMsg = provider.getState().requests[1]?.messages.find((m) => m.role === 'tool')
+    expect(replayedToolMsg?.role === 'tool' ? replayedToolMsg.parts : []).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'parent-1',
+        toolName: 'CodeProgram',
+        output: 'summary text',
+        isError: false
+      }
+    ])
+    const deltaWithNested: ToolOutputDelta | undefined = updateEvents[0]?.delta
+    expect(deltaWithNested?.nestedCall?.phase).toBe('end')
   })
 })
 

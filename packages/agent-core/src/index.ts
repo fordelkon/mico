@@ -7,7 +7,9 @@ export {
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
   type NextStepContext,
-  type PreparedStepInput
+  type PreparedStepInput,
+  type StepLimitContext,
+  type StepLimitDecision
 } from './loop/model-loop'
 export { ToolLoopError, toolRequestKey } from './loop/repeated-tool-failures'
 export {
@@ -34,7 +36,8 @@ export {
   type ToolExecutionSettled,
   type ToolExecutionStarted,
   type ToolExecutionTrace,
-  type ToolOutputDelta
+  type ToolOutputDelta,
+  type ToolOutputNestedCall
 } from './contracts'
 export {
   createChildTelemetryContext,
