@@ -6,7 +6,12 @@ import type {
 } from '@mico/protocol'
 import { Alert, Badge, Button, Paper, Textarea } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
-import { approvalModeLabel } from '@renderer/lib/permission-modes'
+import {
+  ACCESS_LABELS,
+  approvalModeLabel,
+  NETWORK_LABELS,
+  sandboxLabel
+} from '@renderer/lib/permission-modes'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import {
   ArrowUpRightIcon,
@@ -114,12 +119,17 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const suggestedGrant = !isDangerous ? permission.suggestedGrant : undefined
   const suggestedRule =
     !isDangerous && !suggestedGrant ? permission.suggestedSessionRule : undefined
-  const persistentBannerLabel = suggestedGrant?.label ?? suggestedRule?.label
+  const workerRule = permission.sourceSubagent && suggestedRule
+  const persistentBannerLabel = workerRule
+    ? `${workerRule.label} for this worker run only.`
+    : (suggestedGrant?.label ?? suggestedRule?.label)
   const persistentAllowLabel = suggestedGrant
     ? persistentGrantActionLabel(suggestedGrant.scope)
-    : suggestedRule
-      ? 'Allow in session'
-      : undefined
+    : workerRule
+      ? 'Allow for this worker'
+      : suggestedRule
+        ? 'Allow in session'
+        : undefined
   const isBashEdit = permission.toolName === 'Bash'
   const canEditInput = permission.allowEditInput ?? isBashEdit
   const modSymbol = isMacPlatform() ? '⌘' : 'Ctrl+'
@@ -127,12 +137,20 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
     persistentAllowLabel !== undefined &&
     suggestedGrant?.scope !== 'global' &&
     suggestedGrant?.scope !== 'workspace'
-  const containmentBadge =
-    isBashEdit && permission.containment
-      ? permission.containment.active && permission.containment.backend !== 'none'
-        ? { label: 'Sandboxed', variant: 'secondary' as const }
-        : { label: 'Unsandboxed', variant: 'warning' as const }
-      : null
+  const containment = isBashEdit ? permission.containment : undefined
+  const isolated =
+    containment?.active &&
+    containment.backend !== 'none' &&
+    permission.sandboxMode !== 'full-access'
+  const commandScope = containment
+    ? [
+        permission.sandboxMode && ACCESS_LABELS[permission.sandboxMode],
+        isolated && sandboxLabel(containment.backend),
+        isolated ? NETWORK_LABELS[containment.networkPolicy] : 'No network isolation'
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : undefined
   const classifierRationale = permission.classifierVerdict?.rationale?.trim() || undefined
 
   const submitResponse = React.useCallback(
@@ -345,7 +363,7 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
       : ShieldAlertIcon
 
   const hasHeaderMeta = Boolean(
-    isDangerous || pendingPosition || containmentBadge || permission.approvalMode
+    isDangerous || pendingPosition || containment || permission.approvalMode
   )
 
   return (
@@ -423,14 +441,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
                   )}
                 </span>
               )}
-              {containmentBadge && (
+              {containment && (
                 <Badge
                   className="shrink-0 font-medium"
                   ink={false}
                   size="sm"
-                  variant={containmentBadge.variant}
+                  variant={isolated ? 'secondary' : 'warning'}
                 >
-                  {containmentBadge.label}
+                  {isolated ? 'Sandboxed' : 'Unsandboxed'}
                 </Badge>
               )}
               {isDangerous && (
@@ -448,6 +466,9 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         role="region"
         tabIndex={0}
       >
+        {commandScope && (
+          <p className="text-xs font-medium text-text-secondary wrap-anywhere">{commandScope}</p>
+        )}
         <p className="text-sm leading-relaxed text-text-secondary wrap-anywhere">
           {permission.reason}
         </p>

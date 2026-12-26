@@ -35,6 +35,9 @@ test('user changes approval when drafting a chat, then access stays unchanged', 
     'true'
   )
   const request = page.getByRole('menuitemradio', { name: 'Request' })
+  await expect(page.getByRole('menu').getByRole('status')).toContainText(
+    /Network blocked|sandbox.*available/i
+  )
   await request.focus()
   await page.screenshot({ path: testInfo.outputPath('permission-menu-dark.png') })
   await page.keyboard.press('Enter')
@@ -120,7 +123,7 @@ test('user denies then approves a write when reviewing operations, then only the
 test('user stops a pending command when approval is required, then the command never runs', async ({
   app,
   provider
-}) => {
+}, testInfo) => {
   await selectWorkspace(app)
   provider.enqueue({
     type: 'tool',
@@ -132,6 +135,10 @@ test('user stops a pending command when approval is required, then the command n
   await app.window.getByRole('button', { name: 'Send message' }).click()
   const approval = app.window.getByRole('group', { name: 'Approval for Bash', exact: true })
   await expect(approval.getByLabel('Command')).toHaveText('echo changed > cancelled.txt')
+  await expect(
+    approval.getByText(/^Workspace · (.+ · Network blocked|No network isolation)$/)
+  ).toBeVisible()
+  await app.window.screenshot({ path: testInfo.outputPath('command-scope.png'), scale: 'css' })
   await app.window.getByRole('button', { name: 'New chat', exact: true }).click()
   const sidebar = app.window.getByLabel('Sidebar', { exact: true })
   const marker = sidebar.getByRole('status', { name: /^Approval needed in / })

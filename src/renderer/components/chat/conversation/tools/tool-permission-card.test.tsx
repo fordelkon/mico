@@ -297,6 +297,32 @@ describe('tool permission card', () => {
     })
   })
 
+  it('user reviews a rule when a worker asks, then can allow it for this run only', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const workerPermission: ToolPermissionData = {
+      ...permission,
+      input: { command: 'pnpm test' },
+      sourceSubagent: { subagentRunId: 'run-a', workerId: 'worker-a', role: 'coder' },
+      suggestedSessionRule: {
+        scope: 'bash_prefix',
+        value: 'pnpm test',
+        label: 'Allow "pnpm test" commands in this workspace'
+      }
+    }
+
+    render(<ToolPermissionCard permission={workerPermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText(/"pnpm test" commands.*this worker run only/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Allow in session' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Allow for this worker' }))
+    expect(respond).toHaveBeenCalledExactlyOnceWith({
+      approvalId: workerPermission.approvalId,
+      decision: 'allow_session_rule',
+      sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
+    })
+  })
+
   it('user reviews a queued approval when more requests wait, then queue position shows without default badges', () => {
     render(
       <ToolPermissionCard
@@ -535,6 +561,7 @@ describe('tool permission card', () => {
     const escalatedPermission: ToolPermissionData = {
       ...permission,
       approvalMode: 'turbo',
+      sandboxMode: 'workspace-write',
       containment: {
         backend: 'seatbelt',
         active: true,
@@ -561,6 +588,7 @@ describe('tool permission card', () => {
     )
 
     expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.getByText('Workspace · macOS Seatbelt · Network blocked')).toBeVisible()
     expect(screen.getByText('Turbo')).toBeVisible()
     expect(screen.getByText('Model review')).toBeVisible()
     expect(screen.getByRole('note')).toHaveTextContent('Command touches release artifacts.')
@@ -581,10 +609,12 @@ describe('tool permission card', () => {
         onRespond={respond}
         permission={{
           ...escalatedPermission,
-          containment: { backend: 'none', active: false, networkPolicy: 'unrestricted' }
+          containment: { backend: 'none', active: false, networkPolicy: 'deny' }
         }}
       />
     )
     expect(screen.getByText('Unsandboxed')).toBeVisible()
+    expect(screen.getByText('Workspace · No network isolation')).toBeVisible()
+    expect(screen.queryByText(/Network blocked/)).not.toBeInTheDocument()
   })
 })

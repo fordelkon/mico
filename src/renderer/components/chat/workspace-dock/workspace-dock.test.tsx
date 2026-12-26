@@ -766,14 +766,22 @@ describe('WorkspaceDock', () => {
       createdAt: 1_000,
       updatedAt: 2_000
     }
+    const queued = {
+      ...run,
+      runId: 'run-dock-2',
+      workerId: 'worker-dock-2',
+      title: 'Review schemas',
+      state: 'queued' as const
+    }
     applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run: queued })
 
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
         windowControls: { platform: 'linux' },
         agents: {
-          listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+          listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run, queued]),
           getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
             run,
             events: [],
@@ -797,7 +805,9 @@ describe('WorkspaceDock', () => {
       'aria-selected',
       'true'
     )
-    const agentsTab = within(tablist).getByRole('tab', { name: 'Agents (1 waiting approval)' })
+    const agentsTab = within(tablist).getByRole('tab', {
+      name: 'Agents (1 waiting approval, 1 queued)'
+    })
     expect(agentsTab).toBeVisible()
     const user = userEvent.setup()
     within(tablist).getByRole('tab', { name: 'Changes (1)' }).focus()

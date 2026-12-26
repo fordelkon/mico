@@ -65,6 +65,8 @@ type BubbledSubagentApproval = {
 
 type SubagentSessionSummary = {
   readonly totalCount: number
+  readonly queuedCount: number
+  readonly firstQueuedRunId: string | null
   readonly runningCount: number
   readonly wrappingUpCount: number
   readonly waitingApprovalCount: number
@@ -96,6 +98,8 @@ const EMPTY_DELTAS: SubagentDetailDeltas = Object.freeze({
 
 const EMPTY_SUBAGENT_SUMMARY: SubagentSessionSummary = Object.freeze({
   totalCount: 0,
+  queuedCount: 0,
+  firstQueuedRunId: null,
   runningCount: 0,
   wrappingUpCount: 0,
   waitingApprovalCount: 0,
@@ -218,6 +222,8 @@ function computeSessionSummary(
   runs: ReadonlyMap<string, SubagentRunRecord> | undefined
 ): SubagentSessionSummary {
   if (!runs || runs.size === 0) return EMPTY_SUBAGENT_SUMMARY
+  let queuedCount = 0
+  let firstQueuedRun: SubagentRunRecord | null = null
   let runningCount = 0
   let wrappingUpCount = 0
   let waitingApprovalCount = 0
@@ -231,7 +237,16 @@ function computeSessionSummary(
   let firstAttentionTier = Number.POSITIVE_INFINITY
 
   for (const run of runs.values()) {
-    if (run.state === 'running' || run.state === 'queued') {
+    if (run.state === 'queued') {
+      queuedCount += 1
+      if (
+        !firstQueuedRun ||
+        run.createdAt < firstQueuedRun.createdAt ||
+        (run.createdAt === firstQueuedRun.createdAt && run.runId < firstQueuedRun.runId)
+      ) {
+        firstQueuedRun = run
+      }
+    } else if (run.state === 'running') {
       runningCount += 1
     } else if (run.state === 'wrapping_up') {
       wrappingUpCount += 1
@@ -273,6 +288,8 @@ function computeSessionSummary(
 
   return Object.freeze({
     totalCount: runs.size,
+    queuedCount,
+    firstQueuedRunId: firstQueuedRun?.runId ?? null,
     runningCount,
     wrappingUpCount,
     waitingApprovalCount,
@@ -289,6 +306,8 @@ function computeSessionSummary(
 function areSummariesEqual(left: SubagentSessionSummary, right: SubagentSessionSummary): boolean {
   return (
     left.totalCount === right.totalCount &&
+    left.queuedCount === right.queuedCount &&
+    left.firstQueuedRunId === right.firstQueuedRunId &&
     left.runningCount === right.runningCount &&
     left.wrappingUpCount === right.wrappingUpCount &&
     left.waitingApprovalCount === right.waitingApprovalCount &&

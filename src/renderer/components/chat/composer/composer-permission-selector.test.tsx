@@ -34,6 +34,18 @@ function SelectorHarness({
 }
 
 describe('ComposerPermissionSelector', () => {
+  it('user sees Deny selected when opening a noninteractive session, then can switch back to Request', async () => {
+    const user = userEvent.setup()
+    render(<SelectorHarness initialApproval="dont-ask" />)
+    await user.click(screen.getByRole('button', { name: /Workspace · Deny/ }))
+    const deny = screen.getByRole('menuitemradio', { name: 'Deny', checked: true })
+    expect(deny).toHaveAttribute('aria-disabled', 'true')
+    expect(deny).toHaveAccessibleDescription(/Reject requests/)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Request' }))
+    await user.click(screen.getByRole('button', { name: /Workspace · Request/ }))
+    expect(screen.queryByRole('menuitemradio', { name: 'Deny' })).not.toBeInTheDocument()
+  })
+
   it('user selects orthogonal containment and approval modes when opening the menu, then the trigger displays the concise pair', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn<(patch: Partial<SessionExecutionModes>) => void>()

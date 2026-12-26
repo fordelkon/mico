@@ -376,7 +376,12 @@ function resolveCodeModeTrace(
   const returnedBytes = decoded.returnedBytes ?? liveRun?.metrics?.selectedResultBytes
   const estimatedTokensSaved =
     decoded.estimatedTokensSaved ??
-    (innerRawBytes !== undefined && returnedBytes !== undefined && innerRawBytes > returnedBytes
+    ((!liveRun || liveRun.status === 'completed') &&
+    part.state !== 'output-denied' &&
+    part.state !== 'output-error' &&
+    innerRawBytes !== undefined &&
+    returnedBytes !== undefined &&
+    innerRawBytes > returnedBytes
       ? Math.max(0, Math.round((innerRawBytes - returnedBytes) / 4))
       : 0)
 
@@ -384,7 +389,9 @@ function resolveCodeModeTrace(
   const mutatedWorkspace =
     decoded.mutatedWorkspace ??
     innerCalls.some(
-      (call) => call.status === 'completed' && MUTATING_INNER_TOOLS.has(call.toolName)
+      (call) =>
+        (call.status === 'completed' || call.status === 'replayed') &&
+        MUTATING_INNER_TOOLS.has(call.toolName)
     )
 
   const liveConsoleText =

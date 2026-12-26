@@ -1,6 +1,12 @@
 import { Button, Paper, Spinner } from '@mico/ui'
 import { useSessionSubagentSummary } from '@renderer/stores'
-import { AlertTriangleIcon, ArrowUpRightIcon, GitBranchIcon, ShieldAlertIcon } from 'lucide-react'
+import {
+  AlertTriangleIcon,
+  ArrowUpRightIcon,
+  ClockIcon,
+  GitBranchIcon,
+  ShieldAlertIcon
+} from 'lucide-react'
 import type * as React from 'react'
 
 interface SubagentsStatusBarProps {
@@ -20,6 +26,7 @@ function SubagentsStatusBar({
     Boolean(conversationId) &&
     (summary.waitingApprovalCount > 0 ||
       activeCount > 0 ||
+      summary.queuedCount > 0 ||
       summary.mergeConflictCount > 0 ||
       summary.waitingMergeCount > 0 ||
       summary.failedOrPartialCount > 0)
@@ -87,6 +94,22 @@ function SubagentsStatusBar({
                 ({summary.wrappingUpCount} wrapping up)
               </span>
             ) : null}
+          </Button>
+        ) : null}
+
+        {summary.queuedCount > 0 ? (
+          <Button
+            className="h-6 gap-1.5 rounded-full px-2 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            ink={false}
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={() => openTarget(summary.firstQueuedRunId)}
+          >
+            <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="tabular-nums">
+              {summary.queuedCount} {summary.queuedCount === 1 ? 'agent queued' : 'agents queued'}
+            </span>
           </Button>
         ) : null}
 

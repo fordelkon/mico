@@ -11,6 +11,7 @@ import type { AgentsWorktreeDiffResponse } from '@shared/ipc/schemas/agents'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SubagentsStatusBar } from '../composer/subagents-status-bar'
 import { AgentsTab } from './agents-tab'
 
 function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): SubagentRunRecord {
@@ -79,6 +80,44 @@ describe('AgentsTab', () => {
   afterEach(() => {
     cleanup()
     resetSubagentStoreForTests()
+  })
+
+  it('user opens the queue when workers start, then sees the oldest waiting task', async () => {
+    const user = userEvent.setup()
+    const older = createRun({ runId: 'older', state: 'queued', createdAt: 1_000 })
+    const newer = createRun({ runId: 'newer', state: 'queued', createdAt: 2_000 })
+    const { sessionId } = older
+    for (const run of [newer, older]) {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    }
+    render(
+      <>
+        <SubagentsStatusBar
+          conversationId={sessionId}
+          onOpenAgent={(id) => selectSubagent(sessionId, id)}
+          onOpenAgentsTab={vi.fn<() => void>()}
+        />
+        <AgentsTab dockWidth={420} sessionId={sessionId} />
+      </>
+    )
+
+    const status = within(screen.getByRole('region', { name: 'Subagent activity' }))
+    expect(status.queryByText(/running/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Active\s*2$/ }))
+    expect(screen.getAllByRole('treeitem')).toHaveLength(2)
+    await user.click(status.getByRole('button', { name: '2 agents queued' }))
+    expect(screen.getByText('Inspect module for older')).toBeVisible()
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId,
+        run: { ...older, state: 'running', updatedAt: 3_000 }
+      })
+    })
+    expect(status.getByRole('button', { name: '1 agent running' })).toBeVisible()
+    await user.click(status.getByRole('button', { name: '1 agent queued' }))
+    expect(screen.getByText('Inspect module for newer')).toBeVisible()
   })
 
   it('user reopens a worker when a transcript exists, then chat formatting and thought controls replay without duplicating the report', async () => {
@@ -258,6 +297,7 @@ describe('AgentsTab', () => {
       role: 'planner',
       title: 'Draft plan',
       state: 'completed',
+      approvalMode: 'plan',
       summary: 'Plan ready.'
     })
 
@@ -279,6 +319,9 @@ describe('AgentsTab', () => {
     expect(await screen.findByRole('tree', { name: 'Subagents' })).toBeVisible()
     // Split view auto-selects the top attention/active worker and renders the right inspector pane.
     expect(await screen.findByText('Inspect module for run-1')).toBeVisible()
+    expect(screen.getByRole('group', { name: 'Agent permissions' })).toHaveTextContent(
+      'Shared workspace · Read-only · Request'
+    )
     await user.type(screen.getByRole('textbox', { name: 'Steer agent' }), 'Check routes')
 
     // Switch to narrow Push Mode (< 600px): shows list when selection is cleared, then pushes detail with Back button.
@@ -291,6 +334,9 @@ describe('AgentsTab', () => {
 
     await user.click(screen.getByRole('button', { name: /Draft plan/ }))
     expect(await screen.findByText('Plan ready.')).toBeVisible()
+    expect(screen.getByRole('group', { name: 'Agent permissions' })).toHaveTextContent(
+      'Shared workspace · Read-only · Plan'
+    )
     expect(screen.getByRole('textbox', { name: 'Resume agent with follow-up' })).toHaveValue('')
     const backButton = screen.getByRole('button', { name: 'Back to agents list' })
     expect(backButton).toBeVisible()

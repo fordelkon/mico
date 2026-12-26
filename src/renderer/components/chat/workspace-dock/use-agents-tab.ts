@@ -632,7 +632,11 @@ function useAgentsTab({
     }
   }, [effectiveSelectedRunId, sessionId])
 
-  const activeCount = summary.runningCount + summary.wrappingUpCount + summary.waitingApprovalCount
+  const activeCount =
+    summary.queuedCount +
+    summary.runningCount +
+    summary.wrappingUpCount +
+    summary.waitingApprovalCount
   const attentionCount = allFlatItems.filter(({ run }) => isRunNeedsAttention(run)).length
 
   const currentFeedback =

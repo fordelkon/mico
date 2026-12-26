@@ -101,6 +101,7 @@ function getPanelItem(
         failedOrPartialCount,
         waitingMergeCount,
         mergeConflictCount,
+        queuedCount,
         runningCount,
         wrappingUpCount,
         totalCount
@@ -120,7 +121,8 @@ function getPanelItem(
         },
         { count: failedOrPartialCount, text: 'incomplete', dot: 'bg-destructive' },
         { count: waitingMergeCount, text: 'ready to merge', short: 'ready', dot: 'bg-brand' },
-        { count: runningCount + wrappingUpCount, text: 'active', dot: 'bg-brand' }
+        { count: runningCount + wrappingUpCount, text: 'running', dot: 'bg-brand' },
+        { count: queuedCount, text: 'queued', dot: 'bg-text-tertiary' }
       ].filter((item) => item.count > 0)
       const detail = states.map((item) => `${item.count} ${item.text}`).join(', ')
       const first = states[0]

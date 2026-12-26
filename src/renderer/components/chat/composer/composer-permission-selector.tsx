@@ -1,4 +1,9 @@
-import { type ApprovalMode, type SandboxMode, type SessionExecutionModes } from '@mico/protocol'
+import {
+  type ApprovalMode,
+  SANDBOX_MODES,
+  type SandboxMode,
+  type SessionExecutionModes
+} from '@mico/protocol'
 import {
   Button,
   DropdownMenu,
@@ -15,9 +20,13 @@ import {
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import { useSandboxBackend } from '@renderer/hooks/use-sandbox-backend'
 import {
+  ACCESS_LABELS,
   approvalModeDescription,
   approvalModeLabel,
+  NETWORK_LABELS,
   PRIMARY_APPROVAL_MODES,
+  sandboxLabel,
+  sandboxNetworkPolicy,
   sandboxNotice
 } from '@renderer/lib/permission-modes'
 import {
@@ -41,12 +50,6 @@ type ComposerPermissionSelectorProps = {
   onChange: (patch: Partial<SessionExecutionModes>) => void
 }
 
-const ACCESS_MODES = [
-  { value: 'read-only', label: 'Read-only' },
-  { value: 'workspace-write', label: 'Workspace' },
-  { value: 'full-access', label: 'Full' }
-] as const
-
 const APPROVAL_ICONS = {
   ask: ShieldIcon,
   auto: SparklesIcon,
@@ -66,6 +69,10 @@ function PermissionMenu({
   const id = React.useId()
 
   const notice = sandboxNotice(sandboxMode, approvalMode, settings?.sandbox, detected)
+  const network =
+    settings && detected && !notice ? sandboxNetworkPolicy(settings.sandbox, detected) : undefined
+  const modes =
+    approvalMode === 'dont-ask' ? [...PRIMARY_APPROVAL_MODES, approvalMode] : PRIMARY_APPROVAL_MODES
   return (
     <>
       <DropdownMenuRadioGroup
@@ -77,7 +84,7 @@ function PermissionMenu({
           if (!disabled && next) onChange({ approvalMode: next })
         }}
       >
-        {PRIMARY_APPROVAL_MODES.map((mode) => {
+        {modes.map((mode) => {
           const Icon = APPROVAL_ICONS[mode]
           const descriptionId = `${id}-${mode}`
           return (
@@ -85,7 +92,7 @@ function PermissionMenu({
               aria-describedby={descriptionId}
               aria-label={approvalModeLabel(mode)}
               className="items-start gap-2.5 py-2"
-              disabled={disabled}
+              disabled={disabled || mode === 'dont-ask'}
               key={mode}
               value={mode}
             >
@@ -120,24 +127,39 @@ function PermissionMenu({
         className="flex gap-0.5 rounded-lg bg-surface-well p-0.5"
         value={sandboxMode}
         onValueChange={(value) => {
-          const next = ACCESS_MODES.find((mode) => mode.value === value)
-          if (!disabled && next) onChange({ sandboxMode: next.value })
+          const next = SANDBOX_MODES.find((mode) => mode === value)
+          if (!disabled && next) onChange({ sandboxMode: next })
         }}
       >
-        {ACCESS_MODES.map(({ value, label }) => (
+        {SANDBOX_MODES.map((value) => (
           <DropdownMenuRadioItem
             className="flex-1 justify-center whitespace-nowrap px-1.5 py-1.5 text-xs font-medium text-text-secondary data-[state=checked]:bg-surface-primary data-[state=checked]:text-text-primary data-[state=checked]:shadow-xs focus-visible:ring-1 focus-visible:ring-ring [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden"
             disabled={disabled}
             key={value}
             value={value}
           >
-            <span className={value === 'full-access' ? 'text-warning' : undefined}>{label}</span>
+            <span className={value === 'full-access' ? 'text-warning' : undefined}>
+              {ACCESS_LABELS[value]}
+            </span>
           </DropdownMenuRadioItem>
         ))}
       </DropdownMenuRadioGroup>
       {notice ? (
         <p className="px-2 pt-2 pb-1 text-xs leading-snug text-warning" role="status">
           {notice}
+        </p>
+      ) : detected && network ? (
+        <p
+          className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-xs leading-snug text-text-secondary"
+          role="status"
+        >
+          <ShieldIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>
+            {sandboxLabel(detected)} ·{' '}
+            <span className={network === 'unrestricted' ? 'text-warning' : undefined}>
+              {NETWORK_LABELS[network]}
+            </span>
+          </span>
         </p>
       ) : null}
     </>
@@ -153,7 +175,7 @@ function ComposerPermissionSelector(props: ComposerPermissionSelectorProps): Rea
     onTooltipOpenChange
   } = useMenuTooltipSuppression()
 
-  const sandboxLabel = ACCESS_MODES.find((mode) => mode.value === sandboxMode)?.label
+  const sandboxLabel = ACCESS_LABELS[sandboxMode]
   const pairLabel = `${sandboxLabel} · ${approvalModeLabel(approvalMode)}`
   const isFullAccess = sandboxMode === 'full-access'
   const Icon = isFullAccess ? ShieldAlertIcon : APPROVAL_ICONS[approvalMode]

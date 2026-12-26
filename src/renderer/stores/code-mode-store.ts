@@ -84,10 +84,19 @@ function upsertInnerCall(
   const index = calls.findIndex((item) => item.seq === incoming.seq)
   if (index >= 0) {
     const previous = calls[index]
+    const replay = incoming.replayed || incoming.status === 'replayed'
+    // Reusing a result cannot change its original execution time or erase a rejection.
+    const preserveOutcome =
+      replay &&
+      (previous.status === 'failed' ||
+        previous.status === 'blocked' ||
+        previous.status === 'denied')
     const merged: CodeModeInnerCallRecord = {
       ...previous,
       ...incoming,
-      // Preserve prior duration or summary if a replay record omits them.
+      status: preserveOutcome ? previous.status : incoming.status,
+      startedAt: replay ? previous.startedAt : incoming.startedAt,
+      durationMs: replay ? (previous.durationMs ?? incoming.durationMs) : incoming.durationMs,
       summary: incoming.summary ?? previous.summary
     }
     const next = calls.slice()
@@ -201,6 +210,14 @@ function reduceCodeModeEvent(
       return {
         ...base,
         status: event.phase,
+        innerCalls: base.innerCalls.map((call) => {
+          if (call.status !== 'paused_approval') return call
+          return {
+            ...call,
+            status: event.phase === 'denied' ? 'denied' : 'failed',
+            finishedAt: event.timestamp
+          }
+        }),
         epochs: Math.max(nextEpochs, event.metrics.epochsRun),
         metrics: event.metrics,
         error: event.error,

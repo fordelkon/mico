@@ -6,6 +6,7 @@ import type {
 import { Alert, Badge, Button, IconTooltipButton, Textarea } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import { getDesktopApi } from '@renderer/api'
+import { ACCESS_LABELS, approvalModeLabel } from '@renderer/lib/permission-modes'
 import {
   type BubbledSubagentApproval,
   isRunActive,
@@ -22,6 +23,7 @@ import {
   FileTextIcon,
   GitBranchIcon,
   SendHorizontalIcon,
+  ShieldIcon,
   SquareIcon,
   WrapTextIcon
 } from 'lucide-react'
@@ -302,6 +304,18 @@ function AgentsInspectorPane({
             <span className="tabular-nums">{formatElapsedDuration(run.budget.elapsedMs)}</span>
           ) : null}
           {run.delegationDepth > 1 ? <span>Depth {run.delegationDepth}</span> : null}
+          <span
+            role="group"
+            aria-label="Agent permissions"
+            className={cn(
+              'inline-flex min-w-0 items-center gap-1',
+              run.sandboxMode === 'full-access' && 'text-warning'
+            )}
+          >
+            <ShieldIcon aria-hidden="true" className="size-3 shrink-0" />
+            {run.isolationMode === 'worktree' ? 'Isolated worktree' : 'Shared workspace'} ·{' '}
+            {ACCESS_LABELS[run.sandboxMode]} · {approvalModeLabel(run.approvalMode)}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">

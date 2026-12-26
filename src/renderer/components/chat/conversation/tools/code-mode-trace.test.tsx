@@ -179,6 +179,7 @@ describe('CodeModeTrace', () => {
     expect(updatedTrigger).toHaveTextContent('Modified files')
     expect(within(callsList).getAllByRole('listitem')).toHaveLength(2)
     expect(callsList).toHaveTextContent('Replayed')
+    expect(callsList).toHaveTextContent('18 ms')
     expect(callsList).toHaveTextContent('43 ms')
 
     // Program code opened while empty and stays collapsible on demand.
@@ -189,6 +190,76 @@ describe('CodeModeTrace', () => {
     expect(codeToggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(codeToggle)
     expect(codeToggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('user denies a later call when an earlier edit was replayed, then the trace keeps the edit and closes the approval', () => {
+    const toolCallId = 'run-code-denial'
+    for (let seq = 1; seq <= 6; seq += 1) {
+      applyCodeModeEvent({
+        type: 'inner_call',
+        toolCallId,
+        epoch: 2,
+        call: {
+          seq,
+          toolCallId: `inner-${seq}`,
+          namespace: 'ws',
+          method: seq === 1 ? 'edit' : 'read',
+          toolName: seq === 1 ? 'Edit' : 'Read',
+          status: 'replayed',
+          replayed: true,
+          startedAt: 100 + seq
+        },
+        timestamp: 100 + seq
+      })
+    }
+    applyCodeModeEvent({
+      type: 'approval_paused',
+      toolCallId,
+      epoch: 2,
+      seq: 7,
+      approvalId: '00000000-0000-4000-8000-000000000011',
+      toolName: 'Write',
+      timestamp: 107
+    })
+    applyCodeModeEvent({
+      type: 'completed',
+      toolCallId,
+      epoch: 2,
+      phase: 'denied',
+      metrics: {
+        runtimeKind: 'quickjs-worker',
+        epochsRun: 2,
+        rpcCalls: 7,
+        liveRpcCalls: 6,
+        replayedRpcCalls: 6,
+        blockedRpcCalls: 0,
+        durationMs: 45,
+        consoleBytes: 0,
+        consoleTruncated: false,
+        rawResultBytes: 900,
+        selectedResultBytes: 0
+      },
+      timestamp: 145
+    })
+    render(
+      <CodeModeTrace
+        part={{
+          type: 'dynamic-tool',
+          toolCallId,
+          toolName: 'RunCode',
+          state: 'output-denied',
+          approval: { id: '00000000-0000-4000-8000-000000000011', approved: false },
+          input: {}
+        }}
+      />
+    )
+    const trigger = screen.getByRole('button', { name: /Code Mode.*Modified files.*denied/i })
+    expect(trigger).not.toHaveTextContent('Not run')
+    expect(trigger).not.toHaveTextContent('tokens saved')
+    fireEvent.click(trigger)
+    const calls = screen.getByRole('list', { name: 'Code Mode inner calls' })
+    expect(calls).toHaveTextContent(/Write\s*Denied/)
+    expect(calls).not.toHaveTextContent('Awaiting approval')
   })
 
   it('user expands a Code Mode trace when more than six inner calls ran, then Show all reveals the remaining calls', () => {

@@ -398,6 +398,8 @@ describe('subagent-store', () => {
 
     expect(result.current.summary).toEqual({
       totalCount: 5,
+      queuedCount: 0,
+      firstQueuedRunId: null,
       runningCount: 1,
       wrappingUpCount: 0,
       waitingApprovalCount: 1,

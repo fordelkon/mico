@@ -166,7 +166,14 @@ function InnerCallsSection({
 }): React.JSX.Element {
   const [showAll, setShowAll] = React.useState(false)
   const needsCap = calls.length > INITIAL_INNER_CALLS
-  const visibleCalls = showAll ? calls : calls.slice(0, INITIAL_INNER_CALLS)
+  const latest = calls.at(-1)
+  const showTail = latest && latest.status !== 'completed' && latest.status !== 'replayed'
+  const visibleCalls =
+    showAll || !needsCap
+      ? calls
+      : showTail
+        ? calls.slice(-INITIAL_INNER_CALLS)
+        : calls.slice(0, INITIAL_INNER_CALLS)
   const showBytesDelta =
     innerRawBytes !== undefined && returnedBytes !== undefined && innerRawBytes > 0
 
@@ -564,6 +571,12 @@ function summarizeCodeModeText(
 ): CodeModeTraceSummary {
   const liveRun = getCodeModeRun(part.toolCallId)
   const resolved = resolveCodeModeTrace(part, presentation, liveRun)
+  if (liveRun?.status === 'denied' || state === 'denied') {
+    return {
+      text: resolved.innerCalls.length > 0 ? 'Inner call denied' : 'Permission denied',
+      isError: false
+    }
+  }
   const failed = state === 'failed'
   if (failed) {
     return {
@@ -620,9 +633,11 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
   const liveRun = useCodeModeRun(part.toolCallId)
   const baseActivityState = getToolActivityState(part, isActive)
   const activityState: ToolActivityState =
-    liveRun?.status === 'paused_approval' && isActive && baseActivityState === 'executing'
-      ? 'awaiting-approval'
-      : baseActivityState
+    liveRun?.status === 'denied'
+      ? 'denied'
+      : liveRun?.status === 'paused_approval' && isActive && baseActivityState === 'executing'
+        ? 'awaiting-approval'
+        : baseActivityState
   const isFailed = activityState === 'failed'
   const nodeState = getToolNodeState(activityState)
 
@@ -641,8 +656,9 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
     [liveRun, part, presentation]
   )
 
+  const innerDenied = activityState === 'denied' && resolved.innerCalls.length > 0
   const hasPanel =
-    activityState !== 'denied' &&
+    (activityState !== 'denied' || innerDenied) &&
     Boolean(
       resolved.code ||
         resolved.innerCalls.length > 0 ||
@@ -656,7 +672,7 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
   const isExpanded = userExpanded ?? (autoOpen && hasPanel)
   const contentId = React.useId()
 
-  const stateWord = getToolStateWord(activityState)
+  const stateWord = innerDenied ? 'Inner call denied' : getToolStateWord(activityState)
   const callsText =
     resolved.callCount > 0
       ? `${resolved.callCount} ${resolved.callCount === 1 ? 'call' : 'calls'}`
