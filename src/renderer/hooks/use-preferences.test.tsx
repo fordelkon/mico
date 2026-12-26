@@ -95,6 +95,70 @@ describe('usePreferences store', () => {
     expect(hook.result.current.value?.cacheRetention).toBe('long')
   })
 
+  it('user edits agent preferences when desktop consumers are mounted, then desktop consumers do not re-render', async () => {
+    const fake = createFakePreferencesApi()
+    stubWindowApi({ preferences: fake.api })
+
+    let desktopRenders = 0
+    let agentsRenders = 0
+    const desktopHook = renderHook(() => {
+      desktopRenders += 1
+      return usePreferences('desktop')
+    })
+    const agentsHook = renderHook(() => {
+      agentsRenders += 1
+      return usePreferences('agents')
+    })
+
+    await waitFor(() => {
+      expect(desktopHook.result.current.value).toBeDefined()
+      expect(agentsHook.result.current.value).toBeDefined()
+    })
+
+    const baselineDesktopRenders = desktopRenders
+    const baselineDesktopValue = desktopHook.result.current.value
+    const baselineAgentsRenders = agentsRenders
+
+    await act(async () => {
+      const ok = await agentsHook.result.current.patch({ defaultPermissionMode: 'acceptEdits' })
+      expect(ok).toBe(true)
+    })
+
+    expect(agentsHook.result.current.value?.defaultPermissionMode).toBe('acceptEdits')
+    expect(agentsRenders).toBeGreaterThan(baselineAgentsRenders)
+    expect(desktopRenders).toBe(baselineDesktopRenders)
+    expect(desktopHook.result.current.value).toBe(baselineDesktopValue)
+  })
+
+  it('user receives a skills broadcast when desktop consumers are mounted, then desktop consumers do not re-render', async () => {
+    const fake = createFakePreferencesApi()
+    stubWindowApi({ preferences: fake.api })
+
+    let desktopRenders = 0
+    const desktopHook = renderHook(() => {
+      desktopRenders += 1
+      return usePreferences('desktop')
+    })
+    const skillsHook = renderHook(() => usePreferences('skills'))
+
+    await waitFor(() => {
+      expect(desktopHook.result.current.value).toBeDefined()
+      expect(skillsHook.result.current.value).toBeDefined()
+    })
+
+    const baselineDesktopRenders = desktopRenders
+    const pushed = PreferencesSchema.parse({
+      desktop: {},
+      skills: { trustPolicy: 'safe-only' },
+      agents: {},
+      workspace: {}
+    })
+    act(() => fake.emit(pushed))
+
+    expect(skillsHook.result.current.value?.trustPolicy).toBe('safe-only')
+    expect(desktopRenders).toBe(baselineDesktopRenders)
+  })
+
   it('user launches with legacy localStorage reading and tasks when booting, then host migrations run and strip old keys', async () => {
     const fake = createFakePreferencesApi()
     const tasksManage = vi.fn<TasksAPI['manage']>(async () => ({ tasks: [] }))
