@@ -19,7 +19,7 @@ import {
   type TerminalProcessHandle,
   WorkspaceTerminalManager
 } from '@main/desktop/workspace-terminal'
-import type { SecretVault } from '@main/security/secret-vault'
+import { SecretVault } from '@main/security/secret-vault'
 import {
   type IpcResult,
   type ModelReasoningCapabilities,
@@ -31,6 +31,7 @@ import {
 import { IpcChannel } from '@shared/IpcChannel'
 import type { ApprovalGrantsChangedEvent } from '@shared/ipc/schemas/approvals'
 import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
+import { SecretViewSchema } from '@shared/ipc/schemas/secrets'
 import Database from 'better-sqlite3'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
@@ -109,6 +110,8 @@ function createHarness(
     addModel: vi.fn<Models['addModel']>(),
     discoverModels: vi.fn<Models['discoverModels']>(),
     getLibrary: vi.fn<Models['getLibrary']>(),
+    getSecretConsumers: vi.fn<Models['getSecretConsumers']>(() => []),
+    invalidateCache: vi.fn<Models['invalidateCache']>(),
     saveLibrary: vi.fn<Models['saveLibrary']>(),
     syncModels: vi.fn<Models['syncModels']>(),
     testModel: vi.fn<Models['testModel']>()
@@ -214,6 +217,8 @@ function createHarness(
   const discover = vi.fn<McpServers['discover']>()
   const mcpMarketplace = vi.fn<McpServers['marketplace']>()
   const mcpDisconnect = vi.fn<McpServers['disconnect']>()
+  const mcpConsumers = vi.fn<McpServers['getSecretConsumers']>(() => [])
+  const invalidateSecret = vi.fn<McpServers['invalidateSecret']>()
   const pickSkillImportSource = vi
     .fn<(window: BrowserWindow) => Promise<string | undefined>>()
     .mockResolvedValue(undefined)
@@ -236,6 +241,8 @@ function createHarness(
         update: vi.fn<PreferencesStore['update']>()
       },
       mcp: {
+        getSecretConsumers: mcpConsumers,
+        invalidateSecret,
         list: vi.fn<McpServers['list']>(),
         discover,
         save: vi.fn<McpServers['save']>(),
@@ -318,6 +325,8 @@ function createHarness(
     discover,
     mcpMarketplace,
     mcpDisconnect,
+    mcpConsumers,
+    invalidateSecret,
     pickSkillImportSource,
     externalApps,
     turnExecutor,
@@ -1900,26 +1909,39 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     })
   })
 
-  it('user manages secrets when a vault is configured, then IPC delegates with consumer lookup and cache invalidation', async () => {
-    const manage = vi.fn<SecretVault['manage']>().mockResolvedValue({
-      encryptionAvailable: true,
-      entries: []
-    })
-    const { rawHandlers, event } = createHarness({ secretVault: { manage } })
-
-    await expect(
-      rawHandlers.get(IpcChannel.Secrets_Manage)?.(event, { action: 'list' })
-    ).resolves.toEqual({
-      ok: true,
-      data: { encryptionAvailable: true, entries: [] }
-    })
-    expect(manage).toHaveBeenCalledWith(
-      { action: 'list' },
-      expect.objectContaining({
-        getConsumers: expect.any(Function),
-        onSecretChanged: expect.any(Function)
+  it('user rotates a shared secret when both services use it, then both caches refresh and consumers stay visible', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-ipc-vault-'))
+    try {
+      // Use a temporary vault with a stand-in for the OS keychain.
+      const secretVault = new SecretVault({
+        getUserDataDir: () => dir,
+        isEncryptionAvailable: () => true,
+        encryptString: (value) => Buffer.from(value),
+        decryptString: (buffer) => buffer.toString()
       })
-    )
+      const { handlers, event, provider, mcpConsumers, invalidateSecret } = createHarness({
+        secretVault
+      })
+      const manage = handlers.get(IpcChannel.Secrets_Manage)!
+      const save = { action: 'save', name: 'SHARED', value: 'sample-one' }
+      const { entries } = SecretViewSchema.parse(await manage(event, save))
+      const { id } = entries[0]
+      const model = { kind: 'provider', id: 'model-1', name: 'Provider' } as const
+      const server = { kind: 'mcp', id: 'server-1', name: 'Server' } as const
+      provider.getSecretConsumers.mockImplementation((key) => (key === id ? [model] : []))
+      mcpConsumers.mockImplementation((key) => (key === id ? [server] : []))
+      expect(provider.invalidateCache).toHaveBeenCalledOnce()
+      expect(invalidateSecret.mock.calls).toEqual([[id]])
+
+      await manage(event, { ...save, id, value: 'sample-two' })
+      expect(secretVault.resolve(id)).toBe('sample-two')
+      expect(provider.invalidateCache).toHaveBeenCalledTimes(2)
+      expect(invalidateSecret.mock.calls).toEqual([[id], [id]])
+      const listed = SecretViewSchema.parse(await manage(event, { action: 'list' }))
+      expect(listed.entries).toMatchObject([{ id, usedBy: [model, server] }])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('user streams high-frequency text deltas during a chat turn when within 16ms, then IPC coalesces deltas and flushes before finish', () => {

@@ -173,81 +173,71 @@ describe('createCoalescedTurnEventSender', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('user switches delta streams when part type, id, request, or metadata changes, then prior delta flushes first', () => {
+  const text = {
+    type: 'chunk',
+    requestId: 'req-1',
+    chunk: { type: 'text-delta', id: 'part-1', delta: 'Answer' }
+  } as const
+  const consoleFrame = {
+    type: 'code-mode',
+    requestId: 'req-1',
+    event: {
+      type: 'console',
+      toolCallId: 'cm-1',
+      epoch: 1,
+      stream: 'stdout',
+      chunk: 'line 1\n',
+      timestamp: 100
+    }
+  } as const
+
+  it.each([
+    {
+      field: 'part type',
+      first: text,
+      next: { ...text, chunk: { ...text.chunk, type: 'reasoning-delta' } }
+    },
+    { field: 'part ID', first: text, next: { ...text, chunk: { ...text.chunk, id: 'part-2' } } },
+    { field: 'request ID', first: text, next: { ...text, requestId: 'req-2' } },
+    {
+      field: 'tool call ID',
+      first: consoleFrame,
+      next: { ...consoleFrame, event: { ...consoleFrame.event, toolCallId: 'cm-2' } }
+    },
+    {
+      field: 'epoch',
+      first: consoleFrame,
+      next: { ...consoleFrame, event: { ...consoleFrame.event, epoch: 2 } }
+    }
+  ] as const)(
+    'user switches streams when the $field changes, then the prior frame flushes first',
+    ({ first, next }) => {
+      const { sender } = createFakeSender()
+      const sent: TurnStreamEvent[] = []
+      const coalescer = createCoalescedTurnEventSender(sender, (event) => sent.push(event))
+      coalescer.emit(first)
+      coalescer.emit(next)
+      expect(sent).toEqual([first])
+      coalescer.flush()
+      expect(sent).toEqual([first, next])
+    }
+  )
+
+  it('user receives text when metadata arrives, then the tagged frame follows immediately', () => {
     const { sender } = createFakeSender()
     const sent: TurnStreamEvent[] = []
-    const coalescer = createCoalescedTurnEventSender(sender, (event) => sent.push(event), {
-      sessionId: 'session-1'
-    })
-
-    coalescer.emit({
-      type: 'chunk',
-      requestId: 'req-1',
-      chunk: { type: 'reasoning-delta', id: 'r-1', delta: 'Thinking...' }
-    })
-    coalescer.emit({
-      type: 'chunk',
-      requestId: 'req-1',
-      chunk: { type: 'text-delta', id: 't-1', delta: 'Answer' }
-    })
-    expect(sent).toEqual([
-      {
-        type: 'chunk',
-        requestId: 'req-1',
-        chunk: { type: 'reasoning-delta', id: 'r-1', delta: 'Thinking...' }
-      }
-    ])
-
-    coalescer.emit({
-      type: 'chunk',
-      requestId: 'req-1',
-      chunk: { type: 'text-delta', id: 't-2', delta: 'Second part' }
-    })
-    expect(sent).toHaveLength(2)
-    expect(sent[1]).toEqual({
-      type: 'chunk',
-      requestId: 'req-1',
-      chunk: { type: 'text-delta', id: 't-1', delta: 'Answer' }
-    })
-
-    coalescer.emit({
-      type: 'chunk',
-      requestId: 'req-2',
-      chunk: { type: 'text-delta', id: 't-2', delta: 'Next request' }
-    })
-    expect(sent).toHaveLength(3)
-    expect(sent[2]).toEqual({
-      type: 'chunk',
-      requestId: 'req-1',
-      chunk: { type: 'text-delta', id: 't-2', delta: 'Second part' }
-    })
-
-    coalescer.emit({
-      type: 'chunk',
-      requestId: 'req-2',
+    const coalescer = createCoalescedTurnEventSender(sender, (event) => sent.push(event))
+    const tagged = {
+      ...text,
       chunk: {
-        type: 'text-delta',
-        id: 't-2',
+        ...text.chunk,
         delta: 'Tagged',
         providerMetadata: { google: { signature: 'sig-1' } }
       }
-    })
-    expect(sent).toHaveLength(5)
-    expect(sent[3]).toEqual({
-      type: 'chunk',
-      requestId: 'req-2',
-      chunk: { type: 'text-delta', id: 't-2', delta: 'Next request' }
-    })
-    expect(sent[4]).toEqual({
-      type: 'chunk',
-      requestId: 'req-2',
-      chunk: {
-        type: 'text-delta',
-        id: 't-2',
-        delta: 'Tagged',
-        providerMetadata: { google: { signature: 'sig-1' } }
-      }
-    })
+    }
+    coalescer.emit(text)
+    coalescer.emit(tagged)
+    expect(sent).toEqual([text, tagged])
   })
 
   it.each([
@@ -413,61 +403,24 @@ describe('createCoalescedTurnEventSender', () => {
       sessionId: 'session-1'
     })
 
+    coalescer.emit(consoleFrame)
     coalescer.emit({
-      type: 'code-mode',
-      requestId: 'req-1',
-      event: {
-        type: 'console',
-        toolCallId: 'cm-1',
-        epoch: 1,
-        stream: 'stdout',
-        chunk: 'line 1\n',
-        timestamp: 100
-      }
-    })
-    coalescer.emit({
-      type: 'code-mode',
-      requestId: 'req-1',
-      event: {
-        type: 'console',
-        toolCallId: 'cm-1',
-        epoch: 1,
-        stream: 'stdout',
-        chunk: 'line 2\n',
-        timestamp: 105
-      }
+      ...consoleFrame,
+      event: { ...consoleFrame.event, chunk: 'line 2\n', timestamp: 105 }
     })
     expect(sent).toEqual([])
 
-    // Switching stream flushes stdout before buffering stderr.
-    coalescer.emit({
-      type: 'code-mode',
-      requestId: 'req-1',
-      event: {
-        type: 'console',
-        toolCallId: 'cm-1',
-        epoch: 1,
-        stream: 'stderr',
-        chunk: 'warn\n',
-        timestamp: 110
-      }
-    })
-    expect(sent).toEqual([
-      {
-        type: 'code-mode',
-        requestId: 'req-1',
-        event: {
-          type: 'console',
-          toolCallId: 'cm-1',
-          epoch: 1,
-          stream: 'stdout',
-          chunk: 'line 1\nline 2\n',
-          timestamp: 105
-        }
-      }
-    ])
+    const stdout = {
+      ...consoleFrame,
+      event: { ...consoleFrame.event, chunk: 'line 1\nline 2\n', timestamp: 105 }
+    }
+    const stderr = {
+      ...consoleFrame,
+      event: { ...consoleFrame.event, stream: 'stderr', chunk: 'warn\n', timestamp: 110 }
+    } as const
+    coalescer.emit(stderr)
+    expect(sent).toEqual([stdout])
 
-    // Structural code-mode event flushes stderr strictly beforehand.
     const completedEvent: TurnStreamEvent = {
       type: 'code-mode',
       requestId: 'req-1',
@@ -493,57 +446,23 @@ describe('createCoalescedTurnEventSender', () => {
       }
     }
     coalescer.emit(completedEvent)
+    expect(sent).toEqual([stdout, stderr, completedEvent])
+  })
 
-    expect(sent).toEqual([
-      sent[0],
-      {
-        type: 'code-mode',
-        requestId: 'req-1',
-        event: {
-          type: 'console',
-          toolCallId: 'cm-1',
-          epoch: 1,
-          stream: 'stderr',
-          chunk: 'warn\n',
-          timestamp: 110
-        }
-      },
-      completedEvent
-    ])
-
-    // Coalescing never exceeds the 16 KiB console schema chunk ceiling.
-    const hugeChunk = 'z'.repeat(CODE_MODE_CONSOLE_MAX_CHUNK_CHARS - 10)
+  it('user streams console output when merging would exceed 16 KiB, then both frames remain intact', () => {
+    const { sender } = createFakeSender()
+    const sent: TurnStreamEvent[] = []
     const highCap = createCoalescedTurnEventSender(sender, (item) => sent.push(item), {
-      sessionId: 'session-1',
       maxChars: CODE_MODE_CONSOLE_MAX_CHUNK_CHARS * 2
     })
-    const beforeCount = sent.length
-    highCap.emit({
-      type: 'code-mode',
-      requestId: 'req-1',
-      event: {
-        type: 'console',
-        toolCallId: 'cm-2',
-        epoch: 1,
-        stream: 'stdout',
-        chunk: hugeChunk,
-        timestamp: 200
-      }
-    })
-    highCap.emit({
-      type: 'code-mode',
-      requestId: 'req-1',
-      event: {
-        type: 'console',
-        toolCallId: 'cm-2',
-        epoch: 1,
-        stream: 'stdout',
-        chunk: '0123456789EXTRA',
-        timestamp: 205
-      }
-    })
+    const huge = {
+      ...consoleFrame,
+      event: { ...consoleFrame.event, chunk: 'z'.repeat(CODE_MODE_CONSOLE_MAX_CHUNK_CHARS - 1) }
+    }
+    highCap.emit(huge)
+    highCap.emit(consoleFrame)
     highCap.flush()
-    expect(sent.slice(beforeCount)).toHaveLength(2)
+    expect(sent).toEqual([huge, consoleFrame])
   })
 })
 
@@ -639,62 +558,36 @@ describe('createCoalescedSubagentEventSender', () => {
     expect(sent).toHaveLength(2)
   })
 
-  it('user switches subagent delta keys when session, run, stream, or step changes, then prior delta flushes strictly first', () => {
-    const { sender } = createFakeSender()
-    const sent: SubagentIpcEvent[] = []
-    const coalescer = createCoalescedSubagentEventSender(sender, (event) => sent.push(event))
-
-    coalescer.emit({
-      type: 'subagent.delta',
-      sessionId: 'session-1',
-      subagentRunId: 'srun-1',
-      stream: 'reasoning',
-      step: 1,
-      delta: 'Thought 1',
-      timestamp: 100
-    })
-    coalescer.emit({
-      type: 'subagent.delta',
-      sessionId: 'session-1',
-      subagentRunId: 'srun-1',
-      stream: 'text',
-      step: 1,
-      delta: 'Answer 1',
-      timestamp: 101
-    })
-    coalescer.emit({
-      type: 'subagent.delta',
-      sessionId: 'session-1',
-      subagentRunId: 'srun-1',
-      stream: 'text',
-      step: 2,
-      delta: 'Answer 2',
-      timestamp: 102
-    })
-    coalescer.emit({
-      type: 'subagent.delta',
-      sessionId: 'session-1',
-      subagentRunId: 'srun-2',
-      stream: 'text',
-      step: 2,
-      delta: 'Other worker',
-      timestamp: 103
-    })
-    coalescer.emit({
-      type: 'subagent.delta',
-      sessionId: 'session-2',
-      subagentRunId: 'srun-2',
-      stream: 'text',
-      step: 2,
-      delta: 'Other session',
-      timestamp: 104
-    })
-    coalescer.flush()
-
-    expect(
-      sent.map((frame) => (frame.type === 'subagent.delta' ? frame.delta : frame.type))
-    ).toEqual(['Thought 1', 'Answer 1', 'Answer 2', 'Other worker', 'Other session'])
-  })
+  it.each([
+    { field: 'session', change: { sessionId: 'session-2' } },
+    { field: 'run', change: { subagentRunId: 'srun-2' } },
+    { field: 'worker', change: { workerId: 'worker-2' } },
+    { field: 'stream', change: { stream: 'reasoning' } },
+    { field: 'step', change: { step: 2 } }
+  ] as const)(
+    'user receives a subagent delta when the $field changes, then the prior frame flushes first',
+    ({ change }) => {
+      const { sender } = createFakeSender()
+      const sent: SubagentIpcEvent[] = []
+      const coalescer = createCoalescedSubagentEventSender(sender, (event) => sent.push(event))
+      const first = {
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'srun-1',
+        workerId: 'worker-1',
+        stream: 'text',
+        step: 1,
+        delta: 'First',
+        timestamp: 100
+      } as const
+      const next = { ...first, ...change, delta: 'Next', timestamp: 101 }
+      coalescer.emit(first)
+      coalescer.emit(next)
+      expect(sent).toEqual([first])
+      coalescer.flush()
+      expect(sent).toEqual([first, next])
+    }
+  )
 
   it.each([
     {
