@@ -197,14 +197,14 @@ function McpInstallDialogBody({
         </div>
         <div className="flex items-center gap-2">
           <Button
-            disabled={form.busy !== null}
+            disabled={form.busy === 'save'}
             ink={false}
-            onClick={onClose}
+            onClick={form.busy === 'discover' ? form.cancelDiscovery : onClose}
             size="sm"
             type="button"
             variant="ghost"
           >
-            Cancel
+            {form.busy === 'discover' ? 'Cancel discovery' : 'Cancel'}
           </Button>
           {form.step === 'configure' ? (
             <Button

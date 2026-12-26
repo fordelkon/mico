@@ -335,14 +335,14 @@ function ServerEditor({
         ) : null}
         <Button
           className="rounded-lg"
-          disabled={busy !== undefined}
+          disabled={busy === 'save'}
           ink={false}
-          onClick={() => onClose()}
+          onClick={busy === 'discover' ? editor.cancelDiscovery : () => onClose()}
           size="sm"
           type="button"
           variant="ghost"
         >
-          Cancel
+          {busy === 'discover' ? 'Cancel discovery' : 'Cancel'}
         </Button>
         <Button
           aria-describedby={!catalog ? saveHintId : undefined}

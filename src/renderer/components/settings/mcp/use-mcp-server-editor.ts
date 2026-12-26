@@ -10,6 +10,7 @@ import * as React from 'react'
 
 import { cleanIpcMessage } from '../ipc-error'
 import { isUnchangedMcpTool } from './mcp-helpers'
+import { useMcpDiscovery } from './use-mcp-discovery'
 import {
   MAX_MCP_ALLOWED_TOOLS,
   validateMcpServer,
@@ -32,6 +33,10 @@ function useMcpServerEditor({
   const [catalog, setCatalog] = React.useState<McpDiscovery | undefined>(initial.discovery)
   const [busy, setBusy] = React.useState<'discover' | 'save'>()
   const [error, setError] = React.useState('')
+  const { discover, cancelDiscovery } = useMcpDiscovery(
+    (pending) => setBusy(pending ? 'discover' : undefined),
+    setError
+  )
   const [query, setQuery] = React.useState('')
   const [readOnlyFilter, setReadOnlyFilter] = React.useState(false)
   const [secrets, setSecrets] = React.useState<SecretEntry[]>([])
@@ -118,30 +123,30 @@ function useMcpServerEditor({
       setError(!draft.name.trim() ? 'Enter a server name.' : parsed.error)
       return
     }
-    setBusy(action)
-    setError('')
     try {
       if (action === 'save') {
+        setBusy('save')
+        setError('')
         onClose(await desktopApi.mcp.save(parsed.data))
         return
       }
-      const found = await desktopApi.mcp.discover(parsed.data)
-      if (!found) return
-      const previousToolsByName = new Map((catalog?.tools ?? []).map((tool) => [tool.name, tool]))
-      const foundToolsByName = new Map(found.tools.map((tool) => [tool.name, tool]))
-      const preservedTools = parsed.data.allowedTools.filter((name) => {
-        const previousTool = previousToolsByName.get(name)
-        const nextTool = foundToolsByName.get(name)
-        return Boolean(previousTool && nextTool && isUnchangedMcpTool(previousTool, nextTool))
-      })
-      setQuery('')
-      setReadOnlyFilter(false)
-      setCatalog(found)
-      setDraft({
-        ...parsed.data,
-        catalogId: found.catalogId,
-        allowedTools: preservedTools,
-        enabled: parsed.data.enabled && preservedTools.length > 0
+      await discover(parsed.data, (found) => {
+        const previousToolsByName = new Map((catalog?.tools ?? []).map((tool) => [tool.name, tool]))
+        const foundToolsByName = new Map(found.tools.map((tool) => [tool.name, tool]))
+        const preservedTools = parsed.data.allowedTools.filter((name) => {
+          const previousTool = previousToolsByName.get(name)
+          const nextTool = foundToolsByName.get(name)
+          return Boolean(previousTool && nextTool && isUnchangedMcpTool(previousTool, nextTool))
+        })
+        setQuery('')
+        setReadOnlyFilter(false)
+        setCatalog(found)
+        setDraft({
+          ...parsed.data,
+          catalogId: found.catalogId,
+          allowedTools: preservedTools,
+          enabled: parsed.data.enabled && preservedTools.length > 0
+        })
       })
     } catch (cause) {
       if (action === 'discover') {
@@ -162,7 +167,7 @@ function useMcpServerEditor({
         )
       }
     } finally {
-      setBusy(undefined)
+      if (action === 'save') setBusy(undefined)
     }
   }
 
@@ -392,6 +397,7 @@ function useMcpServerEditor({
     totalSelectedTools,
     canSelectMore,
     submit,
+    cancelDiscovery,
     addPlainBinding,
     removePlainBinding,
     addSecretBinding,

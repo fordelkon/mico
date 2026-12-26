@@ -7,10 +7,12 @@ import {
   type McpServer
 } from '@shared/ipc/schemas/mcp'
 import type { SecretRequest, SecretView } from '@shared/ipc/schemas/secrets'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { settingsDeepHits } from '../settings-catalog'
+import { SettingsMain } from '../settings-main'
 import { parseImportedServers } from './import-servers'
 import { buildMcpServerDraftFromMethod } from './mcp-install-dialog'
 import { McpSettings, buildSanitizedServerJson } from './mcp-settings'
@@ -78,7 +80,9 @@ const defaultMarketplaceResponse: McpMarketplaceResponse = {
 
 const mcpApi = {
   list: vi.fn<() => Promise<McpSavedServer[]>>(),
-  discover: vi.fn<(server: McpServer) => Promise<McpDiscovery | undefined>>(),
+  discover:
+    vi.fn<(server: McpServer & { requestId?: string }) => Promise<McpDiscovery | undefined>>(),
+  cancelDiscovery: vi.fn<(requestId: string) => Promise<void>>(),
   save: vi.fn<(server: McpServer) => Promise<McpSavedServer[]>>(),
   remove: vi.fn<(id: string) => Promise<McpSavedServer[]>>(),
   marketplace: vi.fn<(request?: McpMarketplaceRequest) => Promise<McpMarketplaceResponse>>(),
@@ -93,6 +97,7 @@ describe('McpSettings', () => {
   beforeEach(() => {
     mcpApi.list.mockReset().mockResolvedValue([])
     mcpApi.discover.mockReset().mockResolvedValue(discovery)
+    mcpApi.cancelDiscovery.mockReset().mockResolvedValue(undefined)
     mcpApi.save.mockReset().mockImplementation(async (server) => [{ ...server, discovery }])
     mcpApi.remove.mockReset().mockResolvedValue([])
     mcpApi.marketplace.mockReset().mockResolvedValue(defaultMarketplaceResponse)
@@ -107,6 +112,22 @@ describe('McpSettings', () => {
       configurable: true,
       value: { mcp: mcpApi, secrets: secretsApi }
     })
+  })
+
+  it('user chooses Marketplace in settings search when browsing installed servers, then the marketplace opens', async () => {
+    const { rerender } = render(<SettingsMain page="mcp" />)
+    await screen.findByRole('button', { name: 'Browse Marketplace' })
+    rerender(
+      <SettingsMain
+        page="mcp"
+        target={settingsDeepHits.find((hit) => hit.id === 'mcp-marketplace')}
+      />
+    )
+    const tab = screen.getByRole('tab', { name: 'Marketplace' })
+    expect(tab).toHaveAttribute('aria-selected', 'true')
+    expect(tab).toHaveFocus()
+    expect(await screen.findByLabelText('Search marketplace servers')).toBeVisible()
+    expect(mcpApi.marketplace).toHaveBeenCalledOnce()
   })
 
   it('user imports JSON with credentials and plain env when adding servers, then quarantines secrets and previews disabled drafts', async () => {
@@ -458,6 +479,29 @@ describe('McpSettings', () => {
 
     expect(screen.getByText('Discover tools first to save')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Save server' })).toBeDisabled()
+  })
+
+  it('user cancels when discovering tools, then late results cannot replace the draft', async () => {
+    const late = Promise.withResolvers<McpDiscovery>()
+    mcpApi.discover.mockReturnValueOnce(late.promise)
+    const user = userEvent.setup()
+    render(<McpSettings />)
+    await user.click(await screen.findByRole('button', { name: 'Add server' }))
+    await user.type(screen.getByLabelText('Server name'), 'Service')
+    await user.type(screen.getByLabelText('Server URL'), 'https://example.com/mcp')
+    await user.click(screen.getByRole('button', { name: 'Discover tools' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel discovery' }))
+    const requestId = mcpApi.discover.mock.calls[0][0].requestId
+    expect(requestId).toBeTruthy()
+    expect(mcpApi.cancelDiscovery).toHaveBeenCalledWith(requestId)
+    expect(screen.getByLabelText('Server name')).toHaveValue('Service')
+    await user.type(screen.getByLabelText('Server URL'), '/updated')
+    await act(async () => {
+      late.resolve(discovery)
+    })
+    expect(screen.getByLabelText('Server URL')).toHaveValue('https://example.com/mcp/updated')
+    expect(screen.getByRole('button', { name: 'Save server' })).toBeDisabled()
+    expect(mcpApi.save).not.toHaveBeenCalled()
   })
 
   it('user encounters an IPC error when discovering tools, then cleaned server error message surfaces', async () => {

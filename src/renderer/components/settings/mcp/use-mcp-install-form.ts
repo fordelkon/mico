@@ -11,6 +11,7 @@ import type { SecretEntry } from '@shared/ipc/schemas/secrets'
 import * as React from 'react'
 
 import { cleanIpcMessage } from '../ipc-error'
+import { useMcpDiscovery } from './use-mcp-discovery'
 import { buildMcpServerDraftFromMethod, initialParamValuesForMethod } from './mcp-install-draft'
 import { isMcpRuntimeName, MAX_MCP_ALLOWED_TOOLS, validateMcpServer } from './mcp-validation'
 
@@ -112,6 +113,11 @@ function useMcpInstallForm({
     return missing
   }, [activeMethod, availableRuntimes])
 
+  const { discover, cancelDiscovery } = useMcpDiscovery(
+    (pending) => updateBusy(pending ? 'discover' : null),
+    setError
+  )
+
   const handleDiscover = async (): Promise<void> => {
     if (!activeMethod) return
     const built = buildMcpServerDraftFromMethod(
@@ -125,17 +131,15 @@ function useMcpInstallForm({
       setError(built.error)
       return
     }
-    updateBusy('discover')
-    setError('')
     try {
-      const found = await desktopApi.mcp.discover(built.server)
-      if (!found) return
-      setDraft({ ...built.server, catalogId: found.catalogId })
-      setDiscovery(found)
-      setSelectedTools([])
-      setToolQuery('')
-      setReadOnlyOnly(false)
-      setStep('review')
+      await discover(built.server, (found) => {
+        setDraft({ ...built.server, catalogId: found.catalogId })
+        setDiscovery(found)
+        setSelectedTools([])
+        setToolQuery('')
+        setReadOnlyOnly(false)
+        setStep('review')
+      })
     } catch (cause) {
       setError(
         cleanIpcMessage(
@@ -143,8 +147,6 @@ function useMcpInstallForm({
           'Could not discover tools. Verify the configuration, credentials, and runtime prerequisites.'
         )
       )
-    } finally {
-      updateBusy(null)
     }
   }
 
@@ -308,6 +310,7 @@ function useMcpInstallForm({
     error,
     clearError: () => setError(''),
     handleDiscover,
+    cancelDiscovery,
     handleInstall,
     handleCustomize
   }
