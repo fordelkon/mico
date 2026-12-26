@@ -1,4 +1,4 @@
-import type { ChatProvider, ChatProviderMessage, JsonObject } from '@mico/ai-providers'
+import type { ChatProvider, JsonObject } from '@mico/ai-providers'
 import type { ToolCall, ToolExecution, ToolExecutionPort } from './contracts'
 
 interface Deferred<T> {
@@ -54,38 +54,9 @@ function createToolPort(
   }
 }
 
-function createAbortableToolPort(onStarted: () => void): ToolExecutionPort {
-  return {
-    executeBatch: ({ signal }) => {
-      onStarted()
-      return new Promise<ToolExecution[]>((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-      })
-    }
-  }
-}
-
-function extractUserTexts(messages: readonly ChatProviderMessage[]): string[] {
-  const texts: string[] = []
-  for (const message of messages) {
-    if (message.role !== 'user') continue
-    for (const part of message.parts) {
-      if (part.type === 'text') texts.push(part.text)
-    }
-  }
-  return texts
-}
-
 function providerOf(stream: ChatProvider['stream']): ChatProvider {
   return { getModelCapabilities: async () => null, stream }
 }
 
-export {
-  createAbortableToolPort,
-  createToolPort,
-  deferred,
-  extractUserTexts,
-  makeToolExecution,
-  providerOf
-}
+export { createToolPort, deferred, makeToolExecution, providerOf }
 export type { Deferred, ToolExecutionOptions }

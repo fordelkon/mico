@@ -1,10 +1,4 @@
 import {
-  createFauxChatProvider,
-  fauxError,
-  fauxResponse,
-  fauxText,
-  fauxThinking,
-  fauxToolCall,
   ProviderError,
   transformMessages,
   type ChatProvider,
@@ -12,6 +6,14 @@ import {
   type ChatProviderStreamInput,
   type ProviderStreamPart
 } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxError,
+  fauxResponse,
+  fauxText,
+  fauxThinking,
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import type { UIMessageChunk } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import {

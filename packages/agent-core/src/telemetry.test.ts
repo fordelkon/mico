@@ -1,13 +1,15 @@
 import {
-  createFauxChatProvider,
-  fauxResponse,
-  fauxText,
-  fauxToolCall,
   ProviderError,
   providerFinish,
   type ProviderStreamPart,
   type ProviderUsage
 } from '@mico/ai-providers'
+import {
+  createFauxChatProvider,
+  fauxResponse,
+  fauxText,
+  fauxToolCall
+} from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
 import type { ToolExecutionPort } from './contracts'
 import { runModelLoop, StepLimitError } from './loop/model-loop'

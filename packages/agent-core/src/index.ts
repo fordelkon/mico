@@ -17,19 +17,6 @@ export {
   type TextGenerationRequest
 } from './text-generation'
 export {
-  AgentController,
-  createAgentController,
-  type AgentAfterRunContext,
-  type AgentBeforePassContext,
-  type AgentBeforeRunContext,
-  type AgentControllerOptions,
-  type AgentControllerState,
-  type AgentHistoryPort,
-  type AgentRunOptions,
-  type AgentRunResult,
-  type QueueMode
-} from './agent-controller'
-export {
   addProviderUsage,
   emptyAggregatedUsage,
   type AgentEvent,
