@@ -126,7 +126,7 @@ describe('DurableApprovalStore', () => {
     expect(winBClaimAfterRelease.ok ? winBClaimAfterRelease.claimEpoch : -1).toBe(3)
   })
 
-  it('user approves after workspace tree or MCP catalog drifted when waking a hibernated approval, then drift invalidates and blocks execution', async () => {
+  it('user approves after workspace tree or MCP catalog drifted when waking a hibernated approval, then the decision is cancelled', async () => {
     const database = await createDatabase()
     insertSession(database, 'sess-1')
     const store = new DurableApprovalStore({ database, now: () => 1_000 })
@@ -182,92 +182,73 @@ describe('DurableApprovalStore', () => {
     expect(store.get('appr-mcp-drift')?.status).toBe('cancelled')
   })
 
-  it('user decides or discharges expired or rejected approvals when enforcing RefusalSafety, then execution is strictly blocked', async () => {
+  async function createShellApprovals() {
     const database = await createDatabase()
     insertSession(database, 'sess-1')
     const store = new DurableApprovalStore({ database, now: () => 1_000 })
+    function request(id: string, ttlMs: number) {
+      return store.hibernatePending({
+        approvalId: id,
+        sessionId: 'sess-1',
+        toolCallId: `call-${id}`,
+        toolName: 'Bash',
+        args: { command: 'ls' },
+        cwd: '/workspace',
+        reason: 'Shell',
+        ttlMs,
+        ownerId: 'win-1'
+      })
+    }
+    return { store, request }
+  }
 
-    // 1. Expired approval via expireStale / listPendingForRecovery.
-    store.hibernatePending({
-      approvalId: 'appr-stale',
-      sessionId: 'sess-1',
-      toolCallId: 'call-stale',
-      toolName: 'Bash',
-      args: { command: 'echo hi' },
-      cwd: '/workspace',
-      reason: 'Shell',
-      ttlMs: 500,
-      ownerId: 'win-1'
-    })
-    store.hibernatePending({
-      approvalId: 'appr-fresh',
-      sessionId: 'sess-1',
-      toolCallId: 'call-fresh',
-      toolName: 'Bash',
-      args: { command: 'echo fresh' },
-      cwd: '/workspace',
-      reason: 'Shell',
-      ttlMs: 10_000,
-      ownerId: 'win-1'
-    })
+  it('user reviews approvals when one expires, then only the live request remains and neither refusal accepts a witness', async () => {
+    const { store, request } = await createShellApprovals()
+    request('stale', 500)
+    request('fresh', 10_000)
 
     const active = store.listPendingForRecovery('sess-1', 1_500)
-    expect(active.map((item) => item.approvalId)).toEqual(['appr-fresh'])
-    expect(store.get('appr-stale')?.status).toBe('expired')
-    expect(() => store.discharge('appr-stale', 'witness-stale', 1_501)).toThrow(
+    expect(active.map((item) => item.approvalId)).toEqual(['fresh'])
+    expect(store.get('stale')?.status).toBe('expired')
+    expect(() => store.discharge('stale', 'witness-stale', 1_501)).toThrow(
       ApprovalRefusalSafetyError
     )
 
-    // 2. Rejected approval can never discharge.
-    const rejected = store.decide('appr-fresh', 'win-1', {
+    const rejected = store.decide('fresh', 'win-1', {
       decision: 'rejected',
       decisionPayload: { note: 'Too risky' },
       now: 2_000
     })
     expect(rejected.ok).toBe(true)
-    expect(store.get('appr-fresh')?.status).toBe('rejected')
-    expect(() => store.discharge('appr-fresh', 'witness-rejected', 2_001)).toThrow(
+    expect(store.get('fresh')?.status).toBe('rejected')
+    expect(() => store.discharge('fresh', 'witness-rejected', 2_001)).toThrow(
       ApprovalRefusalSafetyError
     )
+  })
 
-    // 3. Late decide at or after expires_at transitions to expired instead of approving.
-    store.hibernatePending({
-      approvalId: 'appr-late',
-      sessionId: 'sess-1',
-      toolCallId: 'call-late',
-      toolName: 'Bash',
-      args: { command: 'ls' },
-      cwd: '/workspace',
-      reason: 'Shell',
-      ttlMs: 1_000,
-      ownerId: 'win-1'
+  it('user approves when the deadline arrives, then the pending request expires', async () => {
+    const { store, request } = await createShellApprovals()
+    request('late', 1_000)
+    expect(store.decide('late', 'win-1', { decision: 'approved', now: 2_000 })).toMatchObject({
+      ok: false,
+      code: 'expired'
     })
-    const lateDecide = store.decide('appr-late', 'win-1', { decision: 'approved', now: 2_000 })
-    expect(lateDecide.ok).toBe(false)
-    expect(!lateDecide.ok ? lateDecide.code : null).toBe('expired')
-    expect(store.get('appr-late')?.status).toBe('expired')
+    expect(store.get('late')).toMatchObject({ status: 'expired', ownerId: null })
+  })
 
-    // 4. Approved approval that expires before discharge cannot execute (NoExecuteAfterExpiry).
-    store.hibernatePending({
-      approvalId: 'appr-expire-pre-exec',
-      sessionId: 'sess-1',
-      toolCallId: 'call-expire-pre-exec',
-      toolName: 'Bash',
-      args: { command: 'ls' },
-      cwd: '/workspace',
-      reason: 'Shell',
-      ttlMs: 1_000,
-      ownerId: 'win-1'
-    })
-    const okApprove = store.decide('appr-expire-pre-exec', 'win-1', {
-      decision: 'approved',
-      now: 1_500
-    })
-    expect(okApprove.ok).toBe(true)
-    expect(() => store.discharge('appr-expire-pre-exec', 'witness-late', 2_000)).toThrow(
+  it('user approves in time when a result arrives at expiry, then the store rejects the witness', async () => {
+    const { store, request } = await createShellApprovals()
+    request('late-result', 1_000)
+    expect(store.decide('late-result', 'win-1', { decision: 'approved', now: 1_999 }).ok).toBe(true)
+    expect(() => store.discharge('late-result', 'witness-late', 2_000)).toThrow(
       ApprovalRefusalSafetyError
     )
-    expect(store.get('appr-expire-pre-exec')?.status).toBe('expired')
+    expect(store.get('late-result')).toMatchObject({
+      status: 'expired',
+      ownerId: null,
+      dischargedAt: null,
+      witnessDigest: null
+    })
   })
 
   it('user discharges a valid approval when completing execution, then witness is recorded once and session delete prunes CAS blob', async () => {

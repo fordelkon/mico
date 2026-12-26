@@ -41,8 +41,7 @@ import {
  * - Single-window ownership claim mutual exclusion via atomic `claim_epoch` fencing.
  * - Atomic TTL expiry (`expireStale`) and fail-closed expiry checks on claim, decide, and discharge.
  * - Pre-wake drift invalidation when `workspace_tree_sha` or `mcp_catalog_revision` changed.
- * - Bounded Authorization Completeness (`approved -> discharged` with `witness_digest`) and
- *   `RefusalSafety` (rejected / expired / cancelled approvals can never discharge or execute).
+ * - Only a live approval can record a witness. Expiry at settlement cannot undo a tool effect.
  */
 class DurableApprovalStore {
   private readonly database: SessionDatabase

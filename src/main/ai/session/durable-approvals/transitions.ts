@@ -177,8 +177,8 @@ function decideDurableApproval(
 }
 
 /**
- * Transitions an `'approved'` authorization to `'discharged'` recording its execution
- * `witness_digest`. Strictly enforces `RefusalSafety` and `NoExecuteAfterExpiry`.
+ * Records an execution witness for an unexpired approval (`NoLateApprovalOrDischarge`).
+ * The caller may already have received a tool result when this check fails.
  */
 function dischargeDurableApproval(
   database: SessionDatabase,

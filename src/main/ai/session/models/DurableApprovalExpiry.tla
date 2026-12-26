@@ -1,5 +1,7 @@
 ---- MODULE DurableApprovalExpiry ----
-\* Maps to: src/main/ai/session/durable-approvals.ts (DurableApprovalStore)
+\* Maps to: src/main/ai/session/durable-approvals/{store,transitions}.ts
+\* and stores/turn-handle.ts. Dispatch is symbolic. The durable store checks
+\* time at decision and discharge. A late witness cannot undo a tool effect.
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT ExpiryTime, MaxClaimEpoch
@@ -12,11 +14,11 @@ McpRevs == {1, 2}
 
 VARIABLES status, activeOwners, claimEpoch, now,
           currentTreeSha, currentMcpRev, driftInvalidated,
-          restarted, executed, witnessRecorded
+          restarted, dispatched, witnessRecorded
 
 vars == <<status, activeOwners, claimEpoch, now,
           currentTreeSha, currentMcpRev, driftInvalidated,
-          restarted, executed, witnessRecorded>>
+          restarted, dispatched, witnessRecorded>>
 
 Init ==
   /\ status = "pending"
@@ -27,7 +29,7 @@ Init ==
   /\ currentMcpRev = 1
   /\ driftInvalidated = FALSE
   /\ restarted = FALSE
-  /\ executed = FALSE
+  /\ dispatched = FALSE
   /\ witnessRecorded = FALSE
 
 (* Wall clock advances while approval is still awaiting decision or execution. *)
@@ -37,7 +39,7 @@ TickClock ==
   /\ now' = now + 1
   /\ UNCHANGED <<status, activeOwners, claimEpoch,
                  currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
 (* Workspace tree mutates while approval is hibernated. *)
 WorkspaceDrift ==
@@ -46,7 +48,7 @@ WorkspaceDrift ==
   /\ currentTreeSha' = 2
   /\ UNCHANGED <<status, activeOwners, claimEpoch, now,
                  currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
 (* MCP catalog mutates while approval is hibernated. *)
 McpCatalogDrift ==
@@ -55,17 +57,17 @@ McpCatalogDrift ==
   /\ currentMcpRev' = 2
   /\ UNCHANGED <<status, activeOwners, claimEpoch, now,
                  currentTreeSha, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
-(* Process restarts: in-memory window claims drop while durable SQLite row survives. *)
+(* The durable claim survives a restart. Interrupted prompts can be dismissed
+   or expire. Startup does not replay an approved tool or synthesize a witness. *)
 ProcessRestart ==
   /\ ~restarted
   /\ status \in {"pending", "approved"}
   /\ restarted' = TRUE
-  /\ activeOwners' = IF status = "pending" THEN {} ELSE activeOwners
-  /\ UNCHANGED <<status, claimEpoch, now,
+  /\ UNCHANGED <<status, activeOwners, claimEpoch, now,
                  currentTreeSha, currentMcpRev, driftInvalidated,
-                 executed, witnessRecorded>>
+                 dispatched, witnessRecorded>>
 
 (* Atomic TTL sweep transitions stale pending approvals to expired. *)
 ExpireStale ==
@@ -74,19 +76,28 @@ ExpireStale ==
   /\ status' = "expired"
   /\ activeOwners' = {}
   /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
 (* At most one window may claim ownership of a pending unexpired approval. *)
 ClaimOwner(w) ==
   /\ w \in Windows
   /\ status = "pending"
   /\ now < ExpiryTime
-  /\ activeOwners = {}
+  /\ activeOwners \subseteq {w}
   /\ claimEpoch < MaxClaimEpoch
   /\ activeOwners' = {w}
   /\ claimEpoch' = claimEpoch + 1
   /\ UNCHANGED <<status, now, currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
+
+ReleaseOwner(w) ==
+  /\ status = "pending"
+  /\ w \in activeOwners
+  /\ claimEpoch < MaxClaimEpoch
+  /\ activeOwners' = {}
+  /\ claimEpoch' = claimEpoch + 1
+  /\ UNCHANGED <<status, now, currentTreeSha, currentMcpRev, driftInvalidated,
+                 restarted, dispatched, witnessRecorded>>
 
 (* Owning window approves when unexpired and neither workspace nor MCP drifted. *)
 DecideApprove(w) ==
@@ -97,7 +108,7 @@ DecideApprove(w) ==
   /\ currentMcpRev = 1
   /\ status' = "approved"
   /\ UNCHANGED <<activeOwners, claimEpoch, now, currentTreeSha, currentMcpRev,
-                 driftInvalidated, restarted, executed, witnessRecorded>>
+                 driftInvalidated, restarted, dispatched, witnessRecorded>>
 
 (* Pre-wake drift check refuses execution and invalidates approval permanently. *)
 DecideApproveDriftInvalidated(w) ==
@@ -109,17 +120,7 @@ DecideApproveDriftInvalidated(w) ==
   /\ driftInvalidated' = TRUE
   /\ activeOwners' = {}
   /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev,
-                 restarted, executed, witnessRecorded>>
-
-(* Late decision arriving at or after expires_at transitions row to expired. *)
-DecideAfterExpiry(w) ==
-  /\ w \in activeOwners
-  /\ status = "pending"
-  /\ now >= ExpiryTime
-  /\ status' = "expired"
-  /\ activeOwners' = {}
-  /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
 (* Owning window explicitly rejects the pending approval. *)
 DecideReject(w) ==
@@ -129,7 +130,7 @@ DecideReject(w) ==
   /\ status' = "rejected"
   /\ activeOwners' = {}
   /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
 (* Owning window explicitly cancels the pending approval. *)
 DecideCancel(w) ==
@@ -139,45 +140,51 @@ DecideCancel(w) ==
   /\ status' = "cancelled"
   /\ activeOwners' = {}
   /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
-(* Approved, non-drifted, unexpired authorization executes once and records witness digest. *)
-ExecuteAndDischarge ==
+Dispatch ==
   /\ status = "approved"
-  /\ ~executed
-  /\ ~driftInvalidated
-  /\ now < ExpiryTime
-  /\ status' = "discharged"
-  /\ executed' = TRUE
-  /\ witnessRecorded' = TRUE
-  /\ activeOwners' = {}
-  /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated, restarted>>
+  /\ ~dispatched
+  /\ dispatched' = TRUE
+  /\ UNCHANGED <<status, activeOwners, claimEpoch, now, currentTreeSha,
+                 currentMcpRev, driftInvalidated, restarted, witnessRecorded>>
 
-(* Approved authorization cancelled before execution (e.g., abort or pre-execution expiry). *)
+(* Model the store's discharge transaction. A caller's enclosing transaction
+   may still roll back, which needs a separate SQLite test. *)
+Discharge ==
+  /\ status = "approved"
+  /\ dispatched
+  /\ status' = IF now < ExpiryTime THEN "discharged" ELSE "expired"
+  /\ witnessRecorded' = (now < ExpiryTime)
+  /\ activeOwners' = {}
+  /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated,
+                 restarted, dispatched>>
+
+(* Delivery or pre-execution guard failed. *)
 CancelApproved ==
   /\ status = "approved"
-  /\ ~executed
+  /\ ~dispatched
   /\ status' = "cancelled"
   /\ activeOwners' = {}
   /\ UNCHANGED <<claimEpoch, now, currentTreeSha, currentMcpRev, driftInvalidated,
-                 restarted, executed, witnessRecorded>>
+                 restarted, dispatched, witnessRecorded>>
 
 ResolvePending ==
   \/ ExpireStale
   \/ \E w \in Windows :
        \/ ClaimOwner(w)
-       \/ DecideApprove(w)
-       \/ DecideApproveDriftInvalidated(w)
-       \/ DecideAfterExpiry(w)
-       \/ DecideReject(w)
+       \/ ReleaseOwner(w)
        \/ DecideCancel(w)
+       \/ (~restarted /\ (DecideApprove(w) \/ DecideApproveDriftInvalidated(w) \/ DecideReject(w)))
 
 SettleApproved ==
-  \/ ExecuteAndDischarge
-  \/ CancelApproved
+  /\ ~restarted
+  /\ (Dispatch \/ Discharge \/ CancelApproved)
 
-Terminated ==
-  /\ status \in TerminalStatuses
+LostCallback == restarted /\ status = "approved"
+
+Quiescent ==
+  /\ (status \in TerminalStatuses \/ LostCallback)
   /\ UNCHANGED vars
 
 Next ==
@@ -187,11 +194,12 @@ Next ==
   \/ ProcessRestart
   \/ ResolvePending
   \/ SettleApproved
-  \/ Terminated
+  \/ Quiescent
 
 Spec ==
   /\ Init
   /\ [][Next]_vars
+  /\ WF_vars(TickClock)
   /\ WF_vars(ResolvePending)
   /\ WF_vars(SettleApproved)
 
@@ -204,24 +212,26 @@ TypeInvariant ==
   /\ currentMcpRev \in McpRevs
   /\ driftInvalidated \in BOOLEAN
   /\ restarted \in BOOLEAN
-  /\ executed \in BOOLEAN
+  /\ dispatched \in BOOLEAN
   /\ witnessRecorded \in BOOLEAN
 
-(* Rejected, expired, cancelled, or drift-invalidated approvals NEVER execute. *)
 RefusalSafety ==
-  /\ (status \in {"rejected", "expired", "cancelled"} \/ driftInvalidated) =>
-       (~executed /\ ~witnessRecorded)
-  /\ executed => (status = "discharged" /\ witnessRecorded /\ ~driftInvalidated)
+  /\ (status \in {"rejected", "cancelled"} \/ driftInvalidated) => ~dispatched
+  /\ dispatched => status \in {"approved", "discharged", "expired"}
+  /\ witnessRecorded <=> (status = "discharged")
+  /\ witnessRecorded => dispatched
 
 (* At most one window holds ownership of a pending approval at any instant. *)
 SingleWindowClaimMutualExclusion ==
   /\ Cardinality(activeOwners) <= 1
   /\ (activeOwners # {}) => (claimEpoch >= 1 /\ status \in {"pending", "approved"})
 
-(* Execution is strictly impossible once TTL has elapsed, and pending rows cannot approve after expiry. *)
-NoExecuteAfterExpiry ==
+NoLateApprovalOrDischarge ==
   [][now >= ExpiryTime =>
-      (executed' = executed /\ (status = "pending" => status' # "approved"))]_vars
+      (witnessRecorded' = witnessRecorded /\ (status = "pending" => status' # "approved"))]_vars
+
+DispatchRequiresLiveApproval ==
+  [][(~dispatched /\ dispatched') => (status = "approved" /\ ~restarted)]_vars
 
 (* Drift detected while pending strictly blocks approval. *)
 NoApproveOnDrift ==
@@ -231,21 +241,21 @@ NoApproveOnDrift ==
 (* Discharged/refused/expired/cancelled outcomes are irreversible. *)
 TerminalStateIrreversible ==
   [][(status \in TerminalStatuses) =>
-      (status' = status /\ executed' = executed /\ witnessRecorded' = witnessRecorded)]_vars
+      (status' = status /\ dispatched' = dispatched /\ witnessRecorded' = witnessRecorded)]_vars
 
 Invariants ==
   /\ TypeInvariant
   /\ RefusalSafety
   /\ SingleWindowClaimMutualExclusion
 
-(* Bounded Authorization Completeness: every approved non-drifted wake discharges with a witness or cleanly cancels. *)
+(* Fair settlement assumes the live callback returns. Losing it leaves an
+   approved row for investigation, which is distinct from a refusal. *)
 AuthorizationCompleteness ==
-  (status = "approved" /\ ~driftInvalidated) ~>
-    ((status = "discharged" /\ executed /\ witnessRecorded) \/ (status = "cancelled" /\ ~executed))
+  (status = "approved") ~>
+    ((status = "discharged" /\ witnessRecorded) \/
+     (status = "cancelled" /\ ~dispatched) \/
+     (status = "expired" /\ ~witnessRecorded) \/ LostCallback)
 
 PendingEventuallyResolves ==
   (status = "pending") ~> (status \in {"approved", "rejected", "expired", "cancelled"})
-
-EventuallyTerminates ==
-  <>(status \in TerminalStatuses)
 ====
