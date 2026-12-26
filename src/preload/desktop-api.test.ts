@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { IpcError, ipcErr, ipcOk } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { EventChannel, IpcEventPayload } from '@shared/ipc/contracts'
 import type { IpcRendererEvent } from 'electron'
@@ -39,16 +40,21 @@ function createFakeTransport() {
 }
 
 describe('createDesktopApi', () => {
-  it('user calls preload invoke methods when communicating with main, then exact IPC channels and arguments forward', async () => {
+  it('user calls preload invoke methods when main returns IpcResult envelopes, then data unwraps and channels forward', async () => {
     const fake = createFakeTransport()
-    fake.invoke.mockResolvedValueOnce(true).mockResolvedValueOnce({
-      id: 'session-1',
-      title: 'Renamed',
-      defaultProfile: null,
-      createdAt: 1,
-      updatedAt: 2,
-      lastActivityAt: 2
-    })
+    fake.invoke
+      .mockResolvedValueOnce(ipcOk(true))
+      .mockResolvedValueOnce(
+        ipcOk({
+          id: 'session-1',
+          title: 'Renamed',
+          defaultProfile: null,
+          createdAt: 1,
+          updatedAt: 2,
+          lastActivityAt: 2
+        })
+      )
+      .mockResolvedValueOnce(ipcOk(undefined))
     const api = createDesktopApi(fake.transport, 'darwin')
 
     expect(api.windowControls.platform).toBe('darwin')
@@ -56,12 +62,37 @@ describe('createDesktopApi', () => {
     await expect(
       api.sessions.rename({ sessionId: 'session-1', title: 'Renamed' })
     ).resolves.toMatchObject({ id: 'session-1', title: 'Renamed' })
+    await expect(api.windowControls.minimize()).resolves.toBeUndefined()
 
     expect(fake.invoke).toHaveBeenNthCalledWith(1, IpcChannel.WindowControls_IsFocused)
     expect(fake.invoke).toHaveBeenNthCalledWith(2, IpcChannel.Sessions_Rename, {
       sessionId: 'session-1',
       title: 'Renamed'
     })
+    expect(fake.invoke).toHaveBeenNthCalledWith(3, IpcChannel.WindowControls_Minimize)
+  })
+
+  it('user calls a preload invoke method when main returns an error IpcResult, then IpcError preserves code, message, and details', async () => {
+    const fake = createFakeTransport()
+    fake.invoke.mockResolvedValueOnce(
+      ipcErr('INVALID_INPUT', 'Invalid session rename', { field: 'title', maxLength: 120 })
+    )
+    const api = createDesktopApi(fake.transport, 'darwin')
+
+    let caught: IpcError | undefined
+    try {
+      await api.sessions.rename({ sessionId: 'session-1', title: '' })
+    } catch (error) {
+      if (error instanceof IpcError) {
+        caught = error
+      }
+    }
+
+    expect(caught).toBeInstanceOf(IpcError)
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught?.code).toBe('INVALID_INPUT')
+    expect(caught?.message).toBe('Invalid session rename')
+    expect(caught?.details).toEqual({ field: 'title', maxLength: 120 })
   })
 
   it('user runs on an unrecognized platform when creating preload API, then platform falls back to linux', () => {
@@ -121,6 +152,79 @@ describe('createDesktopApi', () => {
     expect(fake.listenerCount(IpcChannel.Sessions_TitleUpdated)).toBe(0)
     expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(0)
     expect(fake.listenerCount(IpcChannel.Tasks_Triggered)).toBe(0)
+  })
+
+  it('user registers three subscribers on one channel when multiplexing events, then IPC attaches once and detaches after all unsubscribe', () => {
+    const fake = createFakeTransport()
+    const api = createDesktopApi(fake.transport, 'darwin')
+    const first = vi.fn<(event: IpcEventPayload<IpcChannel.Chat_TurnEvent>) => void>()
+    const second = vi.fn<(event: IpcEventPayload<IpcChannel.Chat_TurnEvent>) => void>()
+    const third = vi.fn<(event: IpcEventPayload<IpcChannel.Chat_TurnEvent>) => void>()
+
+    const stopFirst = api.chat.onTurnEvent(first)
+    const stopSecond = api.chat.onTurnEvent(second)
+    const stopThird = api.chat.onTurnEvent(third)
+
+    expect(fake.on).toHaveBeenCalledTimes(1)
+    expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(1)
+
+    const payload = { type: 'finish', requestId: 'req-1' } as const
+    fake.emitEvent(IpcChannel.Chat_TurnEvent, payload)
+    expect(first).toHaveBeenCalledWith(payload)
+    expect(second).toHaveBeenCalledWith(payload)
+    expect(third).toHaveBeenCalledWith(payload)
+
+    stopFirst()
+    expect(fake.removeListener).not.toHaveBeenCalled()
+    expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(1)
+
+    stopSecond()
+    expect(fake.removeListener).not.toHaveBeenCalled()
+    expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(1)
+
+    fake.emitEvent(IpcChannel.Chat_TurnEvent, { type: 'finish', requestId: 'req-2' })
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(third).toHaveBeenCalledTimes(2)
+
+    stopThird()
+    expect(fake.removeListener).toHaveBeenCalledTimes(1)
+    expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(0)
+
+    // Re-subscribing after complete teardown attaches a fresh underlying listener.
+    const stopFourth = api.chat.onTurnEvent(first)
+    expect(fake.on).toHaveBeenCalledTimes(2)
+    expect(fake.listenerCount(IpcChannel.Chat_TurnEvent)).toBe(1)
+    stopFourth()
+    expect(fake.removeListener).toHaveBeenCalledTimes(2)
+  })
+
+  it('user subscribes the same callback twice when using independent handles, then unsubscribing one leaves the other active', () => {
+    const fake = createFakeTransport()
+    const api = createDesktopApi(fake.transport, 'darwin')
+    const shared = vi.fn<(isFocused: boolean) => void>()
+
+    const stopA = api.windowControls.onFocusChange(shared)
+    const stopB = api.windowControls.onFocusChange(shared)
+
+    expect(fake.on).toHaveBeenCalledTimes(1)
+    fake.emitEvent(IpcChannel.WindowControls_FocusChanged, true)
+    expect(shared).toHaveBeenCalledTimes(2)
+
+    // Calling stopA twice must be idempotent and must not cancel stopB.
+    stopA()
+    stopA()
+    expect(fake.removeListener).not.toHaveBeenCalled()
+
+    fake.emitEvent(IpcChannel.WindowControls_FocusChanged, false)
+    expect(shared).toHaveBeenCalledTimes(3)
+
+    stopB()
+    expect(fake.removeListener).toHaveBeenCalledTimes(1)
+    expect(fake.listenerCount(IpcChannel.WindowControls_FocusChanged)).toBe(0)
+
+    fake.emitEvent(IpcChannel.WindowControls_FocusChanged, true)
+    expect(shared).toHaveBeenCalledTimes(3)
   })
 
   it('user flushes provider drafts when main requests shutdown, then acknowledgement sends after both resolution and rejection', async () => {

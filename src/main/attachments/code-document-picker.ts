@@ -4,13 +4,13 @@ import { basename, extname } from 'node:path'
 import type { BrowserWindow } from 'electron'
 
 import {
+  type ChatDocumentPart,
   ChatDocumentPartSchema,
   CodeDocumentExtensions,
   CodeDocumentMaxNameLength,
   CodeDocumentMaxTextBytes,
-  CodeDocumentsMaxTextBytes,
-  type ChatDocumentPart
-} from '@mico/coding-agent/contracts'
+  CodeDocumentsMaxTextBytes
+} from '@mico/protocol/schemas'
 
 type IpcFileHandle = Pick<Awaited<ReturnType<typeof open>>, 'close' | 'read'>
 type CodeDocumentPickerDependencies = {

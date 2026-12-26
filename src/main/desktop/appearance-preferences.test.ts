@@ -5,7 +5,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { EventSender } from '@main/ipc/define-channel'
+import type { EventSender } from '@main/ipc/event-emitter'
 import { AppearancePreferences } from './appearance-preferences'
 
 type TestNativeTheme = {

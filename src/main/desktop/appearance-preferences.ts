@@ -20,7 +20,7 @@ import { app, BrowserWindow, nativeTheme } from 'electron'
 import * as z from 'zod'
 
 import { JsonDocument } from '@main/data/atomic-json'
-import { type EventSender, sendIpcEvent } from '@main/ipc/define-channel'
+import { type EventSender, sendIpcEvent } from '@main/ipc/event-emitter'
 
 type NativeThemeAdapter = {
   on: (event: 'updated', listener: () => void) => void

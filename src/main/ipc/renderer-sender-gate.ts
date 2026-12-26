@@ -1,10 +1,10 @@
 import type { SessionTitleUpdate } from '@mico/coding-agent'
-import type { TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { TurnStreamEvent } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { CompactionOutcome } from '@shared/ipc/schemas/sessions'
 import type { IpcMainInvokeEvent } from 'electron'
 
-import { sendIpcEvent } from './define-channel'
+import { sendIpcEvent } from './event-emitter'
 
 type TurnSenderConnection = {
   emitTurnEvent: (turnEvent: TurnStreamEvent) => void
@@ -22,15 +22,18 @@ type CompactionOperation = {
 }
 
 /**
- * Owns renderer sender liveness and per-window work teardown for both active
- * chat turns and manual compactions. Attaches `'render-process-gone'`,
+ * Owns renderer sender liveness and per-window work teardown for active chat
+ * turns, manual compactions, and keyed sender cleanups (such as terminal push
+ * subscriptions and turn stream coalescers). Attaches `'render-process-gone'`,
  * main-frame cross-document `'did-start-navigation'`, and `'destroyed'` once
- * per sender so crashes, navigations, and window closes cleanly abort both.
+ * per sender so crashes, navigations, and window closes cleanly tear down all
+ * attached resources.
  */
 class RendererSenderGate {
   private readonly trackedSenders = new Set<number>()
   private readonly turnSenders = new Set<number>()
   private readonly activeCompactions = new Map<string, CompactionOperation>()
+  private readonly senderCleanups = new Map<number, Map<string, () => void>>()
 
   constructor(private readonly callbacks: RendererSenderGateCallbacks) {}
 
@@ -62,6 +65,38 @@ class RendererSenderGate {
         } catch {
           // A title update is auxiliary metadata; a failed delivery must not stop the chat.
         }
+      }
+    }
+  }
+
+  registerCleanup(
+    sender: IpcMainInvokeEvent['sender'],
+    key: string,
+    cleanup: () => void
+  ): () => void {
+    if (sender.isDestroyed()) {
+      cleanup()
+      return () => undefined
+    }
+
+    this.trackSender(sender)
+    let cleanups = this.senderCleanups.get(sender.id)
+    if (!cleanups) {
+      cleanups = new Map<string, () => void>()
+      this.senderCleanups.set(sender.id, cleanups)
+    }
+    const previous = cleanups.get(key)
+    if (previous && previous !== cleanup) {
+      previous()
+    }
+    cleanups.set(key, cleanup)
+
+    return () => {
+      const current = this.senderCleanups.get(sender.id)
+      if (current?.get(key) !== cleanup) return
+      current.delete(key)
+      if (current.size === 0) {
+        this.senderCleanups.delete(sender.id)
       }
     }
   }
@@ -98,6 +133,19 @@ class RendererSenderGate {
     await this.callbacks.cancelCompaction(request.sessionId)
   }
 
+  private runSenderCleanups(senderId: number): void {
+    const cleanups = this.senderCleanups.get(senderId)
+    if (!cleanups) return
+    this.senderCleanups.delete(senderId)
+    for (const cleanup of Array.from(cleanups.values())) {
+      try {
+        cleanup()
+      } catch (error) {
+        console.error('Could not run renderer sender cleanup during teardown.', error)
+      }
+    }
+  }
+
   private trackSender(sender: IpcMainInvokeEvent['sender']): void {
     if (this.trackedSenders.has(sender.id)) return
     this.trackedSenders.add(sender.id)
@@ -107,11 +155,18 @@ class RendererSenderGate {
       try {
         if (this.turnSenders.has(sender.id)) this.callbacks.abortAllTurns(ownerId)
       } finally {
-        for (const [sessionId, pending] of this.activeCompactions) {
-          if (pending.ownerId !== sender.id) continue
-          void this.callbacks.cancelCompaction(sessionId).catch((error: Error) => {
-            console.error('Could not settle a conversation summary after renderer teardown.', error)
-          })
+        try {
+          this.runSenderCleanups(sender.id)
+        } finally {
+          for (const [sessionId, pending] of this.activeCompactions) {
+            if (pending.ownerId !== sender.id) continue
+            void this.callbacks.cancelCompaction(sessionId).catch((error: Error) => {
+              console.error(
+                'Could not settle a conversation summary after renderer teardown.',
+                error
+              )
+            })
+          }
         }
       }
     }

@@ -1,3 +1,4 @@
+import { type IpcResult, unwrapIpcResult } from '@mico/protocol'
 import { ipcManifest } from '@shared/IpcChannel'
 import type {
   DesktopApi,
@@ -6,6 +7,7 @@ import type {
   IpcEventMethod,
   IpcEventPayload,
   IpcMethod,
+  IpcOutput,
   WindowControlsAPI
 } from '@shared/ipc/contracts'
 import type { IpcRenderer, IpcRendererEvent } from 'electron'
@@ -29,24 +31,98 @@ type AckEventDomainMethods<
   [K in keyof T]: (listener: () => Promise<void>) => () => void
 }
 
+type InvokeWireValue<T> = IpcResult<T> | T
+type MultiplexedListener = (payload: IpcEventPayload<EventChannel>) => void
+type ChannelSubscription = {
+  readonly listener: MultiplexedListener
+}
+type ChannelMultiplexer = {
+  readonly subscriptions: Set<ChannelSubscription>
+  readonly handler: (event: IpcRendererEvent, payload: IpcEventPayload<EventChannel>) => void
+}
+
 function normalizePlatform(platform: NodeJS.Platform): WindowControlsAPI['platform'] {
   if (platform === 'darwin' || platform === 'win32') return platform
   return 'linux'
 }
 
+function isIpcResultEnvelope<T>(value: InvokeWireValue<T>): value is IpcResult<T> {
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false
+  // SAFETY: Object.prototype.toString confirmed a non-null plain object across realms.
+  const candidate = value as Partial<IpcResult<T>>
+  if (candidate.ok === true && Object.hasOwn(candidate, 'data')) return true
+  if (
+    candidate.ok === false &&
+    candidate.error !== undefined &&
+    Object.prototype.toString.call(candidate.error) === '[object Object]'
+  ) {
+    return Object.hasOwn(candidate.error, 'code') && Object.hasOwn(candidate.error, 'message')
+  }
+  return false
+}
+
 /**
  * Builds the renderer-facing `window.api` directly from the shared pure-JS IPC
  * manifest. Validation lives once at the main-process IPC boundary, keeping
- * preload free of Zod and schema duplication.
+ * preload free of Zod and schema duplication while unwrapping structured
+ * `IpcResult<T>` envelopes and multiplexing push events over one listener per
+ * channel.
  */
 function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform): DesktopApi {
+  const eventChannels = new Map<EventChannel, ChannelMultiplexer>()
+
+  function subscribeEvent<C extends EventChannel>(
+    channel: C,
+    listener: (payload: IpcEventPayload<C>) => void
+  ): () => void {
+    let multiplexer = eventChannels.get(channel)
+    if (!multiplexer) {
+      const subscriptions = new Set<ChannelSubscription>()
+      const handler = (_event: IpcRendererEvent, payload: IpcEventPayload<EventChannel>): void => {
+        for (const entry of Array.from(subscriptions)) {
+          if (subscriptions.has(entry)) {
+            entry.listener(payload)
+          }
+        }
+      }
+      multiplexer = { subscriptions, handler }
+      eventChannels.set(channel, multiplexer)
+      transport.on(channel, handler)
+    }
+
+    const entry: ChannelSubscription = {
+      // SAFETY: Electron delivers payloads validated against the contract for this exact event channel.
+      listener: listener as MultiplexedListener
+    }
+    multiplexer.subscriptions.add(entry)
+
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      const current = eventChannels.get(channel)
+      if (!current) return
+      current.subscriptions.delete(entry)
+      if (current.subscriptions.size === 0) {
+        eventChannels.delete(channel)
+        transport.removeListener(channel, current.handler)
+      }
+    }
+  }
+
   function mapInvoke<T extends Record<string, InvokeChannel>>(channels: T) {
     // SAFETY: every key of T is populated below from the statically typed ipcManifest domain map.
     const domain = {} as InvokeDomainMethods<T>
     // SAFETY: Object.keys iterates the exact keys of T.
     for (const key of Object.keys(channels) as (keyof T)[]) {
       const channel = channels[key]
-      domain[key] = (...args) => transport.invoke(channel, ...args)
+      domain[key] = async (...args) => {
+        // SAFETY: main-process invoke handlers return IpcResult<IpcOutput<C>> (or legacy unwrapped IpcOutput<C>).
+        const raw = (await transport.invoke(channel, ...args)) as InvokeWireValue<
+          IpcOutput<T[typeof key]>
+        >
+        return isIpcResultEnvelope(raw) ? unwrapIpcResult(raw) : raw
+      }
     }
     return domain
   }
@@ -57,18 +133,7 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
     // SAFETY: Object.keys iterates the exact keys of T.
     for (const key of Object.keys(channels) as (keyof T)[]) {
       const channel = channels[key]
-      domain[key] = (listener) => {
-        const wrapped = (
-          _event: IpcRendererEvent,
-          payload: IpcEventPayload<T[typeof key]>
-        ): void => {
-          listener(payload)
-        }
-        transport.on(channel, wrapped)
-        return () => {
-          transport.removeListener(channel, wrapped)
-        }
-      }
+      domain[key] = (listener) => subscribeEvent(channel, listener)
     }
     return domain
   }

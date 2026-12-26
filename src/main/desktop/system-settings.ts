@@ -1,19 +1,38 @@
-import { chmod, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
+import { chmod, copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, type BrowserWindow, dialog, shell } from 'electron'
-import { resolveActiveBashSandbox } from '@mico/coding-agent'
 import { networkProviders } from '@main/ai/models'
 import { readUsage } from '@main/ai/session'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { resolveActiveBashSandbox } from '@mico/coding-agent'
 import {
   DEFAULT_TIMEOUTS,
-  NetworkSettingsSchema,
   type NetworkPreferences,
+  NetworkSettingsSchema,
   type SystemSettingsRequest,
   type SystemSettingsResult
 } from '@shared/ipc/schemas/system-settings'
+import {
+  app,
+  type BrowserWindow,
+  dialog,
+  type SaveDialogOptions,
+  type SaveDialogReturnValue,
+  shell
+} from 'electron'
+
+type SystemSettingsOptions = {
+  countSessions?: () => number
+  getUserDataDir?: () => string
+  getTempDir?: () => string
+  getAppVersion?: () => string
+  openPath?: (fullPath: string) => Promise<string>
+  showSaveDialog?: (
+    window: BrowserWindow,
+    options: SaveDialogOptions
+  ) => Promise<SaveDialogReturnValue>
+}
 
 async function fileSize(path: string): Promise<number> {
   try {
@@ -50,14 +69,17 @@ class SystemSettings {
   private network?: JsonDocument<NetworkPreferences>
   readonly providerDependencies = networkProviders(() => this.network?.value ?? DEFAULT_TIMEOUTS)
 
-  constructor(private readonly database: SessionDatabase) {}
+  constructor(
+    private readonly database: SessionDatabase,
+    private readonly options: SystemSettingsOptions = {}
+  ) {}
 
   getNetworkSettings(): NetworkPreferences {
     return this.network?.value ?? DEFAULT_TIMEOUTS
   }
 
   async initialize(): Promise<void> {
-    const path = join(app.getPath('userData'), 'network.json')
+    const path = join(this.userDataDir(), 'network.json')
     let settings = DEFAULT_TIMEOUTS
     try {
       settings = NetworkSettingsSchema.parse(JSON.parse(await readFile(path, 'utf8')))
@@ -73,7 +95,7 @@ class SystemSettings {
     request: SystemSettingsRequest,
     window: BrowserWindow
   ): Promise<SystemSettingsResult> {
-    const directory = app.getPath('userData')
+    const directory = this.userDataDir()
     switch (request.action) {
       case 'network':
         return { kind: 'network', settings: this.network?.value ?? DEFAULT_TIMEOUTS }
@@ -84,8 +106,8 @@ class SystemSettings {
       case 'about':
         return {
           kind: 'about',
-          version: app.getVersion(),
-          platform: process.platform + ' · ' + process.arch,
+          version: this.appVersion(),
+          platform: `${process.platform} · ${process.arch}`,
           electron: process.versions.electron,
           chrome: process.versions.chrome,
           node: process.versions.node,
@@ -98,7 +120,7 @@ class SystemSettings {
           period: request.period
         }
       case 'open-folder':
-        return { kind: 'action', completed: !(await shell.openPath(directory)) }
+        return { kind: 'action', completed: !(await this.openPath(directory)) }
       case 'clear-cache':
         await window.webContents.session.clearCache()
         return { kind: 'action', completed: true }
@@ -111,12 +133,9 @@ class SystemSettings {
             databaseSize(join(directory, 'catalog.db')),
             window.webContents.session.getCacheSize()
           ])
-        const { sessions } = this.database.connection
-          .prepare<[], { sessions: number }>('SELECT count(*) AS sessions FROM sessions')
-          .get() ?? { sessions: 0 }
         return {
           kind: 'storage',
-          sessions,
+          sessions: this.countSessions(),
           sessionBytes,
           providerBytes,
           memoryBytes,
@@ -128,7 +147,7 @@ class SystemSettings {
       case 'export-usage': {
         const sessions = request.action === 'export-sessions'
         const extension = sessions ? 'sqlite' : 'json'
-        const { canceled, filePath } = await dialog.showSaveDialog(window, {
+        const { canceled, filePath } = await this.showSaveDialog(window, {
           title: sessions ? 'Back up conversations and tool history' : 'Export usage report',
           defaultPath:
             'mico-' +
@@ -149,7 +168,7 @@ class SystemSettings {
           await writeFile(filePath, JSON.stringify(report, null, 2), { flag: 'wx', mode: 0o600 })
         } else {
           // A snapshot includes committed WAL pages, unlike copying the live database file.
-          const temporary = await mkdtemp(join(app.getPath('temp'), 'mico-sessions-'))
+          const temporary = await mkdtemp(join(this.tempDir(), 'mico-sessions-'))
           const snapshot = join(temporary, 'sessions.sqlite')
           try {
             await this.database.connection.backup(snapshot)
@@ -163,6 +182,41 @@ class SystemSettings {
       }
     }
   }
+
+  private countSessions(): number {
+    if (this.options.countSessions) {
+      return this.options.countSessions()
+    }
+    const row = this.database.connection
+      .prepare<[], { sessions: number }>('SELECT count(*) AS sessions FROM sessions')
+      .get()
+    return row?.sessions ?? 0
+  }
+
+  private userDataDir(): string {
+    return this.options.getUserDataDir ? this.options.getUserDataDir() : app.getPath('userData')
+  }
+
+  private tempDir(): string {
+    return this.options.getTempDir ? this.options.getTempDir() : app.getPath('temp')
+  }
+
+  private appVersion(): string {
+    return this.options.getAppVersion ? this.options.getAppVersion() : app.getVersion()
+  }
+
+  private openPath(fullPath: string): Promise<string> {
+    return this.options.openPath ? this.options.openPath(fullPath) : shell.openPath(fullPath)
+  }
+
+  private showSaveDialog(
+    window: BrowserWindow,
+    options: SaveDialogOptions
+  ): Promise<SaveDialogReturnValue> {
+    return this.options.showSaveDialog
+      ? this.options.showSaveDialog(window, options)
+      : dialog.showSaveDialog(window, options)
+  }
 }
 
-export { SystemSettings }
+export { SystemSettings, type SystemSettingsOptions }

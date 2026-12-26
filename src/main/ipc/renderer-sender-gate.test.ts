@@ -4,7 +4,7 @@ import type { CompactionOutcome } from '@shared/ipc/schemas/sessions'
 import type { IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { EventSender } from './define-channel'
+import type { EventSender } from './event-emitter'
 import { RendererSenderGate } from './renderer-sender-gate'
 
 function createFakeEvent({
@@ -96,6 +96,76 @@ describe('RendererSenderGate', () => {
     pendingFirst.resolve({ status: 'cancelled' })
     pendingSecond.resolve({ status: 'cancelled' })
     await Promise.all([firstCompaction, secondCompaction])
+  })
+
+  it('user registers keyed sender cleanups when sharing one window, then teardown runs them without duplicate listeners', () => {
+    const abortAllTurns = vi.fn<(ownerId: string) => void>()
+    const cancelCompaction = vi
+      .fn<(sessionId: string) => Promise<void>>()
+      .mockResolvedValue(undefined)
+    const gate = new RendererSenderGate({ abortAllTurns, cancelCompaction })
+    const fake = createFakeEvent({ id: 15 })
+    const firstTerminalCleanup = vi.fn<() => void>()
+    const replacementTerminalCleanup = vi.fn<() => void>()
+    const manualCleanup = vi.fn<() => void>()
+
+    gate.connectTurn(fake.event)
+    gate.registerCleanup(fake.event.sender, 'terminal:events', firstTerminalCleanup)
+    gate.registerCleanup(fake.event.sender, 'terminal:events', replacementTerminalCleanup)
+    const unregisterManual = gate.registerCleanup(fake.event.sender, 'manual', manualCleanup)
+
+    // Replacing a key invokes the prior cleanup so no subscription leaks, and listeners stay singular.
+    expect(firstTerminalCleanup).toHaveBeenCalledTimes(1)
+    expect(fake.onSpy).toHaveBeenCalledTimes(2)
+    expect(fake.onceSpy).toHaveBeenCalledTimes(1)
+
+    unregisterManual()
+    fake.emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+    expect(replacementTerminalCleanup).not.toHaveBeenCalled()
+
+    fake.emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    expect(replacementTerminalCleanup).toHaveBeenCalledTimes(1)
+    expect(manualCleanup).not.toHaveBeenCalled()
+
+    // Re-registering after navigation reuses the existing lifecycle hooks and runs on crash/destroy.
+    const afterReload = vi.fn<() => void>()
+    gate.registerCleanup(fake.event.sender, 'terminal:events', afterReload)
+    expect(fake.onSpy).toHaveBeenCalledTimes(2)
+    fake.emitter.emit('render-process-gone')
+    expect(afterReload).toHaveBeenCalledTimes(1)
+
+    // Registering on an already-destroyed sender runs cleanup immediately.
+    const destroyed = createFakeEvent({ id: 16, senderDestroyed: true })
+    const immediateCleanup = vi.fn<() => void>()
+    gate.registerCleanup(destroyed.event.sender, 'terminal:events', immediateCleanup)
+    expect(immediateCleanup).toHaveBeenCalledTimes(1)
+    expect(destroyed.onSpy).not.toHaveBeenCalled()
+  })
+
+  it('user loses a window when one registered cleanup throws, then sibling cleanups and teardown still complete', () => {
+    const abortAllTurns = vi.fn<(ownerId: string) => void>()
+    const cancelCompaction = vi
+      .fn<(sessionId: string) => Promise<void>>()
+      .mockResolvedValue(undefined)
+    const gate = new RendererSenderGate({ abortAllTurns, cancelCompaction })
+    const fake = createFakeEvent({ id: 19 })
+    const siblingCleanup = vi.fn<() => void>()
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      gate.connectTurn(fake.event)
+      gate.registerCleanup(fake.event.sender, 'failing', () => {
+        throw new Error('Cleanup failed')
+      })
+      gate.registerCleanup(fake.event.sender, 'sibling', siblingCleanup)
+
+      fake.emitter.emit('destroyed')
+
+      expect(abortAllTurns).toHaveBeenCalledWith('19')
+      expect(siblingCleanup).toHaveBeenCalledTimes(1)
+      expect(errorLog).toHaveBeenCalledOnce()
+    } finally {
+      errorLog.mockRestore()
+    }
   })
 
   it('user receives push events when a turn streams, then valid events deliver and send failures abort', () => {

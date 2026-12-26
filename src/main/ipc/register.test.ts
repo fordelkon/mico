@@ -14,18 +14,24 @@ import type { OpenExternalAppInput } from '@main/desktop/external-apps'
 import type { MainWindow } from '@main/desktop/main-window'
 import type { PreferencesStore } from '@main/desktop/preferences'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
+import type { SystemSettings } from '@main/desktop/system-settings'
 import {
   type TerminalProcessHandle,
   WorkspaceTerminalManager
 } from '@main/desktop/workspace-terminal'
-import type { ModelReasoningCapabilities, TurnStreamEvent } from '@mico/coding-agent/contracts'
+import type { SecretVault } from '@main/security/secret-vault'
+import {
+  type IpcResult,
+  type ModelReasoningCapabilities,
+  type TurnStreamEvent,
+  unwrapIpcResult
+} from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
 import Database from 'better-sqlite3'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { registerIpc } from './register'
-import type { SystemSettings } from './system-settings'
 
 type Handler = Parameters<IpcMain['handle']>[1]
 // SAFETY: structural subset of the fs FileHandle that the IPC attachment handlers consume;
@@ -52,7 +58,14 @@ function createFileHandle(bytes: Uint8Array, maxChunkSize = bytes.byteLength) {
   }
 }
 
-function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTerminalManager } = {}) {
+function createHarness(
+  options: {
+    hasWindow?: boolean
+    terminal?: WorkspaceTerminalManager
+    secretVault?: Pick<SecretVault, 'manage'>
+  } = {}
+) {
+  const rawHandlers = new Map<string, Handler>()
   const handlers = new Map<string, Handler>()
   // SAFETY: structural subset of BrowserWindow with only the state accessors
   // the window-control handlers call directly; the full window is never used.
@@ -164,6 +177,7 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
     {
       activity,
       terminal: options.terminal,
+      secretVault: options.secretVault,
       memories: { manage: vi.fn<Memories['manage']>(), getSourceAnchor },
       systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
       preferences: {
@@ -208,7 +222,20 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
       workspace
     },
     {
-      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+      ipcMain: {
+        handle: (channel, handler) => {
+          rawHandlers.set(channel, handler)
+          handlers.set(channel, (event, ...args) => {
+            // SAFETY: registerInvokeChannels wraps every invoke response in an IpcResult<T> envelope.
+            const outcome = handler(event, ...args) as
+              | IpcResult<ReturnType<Handler>>
+              | Promise<IpcResult<ReturnType<Handler>>>
+            return outcome instanceof Promise
+              ? outcome.then(unwrapIpcResult)
+              : unwrapIpcResult(outcome)
+          })
+        }
+      },
       confirmMcpProgram,
       // SAFETY: The chat handlers only use this value to establish a trusted calling window.
       getWindow: () => (options.hasWindow === false ? null : window),
@@ -235,6 +262,7 @@ function createHarness(options: { hasWindow?: boolean; terminal?: WorkspaceTermi
     turnExecutor,
     modelProfile,
     handlers,
+    rawHandlers,
     mainWindow,
     appearancePreferences,
     provider,
@@ -1726,4 +1754,135 @@ describe('registerIpc terminal handlers', () => {
       expect(workspace.getActiveProjectContext).not.toHaveBeenCalled()
     }
   )
+
+  it('user shares one window between chat turns and terminal streams when tearing down, then sender listeners register once', () => {
+    const { spawned, terminal } = createTerminalFixture()
+    const { handlers, turnExecutor, workspace } = createHarness({ terminal })
+    const { event, sender, destroyedListeners } = createEvent({ id: 91 })
+
+    workspace.getActiveProjectContext.mockReturnValue({
+      kind: 'project',
+      projectId: 'project-1',
+      rootPath: '/workspaces/project-1'
+    })
+
+    handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
+    handlers.get(IpcChannel.Terminal_Create)?.(event, { projectId: 'project-1' })
+
+    // RendererSenderGate owns lifecycle hooks once per sender across both domains.
+    expect(sender.on).toHaveBeenCalledTimes(2)
+    expect(sender.once).toHaveBeenCalledTimes(1)
+
+    for (const listener of destroyedListeners) listener()
+    expect(turnExecutor.abortAllTurns).toHaveBeenCalledWith('91')
+    spawned[0]?.emitData('after-destroy')
+    expect(sender.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('registerIpc structured envelopes, secrets fail-closed, and stream coalescing', () => {
+  it('user invokes IPC channels directly when validating envelopes, then ok and structured error codes return without throwing', async () => {
+    const { rawHandlers, mainWindow } = createHarness()
+    const { event } = createEvent({ id: 99 })
+
+    expect(rawHandlers.get(IpcChannel.WindowControls_IsFocused)?.(event)).toEqual({
+      ok: true,
+      data: true
+    })
+    expect(rawHandlers.get(IpcChannel.Sessions_Load)?.(event, '')).toEqual({
+      ok: false,
+      error: { code: 'INVALID_INPUT', message: 'Invalid session ID' }
+    })
+    expect(rawHandlers.get(IpcChannel.Chat_GetCapabilities)?.(event)).toEqual({
+      ok: false,
+      error: {
+        code: 'INVALID_OUTPUT',
+        message: `Invalid response for ${IpcChannel.Chat_GetCapabilities}. Restart the application and try again.`
+      }
+    })
+    expect(rawHandlers.get(IpcChannel.Secrets_Manage)?.(event, { action: 'list' })).toEqual({
+      ok: false,
+      error: { code: 'UNAVAILABLE', message: 'Secret vault is unavailable.' }
+    })
+
+    mainWindow.isTrustedRendererUrl.mockReturnValue(false)
+    expect(rawHandlers.get(IpcChannel.WindowControls_IsFocused)?.(event)).toEqual({
+      ok: false,
+      error: { code: 'UNTRUSTED_SENDER', message: 'Untrusted IPC sender' }
+    })
+  })
+
+  it('user manages secrets when a vault is configured, then IPC delegates with consumer lookup and cache invalidation', async () => {
+    const manage = vi.fn<SecretVault['manage']>().mockResolvedValue({
+      encryptionAvailable: true,
+      entries: []
+    })
+    const { rawHandlers, event } = createHarness({ secretVault: { manage } })
+
+    await expect(
+      rawHandlers.get(IpcChannel.Secrets_Manage)?.(event, { action: 'list' })
+    ).resolves.toEqual({
+      ok: true,
+      data: { encryptionAvailable: true, entries: [] }
+    })
+    expect(manage).toHaveBeenCalledWith(
+      { action: 'list' },
+      expect.objectContaining({
+        getConsumers: expect.any(Function),
+        onSecretChanged: expect.any(Function)
+      })
+    )
+  })
+
+  it('user streams high-frequency text deltas during a chat turn when within 16ms, then IPC coalesces deltas and flushes before finish', () => {
+    vi.useFakeTimers()
+    try {
+      const { turnExecutor, handlers } = createHarness()
+      const { event, sender } = createEvent({ id: 95 })
+      let emit: ((item: TurnStreamEvent) => void) | undefined
+      turnExecutor.startTurn.mockImplementation((_input, sink) => {
+        emit = sink
+      })
+
+      handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
+      emit?.({
+        type: 'chunk',
+        requestId: 'request-1',
+        chunk: { type: 'text-delta', id: 'part-1', delta: 'Hello ' }
+      })
+      emit?.({
+        type: 'chunk',
+        requestId: 'request-1',
+        chunk: { type: 'text-delta', id: 'part-1', delta: 'Mico' }
+      })
+      expect(sender.send).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(16)
+      expect(sender.send).toHaveBeenCalledTimes(1)
+      expect(sender.send).toHaveBeenCalledWith(IpcChannel.Chat_TurnEvent, {
+        type: 'chunk',
+        requestId: 'request-1',
+        chunk: { type: 'text-delta', id: 'part-1', delta: 'Hello Mico' }
+      })
+
+      emit?.({
+        type: 'chunk',
+        requestId: 'request-1',
+        chunk: { type: 'text-delta', id: 'part-1', delta: '!' }
+      })
+      emit?.({ type: 'finish', requestId: 'request-1' })
+
+      expect(sender.send).toHaveBeenNthCalledWith(2, IpcChannel.Chat_TurnEvent, {
+        type: 'chunk',
+        requestId: 'request-1',
+        chunk: { type: 'text-delta', id: 'part-1', delta: '!' }
+      })
+      expect(sender.send).toHaveBeenNthCalledWith(3, IpcChannel.Chat_TurnEvent, {
+        type: 'finish',
+        requestId: 'request-1'
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

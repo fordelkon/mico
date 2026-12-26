@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { IpcChannel } from '@shared/IpcChannel'
 import { app, dialog } from 'electron'
@@ -11,16 +10,17 @@ import { CatalogDatabase, CatalogStore } from './data/catalog'
 import { SessionDatabase } from './data/sessions/database'
 import { DesktopActivity } from './desktop/activity'
 import { AppearancePreferences } from './desktop/appearance-preferences'
-import { registerAppQuitHandler } from './desktop/lifecycle'
+import { LifoDisposer, registerAppQuitHandler, runStartupPhases } from './desktop/lifecycle'
 import { MainWindow } from './desktop/main-window'
+import { createPathRegistry } from './desktop/paths'
 import { PreferencesStore } from './desktop/preferences'
 import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
+import { SystemSettings } from './desktop/system-settings'
 import { TaskScheduler } from './desktop/task-scheduler'
 import { SystemTray } from './desktop/tray'
 import { WorkspaceTerminalManager } from './desktop/workspace-terminal'
-import { sendIpcEvent } from './ipc/define-channel'
+import { sendIpcEvent } from './ipc/event-emitter'
 import { registerIpc } from './ipc/register'
-import { SystemSettings } from './ipc/system-settings'
 import { SecretVault } from './security/secret-vault'
 
 type MainServices = {
@@ -39,6 +39,7 @@ type MainServices = {
   tray: SystemTray
   terminal: WorkspaceTerminalManager
   workspace: Workspaces
+  disposer: LifoDisposer
 }
 
 function confirmQuitDialog(services: MainServices | undefined): boolean {
@@ -61,46 +62,79 @@ function confirmQuitDialog(services: MainServices | undefined): boolean {
 }
 
 /**
- * Create and initialize every main-process service in dependency order. The
- * provider draft flush listener registers here, before any window exists, so
- * a renderer can never flush into an unregistered channel.
+ * Create and initialize every main-process service in explicit dependency phases.
+ * The provider draft flush listener registers before any window exists so a
+ * renderer can never flush into an unregistered channel.
  */
 async function createMainServices(): Promise<MainServices> {
-  const userDataDir = app.getPath('userData')
+  const paths = createPathRegistry(app.getPath('userData'))
+  const getUserDataPath = (): string => paths.userDataDir
   const flushProviderDraft = registerProviderDraftFlush()
+  const disposer = new LifoDisposer()
+
+  let servicesRef: MainServices | undefined
+  let preferences!: PreferencesStore
+
   const appearancePreferences = new AppearancePreferences()
   const secretVault = new SecretVault()
-  await secretVault.initialize()
-  const preferences = await PreferencesStore.open(userDataDir)
-  const sessionDatabase = new SessionDatabase()
-  const catalogDatabase = new CatalogDatabase({ getUserDataPath: () => userDataDir })
-  const systemSettings = new SystemSettings(sessionDatabase)
-  await systemSettings.initialize()
+  const sessionDatabase = new SessionDatabase({ getUserDataPath })
+  const catalogDatabase = new CatalogDatabase({ getUserDataPath })
+  const systemSettings = new SystemSettings(sessionDatabase, {
+    getUserDataDir: getUserDataPath,
+    countSessions: () => servicesRef?.sessionHost.sessions.countSessions() ?? 0
+  })
   const models = new Models({
     ...systemSettings.providerDependencies,
+    getUserDataPath,
     secretResolver: secretVault,
     secretCodec: secretVault
   })
+
+  await runStartupPhases([
+    {
+      name: 'phase-1-core-storage',
+      tasks: [
+        { name: 'secretVault', run: () => secretVault.initialize() },
+        {
+          name: 'preferences',
+          run: async () => {
+            preferences = await PreferencesStore.open(paths.userDataDir)
+          }
+        },
+        { name: 'systemSettings', run: () => systemSettings.initialize() },
+        { name: 'appearancePreferences', run: () => appearancePreferences.initialize() },
+        { name: 'sessionDatabase', run: () => sessionDatabase.initialize() },
+        { name: 'catalogDatabase', run: () => catalogDatabase.initialize() }
+      ]
+    },
+    {
+      name: 'phase-2-models',
+      tasks: [{ name: 'models', run: () => models.initialize() }]
+    }
+  ])
+
   const skillPreferences = () => preferences.get().skills
-
-  await appearancePreferences.initialize()
-  await models.initialize()
-  await sessionDatabase.initialize()
-  await catalogDatabase.initialize()
-
   const catalogStore = new CatalogStore(catalogDatabase)
   const workspace = new Workspaces({ skillPreferences, catalogStore })
-  const mcp = new McpServers(userDataDir, {
+  const mcp = new McpServers(paths.userDataDir, {
     catalogStore,
     secretResolver: secretVault,
     getCatalogTtlMs: () => preferences.get().agents.mcp.catalogTtlSeconds * 1_000,
     getDefaultTimeoutMs: () => preferences.get().agents.mcp.defaultTimeoutSeconds * 1_000
   })
-  await workspace.initialize()
-  await mcp.initialize()
+  const memories = new Memories({ directory: paths.memoryDir })
 
-  const memories = new Memories({ directory: join(userDataDir, 'memory') })
-  await memories.initialize()
+  await runStartupPhases([
+    {
+      name: 'phase-3-ai-domains',
+      tasks: [
+        { name: 'workspace', run: () => workspace.initialize() },
+        { name: 'mcp', run: () => mcp.initialize() },
+        { name: 'memories', run: () => memories.initialize() }
+      ]
+    }
+  ])
+
   const sessionHost = new SessionHost({
     getAutoCompactionPercent: () => {
       const { autoCompaction } = preferences.get().desktop
@@ -128,7 +162,7 @@ async function createMainServices(): Promise<MainServices> {
     agentSettings: () => preferences.get().agents,
     workspaceSettings: () => preferences.get().workspace,
     networkSettings: () => systemSettings.getNetworkSettings(),
-    userDataDir,
+    userDataDir: paths.userDataDir,
     resolveBackgroundModel: (entryId) => models.resolveBackgroundModel(entryId),
     database: sessionDatabase,
     mcp,
@@ -139,10 +173,7 @@ async function createMainServices(): Promise<MainServices> {
   sessionHost.goalRunner.recoverActiveGoals()
   sessionHost.durableApprovals.expireStale()
 
-  // The tray is constructed after the window it monitors; the closure defers the
-  // reference so the quit behavior reads the final tray instance.
   let tray: SystemTray
-  let servicesRef: MainServices | undefined
   const mainWindow = new MainWindow({
     shouldKeepWindowOpen: () =>
       preferences.get().desktop.closeToTray && tray.shouldKeepWindowOpen(),
@@ -158,7 +189,7 @@ async function createMainServices(): Promise<MainServices> {
   })
 
   const tasks = new TaskScheduler({
-    userDataDir,
+    userDataDir: paths.userDataDir,
     focusWindow: () => mainWindow.show(),
     onTriggered: (event) => {
       const win = mainWindow.getWindow()
@@ -182,6 +213,17 @@ async function createMainServices(): Promise<MainServices> {
   tray.initialize()
   const terminal = new WorkspaceTerminalManager()
 
+  // Register disposers in initialization order so LIFO teardown closes upper
+  // services (tasks, terminal, agent) before underlying databases and tray.
+  disposer.register('tray', () => tray.dispose())
+  disposer.register('sessionDatabase', () => sessionDatabase.close())
+  disposer.register('catalogDatabase', () => catalogDatabase.close())
+  disposer.register('memories', () => memories.close())
+  disposer.register('models', () => models.close())
+  disposer.register('agent', () => sessionHost.agent.dispose())
+  disposer.register('terminal', () => terminal.dispose())
+  disposer.register('tasks', () => tasks.dispose())
+
   const services: MainServices = {
     preferences,
     systemSettings,
@@ -197,7 +239,8 @@ async function createMainServices(): Promise<MainServices> {
     sessionDatabase,
     tray,
     terminal,
-    workspace
+    workspace,
+    disposer
   }
   servicesRef = services
   return services
@@ -322,35 +365,10 @@ if (gotTheLock) {
         }
       }
     },
-    dispose: () => {
-      try {
-        services?.tasks.dispose()
-      } finally {
-        try {
-          services?.terminal.dispose()
-        } finally {
-          try {
-            services?.sessionHost.agent.dispose()
-          } finally {
-            try {
-              services?.models.close()
-            } finally {
-              try {
-                services?.memories.close()
-              } finally {
-                try {
-                  services?.catalogDatabase.close()
-                } finally {
-                  try {
-                    services?.sessionDatabase.close()
-                  } finally {
-                    services?.tray.dispose()
-                  }
-                }
-              }
-            }
-          }
-        }
+    dispose: async () => {
+      const summary = await services?.disposer.disposeAll()
+      if (summary && (summary.timedOut.length > 0 || summary.failed.length > 0)) {
+        console.error('Shutdown teardown summary reported issues', summary)
       }
     }
   })
