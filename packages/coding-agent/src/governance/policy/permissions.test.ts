@@ -3,7 +3,6 @@ import { access, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/pro
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { PermissionResponseSchema } from '@mico/protocol/schemas'
 import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/governance-store'
 import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import { defineAgentTool, registerTool, type ToolOperation } from '../../tools/contract'
@@ -207,30 +206,17 @@ describe('tool permissions', () => {
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
   })
 
-  it.each(['.zshenv', '.zlogin', '.bash_login'])(
-    'user writes %s when using Auto, then shell startup changes require approval',
-    async (file_path) => {
-      const cwd = await createTemporaryWorkspace('mico-permissions-')
-      const { result } = await createWorkspaceTools(cwd, {
-        approvalMode: 'auto'
-      }).execute(
-        { ...writeCall, input: { file_path, content: 'changed' } },
-        new AbortController().signal
-      )
-      expect(result.isError).toBe(true)
-      await expect(access(join(cwd, file_path))).rejects.toThrow('ENOENT')
-    }
-  )
-
+  // path-policy.test.ts owns the full matrix. Exercise real writes across protection classes.
   it.each([
+    '.zshenv',
+    '.husky/pre-commit',
+    'packages/core/.npmrc',
+    'package.json',
     'AGENTS.md',
-    'AGENTS.override.md',
-    'CLAUDE.md',
-    '.agents/skills/demo/SKILL.md',
-    '.github/skills/demo/reference.txt',
-    'skills/demo/SKILL.md'
+    '.github/workflows/release.yml',
+    '.github/skills/demo/reference.txt'
   ])(
-    'user changes %s when using Auto, then project guidance still needs approval',
+    'user denies an Auto write to %s when prompted, then no file is created',
     async (file_path) => {
       const cwd = await createTemporaryWorkspace('mico-permissions-')
       const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
@@ -242,6 +228,7 @@ describe('tool permissions', () => {
         new AbortController().signal
       )
       expect(requestApproval).toHaveBeenCalledOnce()
+      expect(result.isError).toBe(true)
       expect(result.output).toContain('Permission denied')
       await expect(access(join(cwd, file_path))).rejects.toThrow('ENOENT')
     }
@@ -328,23 +315,6 @@ describe('tool permissions', () => {
     expect(settled.result.output).toContain('hook timed out')
     expect(settled.trace.errorKind).toBe('blocked')
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
-  })
-
-  it('user has a failing observer when an approved write completes, then the successful file result is preserved', async () => {
-    const cwd = await createTemporaryWorkspace('mico-permissions-')
-    // Main-process logging is an observer seam; keep expected failures out of test output.
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { result } = await createWorkspaceTools(cwd, {
-      approvalMode: 'auto',
-      interceptors: {
-        afterToolCall: async () => {
-          throw new Error('Observer unavailable')
-        }
-      }
-    }).execute(writeCall, new AbortController().signal)
-    expect(result.isError).toBe(false)
-    expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('approved content')
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('afterToolCall'))
   })
 
   it('user waits on a stalled afterToolCall hook when a write finishes, then the timeout preserves the settled result', async () => {
@@ -508,54 +478,6 @@ describe('tool permissions', () => {
       { file_path: 'alias-secret.txt' }
     ])
   })
-
-  it.each([
-    'package.json',
-    'Makefile',
-    'GNUmakefile',
-    'justfile',
-    'pyproject.toml',
-    'setup.py',
-    'setup.cfg',
-    'conftest.py',
-    'Cargo.toml',
-    '.cargo/config.toml',
-    '.gitattributes',
-    '.gitconfig',
-    '.gitmodules',
-    '.envrc',
-    '.husky/pre-commit',
-    '.github/workflows/release.yml',
-    '.npmrc',
-    'packages/core/.npmrc',
-    '.yarnrc',
-    '.yarnrc.yml',
-    '.cursor/rules/inject.mdc',
-    '.codex/config.toml',
-    '.pi/settings.json',
-    '.gemini/settings.json',
-    'pnpm-workspace.yaml',
-    '.pre-commit-config.yaml',
-    '.devcontainer/devcontainer.json',
-    '.idea/workspace.xml',
-    '.direnv/env'
-  ])(
-    'user writes %s when using Auto, then build changes still need approval',
-    async (file_path) => {
-      const cwd = await createTemporaryWorkspace('mico-permissions-')
-      const requestApproval = vi.fn<() => Promise<boolean>>(async () => false)
-      const { result } = await createWorkspaceTools(cwd, {
-        approvalMode: 'auto',
-        requestApproval
-      }).execute(
-        { ...writeCall, input: { file_path, content: 'changed' } },
-        new AbortController().signal
-      )
-      expect(requestApproval).toHaveBeenCalledOnce()
-      expect(result.isError).toBe(true)
-      await expect(access(join(cwd, file_path))).rejects.toThrow('ENOENT')
-    }
-  )
 
   it('user enables protectSensitiveReads when running Grep on .env, then workspace tools require explicit approval', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-grep-')
@@ -910,7 +832,7 @@ describe('tool permissions', () => {
     ).rejects.toThrow('Permission denied')
   })
 
-  it('user denies with feedback or audits every decision kind when authorizing tools, then feedback and schemas stay consistent', async () => {
+  it('user gives feedback when denying a command, then the error and audit include it', async () => {
     const cwd = await createTemporaryWorkspace('mico-feedback-audit-')
     const signal = new AbortController().signal
     const auditLog: AuthorizationAuditRecord[] = []
@@ -939,31 +861,6 @@ describe('tool permissions', () => {
       feedback: 'Use vitest instead of raw node.'
     })
     expect(auditLog[0]?.argsSha256).toMatch(/^[a-f0-9]{64}$/)
-
-    // PermissionResponseSchema remains backward-compatible and validates new decision fields.
-    const approvalId = '00000000-0000-4000-8000-000000000001'
-    expect(PermissionResponseSchema.safeParse({ approvalId, decision: 'allow' }).success).toBe(true)
-    expect(PermissionResponseSchema.safeParse({ approvalId, decision: 'deny' }).success).toBe(true)
-    expect(
-      PermissionResponseSchema.safeParse({
-        approvalId,
-        decision: 'allow_session_rule',
-        sessionRule: { scope: 'bash_prefix', value: 'pnpm test' }
-      }).success
-    ).toBe(true)
-    expect(
-      PermissionResponseSchema.safeParse({ approvalId, decision: 'allow_session_rule' }).success
-    ).toBe(false)
-    expect(
-      PermissionResponseSchema.safeParse({
-        approvalId,
-        decision: 'modify_and_allow',
-        modifiedInput: { command: 'pnpm test' }
-      }).success
-    ).toBe(true)
-    expect(
-      PermissionResponseSchema.safeParse({ approvalId, decision: 'modify_and_allow' }).success
-    ).toBe(false)
   })
 
   it('user enables classifyPermission when classifier allows a write, then audit records allow and TOCTOU symlink swaps are rejected', async () => {

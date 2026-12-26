@@ -402,7 +402,7 @@ describe('RunCode unified Code Mode tool', () => {
     }
   })
 
-  it('user loops read-only MCP calls under dual taint when running RunCode, then the second call asks instead of blocking', async () => {
+  it('user mixes private and external reads when running code, then later MCP calls require consent across runs', async () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-ifc-')
     await writeFile(join(cwd, 'notes.txt'), 'private project note', 'utf8')
 
@@ -442,11 +442,17 @@ describe('RunCode unified Code Mode tool', () => {
     )
 
     const approvalReasons: string[] = []
+    let taint = { privateDataRead: false, untrustedExternalIngested: false }
+    let approve = true
     const runCodeTool = createRunCodeTool({
       runner: buildRunnerFromRegistry(innerRegistry, [getIssueTool]),
+      getInitialTaint: () => taint,
+      onTaintObserved: (observed) => {
+        taint = observed
+      },
       requestStepApproval: async (req) => {
         approvalReasons.push(req.step.reason ?? '')
-        return true
+        return approve
       }
     })
     const outerRegistry = new ToolRegistry(cwd, [registerTool(runCodeTool)])
@@ -469,8 +475,8 @@ describe('RunCode unified Code Mode tool', () => {
 
     expect(exec.result.isError).toBe(false)
     expect(mcpCalls).toEqual([1, 2])
-    // Both MCP calls requested consent (the 2nd carried the sink-scoped IFC ask rather than hard-blocking!).
     expect(approvalReasons).toHaveLength(2)
+    expect(approvalReasons[0]).not.toMatch(/IFC sink guard/i)
     expect(approvalReasons[1]).toMatch(/IFC sink guard/i)
     expect(exec.structuredContent).toMatchObject({
       value: {
@@ -479,6 +485,19 @@ describe('RunCode unified Code Mode tool', () => {
         second: { id: 2, title: 'Issue #2' }
       }
     })
+
+    approve = false
+    const denied = await outerRegistry.execute(
+      {
+        toolCallId: 'rc-mcp-next',
+        toolName: 'RunCode',
+        input: { code: 'return await mcp.github.get_issue({ id: 3 })' }
+      },
+      new AbortController().signal
+    )
+    expect(denied.trace.errorKind).toBe('denied')
+    expect(approvalReasons[2]).toMatch(/IFC sink guard/i)
+    expect(mcpCalls).toEqual([1, 2])
   })
 
   it('user denies a second write when replay includes a failed read, then the trace identifies both outcomes and retains the first edit', async () => {

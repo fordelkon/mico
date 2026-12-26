@@ -1,12 +1,13 @@
 import { createWorkspaceTools } from '../runtime/workspace-tools'
 import { existsSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 const commandCleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(commandCleanups.splice(0).map((cleanup) => cleanup()))
   await removeTemporaryPaths()
 })
@@ -121,8 +122,10 @@ describe('Tool execution journal boundary', () => {
     ).rejects.toThrow('Storage unavailable')
     expect(existsSync(join(cwd, 'a'))).toBe(false)
   })
-  it('user retains a successful write when post hooks fail, then settlement stays successful', async () => {
+  it('user writes a file when a post hook fails, then the write settles successfully once with a warning', async () => {
     const cwd = await createTemporaryWorkspace('mico-journal-')
+    // Capture the expected observer warning without logging it to the test runner.
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const observations: boolean[] = []
     const registry = createWorkspaceTools(cwd, {
       approvalMode: 'auto',
@@ -144,6 +147,7 @@ describe('Tool execution journal boundary', () => {
     )
     expect(execution.result.isError).toBe(false)
     expect(observations).toEqual([false])
-    expect(existsSync(join(cwd, 'a'))).toBe(true)
+    expect(await readFile(join(cwd, 'a'), 'utf8')).toBe('data')
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('afterToolCall'))
   })
 })

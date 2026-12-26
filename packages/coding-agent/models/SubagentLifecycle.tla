@@ -12,7 +12,7 @@ WorkerStates ==
   {"unused", "running_fg", "running_bg", "wrapping_up", "partial_budget", "completed", "failed", "aborted"}
 ActiveStates == {"running_fg", "running_bg", "wrapping_up"}
 SettledStates == {"partial_budget", "completed", "failed", "aborted"}
-\* Monotonic privilege lattice: 0 = attenuated read-only/default, 1 = elevated writable/automatic
+\* One permission axis for nesting. SubagentResumePermissions checks both axes during review.
 PermLevels == {0, 1}
 
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -133,7 +133,7 @@ FailWorker(w) ==
   /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, invocationsLeft, shutdownRequested, sessionDone>>
 
 \* SendAgent resumes any settled worker strictly when not in flight and under global active cap.
-ResumeWorker(w, isBg) ==
+ResumeWorker(w, isBg, limit) ==
   /\ ~sessionDone
   /\ ~shutdownRequested
   /\ invocationsLeft > 0
@@ -141,11 +141,13 @@ ResumeWorker(w, isBg) ==
   /\ activeRuns[w] = 0
   /\ Cardinality(ActiveWorkers) < MaxActive
   /\ isBg \in BOOLEAN
+  /\ limit \in PermLevels
+  /\ perm' = [perm EXCEPT ![w] = Min(@, limit)]
   /\ invocationsLeft' = invocationsLeft - 1
   /\ state' = [state EXCEPT ![w] = IF isBg THEN "running_bg" ELSE "running_fg"]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = TRUE]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 1]
-  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, shutdownRequested, sessionDone>>
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, promoted, shutdownRequested, sessionDone>>
 
 \* Host shutdown / drain(): stops new spawns immediately; all fg & bg active workers must drain.
 RequestShutdown ==
@@ -181,7 +183,7 @@ NextNoStutter ==
   \/ (\E w \in Workers : SettleWrapUp(w))
   \/ (\E w \in Workers : CompleteWorker(w))
   \/ (\E w \in Workers : FailWorker(w))
-  \/ (\E w \in Workers, bg \in BOOLEAN : ResumeWorker(w, bg))
+  \/ (\E w \in Workers, bg \in BOOLEAN, limit \in PermLevels : ResumeWorker(w, bg, limit))
   \/ RequestShutdown
   \/ (\E w \in Workers : DrainOnShutdown(w))
   \/ FinishSession

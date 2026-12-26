@@ -58,8 +58,9 @@ Init ==
   /\ approvedSteps = {}
   /\ modifiedSteps = {}
   /\ deniedSteps = {}
-  /\ privateRead = FALSE
-  /\ untrustedIngested = FALSE
+  \* The host can supply either flag from earlier activity in this session.
+  /\ privateRead \in BOOLEAN
+  /\ untrustedIngested \in BOOLEAN
   /\ stepKind \in [Steps -> StepKinds]
   /\ storeBuffer = {}
   /\ committedStore = {}
@@ -303,6 +304,12 @@ Invariants ==
 
 NoSilentTaintDowngrade ==
   [][(privateRead => privateRead') /\ (untrustedIngested => untrustedIngested')]_vars
+
+\* Test the flags before execution. A first external read may itself add untrusted input.
+DualTaintRequiresPriorApproval ==
+  [][\A s \in Steps :
+       (privateRead /\ untrustedIngested /\ stepKind[s] = "external_read_low_risk"
+        /\ applyCount'[s] > applyCount[s]) => s \in approvedSteps]_vars
 
 LogNeverShrinks ==
   [][\A s \in Steps : (cm_log[s] = "committed") => (cm_log'[s] = "committed")]_vars
