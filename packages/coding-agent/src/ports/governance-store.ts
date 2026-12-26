@@ -3,6 +3,7 @@ import type {
   ApprovalGrantScope,
   ApprovalMode,
   CommandIntent,
+  OsSandboxBackend,
   PermissionSessionRule
 } from '@mico/protocol'
 import type { CodeModeReplayStorePort, CodeModeStorePort } from './code-mode'
@@ -157,7 +158,7 @@ interface SessionAuthorizationAuditRecord {
   readonly decision: SessionAuthorizationDecisionKind
   readonly reason: string
   readonly intent?: CommandIntent
-  readonly sandboxMode?: 'seatbelt' | 'bwrap' | 'none'
+  readonly sandboxMode?: OsSandboxBackend
   readonly approvalMode?: ApprovalMode
   readonly grantId?: string
   readonly ruleScope?: PermissionSessionRule

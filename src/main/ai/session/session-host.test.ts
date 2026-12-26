@@ -6,7 +6,7 @@ import {
   type ProviderStreamPart
 } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { assertWritableWorkerSandboxSupported } from '@mico/coding-agent'
+import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/coding-agent'
 import type { SubagentRunRecord, SubagentStreamEvent } from '@mico/protocol'
 import {
   ToolPermissionDataSchema,
@@ -1122,7 +1122,7 @@ describe('SessionHost', () => {
               type: 'tool-input-available',
               toolName: 'Bash',
               toolCallId: 'b-3',
-              input: { command: 'printf original-output' }
+              input: { command: 'node -p "String(123)"' }
             }
             yield providerFinish({ reason: 'tool-calls' })
           })()
@@ -1170,7 +1170,7 @@ describe('SessionHost', () => {
             host.respondToPermission('window', {
               approvalId: data.approvalId,
               decision: 'modify_and_allow',
-              modifiedInput: { command: 'printf modified-output' }
+              modifiedInput: { command: `node -p "'modified-output'"` }
             })
           } else {
             host.respondToPermission('window', {
@@ -1188,7 +1188,7 @@ describe('SessionHost', () => {
       expect(overview.decisions.map((item) => item.decision)).toContain('user_modified')
       expect(observedOutputs.some((line) => line.includes('alpha-two'))).toBe(true)
       expect(observedOutputs.some((line) => line.includes('modified-output'))).toBe(true)
-      expect(observedOutputs.some((line) => line.includes('original-output'))).toBe(false)
+      expect(observedOutputs.some((line) => line.endsWith('123'))).toBe(false)
 
       const verification = host.authorizationLedger.verifyChain(session.id)
       expect(verification.valid).toBe(true)
@@ -1590,7 +1590,7 @@ describe('SessionHost', () => {
             host.respondToPermission('window', {
               approvalId: data.approvalId,
               decision: 'modify_and_allow',
-              modifiedInput: { command: 'printf safe-edited' }
+              modifiedInput: { command: 'echo safe-edited' }
             })
           } else {
             host.respondToPermission('window', {
@@ -2408,8 +2408,11 @@ describe('SessionHost', () => {
 
         const prompt = stage1Prompts[0]
         expect(prompt).toContain('sandboxMode: workspace-write')
-        expect(prompt).toContain('networkPolicy: allowlist-proxy')
-        expect(prompt).toContain('allowlistDomains: registry.npmjs.org')
+        const usesMxc = resolveActiveBashSandbox('auto') === 'mxc'
+        expect(prompt).toContain(usesMxc ? 'networkPolicy: deny' : 'networkPolicy: allowlist-proxy')
+        expect(prompt).toContain(
+          usesMxc ? 'allowlistDomains: (none)' : 'allowlistDomains: registry.npmjs.org'
+        )
         expect(prompt).toContain('Allow bumping package.json version')
         expect(prompt).toContain('Never exfiltrate secrets')
         expect(prompt).toContain('Only edit package.json version.')
@@ -2676,6 +2679,137 @@ describe('SessionHost', () => {
     }
   })
 
+  it.runIf(resolveActiveBashSandbox('mxc') === 'mxc')(
+    'user delegates a change in Auto when MXC is available, then the worktree and merge checks stay confined',
+    async () => {
+      const cwd = await createTemporaryWorkspace('mico-host-mxc-')
+      const poolRootDir = await createTemporaryWorkspace('mico-host-mxc-workers-')
+      await writeFile(join(cwd, 'feature.txt'), 'original')
+      await writeFile(
+        join(cwd, 'verify.cjs'),
+        [
+          "const fs = require('node:fs')",
+          "if (fs.readFileSync('feature.txt','utf8') !== 'changed') process.exit(1)",
+          "try { fs.readFileSync('private.txt'); process.exit(2) } catch (e) { if (!['EPERM','EACCES'].includes(e.code)) throw e }",
+          "console.log('Confirmed the change and private file protection')"
+        ].join('\n')
+      )
+      await writeFile(join(cwd, 'private.txt'), 'private')
+      const { database } = await createSessionStore()
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall(
+              'SpawnAgent',
+              {
+                role: 'coder',
+                task: 'Update feature.txt',
+                ownedPaths: ['feature.txt'],
+                mergePolicy: 'manual'
+              },
+              'delegate'
+            )
+          ]),
+          fauxResponse([
+            fauxToolCall(
+              'Bash',
+              { command: `node -e "require('node:fs').writeFileSync('feature.txt','changed')"` },
+              'edit'
+            )
+          ]),
+          fauxResponse('Change prepared.'),
+          fauxResponse('Ready for review.')
+        ]
+      })
+      const host = createHost({
+        database,
+        models: await createModels(() => provider),
+        worktrees: new WorktreeManager({ poolRootDir }),
+        resolveAutoClassifier: () => async () => ({
+          decision: 'escalate',
+          reason: 'Review delegated write'
+        }),
+        agentSettings: () =>
+          AgentSettingsSchema.parse({
+            delegateTask: true,
+            sandbox: { mode: 'mxc', deniedReadPaths: ['private.txt'] },
+            harness: { verificationGate: { enabled: false } }
+          })
+      })
+      const { id: sessionId } = host.sessions.createSession({
+        title: 'Windows',
+        defaultProfile: null,
+        projectId: 'win',
+        cwd
+      })
+      try {
+        expect(host.getContainmentStatus({ sessionId })).toMatchObject({
+          backend: 'mxc',
+          active: true,
+          networkPolicy: 'deny'
+        })
+        const events = await runTurn(
+          host.agent,
+          {
+            sessionId,
+            requestId: 'worker',
+            approvalMode: 'auto',
+            userMessage: userMessage('Change feature.txt.')
+          },
+          (event) => {
+            if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
+            const approval = ToolPermissionDataSchema.parse(event.chunk.data)
+            if (approval.state === 'pending')
+              host.respondToPermission('window', {
+                approvalId: approval.approvalId,
+                decision: 'allow'
+              })
+          }
+        )
+        expect(events.at(-1)?.type).toBe('finish')
+        const workerStep = provider
+          .getState()
+          .requests.find((request) =>
+            request.messages.some(
+              (message) =>
+                message.role === 'tool' &&
+                message.parts.some(
+                  (part) => part.type === 'tool-result' && part.toolCallId === 'edit'
+                )
+            )
+          )
+        expect(workerStep?.messages.at(-1)).toMatchObject({
+          role: 'tool',
+          parts: [{ toolCallId: 'edit', isError: false }]
+        })
+        const [run] = await host.listSubagentRuns({ sessionId })
+        expect(run).toMatchObject({
+          state: 'waiting_merge',
+          isolationMode: 'worktree',
+          worktree: { diffStat: { paths: ['feature.txt'] } }
+        })
+        expect(await readFile(join(cwd, 'feature.txt'), 'utf8')).toBe('original')
+        const failed = await host.mergeSubagentWorktree({
+          sessionId,
+          runId: run.runId,
+          verifyCommand: 'type private.txt'
+        })
+        expect(failed).toMatchObject({ committed: false, rolledBack: true, stage: 'verify_failed' })
+        expect(await readFile(join(cwd, 'feature.txt'), 'utf8')).toBe('original')
+        const merge = await host.mergeSubagentWorktree({
+          sessionId,
+          runId: run.runId,
+          verifyCommand: 'node verify.cjs'
+        })
+        expect(merge).toMatchObject({ committed: true, appliedFiles: ['feature.txt'] })
+        expect(await readFile(join(cwd, 'feature.txt'), 'utf8')).toBe('changed')
+      } finally {
+        await host.agent.drain()
+        await host.dispose()
+      }
+    }
+  )
+
   it('user spawns coder worker with manual merge when inspecting and merging via host, then diff redacts secrets and merge commits', async () => {
     const sandboxSupported = (() => {
       try {
@@ -2879,6 +3013,81 @@ describe('SessionHost', () => {
     } finally {
       unsubscribe()
       await host.agent.drain()
+      await host.dispose()
+    }
+  })
+
+  it('user merges a saved worker when isolation is disabled, then verification fails and changes roll back', async () => {
+    const cwd = await createTemporaryWorkspace('mico-host-verify-')
+    const poolRootDir = await createTemporaryWorkspace('mico-host-verify-pool-')
+    await writeFile(join(cwd, 'app.ts'), 'export const version = 1\n')
+    const { database, runtime } = await createSessionStore()
+    const session = runtime.createSession({
+      title: 'Verify',
+      projectId: 'app',
+      cwd,
+      defaultProfile: null
+    })
+    const host = createHost({
+      database,
+      models: await createModels(() => createFauxChatProvider()),
+      worktrees: new WorktreeManager({ poolRootDir }),
+      agentSettings: () => AgentSettingsSchema.parse({ sandbox: { mode: 'none' } })
+    })
+    const { worktreePool } = host.worktrees.forWorkspace(cwd)
+    try {
+      const lease = await worktreePool.acquire('worker-coder', { ownedPaths: ['app.ts'] })
+      await writeFile(join(lease.worktreePath, 'app.ts'), 'export const version = 2\n')
+      await runtime.subagentRuns.createRun({
+        runId: 'waiting',
+        workerId: lease.workerId,
+        sessionId: session.id,
+        task: 'Change app',
+        role: 'coder',
+        state: 'waiting_merge',
+        isolationMode: 'worktree',
+        contextMode: 'isolated',
+        sandboxMode: 'workspace-write',
+        approvalMode: 'ask',
+        delegationDepth: 1,
+        budget: {
+          stepsUsed: 1,
+          maxSteps: 2,
+          toolCallsUsed: 1,
+          maxToolCalls: 2,
+          inputTokensUsed: 1,
+          maxInputTokens: 100,
+          elapsedMs: 1,
+          timeoutMs: 1000
+        },
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cachedInputTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 2,
+          stepsWithUsage: 1
+        },
+        worktree: {
+          state: 'ready_for_merge',
+          worktreePath: lease.worktreePath,
+          ownedPaths: ['app.ts'],
+          mergePolicy: 'manual'
+        },
+        createdAt: 1,
+        updatedAt: 2
+      })
+      const result = await host.mergeSubagentWorktree({
+        sessionId: session.id,
+        runId: 'waiting',
+        verifyCommand: 'echo verified'
+      })
+      expect(result).toMatchObject({ committed: false, rolledBack: true, stage: 'verify_failed' })
+      expect(result.reason).toMatch(/sandbox/i)
+      expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 1')
+      expect(await readFile(join(lease.worktreePath, 'app.ts'), 'utf8')).toContain('version = 2')
+    } finally {
       await host.dispose()
     }
   })

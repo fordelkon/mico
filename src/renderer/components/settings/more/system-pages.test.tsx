@@ -69,6 +69,25 @@ it('user checks About when no command sandbox is available, then can review perm
   expect(navigate).toHaveBeenCalledWith('permissions')
 })
 
+it('user checks About when Windows detects MXC, then sees the offline process isolation capability', async () => {
+  stubWindowApi({
+    systemSettings: {
+      manage: async () => ({
+        kind: 'about',
+        bashSandbox: 'mxc',
+        version: '1.0',
+        platform: 'win32 · x64',
+        node: '26',
+        chrome: '144',
+        electron: '44'
+      })
+    }
+  })
+  render(<SettingsMain page="about" />)
+  expect(await screen.findByText('Microsoft MXC')).toBeVisible()
+  expect(screen.getByText(/process isolation with network access blocked/)).toBeVisible()
+})
+
 it('user changes periods when usage is loading, then the latest choice wins and only matching totals export', async () => {
   const row: UsageRow = {
     model: 'Local model',

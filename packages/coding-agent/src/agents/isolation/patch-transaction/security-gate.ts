@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createLocalBashOperations } from '../../../tools/operations/bash'
-import type { LocalBashSandboxMode } from '../../../tools/operations/types'
+import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
 import {
   scanAddedAntiCheatViolations,
   type AntiCheatViolation
@@ -202,13 +202,15 @@ interface DefaultVerifyCommandOptions {
 function createDefaultVerifyCommandRunner(
   options: DefaultVerifyCommandOptions
 ): (command: string, cwd: string, timeoutMs: number) => Promise<PatchVerifyCommandResult> {
-  const bashOperations = createLocalBashOperations({
-    sandbox: options.sandbox,
-    failClosed: options.failClosed,
-    denyNetwork: options.denyNetwork,
-    inheritEnv: false
-  })
+  return createPatchVerifyCommandRunner(() =>
+    createLocalBashOperations({ ...options, inheritEnv: false })
+  )
+}
 
+/** Resolve execution policy at verification time, including for a deferred manual merge. */
+function createPatchVerifyCommandRunner(
+  resolveOperations: (cwd: string) => BashOperations
+): NonNullable<ExecutePatchTransactionInput['runVerifyCommand']> {
   return async (
     command: string,
     cwd: string,
@@ -217,6 +219,7 @@ function createDefaultVerifyCommandRunner(
     const stdoutChunks: string[] = []
     const stderrChunks: string[] = []
     const controller = new AbortController()
+    const bashOperations = resolveOperations(cwd)
     const result = await bashOperations.exec(command, cwd, {
       timeoutMs,
       signal: controller.signal,
@@ -466,6 +469,7 @@ async function runExtractAndSecurityGate(
 
 export {
   createDefaultVerifyCommandRunner,
+  createPatchVerifyCommandRunner,
   hashSinglePath,
   isProtectedRelativePath,
   isTier1ExplicitlyLeased,

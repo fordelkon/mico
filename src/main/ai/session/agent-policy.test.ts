@@ -1,12 +1,13 @@
 import {
   assertWritableWorkerSandboxSupported,
+  resolveActiveBashSandbox,
   type ToolPermissionOptions
 } from '@mico/coding-agent'
 import { BUILTIN_SUBAGENT_PROFILES, READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { describe, expect, it } from 'vitest'
 
-import { createAgentPolicy } from './agent-policy'
+import { buildDeniedReadPaths, buildWorkerSandboxPolicy, createAgentPolicy } from './agent-policy'
 import { WorktreeManager } from './worktree-manager'
 
 const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = async () => ({
@@ -15,12 +16,44 @@ const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> 
 })
 
 describe('createAgentPolicy', () => {
+  it('user tightens sandbox access when a worker awaits verification, then the stale policy cannot run a command', async () => {
+    const original = AgentSettingsSchema.parse({
+      sandbox: {
+        mode: 'bwrap',
+        networkPolicy: 'allowlist-proxy',
+        allowedDomains: ['registry.npmjs.org'],
+        deniedReadPaths: ['private']
+      }
+    })
+    const current = structuredClone(original)
+    const denied = buildDeniedReadPaths('app-data', original.sandbox.deniedReadPaths)
+    const policy = buildWorkerSandboxPolicy(original, denied, () => current)
+    expect(policy.worktreeBash).toMatchObject({
+      failClosed: true,
+      networkPolicy: 'allowlist-proxy',
+      allowlistDomains: ['registry.npmjs.org'],
+      deniedReadPaths: denied
+    })
+    current.sandbox.denyNetwork = true
+    current.sandbox.deniedReadPaths.push('confidential')
+    await expect(
+      policy.patchTransaction.runVerifyCommand('echo verified', process.cwd(), 1_000)
+    ).rejects.toThrow(/sandbox settings changed/i)
+    const updated = buildWorkerSandboxPolicy(
+      current,
+      buildDeniedReadPaths('app-data', current.sandbox.deniedReadPaths)
+    )
+    expect(updated.worktreeBash.networkPolicy).toBe('deny')
+    expect(updated.patchTransaction.verifyDenyNetwork).toBe(true)
+    expect(updated.worktreeBash.deniedReadPaths).toContain('confidential')
+  })
+
   it('user configures sandbox network policy and allowed domains when resolving policy, then posture and execution policy reflect them', () => {
     const settings = AgentSettingsSchema.parse({
       defaultSandboxMode: 'workspace-write',
       defaultApprovalMode: 'ask',
       sandbox: {
-        mode: 'auto',
+        mode: 'bwrap',
         networkPolicy: 'allowlist-proxy',
         allowedDomains: ['registry.npmjs.org', 'api.github.com']
       }
@@ -137,25 +170,31 @@ describe('createAgentPolicy', () => {
       sandboxSupported ? BUILTIN_SUBAGENT_PROFILES : READONLY_BUILTIN_SUBAGENT_PROFILES
     ).map((profile) => profile.id)
     const expectedResources = sandboxSupported ? worktrees.forWorkspace(cwd) : undefined
+    const usesMxc = resolveActiveBashSandbox('auto') === 'mxc'
 
     expect(profileIds).toEqual(expectedIds)
     expect(profileIds.includes('coder')).toBe(sandboxSupported)
     expect(policy.subagents?.worktreePool).toBe(expectedResources?.worktreePool)
     expect(policy.subagents?.fileLeases).toBe(expectedResources?.fileLeases)
-    expect(policy.subagents?.worktreeBash?.sandbox).toBe(sandboxSupported ? 'auto' : undefined)
+    expect(policy.subagents?.worktreeBash?.sandbox).toBe(
+      sandboxSupported ? (usesMxc ? 'mxc' : 'auto') : undefined
+    )
     expect(policy.subagents?.worktreeBash?.failClosed).toBe(sandboxSupported ? true : undefined)
     expect(policy.subagents?.worktreeBash?.networkPolicy).toBe(
-      sandboxSupported ? 'allowlist-proxy' : undefined
+      sandboxSupported ? (usesMxc ? 'deny' : 'allowlist-proxy') : undefined
     )
-    expect(policy.subagents?.worktreeBash?.denyNetwork).toBe(sandboxSupported ? false : undefined)
+    expect(policy.subagents?.worktreeBash?.denyNetwork).toBe(sandboxSupported ? usesMxc : undefined)
     expect(policy.subagents?.worktreeBash?.allowlistDomains).toEqual(
-      sandboxSupported ? ['registry.npmjs.org'] : undefined
+      sandboxSupported && !usesMxc ? ['registry.npmjs.org'] : undefined
     )
+    const verifyCommandRunner = expect.any(Function)
     expect(policy.subagents?.patchTransaction).toEqual(
       sandboxSupported
         ? {
-            verifySandboxMode: 'auto',
-            verifyDenyNetwork: false,
+            verifySandboxMode: usesMxc ? 'mxc' : 'auto',
+            verifySandboxFailClosed: true,
+            verifyDenyNetwork: usesMxc,
+            runVerifyCommand: verifyCommandRunner,
             preserveWorktreeOnPatchFailure: true
           }
         : undefined

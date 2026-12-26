@@ -1,3 +1,4 @@
+import { OsSandboxBackendSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const seconds = z.number().int().min(0).max(3600)
@@ -40,7 +41,7 @@ const UsageRowSchema = z.strictObject({
 })
 type UsageRow = z.infer<typeof UsageRowSchema>
 
-const BashSandboxStatusSchema = z.enum(['none', 'seatbelt', 'bwrap'])
+const BashSandboxStatusSchema = OsSandboxBackendSchema
 
 const SystemSettingsRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('network') }),

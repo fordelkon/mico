@@ -109,7 +109,7 @@ const primarySettings = [
     label: 'Permissions',
     Icon: ShieldCheck,
     keywords:
-      'approvals files shell protect sensitive reads dangerous commands safe allowlist test sandbox mode seatbelt bwrap bubblewrap network allowed domains proxy fail closed denied paths bash limit tools request auto turbo mode stage 1 model classifier rules approval grants revoke'
+      'approvals files shell protect sensitive reads dangerous commands safe allowlist test sandbox mode seatbelt bwrap bubblewrap Windows Microsoft MXC network allowed domains proxy fail closed denied paths bash limit tools request auto turbo mode stage 1 model classifier rules approval grants revoke'
   }
 ] as const
 
@@ -185,7 +185,8 @@ const moreSettings = [
     page: 'about',
     label: 'About',
     Icon: Info,
-    keywords: 'version system license electron node chrome sandbox seatbelt bubblewrap'
+    keywords:
+      'version system license electron node chrome sandbox seatbelt bubblewrap Windows Microsoft MXC'
   }
 ] as const
 

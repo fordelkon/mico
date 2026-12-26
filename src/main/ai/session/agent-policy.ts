@@ -1,8 +1,11 @@
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   assertWritableWorkerSandboxSupported,
   type CodingAgentOptions,
   createLocalBashOperations,
+  createPatchVerifyCommandRunner,
+  createWorktreeWorkerBashOperations,
   type OrchestrationRootEvidence,
   resolveSandboxPosture,
   type SubagentWiringOptions,
@@ -42,6 +45,7 @@ type AgentPolicyContext = {
   workspace?: WorkspacePreferences
   network?: NetworkPreferences
   userDataDir?: string
+  getAgentSettings?: () => AgentSettings
   cwd?: string | null
   worktrees?: Pick<WorktreeManager, 'forWorkspace'>
   maxDelegationDepth?: number
@@ -103,6 +107,48 @@ function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): 
   }))
 }
 
+/** The worker and its later verification must enforce the same filesystem and egress policy. */
+function buildWorkerSandboxPolicy(
+  settings: AgentSettings,
+  deniedReadPaths: readonly string[],
+  getAgentSettings?: () => AgentSettings
+) {
+  const sandbox = structuredClone(settings.sandbox)
+  const windows =
+    resolveSandboxPosture({ sandbox: sandbox.mode }).engine === 'mxc' || sandbox.mode === 'mxc'
+  const networkPolicy = windows || sandbox.denyNetwork ? 'deny' : sandbox.networkPolicy
+  const worktreeBash = {
+    sandbox: windows ? ('mxc' as const) : sandbox.mode,
+    failClosed: true,
+    networkPolicy,
+    denyNetwork: networkPolicy === 'deny',
+    allowlistDomains:
+      !windows && sandbox.allowedDomains.length > 0 ? sandbox.allowedDomains : undefined,
+    deniedReadPaths: [...deniedReadPaths]
+  }
+  const patchTransaction = {
+    verifySandboxMode: worktreeBash.sandbox,
+    verifySandboxFailClosed: true,
+    verifyDenyNetwork: worktreeBash.denyNetwork,
+    runVerifyCommand: createPatchVerifyCommandRunner((cwd) => {
+      const current = getAgentSettings?.() ?? settings
+      if (current.toolAccess !== 'default' || current.permissions.shell === 'block') {
+        throw new Error(
+          'Workspace verification requires shell access. Review tool permissions before merging.'
+        )
+      }
+      if (!isDeepStrictEqual(current.sandbox, sandbox)) {
+        throw new Error(
+          'Sandbox settings changed. Start a new turn to refresh the policy before merging.'
+        )
+      }
+      assertWritableWorkerSandboxSupported({ sandbox: worktreeBash.sandbox })
+      return createWorktreeWorkerBashOperations(cwd, worktreeBash)
+    })
+  }
+  return { worktreeBash, patchTransaction }
+}
+
 function buildSubagentPolicy(
   settings: AgentSettings,
   effectiveSandboxMode: SandboxMode,
@@ -146,25 +192,15 @@ function buildSubagentPolicy(
   }
 
   if (writableSupported && trimmedCwd) {
-    const effectiveWorktreeNetworkPolicy = sandbox.denyNetwork ? 'deny' : sandbox.networkPolicy
-    const configuredAllowlist =
-      sandbox.allowedDomains.length > 0 ? [...sandbox.allowedDomains] : undefined
     const workspaceIsolation = context.worktrees?.forWorkspace(trimmedCwd)
     if (workspaceIsolation) {
       subagents.worktreePool = workspaceIsolation.worktreePool
       subagents.fileLeases = workspaceIsolation.fileLeases
     }
-    subagents.worktreeBash = {
-      sandbox: sandbox.mode,
-      failClosed: true,
-      networkPolicy: effectiveWorktreeNetworkPolicy,
-      denyNetwork: effectiveWorktreeNetworkPolicy === 'deny',
-      allowlistDomains: configuredAllowlist,
-      deniedReadPaths
-    }
+    const isolation = buildWorkerSandboxPolicy(settings, deniedReadPaths, context.getAgentSettings)
+    subagents.worktreeBash = isolation.worktreeBash
     subagents.patchTransaction = {
-      verifySandboxMode: sandbox.mode,
-      verifyDenyNetwork: effectiveWorktreeNetworkPolicy === 'deny',
+      ...isolation.patchTransaction,
       preserveWorktreeOnPatchFailure: true
     }
   }
@@ -275,12 +311,12 @@ function createAgentPolicy(
   })
   const activeSandbox = sandboxPosture.engine
   const bashOperations = createLocalBashOperations({
-    sandbox: sandbox.mode,
+    sandbox: activeSandbox === 'mxc' ? activeSandbox : sandbox.mode,
     sandboxMode: sandboxPosture.mode,
     networkPolicy: sandboxPosture.networkPolicy,
     allowlistDomains:
       sandboxPosture.allowlistDomains.length > 0 ? sandboxPosture.allowlistDomains : undefined,
-    failClosed: sandbox.failClosed,
+    failClosed: sandboxPosture.failClosed,
     denyNetwork: sandboxPosture.networkPolicy === 'deny',
     deniedReadPaths,
     inWorktree: sandboxPosture.inWorktree
@@ -378,4 +414,10 @@ function createAgentPolicy(
   return policy
 }
 
-export { type AgentPolicyContext, buildDeniedReadPaths, buildSubagentPolicy, createAgentPolicy }
+export {
+  type AgentPolicyContext,
+  buildDeniedReadPaths,
+  buildSubagentPolicy,
+  buildWorkerSandboxPolicy,
+  createAgentPolicy
+}

@@ -379,12 +379,19 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
   })
 
   it('user checks writable worker sandbox support when platform lacks Seatbelt or bwrap, then silent unsandboxed fallback is refused', () => {
-    expect(() => assertWritableWorkerSandboxSupported({ platform: 'win32' })).toThrow(
-      /native Windows.*WSL2.*allowUnsandboxed/i
-    )
+    expect(() =>
+      assertWritableWorkerSandboxSupported({ platform: 'win32', activeSandbox: 'none' })
+    ).toThrow(/native Windows.*WSL2.*allowUnsandboxed/i)
     expect(
-      assertWritableWorkerSandboxSupported({ platform: 'win32', allowUnsandboxed: true })
+      assertWritableWorkerSandboxSupported({
+        platform: 'win32',
+        activeSandbox: 'none',
+        allowUnsandboxed: true
+      })
     ).toBe('none')
+    expect(assertWritableWorkerSandboxSupported({ platform: 'win32', activeSandbox: 'mxc' })).toBe(
+      'mxc'
+    )
     expect(() =>
       assertWritableWorkerSandboxSupported({ platform: 'linux', activeSandbox: 'none' })
     ).toThrow(/require an active OS sandbox/i)

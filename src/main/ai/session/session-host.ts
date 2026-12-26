@@ -72,7 +72,12 @@ import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session
 import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
 import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-settings'
 import * as z from 'zod'
-import { buildDeniedReadPaths, buildSubagentPolicy, createAgentPolicy } from './agent-policy'
+import {
+  buildDeniedReadPaths,
+  buildSubagentPolicy,
+  buildWorkerSandboxPolicy,
+  createAgentPolicy
+} from './agent-policy'
 import { ToolApprovals } from './approvals'
 import type { AuthorizationLedger } from './authorization-ledger'
 import { type AuxiliaryUsageStore, createTelemetryUsageSink } from './auxiliary-usage'
@@ -610,6 +615,7 @@ class SessionHost {
 
         const base = createAgentPolicy(settings, projectId, {
           desktop: desktopSettings?.(),
+          getAgentSettings: agentSettings,
           workspace: workspaceSettings?.(),
           network: networkSettings?.(),
           userDataDir,
@@ -813,7 +819,7 @@ class SessionHost {
       status.degradedReason = 'OS sandbox is disabled in Permissions settings.'
     } else if (posture.engine === 'none') {
       status.degradedReason =
-        'No supported OS sandbox backend (macOS Seatbelt or Linux bubblewrap) is available on this system.'
+        'The selected OS sandbox is unavailable. Check Windows MXC, macOS Seatbelt or Linux bubblewrap support.'
     }
     return status
   }
@@ -1057,12 +1063,16 @@ class SessionHost {
     const history = await this.runtime.subagentRuns.loadWorkerHistory(run.runId)
     const ownedPaths = run.worktree?.ownedPaths ?? history?.ownedPaths
     const verifyCommand = input.verifyCommand ?? history?.verifyCommand
+    const { patchTransaction } = buildWorkerSandboxPolicy(
+      settings,
+      buildDeniedReadPaths(this.userDataDir, settings.sandbox.deniedReadPaths),
+      this.agentSettingsFn
+    )
     const patchResult = await this.worktrees.merge(sessionMeta.cwd, run.workerId, {
       ownedPaths,
       verifyCommand,
       requiredChecks: input.requiredChecks,
-      verifySandboxMode: settings.sandbox.mode,
-      verifyDenyNetwork: settings.sandbox.denyNetwork || settings.sandbox.networkPolicy === 'deny',
+      ...patchTransaction,
       scenarioId: `subagent-merge:${run.role}:${run.workerId}`,
       cleanupOnCommit: true
     })

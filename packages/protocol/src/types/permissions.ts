@@ -2,7 +2,7 @@ import type { JsonObject } from './json'
 
 const SANDBOX_MODES = ['read-only', 'workspace-write', 'full-access'] as const
 const APPROVAL_MODES = ['plan', 'ask', 'auto', 'turbo', 'dont-ask'] as const
-const OS_SANDBOX_BACKENDS = ['seatbelt', 'bwrap', 'none'] as const
+const OS_SANDBOX_BACKENDS = ['seatbelt', 'bwrap', 'mxc', 'none'] as const
 const SANDBOX_NETWORK_POLICIES = ['deny', 'allowlist-proxy', 'unrestricted'] as const
 const APPROVAL_GRANT_SCOPES = ['turn', 'session', 'workspace', 'global'] as const
 const APPROVAL_GRANT_MATCHERS = [
@@ -178,7 +178,7 @@ function attenuateApprovalMode(parent: ApprovalMode, requested?: ApprovalMode): 
 
 /**
  * Auto-approval requires non-full-access sandbox bounds, active OS containment
- * (`seatbelt` or `bwrap`), and an available classifier. Fails closed otherwise.
+ * and an available classifier. MXC only supports offline execution.
  */
 function canUseAutoApproval(
   sandboxMode: SandboxMode,
@@ -188,6 +188,7 @@ function canUseAutoApproval(
   if (!classifierAvailable) return false
   if (sandboxMode === 'full-access') return false
   if (containment === undefined) return false
+  if (containment.backend === 'mxc' && containment.networkPolicy !== 'deny') return false
   return containment.active && containment.backend !== 'none'
 }
 

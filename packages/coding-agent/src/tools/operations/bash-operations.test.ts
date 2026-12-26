@@ -13,6 +13,7 @@ import {
 } from '../../governance/sandbox/sandbox-posture'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createLocalBashOperations, resolveActiveBashSandbox, resolveSandboxPosture } from './bash'
+import { isMxcAvailable } from './mxc'
 import {
   BWRAP_EGRESS_SOCKET_ENV_VAR,
   BWRAP_EGRESS_SOCKET_PATH,
@@ -352,7 +353,9 @@ describe('local bash sandbox operations', () => {
         ? expectedSeatbelt
         : process.platform === 'linux'
           ? expectedBwrap
-          : 'none'
+          : isMxcAvailable()
+            ? 'mxc'
+            : 'none'
 
     expect(resolveActiveBashSandbox('seatbelt')).toBe(expectedSeatbelt)
     expect(resolveActiveBashSandbox('bwrap')).toBe(expectedBwrap)

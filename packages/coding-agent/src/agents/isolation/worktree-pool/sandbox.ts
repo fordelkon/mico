@@ -177,8 +177,7 @@ async function resolveWorktreeProtectedPaths(
 }
 
 /**
- * Verifies that an OS sandbox (macOS Seatbelt or Linux/WSL2 bubblewrap) is available for
- * writable worktree workers, refusing silent unsandboxed fallback (including on native Windows)
+ * Verifies that an OS sandbox is available for writable worktree workers, refusing fallback
  * unless the caller explicitly opts in with `allowUnsandboxed: true`.
  */
 function assertWritableWorkerSandboxSupported(
@@ -191,7 +190,7 @@ function assertWritableWorkerSandboxSupported(
   const activeSandbox: ActiveBashSandbox =
     options.activeSandbox !== undefined
       ? options.activeSandbox
-      : sandbox === 'none' || platform === 'win32'
+      : sandbox === 'none'
         ? 'none'
         : platform === process.platform
           ? resolveActiveBashSandbox(sandbox)
@@ -200,7 +199,7 @@ function assertWritableWorkerSandboxSupported(
   if (sandbox === 'none') {
     if (allowUnsandboxed) return 'none'
     throw new Error(
-      'Writable worktree workers require an OS sandbox (sandbox: "auto", "seatbelt", or "bwrap"). Pass allowUnsandboxed: true only if you intentionally opt out of OS isolation.'
+      'Writable worktree workers require an OS sandbox (sandbox: "auto", "mxc", "seatbelt", or "bwrap"). Pass allowUnsandboxed: true only if you intentionally opt out of OS isolation.'
     )
   }
 
@@ -214,7 +213,7 @@ function assertWritableWorkerSandboxSupported(
 
   if (platform === 'win32') {
     throw new Error(
-      'Writable worktree workers require an OS sandbox (macOS Seatbelt or Linux/WSL2 bubblewrap), which is unavailable on native Windows (win32). Run inside WSL2 with bubblewrap (bwrap) installed or explicitly opt in with allowUnsandboxed: true.'
+      'Writable worktree workers require Microsoft MXC on native Windows. Check ProcessContainer support or use WSL2 with bubblewrap. Only trusted test hosts should opt out with allowUnsandboxed: true.'
     )
   }
 
@@ -254,7 +253,9 @@ function createWorktreeWorkerBashOperations(
         resolveWorktreeProtectedPaths(resolvedWorktreePath)
       ])
       const mergedDeniedReadPaths: string[] = []
-      if (protectedInfo.commonGitDir !== null) {
+      if (process.platform === 'win32') {
+        mergedDeniedReadPaths.push(...protectedInfo.protectedPaths)
+      } else if (protectedInfo.commonGitDir !== null) {
         mergedDeniedReadPaths.push(join(protectedInfo.commonGitDir, 'hooks'))
       }
       if (options.deniedReadPaths?.length) {
@@ -281,6 +282,10 @@ function createWorktreeWorkerBashOperations(
   }
 
   return {
+    shell:
+      resolveActiveBashSandbox(sandbox, options.spawnProcess !== undefined) === 'mxc'
+        ? 'cmd'
+        : undefined,
     async exec(command, cwd, execOptions) {
       if (options.sandboxMode === 'read-only' && sandbox === 'none') {
         throw new Error('Read-only worker commands require an active OS sandbox.')

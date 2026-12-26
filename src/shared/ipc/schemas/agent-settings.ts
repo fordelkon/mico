@@ -1,4 +1,4 @@
-import { type CodeModeLoadout, EXCLUDABLE_TOOL_NAMES } from '@mico/protocol'
+import { type CodeModeLoadout, EXCLUDABLE_TOOL_NAMES, OS_SANDBOX_BACKENDS } from '@mico/protocol'
 import {
   ApprovalModeSchema,
   CodeModeLoadoutSchema,
@@ -18,7 +18,7 @@ const toolGroups = {
 
 const ExcludableToolNameSchema = z.enum(EXCLUDABLE_TOOL_NAMES)
 const PromptPresetSchema = z.enum(['standard', 'frontier', 'minimal'])
-const BashSandboxModeSchema = z.enum(['auto', 'seatbelt', 'bwrap', 'none'])
+const BashSandboxModeSchema = z.enum(['auto', ...OS_SANDBOX_BACKENDS])
 /** Migrates legacy boolean `codeMode` values (`true -> 'hybrid'`, `false -> 'off'`) on read. */
 const CodeModeSettingSchema = z.union([
   CodeModeLoadoutSchema,

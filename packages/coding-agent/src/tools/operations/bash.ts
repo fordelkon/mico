@@ -16,6 +16,7 @@ import {
   buildBwrapInvocation,
   isBwrapAvailable
 } from './bwrap'
+import { isMxcAvailable, runMxc } from './mxc'
 import { scrubbedParentEnv, waitForChildProcess } from './process'
 import { canonicalizePath, isValidTcpPort, resolveEffectiveNetworkPolicy } from './sandbox'
 import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
@@ -71,6 +72,9 @@ function resolveActiveBashSandbox(
   hasCustomSpawner = false
 ): ActiveBashSandbox {
   if (mode === 'none') return 'none'
+  if (mode === 'mxc' || (mode === 'auto' && process.platform === 'win32')) {
+    return !hasCustomSpawner && isMxcAvailable() ? 'mxc' : 'none'
+  }
   if (mode === 'seatbelt') {
     return hasCustomSpawner || isSeatbeltAvailable() ? 'seatbelt' : 'none'
   }
@@ -125,10 +129,15 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
       : resolveActiveBashSandbox(requestedSandbox, options.spawnProcess !== undefined)
   const unavailableBackend =
     requestedSandbox === 'none' ? options.unavailableBackend : requestedSandbox
-  const networkPolicy =
-    mode === 'full-access' ? 'unrestricted' : resolveEffectiveNetworkPolicy(options)
-  const allowlistDomains: readonly string[] =
-    options.allowlistDomains !== undefined
+  const strictMxc = mode !== 'full-access' && (engine === 'mxc' || unavailableBackend === 'mxc')
+  const networkPolicy = strictMxc
+    ? 'deny'
+    : mode === 'full-access'
+      ? 'unrestricted'
+      : resolveEffectiveNetworkPolicy(options)
+  const allowlistDomains: readonly string[] = strictMxc
+    ? []
+    : options.allowlistDomains !== undefined
       ? [...options.allowlistDomains]
       : networkPolicy === 'allowlist-proxy'
         ? [...DEFAULT_DEV_ALLOWLIST_DOMAINS]
@@ -138,7 +147,7 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
     engine,
     mode,
     networkPolicy,
-    failClosed: Boolean(options.failClosed),
+    failClosed: strictMxc || Boolean(options.failClosed),
     allowlistDomains,
     inWorktree: Boolean(options.inWorktree)
   }
@@ -149,6 +158,9 @@ function resolveSandboxPosture(options: HardenedLocalBashOperationsOptions = {})
 }
 
 function sandboxUnavailableErrorMessage(mode: LocalBashSandboxMode): string {
+  if (mode === 'mxc' || (mode === 'auto' && process.platform === 'win32')) {
+    return `OS sandbox "${mode}" was requested with failClosed enabled. Check Windows ProcessContainer support and the installed Microsoft MXC runtime. No command ran.`
+  }
   if (mode === 'seatbelt') {
     return 'OS sandbox "seatbelt" was requested with failClosed enabled, but /usr/bin/sandbox-exec is unavailable on this platform or environment. Disable failClosed or run on macOS outside nested sandboxes.'
   }
@@ -170,6 +182,21 @@ function createLocalBashOperations(
   } = posture
   const postExitPipeIdleMs = options.postExitPipeIdleMs ?? DEFAULT_POST_EXIT_PIPE_IDLE_MS
 
+  if (activeSandbox === 'mxc') {
+    return {
+      shell: 'cmd',
+      exec: (command, cwd, execution) =>
+        runMxc(
+          command,
+          cwd,
+          {
+            readOnly: sandboxMode === 'read-only',
+            deniedReadPaths: options.deniedReadPaths
+          },
+          execution
+        )
+    }
+  }
   return {
     async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
       if (signal.aborted) throw new Error('Command aborted')

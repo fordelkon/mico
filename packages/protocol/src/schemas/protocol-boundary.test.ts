@@ -502,6 +502,11 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
       active: true,
       networkPolicy: 'allowlist-proxy'
     }
+    const activeMxc = SandboxContainmentStatusSchema.parse({
+      backend: 'mxc',
+      active: true,
+      networkPolicy: 'deny'
+    })
     const inactiveSeatbelt: SandboxContainmentStatus = {
       backend: 'seatbelt',
       active: false,
@@ -516,6 +521,11 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
 
     expect(canUseAutoApproval('workspace-write', activeSeatbelt, true)).toBe(true)
     expect(canUseAutoApproval('read-only', activeBwrap, true)).toBe(true)
+    expect(canUseAutoApproval('workspace-write', activeMxc)).toBe(true)
+    expect(canUseAutoApproval('workspace-write', { ...activeMxc, active: false })).toBe(false)
+    expect(
+      canUseAutoApproval('workspace-write', { ...activeMxc, networkPolicy: 'unrestricted' })
+    ).toBe(false)
     expect(canUseAutoApproval('full-access', activeSeatbelt, true)).toBe(false)
     expect(canUseAutoApproval('workspace-write', undefined, true)).toBe(false)
     expect(canUseAutoApproval('workspace-write', inactiveSeatbelt, true)).toBe(false)

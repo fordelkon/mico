@@ -175,7 +175,7 @@ const settingsDeepHits = [
     title: 'Research profiles',
     page: 'agents',
     anchor: 'settings-agents-profiles',
-    keywords: 'researcher custom profile role worker instructions'
+    keywords: 'researcher custom profile role worker instructions coder worktree Windows MXC'
   },
   {
     id: 'agents-code-mode',
@@ -326,7 +326,7 @@ const settingsDeepHits = [
     page: 'permissions',
     anchor: 'settings-permissions-sandbox',
     keywords:
-      'execution sandbox mode seatbelt bubblewrap bwrap fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
+      'execution sandbox mode seatbelt bubblewrap bwrap Windows Microsoft MXC fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
   },
 
   // More — AI
@@ -407,7 +407,8 @@ const settingsDeepHits = [
     title: 'Version & sandbox diagnostics',
     page: 'about',
     anchor: 'settings-about-version',
-    keywords: 'version electron chromium node platform sandbox seatbelt bubblewrap license'
+    keywords:
+      'version electron chromium node platform sandbox seatbelt bubblewrap Windows Microsoft MXC license'
   }
 ] as const satisfies readonly SettingsHitDefinition[]
 

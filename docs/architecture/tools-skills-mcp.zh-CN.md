@@ -73,7 +73,11 @@
 
 [Shell 分类器](../../packages/coding-agent/src/governance/shell/intent-classifier.ts)区分只读、验证、普通与危险命令。[本地执行](../../packages/coding-agent/src/tools/operations/bash.ts)在 Unix 上使用非登录 Shell，在 Windows 上优先查找 Git Bash，未找到时使用 `cmd.exe`。[进程适配器](../../packages/coding-agent/src/tools/operations/process.ts)默认清理敏感环境变量，并管理超时、取消与管道清理。
 
-[沙箱解析器](../../packages/coding-agent/src/tools/operations/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts) 或 Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts)。Windows 没有这两种后端。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
+[沙箱解析器](../../packages/coding-agent/src/tools/operations/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts)、Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts)，以及受支持 Windows 上的 [Microsoft MXC](../../packages/coding-agent/src/tools/operations/mxc.ts)。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
+
+Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选中 MXC 和显式指定 MXC 时，Bash 工具都通过 `cmd.exe` 执行，使用最小环境与独立临时目录，并禁止网络和回环通信。启用 MXC 期间，代理或不受限的网络设置都按断网处理。选中 MXC 后若启动失败，命令不会在宿主上重试。显式 `mxc` 在探测失败时也会阻止命令。若希望 `auto` 在没有可用后端时禁止无隔离回退，请开启 `failClosed`。
+
+工作区能否写入取决于隔离模式。MXC 禁止访问项目根目录下的受保护项和配置的拒绝路径，只授予有限的 Windows 与工具安装目录读取权限。[原生测试](../../packages/coding-agent/src/tools/operations/mxc.test.ts)在支持的系统上验证文件访问、回环、输出流、超时和取消。探测通过不能保证特定命令一定能启动。路径策略无法覆盖硬链接文件的所有别名。
 
 解析失败时，`unavailableBackend` 记录原始请求，`engine` 保持为 `none`。重建本地执行器时会保留这一差别，直接 Bash 和 `RunCode` 内嵌调用遵循相同规则。显式关闭后端或选择 `full-access` 仍会关闭隔离。
 

@@ -50,6 +50,7 @@
     "@mico/ai-providers": "workspace:*",
     "@mico/coding-agent": "workspace:*",
     "@mico/protocol": "workspace:*",
+    "@microsoft/mxc-sdk": "catalog:",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@vscode/ripgrep": "catalog:",
     "@xterm/addon-fit": "^0.11.0",

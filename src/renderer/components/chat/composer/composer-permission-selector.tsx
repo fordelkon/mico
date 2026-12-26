@@ -1,9 +1,4 @@
-import {
-  type ApprovalMode,
-  type OsSandboxBackend,
-  type SandboxMode,
-  type SessionExecutionModes
-} from '@mico/protocol'
+import { type ApprovalMode, type SandboxMode, type SessionExecutionModes } from '@mico/protocol'
 import {
   Button,
   DropdownMenu,
@@ -17,8 +12,8 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@mico/ui'
-import { getDesktopApi } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import { useSandboxBackend } from '@renderer/hooks/use-sandbox-backend'
 import {
   approvalModeDescription,
   approvalModeLabel,
@@ -67,25 +62,8 @@ function PermissionMenu({
   onChange
 }: ComposerPermissionSelectorProps): React.JSX.Element {
   const { value: settings } = usePreferences('agents')
-  const [detected, setDetected] = React.useState<OsSandboxBackend>()
+  const detected = useSandboxBackend()
   const id = React.useId()
-
-  React.useEffect(() => {
-    let active = true
-    void getDesktopApi()
-      ?.systemSettings?.manage({ action: 'about' })
-      .then(
-        (result) => {
-          if (active && result.kind === 'about') setDetected(result.bashSandbox)
-        },
-        () => {
-          // Leave isolation unconfirmed when host diagnostics are unavailable.
-        }
-      )
-    return () => {
-      active = false
-    }
-  }, [])
 
   const notice = sandboxNotice(sandboxMode, approvalMode, settings?.sandbox, detected)
   return (

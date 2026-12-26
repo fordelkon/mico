@@ -1,7 +1,7 @@
 import type { JsonObject } from '@mico/ai-providers'
-import type { ToolPermissionData } from '@mico/protocol'
+import type { OsSandboxBackend, ToolPermissionData } from '@mico/protocol'
 
-type ActiveBashSandbox = 'none' | 'seatbelt' | 'bwrap'
+type ActiveBashSandbox = OsSandboxBackend
 
 type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'dangerous'
 

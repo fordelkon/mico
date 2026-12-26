@@ -1,5 +1,6 @@
 export * from './file-leases'
 export {
+  createPatchVerifyCommandRunner,
   executePatchTransaction,
   isProtectedRelativePath,
   withWorkspaceMergeLock,

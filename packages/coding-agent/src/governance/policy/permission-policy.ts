@@ -179,7 +179,9 @@ function formatCommandApprovalReason(
       ? 'macOS Seatbelt'
       : activeSandbox === 'bwrap'
         ? 'Linux bubblewrap'
-        : undefined
+        : activeSandbox === 'mxc'
+          ? 'Windows MXC (offline)'
+          : undefined
   const base = sandbox
     ? `Runs in the ${sandbox} sandbox.`
     : 'Runs without a sandbox and can access files outside this workspace.'

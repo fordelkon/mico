@@ -19,6 +19,17 @@ export function approvalModeDescription(mode: ApprovalMode): string {
   return APPROVAL_MODES[mode][1]
 }
 
+const SANDBOX_LABELS = {
+  seatbelt: 'macOS Seatbelt',
+  bwrap: 'Linux bubblewrap',
+  mxc: 'Microsoft MXC',
+  none: 'Unavailable'
+} as const satisfies Record<OsSandboxBackend, string>
+
+export function sandboxLabel(backend: OsSandboxBackend): string {
+  return SANDBOX_LABELS[backend]
+}
+
 export function sandboxNotice(
   access: SandboxMode,
   approval: ApprovalMode,
@@ -32,6 +43,9 @@ export function sandboxNotice(
   if (sandbox?.mode === 'none') {
     return `Sandbox off. Commands can access files outside the workspace.${fallback}`
   }
+  if (sandbox?.mode === 'mxc' && detected !== undefined && detected !== 'mxc') {
+    return 'Microsoft MXC is unavailable. Commands are blocked until MXC is available or you change isolation.'
+  }
   if (detected === 'none') {
     return sandbox?.failClosed
       ? 'Shell commands are blocked because the sandbox is unavailable.'
@@ -41,7 +55,7 @@ export function sandboxNotice(
     if (access === 'read-only') {
       return 'Turbo needs Workspace access to run commands and delegate edits automatically.'
     }
-    if (sandbox?.networkPolicy === 'unrestricted' && !sandbox.denyNetwork) {
+    if (detected !== 'mxc' && sandbox?.networkPolicy === 'unrestricted' && !sandbox.denyNetwork) {
       return 'Turbo needs restricted network access to run commands automatically.'
     }
   }

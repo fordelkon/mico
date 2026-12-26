@@ -313,7 +313,9 @@ function prepareClassifierPrompt(
   const posture = request.sandboxPosture
   const effectiveActiveSandbox = request.activeSandbox ?? posture?.engine ?? 'none'
   const derivedSandboxActive =
-    effectiveActiveSandbox === 'seatbelt' || effectiveActiveSandbox === 'bwrap'
+    effectiveActiveSandbox === 'seatbelt' ||
+    effectiveActiveSandbox === 'bwrap' ||
+    effectiveActiveSandbox === 'mxc'
   const effectiveInWorktree =
     context.sandboxContext !== undefined
       ? String(context.sandboxContext.inWorktree)

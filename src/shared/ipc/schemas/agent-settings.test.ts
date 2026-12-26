@@ -14,8 +14,25 @@ import {
   SandboxSettingsSchema
 } from './agent-settings'
 import { AgentSettingsPatchSchema } from './preferences'
+import { SystemSettingsResultSchema } from './system-settings'
 
 describe('AgentSettingsSchema safe defaults', () => {
+  it('user selects MXC when Windows reports support, then preferences and diagnostics preserve the backend', () => {
+    const about = SystemSettingsResultSchema.parse({
+      kind: 'about',
+      platform: 'win32 · x64',
+      version: '1',
+      electron: '1',
+      chrome: '1',
+      node: '1',
+      bashSandbox: 'mxc'
+    })
+    if (about.kind !== 'about') throw new Error('Expected diagnostics.')
+    const patch = AgentSettingsPatchSchema.parse({ sandbox: { mode: about.bashSandbox } })
+    expect(AgentSettingsSchema.parse(patch).sandbox.mode).toBe('mxc')
+    expect(SandboxSettingsSchema.safeParse({ mode: 'unrecognized' }).success).toBe(false)
+  })
+
   it('user parses empty agent settings when loading defaults, then defaults match protocol DEFAULT_AGENT_SETTINGS', () => {
     const defaults = AgentSettingsSchema.parse({})
 

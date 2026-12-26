@@ -1,5 +1,7 @@
 import type { SandboxNetworkPolicy } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
+import { isWindowsPlatform } from '@renderer/api'
+import { sandboxLabel } from '@renderer/lib/permission-modes'
 import type { AgentSettings, BashSandboxModeSetting } from '@shared/ipc/schemas/agent-settings'
 import type { BashSandboxStatus } from '@shared/ipc/schemas/system-settings'
 import { PlusIcon, XIcon } from 'lucide-react'
@@ -20,6 +22,12 @@ const SANDBOX_MODE_OPTIONS: readonly SegmentedOption<'auto' | 'none'>[] = [
   { value: 'none', label: 'Off' }
 ]
 
+const WINDOWS_MODE_OPTIONS: readonly SegmentedOption<'auto' | 'mxc' | 'none'>[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'mxc', label: 'MXC' },
+  { value: 'none', label: 'Off' }
+]
+
 const NETWORK_POLICY_OPTIONS: readonly SegmentedOption<SandboxNetworkPolicy>[] = [
   { value: 'deny', label: 'Deny all' },
   { value: 'allowlist-proxy', label: 'Allowlist only' },
@@ -27,17 +35,6 @@ const NETWORK_POLICY_OPTIONS: readonly SegmentedOption<SandboxNetworkPolicy>[] =
 ]
 
 const MAX_ALLOWED_DOMAINS = 64
-
-function formatSandboxEngine(status: BashSandboxStatus): string {
-  switch (status) {
-    case 'seatbelt':
-      return 'macOS Seatbelt'
-    case 'bwrap':
-      return 'Linux bubblewrap'
-    case 'none':
-      return 'Unavailable'
-  }
-}
 
 interface ExecutionSandboxSectionProps {
   sandbox: AgentSettings['sandbox']
@@ -69,6 +66,9 @@ function ExecutionSandboxSection({
   const timeoutInputId = React.useId()
 
   const sandboxEnabled = sandbox.mode !== 'none'
+  const requireMxc = sandbox.mode === 'mxc'
+  const usesMxc = requireMxc || (sandbox.mode === 'auto' && detectedSandbox === 'mxc')
+  const showMxc = requireMxc || detectedSandbox === 'mxc' || isWindowsPlatform()
 
   const changeSandbox = (delta: Partial<AgentSettings['sandbox']>): void => {
     void patch((current) => ({
@@ -177,53 +177,83 @@ function ExecutionSandboxSection({
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
           <span>Command sandbox</span>
-          {detectedSandbox ? (
+          {detectedSandbox && sandboxEnabled ? (
             <Badge
               ink={false}
               size="sm"
               variant={detectedSandbox === 'none' ? 'warning' : 'secondary'}
             >
-              {formatSandboxEngine(detectedSandbox)}
+              {sandboxLabel(detectedSandbox)}
             </Badge>
           ) : null}
         </span>
       }
     >
-      <SettingsRow help="Applies to Read-only and Workspace access." title="OS isolation">
+      <SettingsRow
+        help={
+          usesMxc
+            ? 'Microsoft MXC isolates commands for Read-only and Workspace access. A failed launch blocks the command.'
+            : 'Applies to Read-only and Workspace access.'
+        }
+        title="OS isolation"
+      >
         <SettingsSegmentedControl
           aria-label="OS isolation"
           disabled={saving}
-          onValueChange={(mode: BashSandboxModeSetting) => changeSandbox({ mode })}
-          options={SANDBOX_MODE_OPTIONS}
-          value={sandboxEnabled ? 'auto' : 'none'}
+          onValueChange={(mode: BashSandboxModeSetting) =>
+            changeSandbox(
+              mode === 'mxc'
+                ? { mode, networkPolicy: 'deny', denyNetwork: true, failClosed: true }
+                : { mode }
+            )
+          }
+          options={showMxc ? WINDOWS_MODE_OPTIONS : SANDBOX_MODE_OPTIONS}
+          value={requireMxc ? 'mxc' : sandboxEnabled ? 'auto' : 'none'}
         />
       </SettingsRow>
 
       {sandboxEnabled ? (
         <>
-          <SettingsRow htmlFor={failClosedId} title="Block commands if isolation fails">
+          <SettingsRow
+            htmlFor={failClosedId}
+            title="Block commands if isolation fails"
+            help={
+              usesMxc
+                ? requireMxc
+                  ? 'Sandboxed commands require a successful MXC runtime check.'
+                  : 'Block commands if Automatic cannot find a sandbox.'
+                : undefined
+            }
+          >
             <Toggle
               aria-label="Block commands if isolation fails"
-              checked={sandbox.failClosed}
-              disabled={saving}
+              checked={requireMxc || sandbox.failClosed}
+              disabled={saving || requireMxc}
               id={failClosedId}
               ink={false}
               onCheckedChange={(failClosed) => changeSandbox({ failClosed })}
             />
           </SettingsRow>
-          <SettingsRow help="For sandboxed commands only." title="Network access">
+          <SettingsRow
+            help={
+              usesMxc
+                ? 'MXC always blocks network access for sandboxed commands.'
+                : 'For sandboxed commands only.'
+            }
+            title="Network access"
+          >
             <SettingsSegmentedControl
               aria-label="Network access"
-              disabled={saving}
+              disabled={saving || usesMxc}
               onValueChange={(networkPolicy: SandboxNetworkPolicy) => {
                 setDomainError(undefined)
                 changeSandbox({ networkPolicy, denyNetwork: networkPolicy === 'deny' })
               }}
               options={NETWORK_POLICY_OPTIONS}
-              value={sandbox.networkPolicy}
+              value={usesMxc ? 'deny' : sandbox.networkPolicy}
             />
           </SettingsRow>
-          {sandbox.networkPolicy === 'allowlist-proxy' ? (
+          {!usesMxc && sandbox.networkPolicy === 'allowlist-proxy' ? (
             <div className="space-y-2.5 px-4">
               <div className="flex items-center gap-1.5">
                 <label

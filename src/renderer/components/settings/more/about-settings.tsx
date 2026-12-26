@@ -1,4 +1,5 @@
 import { Button } from '@mico/ui'
+import { sandboxLabel } from '@renderer/lib/permission-modes'
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 import { useSettingsNavigation } from '../settings-main'
@@ -22,17 +23,11 @@ function AboutSettings(): React.JSX.Element {
   }, [])
 
   const data = state.data?.kind === 'about' ? state.data : undefined
-  const sandboxLabel =
-    data?.bashSandbox === 'seatbelt'
-      ? 'macOS Seatbelt'
-      : data?.bashSandbox === 'bwrap'
-        ? 'Linux bubblewrap'
-        : 'Unavailable'
   const items: readonly (readonly [string, string, StatListItemOptions?])[] = data
     ? [
         ['Mico', data.version, { mono: true }],
         ['Platform', data.platform, { mono: true }],
-        ['Command sandbox', sandboxLabel],
+        ['Command sandbox', sandboxLabel(data.bashSandbox)],
         ['Electron', data.electron, { mono: true }],
         ['Chromium', data.chrome, { mono: true }],
         ['Node.js', data.node, { mono: true }]
@@ -96,6 +91,12 @@ function AboutSettings(): React.JSX.Element {
           <div className="select-text">
             <StatList items={items} />
           </div>
+          {data.bashSandbox === 'mxc' ? (
+            <p className="mt-3 text-xs text-text-secondary">
+              Microsoft MXC supports process isolation with network access blocked. Permissions
+              determine when it runs.
+            </p>
+          ) : null}
           {data.bashSandbox === 'none' && navigate ? (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
               <p className="text-xs text-text-secondary">

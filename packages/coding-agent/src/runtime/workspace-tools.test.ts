@@ -30,7 +30,9 @@ describe('createWorkspaceTools', () => {
     const signal = new AbortController().signal
     const unsupported = process.platform === 'darwin' ? 'bwrap' : 'seatbelt'
     const backends =
-      process.platform === 'win32' ? ([unsupported, 'auto'] as const) : ([unsupported] as const)
+      resolveSandboxPosture({ sandbox: 'auto' }).engine === 'none'
+        ? ([unsupported, 'auto'] as const)
+        : ([unsupported] as const)
     for (const sandbox of backends) {
       const sandboxPosture = resolveSandboxPosture({
         sandbox,

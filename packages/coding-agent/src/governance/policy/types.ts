@@ -168,7 +168,7 @@ type ToolPermissionOptions = {
    */
   protectSensitiveReads?: boolean
   /**
-   * Active OS sandbox enforcing Bash execution (`'seatbelt'`, `'bwrap'`, or `'none'`).
+   * Active OS sandbox enforcing shell execution.
    * Used to produce accurate command approval reasons.
    */
   activeSandbox?: ActiveBashSandbox

@@ -126,6 +126,7 @@ async function terminateProcessTree(child: ChildProcess): Promise<void> {
 }
 
 function formatSandboxLabel(sandbox: Exclude<ActiveBashSandbox, 'none'>): string {
+  if (sandbox === 'mxc') return 'Windows MXC'
   return sandbox === 'seatbelt' ? 'macOS Seatbelt' : 'Linux bubblewrap (bwrap)'
 }
 

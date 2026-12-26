@@ -25,7 +25,12 @@ const DEFAULT_DEV_ALLOWLIST_DOMAINS = [
 ] as const
 
 function hasActiveKernelEngine(posture?: SandboxPosture): boolean {
-  return posture !== undefined && (posture.engine === 'seatbelt' || posture.engine === 'bwrap')
+  return (
+    posture !== undefined &&
+    (posture.engine === 'seatbelt' ||
+      posture.engine === 'bwrap' ||
+      (posture.engine === 'mxc' && posture.networkPolicy === 'deny' && posture.failClosed))
+  )
 }
 
 function isWorkspaceBashBlocked(
@@ -41,7 +46,7 @@ function isWorkspaceBashBlocked(
 
 /**
  * Returns true iff workspace Bash execution is enclosed by an active OS kernel sandbox
- * (`seatbelt` or `bwrap`) in a non-full-access filesystem mode with restricted network egress.
+ * in a non-full-access filesystem mode with restricted network egress.
  */
 function isKernelContainedForWorkspaceBash(posture?: SandboxPosture): boolean {
   if (!hasActiveKernelEngine(posture) || posture === undefined) return false
@@ -52,7 +57,7 @@ function isKernelContainedForWorkspaceBash(posture?: SandboxPosture): boolean {
 }
 
 /**
- * Returns true iff an active OS kernel sandbox (`seatbelt` or `bwrap`) enforces non-unrestricted
+ * Returns true iff an active OS kernel sandbox enforces non-unrestricted
  * network isolation (`deny` or `allowlist-proxy`).
  */
 function isNetworkContained(posture?: SandboxPosture): boolean {

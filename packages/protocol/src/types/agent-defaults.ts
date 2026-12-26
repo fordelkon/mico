@@ -1,6 +1,11 @@
 import type { ThinkingSelection } from './chat'
 import type { CodeModeLoadout } from './code-mode'
-import type { ApprovalMode, SandboxMode, SandboxNetworkPolicy } from './permissions'
+import type {
+  ApprovalMode,
+  OsSandboxBackend,
+  SandboxMode,
+  SandboxNetworkPolicy
+} from './permissions'
 
 const EXCLUDABLE_TOOL_NAMES = [
   'Read',
@@ -39,7 +44,7 @@ type ExcludableToolName = (typeof EXCLUDABLE_TOOL_NAMES)[number]
 
 type AgentPermissionBehavior = 'default' | 'ask' | 'block'
 type AgentPromptPreset = 'standard' | 'frontier' | 'minimal'
-type AgentBashSandboxMode = 'auto' | 'seatbelt' | 'bwrap' | 'none'
+type AgentBashSandboxMode = 'auto' | OsSandboxBackend
 type AgentToolAccessMode = 'default' | 'read-only' | 'none'
 
 type AgentAutoClassifyRulesDefaults = {

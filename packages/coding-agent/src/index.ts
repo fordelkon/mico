@@ -10,6 +10,7 @@ export {
   computeWorkspaceTreeHash,
   createBulkheadGuardInterceptor,
   createFileLeaseInterceptor,
+  createPatchVerifyCommandRunner,
   createWorktreeWorkerBashOperations,
   DEFAULT_MAX_DIFF_BYTES,
   detectBulkheadBashHazard,

@@ -45,6 +45,7 @@ type BashExecResult = {
 }
 
 type BashOperations = {
+  readonly shell?: 'cmd'
   exec(command: string, cwd: string, options: BashExecOptions): Promise<BashExecResult>
 }
 
@@ -63,7 +64,7 @@ type WorkspaceOperations = {
 
 type ShellConfig = { executable: string; arguments: string[] }
 
-type LocalBashSandboxMode = 'none' | 'seatbelt' | 'bwrap' | 'auto'
+type LocalBashSandboxMode = ActiveBashSandbox | 'auto'
 
 type EgressProxyEndpoint = {
   httpPort?: number
@@ -118,7 +119,8 @@ type LocalBashSandboxOptions = {
    * Optional OS-level write containment backend:
    * - `'seatbelt'`: macOS `/usr/bin/sandbox-exec`
    * - `'bwrap'`: Linux bubblewrap (`bwrap`)
-   * - `'auto'`: `'seatbelt'` on macOS, `'bwrap'` on Linux when available, `'none'` otherwise
+   * - 'mxc': Windows ProcessContainer with offline networking and mandatory containment
+   * - 'auto': detect a supported native sandbox
    * - `'none'`: no OS sandbox wrapper (default)
    */
   sandbox?: LocalBashSandboxMode
