@@ -17,7 +17,7 @@ import type {
   AuthorizationLedgerDecision
 } from '../authorization-ledger'
 import { prepareStepContextProjection, recordStepContextProjection } from '../context-projections'
-import type { DurableApprovalStore } from '../durable-approvals'
+import { ApprovalRefusalSafetyError, type DurableApprovalStore } from '../durable-approvals'
 import type { SessionFollowUps } from '../follow-ups'
 import {
   type ProviderUserMessage,
@@ -441,15 +441,16 @@ class TurnHandleCoordinator {
       execution.trace.errorKind === undefined ||
       !NON_EXECUTED_ERROR_KINDS.has(execution.trace.errorKind)
     const now = this.deps.now()
-    const approvedDurable = this.deps.durableApprovals.findApprovedForToolCall(
+    const approval = this.deps.durableApprovals.findForSettlement(
       sessionId,
       runId,
       execution.result.toolCallId
     )
+    if (approval?.status === 'expired') return
     if (!didExecute) {
-      if (approvedDurable) {
+      if (approval) {
         this.deps.durableApprovals.cancelApproved(
-          approvedDurable.approvalId,
+          approval.approvalId,
           execution.trace.errorKind ?? 'not_executed',
           now
         )
@@ -457,6 +458,15 @@ class TurnHandleCoordinator {
       return
     }
     const witnessDigest = computeExecutionWitnessDigest(runId, execution)
+    if (approval) {
+      try {
+        this.deps.durableApprovals.discharge(approval.approvalId, witnessDigest, now)
+      } catch (error) {
+        // Expiry rejects both witnesses. Commit the known result and the expired row together.
+        if (error instanceof ApprovalRefusalSafetyError && error.status === 'expired') return
+        throw error
+      }
+    }
     this.deps.authorizationLedger.dischargeDecisionForToolCall({
       sessionId,
       runId,
@@ -464,9 +474,6 @@ class TurnHandleCoordinator {
       witnessDigest,
       dischargedAt: execution.trace.finishedAt
     })
-    if (approvedDurable) {
-      this.deps.durableApprovals.discharge(approvedDurable.approvalId, witnessDigest, now)
-    }
   }
 }
 

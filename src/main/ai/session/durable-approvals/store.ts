@@ -4,7 +4,7 @@ import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import {
   filterInterruptedApprovalReminders,
-  findApprovedApprovalForToolCall,
+  findApprovalForSettlement,
   getApprovalRow,
   listApprovalsByGoal,
   listApprovalsBySession,
@@ -310,12 +310,12 @@ class DurableApprovalStore {
     return dischargeDurableApproval(this.database, approvalId, witnessDigest, now ?? this.now())
   }
 
-  findApprovedForToolCall(
+  findForSettlement(
     sessionId: string,
-    runId: string | null,
+    runId: string,
     toolCallId: string
   ): DurableApprovalRecord | null {
-    return findApprovedApprovalForToolCall(this.database, sessionId, runId, toolCallId)
+    return findApprovalForSettlement(this.database, sessionId, runId, toolCallId)
   }
 
   cancelApproved(approvalId: string, reason?: string, now?: number): DurableApprovalRecord | null {

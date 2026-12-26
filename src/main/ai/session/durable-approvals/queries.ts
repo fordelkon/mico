@@ -37,32 +37,22 @@ function readApprovalArgs(database: SessionDatabase, approvalId: string): CasJso
   return CasJsonSchema.parse(JSON.parse(rawText))
 }
 
-function findApprovedApprovalForToolCall(
+/** Include expired rows so replay cannot add an authorization witness after expiry. */
+function findApprovalForSettlement(
   database: SessionDatabase,
   sessionId: string,
-  runId: string | null,
+  runId: string,
   toolCallId: string
 ): DurableApprovalRecord | null {
-  const row =
-    runId !== null
-      ? database.connection
-          .prepare<[string, string, string], DurableApprovalRow>(
-            `SELECT ${APPROVAL_SELECT_COLUMNS}
-             FROM durable_approvals
-             WHERE session_id = ? AND run_id = ? AND tool_call_id = ? AND status = 'approved'
-             ORDER BY requested_at DESC, rowid DESC
-             LIMIT 1`
-          )
-          .get(sessionId, runId, toolCallId)
-      : database.connection
-          .prepare<[string, string], DurableApprovalRow>(
-            `SELECT ${APPROVAL_SELECT_COLUMNS}
-             FROM durable_approvals
-             WHERE session_id = ? AND run_id IS NULL AND tool_call_id = ? AND status = 'approved'
-             ORDER BY requested_at DESC, rowid DESC
-             LIMIT 1`
-          )
-          .get(sessionId, toolCallId)
+  const row = database.connection
+    .prepare<[string, string, string], DurableApprovalRow>(
+      `SELECT ${APPROVAL_SELECT_COLUMNS}
+       FROM durable_approvals
+       WHERE session_id = ? AND run_id = ? AND tool_call_id = ? AND status IN ('approved', 'expired')
+       ORDER BY requested_at DESC, rowid DESC
+       LIMIT 1`
+    )
+    .get(sessionId, runId, toolCallId)
   return row ? toApprovalRecord(row) : null
 }
 
@@ -125,7 +115,7 @@ function listApprovalsByGoal(database: SessionDatabase, goalId: string): Durable
 
 export {
   filterInterruptedApprovalReminders,
-  findApprovedApprovalForToolCall,
+  findApprovalForSettlement,
   getApprovalRow,
   listApprovalsByGoal,
   listApprovalsBySession,

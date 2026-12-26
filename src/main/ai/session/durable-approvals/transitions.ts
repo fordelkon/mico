@@ -227,7 +227,7 @@ function dischargeDurableApproval(
         return {
           kind: 'refused',
           status: 'expired',
-          message: `RefusalSafety violation: durable approval "${approvalId}" expired at ${row.expires_at} before discharge and cannot execute.`
+          message: `Durable approval "${approvalId}" expired at ${row.expires_at} before the execution witness could be recorded.`
         }
       }
 

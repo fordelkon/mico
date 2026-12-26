@@ -8,6 +8,7 @@ import { runModelLoop } from '@mico/agent-core'
 import { SqliteSessionStore } from './sqlite-session-store'
 import {
   TEST_PROFILE,
+  TOOL_CALL_FIXTURE,
   createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
@@ -1631,6 +1632,112 @@ describe('SqliteSessionStore', () => {
       'n3'
     ])
   })
+
+  async function startApprovedRead(ttlMs: number) {
+    const directory = await createTemporaryWorkspace('mico-approved-read-')
+    const { toolCallId, toolName, input, startedAt, finishedAt } = TOOL_CALL_FIXTURE.trace
+    let now = startedAt
+    const { database, runtime } = await createSessionStore({ directory, now: () => now })
+    const { id: sessionId } = runtime.createSession({ title: 'Read', defaultProfile: profile })
+    const run = runtime.beginTurn({
+      sessionId,
+      requestId: 'read',
+      userMessage,
+      profile,
+      retry: false
+    })
+    run.recordModelStep({ index: 1, assistant: TOOL_CALL_FIXTURE.assistant })
+    const call = { sessionId, runId: run.runId, toolCallId, toolName, reason: 'Review this file.' }
+    const approval = runtime.durableApprovals.hibernatePending({
+      ...call,
+      ownerId: 'window',
+      args: input,
+      cwd: '/workspace',
+      ttlMs
+    })
+    const { approvalId } = approval
+    runtime.durableApprovals.decide(approvalId, 'window', { decision: 'approved' })
+    runtime.recordAuthorizationDecision({
+      ...call,
+      argsSha256: approval.argsSha256,
+      decision: 'user_approved'
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId, startedAt })
+    now = finishedAt
+    return { database, directory, sessionId, run, approvalId }
+  }
+
+  it('user restarts when a tool settled at approval expiry, then its result replays without an authorization witness', async () => {
+    const { database, directory, sessionId, run, approvalId } = await startApprovedRead(1)
+    run.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)
+    run.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)
+    database.close()
+
+    const { runtime } = await createSessionStore({ directory })
+    runtime.recoverInterruptedRuns()
+    expect(runtime.durableApprovals.get(approvalId)).toMatchObject({
+      status: 'expired',
+      ownerId: null,
+      dischargedAt: null,
+      witnessDigest: null
+    })
+    expect(runtime.authorizationLedger.listDecisions(sessionId)).toMatchObject([
+      { decision: 'user_approved', dischargedAt: null, witnessDigest: null }
+    ])
+    expect(runtime.loadSession(sessionId).messages.at(-1)?.parts).toMatchObject([
+      { type: 'tool-trace', toolCallId: 'read' }
+    ])
+    const retry = runtime.beginTurn({
+      sessionId,
+      requestId: 'retry',
+      userMessage,
+      profile,
+      retry: true
+    })
+    expect(retry.replayMessages).toEqual([
+      userMessage,
+      TOOL_CALL_FIXTURE.assistant,
+      { role: 'tool', parts: [TOOL_CALL_FIXTURE.result] }
+    ])
+  })
+
+  it.each([
+    {
+      failure: 'expiry',
+      ttlMs: 1,
+      update: "status ON durable_approvals WHEN NEW.status = 'expired'"
+    },
+    { failure: 'ledger', ttlMs: 2, update: 'witness_digest ON authorization_decisions' }
+  ])(
+    'user restarts when the $failure write fails, then the unsettled call needs review and neither witness survives',
+    async ({ ttlMs, update }) => {
+      const { database, directory, sessionId, run, approvalId } = await startApprovedRead(ttlMs)
+      database.connection.exec(`CREATE TEMP TRIGGER fail_settlement BEFORE UPDATE OF ${update}
+      BEGIN SELECT RAISE(ABORT, 'settlement write failed'); END;`)
+      expect(() => run.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)).toThrow(
+        'settlement write failed'
+      )
+      database.close()
+
+      const { runtime } = await createSessionStore({ directory })
+      runtime.recoverInterruptedRuns()
+      expect(runtime.durableApprovals.get(approvalId)).toMatchObject({
+        status: 'approved',
+        dischargedAt: null,
+        witnessDigest: null
+      })
+      expect(runtime.authorizationLedger.listDecisions(sessionId)).toMatchObject([
+        { dischargedAt: null, witnessDigest: null }
+      ])
+      expect(runtime.durableApprovals.listInterruptedReminders(sessionId)).toEqual([])
+      expect(runtime.toolRecovery({ action: 'review', sessionId }).next).toMatchObject({
+        runId: run.runId,
+        toolCallId: 'read',
+        remaining: 1
+      })
+      expect(() => runtime.getRetryProfile(sessionId)).toThrow(/outcome is unknown/i)
+    }
+  )
 
   it('user settles tool executions when authorization decisions exist, then authorized calls discharge deterministically and denied stay blank', async () => {
     const { service, session } = await createSession()
