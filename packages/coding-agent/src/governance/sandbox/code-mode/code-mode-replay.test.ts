@@ -12,6 +12,7 @@ import {
   CodeModeApprovalPauseError,
   type CodeModePendingApprovalStep,
   type CodeModeReplayBridge,
+  computeRpcRequestDigest,
   createCodeModeReplayLog,
   executeWithApprovalReplay,
   recoverCodeModeReplayLog
@@ -24,6 +25,27 @@ function isJsonString(value: JsonValue | undefined): value is string {
 function readArgText(value: JsonValue | undefined): string {
   if (isJsonString(value)) return value
   return JSON.stringify(value ?? '')
+}
+
+function createReadLog(deliveryOrder: readonly (number | undefined)[]) {
+  const log = createCodeModeReplayLog()
+  for (const [index, deliverySeq] of deliveryOrder.entries()) {
+    const path = `file-${index + 1}`
+    const request: CodeModeRpcRequest = {
+      namespace: 'ws',
+      method: 'read',
+      args: { file_path: path }
+    }
+    log.entries.push({
+      seq: index + 1,
+      deliverySeq,
+      requestDigest: computeRpcRequestDigest(request),
+      request,
+      value: path,
+      isError: false
+    })
+  }
+  return log
 }
 
 describe('cm_log Pause-Teardown-Replay engine', () => {
@@ -166,6 +188,258 @@ describe('cm_log Pause-Teardown-Replay engine', () => {
     expect(result.value).toMatchObject({
       missingErr: 'ENOENT: missing.txt'
     })
+  })
+
+  it('user chains a fast result when racing concurrent reads, then replay preserves the winner and its virtual time', async () => {
+    const slow = Promise.withResolvers<string>()
+    const result = await executeWithApprovalReplay(
+      `
+      const slow = ws.read({ file_path: 'slow' });
+      const fast = ws.read({ file_path: 'fast' }).then(value => value + '-done');
+      const winner = await Promise.race([slow, fast]);
+      return ws.read({ file_path: 'gated', winner, at: Date.now() });
+      `,
+      executor,
+      {
+        needsApproval(request) {
+          if (request.namespace !== 'ws' || request.args.file_path !== 'gated') return false
+          slow.resolve('slow')
+          return true
+        },
+        async invoke(request) {
+          if (request.namespace !== 'ws') throw new Error('Unexpected RPC')
+          if (request.args.file_path === 'gated') return request.args
+          return request.args.file_path === 'slow' ? slow.promise : 'fast'
+        }
+      },
+      {
+        signal: new AbortController().signal,
+        deterministic: { seed: 42, baseEpochMs: 1000 },
+        requestStepApproval: async () => true
+      }
+    )
+    expect(result.value).toEqual({ file_path: 'gated', winner: 'fast-done', at: 1001 })
+  })
+
+  it('user catches a preflight rejection when a later RPC needs approval, then replay preserves the error and subsequent results', async () => {
+    const checks: string[] = []
+    const effects: string[] = []
+    const result = await executeWithApprovalReplay(
+      `
+      const reason = await ws.read({ file_path: 'blocked' }).catch(error => error.message);
+      const value = await ws.read({ file_path: 'ordinary' });
+      return ws.read({ file_path: 'gated', reason, value });
+      `,
+      executor,
+      {
+        needsApproval(request) {
+          if (request.namespace !== 'ws') return false
+          const path = readArgText(request.args.file_path)
+          checks.push(path)
+          if (path === 'blocked') throw new Error('Unavailable')
+          return path === 'gated'
+        },
+        async invoke(request) {
+          if (request.namespace !== 'ws') throw new Error('Unexpected RPC')
+          effects.push(readArgText(request.args.file_path))
+          return request.args
+        }
+      },
+      { signal: new AbortController().signal, requestStepApproval: async () => true }
+    )
+
+    expect(result.value).toEqual({
+      file_path: 'gated',
+      reason: 'Unavailable',
+      value: { file_path: 'ordinary' }
+    })
+    expect(checks).toEqual(['blocked', 'ordinary', 'gated'])
+    expect(effects).toEqual(['ordinary', 'gated'])
+    expect(result.log.entries.map((entry) => entry.isError)).toEqual([true, false, false])
+  })
+
+  it('user reaches the replay epoch limit when another call needs consent, then no unusable approval is requested', async () => {
+    const prompts: number[] = []
+    const pauses: number[] = []
+    const result = await executeWithApprovalReplay(
+      "await ws.read({ file_path: 'a' }); await ws.read({ file_path: 'b' });",
+      executor,
+      { needsApproval: () => true, invoke: async () => 'ok' },
+      {
+        maxEpochs: 2,
+        signal: new AbortController().signal,
+        hooks: { onApprovalPaused: (step) => pauses.push(step.seq) },
+        requestStepApproval: async (step) => {
+          prompts.push(step.seq)
+          return true
+        }
+      }
+    )
+
+    expect(result).toMatchObject({ phase: 'failed', liveRpcCalls: 1, epochsRun: 2 })
+    expect(result.error).toMatch(/Maximum replay epochs/)
+    expect(result.log.pendingStep).toBeUndefined()
+    expect(prompts).toEqual([1])
+    expect(pauses).toEqual([1])
+  })
+
+  it('user waits on a deferred host approval when a later effect settled, then a gap in the log prevents replay', async () => {
+    const second = Promise.withResolvers<void>()
+    const effects: string[] = []
+    const result = await executeWithApprovalReplay(
+      "await Promise.all([ws.read({ file_path: 'gate' }), ws.read({ file_path: 'other' })]);",
+      executor,
+      {
+        async invoke(request, _signal, context) {
+          if (context?.seq === 1) {
+            await second.promise
+            throw new CodeModeApprovalPauseError(request)
+          }
+          effects.push('other')
+          second.resolve()
+          return 'ok'
+        }
+      },
+      {
+        signal: new AbortController().signal,
+        requestStepApproval: async () => {
+          effects.push('prompt')
+          return true
+        }
+      }
+    )
+    expect(result).toMatchObject({ phase: 'failed', errorKind: 'divergence' })
+    expect(effects).toEqual(['other'])
+  })
+
+  it('user issues concurrent calls when replaying a reverse-order prefix, then a new result follows every recorded result', async () => {
+    const order = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+    const result = await executeWithApprovalReplay(
+      `
+      const seen = [];
+      const requests = Array.from({ length: 11 }, (_, index) =>
+        ws.read({ file_path: 'file-' + (index + 1) }).then(value => seen.push(value))
+      );
+      await Promise.all(requests);
+      return seen;
+      `,
+      executor,
+      { invoke: async () => 'live' },
+      { signal: new AbortController().signal, replayLog: createReadLog(order) }
+    )
+    expect(result).toMatchObject({
+      ok: true,
+      liveRpcCalls: 1,
+      replayedRpcCalls: order.length,
+      value: [...order.map((n) => `file-${n}`), 'live']
+    })
+  })
+
+  it('user extends an older log when every delivery number is absent, then the prefix keeps request order', async () => {
+    const result = await executeWithApprovalReplay(
+      "return Promise.all(['file-1', 'file-2', 'file-3'].map(file_path => ws.read({ file_path })));",
+      executor,
+      { invoke: async () => 'live' },
+      { signal: new AbortController().signal, replayLog: createReadLog([undefined, undefined]) }
+    )
+    expect(result.value).toEqual(['file-1', 'file-2', 'live'])
+    expect(result.log.entries.map((entry) => entry.deliverySeq)).toEqual([1, 2, 3])
+  })
+
+  it('user resumes a log when delivery numbers repeat or skip a result, then replay fails before starting the VM', async () => {
+    for (const order of [
+      [2, 2],
+      [1, 3],
+      [undefined, 2],
+      [1, undefined]
+    ]) {
+      const result = await executeWithApprovalReplay(
+        'return 0;',
+        executor,
+        { invoke: async () => 'unexpected' },
+        { signal: new AbortController().signal, replayLog: createReadLog(order) }
+      )
+      expect(result).toMatchObject({ phase: 'failed', errorKind: 'divergence', epochsRun: 0 })
+    }
+  })
+
+  it('user edits a concurrent script when resuming, then a missing earlier delivery fails even with the RPC clock paused', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const firstCall = Promise.withResolvers<void>()
+    const result = executeWithApprovalReplay(
+      "return await ws.read({ file_path: 'file-1' });",
+      executor,
+      { invoke: async () => 'unexpected' },
+      {
+        signal: new AbortController().signal,
+        limits: { timeoutMs: 120, pauseTimeoutDuringRpc: true },
+        replayLog: createReadLog([2, 1]),
+        hooks: { onRpcReplayed: () => firstCall.resolve() }
+      }
+    )
+    await firstCall.promise
+    await vi.advanceTimersByTimeAsync(120)
+    expect(await result).toMatchObject({
+      phase: 'failed',
+      errorKind: 'divergence',
+      liveRpcCalls: 0
+    })
+  })
+
+  it('user catches a replay hook failure when a delivery is missing, then no new effect can overtake it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const interrupted = Promise.withResolvers<void>()
+    const result = executeWithApprovalReplay(
+      `
+      await ws.read({ file_path: 'file-1' }).catch(() => null);
+      return await ws.read({ file_path: 'new' });
+      `,
+      executor,
+      { invoke: async () => 'unexpected' },
+      {
+        signal: new AbortController().signal,
+        limits: { timeoutMs: 120 },
+        replayLog: createReadLog([1]),
+        hooks: {
+          onRpcReplayed() {
+            interrupted.resolve()
+            throw new Error('Replay hook failed')
+          }
+        }
+      }
+    )
+    await interrupted.promise
+    await vi.advanceTimersByTimeAsync(120)
+    expect(await result).toMatchObject({
+      phase: 'failed',
+      errorKind: 'divergence',
+      liveRpcCalls: 0
+    })
+  })
+
+  it('user cancels replay when a result awaits its predecessor, then pending waits end immediately', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const caller = new AbortController()
+    const firstCall = Promise.withResolvers<void>()
+    const result = executeWithApprovalReplay(
+      "return await ws.read({ file_path: 'file-1' });",
+      executor,
+      { invoke: async () => 'unexpected' },
+      {
+        signal: caller.signal,
+        replayLog: createReadLog([2, 1]),
+        hooks: { onRpcReplayed: () => firstCall.resolve() }
+      }
+    )
+    await firstCall.promise
+    await vi.advanceTimersByTimeAsync(0)
+    caller.abort()
+    expect(await result).toMatchObject({
+      phase: 'interrupted',
+      errorKind: 'aborted',
+      liveRpcCalls: 0
+    })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('user throws CodeModeApprovalPauseError inside host invoke when step needs consent, then replay resumes cleanly', async () => {

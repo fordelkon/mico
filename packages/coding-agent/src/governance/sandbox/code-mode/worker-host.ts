@@ -16,6 +16,7 @@ import {
 } from './types'
 import { computeCodeModeRuntimeFingerprint, resolveNormalizedLimits } from './vm-runtime'
 import {
+  CodeModeWorkerManifestSchema,
   createWorkerControlBuffer,
   describeInterruptReason,
   INTERRUPT_ABORT,
@@ -159,7 +160,6 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
   ): Promise<CodeModeExecutionResult> {
     const startedAt = Date.now()
     const normalized = resolveNormalizedLimits(limits)
-    const manifest = limits.sdkManifest ?? this.#defaultManifest
     const fingerprint = computeCodeModeRuntimeFingerprint(limits, this.runtimeKind)
 
     if (signal.aborted) {
@@ -175,6 +175,21 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
       }
     }
 
+    const manifest = CodeModeWorkerManifestSchema.safeParse(
+      limits.sdkManifest ?? this.#defaultManifest
+    )
+    if (!manifest.success) {
+      return {
+        ok: false,
+        error: 'Invalid Code Mode worker binding manifest.',
+        errorKind: 'runtime',
+        consoleOutput: '',
+        consoleTruncated: false,
+        rpcCalls: 0,
+        durationMs: Date.now() - startedAt,
+        fingerprint
+      }
+    }
     const entry = resolveWorkerEntry(this.#workerUrl)
     const { buffer: controlBuffer, view: ctrl } = createWorkerControlBuffer()
     const { port1: hostPort, port2: workerPort } = new MessageChannel()
@@ -229,21 +244,32 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
       resolveRun(result)
     }
 
-    const interruptWorker = (reason: WorkerInterruptReason): void => {
-      const latched = signalWorkerInterrupt(ctrl, reason)
-      execAbortController.abort()
-      if (!settled && terminateFallbackTimer === undefined) {
-        terminateFallbackTimer = setTimeout(() => {
-          terminateFallbackTimer = undefined
-          if (settled) return
-          const activeWorker = worker
-          if (activeWorker !== undefined && !workerExited) {
-            void activeWorker.terminate().catch(() => undefined)
-          }
-          settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
-        }, this.#terminateGraceMs)
-        terminateFallbackTimer.unref()
+    const postToWorker = (message: HostToWorkerMessage): void => {
+      if (settled || workerExited) return
+      try {
+        hostPort.postMessage(message)
+      } catch {
+        // Port may already be closed during teardown.
       }
+    }
+
+    const interruptWorker = (reason: WorkerInterruptReason): void => {
+      if (settled || terminateFallbackTimer !== undefined) return
+      const latched = signalWorkerInterrupt(ctrl, reason)
+      // QuickJS polls the atomic flag while computing. A worker waiting for an RPC
+      // needs a message to wake up even if the tool never settles.
+      postToWorker({ type: 'interrupt' })
+      terminateFallbackTimer = setTimeout(() => {
+        terminateFallbackTimer = undefined
+        if (settled) return
+        const activeWorker = worker
+        if (activeWorker !== undefined && !workerExited) {
+          void activeWorker.terminate().catch(() => undefined)
+        }
+        settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
+      }, this.#terminateGraceMs)
+      terminateFallbackTimer.unref()
+      execAbortController.abort()
     }
 
     const budgetTimer = createPausableBudgetTimer({
@@ -258,15 +284,6 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
       interruptWorker(INTERRUPT_ABORT)
     }
     signal.addEventListener('abort', onCallerAbort, { once: true })
-
-    const postToWorker = (message: HostToWorkerMessage): void => {
-      if (settled || workerExited) return
-      try {
-        hostPort.postMessage(message)
-      } catch {
-        // Port may already be closed during teardown.
-      }
-    }
 
     try {
       worker = spawnCodeModeWorker(entry, controlBuffer, workerPort)
@@ -314,6 +331,13 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
         const parsed = WorkerToHostMessageSchema.safeParse(raw)
         if (!parsed.success) return
         const msg = parsed.data
+        const latched = readWorkerInterrupt(ctrl)
+        if (latched !== INTERRUPT_NONE && msg.type !== 'result') {
+          if (msg.type === 'ready') {
+            settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
+          }
+          return
+        }
 
         if (msg.type === 'ready') {
           budgetTimer.start()
@@ -321,7 +345,7 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
             type: 'run',
             runId,
             code,
-            manifest,
+            manifest: manifest.data,
             limits: normalized,
             fingerprint
           })
@@ -336,18 +360,13 @@ class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifi
 
         if (msg.type === 'result') {
           if (msg.runId !== runId) return
-          const latched = readWorkerInterrupt(ctrl)
-          if (latched !== INTERRUPT_NONE && !msg.result.ok) {
-            const described = describeInterruptReason(latched, normalized)
-            if (described !== undefined) {
-              settle({
-                ...msg.result,
-                error: described.error,
-                errorKind: described.errorKind,
-                durationMs: Date.now() - startedAt
-              })
-              return
-            }
+          if (latched !== INTERRUPT_NONE) {
+            settle({
+              ...buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'),
+              consoleOutput: msg.result.consoleOutput,
+              consoleTruncated: msg.result.consoleTruncated
+            })
+            return
           }
           settle({ ...msg.result, durationMs: Date.now() - startedAt })
           return

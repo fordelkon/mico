@@ -138,8 +138,8 @@ type CodeModeMcpServerBinding = {
 }
 
 /**
- * Pure JSON-serializable manifest emitted by `generateCodeModeSdk` so the QuickJS
- * Worker installs 1:1 runtime bindings matching every `.d.ts` declaration.
+ * Full JSON-serializable host manifest, including on-demand type information.
+ * QuickJS workers receive only the routing fields needed to install these bindings.
  */
 type CodeModeSdkBindingManifest = {
   readonly version: 1

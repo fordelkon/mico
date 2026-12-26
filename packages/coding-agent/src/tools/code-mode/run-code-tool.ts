@@ -420,6 +420,7 @@ function toStoredReplayRecord(
     baseEpochMs: log.deterministic.baseEpochMs,
     entries: log.entries.map((entry) => ({
       seq: entry.seq,
+      deliverySeq: entry.deliverySeq,
       requestDigest: entry.requestDigest,
       requestJson: normalizeRequestAsJson(entry.request),
       value: entry.value,

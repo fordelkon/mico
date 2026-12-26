@@ -5,7 +5,6 @@ import * as z from 'zod'
 import type {
   CodeModeErrorKind,
   CodeModeExecutionResult,
-  CodeModeSdkBindingManifest,
   CodeModeUnifiedRpcRequest,
   NormalizedCodeModeLimits
 } from './types'
@@ -35,11 +34,12 @@ type CodeModeWorkerData = {
 }
 
 type HostToWorkerMessage =
+  | { readonly type: 'interrupt' }
   | {
       readonly type: 'run'
       readonly runId: string
       readonly code: string
-      readonly manifest: CodeModeSdkBindingManifest
+      readonly manifest: CodeModeWorkerManifest
       readonly limits: NormalizedCodeModeLimits
       readonly fingerprint: string
     }
@@ -111,51 +111,29 @@ const CodeModeUnifiedRpcRequestSchema = z.discriminatedUnion('kind', [
   })
 ])
 
-const CodeModeToolMethodBindingSchema = z.object({
-  namespace: z.literal('tools'),
-  method: z.string(),
-  toolName: z.string(),
-  description: z.string(),
-  inputTs: z.string(),
-  outputTs: z.string(),
-  requiredArgs: z.boolean(),
-  readOnly: z.boolean().optional(),
-  openWorld: z.boolean().optional()
-})
-
-const CodeModeMcpMethodBindingSchema = z.object({
-  namespace: z.literal('mcp'),
-  serverSlug: z.string(),
-  serverId: z.string(),
-  serverName: z.string(),
-  method: z.string(),
-  toolName: z.string(),
-  callToolName: z.string(),
-  description: z.string(),
-  inputTs: z.string(),
-  outputTs: z.string(),
-  requiredArgs: z.boolean(),
-  readOnly: z.boolean().optional(),
-  destructive: z.boolean().optional(),
-  idempotent: z.boolean().optional(),
-  openWorld: z.boolean().optional()
-})
-
-const CodeModeSdkBindingManifestSchema = z.object({
+// Project the host's full manifest before postMessage, then validate it again at worker ingress.
+// Only RPC routing fields cross the boundary. Documentation and policy stay on the host.
+const CodeModeWorkerManifestSchema = z.object({
   version: z.literal(1),
-  tools: z.array(CodeModeToolMethodBindingSchema),
+  tools: z.array(z.object({ method: z.string().min(1), toolName: z.string().min(1) })),
   mcpServers: z.array(
     z.object({
-      serverSlug: z.string(),
-      serverId: z.string(),
-      serverName: z.string(),
-      methods: z.array(CodeModeMcpMethodBindingSchema)
+      serverSlug: z.string().min(1),
+      methods: z.array(
+        z.object({
+          serverId: z.string().min(1),
+          method: z.string().min(1),
+          toolName: z.string().min(1),
+          callToolName: z.string().min(1)
+        })
+      )
     })
   ),
   agents: z.array(z.enum(['spawn', 'send', 'wait', 'stop', 'list'])),
   store: z.array(z.enum(['get', 'set', 'delete', 'keys'])),
   discovery: z.array(z.enum(['api', 'searchTools', 'describe']))
 })
+type CodeModeWorkerManifest = z.infer<typeof CodeModeWorkerManifestSchema>
 
 const NormalizedCodeModeLimitsSchema = z.object({
   timeoutMs: z.number(),
@@ -174,11 +152,12 @@ const NormalizedCodeModeLimitsSchema = z.object({
 })
 
 const HostToWorkerMessageSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('interrupt') }),
   z.object({
     type: z.literal('run'),
     runId: z.string(),
     code: z.string(),
-    manifest: CodeModeSdkBindingManifestSchema,
+    manifest: CodeModeWorkerManifestSchema,
     limits: NormalizedCodeModeLimitsSchema,
     fingerprint: z.string()
   }),
@@ -292,6 +271,7 @@ function describeInterruptReason(
 export {
   CONTROL_SLOT_INTERRUPT,
   CONTROL_SLOT_PAUSED_IN_RPC,
+  CodeModeWorkerManifestSchema,
   createWorkerControlBuffer,
   describeInterruptReason,
   HostToWorkerMessageSchema,
@@ -308,6 +288,7 @@ export {
   WORKER_CONTROL_BUFFER_BYTES,
   WorkerToHostMessageSchema,
   type CodeModeWorkerData,
+  type CodeModeWorkerManifest,
   type HostToWorkerMessage,
   type WorkerInterruptReason,
   type WorkerToHostMessage

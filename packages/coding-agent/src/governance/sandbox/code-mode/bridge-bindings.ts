@@ -4,13 +4,13 @@ import * as z from 'zod'
 
 import type {
   CodeModeRpcRequest,
-  CodeModeSdkBindingManifest,
   CodeModeUnifiedRpcRequest,
   ExtractedJsonResult,
   MarshalResult,
   PristineIntrinsics
 } from './types'
 import { extractErrorMessage, JsonValueSchema } from './vm-runtime'
+import type { CodeModeWorkerManifest } from './worker-protocol'
 
 const JsonObjectSchema = z.record(z.string(), z.json())
 
@@ -332,13 +332,13 @@ type SdkBindingCallbacks = {
 }
 
 /**
- * Installs 1:1 QuickJS runtime globals directly from `CodeModeSdkBindingManifest`
+ * Installs 1:1 QuickJS runtime globals directly from `CodeModeWorkerManifest`
  * so every function declared in the generated `.d.ts` exists at runtime with zero drift.
  */
 function installSdkBindings(
   vm: QuickJSContext,
   vmIntrinsics: PristineIntrinsics,
-  manifest: CodeModeSdkBindingManifest,
+  manifest: CodeModeWorkerManifest,
   callbacks: SdkBindingCallbacks
 ): void {
   const { isFatal, onConsoleLine, dispatchRpc } = callbacks

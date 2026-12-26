@@ -166,6 +166,8 @@ interface CodeModeStorePort {
 
 type CodeModeStoredReplayEntry = {
   readonly seq: number
+  /** Legacy records only have request order (seq). New records retain reply order as well. */
+  readonly deliverySeq?: number
   readonly requestDigest: string
   readonly requestJson: JsonObject
   readonly value: JsonValue

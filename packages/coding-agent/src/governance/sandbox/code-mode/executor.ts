@@ -101,6 +101,7 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
     let context: QuickJSContext | undefined
     let intrinsics: PristineIntrinsics | undefined
     const pendingDeferreds = new Set<QuickJSDeferredPromise>()
+    const deliveries: (() => void)[] = []
     const execAbortController = new AbortController()
 
     let disposed = false
@@ -237,14 +238,22 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
         const deferred = vm.newPromise()
         pendingDeferreds.add(deferred)
 
-        void hostBridge
-          .invoke(request, execAbortController.signal)
-          .then(
-            (response) => {
-              if (disposed || !deferred.alive) return
-              if (virtualClockMs !== undefined) {
-                virtualClockMs += 1
-              }
+        const deliver = (settle: () => void): void => {
+          if (disposed || !deferred.alive) return
+          const apply = (): void => {
+            if (virtualClockMs !== undefined) virtualClockMs += 1
+            settle()
+            activeRpcCount -= 1
+            pendingDeferreds.delete(deferred)
+          }
+          if (deterministic === undefined) apply()
+          else deliveries.push(apply)
+          wakeup.notify()
+        }
+
+        void hostBridge.invoke(request, execAbortController.signal).then(
+          (response) =>
+            deliver(() => {
               const marshaled = marshalJsonToQuickJs(vm, vmIntrinsics, response)
               try {
                 if (marshaled.ok) {
@@ -261,12 +270,9 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
                   'memory_limit'
                 )
               }
-            },
-            (err) => {
-              if (disposed || !deferred.alive) return
-              if (virtualClockMs !== undefined) {
-                virtualClockMs += 1
-              }
+            }),
+          (err) =>
+            deliver(() => {
               const message = err instanceof Error ? err.message : 'Host RPC call failed.'
               try {
                 const errHandle = vm.newError(message)
@@ -275,13 +281,8 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
               } catch {
                 triggerFatalHostError(message, 'runtime')
               }
-            }
-          )
-          .finally(() => {
-            activeRpcCount = Math.max(0, activeRpcCount - 1)
-            pendingDeferreds.delete(deferred)
-            wakeup.notify()
-          })
+            })
+        )
 
         return deferred.handle
       }
@@ -428,6 +429,8 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
         const interrupted = checkTerminalInterruption()
         if (interrupted !== undefined) return interrupted
 
+        // A replayed result must run its promise chain before the next one advances the clock.
+        if (deliveries.length > 0 && !runtime.hasPendingJob()) deliveries.shift()?.()
         const jobError = await drainMicrotasks()
         if (jobError !== null) {
           const postJobInterrupted = checkTerminalInterruption()
@@ -444,6 +447,7 @@ class QuickJsWasmCodeExecutor implements CodeModeSandboxExecutor {
           )
         }
         if (settledOutcome !== undefined) break
+        if (deliveries.length > 0) continue
 
         if (isStalled()) {
           return makeErrorResult(

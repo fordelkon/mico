@@ -1,11 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'
 import {
   type CodeModeStoredReplayRecord,
+  createWorkspaceTools,
   MAX_CODE_MODE_STORE_KEY_BYTES,
   MAX_CODE_MODE_STORE_KEYS,
   MAX_CODE_MODE_STORE_TOTAL_BYTES
@@ -35,7 +36,7 @@ async function createStoreFixture() {
     projectId: 'proj-cm',
     cwd: dir
   })
-  return { database, store, session }
+  return { database, store, session, dir }
 }
 
 function makeReplayRecord(
@@ -137,6 +138,55 @@ describe('CodeModeStoreRepo and CodeModeReplayRepo', () => {
     expect(await kv.keys()).toHaveLength(MAX_CODE_MODE_STORE_KEYS)
     expect(() => kv.set('k-65', 'overflow')).toThrow(/maximum branch key limit/i)
     expect(await kv.get('k-65')).toBeUndefined()
+  })
+
+  it('user reloads a parallel run when reads finish out of order, then the log retains both orders', async () => {
+    const { store, session, dir } = await createStoreFixture()
+    const replayStore = store.getCodeModeReplayStore(session.id, { branchId: 'main' })
+    for (const name of ['slow.txt', 'fast.txt', 'release.txt']) {
+      await writeFile(join(dir, name), name)
+    }
+    const slow = Promise.withResolvers<void>()
+    const registry = createWorkspaceTools(dir, {
+      toolProfile: 'full',
+      codeMode: { loadout: 'code-only', replayStore },
+      operations: {
+        read: {
+          async readWindow(path) {
+            const name = basename(path)
+            if (name === 'slow.txt') await slow.promise
+            if (name === 'release.txt') slow.resolve()
+            return { text: name, linesReturned: 1, hasMore: false }
+          }
+        }
+      }
+    })
+    const toolCallId = 'parallel-reads'
+    const execution = await registry.execute(
+      {
+        toolCallId,
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const slow = tools.read({ file_path: 'slow.txt' })
+            const fast = await tools.read({ file_path: 'fast.txt' })
+            await tools.read({ file_path: 'release.txt' })
+            return [fast.content, (await slow).content]
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(execution.result.isError).toBe(false)
+    expect(JSON.parse(execution.result.output)).toEqual(['fast.txt', 'slow.txt'])
+    const record = await store
+      .getCodeModeReplayStore(session.id, { branchId: 'main' })
+      .load(toolCallId)
+    expect(record?.entries).toMatchObject([
+      { seq: 1, value: { content: 'slow.txt' } },
+      { seq: 2, deliverySeq: 1, value: { content: 'fast.txt' } },
+      { seq: 3, value: { content: 'release.txt' } }
+    ])
   })
 
   it('user saves updates reloads and cascades CodeModeReplayRepo logs when persisting cm_log, then CAS blob ref counts stay exact', async () => {

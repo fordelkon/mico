@@ -54,13 +54,11 @@ interface PlanFenceRuntimeState {
 
 interface SessionCodeModeMetrics {
   invocations: number
-  rpcCalls: number
   liveRpcCalls: number
   replayedRpcCalls: number
   blockedRpcCalls: number
   rawResultBytes: number
   selectedResultBytes: number
-  estimatedTokensSaved: number
   lastMetrics?: CodeModeMetrics
 }
 
@@ -147,13 +145,11 @@ function createInMemoryCodeModeStore(): CodeModeStorePort {
 function createEmptyCodeModeMetrics(): SessionCodeModeMetrics {
   return {
     invocations: 0,
-    rpcCalls: 0,
     liveRpcCalls: 0,
     replayedRpcCalls: 0,
     blockedRpcCalls: 0,
     rawResultBytes: 0,
-    selectedResultBytes: 0,
-    estimatedTokensSaved: 0
+    selectedResultBytes: 0
   }
 }
 
@@ -164,16 +160,11 @@ function recordSessionCodeModeMetrics(
   if (!state) return
   const target = state.codeModeMetrics
   target.invocations += 1
-  target.rpcCalls += metrics.rpcCalls
   target.liveRpcCalls += metrics.liveRpcCalls
   target.replayedRpcCalls += metrics.replayedRpcCalls
   target.blockedRpcCalls += metrics.blockedRpcCalls
   target.rawResultBytes += metrics.rawResultBytes
   target.selectedResultBytes += metrics.selectedResultBytes
-  target.estimatedTokensSaved += Math.max(
-    0,
-    Math.round((metrics.rawResultBytes - metrics.selectedResultBytes) / 4)
-  )
   target.lastMetrics = metrics
 }
 

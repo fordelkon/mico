@@ -25,6 +25,7 @@ const CodeModeEpochPhaseSchema = z.enum(CODE_MODE_EPOCH_PHASES)
 
 const CodeModeStoredReplayEntrySchema = z.strictObject({
   seq: z.number().int().positive(),
+  deliverySeq: z.number().int().positive().optional(),
   requestDigest: z.string().min(1),
   requestJson: JsonObjectSchema,
   value: JsonValueSchema,

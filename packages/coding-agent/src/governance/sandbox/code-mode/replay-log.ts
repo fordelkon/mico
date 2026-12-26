@@ -68,7 +68,10 @@ type CodeModeStepApprovalDecision =
 type CodeModeStepApprovalOutcome = boolean | CodeModeStepApprovalDecision
 
 type CodeModeReplayEntry<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest> = {
+  /** Request order binds the RPC to its approval and its original arguments. */
   readonly seq: number
+  /** One-based settlement order, including errors. Older logs only recorded request order. */
+  readonly deliverySeq?: number
   readonly requestDigest: string
   readonly request: TReq
   readonly value: JsonValue
@@ -190,6 +193,27 @@ type CreateReplayLogOptions = {
   readonly deterministic?: CodeModeDeterministicConfig
   readonly maxEpochs?: number
   readonly initialTaint?: CodeModeReplayTaintInput
+}
+
+function normalizeReplayOrder<TReq extends CodeModeAnyRpcRequest>(
+  entries: CodeModeReplayEntry<TReq>[]
+): boolean {
+  const legacy = entries[0]?.deliverySeq === undefined
+  const deliveries = new Set<number>()
+  for (const [index, { seq, deliverySeq }] of entries.entries()) {
+    if (seq !== index + 1 || (deliverySeq === undefined) !== legacy) return false
+    if (deliverySeq === undefined) continue
+    if (!Number.isSafeInteger(deliverySeq)) return false
+    if (deliverySeq < 1 || deliverySeq > entries.length || deliveries.has(deliverySeq)) return false
+    deliveries.add(deliverySeq)
+  }
+  // Upgrade the entire valid prefix before any new settlements extend it.
+  if (legacy) {
+    for (const [index, entry] of entries.entries()) {
+      entries[index] = { ...entry, deliverySeq: entry.seq }
+    }
+  }
+  return true
 }
 
 function formatRpcRequestLabel(request: CodeModeAnyRpcRequest): string {
@@ -504,6 +528,7 @@ export {
   isJsonString,
   latchMonotonicTaint,
   normalizeApprovalCheck,
+  normalizeReplayOrder,
   normalizeRequestAsJson,
   normalizeStepApprovalOutcome,
   recoverCodeModeReplayLog,

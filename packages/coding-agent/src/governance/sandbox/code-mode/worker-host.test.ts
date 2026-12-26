@@ -1,5 +1,6 @@
+import { serialize } from 'node:v8'
 import type { JsonValue } from '@mico/ai-providers'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type {
@@ -7,11 +8,14 @@ import type {
   CodeModeStorePort,
   CodeModeToolDescriptor
 } from '../../../ports/code-mode'
+import { createWorkspaceTools } from '../../../runtime/workspace-tools'
 import { executeWithApprovalReplay, type CodeModeReplayBridge } from './replay-runner'
 import { generateCodeModeSdk } from './sdk-generator'
 import { stripCodeModeTypeScript } from './ts-stripper'
 import type { CodeModeUnifiedRpcRequest } from './types'
+import { resolveNormalizedLimits } from './vm-runtime'
 import { WorkerQuickJsCodeExecutor } from './worker-host'
+import { HostToWorkerMessageSchema } from './worker-protocol'
 
 const TEST_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   {
@@ -99,6 +103,59 @@ function createInMemoryCodeModeStore(initial: Record<string, JsonValue> = {}): C
 }
 
 describe('WorkerQuickJsCodeExecutor', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('user runs a short script when a full catalog is available, then documentation stays on the host', async () => {
+    const tools = createWorkspaceTools('/project', {
+      toolProfile: 'full',
+      codeMode: { loadout: 'off' }
+    })
+    // Watch a real input schema without changing what the host renders on demand.
+    const schemaReads: string[] = []
+    const catalog = tools.codeModeDescriptors.map((tool) => ({
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        get properties() {
+          schemaReads.push(tool.name)
+          return tool.inputSchema.properties ?? {}
+        }
+      }
+    }))
+    const sdk = generateCodeModeSdk([...catalog, ...TEST_DESCRIPTORS.filter((tool) => tool.mcp)])
+    const code = 'return [typeof tools.read, typeof mcp.github.get_issue];'
+    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const result = await executor.execute(
+      code,
+      { invoke: async () => null },
+      {},
+      new AbortController().signal
+    )
+    expect(result.value).toEqual(['function', 'function'])
+    expect(schemaReads).toEqual([])
+
+    const message = HostToWorkerMessageSchema.parse({
+      type: 'run',
+      runId: 'workspace',
+      code,
+      manifest: sdk.manifest,
+      limits: resolveNormalizedLimits({}),
+      fingerprint: 'workspace'
+    })
+    if (message.type !== 'run') throw new Error('Expected a worker run message.')
+    const sentBytes = serialize(message.manifest).byteLength
+    const hostBytes = serialize(sdk.manifest).byteLength
+    expect(sentBytes).toBeLessThan(hostBytes / 2)
+    expect(message.manifest.tools[0]).not.toHaveProperty('inputTs')
+    expect(message.manifest.mcpServers[0].methods[0]).not.toHaveProperty('description')
+    expect(sdk.manifest.tools.find((tool) => tool.method === 'read')?.inputTs).toContain(
+      'file_path: string'
+    )
+    expect(sdk.dts).toContain('function get_issue(')
+  })
+
   it('user runs TypeScript with 1:1 SDK bindings and Promise.all when executing in Worker, then every declared global works concurrently', async () => {
     const sdk = generateCodeModeSdk(TEST_DESCRIPTORS, {
       includeAgents: true,
@@ -189,6 +246,102 @@ describe('WorkerQuickJsCodeExecutor', () => {
         hasDiscover: true
       }
     })
+  })
+
+  it('user races reads when a later call needs approval, then replay delivers the same winner and never repeats settled effects', async () => {
+    // Approval must wake the worker without advancing the hard termination timer.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const sdk = generateCodeModeSdk(TEST_DESCRIPTORS)
+    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const slow = Promise.withResolvers<string>()
+    const effects: string[] = []
+    const approvals: number[] = []
+    const bridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
+      needsApproval(request) {
+        if (request.kind !== 'tool' || request.toolName !== 'Bash') return false
+        // Keep the first call in flight until the winner and its dependent read reach the gate.
+        slow.resolve('slow')
+        return true
+      },
+      async invoke(request) {
+        if (request.kind !== 'tool') throw new Error('Unexpected RPC')
+        const name = z.string().parse(request.args.file_path ?? request.args.command)
+        effects.push(name)
+        if (name === 'slow') return slow.promise
+        if (name === 'fast') throw new Error('fast')
+        return name
+      }
+    }
+    const result = await executeWithApprovalReplay(
+      `
+      const slow = tools.read({ file_path: 'slow' });
+      const fast = tools.read({ file_path: 'fast' });
+      const winner = await Promise.race([slow, fast]).catch(error => error.message);
+      const next = await tools.read({ file_path: winner + '-next' });
+      const command = await tools.bash({ command: 'echo ' + next });
+      return [command, await slow];
+      `,
+      executor,
+      bridge,
+      {
+        signal: new AbortController().signal,
+        requestStepApproval: async (step) => {
+          approvals.push(step.seq)
+          return true
+        }
+      }
+    )
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: ['echo fast-next', 'slow'],
+      epochsRun: 2,
+      liveRpcCalls: 4,
+      replayedRpcCalls: 3
+    })
+    expect(approvals).toEqual([4])
+    expect(effects).toEqual(['slow', 'fast', 'fast-next', 'echo fast-next'])
+    expect(result.log.entries.map(({ seq, deliverySeq }) => [seq, deliverySeq])).toEqual([
+      [1, 3],
+      [2, 1],
+      [3, 2],
+      [4, 4]
+    ])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('user interrupts a worker when a tool is pending, then it exits without a grace timer and ignores the late result', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const sdk = generateCodeModeSdk(TEST_DESCRIPTORS)
+    const lines: string[] = []
+    const executor = new WorkerQuickJsCodeExecutor({
+      manifest: sdk.manifest,
+      onConsole: (event) => lines.push(event.line)
+    })
+    const caller = new AbortController()
+    const pending = Promise.withResolvers<string>()
+    const started = Promise.withResolvers<AbortSignal>()
+    const execution = executor.execute(
+      "const value = await tools.read({ file_path: 'input' }); console.log(value); return value;",
+      {
+        invoke(_request, signal) {
+          started.resolve(signal)
+          return pending.promise
+        }
+      },
+      {},
+      caller.signal
+    )
+
+    const rpcSignal = await started.promise
+    await vi.advanceTimersByTimeAsync(0)
+    caller.abort()
+    expect(await execution).toMatchObject({ ok: false, errorKind: 'aborted', rpcCalls: 1 })
+    expect(rpcSignal.aborted).toBe(true)
+    pending.resolve('late')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lines).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('user runs a synchronous infinite loop in Worker when timeoutMs expires, then main thread stays responsive and Worker terminates cleanly', async () => {
