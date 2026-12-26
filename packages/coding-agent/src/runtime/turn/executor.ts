@@ -234,6 +234,7 @@ class TurnExecutor {
     const receipt = turn.handle.steering.receive(request)
     if (receipt.status === 'pending' && !turn.pending.has(receipt.id)) {
       turn.pending.set(receipt.id, receipt)
+      turn.onSteeringChange?.(true)
       turn.emit({ type: 'steering', requestId: request.requestId, receipt })
     }
     return receipt
@@ -328,6 +329,11 @@ class TurnExecutor {
         assertCanAccept: () => this.assertCanAccept(turn)
       })
       detachSubagentStream = detachStream
+      const coordinator = this.getSessionState?.(request.sessionId)?.subagentCoordinator
+      if (coordinator) {
+        turn.onSteeringChange = (pending) => coordinator.setParentSteeringPending(pending)
+        if (turn.pending.size) turn.onSteeringChange(true)
+      }
       this.activeTurnProviders.set(request.sessionId, provider)
       if (telemetry) this.activeTurnTelemetry.set(request.sessionId, telemetry)
       turn.controller.signal.throwIfAborted()
@@ -362,6 +368,7 @@ class TurnExecutor {
       let extensionPrefixMessages: ChatProviderMessage[] = []
       let midTurnCompacted = false
       let repairingResponse = false
+      let continuedForBackgroundReport = false
       const effectiveValidateResponse =
         hooks?.validateResponse ?? policy?.validateResponse ?? this.validateResponse
       const injectedContinuationPrompts = new Set<string>()
@@ -424,6 +431,7 @@ class TurnExecutor {
             apply: () => {
               journal.apply(batch.map((item) => item.id))
               for (const item of batch) turn.pending.delete(item.id)
+              turn.onSteeringChange?.(turn.pending.size > 0)
               for (const item of batch) {
                 turn.assembler.recordSteering(item.id)
                 emit({
@@ -695,6 +703,23 @@ class TurnExecutor {
             injectedContinuationPrompts.add(afterDecision.continuationPrompt.trim())
           }
         }
+        // A report can arrive after the last request was prepared. Give the parent one
+        // chance to read it through the normal notice queue without waiting for live workers.
+        if (
+          !continuedForBackgroundReport &&
+          !afterDecision &&
+          !repairingResponse &&
+          !step.continuationPrompt &&
+          !step.toolResults.length &&
+          !turn.pending.size &&
+          afterContext.remainingSteps !== 0 &&
+          (!policy?.maxDurationMs ||
+            (afterContext.elapsedMs ?? 0) - getApprovalWaitMs() < policy.maxDurationMs) &&
+          context.hasPendingBackgroundNotices()
+        ) {
+          continuedForBackgroundReport = true
+          return { action: 'continue' }
+        }
         if (!effectiveValidateResponse || step.toolResults.length > 0) {
           return afterDecision
         }
@@ -776,6 +801,7 @@ class TurnExecutor {
       try {
         if (turn.controller.signal.aborted) await turn.settleCancellation()
       } finally {
+        turn.onSteeringChange?.(false)
         detachSubagentStream?.()
         if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
         this.activeTurnProviders.delete(request.sessionId)

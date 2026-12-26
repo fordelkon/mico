@@ -30,6 +30,8 @@ interface PendingTurnContext extends TurnContextSource {
 
 /** A single accepted turn with synchronous acknowledgements for execution facts. */
 interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
+  /** Check for eligible unread reports without staging them for acknowledgement. */
+  hasPendingBackgroundNotices?(policyKey: string): boolean
   /** Stage unread notices for this attempt. Acknowledge them only alongside accepted model steps. */
   stageBackgroundNotices?(policyKey: string): readonly { key: string; text: string }[]
   /** Record the effect without adding an extra model step to the parent transcript. */

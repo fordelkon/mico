@@ -163,13 +163,18 @@ function createPreparedTurnContext(
   // the parent journals a model response or a successful explicit wait result.
   const pendingNotices = deps.sessionState?.backgroundCompletionNotices
   const stagedKeys = new Set<string>()
-  const stageBackgroundNotices = (): string[] | undefined => {
+  const backgroundNoticePolicy = (): string | undefined => {
     if (!deps.noticePolicyKey || activeTools?.hasAnyExecutionGate()) return
     if (activeTools && !activeTools.getActiveTools().includes('WaitAgents')) return
+    return deps.noticePolicyKey
+  }
+  const stageBackgroundNotices = (): string[] | undefined => {
+    const policyKey = backgroundNoticePolicy()
+    if (!policyKey) return
     const pending = acceptedHandle.stageBackgroundNotices
-      ? acceptedHandle.stageBackgroundNotices(deps.noticePolicyKey)
+      ? acceptedHandle.stageBackgroundNotices(policyKey)
       : pendingNotices &&
-        [...pendingNotices.values()].filter((notice) => notice.policyKey === deps.noticePolicyKey)
+        [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
     if (!pending?.length) return
     const notices: string[] = []
     for (const { key, text } of pending) {
@@ -186,6 +191,16 @@ function createPreparedTurnContext(
     boundary: currentBoundary,
     enableMidTurnSnip() {
       midTurnSnipEnabled = true
+    },
+    hasPendingBackgroundNotices() {
+      const policyKey = backgroundNoticePolicy()
+      if (!policyKey) return false
+      if (acceptedHandle.stageBackgroundNotices) {
+        return acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
+      }
+      return [...(pendingNotices?.values() ?? [])].some(
+        (notice) => notice.policyKey === policyKey && !stagedKeys.has(notice.key)
+      )
     },
     acknowledgeBackgroundNotices() {
       for (const key of stagedKeys) pendingNotices?.delete(key)

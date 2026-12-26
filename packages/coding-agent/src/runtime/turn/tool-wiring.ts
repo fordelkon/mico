@@ -620,7 +620,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       : baseRegistry
 
   const tools = registry?.definitions.map((tool) => tool.name).sort()
-  // Exit hooks can redact or reject a raw settlement after it is recorded.
+  // A later turn may use a different exit hook. Keep reviewed reports behind an explicit wait.
   if (
     configuredSubagents?.enabled !== false &&
     !configuredSubagents?.foregroundOnly &&

@@ -309,6 +309,10 @@ class TurnHandleCoordinator {
     const stagedNoticeKeys = new Set<string>()
     return {
       runId,
+      hasPendingBackgroundNotices: (policyKey) =>
+        this.deps.subagentRuns
+          .pendingNotices(runId, policyKey)
+          .some(({ key }) => !stagedNoticeKeys.has(key)),
       stageBackgroundNotices: (policyKey) => {
         noticePolicyKey = policyKey
         const notices = this.deps.subagentRuns.pendingNotices(runId, policyKey)

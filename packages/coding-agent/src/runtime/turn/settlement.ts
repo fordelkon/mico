@@ -12,6 +12,7 @@ class ActiveTurn {
   readonly assembler: TurnDisplayAssembler
   readonly controller = new AbortController()
   readonly pending = new Map<string, SteeringReceipt>()
+  onSteeringChange?: (pending: boolean) => void
   handle: TurnRunHandle | null = null
   canPersist = true
   private settled = false
