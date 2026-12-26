@@ -7,7 +7,7 @@ import {
 } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/coding-agent'
-import type { SubagentRunRecord, SubagentStreamEvent } from '@mico/protocol'
+import type { SubagentStreamEvent } from '@mico/protocol'
 import {
   ToolPermissionDataSchema,
   type TurnStartRequest,
@@ -3216,76 +3216,6 @@ describe('SessionHost', () => {
     } finally {
       await host.dispose()
     }
-  })
-
-  it('user recovers interrupted sessions when active and waiting-merge subagents exist, then active abort and waiting-merge persists', async () => {
-    const { database } = await createSessionStore()
-    const store = new SqliteSessionStore({ database })
-    const session = store.createSession({ title: 'Recovery', defaultProfile: null })
-
-    const baseBudget = {
-      stepsUsed: 1,
-      maxSteps: 6,
-      toolCallsUsed: 1,
-      maxToolCalls: 16,
-      inputTokensUsed: 100,
-      maxInputTokens: 48_000,
-      elapsedMs: 200,
-      timeoutMs: 120_000
-    }
-    const emptyUsage = {
-      inputTokens: 100,
-      cachedInputTokens: 0,
-      cacheWriteTokens: 0,
-      outputTokens: 20,
-      reasoningTokens: 0,
-      totalTokens: 120,
-      stepsWithUsage: 1
-    }
-    const activeRun: SubagentRunRecord = {
-      runId: 'srun-active',
-      sessionId: session.id,
-      workerId: 'worker-active',
-      role: 'explorer',
-      task: 'Inspect active',
-      state: 'running',
-      contextMode: 'isolated',
-      isolationMode: 'shared-readonly',
-      sandboxMode: 'read-only',
-      approvalMode: 'dont-ask',
-      delegationDepth: 1,
-      budget: baseBudget,
-      usage: emptyUsage,
-      createdAt: 1_000,
-      updatedAt: 1_000
-    }
-    const waitingMergeRun: SubagentRunRecord = {
-      ...activeRun,
-      runId: 'srun-waiting-merge',
-      workerId: 'worker-coder',
-      role: 'coder',
-      task: 'Implement change',
-      state: 'waiting_merge',
-      isolationMode: 'worktree',
-      sandboxMode: 'workspace-write',
-      worktree: {
-        state: 'ready_for_merge',
-        worktreePath: '/tmp/wt-coder',
-        mergePolicy: 'manual'
-      },
-      createdAt: 1_100,
-      updatedAt: 1_100
-    }
-
-    await store.subagentRuns.createRun(activeRun)
-    await store.subagentRuns.createRun(waitingMergeRun)
-
-    store.recoverInterruptedRuns()
-
-    const recoveredActive = await store.subagentRuns.getRun('srun-active')
-    const preservedWaitingMerge = await store.subagentRuns.getRun('srun-waiting-merge')
-    expect(recoveredActive?.state).toBe('aborted')
-    expect(preservedWaitingMerge?.state).toBe('waiting_merge')
   })
 
   it('user steers, resumes, and stops subagents via SessionHost when controlling workers, then state updates and dispose cleans worktrees', async () => {

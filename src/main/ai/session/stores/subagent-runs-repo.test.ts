@@ -5,6 +5,8 @@ import { SubagentEventRecordSchema, SubagentRunRecordSchema } from '@mico/protoc
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
+  TEST_PROFILE,
+  createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
   removeTemporaryPaths
@@ -570,6 +572,60 @@ describe('SubagentRunsRepo', () => {
       .all()
     expect(statuses).toHaveLength(2)
     expect(statuses.every((row) => row.status === 'applied' && row.applied_tx !== null)).toBe(true)
+  })
+
+  it('user restarts when worker recovery failed after parent settlement, then both recover exactly once', async () => {
+    const directory = await createTemporaryWorkspace('mico-worker-recovery-')
+    const { database, runtime } = await createSessionStore({ directory })
+    const session = runtime.createSession({ title: 'Recovery', defaultProfile: TEST_PROFILE })
+    const parent = runtime.startTurn({
+      sessionId: session.id,
+      requestId: 'req-parent',
+      userMessage: { role: 'user', parts: [{ type: 'text', text: 'Inspect the parser' }] },
+      profile: TEST_PROFILE
+    })
+    const worker = buildRunRecord({
+      sessionId: session.id,
+      parentRunId: parent.runId,
+      state: 'running'
+    })
+    await runtime.subagentRuns.createRun(worker)
+    database.close()
+
+    const first = await createSessionStore({ directory })
+    // Fail the worker transaction at its final audit write. The parent already committed.
+    first.database.connection.exec(`
+      CREATE TEMP TRIGGER fail_worker_audit BEFORE INSERT ON audit_journal
+      WHEN NEW.action = 'subagent_run_settled'
+      BEGIN SELECT RAISE(ABORT, 'worker audit failed'); END;`)
+    expect(() => first.runtime.recoverInterruptedRuns()).toThrow('worker audit failed')
+    expect((await first.runtime.subagentRuns.getRun(worker.runId))?.state).toBe('running')
+    first.database.close()
+
+    const reopened = await createSessionStore({ directory })
+    expect(reopened.runtime.recoverInterruptedRuns()).toBe(0)
+    expect((await reopened.runtime.subagentRuns.getRun(worker.runId))?.state).toBe('aborted')
+    expect(reopened.runtime.recoverInterruptedRuns()).toBe(0)
+    const db = reopened.database.connection
+    expect(db.prepare('SELECT status FROM runs WHERE id = ?').pluck().get(parent.runId)).toBe(
+      'interrupted'
+    )
+    expect(
+      db
+        .prepare("SELECT id FROM session_nodes WHERE run_id = ? AND kind = 'run_failed'")
+        .all(parent.runId)
+    ).toHaveLength(1)
+    expect(
+      db
+        .prepare(
+          `SELECT action, target_id FROM audit_journal WHERE run_id = ?
+         AND action IN ('run_interrupted', 'subagent_run_settled') ORDER BY tx_id`
+        )
+        .all(parent.runId)
+    ).toEqual([
+      { action: 'run_interrupted', target_id: parent.runId },
+      { action: 'subagent_run_settled', target_id: worker.runId }
+    ])
   })
 
   it('user restarts the host when active and waiting-merge subagents exist, then interrupted active runs abort while waiting-merge survives', async () => {

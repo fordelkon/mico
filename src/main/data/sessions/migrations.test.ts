@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { ArtifactHandleStore, CasBlobStore, computeArtifactHandle } from '../cas-blob-store'
 import { SessionDatabase } from './database'
-import { sessionMigrations } from './migrations'
+import { type SessionMigrationId, sessionMigrations } from './migrations'
 
 const databases: SessionDatabase[] = []
 const paths: string[] = []
@@ -16,6 +16,42 @@ afterEach(async () => {
   for (const database of databases.splice(0)) database.close()
   await Promise.all(paths.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
+
+const EXPECTED_MIGRATIONS = [
+  '0001_mvcc_session_store',
+  '0002_tier2_tier3_harness',
+  '0003_step_context_projections',
+  '0004_projection_cas_blocks',
+  '0005_artifact_run_links',
+  '0005_auto_classification_permission',
+  '0006_retained_intent_origins',
+  '0007_governance_modes_and_grants',
+  '0008_subagent_runs_and_events',
+  '0009_code_mode_store_and_replay',
+  '0010_turbo_approval',
+  '0011_subagent_notices'
+] as const satisfies readonly SessionMigrationId[]
+
+// The two 0005 migrations also shipped independently.
+function createLegacySchema(
+  db: Database.Database,
+  through: SessionMigrationId,
+  additional: readonly SessionMigrationId[] = []
+): void {
+  const end = sessionMigrations.findIndex(({ id }) => id === through)
+  if (end === -1) throw new Error(`Missing migration ${through}`)
+  db.pragma('foreign_keys = ON')
+  db.exec(
+    'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+  )
+  const mark = db.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)')
+  for (const [index, migration] of sessionMigrations.entries()) {
+    if (index > end && !additional.includes(migration.id)) continue
+    db.exec(migration.sql)
+    migration.afterSql?.(db)
+    mark.run(migration.id)
+  }
+}
 
 const EXPECTED_SCHEMA_TABLES = [
   'approval_grants',
@@ -68,11 +104,7 @@ describe('Session migrations', () => {
   it('user upgrades when Turbo becomes available, then previous decisions and worker limits are preserved', () => {
     const db = new Database(':memory:')
     try {
-      db.pragma('foreign_keys = ON')
-      for (const migration of sessionMigrations) {
-        if (migration.id === '0010_turbo_approval') break
-        db.exec(migration.sql)
-      }
+      createLegacySchema(db, '0009_code_mode_store_and_replay')
       db.exec(`
         INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at, approval_mode)
           VALUES ('s', 'Existing session', 1, 1, 1, 'auto'), ('retired', 'Retired mode', 1, 1, 1, 'accept-edits');
@@ -117,39 +149,13 @@ describe('Session migrations', () => {
     databases.push(database)
     await database.initialize()
 
-    expect(sessionMigrations.map((migration) => migration.id)).toEqual([
-      '0001_mvcc_session_store',
-      '0002_tier2_tier3_harness',
-      '0003_step_context_projections',
-      '0004_projection_cas_blocks',
-      '0005_artifact_run_links',
-      '0005_auto_classification_permission',
-      '0006_retained_intent_origins',
-      '0007_governance_modes_and_grants',
-      '0008_subagent_runs_and_events',
-      '0009_code_mode_store_and_replay',
-      '0010_turbo_approval',
-      '0011_subagent_notices'
-    ])
+    expect(sessionMigrations.map(({ id }) => id)).toEqual(EXPECTED_MIGRATIONS)
     expect(
       database.connection
         .prepare('SELECT id FROM session_schema_migrations ORDER BY id')
         .pluck()
         .all()
-    ).toEqual([
-      '0001_mvcc_session_store',
-      '0002_tier2_tier3_harness',
-      '0003_step_context_projections',
-      '0004_projection_cas_blocks',
-      '0005_artifact_run_links',
-      '0005_auto_classification_permission',
-      '0006_retained_intent_origins',
-      '0007_governance_modes_and_grants',
-      '0008_subagent_runs_and_events',
-      '0009_code_mode_store_and_replay',
-      '0010_turbo_approval',
-      '0011_subagent_notices'
-    ])
+    ).toEqual(EXPECTED_MIGRATIONS)
 
     const tables = database.connection
       .prepare<[], { name: string }>(
@@ -298,15 +304,7 @@ describe('Session migrations', () => {
       const existing = new Set<string>(ids)
       const old = new Database(join(directory, 'sessions.db'))
       try {
-        old.exec(
-          'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-        )
-        const mark = old.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)')
-        for (const migration of sessionMigrations) {
-          if (migration.id > '0004_projection_cas_blocks' && !existing.has(migration.id)) continue
-          old.exec(migration.sql)
-          mark.run(migration.id)
-        }
+        createLegacySchema(old, '0004_projection_cas_blocks', ids)
         old.exec(
           "INSERT INTO sessions(id, title, created_at, updated_at, last_activity_at) VALUES ('s', 'Conversation', 1, 1, 1)"
         )
@@ -332,7 +330,7 @@ describe('Session migrations', () => {
       expect(
         history.filter(({ id, applied_at }) => existing.has(id) && applied_at === 1)
       ).toHaveLength(existing.size)
-      expect(history.map(({ id }) => id)).toEqual(sessionMigrations.map(({ id }) => id))
+      expect(history.map(({ id }) => id)).toEqual(EXPECTED_MIGRATIONS)
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
 
       const handle = computeArtifactHandle('preserved evidence')
@@ -441,13 +439,7 @@ describe('Session migrations', () => {
     paths.push(directory)
     const old = new Database(join(directory, 'sessions.db'))
     try {
-      old.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 4)) {
-        old.exec(migration.sql)
-        old.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)').run(migration.id)
-      }
+      createLegacySchema(old, '0004_projection_cas_blocks')
       old.exec(`
         INSERT INTO sessions(id, title, created_at, updated_at, last_activity_at) VALUES ('s', 'Older session', 1, 1, 1);
         INSERT INTO turns(id, session_id, branch_id, ordinal, created_tx, created_at) VALUES
@@ -489,16 +481,7 @@ describe('Session migrations', () => {
     // Build a genuine pre-0004 database containing an existing model_step_projections row.
     const preUpgrade = new Database(join(directory, 'sessions.db'))
     try {
-      preUpgrade.pragma('foreign_keys = ON')
-      preUpgrade.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 3)) {
-        preUpgrade.exec(migration.sql)
-        preUpgrade
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
+      createLegacySchema(preUpgrade, '0003_step_context_projections')
       preUpgrade
         .prepare(
           'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
@@ -593,16 +576,7 @@ describe('Session migrations', () => {
 
     const preUpgrade = new Database(join(directory, 'sessions.db'))
     try {
-      preUpgrade.pragma('foreign_keys = ON')
-      preUpgrade.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 4)) {
-        preUpgrade.exec(migration.sql)
-        preUpgrade
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
+      createLegacySchema(preUpgrade, '0004_projection_cas_blocks')
       preUpgrade
         .prepare(
           'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
@@ -715,16 +689,7 @@ describe('Session migrations', () => {
 
     const preUpgrade = new Database(join(directory, 'sessions.db'))
     try {
-      preUpgrade.pragma('foreign_keys = ON')
-      preUpgrade.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 7)) {
-        preUpgrade.exec(migration.sql)
-        preUpgrade
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
+      createLegacySchema(preUpgrade, '0006_retained_intent_origins')
       preUpgrade
         .prepare(
           'INSERT INTO sessions (id, title, project_id, cwd, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, 1, 1, 1)'
@@ -865,16 +830,7 @@ describe('Session migrations', () => {
 
     const preUpgrade = new Database(join(directory, 'sessions.db'))
     try {
-      preUpgrade.pragma('foreign_keys = ON')
-      preUpgrade.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 8)) {
-        preUpgrade.exec(migration.sql)
-        preUpgrade
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
+      createLegacySchema(preUpgrade, '0007_governance_modes_and_grants')
       preUpgrade
         .prepare(
           'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'
@@ -984,16 +940,7 @@ describe('Session migrations', () => {
 
     const preUpgrade = new Database(join(directory, 'sessions.db'))
     try {
-      preUpgrade.pragma('foreign_keys = ON')
-      preUpgrade.exec(
-        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
-      )
-      for (const migration of sessionMigrations.slice(0, 9)) {
-        preUpgrade.exec(migration.sql)
-        preUpgrade
-          .prepare('INSERT INTO session_schema_migrations (id, applied_at) VALUES (?, ?)')
-          .run(migration.id, 1)
-      }
+      createLegacySchema(preUpgrade, '0008_subagent_runs_and_events')
       preUpgrade
         .prepare(
           'INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at) VALUES (?, ?, 1, 1, 1)'

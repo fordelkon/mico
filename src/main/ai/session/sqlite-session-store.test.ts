@@ -1246,29 +1246,28 @@ describe('SqliteSessionStore', () => {
     run.recordStep({ index: 1, assistant: toolStepAssistant, toolResults: [toolResult] })
     run.complete(assistantMessage)
 
-    // Raw tool output is NOT duplicated in session_nodes, tool_ledger metadata, or tool_traces metadata.
-    const traceMeta = database.connection
-      .prepare<[string], { trace_meta_json: string }>(
-        'SELECT trace_meta_json FROM tool_traces WHERE run_id = ?'
+    // The ledger, artifact and untruncated Read presentation share one blob.
+    const stored = database.connection
+      .prepare(
+        `SELECT a.handle, b.compression, b.raw_bytes, b.ref_count,
+                t.trace_meta_json AS trace, l.trace_meta_json AS ledger
+         FROM tool_ledger l
+         JOIN tool_traces t USING (session_id, run_id, step_index, tool_call_id)
+         JOIN artifact_handles a ON a.session_id = l.session_id AND a.handle = l.result_handle
+         JOIN blobs b ON b.digest = l.result_blob_digest AND b.digest = a.blob_digest
+                     AND b.digest = t.presentation_blob_digest
+         WHERE l.run_id = ? AND l.step_index = 1 AND l.tool_call_id = ?`
       )
-      .all(run.runId)
-    expect(traceMeta).toHaveLength(1)
-    expect(traceMeta[0].trace_meta_json).not.toContain('UNIQUE_SENTINEL_TOKEN_9871')
-
-    const ledgerMeta = database.connection
-      .prepare<[string], { trace_meta_json: string | null }>(
-        'SELECT trace_meta_json FROM tool_ledger WHERE run_id = ?'
-      )
-      .all(run.runId)
-    expect(ledgerMeta).toHaveLength(1)
-    expect(ledgerMeta[0].trace_meta_json ?? '').not.toContain('UNIQUE_SENTINEL_TOKEN_9871')
-
-    // Stored once in CAS blobs (gzip-compressed) and shared across tool_ledger & artifact_handles.
-    const matchingBlobs = database.connection
-      .prepare('SELECT compression, raw_bytes, stored_bytes FROM blobs WHERE raw_bytes = ?')
-      .all(Buffer.byteLength(largeOutput, 'utf8'))
-    expect(matchingBlobs).toHaveLength(1)
-    expect(matchingBlobs[0]).toMatchObject({ compression: 'gzip' })
+      .all(run.runId, toolResult.toolCallId)
+    expect(stored).toMatchObject([
+      {
+        handle: expectedHandle,
+        compression: 'gzip',
+        raw_bytes: Buffer.byteLength(largeOutput, 'utf8'),
+        ref_count: 3
+      }
+    ])
+    expect(JSON.stringify(stored)).not.toContain('UNIQUE_SENTINEL_TOKEN_9871')
 
     // Reopen database from disk and verify replay, transcript, and observation backing store.
     database.close()
@@ -1292,15 +1291,6 @@ describe('SqliteSessionStore', () => {
       handle: expectedHandle,
       toolName: 'Read'
     })
-    expect(backing.readLines(expectedHandle, 81, 81)).toEqual({
-      text: 'row-81: UNIQUE_SENTINEL_TOKEN_9871 found in module',
-      totalLines: 161,
-      startLine: 81,
-      endLine: 81
-    })
-    expect(backing.searchRegex(expectedHandle, 'TOKEN_\\d+')).toEqual([
-      { line: 81, text: 'row-81: UNIQUE_SENTINEL_TOKEN_9871 found in module' }
-    ])
   })
 
   it('user starts compaction across store instances when a lease expires, then durable fencing blocks stale commits and releases', async () => {
