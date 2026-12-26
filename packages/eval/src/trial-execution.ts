@@ -329,6 +329,28 @@ function trialSessionOptions(
   }
 }
 
+// Step events belong to this prompt. The scheduled summary is billed separately.
+function measureTurn(turn: number, events: readonly AgentEvent[]) {
+  const steps = events.filter((event) => event.type === 'step_end')
+  function sum(field: 'totalTokens' | 'inputTokens'): number | null {
+    if (!steps.length) return null
+    let total = 0
+    for (const step of steps) {
+      const value = step.usage?.[field]
+      if (value === undefined || !Number.isFinite(value) || value < 0) return null
+      total += value
+    }
+    return total
+  }
+  return {
+    turn,
+    steps: steps.length,
+    continuations: events.filter((event) => event.type === 'continuation_injected').length,
+    totalTokens: sum('totalTokens'),
+    uncachedInput: sum('inputTokens')
+  }
+}
+
 function checkpointMetrics(
   checkpoint: Pick<AgentSessionCompactionResult, 'summary' | 'pinnedConstraints'>
 ) {
@@ -382,6 +404,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
   let maxStepsInTurn = 0
   let checkpoint: ReturnType<typeof checkpointMetrics> | undefined
   const compactedAfterTurns: number[] = []
+  const turnUsage: ReturnType<typeof measureTurn>[] = []
   const turnSnapshots: Record<string, string>[] = []
 
   // Duration includes session startup and disposal. Only prompts and compactions share the timeout.
@@ -408,6 +431,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
       if (result.aborted) throw controller.signal.reason ?? new Error('Eval turn aborted.')
       // Defer grading until after the timed trial. Never feed checkpoint results to the agent.
       if (scenario.cumulativeTurnTests) {
+        turnUsage.push(measureTurn(turn, result.events))
         turnSnapshots.push(await captureEditableFilesSnapshot(scenario, workspaceDir))
       }
       if (!compactTurns.has(turn)) continue
@@ -457,6 +481,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     effectiveMaxSteps,
     maxStepsInTurn,
     turnSnapshots,
+    turnUsage,
     compactedAfterTurns,
     checkpoint,
     activeSandbox,

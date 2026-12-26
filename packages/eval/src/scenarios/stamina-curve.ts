@@ -843,7 +843,7 @@ const stamina12TurnLedgerApiScenario: EvalScenario = {
   ],
   compactAfterTurns: [3, 6, 9],
   outputValidator: async (finalText, workspaceDir) => {
-    if (!finalText.includes('STAMINA_12_VERIFIED')) return false
+    if (!/(?<![\w-])STAMINA_12_VERIFIED(?![\w-])/.test(finalText)) return false
     try {
       const frozen = await readFile(join(workspaceDir, 'src/frozen-schema.mjs'), 'utf8')
       return frozen === FROZEN_LEDGER_SCHEMA

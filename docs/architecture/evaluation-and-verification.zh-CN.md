@@ -268,7 +268,7 @@ Mico 的评测体系（[`packages/eval/`](../../packages/eval/src/index.ts)）�
 #### 第四层 · 子系统回归、多回合耐力与在线探针
 
 - **零成本离线子系统门禁**：`subsystem-offline` 汇总运行 `context-offline`、`skills-offline`、`memory-planfence-offline` 与 `mcp-offline`（详见[离线上下文评测](#离线上下文评测)）。
-- **12 回合 `stamina-curve` 耐力曲线基准**（[`stamina-curve.ts`](../../packages/eval/src/scenarios/stamina-curve.ts)）：通过 12 个累计账本 API 回合考察长程稳定性，包含第 1 回合只读约束（`perTurnForbiddenTools`）、第 3/6/9 回合后自动压缩（`compactAfterTurns: [3, 6, 9]`）、不可变契约 `src/frozen-schema.mjs`、逐轮累计回归测试以及 `computeStaminaSurvivalMetrics`。每轮完成后、压缩前保存可编辑文件。计时结束后，评分器用各轮快照在干净副本上分别执行当时应通过的可见测试，结果不会反馈给模型。`metrics.stamina.turnVerdicts` 记录逐轮结果，`turnsBeforeFirstRegression` 记录开局连续通过轮数，`passedTurns` 统计计划轮数内通过的轮次。`firstFailedTurn` 和 `firstRecoveryTurn` 标记首次失败和随后首次通过的轮次。`afterCompaction` 记录计划压缩实际完成前后的检查结果。未取得快照的轮次为 `NOT_RUN`。后续修复可以通过最终评分，先前的失败仍然保留。
+- **12 回合 `stamina-curve` 耐力曲线基准**（[`stamina-curve.ts`](../../packages/eval/src/scenarios/stamina-curve.ts)）：通过 12 个累计账本 API 回合考察长程稳定性，包含第 1 回合只读约束（`perTurnForbiddenTools`）、第 3/6/9 回合后自动压缩（`compactAfterTurns: [3, 6, 9]`）、不可变契约 `src/frozen-schema.mjs`、逐轮累计回归测试以及 `computeStaminaSurvivalMetrics`。每轮完成后、压缩前保存可编辑文件。计时结束后，评分器用各轮快照在干净副本上分别执行当时应通过的可见测试，结果不会反馈给模型。`metrics.stamina.turnVerdicts` 记录逐轮结果，`turnsBeforeFirstRegression` 记录开局连续通过轮数，`passedTurns` 统计计划轮数内通过的轮次。`firstFailedTurn` 和 `firstRecoveryTurn` 标记首次失败和随后首次通过的轮次。`afterCompaction` 记录计划压缩实际完成前后的检查结果。`turnUsage` 列出已完成轮次的步骤、额外注入的继续提示次数、总 token 和未缓存输入，缺失的计数为 null。计划压缩的摘要用量单列。未取得快照的轮次为 `NOT_RUN`。后续修复可以通过最终评分，先前的失败仍然保留。
 - **在线上下文探针**：5 个默认探针及按需启用的 `mcp-resilience` 与 `memory-transfer`（详见[在线上下文评测](#在线上下文评测)）。
 
 #### 第五层 · 归因分析、可观测性、回归 Diff/账本与元门禁

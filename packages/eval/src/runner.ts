@@ -559,6 +559,7 @@ async function scoreTrial(
   const recovery = firstFailure < 0 ? -1 : (turnVerdicts?.indexOf('PASS', firstFailure + 1) ?? -1)
   const stamina = turnVerdicts && {
     turnVerdicts,
+    turnUsage: run.turnUsage,
     firstFailedTurn: firstFailure < 0 ? null : firstFailure + 1,
     firstRecoveryTurn: recovery < 0 ? null : recovery + 1,
     afterCompaction: run.compactedAfterTurns
@@ -1485,6 +1486,19 @@ function formatPairedEvalMarkdown(report: PairedEvalReport): string {
         `- **${trial.armId}** · ${trial.scenarioId} · repeat ${trial.repeatIndex + 1} · ${stamina.passedTurns}/${stamina.totalTurns} passed · uninterrupted prefix ${stamina.turnsBeforeFirstRegression} · ${stamina.turnVerdicts.join(' → ')}`,
         `  - First failure ${stamina.firstFailedTurn ?? 'n/a'} · first recovery ${stamina.firstRecoveryTurn ?? 'n/a'} · after scheduled compaction ${cuts?.join(', ') || 'n/a'}`
       )
+      if (stamina.turnUsage?.length) {
+        lines.push(
+          '',
+          '| Turn | Verdict | Steps | Continuations | Prompt run tokens | Uncached input |',
+          '| ---: | --- | ---: | ---: | ---: | ---: |'
+        )
+        for (const row of stamina.turnUsage) {
+          lines.push(
+            `| ${row.turn} | ${stamina.turnVerdicts[row.turn - 1]} | ${row.steps} | ${row.continuations} | ${row.totalTokens ?? 'n/a'} | ${row.uncachedInput ?? 'n/a'} |`
+          )
+        }
+        lines.push('')
+      }
     }
   }
 

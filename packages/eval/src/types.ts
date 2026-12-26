@@ -234,6 +234,14 @@ interface EvalTrialMetrics {
   readonly maxStepsInTurn?: number
   readonly effectiveMaxSteps?: number
   readonly stamina?: StaminaSurvivalMetrics & {
+    /** Completed prompts only. A missing step counter makes its turn total unknown. */
+    readonly turnUsage: readonly {
+      readonly turn: number
+      readonly steps: number
+      readonly continuations: number
+      readonly totalTokens: number | null
+      readonly uncachedInput: number | null
+    }[]
     readonly turnVerdicts: readonly (EvalTriStateVerdict | 'NOT_RUN')[]
     readonly firstFailedTurn: number | null
     readonly firstRecoveryTurn: number | null

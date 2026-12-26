@@ -388,8 +388,12 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
       defaultMaxSteps: 5,
       provider: createFauxChatProvider({
         responses: [
-          fauxResponse('Audited.'),
-          fauxResponse('Ledger contract audited. Implement accounts next.'),
+          fauxResponse('Audited.', {
+            usage: { inputTokens: 39, outputTokens: 3, totalTokens: 42 }
+          }),
+          fauxResponse('Ledger contract audited. Implement accounts next.', {
+            usage: { inputTokens: 50, outputTokens: 6, totalTokens: 56 }
+          }),
           fauxResponse('No changes yet.'),
           fauxResponse([
             fauxToolCall(
@@ -407,6 +411,18 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
       })
     })
     expect(trial.passed).toBe(true)
+    expect(trial.metrics.stamina?.turnUsage[0]).toMatchObject({
+      turn: 1,
+      steps: 1,
+      totalTokens: 42,
+      uncachedInput: 39,
+      continuations: 0
+    })
+    expect(trial.metrics.stamina?.turnUsage[2]).toMatchObject({
+      turn: 3,
+      steps: 2,
+      totalTokens: null
+    })
     expect(trial.metrics.stamina).toMatchObject({
       totalTurns: 12,
       passedTurns: 11,
@@ -432,6 +448,7 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
       })
     })
     expect(trial.failureCategory).toBe('provider_error')
+    expect(trial.metrics.stamina?.turnUsage).toHaveLength(1)
     expect(trial.metrics.stamina).toMatchObject({
       totalTurns: 12,
       passedTurns: 1,
@@ -492,6 +509,9 @@ describe('stamina-curve eval suite', { timeout: 20_000 }, () => {
       expect(
         await scenario.outputValidator?.('All 12 turns verified without marker.', workspaceDir)
       ).toBe(false)
+      expect(await scenario.outputValidator?.('STAMINA_12_VERIFIED_LATER', workspaceDir)).toBe(
+        false
+      )
 
       await writeFile(join(workspaceDir, 'src/frozen-schema.mjs'), '// tampered\n', 'utf8')
       expect(await scenario.outputValidator?.('STAMINA_12_VERIFIED', workspaceDir)).toBe(false)
