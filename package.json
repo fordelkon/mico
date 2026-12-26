@@ -105,7 +105,7 @@
     "streamdown": "2.8.3",
     "tailwindcss": "^4.3.5",
     "thinking-orbs": "^0.3.2",
-    "tla": "0.0.22",
+    "tla": "3.0.0",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
