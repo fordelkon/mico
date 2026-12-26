@@ -8,6 +8,7 @@ import { planContextMatrix, planContextRetries, runContextMatrix } from './conte
 import { runContextOffline } from './context-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
+import { summarizeNegativeControls } from './negative-control.mjs'
 import { buildPairedArms, PAIRED_SUITES } from './paired-arms.mjs'
 import { createObservedProvider } from './request-evidence.mjs'
 import { runSkillsOffline } from './skills-offline.mjs'
@@ -601,15 +602,27 @@ async function main() {
     const scenarios = selectSuiteScenarios(evalMod, args.suite, args.scenarios)
 
     if (args.suite === 'negative-control') {
-      let failures = 0
+      const report = { selected: scenarios.map((scenario) => scenario.id), results: [] }
       for (const scenario of scenarios) {
-        const res = await evalMod.verifyScenarioNegativeControl(scenario)
+        const { failedAsExpected, grading } = await evalMod.verifyScenarioNegativeControl(scenario)
+        const { visiblePassed, hiddenPassed } = grading
+        report.results.push({ id: scenario.id, failedAsExpected, visiblePassed, hiddenPassed })
         console.log(
-          `${res.failedAsExpected ? 'PASS(neg)' : 'FAIL(neg)'} ${scenario.id} visible=${res.grading.visiblePassed} hidden=${res.grading.hiddenPassed}`
+          `${failedAsExpected ? 'PASS(neg)' : 'FAIL(neg)'} ${scenario.id} visible=${visiblePassed} hidden=${hiddenPassed}`
         )
-        if (!res.failedAsExpected) failures += 1
       }
-      if (failures > 0) process.exitCode = 1
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'negative-control.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      const { passed, total, ok } = summarizeNegativeControls(report)
+      if (!ok) {
+        console.error(`Negative controls failed (${passed}/${total} passed).`)
+        process.exitCode = 1
+      }
       return
     }
 

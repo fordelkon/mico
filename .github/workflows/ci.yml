@@ -222,6 +222,9 @@ jobs:
       - name: Test with coverage
         shell: bash
         run: ${{ matrix.command }}
+      - name: Check memory search latency without coverage instrumentation
+        if: matrix.project == 'app'
+        run: pnpm exec vitest bench --run src/main/ai/memory/memories.bench.ts
       - name: Summarize coverage
         if: ${{ !cancelled() }}
         shell: bash
@@ -327,13 +330,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          neg_log="$(mktemp)"
-          trap 'rm -f "$neg_log"' EXIT
           pnpm eval --suite subsystem-offline --out-dir eval-out >/dev/null
           neg_status=0
-          pnpm eval --suite negative-control | tee "$neg_log" || neg_status=$?
-          NEG_LOG="$neg_log" node -e '
+          pnpm eval --suite negative-control --out-dir eval-out || neg_status=$?
+          NEG_STATUS="$neg_status" node -e '
             const fs = require("node:fs");
+            const { summarizeNegativeControls } = require("./scripts/eval/negative-control.mjs");
             const summaryFile = process.env.GITHUB_STEP_SUMMARY;
             const lines = ["", "## Offline Evals", ""];
             if (fs.existsSync("eval-out/subsystem-offline.json")) {
@@ -353,22 +355,23 @@ jobs:
                 "| MCP offline (300 tools) | Recall@5 " + pct(mcp300?.recallAt5) + ", schema compression " + comp + ", secret leaks " + (r.mcp?.chaosFirewall?.presenterSecretLeakCount ?? "n/a") + " | PASS |"
               );
             }
-            const negText = fs.existsSync(process.env.NEG_LOG) ? fs.readFileSync(process.env.NEG_LOG, "utf8") : "";
-            const negPassed = (negText.match(/^PASS\(neg\)/gm) ?? []).length;
-            const negFailed = (negText.match(/^FAIL\(neg\)/gm) ?? []).length;
-            const negTotal = negPassed + negFailed;
+            const reportPath = "eval-out/negative-control.json";
+            const { passed, total, ok } = fs.existsSync(reportPath)
+              ? summarizeNegativeControls(JSON.parse(fs.readFileSync(reportPath, "utf8")))
+              : { passed: 0, total: 0, ok: false };
+            const success = process.env.NEG_STATUS === "0" && ok;
             if (lines.length === 3) {
               lines.push("| Suite | Key Metrics | Status |", "| --- | --- | --- |");
             }
             lines.push(
-              "| Negative controls | " + negPassed + "/" + negTotal + " passed | " + (negFailed === 0 && negTotal > 0 ? "PASS" : "FAIL") + " |",
+              "| Negative controls | " + passed + "/" + total + " passed | " + (success ? "PASS" : "FAIL") + " |",
               ""
             );
             const out = lines.join("\n");
             console.log(out);
             if (summaryFile) fs.appendFileSync(summaryFile, out, "utf8");
+            if (!success) process.exitCode = 1;
           '
-          exit "$neg_status"
       - name: Upload eval reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

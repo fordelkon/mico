@@ -18,7 +18,7 @@
 
 ## 变更范围与必需检查
 
-[范围选择器](../.github/actions/select-scope/action.yml)优先对比拉取请求合并提交与其第一个父提交，必要时回退到基准提交比较。推送使用变更前后的提交。所有改动路径的检查范围取并集。
+[范围选择器](../.github/actions/select-scope/action.yml)优先对比拉取请求合并提交与其第一个父提交，必要时回退到基准提交比较。推送使用变更前后的提交。所有改动路径的检查范围取并集。 重命名同时检查原路径与新路径。
 
 | 变更路径 | 选中的检查 |
 | --- | --- |
@@ -38,7 +38,7 @@
 - **Workflow checks** 先核验固定版本 `actionlint` 压缩包的校验和，再检查工作流。**Dependency review** 对高危及以上问题报错。[Dependabot](../.github/dependabot.yml) 每周检查 npm 和 GitHub Actions，npm 更新有三天冷却期。
 - **Lint & format** 执行 `pnpm format:check` 和 `pnpm test:lint`。**Typecheck** 执行 `pnpm typecheck`。
 - **Tests** 有五个覆盖率任务，分别为应用、agent-core、coding-agent、UI 和 providers。[根 Vitest 配置](../vitest.config.mts)已将 protocol 和 eval 纳入应用任务。本地 `pnpm test:coverage` 还会为这两个包生成独立报告。详见[覆盖率门禁](testing.zh-CN.md#覆盖率门禁)。UI 任务还会使用 Chromium 测试 Storybook。
-- **Formal & offline evals** 执行 `harness-lint`。若涉及代码改动，还会运行 [TLA+ 验证](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)、`subsystem-offline` 与 `negative-control`。
+- **Formal & offline evals** 执行 `harness-lint`。若涉及代码改动，还会运行 [TLA+ 验证](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)、`subsystem-offline` 与 `negative-control`。 CLI 和 CI 都要求负控选择非空且每个选中场景恰好通过一次。结果见 `eval-out/negative-control.json`。
 - **E2E** 在选中代码检查且未跳过端到端测试时，在 `windows-latest` 与 `macos-latest` 上打包应用并运行 `pnpm test:e2e --project=electron`。CI 对覆盖率报告、已有评测报告及 UI 或 Electron 失败证据保留七天。
 
 ### 手动 Provider 检查

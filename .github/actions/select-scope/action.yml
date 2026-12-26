@@ -33,11 +33,15 @@ runs:
           diff_file="$(mktemp)"
           trap 'rm -f "$diff_file"' EXIT
           has_diff=false
-          if [[ "$EVENT" == "pull_request" ]] && git rev-parse --verify HEAD^1 >/dev/null 2>&1 && git rev-parse --verify HEAD^2 >/dev/null 2>&1 && git diff --name-only -z HEAD^1 HEAD > "$diff_file"; then
+          # A move across scopes must select checks for both the removed and added paths.
+          changed_paths() {
+            git diff --no-renames --name-only -z "$@" > "$diff_file"
+          }
+          if [[ "$EVENT" == "pull_request" ]] && git rev-parse --verify HEAD^1 >/dev/null 2>&1 && git rev-parse --verify HEAD^2 >/dev/null 2>&1 && changed_paths HEAD^1 HEAD; then
             has_diff=true
-          elif [[ "$EVENT" == "pull_request" && "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "${BASE}^{commit}" 2>/dev/null && git diff --name-only -z "${BASE}...${HEAD}" > "$diff_file"; then
+          elif [[ "$EVENT" == "pull_request" && "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "${BASE}^{commit}" 2>/dev/null && changed_paths "${BASE}...${HEAD}"; then
             has_diff=true
-          elif [[ "$EVENT" == "push" && "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "${BASE}^{commit}" 2>/dev/null && git diff --name-only -z "$BASE" "$HEAD" > "$diff_file"; then
+          elif [[ "$EVENT" == "push" && "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "${BASE}^{commit}" 2>/dev/null && changed_paths "$BASE" "$HEAD"; then
             has_diff=true
           fi
           if [[ "$has_diff" == "true" ]]; then

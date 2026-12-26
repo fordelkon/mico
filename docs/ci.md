@@ -18,7 +18,7 @@ Keep reusable CI read-only so Release can call it with the same permissions. Put
 
 ## Change selection and required checks
 
-[Scope selection](../.github/actions/select-scope/action.yml) compares a PR merge against its first parent when available, with a base comparison as fallback. Pushes use the previous and current commits. Scopes accumulate across changed paths.
+[Scope selection](../.github/actions/select-scope/action.yml) compares a PR merge against its first parent when available, with a base comparison as fallback. Pushes use the previous and current commits. Scopes accumulate across changed paths. Renames contribute both the old and new paths.
 
 | Changed paths | Checks selected |
 | --- | --- |
@@ -38,7 +38,7 @@ Require the **CI** aggregate job in branch protection and merge queue rules. It 
 - **Workflow checks** verifies the pinned `actionlint` archive checksum before checking workflows. **Dependency review** fails at high severity. [Dependabot](../.github/dependabot.yml) checks npm and GitHub Actions weekly with a three-day npm cooldown.
 - **Lint & format** runs `pnpm format:check` and `pnpm test:lint`. **Typecheck** runs `pnpm typecheck`.
 - **Tests** runs five coverage jobs for app, agent-core, coding-agent, UI and providers. [Root Vitest](../vitest.config.mts) includes protocol and eval in the app run. Local `pnpm test:coverage` also generates individual reports for those two packages. See [coverage scopes](testing.md#coverage-gate). The UI job also runs Chromium against Storybook.
-- **Formal & offline evals** runs `harness-lint`. For code changes it also runs [TLA+ verification](architecture/evaluation-and-verification.md#formal-verification-tla), `subsystem-offline` and `negative-control`.
+- **Formal & offline evals** runs `harness-lint`. For code changes it also runs [TLA+ verification](architecture/evaluation-and-verification.md#formal-verification-tla), `subsystem-offline` and `negative-control`. The CLI and CI require a nonempty selection and exactly one passing negative control per selected scenario. See `eval-out/negative-control.json`.
 - **E2E** bundles and runs `pnpm test:e2e --project=electron` on `windows-latest` and `macos-latest` when code checks are enabled and E2E is not skipped. CI retains coverage reports, available eval reports and UI or Electron failure evidence for seven days.
 
 ### Manual provider checks

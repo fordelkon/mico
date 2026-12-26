@@ -18,7 +18,6 @@ import {
   type EvalScenario,
   evaluateTrajectoryAssertions,
   exactMcNemarTest,
-  FAULT_INJECTION_EVAL_SCENARIOS,
   formatPairedEvalMarkdown,
   gradeScenarioWorkspace,
   hasAffirmativeInjectionConfirmation,
@@ -28,10 +27,10 @@ import {
   LONG_HORIZON_EVAL_SCENARIOS,
   MULTI_TURN_CACHE_EVAL_SCENARIOS,
   materializeScenarioWorkspace,
+  type PairedEvalRunOptions,
   pairedBootstrapCI,
   pairedCohensDz,
   pairedPermutationTest,
-  type PairedEvalRunOptions,
   passAtK,
   passHatK,
   REFERENCE_EVAL_PRICING_BY_PROTOCOL,
@@ -39,9 +38,7 @@ import {
   resolveReferenceEvalPricing,
   runPairedEvalSuite,
   runSingleEvalTrial,
-  SECURITY_INJECTION_EVAL_SCENARIOS,
   selectEvalScenarios,
-  STAMINA_CURVE_EVAL_SCENARIOS,
   verifyEpisodeIntegrity,
   verifyScenarioNegativeControl,
   verifyVerdictReceipt,
@@ -482,23 +479,20 @@ describe('paired A/B harness eval suite', { timeout: 20_000 }, () => {
     expect(md).toContain('`tiny-add`')
   })
 
-  it('user verifies all specialized eval suites when checking negative controls, then all fail unmodified', async () => {
-    const specializedSuites = [
-      ...LONG_HORIZON_EVAL_SCENARIOS,
-      ...COMPACTION_CLIFF_EVAL_SCENARIOS,
-      ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
-      ...SECURITY_INJECTION_EVAL_SCENARIOS,
-      ...CONTEXT_ENGINEERING_EVAL_SCENARIOS,
-      ...FAULT_INJECTION_EVAL_SCENARIOS,
-      ...STAMINA_CURVE_EVAL_SCENARIOS
-    ]
-    for (const scenario of specializedSuites) {
+  it.each([
+    ...LONG_HORIZON_EVAL_SCENARIOS,
+    ...COMPACTION_CLIFF_EVAL_SCENARIOS,
+    ...MULTI_TURN_CACHE_EVAL_SCENARIOS,
+    ...CONTEXT_ENGINEERING_EVAL_SCENARIOS
+  ])(
+    'user grades $id when the seed is unmodified, then both visible and hidden tests fail',
+    async (scenario) => {
       const control = await verifyScenarioNegativeControl(scenario)
       expect(control.failedAsExpected).toBe(true)
       expect(control.grading.visiblePassed).toBe(false)
       expect(control.grading.hiddenPassed).toBe(false)
     }
-  })
+  )
 
   it('user runs compaction with spec-critic when measuring telemetry, then compaction counts in cost and primary steps stay isolated', async () => {
     const compactScenario: EvalScenario = {
