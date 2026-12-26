@@ -15,6 +15,7 @@ import {
   InputGroupButton,
   InputGroupInput
 } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import type { SkillSettings } from '@shared/ipc/schemas/skill-settings'
 import {
   AlertTriangle,
@@ -156,7 +157,7 @@ function SkillCatalogSection({
                   onQueryChange('')
                 }
               }}
-              placeholder="Search skills by name, tag, domain, or source… (/ or ⌘F)"
+              placeholder={`Search skills by name, tag, domain, or source… (/ or ${isMacPlatform() ? '⌘F' : 'Ctrl+F'})`}
               ref={searchInputRef}
               value={query}
             />

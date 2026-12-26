@@ -9,9 +9,13 @@ import { projectOptions } from '../workspaces/project-options'
 const TEST_TOOL_PRESETS = ['Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob', 'CallMcpTool'] as const
 
 function HookTester({
+  disabled,
+  onEdit,
   rules,
   projects
 }: {
+  disabled: boolean
+  onEdit: (rule: HookRule) => void
   rules: readonly HookRule[]
   projects: readonly WorkspaceProject[]
 }): React.JSX.Element {
@@ -163,7 +167,15 @@ function HookTester({
                     >
                       {rule.action === 'block' ? 'Block' : 'Ask'}
                     </Badge>
-                    <span className="font-medium text-text-primary">{rule.name}</span>
+                    <button
+                      aria-label={`Edit matching rule ${rule.name}`}
+                      className="cursor-pointer rounded-sm font-medium text-text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+                      disabled={disabled}
+                      onClick={() => onEdit(rule)}
+                      type="button"
+                    >
+                      {rule.name}
+                    </button>
                     {rule.reason ? (
                       <span className="text-text-tertiary">— {rule.reason}</span>
                     ) : null}

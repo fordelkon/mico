@@ -368,6 +368,7 @@ function SecretsSettings(): React.JSX.Element {
                 </ul>
               </SettingsAlert>
             ) : null}
+            {dialogError ? <SettingsAlert>{dialogError}</SettingsAlert> : null}
             <AlertDialogFooter>
               <AlertDialogCancel disabled={busy} ink={false}>
                 Cancel

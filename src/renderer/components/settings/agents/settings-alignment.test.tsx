@@ -11,12 +11,16 @@ import type {
 } from '@shared/ipc/contracts'
 import { type Preferences, PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import type { ScheduledTaskView } from '@shared/ipc/schemas/tasks'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GeneralSettings } from '../general/general-settings'
+import { GitSettings } from '../more/git-settings'
+import { HooksSettings } from '../more/hooks-settings'
 import { TasksSettings } from '../more/tasks-settings'
 import { AgentsSettings } from './agents-settings'
 import { PermissionsSettings } from './permissions-settings'
+import { PermissionsGrantsSection } from './permissions-grants-section'
 
 function createPreferencesFake(initial?: Partial<Preferences>) {
   let state = PreferencesSchema.parse({
@@ -407,7 +411,62 @@ describe('Settings alignment UI', () => {
     expect(await screen.findByText(/No active approval grants/)).toBeVisible()
   })
 
-  it('user blurs extra system instructions when editing Agents, then the dirty draft auto-saves', async () => {
+  it('user opens approvals when loading fails, then a reload confirms the empty list', async () => {
+    const listGrants = vi
+      .fn<ApprovalsAPI['listGrants']>()
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValueOnce([])
+    stubWindowApi({ approvals: { listGrants } })
+    render(<PermissionsGrantsSection />)
+    expect(await screen.findByText(/Could not load approval grants/)).toBeVisible()
+    expect(screen.queryByText('No active approval grants.')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Reload approvals' }))
+    expect(await screen.findByText('No active approval grants.')).toBeVisible()
+  })
+
+  it('user tabs to Discard when editing title instructions, then keyboard activation cancels the draft', async () => {
+    const user = userEvent.setup()
+    const { preferences } = createPreferencesFake()
+    stubWindowApi({
+      preferences,
+      providers: { getLibrary: async () => createProviderLibraryFixture() },
+      windowControls: { onProviderDraftFlush: () => () => undefined }
+    })
+    render(
+      <ProviderLibraryProvider>
+        <GeneralSettings />
+      </ProviderLibraryProvider>
+    )
+    await user.click(await screen.findByRole('button', { name: /Title instructions/ }))
+    const text = screen.getByRole('textbox', { name: 'Title instructions' })
+    await user.type(text, 'Draft')
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(text).toHaveValue('')
+    expect(preferences.update).not.toHaveBeenCalled()
+  })
+
+  it('user tabs between Git fields when editing, then both changes can still be discarded', async () => {
+    const user = userEvent.setup()
+    const { preferences } = createPreferencesFake()
+    stubWindowApi({ preferences, workspaces: { list: async () => [] } })
+    render(<GitSettings />)
+    const language = await screen.findByLabelText('Language')
+    await user.type(language, 'English')
+    await user.tab()
+    const template = screen.getByLabelText('Commit template or instructions')
+    expect(template).toHaveFocus()
+    await user.keyboard('Draft')
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Discard changes' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(language).toHaveValue('')
+    expect(template).toHaveValue('')
+    expect(preferences.update).not.toHaveBeenCalled()
+  })
+
+  it('user leaves the instruction group when editing Agents, then only the retained draft auto-saves', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()
     stubWindowApi({ preferences })
@@ -418,34 +477,125 @@ describe('Settings alignment UI', () => {
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
 
     const extraInstructions = screen.getByLabelText('Extra system instructions')
+    await user.type(extraInstructions, 'Temporary')
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(preferences.update).not.toHaveBeenCalled()
     await user.type(extraInstructions, 'Always explain trade-offs.')
+    await user.tab()
+    await user.tab()
     await user.tab()
 
     expect(getState().agents.appendSystemPrompt).toBe('Always explain trade-offs.')
     expect(await screen.findByText('Instructions saved.')).toBeVisible()
   })
 
+  it('user tests a command when the matching rule is collapsed, then opens that rule without losing the sample', async () => {
+    const user = userEvent.setup()
+    const hooks = Array.from({ length: 11 }, (_, index) => ({
+      id: crypto.randomUUID(),
+      name: `Check ${index + 1}`,
+      tool: 'Bash',
+      field: 'command',
+      contains: `action-${index + 1}.`,
+      enabled: true,
+      projectId: null,
+      action: 'ask',
+      reason: ''
+    }))
+    const { preferences } = createPreferencesFake(
+      PreferencesSchema.parse({
+        desktop: {},
+        workspace: {},
+        skills: {},
+        agents: { hooks }
+      })
+    )
+    stubWindowApi({ preferences, workspaces: { list: async () => [] } })
+    render(<HooksSettings />)
+    const sample = await screen.findByLabelText('Command (optional)')
+    await user.type(sample, 'action-11.')
+    await user.click(screen.getByRole('button', { name: 'Edit matching rule Check 11' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit hook rule' }))
+    expect(dialog.getByLabelText('Name')).toHaveValue('Check 11')
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(sample).toHaveValue('action-11.')
+    expect(preferences.update).not.toHaveBeenCalled()
+  })
+
+  const task: ScheduledTaskView = {
+    id: '00000000-0000-4000-8000-000000000042',
+    title: 'Nightly audit',
+    prompt: 'Check dependencies',
+    cadence: 'daily',
+    time: '09:00',
+    dayOfWeek: 1,
+    projectId: null,
+    notes: '',
+    mode: 'run-readonly',
+    enabled: true,
+    createdAt: 1000,
+    updatedAt: 1000,
+    lastRunAt: 2000,
+    lastRunStatus: 'completed',
+    lastSessionId: 'session-audit-1',
+    lastError: null,
+    nextRunAt: Date.now() + 3_600_000
+  }
+  it('user sends a reminder when another task is running, then the background run stays visible', async () => {
+    const user = userEvent.setup()
+    const other = { ...task, id: crypto.randomUUID(), title: 'Another check' }
+    const reminder = {
+      ...task,
+      id: crypto.randomUUID(),
+      title: 'Reminder',
+      mode: 'remind' as const
+    }
+    const tasks = [task, other, reminder]
+    const running = Promise.withResolvers<Awaited<ReturnType<TasksAPI['manage']>>>()
+    const manage = vi
+      .fn<TasksAPI['manage']>()
+      .mockResolvedValueOnce({ tasks })
+      .mockReturnValueOnce(running.promise)
+      .mockResolvedValueOnce({ tasks: [task, other, { ...reminder, lastRunStatus: 'reminded' }] })
+    stubWindowApi({ tasks: { manage }, workspaces: { list: async () => [] } })
+    render(<TasksSettings />)
+    const [first, second, notify] = await screen.findAllByRole('button', { name: 'Run now' })
+    await user.click(first)
+    expect(second).toBeDisabled()
+    expect(notify).toBeEnabled()
+    await user.click(notify)
+    expect(first).toHaveTextContent('Running')
+    expect(second).toBeDisabled()
+    await act(async () => running.resolve({ tasks }))
+    expect(first).toBeEnabled()
+    expect(second).toBeEnabled()
+  })
+
+  it('user reopens tasks when a scheduled run ends mid-load, then stale results cannot block the next run', async () => {
+    const listed = Promise.withResolvers<Awaited<ReturnType<TasksAPI['manage']>>>()
+    const onRunningChanged = vi.fn<TasksAPI['onRunningChanged']>(() => () => undefined)
+    stubWindowApi({
+      tasks: { manage: () => listed.promise, onRunningChanged },
+      workspaces: { list: async () => [] }
+    })
+    render(<TasksSettings />)
+    const notify = onRunningChanged.mock.calls.at(-1)?.[0]
+    if (!notify) throw new Error('No task listener')
+    await act(async () => {
+      notify(null)
+      listed.resolve({ runningTaskId: task.id, tasks: [task] })
+    })
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled()
+    act(() => notify(task.id))
+    expect(screen.getByRole('button', { name: /Running/ })).toBeDisabled()
+    act(() => notify(null))
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled()
+  })
+
   it('user triggers a host scheduled task when viewing Tasks settings, then run-now and Open chat work', async () => {
     const user = userEvent.setup()
-    const task: ScheduledTaskView = {
-      id: '00000000-0000-4000-8000-000000000042',
-      title: 'Nightly audit',
-      prompt: 'Check dependencies',
-      cadence: 'daily',
-      time: '09:00',
-      dayOfWeek: 1,
-      projectId: null,
-      notes: '',
-      mode: 'run-readonly',
-      enabled: true,
-      createdAt: 1000,
-      updatedAt: 1000,
-      lastRunAt: 2000,
-      lastRunStatus: 'completed',
-      lastSessionId: 'session-audit-1',
-      lastError: null,
-      nextRunAt: Date.now() + 3_600_000
-    }
     const tasksManage = vi.fn<TasksAPI['manage']>(async () => ({ tasks: [task] }))
     const workspacesList = vi.fn<WorkspacesAPI['list']>(async () => [
       { id: 'default', name: 'Default', rootPath: '/ws', isDefault: true, available: true }

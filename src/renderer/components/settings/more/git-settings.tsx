@@ -223,122 +223,122 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
             />
           }
           anchorId="settings-git-commits"
-          contentClassName={settingsRowListClass}
           description="Guide drafted commit messages without modifying your Git configuration."
           padded={false}
           title="Commit messages"
         >
-          {projectId ? (
-            <SettingsRow
-              help="Inherit commit format, language, and instructions from global settings."
-              htmlFor="inherit-git"
-              title="Use global preferences"
-            >
-              <Toggle
-                aria-label="Use global preferences"
-                checked={inherited}
-                disabled={saving}
-                id="inherit-git"
-                ink={false}
-                onCheckedChange={(next) => edit(next ? null : (current ?? settings))}
-              />
-            </SettingsRow>
-          ) : null}
-          <fieldset
-            className="flex min-w-0 flex-col gap-5 disabled:opacity-60"
-            disabled={inherited || saving}
+          <div
+            className={settingsRowListClass}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) void save()
+            }}
           >
-            <SettingsRow title="Commit format">
-              <SettingsSegmentedControl
-                aria-label="Commit format"
-                disabled={inherited || saving}
-                onValueChange={(format) => edit({ ...settings, format })}
-                options={formats}
-                value={settings.format}
-              />
-            </SettingsRow>
-            <SettingsRow
-              help="Leave blank to match the repository's existing history."
-              htmlFor="commit-language"
-              title="Language"
-            >
-              <Input
-                className="w-56 max-w-full"
-                id="commit-language"
-                ink={false}
-                maxLength={64}
-                onBlur={() => {
-                  void save()
-                }}
-                onChange={(event) => edit({ ...settings, language: event.target.value })}
-                placeholder="Follow repository"
-                value={settings.language}
-              />
-            </SettingsRow>
-            <div className="px-4">
-              <Field>
-                <FieldLabel htmlFor="commit-instructions">
-                  Commit template or instructions
-                </FieldLabel>
-                <Textarea
-                  className="min-h-24 text-[13px]"
-                  id="commit-instructions"
+            {projectId ? (
+              <SettingsRow
+                help="Inherit commit format, language, and instructions from global settings."
+                htmlFor="inherit-git"
+                title="Use global preferences"
+              >
+                <Toggle
+                  aria-label="Use global preferences"
+                  checked={inherited}
+                  disabled={saving}
+                  id="inherit-git"
                   ink={false}
-                  maxLength={1024}
-                  onBlur={() => {
-                    void save()
-                  }}
-                  onChange={(event) => edit({ ...settings, instructions: event.target.value })}
-                  placeholder="Use a lowercase scope and keep the summary under 72 characters."
-                  rows={3}
-                  value={settings.instructions}
+                  onCheckedChange={(next) => edit(next ? null : (current ?? settings))}
                 />
-              </Field>
-            </div>
-          </fieldset>
-          {draft !== undefined || saved ? (
-            <div
-              className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline bg-surface-well px-4 py-3"
-              data-slot="settings-card-footer"
+              </SettingsRow>
+            ) : null}
+            <fieldset
+              className="flex min-w-0 flex-col gap-5 disabled:opacity-60"
+              disabled={inherited || saving}
             >
-              {saved ? (
-                <span
-                  className="mr-auto inline-flex items-center gap-1.5 text-xs text-success"
-                  role="status"
-                >
-                  <Check aria-hidden="true" className="size-3.5" />
-                  Preferences saved.
-                </span>
-              ) : (
-                <span className="mr-auto text-xs text-text-tertiary">Unsaved changes</span>
-              )}
-              {draft !== undefined ? (
-                <>
-                  <Button
-                    disabled={saving}
+              <SettingsRow title="Commit format">
+                <SettingsSegmentedControl
+                  aria-label="Commit format"
+                  disabled={inherited || saving}
+                  onValueChange={(format) => edit({ ...settings, format })}
+                  options={formats}
+                  value={settings.format}
+                />
+              </SettingsRow>
+              <SettingsRow
+                help="Leave blank to match the repository's existing history."
+                htmlFor="commit-language"
+                title="Language"
+              >
+                <Input
+                  className="w-56 max-w-full"
+                  id="commit-language"
+                  ink={false}
+                  maxLength={64}
+                  onChange={(event) => edit({ ...settings, language: event.target.value })}
+                  placeholder="Follow repository"
+                  value={settings.language}
+                />
+              </SettingsRow>
+              <div className="px-4">
+                <Field>
+                  <FieldLabel htmlFor="commit-instructions">
+                    Commit template or instructions
+                  </FieldLabel>
+                  <Textarea
+                    className="min-h-24 text-[13px]"
+                    id="commit-instructions"
                     ink={false}
-                    onClick={discard}
-                    onMouseDown={(event) => event.preventDefault()}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
+                    maxLength={1024}
+                    onChange={(event) => edit({ ...settings, instructions: event.target.value })}
+                    placeholder="Use a lowercase scope and keep the summary under 72 characters."
+                    rows={3}
+                    value={settings.instructions}
+                  />
+                </Field>
+              </div>
+            </fieldset>
+            {draft !== undefined || saved ? (
+              <div
+                className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline bg-surface-well px-4 py-3"
+                data-slot="settings-card-footer"
+              >
+                {saved ? (
+                  <span
+                    className="mr-auto inline-flex items-center gap-1.5 text-xs text-success"
+                    role="status"
                   >
-                    Discard changes
-                  </Button>
-                  <Button
-                    disabled={saving}
-                    ink={true}
-                    onClick={() => void save()}
-                    onMouseDown={(event) => event.preventDefault()}
-                    size="sm"
-                    type="button"
-                  >
-                    Save preferences
-                  </Button>
-                </>
-              ) : null}
-            </div>
-          ) : null}
+                    <Check aria-hidden="true" className="size-3.5" />
+                    Preferences saved.
+                  </span>
+                ) : (
+                  <span className="mr-auto text-xs text-text-tertiary">Unsaved changes</span>
+                )}
+                {draft !== undefined ? (
+                  <>
+                    <Button
+                      disabled={saving}
+                      ink={false}
+                      onClick={discard}
+                      onMouseDown={(event) => event.preventDefault()}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Discard changes
+                    </Button>
+                    <Button
+                      disabled={saving}
+                      ink={true}
+                      onClick={() => void save()}
+                      onMouseDown={(event) => event.preventDefault()}
+                      size="sm"
+                      type="button"
+                    >
+                      Save preferences
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </SettingsSectionCard>
       ) : null}
       <WorktreeCommand />

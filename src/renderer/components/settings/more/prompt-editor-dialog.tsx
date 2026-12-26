@@ -57,6 +57,7 @@ function PromptEditorDialog({
   const [content, setContent] = React.useState(draft.content)
   const [projectId, setProjectId] = React.useState<string | null>(draft.projectId)
   const [submitted, setSubmitted] = React.useState(false)
+  const [insertError, setInsertError] = React.useState('')
 
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null)
   const selectionRef = React.useRef<{ start: number; end: number } | null>(null)
@@ -108,8 +109,15 @@ function PromptEditorDialog({
       nextCaret = nextContent.length
     }
 
-    if (nextContent.length > MAX_CONTENT_LENGTH) return
+    const excess = nextContent.length - MAX_CONTENT_LENGTH
+    if (excess > 0) {
+      setInsertError(
+        `Select or remove ${excess} more ${excess === 1 ? 'character' : 'characters'} to make room for ${token}.`
+      )
+      return
+    }
 
+    setInsertError('')
     setContent(nextContent)
     selectionRef.current = { start: nextCaret, end: nextCaret }
     requestAnimationFrame(() => {
@@ -261,6 +269,7 @@ function PromptEditorDialog({
                 ink={false}
                 maxLength={MAX_CONTENT_LENGTH}
                 onChange={(event) => {
+                  setInsertError('')
                   setContent(event.target.value)
                   recordSelection(event.target)
                 }}
@@ -294,6 +303,11 @@ function PromptEditorDialog({
                   prompt for values in a dialog when inserted from the composer.
                 </p>
 
+                {insertError ? (
+                  <p className="text-xs text-danger" role="alert">
+                    {insertError}
+                  </p>
+                ) : null}
                 {contentError ? (
                   <FieldError id="prompt-content-error" ink={false}>
                     {contentError}

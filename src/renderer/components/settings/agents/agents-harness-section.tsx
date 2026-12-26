@@ -79,6 +79,7 @@ function CodingHarnessSection({
     >
       <SettingsRow
         help="Hybrid keeps standard tools alongside sandboxed TypeScript RunCode; Code-only routes tools through RunCode for minimal prompt overhead. Requires default tool access."
+        searchHit="agents-code-mode"
         title="Code Mode"
       >
         <SettingsSegmentedControl
@@ -124,6 +125,7 @@ function CodingHarnessSection({
       <SettingsRow
         help="Require fresh test or check results after code edits before completing a turn."
         htmlFor={verifyId}
+        searchHit="agents-code-checks"
         title="Verify before finishing"
       >
         <Toggle
@@ -142,6 +144,7 @@ function CodingHarnessSection({
       </SettingsRow>
 
       <SettingsAdvancedDisclosure
+        revealFor={['agents-code-checks', 'agents-phase-thinking', 'agents-system-prompt']}
         customizedCount={advancedCount}
         onReset={handleResetAdvanced}
         resetDisabled={saving}
@@ -262,7 +265,11 @@ function CodingHarnessSection({
         ) : null}
 
         <AdvancedSubgroupHeading title="Prompt & turn budgets" />
-        <SettingsRow help="Base instruction style used on new turns." title="System prompt style">
+        <SettingsRow
+          help="Base instruction style used on new turns."
+          searchHit="agents-system-prompt"
+          title="System prompt style"
+        >
           <SettingsSegmentedControl
             aria-label="System prompt style"
             disabled={saving}
@@ -272,7 +279,12 @@ function CodingHarnessSection({
           />
         </SettingsRow>
 
-        <div className="space-y-2 px-4">
+        <div
+          className="space-y-2 px-4"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) void appendState.onCommit()
+          }}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <label className="text-[13px] font-medium text-text-primary" htmlFor={appendId}>
@@ -302,9 +314,6 @@ function CodingHarnessSection({
             id={appendId}
             ink={false}
             maxLength={MAX_APPEND_PROMPT_LENGTH}
-            onBlur={() => {
-              void appendState.onCommit()
-            }}
             onChange={(event) => appendState.onChangeText(event.target.value)}
             placeholder="Optional instructions appended to every turn…"
             value={appendState.appendText}

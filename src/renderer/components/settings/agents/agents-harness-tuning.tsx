@@ -51,6 +51,7 @@ function PhaseThinkingSubgroup({
       <SettingsRow
         help="Use deeper thinking for planning and verification, and lighter thinking while writing code."
         htmlFor={phaseThinkingId}
+        searchHit="agents-phase-thinking"
         title="Adjust thinking by phase"
       >
         <Toggle

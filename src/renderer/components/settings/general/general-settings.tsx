@@ -106,6 +106,9 @@ function GeneralSettings(): React.JSX.Element {
             <SettingsRow htmlFor="general-generate-titles" title="Auto-generate chat titles">
               <Toggle
                 aria-label="Auto-generate chat titles"
+                data-settings-hit={
+                  value.generateTitles ? 'general-titles' : 'general-title-instructions'
+                }
                 checked={value.generateTitles}
                 disabled={saving}
                 id="general-generate-titles"
@@ -148,6 +151,7 @@ function GeneralSettings(): React.JSX.Element {
                 </SettingsRow>
 
                 <SettingsAdvancedDisclosure
+                  revealFor={['general-title-instructions']}
                   title="Title instructions"
                   customizedCount={hasCustomInstructions ? 1 : 0}
                   summary={isInstructionsDirty ? 'Unsaved changes' : undefined}
@@ -159,17 +163,21 @@ function GeneralSettings(): React.JSX.Element {
                   resetDisabled={saving}
                   contentClassName="p-4"
                 >
-                  <div className="flex w-full min-w-0 flex-col gap-2">
+                  <div
+                    className="flex w-full min-w-0 flex-col gap-2"
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget))
+                        void handleSaveInstructions()
+                    }}
+                  >
                     <Textarea
                       className="min-h-20 resize-y text-xs leading-relaxed"
                       disabled={saving}
                       aria-label="Title instructions"
+                      data-settings-hit="general-title-instructions"
                       id="general-title-instructions"
                       ink={false}
                       maxLength={MAX_TITLE_INSTRUCTIONS_LENGTH}
-                      onBlur={() => {
-                        void handleSaveInstructions()
-                      }}
                       onChange={(event) => {
                         setInstructionsDraft(event.target.value)
                         setInstructionsSaved(false)

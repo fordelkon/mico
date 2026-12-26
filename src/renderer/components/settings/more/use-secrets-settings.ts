@@ -15,7 +15,7 @@ function useSecretsSettings() {
   const [showAllSecrets, setShowAllSecrets] = React.useState(false)
   const [editor, setEditor] = React.useState<SecretEditorState | null>(null)
   const [dialogError, setDialogError] = React.useState('')
-  const [removing, setRemoving] = React.useState<SecretEntry | null>(null)
+  const [removing, setRemovingEntry] = React.useState<SecretEntry | null>(null)
   const [revision, reload] = React.useReducer((value: number) => value + 1, 0)
 
   React.useEffect(() => {
@@ -48,33 +48,19 @@ function useSecretsSettings() {
   }, [])
 
   const runMutation = React.useCallback(
-    async (
-      request: SecretRequest,
-      successNotice: string,
-      target: 'page' | 'dialog'
-    ): Promise<boolean> => {
+    async (request: SecretRequest, successNotice: string): Promise<boolean> => {
       setBusy(true)
       setNotice('')
-      if (target === 'dialog') {
-        setDialogError('')
-      } else {
-        setError('')
-      }
+      setDialogError('')
       try {
         const next = await desktopApi.secrets.manage(request)
         setView(next)
         setNotice(successNotice)
         return true
       } catch (reason) {
-        const message = cleanIpcMessage(
-          reason,
-          'Could not update secrets. Check keychain access and try again.'
+        setDialogError(
+          cleanIpcMessage(reason, 'Could not update secrets. Check keychain access and try again.')
         )
-        if (target === 'dialog') {
-          setDialogError(message)
-        } else {
-          setError(message)
-        }
         return false
       } finally {
         setBusy(false)
@@ -102,8 +88,7 @@ function useSecretsSettings() {
     async (request: Extract<SecretRequest, { action: 'save' }>): Promise<void> => {
       const ok = await runMutation(
         request,
-        request.id ? `Updated secret “${request.name}”.` : `Saved secret “${request.name}”.`,
-        'dialog'
+        request.id ? `Updated secret “${request.name}”.` : `Saved secret “${request.name}”.`
       )
       if (ok) {
         setEditor(null)
@@ -113,18 +98,22 @@ function useSecretsSettings() {
     [runMutation]
   )
 
+  const setRemoving = React.useCallback((entry: SecretEntry | null): void => {
+    setDialogError('')
+    setRemovingEntry(entry)
+  }, [])
+
   const handleRemove = React.useCallback(
     async (entry: SecretEntry): Promise<void> => {
       const ok = await runMutation(
         { action: 'remove', id: entry.id },
-        `Removed secret “${entry.name}”.`,
-        'page'
+        `Removed secret “${entry.name}”.`
       )
       if (ok) {
         setRemoving(null)
       }
     },
-    [runMutation]
+    [runMutation, setRemoving]
   )
 
   return {

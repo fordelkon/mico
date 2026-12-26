@@ -377,6 +377,7 @@ describe('SkillsSettings', () => {
     expect(sourceToggle).not.toBeChecked()
 
     const search = screen.getByRole('textbox', { name: 'Search skills' })
+    expect(search).toHaveAttribute('placeholder', expect.stringContaining('Ctrl+F'))
     await user.type(search, 'missing')
     expect(screen.getByText('No matching skills')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Clear search' }))

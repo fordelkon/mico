@@ -280,7 +280,14 @@ function HooksSettings(): React.JSX.Element {
               )}
             </SettingsSectionCard>
 
-            {value.hooks.length > 0 ? <HookTester projects={projects} rules={value.hooks} /> : null}
+            {value.hooks.length > 0 ? (
+              <HookTester
+                disabled={saving}
+                onEdit={(rule) => setEditing({ rule, isExisting: true })}
+                projects={projects}
+                rules={value.hooks}
+              />
+            ) : null}
 
             {editing ? (
               <HookRuleDialog
@@ -309,6 +316,7 @@ function HooksSettings(): React.JSX.Element {
                     this rule.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
+                {error ? <SettingsAlert>{error}</SettingsAlert> : null}
                 <AlertDialogFooter>
                   <AlertDialogCancel disabled={saving} ink={false} size="sm">
                     Cancel

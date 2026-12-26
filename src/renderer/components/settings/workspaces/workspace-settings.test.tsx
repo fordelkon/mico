@@ -2,7 +2,7 @@ import { __resetPreferencesStoreForTests } from '@renderer/hooks/use-preferences
 import { resetWorkspaceStoreForTests } from '@renderer/stores'
 import type { PreferencesAPI, WorkspacesAPI } from '@shared/ipc/contracts'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -78,6 +78,26 @@ describe('WorkspaceSettings', () => {
             .mockResolvedValue({ ...projects[0], isDefault: true })
         }
       }
+    })
+  })
+
+  it('user renames a workspace when composing text, then only a confirmed valid name saves', async () => {
+    const user = userEvent.setup()
+    render(<WorkspaceSettings />)
+    await user.click(await screen.findByRole('button', { name: 'Rename Project one' }))
+    const input = screen.getByRole('textbox', { name: 'Workspace name' })
+    await user.clear(input)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Save Project one name' })).toBeDisabled()
+    fireEvent.change(input, { target: { value: ' New workspace ' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(window.api.workspaces.rename).not.toHaveBeenCalled()
+    expect(input).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(window.api.workspaces.rename).toHaveBeenCalledWith({
+      projectId: 'project-1',
+      name: 'New workspace'
     })
   })
 

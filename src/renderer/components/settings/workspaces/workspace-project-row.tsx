@@ -9,7 +9,7 @@ import {
 } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { Archive, Check, FolderOutput, Pencil, Pin, StarIcon, X } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 
 interface WorkspaceProjectRowProps {
   project: WorkspaceProject
@@ -45,12 +45,20 @@ function WorkspaceProjectRow({
   const bookmarkLabel = project.isDefault
     ? `${project.name} is the default workspace`
     : `Set ${project.name} as default`
+  const errorId = React.useId()
+  const renameError = !renameDraft.trim()
+    ? 'Enter a workspace name.'
+    : renameDraft.trim().length > 200
+      ? 'Use 200 characters or fewer.'
+      : undefined
 
   return (
     <section className="px-4 py-3.5">
       {isRenaming ? (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
+            aria-describedby={renameError ? errorId : undefined}
+            aria-invalid={Boolean(renameError)}
             aria-label="Workspace name"
             autoFocus
             className="h-8 min-w-0 flex-1"
@@ -58,14 +66,15 @@ function WorkspaceProjectRow({
             ink={false}
             onChange={(event) => onRenameDraftChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') onSaveRename(project.id)
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Enter' && !renameError) onSaveRename(project.id)
               if (event.key === 'Escape') onCancelRename()
             }}
             value={renameDraft}
           />
           <IconTooltipButton
             className="rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-            disabled={busy}
+            disabled={busy || Boolean(renameError)}
             icon={<Check aria-hidden="true" className="size-3.5" />}
             ink={false}
             label={`Save ${project.name} name`}
@@ -85,6 +94,11 @@ function WorkspaceProjectRow({
             type="button"
             variant="ghost"
           />
+          {renameError ? (
+            <p className="basis-full text-xs text-danger" id={errorId} role="alert">
+              {renameError}
+            </p>
+          ) : null}
         </div>
       ) : (
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
