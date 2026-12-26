@@ -98,3 +98,4 @@ export {
   type Tier1AuthorizationDecision
 } from './types'
 export { runWritableSubagent, type RunWritableSubagentInput } from './writable-runner'
+export { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'

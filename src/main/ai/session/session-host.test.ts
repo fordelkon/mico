@@ -2979,6 +2979,10 @@ describe('SessionHost', () => {
         appliedFiles: ['feature.ts']
       })
       expect(merged.run.state).toBe('merged')
+      await expect(
+        host.discardSubagentWorktree({ sessionId: session.id, runId: runs[0].runId })
+      ).rejects.toThrow(/worktree/i)
+      expect((await host.listSubagentRuns({ sessionId: session.id }))[0].state).toBe('merged')
       expect(await readFile(join(cwd, 'feature.ts'), 'utf8')).toBe('export const version = 2\n')
 
       // Second coder writes a secret: diff inspection redacts it and discard removes the worktree.
@@ -3017,7 +3021,7 @@ describe('SessionHost', () => {
     }
   })
 
-  it('user merges a saved worker when isolation is disabled, then verification fails and changes roll back', async () => {
+  async function createSavedWorker() {
     const cwd = await createTemporaryWorkspace('mico-host-verify-')
     const poolRootDir = await createTemporaryWorkspace('mico-host-verify-pool-')
     await writeFile(join(cwd, 'app.ts'), 'export const version = 1\n')
@@ -3078,6 +3082,16 @@ describe('SessionHost', () => {
         createdAt: 1,
         updatedAt: 2
       })
+      return { cwd, database, runtime, host, session, lease }
+    } catch (error) {
+      await host.dispose()
+      throw error
+    }
+  }
+
+  it('user merges a saved worker when isolation is disabled, then verification fails and changes roll back', async () => {
+    const { cwd, runtime, host, session, lease } = await createSavedWorker()
+    try {
       const result = await host.mergeSubagentWorktree({
         sessionId: session.id,
         runId: 'waiting',
@@ -3091,6 +3105,91 @@ describe('SessionHost', () => {
       })
       expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 1')
       expect(await readFile(join(lease.worktreePath, 'app.ts'), 'utf8')).toContain('version = 2')
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it('user merges a patch when saving the decision fails, then the parent is restored and the patch can be retried', async () => {
+    const { cwd, database, runtime, host, session, lease } = await createSavedWorker()
+    const request = { sessionId: session.id, runId: 'waiting' }
+    try {
+      database.connection.exec(`CREATE TEMP TRIGGER reject_merge BEFORE UPDATE OF state ON subagent_runs
+        WHEN NEW.state = 'merged' BEGIN SELECT RAISE(ABORT, 'merge write failed'); END`)
+      await expect(host.mergeSubagentWorktree(request)).rejects.toThrow(/merge write failed/)
+      expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 1')
+      expect(await readFile(join(lease.worktreePath, 'app.ts'), 'utf8')).toContain('version = 2')
+      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({ state: 'waiting_merge' })
+
+      database.connection.exec('DROP TRIGGER reject_merge')
+      await expect(host.mergeSubagentWorktree(request)).resolves.toMatchObject({
+        committed: true,
+        run: { state: 'merged' }
+      })
+      expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 2')
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it('user discards a saved patch when its lease is missing, then the review record survives', async () => {
+    const { database, runtime, host, session, cwd, lease } = await createSavedWorker()
+    const reopened = createHost({
+      database,
+      models: await createModels(() => createFauxChatProvider())
+    })
+    try {
+      await expect(
+        reopened.discardSubagentWorktree({ sessionId: session.id, runId: 'waiting' })
+      ).rejects.toThrow(/worktree/i)
+      const pool = reopened.worktrees.forWorkspace(cwd).worktreePool
+      const replacement = await pool.acquire(lease.workerId)
+      await expect(
+        reopened.discardSubagentWorktree({ sessionId: session.id, runId: 'waiting' })
+      ).rejects.toThrow(/worktree/i)
+      expect(await readFile(join(replacement.worktreePath, 'app.ts'), 'utf8')).toContain(
+        'version = 1'
+      )
+      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({
+        state: 'waiting_merge',
+        worktree: { state: 'ready_for_merge' }
+      })
+    } finally {
+      await reopened.dispose()
+      await host.dispose()
+    }
+  })
+
+  it('user discards a patch when the decision cannot be saved, then the patch remains available for review', async () => {
+    const { database, runtime, host, session } = await createSavedWorker()
+    const request = { sessionId: session.id, runId: 'waiting' }
+    try {
+      database.connection.exec(`CREATE TEMP TRIGGER reject_discard BEFORE UPDATE OF state ON subagent_runs
+        WHEN NEW.state = 'discarded' BEGIN SELECT RAISE(ABORT, 'discard write failed'); END`)
+      await expect(host.discardSubagentWorktree(request)).rejects.toThrow(/discard write failed/)
+      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({ state: 'waiting_merge' })
+      expect((await host.inspectSubagentWorktreeDiff(request)).diffText).toContain('version = 2')
+      database.connection.exec('DROP TRIGGER reject_discard')
+      await expect(host.discardSubagentWorktree(request)).resolves.toMatchObject({
+        discarded: true,
+        run: { state: 'discarded' }
+      })
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it('user merges a saved patch when the activity log fails, then the committed result is still visible', async () => {
+    const { cwd, database, host, session } = await createSavedWorker()
+    try {
+      database.connection.exec(`CREATE TEMP TRIGGER reject_event BEFORE INSERT ON subagent_events
+        WHEN NEW.kind = 'worktree_updated' BEGIN SELECT RAISE(ABORT, 'event write failed'); END`)
+      const result = await host.mergeSubagentWorktree({ sessionId: session.id, runId: 'waiting' })
+      expect(result).toMatchObject({ committed: true, run: { state: 'merged' } })
+      expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 2')
+      expect(await host.listSubagentRuns({ sessionId: session.id })).toMatchObject([
+        { state: 'merged' }
+      ])
     } finally {
       await host.dispose()
     }

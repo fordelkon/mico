@@ -247,20 +247,13 @@ async function executePatchTransaction(
         )
       }
 
-      if (verifyResult !== undefined) {
-        return {
-          committed: true,
-          rolledBack: false,
-          stage: 'committed',
-          appliedFiles: touchedFiles,
-          addedFiles: added,
-          modifiedFiles: modified,
-          deletedFiles: deleted,
-          receipt,
-          verifyResult
-        }
+      try {
+        await input.persistMerge?.()
+      } catch (error) {
+        await snapshotStore.restore(backupSnapshot)
+        throw error
       }
-      return {
+      const committed: Extract<PatchTransactionResult, { committed: true }> = {
         committed: true,
         rolledBack: false,
         stage: 'committed',
@@ -270,6 +263,7 @@ async function executePatchTransaction(
         deletedFiles: deleted,
         receipt
       }
+      return verifyResult === undefined ? committed : { ...committed, verifyResult }
     } finally {
       await snapshotStore.dispose()
     }

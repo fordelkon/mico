@@ -36,6 +36,15 @@ interface PorcelainDirtyPaths {
   readonly deletePaths: readonly string[]
 }
 
+interface WorktreeDecision {
+  readonly lease: WorktreeLease
+  readonly merge: (options: WorktreeMergeOptions) => Promise<PatchTransactionResult>
+  readonly discard: (
+    releaseLeases?: () => void,
+    persistDiscard?: () => Promise<void>
+  ) => Promise<boolean>
+}
+
 function parsePorcelainV1Z(output: string): PorcelainDirtyPaths {
   const syncSet = new Set<string>()
   const deleteSet = new Set<string>()
@@ -188,6 +197,8 @@ class WorktreePool {
   readonly #fileLeases?: FileLeaseRegistry
   readonly #now: () => number
   readonly #active = new Map<string, WorktreeLease>()
+  readonly #decisions = new Map<string, Promise<void>>()
+  #cleaning = false
 
   constructor(options: WorktreePoolOptions) {
     this.#mainCwd = resolve(options.mainCwd)
@@ -218,7 +229,7 @@ class WorktreePool {
     if (!trimmedWorkerId) {
       throw new Error('Worktree acquisition requires a non-empty workerId.')
     }
-    if (this.#active.has(trimmedWorkerId)) {
+    if (this.#active.has(trimmedWorkerId) || this.isDeciding(trimmedWorkerId)) {
       throw new Error(`Worker "${trimmedWorkerId}" already holds an active worktree.`)
     }
     if (this.#active.size >= this.#maxActiveWorktrees) {
@@ -354,6 +365,52 @@ class WorktreePool {
     return [...this.#active.values()]
   }
 
+  isDeciding(workerId: string): boolean {
+    return this.#decisions.has(workerId.trim())
+  }
+
+  /** Reserve one lease across asynchronous review, persistence and cleanup.
+   * A queued decision could otherwise act on a later generation of this worker. */
+  async withDecision<T>(
+    workerId: string,
+    decide: (decision: WorktreeDecision) => Promise<T>
+  ): Promise<T> {
+    const id = workerId.trim()
+    if (this.#cleaning || this.isDeciding(id)) {
+      throw new Error('A worktree decision is in progress. Wait for it to finish.')
+    }
+    const lease = this.#active.get(id)
+    if (!lease) throw new Error('This worktree is no longer available. Refresh the worker list.')
+    const done = Promise.withResolvers<void>()
+    this.#decisions.set(id, done.promise)
+    let used = false
+    const claim = () => {
+      if (used || this.#decisions.get(id) !== done.promise || this.#active.get(id) !== lease) {
+        throw new Error('This worktree has changed. Review it again before continuing.')
+      }
+      used = true
+    }
+    try {
+      return await decide({
+        lease,
+        merge: async (options) => {
+          claim()
+          return this.mergeLease(lease, options)
+        },
+        discard: async (releaseLeases, persistDiscard) => {
+          claim()
+          await persistDiscard?.()
+          releaseLeases?.()
+          this.#fileLeases?.release(id)
+          return persistDiscard ? this.removeRecordedLease(lease) : this.removeLease(lease)
+        }
+      })
+    } finally {
+      this.#decisions.delete(id)
+      done.resolve()
+    }
+  }
+
   /**
    * Transitions an active worktree to `ready_for_merge` (keeping the worktree and leases alive
    * for manual review, diff inspection, explicit merge, or discard).
@@ -392,11 +449,13 @@ class WorktreePool {
     workerId: string,
     patchOptions: WorktreeMergeOptions = {}
   ): Promise<PatchTransactionResult> {
-    const trimmedWorkerId = workerId.trim()
-    const lease = this.#active.get(trimmedWorkerId)
-    if (!lease) {
-      throw new Error(`No active worktree found for worker "${trimmedWorkerId}".`)
-    }
+    return this.withDecision(workerId, (decision) => decision.merge(patchOptions))
+  }
+
+  private async mergeLease(
+    lease: WorktreeLease,
+    patchOptions: WorktreeMergeOptions
+  ): Promise<PatchTransactionResult> {
     const { cleanupOnCommit = true, releaseLeases, ...txOptions } = patchOptions
     const ownedPaths = txOptions.ownedPaths ?? lease.ownedPaths
     const txInput: ExecutePatchTransactionInput = {
@@ -409,9 +468,10 @@ class WorktreePool {
     const result = await executePatchTransaction(txInput)
     if (result.committed) {
       releaseLeases?.()
-      this.#fileLeases?.release(trimmedWorkerId)
+      this.#fileLeases?.release(lease.workerId)
       if (cleanupOnCommit) {
-        await this.cleanup(trimmedWorkerId)
+        if (patchOptions.persistMerge) await this.removeRecordedLease(lease)
+        else await this.removeLease(lease)
       }
     }
     return result
@@ -422,18 +482,23 @@ class WorktreePool {
    * and removing the worktree from disk.
    */
   async discard(workerId: string, releaseLeases?: () => void): Promise<boolean> {
-    const trimmedWorkerId = workerId.trim()
-    releaseLeases?.()
-    this.#fileLeases?.release(trimmedWorkerId)
-    return this.cleanup(trimmedWorkerId)
+    if (!this.get(workerId)) return false
+    return this.withDecision(workerId, (decision) => decision.discard(releaseLeases))
   }
 
   /** Cleans up and unregisters the worktree belonging to `workerId`. */
   async cleanup(workerId: string): Promise<boolean> {
     const trimmedWorkerId = workerId.trim()
+    if (this.isDeciding(trimmedWorkerId)) {
+      throw new Error('A worktree decision is in progress. Wait for it to finish.')
+    }
     const lease = this.#active.get(trimmedWorkerId)
     if (!lease) return false
-    this.#active.delete(trimmedWorkerId)
+    return this.removeLease(lease)
+  }
+
+  private async removeLease(lease: WorktreeLease): Promise<boolean> {
+    this.#active.delete(lease.workerId)
     await removeWorktreeOnDisk(
       this.#gitExecutable,
       lease.backend,
@@ -446,14 +511,30 @@ class WorktreePool {
     return true
   }
 
+  private async removeRecordedLease(lease: WorktreeLease): Promise<boolean> {
+    try {
+      return await this.removeLease(lease)
+    } catch {
+      // The metadata sidecar lets the stale-worktree sweep retry physical cleanup.
+      console.warn('A worker decision was saved, but its temporary worktree still needs cleanup.')
+      return true
+    }
+  }
+
   /** Cleans up all currently active worktrees tracked by this pool. */
   async cleanupAll(): Promise<number> {
-    const workers = [...this.#active.keys()]
-    let count = 0
-    for (const workerId of workers) {
-      if (await this.cleanup(workerId)) count += 1
+    this.#cleaning = true
+    try {
+      await Promise.all(this.#decisions.values())
+      const workers = [...this.#active.keys()]
+      let count = 0
+      for (const workerId of workers) {
+        if (await this.cleanup(workerId)) count += 1
+      }
+      return count
+    } finally {
+      this.#cleaning = false
     }
-    return count
   }
 
   /**
@@ -486,6 +567,7 @@ class WorktreePool {
         }
         const meta = parsed.data
         handledDirs.add(meta.entryId)
+        if (this.isDeciding(meta.workerId)) continue
         const ageMs = currentNow - meta.createdAt
         if (ageMs < threshold) continue
 

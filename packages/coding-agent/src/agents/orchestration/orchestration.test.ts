@@ -1003,11 +1003,20 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       return streamParts(textChunk('Implemented isolated worktree update.'), finishPart('stop'))
     })
 
+    const verifying = Promise.withResolvers<void>()
+    const finishVerification = Promise.withResolvers<void>()
     const coordinator = new SubagentCoordinator({
       sessionId: 'sess-wt',
       provider,
       parentRegistry: registry,
       worktreePool,
+      patchTransaction: {
+        async runVerifyCommand() {
+          verifying.resolve()
+          await finishVerification.promise
+          return { exitCode: 1, stdout: '', stderr: 'Verification failed.' }
+        }
+      },
       parentApprovalMode: 'auto'
     })
 
@@ -1060,9 +1069,26 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     })
     expect(run2.runs[0].state).toBe('waiting_merge')
 
+    const pending = coordinator.mergeWorktree(run2.runs[0].runId, { verifyCommand: 'check' })
+    await verifying.promise
+    try {
+      await expect(coordinator.discardWorktree(run2.runs[0].runId)).rejects.toThrow(/in progress/i)
+      await expect(coordinator.mergeWorktree(run2.runs[0].runId)).rejects.toThrow(/in progress/i)
+      await expect(
+        coordinator.send({ runId: run2.runs[0].runId, message: 'Change the patch.' })
+      ).rejects.toThrow(/in progress/i)
+    } finally {
+      finishVerification.resolve()
+      await pending
+    }
+    expect(await pending).toMatchObject({ rolledBack: true, run: { state: 'waiting_merge' } })
+    expect(await coordinator.inspectWorktreeDiff(run2.runs[0].runId)).toMatchObject({
+      diffStat: { paths: ['other.ts'] }
+    })
     const discarded = await coordinator.discardWorktree(run2.runs[0].runId, 'Superseded')
     expect(discarded.discarded).toBe(true)
     expect(discarded.run.state).toBe('discarded')
+    expect(discarded.run.error).toBeUndefined()
     expect(await computeWorkspaceTreeHash(mainCwd)).toBe(postMergeHash)
     expect(await readFile(join(mainCwd, 'other.ts'), 'utf8')).toBe('export const other = "v1"\n')
 

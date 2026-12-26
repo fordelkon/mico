@@ -4,10 +4,8 @@ import { join, resolve } from 'node:path'
 import {
   FileLeaseRegistry,
   inspectWorktreeDiff,
-  type PatchTransactionResult,
   redactSecrets,
   type WorktreeDiffResult,
-  type WorktreeMergeOptions,
   WorktreePool,
   type WorktreePoolOptions
 } from '@mico/coding-agent'
@@ -114,20 +112,6 @@ class WorktreeManager {
       ...raw,
       diffText: redactSecrets(raw.diffText).text
     }
-  }
-
-  async merge(
-    cwd: string,
-    workerId: string,
-    options?: WorktreeMergeOptions
-  ): Promise<PatchTransactionResult> {
-    const { worktreePool } = this.forWorkspace(cwd)
-    return worktreePool.merge(workerId, options)
-  }
-
-  async discard(cwd: string, workerId: string): Promise<boolean> {
-    const { worktreePool } = this.forWorkspace(cwd)
-    return worktreePool.discard(workerId)
   }
 
   async cleanupAll(): Promise<void> {

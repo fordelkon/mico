@@ -60,7 +60,8 @@ interface SubagentWorktreeStateUpdate {
   readonly state?: SubagentRunState
   readonly worktree: SubagentWorktreeInfo
   readonly summary?: string
-  readonly error?: string
+  /** A terminal review decision clears any previous merge failure with null. */
+  readonly error?: string | null
   readonly finishedAt?: number
   readonly updatedAt: number
 }

@@ -65,7 +65,6 @@ import {
   type ToolOperation
 } from '../../tools/contract'
 import { ToolInterceptorBlockedError } from '../../tools/registry'
-import { getPathProtectionTier } from '../../workspace/fs/path-policy'
 import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'
 import { SubagentBudgetGuard, SubagentTurnBudget } from './budget-guard'
@@ -102,6 +101,7 @@ import {
   type SubagentRunOutcome
 } from './types'
 import { runWritableSubagent } from './writable-runner'
+import { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'
 
 const ORCHESTRATION_TOOL_NAMES = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'] as const
 
@@ -791,6 +791,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const runInBackground = !this.#options.foregroundOnly && input.wait === false
+    if (isWritable && this.#options.worktreePool?.isDeciding(existingRun.workerId)) {
+      throw new ToolValidationError(
+        'A worktree decision is in progress. Wait before resuming this worker.'
+      )
+    }
     const finishLaunch = this.reserveLaunches([runId], context?.signal)
     const launched = await this.executeWorkerRun({
       runId,
@@ -968,58 +973,28 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
     const live = this.#treeState.liveHandles.get(runId)
     if (live) {
-      if (mode === 'wrap_up') {
-        live.requestWrapUp(reason)
-        const outcome = await live.promise
-        let worktreeDiscarded: boolean | undefined
-        if (input.discardWorktree === true && this.#options.worktreePool) {
-          const discarded = await this.discardWorktree(runId, reason)
-          worktreeDiscarded = discarded.discarded
-        }
-        return {
-          runId,
-          workerId: live.workerId,
-          mode: 'wrap_up',
-          state: worktreeDiscarded ? 'discarded' : outcome.state,
-          summary: outcome.summary,
-          worktreeDiscarded
-        }
-      }
-
-      live.abortController.abort(new Error(reason ?? `Subagent "${runId}" stopped by StopAgent.`))
-      const outcome = await live.promise
-      let worktreeDiscarded: boolean | undefined
-      if (input.discardWorktree === true && this.#options.worktreePool) {
-        const discarded = await this.discardWorktree(runId, reason)
-        worktreeDiscarded = discarded.discarded
-      }
-      return {
-        runId,
-        workerId: live.workerId,
-        mode: 'abort',
-        state: worktreeDiscarded ? 'discarded' : outcome.state,
-        summary: outcome.summary,
-        worktreeDiscarded
-      }
+      if (mode === 'wrap_up') live.requestWrapUp(reason)
+      else
+        live.abortController.abort(new Error(reason ?? `Subagent "${runId}" stopped by StopAgent.`))
     }
 
-    const stored = await this.#runStore.getRun(runId)
-    if (!stored) {
-      throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
-    }
+    const worker = live ? await live.promise : await this.#runStore.getRun(runId)
+    if (!worker) throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
+
+    // A stopped worker may already have cleaned up its own worktree.
+    const pool = this.#options.worktreePool
     let worktreeDiscarded: boolean | undefined
-    let finalState = stored.state
-    if (input.discardWorktree === true && this.#options.worktreePool) {
-      const discarded = await this.discardWorktree(runId, reason)
-      worktreeDiscarded = discarded.discarded
-      finalState = discarded.run.state
+    if (input.discardWorktree && pool) {
+      worktreeDiscarded = pool.get(worker.workerId)
+        ? (await this.discardWorktree(runId, reason)).discarded
+        : false
     }
     return {
       runId,
-      workerId: stored.workerId,
+      workerId: worker.workerId,
       mode,
-      state: finalState,
-      summary: stored.summary,
+      state: worktreeDiscarded ? 'discarded' : worker.state,
+      summary: worker.summary,
       worktreeDiscarded
     }
   }
@@ -1066,204 +1041,62 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
   }
 
-  async mergeWorktree(runId: string, options?: MergeWorktreeRequest): Promise<MergeWorktreeResult> {
-    if (!this.#options.worktreePool) {
-      throw new ToolValidationError('Worktree pool is not configured on this coordinator.')
-    }
-    const run = await this.#runStore.getRun(runId.trim())
-    if (!run) {
+  private worktreeReview(run: SubagentRunRecord | null, runId: string) {
+    const pool = this.#options.worktreePool
+    if (!pool) throw new ToolValidationError('Worktree pool is not configured on this coordinator.')
+    if (!run || run.sessionId !== this.#options.sessionId) {
       throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
     }
-    const lease = this.#options.worktreePool.get(run.workerId)
-    if (!lease) {
-      throw new ToolValidationError(
-        `No retained worktree found for subagent "${runId}" (${run.workerId}).`
-      )
+    if (this.#treeState.semaphore.listActiveRunIds().includes(run.runId)) {
+      throw new ToolValidationError('Wait for the worker to finish before reviewing its worktree.')
     }
-
-    const history = await this.#runStore.loadWorkerHistory(run.runId)
-    const ownedPaths = run.worktree?.ownedPaths ?? lease.ownedPaths ?? history?.ownedPaths
-    const verifyCommand = options?.verifyCommand ?? history?.verifyCommand
-
-    // Enforce Tier-1 manifest authorization hook if modified files include Tier-1 manifests.
-    if (this.#options.authorizeTier1Manifests) {
-      const diff = await inspectWorktreeDiff(lease)
-      const tier1Paths = diff.files
-        .map((file) => file.path)
-        .filter((relPath) => getPathProtectionTier(relPath) === 1)
-      if (tier1Paths.length > 0) {
-        const decision = await this.#options.authorizeTier1Manifests({
-          runId: run.runId,
-          workerId: run.workerId,
-          role: run.role,
-          tier1Paths,
-          ownedPaths: ownedPaths ?? [],
-          signal: this.#treeState.sessionAbortController.signal
-        })
-        if (!decision.allowed) {
-          const reason =
-            decision.reason ??
-            `Tier-1 manifest merge authorization denied for: ${tier1Paths.join(', ')}.`
-          const updatedWorktree: SubagentWorktreeInfo = {
-            ...(run.worktree ?? { state: 'ready_for_merge', mergePolicy: 'manual' }),
-            state: 'ready_for_merge'
-          }
-          const updatedRun =
-            (await this.#runStore.updateWorktreeState(run.runId, {
-              state: 'waiting_merge',
-              worktree: updatedWorktree,
-              error: reason,
-              updatedAt: this.#now()
-            })) ?? run
-          emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: updatedRun })
-          return {
-            runId: run.runId,
-            workerId: run.workerId,
-            committed: false,
-            rolledBack: false,
-            stage: 'extract_security_gate',
-            reason,
-            appliedFiles: [],
-            run: updatedRun
-          }
-        }
-      }
-    }
-
-    const patchResult = await this.#options.worktreePool.merge(run.workerId, {
-      ownedPaths,
-      verifyCommand,
-      requiredChecks: options?.requiredChecks,
-      verifyTimeoutMs: this.#options.patchTransaction?.verifyTimeoutMs,
-      verifySandboxMode: this.#options.patchTransaction?.verifySandboxMode,
-      verifySandboxFailClosed: this.#options.patchTransaction?.verifySandboxFailClosed,
-      verifyDenyNetwork: this.#options.patchTransaction?.verifyDenyNetwork,
-      gitExecutable: this.#options.patchTransaction?.gitExecutable,
-      runVerifyCommand: this.#options.patchTransaction?.runVerifyCommand,
-      scenarioId: `subagent-merge:${run.role}:${run.workerId}`,
-      cleanupOnCommit: true,
-      releaseLeases: () => {
-        this.#treeState.fileLeases.release(run.workerId)
-      }
-    })
-
-    const ts = this.#now()
-    if (patchResult.committed) {
-      const mergedWorktree: SubagentWorktreeInfo = {
-        ...(run.worktree ?? { state: 'merged', mergePolicy: 'manual' }),
-        state: 'merged'
-      }
-      const updatedRun = (await this.#runStore.updateWorktreeState(run.runId, {
-        state: 'merged',
-        worktree: mergedWorktree,
-        finishedAt: ts,
-        updatedAt: ts
-      })) ?? { ...run, state: 'merged', worktree: mergedWorktree, updatedAt: ts }
-
-      emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: updatedRun })
-      this.appendAndEmitEvent({
-        id: `evt_${randomUUID().slice(0, 12)}`,
-        runId: run.runId,
-        sessionId: this.#options.sessionId,
-        workerId: run.workerId,
-        role: run.role,
-        kind: 'worktree_updated',
-        state: 'merged',
-        message: `Manually merged ${patchResult.appliedFiles.length} file(s) into main workspace.`,
-        timestamp: ts
-      })
-
-      return {
-        runId: run.runId,
-        workerId: run.workerId,
-        committed: true,
-        rolledBack: false,
-        stage: patchResult.stage,
-        appliedFiles: [...patchResult.appliedFiles],
-        run: updatedRun
-      }
-    }
-
-    const conflictWorktree: SubagentWorktreeInfo = {
-      ...(run.worktree ?? { state: 'conflict', mergePolicy: 'manual' }),
-      state: patchResult.stage === 'base_currency_check' ? 'conflict' : 'ready_for_merge',
-      conflictFiles: patchResult.conflicts ? [...patchResult.conflicts] : undefined
-    }
-    const updatedRun = (await this.#runStore.updateWorktreeState(run.runId, {
-      state: 'waiting_merge',
-      worktree: conflictWorktree,
-      error: patchResult.reason,
-      updatedAt: ts
-    })) ?? { ...run, worktree: conflictWorktree, error: patchResult.reason, updatedAt: ts }
-
-    emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: updatedRun })
-    this.appendAndEmitEvent({
-      id: `evt_${randomUUID().slice(0, 12)}`,
-      runId: run.runId,
-      sessionId: this.#options.sessionId,
-      workerId: run.workerId,
-      role: run.role,
-      kind: 'worktree_updated',
-      state: 'waiting_merge',
-      message: patchResult.reason,
-      timestamp: ts
-    })
-
     return {
-      runId: run.runId,
-      workerId: run.workerId,
-      committed: false,
-      rolledBack: patchResult.rolledBack,
-      stage: patchResult.stage,
-      reason: patchResult.reason,
-      appliedFiles: [],
-      conflicts: patchResult.conflicts ? [...patchResult.conflicts] : undefined,
-      run: updatedRun
+      run,
+      pool,
+      store: this.#runStore,
+      now: this.#now,
+      releaseLeases: () => this.#treeState.fileLeases.release(run.workerId)
     }
   }
 
-  async discardWorktree(runId: string, reason?: string): Promise<DiscardWorktreeResult> {
-    const run = await this.#runStore.getRun(runId.trim())
-    if (!run) {
-      throw new ToolValidationError(`Unknown subagent runId "${runId}".`)
-    }
-    this.#treeState.fileLeases.release(run.workerId)
-    const discarded = this.#options.worktreePool
-      ? await this.#options.worktreePool.discard(run.workerId)
-      : false
-
-    const ts = this.#now()
-    const discardedWorktree: SubagentWorktreeInfo = {
-      ...(run.worktree ?? { state: 'discarded', mergePolicy: 'manual' }),
-      state: 'discarded'
-    }
-    const updatedRun = (await this.#runStore.updateWorktreeState(run.runId, {
-      state: 'discarded',
-      worktree: discardedWorktree,
-      summary: reason ? `Worktree discarded: ${reason}` : 'Worktree discarded.',
-      finishedAt: ts,
-      updatedAt: ts
-    })) ?? { ...run, state: 'discarded', worktree: discardedWorktree, updatedAt: ts }
-
-    emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: updatedRun })
+  private emitWorktreeDecision(run: SubagentRunRecord, message: string): void {
+    emitEventSafe(this.#eventSink, { type: 'run_snapshot', run })
     this.appendAndEmitEvent({
       id: `evt_${randomUUID().slice(0, 12)}`,
       runId: run.runId,
-      sessionId: this.#options.sessionId,
+      sessionId: run.sessionId,
       workerId: run.workerId,
       role: run.role,
       kind: 'worktree_updated',
-      state: 'discarded',
-      message: reason ? `Worktree discarded: ${reason}` : 'Worktree discarded.',
-      timestamp: ts
+      state: run.state,
+      message,
+      timestamp: run.updatedAt
     })
+  }
 
-    return {
-      runId: run.runId,
-      workerId: run.workerId,
-      discarded,
-      run: updatedRun
-    }
+  async mergeWorktree(runId: string, request?: MergeWorktreeRequest): Promise<MergeWorktreeResult> {
+    const context = this.worktreeReview(await this.#runStore.getRun(runId.trim()), runId)
+    const check = this.#options.authorizeTier1Manifests
+    const result = await mergeRetainedWorktree({
+      ...context,
+      request,
+      patchTransaction: this.#options.patchTransaction,
+      authorization: check
+        ? { check, signal: this.#treeState.sessionAbortController.signal }
+        : undefined
+    })
+    this.emitWorktreeDecision(
+      result.run,
+      result.reason ?? `Manually merged ${result.appliedFiles.length} file(s) into main workspace.`
+    )
+    return result
+  }
+
+  async discardWorktree(runId: string, reason?: string): Promise<DiscardWorktreeResult> {
+    const context = this.worktreeReview(await this.#runStore.getRun(runId.trim()), runId)
+    const result = await discardRetainedWorktree(context, reason)
+    this.emitWorktreeDecision(result.run, result.run.summary ?? 'Worktree discarded.')
+    return result
   }
 
   async drain(reason?: string): Promise<void> {
@@ -2492,8 +2325,17 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }
 
   private appendAndEmitEvent(event: SubagentEventRecord): void {
-    void Promise.resolve(this.#runStore.appendEvent(event)).catch(() => {})
+    void this.saveActivityEvent(event)
     emitEventSafe(this.#eventSink, { type: 'event', event })
+  }
+
+  private async saveActivityEvent(event: SubagentEventRecord): Promise<void> {
+    try {
+      await this.#runStore.appendEvent(event)
+    } catch {
+      // A failed activity notification must not invalidate a durable worker transition.
+      console.warn('Could not save a worker activity event.')
+    }
   }
 }
 

@@ -121,7 +121,8 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
     }
     if (update.state !== undefined) next.state = update.state
     if (update.summary !== undefined) next.summary = update.summary
-    if (update.error !== undefined) next.error = update.error
+    if (update.error === null) delete next.error
+    else if (update.error !== undefined) next.error = update.error
     if (update.finishedAt !== undefined) next.finishedAt = update.finishedAt
 
     this.#runs.set(runId, next)

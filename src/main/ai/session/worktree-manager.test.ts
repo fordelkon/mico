@@ -107,7 +107,7 @@ describe('WorktreeManager', () => {
       })
       await writeFile(join(mergeLease.worktreePath, 'app.ts'), 'export const value = 42\n', 'utf8')
 
-      const mergeResult = await manager.merge(workspaceDir, 'worker-merge', {
+      const mergeResult = await worktreePool.merge('worker-merge', {
         ownedPaths: ['app.ts']
       })
       expect(mergeResult.committed).toBe(true)
@@ -127,7 +127,7 @@ describe('WorktreeManager', () => {
         'utf8'
       )
 
-      await expect(manager.discard(workspaceDir, 'worker-discard')).resolves.toBe(true)
+      await expect(worktreePool.discard('worker-discard')).resolves.toBe(true)
       expect(await pathExists(join(workspaceDir, 'draft.ts'))).toBe(false)
       expect(await pathExists(discardLease.worktreeRoot)).toBe(false)
       expect(fileLeases.getLeases('worker-discard')).toEqual([])

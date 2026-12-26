@@ -16,6 +16,8 @@ import {
   CodingAgent,
   type CodingAgentOptions,
   createAutoPermissionClassifier,
+  discardRetainedWorktree,
+  mergeRetainedWorktree,
   type OrchestrationRootEvidence,
   redactSecrets,
   resolveSandboxPosture,
@@ -35,7 +37,6 @@ import {
   type SubagentEventRecord,
   type SubagentRunRecord,
   type SubagentStreamEvent,
-  type SubagentWorktreeInfo,
   usesAutomaticReview
 } from '@mico/protocol'
 import {
@@ -1067,84 +1068,32 @@ class SessionHost {
       )
     }
     const settings = this.getAgentSettings()
-    const history = await this.runtime.subagentRuns.loadWorkerHistory(run.runId)
-    const ownedPaths = run.worktree?.ownedPaths ?? history?.ownedPaths
-    const verifyCommand = input.verifyCommand ?? history?.verifyCommand
     const { patchTransaction } = buildWorkerSandboxPolicy(
       settings,
       buildDeniedReadPaths(this.userDataDir, settings.sandbox.deniedReadPaths),
       this.agentSettingsFn
     )
-    const patchResult = await this.worktrees.merge(sessionMeta.cwd, run.workerId, {
-      ownedPaths,
-      verifyCommand,
-      requiredChecks: input.requiredChecks,
-      ...patchTransaction,
-      scenarioId: `subagent-merge:${run.role}:${run.workerId}`,
-      cleanupOnCommit: true
+    const result = await mergeRetainedWorktree({
+      run,
+      request: input,
+      store: this.runtime.subagentRuns,
+      pool: this.worktrees.forWorkspace(sessionMeta.cwd).worktreePool,
+      now: this.nowFn,
+      patchTransaction,
+      redact: (reason) => redactSecrets(reason).text
     })
-
-    const ts = this.nowFn()
-    if (patchResult.committed) {
-      const mergedWorktree: SubagentWorktreeInfo = {
-        ...(run.worktree ?? { state: 'merged', mergePolicy: 'manual' }),
-        state: 'merged'
-      }
-      const updatedRun = (await this.runtime.subagentRuns.updateWorktreeState(run.runId, {
-        state: 'merged',
-        worktree: mergedWorktree,
-        finishedAt: ts,
-        updatedAt: ts
-      })) ?? { ...run, state: 'merged', worktree: mergedWorktree, updatedAt: ts }
-      this.recordAndEmitWorktreeEvent(updatedRun, {
-        state: 'merged',
-        message: `Manually merged ${patchResult.appliedFiles.length} file(s) into main workspace.`,
-        timestamp: ts
-      })
-      return {
-        runId: run.runId,
-        workerId: run.workerId,
-        committed: true,
-        rolledBack: false,
-        stage: patchResult.stage,
-        appliedFiles: [...patchResult.appliedFiles],
-        run: updatedRun
-      }
-    }
-
-    const redactedReason = redactSecrets(patchResult.reason).text
-    const conflictWorktree: SubagentWorktreeInfo = {
-      ...(run.worktree ?? { state: 'conflict', mergePolicy: 'manual' }),
-      state: patchResult.stage === 'base_currency_check' ? 'conflict' : 'ready_for_merge'
-    }
-    if (patchResult.conflicts) {
-      conflictWorktree.conflictFiles = [...patchResult.conflicts]
-    }
-    const updatedRun = (await this.runtime.subagentRuns.updateWorktreeState(run.runId, {
-      state: 'waiting_merge',
-      worktree: conflictWorktree,
-      error: redactedReason,
-      updatedAt: ts
-    })) ?? { ...run, worktree: conflictWorktree, error: redactedReason, updatedAt: ts }
-    this.recordAndEmitWorktreeEvent(updatedRun, {
-      state: 'waiting_merge',
-      message: redactedReason,
-      timestamp: ts
+    await this.recordAndEmitWorktreeEvent(result.run, {
+      state: result.run.state,
+      message:
+        result.reason ??
+        `Manually merged ${result.appliedFiles.length} file(s) into main workspace.`,
+      timestamp: result.run.updatedAt
     })
-    const failureResponse: AgentsMergeWorktreeResponse = {
-      runId: run.runId,
-      workerId: run.workerId,
-      committed: false,
-      rolledBack: patchResult.rolledBack,
-      stage: patchResult.stage,
-      reason: redactedReason,
-      appliedFiles: [],
-      run: updatedRun
+    return {
+      ...result,
+      appliedFiles: [...result.appliedFiles],
+      conflicts: result.conflicts ? [...result.conflicts] : undefined
     }
-    if (patchResult.conflicts) {
-      failureResponse.conflicts = [...patchResult.conflicts]
-    }
-    return failureResponse
   }
 
   async discardSubagentWorktree(
@@ -1170,33 +1119,23 @@ class SessionHost {
     }
 
     const sessionMeta = this.readSessionMeta(input.sessionId)
-    const discarded = sessionMeta?.cwd
-      ? await this.worktrees.discard(sessionMeta.cwd, run.workerId)
-      : false
-    const ts = this.nowFn()
-    const summary = input.reason ? `Worktree discarded: ${input.reason}` : 'Worktree discarded.'
-    const discardedWorktree: SubagentWorktreeInfo = {
-      ...(run.worktree ?? { state: 'discarded', mergePolicy: 'manual' }),
-      state: 'discarded'
-    }
-    const updatedRun = (await this.runtime.subagentRuns.updateWorktreeState(run.runId, {
-      state: 'discarded',
-      worktree: discardedWorktree,
-      summary,
-      finishedAt: ts,
-      updatedAt: ts
-    })) ?? { ...run, state: 'discarded', worktree: discardedWorktree, summary, updatedAt: ts }
-    this.recordAndEmitWorktreeEvent(updatedRun, {
-      state: 'discarded',
-      message: summary,
-      timestamp: ts
+    if (!sessionMeta?.cwd)
+      throw new IpcError('NOT_FOUND', 'No workspace is available for this worktree.')
+    const result = await discardRetainedWorktree(
+      {
+        run,
+        store: this.runtime.subagentRuns,
+        pool: this.worktrees.forWorkspace(sessionMeta.cwd).worktreePool,
+        now: this.nowFn
+      },
+      input.reason
+    )
+    await this.recordAndEmitWorktreeEvent(result.run, {
+      state: result.run.state,
+      message: result.run.summary ?? 'Worktree discarded.',
+      timestamp: result.run.updatedAt
     })
-    return {
-      runId: run.runId,
-      workerId: run.workerId,
-      discarded,
-      run: updatedRun
-    }
+    return result
   }
 
   async dispose(): Promise<void> {
@@ -1609,10 +1548,10 @@ class SessionHost {
     return response
   }
 
-  private recordAndEmitWorktreeEvent(
+  private async recordAndEmitWorktreeEvent(
     run: SubagentRunRecord,
     details: { state: SubagentRunRecord['state']; message: string; timestamp: number }
-  ): void {
+  ): Promise<void> {
     const event: SubagentEventRecord = {
       id: `evt_${this.createId().slice(0, 12)}`,
       runId: run.runId,
@@ -1624,7 +1563,12 @@ class SessionHost {
       message: details.message,
       timestamp: details.timestamp
     }
-    void this.runtime.subagentRuns.appendEvent(event)
+    try {
+      await this.runtime.subagentRuns.appendEvent(event)
+    } catch {
+      // The worktree decision and its audit record have already committed.
+      console.warn('Could not save the worktree activity event. The decision is already recorded.')
+    }
     this.emitSubagentEvent(run.sessionId, { type: 'run_snapshot', run })
     this.emitSubagentEvent(run.sessionId, { type: 'event', event })
   }
