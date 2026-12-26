@@ -53,6 +53,8 @@ Configure the repository's `release` environment to allow version tags. If revie
 
 [Release configuration](../electron-builder.release.cjs) extends [the base builder configuration](../electron-builder.yml) and requires `GITHUB_REPOSITORY` in `owner/repo` form. Windows builds are unsigned. macOS uses ad hoc signing with hardened runtime and notarization disabled. Downloaded files may trigger SmartScreen or Gatekeeper. Smoke tests exercise packaged apps directly. Installer execution and downloaded-file acceptance remain unverified.
 
+The [Windows package](../electron-builder.yml) ships the matching Microsoft MXC binaries under `resources/mxc/bin/<arch>`. The [packaging hook](../scripts/prune-native-prebuilds.cjs) checks the runtime and the matching unpacked Koffi addon. These files enable probing. Host support and the requested policy determine whether a process can run.
+
 ## Publishing a version
 
 Preview the target offline with `pnpm release beta --dry-run`. The [release script](../scripts/release.mjs) reads the root version and skips repository checks and writes in preview mode.

@@ -20,7 +20,7 @@ Rebuild after source changes. [Global setup](global-setup.ts) requires `out/main
 
 ## Packaged application smoke
 
-[Release](../../.github/workflows/release.yml) tests unpacked applications before publication. [Packaged smoke](specs/packaged-smoke.spec.ts) checks `app.isPackaged`, the ASAR URL, provider setup through Settings, bundled Grep and SQLite persistence across restart. Windows also opens and closes a ConPTY terminal. The macOS fixture uses a mock keychain for the ad hoc signed build. These checks leave installer execution and OS download acceptance untested.
+[Release](../../.github/workflows/release.yml) tests unpacked applications before publication. [Packaged smoke](specs/packaged-smoke.spec.ts) checks `app.isPackaged`, the ASAR URL, provider setup through Settings, bundled Grep and SQLite persistence across restart. Windows also opens and closes a ConPTY terminal. On a host with native MXC and deny-path support, a separate smoke test verifies that the packaged application detects MXC and a command cannot read the protected fixture. The macOS fixture uses a mock keychain for the ad hoc signed build. These checks leave installer execution and OS download acceptance untested.
 
 Set `MICO_E2E_EXECUTABLE_PATH` in the launching environment **before** Playwright reads its configuration. Only then is `packaged-smoke` registered. A missing binary fails launch. Run `pnpm build` first, then pick one platform.
 

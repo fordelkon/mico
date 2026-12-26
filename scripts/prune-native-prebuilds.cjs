@@ -2,6 +2,31 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { Arch } = require('electron-builder')
 
+async function checkWindowsRuntime(resources, arch) {
+  const bin = path.join(resources, 'mxc', 'bin', arch)
+  const koffi = path.join(
+    resources,
+    'app.asar.unpacked',
+    'node_modules',
+    '@koromix',
+    `koffi-win32-${arch}`
+  )
+  for (const file of [
+    path.join(bin, 'mxc_ffi.dll'),
+    path.join(bin, 'wxc-exec.exe'),
+    path.join(bin, 'wslcsdk.dll'),
+    path.join(koffi, 'index.js'),
+    path.join(koffi, `win32_${arch}`, 'koffi.node')
+  ]) {
+    const info = await fs.lstat(file).catch((error) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (!info?.isFile() || !info.size) {
+      throw new Error(`Missing or empty Windows sandbox runtime file for ${arch} at ${file}`)
+    }
+  }
+}
+
 exports.default = async function pruneNativePrebuilds(context) {
   const arch = Arch[context.arch]
   const platform = context.electronPlatformName
@@ -14,6 +39,7 @@ exports.default = async function pruneNativePrebuilds(context) {
           'Resources'
         )
       : path.join(context.appOutDir, 'resources')
+  if (platform === 'win32') await checkWindowsRuntime(resourcesDirectory, arch)
   const prebuildsDirectory = path.join(
     resourcesDirectory,
     'app.asar.unpacked',

@@ -53,6 +53,8 @@
 
 [发布配置](../electron-builder.release.cjs)继承[基础构建配置](../electron-builder.yml)，要求 `GITHUB_REPOSITORY` 使用 `owner/repo` 格式。Windows 构建不签名。macOS 使用临时签名，关闭强化运行时与公证。下载文件可能触发 SmartScreen 或 Gatekeeper。冒烟测试直接运行打包应用，尚未验证安装器执行和系统对下载文件的放行行为。
 
+[Windows 应用包](../electron-builder.yml)将目标架构的 Microsoft MXC 二进制文件放在 `resources/mxc/bin/<arch>`。[打包钩子](../scripts/prune-native-prebuilds.cjs)检查运行时及解包的同架构 Koffi 扩展。文件齐全后仍需探测宿主支持情况，并按请求策略判断能否执行。
+
 ## 发布版本
 
 先通过 `pnpm release beta --dry-run` 离线预览目标版本。[发布脚本](../scripts/release.mjs)在预览模式只读取根版本，不检查仓库也不写入。

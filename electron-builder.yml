@@ -3,6 +3,7 @@ productName: Mico
 asarUnpack:
   - 'node_modules/@vscode/ripgrep*/**'
   - 'node_modules/node-pty/**'
+  - '**/node_modules/@koromix/koffi-win32-${arch}/**'
 directories:
   buildResources: build
 afterPack: scripts/prune-native-prebuilds.cjs
@@ -18,9 +19,20 @@ files:
   - '!node_modules/better-sqlite3/{build,deps,src}/**'
   - '!node_modules/better-sqlite3/binding.gyp'
   - '!node_modules/better-sqlite3/README.md'
+  - '!**/node_modules/@microsoft/mxc-sdk/bin/**'
+  - '!**/node_modules/@koromix/koffi-win32-!(${arch})/**'
+  - '!**/node_modules/@koromix/koffi-win32-*/**/*.{lib,exp}'
 win:
   icon: build/icons/icon.ico
   executableName: Mico
+  # MXC rejects executable paths containing ".asar", including app.asar.unpacked.
+  extraResources:
+    - from: 'node_modules/@microsoft/mxc-sdk/bin/${arch}'
+      to: 'mxc/bin/${arch}'
+      filter:
+        - mxc_ffi.dll
+        - wxc-exec.exe
+        - wslcsdk.dll
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}

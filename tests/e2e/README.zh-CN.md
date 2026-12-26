@@ -20,7 +20,7 @@ pnpm exec playwright show-report
 
 ## 打包应用冒烟测试
 
-[Release](../../.github/workflows/release.yml) 在发布前测试解包后的应用。[打包冒烟测试](specs/packaged-smoke.spec.ts)检查 `app.isPackaged`、ASAR 地址、通过设置页配置 Provider、内置 Grep 以及重启后的 SQLite 持久化。Windows 还会打开和关闭 ConPTY 终端。macOS 夹具为临时签名的构建使用模拟钥匙串。安装器执行和系统对下载文件的放行行为尚未验证。
+[Release](../../.github/workflows/release.yml) 在发布前测试解包后的应用。[打包冒烟测试](specs/packaged-smoke.spec.ts)检查 `app.isPackaged`、ASAR 地址、通过设置页配置 Provider、内置 Grep 以及重启后的 SQLite 持久化。Windows 还会打开和关闭 ConPTY 终端。当宿主支持原生 MXC 与拒绝路径时，单独检查打包应用能否检测到 MXC，以及隔离命令能否被阻止读取受保护的样本。macOS 夹具为临时签名的构建使用模拟钥匙串。安装器执行和系统对下载文件的放行行为尚未验证。
 
 在 Playwright 读取配置**之前**，在启动进程的环境中设置 `MICO_E2E_EXECUTABLE_PATH`，此时才会注册 `packaged-smoke`。缺少二进制文件会导致启动失败。先运行 `pnpm build`，再按平台选择以下命令。
 
