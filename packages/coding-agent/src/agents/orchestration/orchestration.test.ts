@@ -12,6 +12,7 @@ import { DEFAULT_SUBAGENT_PROFILES, type SubagentProfile } from '@mico/protocol'
 import * as z from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TurnObservations } from '../../context/observations'
+import { createSessionTurnState, ensureSubagentTreeState } from '../../runtime/session-runtime'
 import { createBashTool } from '../../tools/bash-tool'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
@@ -146,6 +147,120 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     await expect(pending).rejects.toThrow(/worker limit.*at most 1/)
     await coordinator.spawn({ task: 'Last' })
     expect((await coordinator.list()).map((run) => run.task).sort()).toEqual(['Last', 'Other'])
+  })
+
+  it('user retries a batch when two run IDs collide, then both slots and task allowances remain available', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-reservation-'))
+    let sequence = 0
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'reservation',
+      parentRegistry: registry,
+      maxActiveWorkers: 2,
+      turnLimits: { maxTasks: 2 },
+      createRunId: () => (++sequence <= 2 ? 'collision' : `run-${sequence}`),
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+    })
+    const batch = { agents: [{ task: 'First' }, { task: 'Second' }] }
+    await expect(coordinator.spawn(batch)).rejects.toThrow(/already reserved/)
+    expect(await coordinator.list()).toEqual([])
+    expect((await coordinator.spawn(batch)).runs.map((run) => run.state)).toEqual([
+      'completed',
+      'completed'
+    ])
+  })
+
+  it('user retries when one worker cannot be saved, then only its unused task allowance is refunded', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-refund-'))
+    class FailingRunStore extends InMemorySubagentRunStore {
+      override createRun(...args: Parameters<InMemorySubagentRunStore['createRun']>) {
+        if (args[0].task === 'Fail') throw new Error('Cannot save worker')
+        super.createRun(...args)
+      }
+    }
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'refund',
+      parentRegistry: registry,
+      maxActiveWorkers: 2,
+      turnLimits: { maxTasks: 2 },
+      runStore: new FailingRunStore(),
+      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart()))
+    })
+    await expect(
+      coordinator.spawn({ agents: [{ task: 'First' }, { task: 'Fail' }] })
+    ).rejects.toThrow('Cannot save worker')
+    const [first] = await coordinator.list()
+    await coordinator.wait({ runIds: [first.runId] })
+    expect(coordinator.activeWorkerCount).toBe(0)
+    expect((await coordinator.spawn({ task: 'Retry' })).runs[0].state).toBe('completed')
+    await expect(coordinator.spawn({ task: 'Extra' })).rejects.toThrow(/worker limit/)
+  })
+
+  it.each(['spawn', 'resume'])(
+    'user closes a session when a %s awaits review, then no new work is admitted',
+    async (operation) => {
+      const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-review-'))
+      const reviewing = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'review',
+        parentRegistry: registry,
+        provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
+        onBeforeDelegate: async ({ task }) => {
+          if (task === 'Continue') {
+            reviewing.resolve()
+            await release.promise
+          }
+        }
+      })
+      const [{ runId }] = (await coordinator.spawn({ task: 'Initial' })).runs
+      const context = { signal: new AbortController().signal }
+      const pending =
+        operation === 'spawn'
+          ? coordinator.spawn({ task: 'Continue', background: true }, context)
+          : coordinator.send({ runId, message: 'Continue', wait: false }, context)
+      await reviewing.promise
+      await coordinator.drain()
+      release.resolve()
+
+      await expect(pending).rejects.toThrow(/draining/)
+      expect(coordinator.activeWorkerCount).toBe(0)
+      expect(await coordinator.list()).toMatchObject([{ runId, state: 'completed' }])
+    }
+  )
+
+  it('user closes a session when an earlier turn is saving a worker, then shutdown waits for its slot', async () => {
+    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-reserved-'))
+    const saving = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    class DelayedRunStore extends InMemorySubagentRunStore {
+      override async createRun(...args: Parameters<InMemorySubagentRunStore['createRun']>) {
+        saving.resolve()
+        await release.promise
+        super.createRun(...args)
+      }
+    }
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Unexpected start')] })
+    const options = {
+      sessionId: 'reserved',
+      parentRegistry: registry,
+      runStore: new DelayedRunStore(),
+      sharedTreeState: ensureSubagentTreeState(createSessionTurnState(), { maxActiveWorkers: 1 }),
+      provider
+    }
+    const launch = new SubagentCoordinator(options).spawn({ task: 'Inspect', background: true })
+    await saving.promise
+    const coordinator = new SubagentCoordinator(options)
+    await expect(coordinator.spawn({ task: 'Another' })).rejects.toThrow(
+      /Global active subagent limit/
+    )
+    const draining = coordinator.drain().then(() => coordinator.activeWorkerCount)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    release.resolve()
+    const slotsAtShutdown = await draining
+    expect((await launch).runs[0]).toMatchObject({ status: 'settled', state: 'aborted' })
+    expect(slotsAtShutdown).toBe(0)
+    expect(await coordinator.list()).toMatchObject([{ state: 'aborted' }])
+    expect(provider.getState().callCount).toBe(0)
   })
 
   it('user resumes a worker when its prior tokens were charged, then only new usage is counted', async () => {

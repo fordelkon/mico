@@ -105,6 +105,9 @@ import { runWritableSubagent } from './writable-runner'
 
 const ORCHESTRATION_TOOL_NAMES = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'] as const
 
+// All turns and descendants share the gap between reservation and live handle registration.
+const pendingLaunches = new WeakMap<SharedOrchestrationTreeState, Set<Promise<void>>>()
+
 function mergeProfiles(
   customProfiles?: readonly SubagentProfile[],
   replaceBuiltInProfiles = false
@@ -360,6 +363,28 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     return this.#effectiveMaxDepth
   }
 
+  private reserveLaunches(runIds: readonly string[], signal?: AbortSignal): () => void {
+    // Review can outlive either the parent request or the entire session.
+    signal?.throwIfAborted()
+    if (this.#treeState.sessionAbortController.signal.aborted) {
+      throw new ToolValidationError('Subagent coordinator is draining and cannot launch workers.')
+    }
+    this.#turnBudget.reserve(runIds, this.#treeState.semaphore)
+
+    const pending = pendingLaunches.get(this.#treeState) ?? new Set<Promise<void>>()
+    pendingLaunches.set(this.#treeState, pending)
+    const batch = Promise.withResolvers<void>()
+    pending.add(batch.promise)
+    let remaining = runIds.length
+    // Promise.all can reject before other members finish creating their run records.
+    return () => {
+      if (--remaining === 0) {
+        pending.delete(batch.promise)
+        batch.resolve()
+      }
+    }
+  }
+
   private resolveLaunchScope(spec: Pick<SpawnAgentSpec, 'role' | 'ownedPaths' | 'isolationMode'>) {
     const requestedRole = spec.role ?? 'explorer'
     const profile = findProfile(this.#profiles, requestedRole)
@@ -526,9 +551,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     )
 
     // Launch all workers concurrently (stagger followers wait on leader step 1 or delay).
-    this.#turnBudget.reserve(
+    const finishLaunch = this.reserveLaunches(
       prepared.map((item) => item.runId),
-      this.#treeState.semaphore
+      context?.signal
     )
     const launched = await Promise.all(
       prepared.map((item, idx) =>
@@ -537,14 +562,16 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           promoteAfterMs,
           parentToolCallId: context?.parentToolCallId,
           parentSignal: context?.signal
-        }).catch((error) => {
-          this.#turnBudget.cancelReservation(item.runId, this.#treeState.semaphore)
-          throw error
         })
+          .catch((error) => {
+            this.#turnBudget.cancelReservation(item.runId, this.#treeState.semaphore)
+            throw error
+          })
+          .finally(finishLaunch)
       )
     )
 
-    if (runInBackground) {
+    if (runInBackground && !this.#treeState.sessionAbortController.signal.aborted) {
       return {
         runs: launched.map((entry): SubagentSpawnEntryResult => {
           const rec = entry.handle.getRecord()
@@ -764,7 +791,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const runInBackground = !this.#options.foregroundOnly && input.wait === false
-    this.#turnBudget.reserve([runId], this.#treeState.semaphore)
+    const finishLaunch = this.reserveLaunches([runId], context?.signal)
     const launched = await this.executeWorkerRun({
       runId,
       workerId: existingRun.workerId,
@@ -801,12 +828,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       runInBackground,
       parentToolCallId: context?.parentToolCallId,
       parentSignal: context?.signal
-    }).catch((error) => {
-      this.#turnBudget.cancelReservation(runId, this.#treeState.semaphore)
-      throw error
     })
+      .catch((error) => {
+        this.#turnBudget.cancelReservation(runId, this.#treeState.semaphore)
+        throw error
+      })
+      .finally(finishLaunch)
 
-    if (runInBackground) {
+    if (runInBackground && !this.#treeState.sessionAbortController.signal.aborted) {
       return {
         runId,
         workerId: existingRun.workerId,
@@ -1242,6 +1271,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (!this.#treeState.sessionAbortController.signal.aborted) {
       this.#treeState.sessionAbortController.abort(abortError)
     }
+    const pending = pendingLaunches.get(this.#treeState)
+    if (pending?.size) await Promise.all(pending)
     const handles = [...this.#treeState.liveHandles.values()]
     for (const handle of handles) {
       if (!handle.abortController.signal.aborted) {
