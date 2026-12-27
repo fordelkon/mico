@@ -363,6 +363,9 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     codeMode: { namespace: 'tools', method: 'bash' },
     operation: ({ command }) => {
       const classified = classifyBashCommandIntent(command)
+      if (classified.requiresSandboxForAutoApproval) {
+        return { kind: 'command', intent: classified.intent, requiresSandboxForAutoApproval: true }
+      }
       return classified.riskNotice
         ? { kind: 'command', intent: classified.intent, riskNotice: classified.riskNotice }
         : { kind: 'command', intent: classified.intent }

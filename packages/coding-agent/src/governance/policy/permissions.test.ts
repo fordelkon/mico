@@ -406,6 +406,46 @@ describe('tool permissions', () => {
     expect(requests[1]?.reason).toContain('Safer alternative')
   })
 
+  it('user probes tool versions when checks are enabled, then only contained commands skip approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-versions-')
+    const signal = new AbortController().signal
+    const call = {
+      toolCallId: 'versions',
+      toolName: 'Bash',
+      input: { command: 'git status && cargo --version' }
+    }
+    const options = {
+      autoAllowSafeCommands: true,
+      requestApproval: async () => false,
+      operations: { bash: { exec: async () => ({ exitCode: 0, timedOut: false }) } }
+    }
+    for (const sandboxPosture of [
+      kernelPosture,
+      { ...kernelPosture, engine: 'mxc' as const, networkPolicy: 'deny' as const }
+    ]) {
+      const registry = createWorkspaceTools(cwd, { ...options, sandboxPosture })
+      expect((await registry.preflight(call, signal)).status).toBe('allow')
+      expect((await registry.execute(call, signal)).result.isError).toBe(false)
+      const automatic = createWorkspaceTools(cwd, {
+        ...options,
+        approvalMode: 'auto',
+        sandboxPosture,
+        autoAllowSafeCommands: false
+      })
+      expect((await automatic.preflight(call, signal)).status).toBe('allow')
+    }
+    for (const overrides of [
+      {},
+      { sandboxPosture: { ...kernelPosture, networkPolicy: 'unrestricted' as const } },
+      { sandboxPosture: kernelPosture, autoAllowSafeCommands: false },
+      { sandboxPosture: kernelPosture, approvalMode: 'plan' as const }
+    ]) {
+      const registry = createWorkspaceTools(cwd, { ...options, ...overrides })
+      expect((await registry.preflight(call, signal)).status).toBe('needs_approval')
+      expect((await registry.execute(call, signal)).trace.errorKind).toBe('denied')
+    }
+  })
+
   it('user enables blockDangerousCommands when a dangerous command runs, then it is hard-blocked even under auto-approve', async () => {
     const cwd = await createTemporaryWorkspace('mico-permissions-')
     const requestApproval = vi.fn<() => Promise<boolean>>(async () => true)

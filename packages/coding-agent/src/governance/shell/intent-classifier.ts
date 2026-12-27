@@ -475,14 +475,54 @@ function isWorkspaceVerifyPipeline(pipeline: ShellPipeline): boolean {
   return true
 }
 
-function isWorkspaceVerifyProgram(program: ShellProgram): boolean {
+// A version probe can still execute a project-local shim. Match literal tool
+// names and arguments only, and require containment even on legacy hosts.
+const VERSION_PROBES = new Set([
+  'git --version',
+  'git version',
+  'cargo --version',
+  'cargo -V',
+  'rustc --version',
+  'rustc -V',
+  'python --version',
+  'python -V',
+  'python3 --version',
+  'python3 -V',
+  'go version',
+  'node --version',
+  'node -v',
+  'npm --version',
+  'pnpm --version',
+  'dotnet --version',
+  'java --version',
+  'java -version',
+  'javac -version',
+  'cmake --version',
+  'swift --version'
+])
+
+function isVersionProbe(pipeline: ShellPipeline): boolean {
+  if (pipeline.negated || pipeline.background || pipeline.commands.length !== 1) return false
+  const cmd = pipeline.commands[0]
+  return (
+    cmd.assignments.length === 0 &&
+    cmd.redirections.length === 0 &&
+    cmd.words.length === 2 &&
+    VERSION_PROBES.has(cmd.words[0].raw + ' ' + cmd.words[1].raw)
+  )
+}
+
+function classifyVerification(
+  program: ShellProgram,
+  source: string
+): BashCommandIntentResult | undefined {
   if (
     program.pipelines.length === 0 ||
     program.hasControlFlowOrUnparsed ||
     program.hasBackground ||
     program.hasTrailingOperator
   ) {
-    return false
+    return undefined
   }
 
   if (program.pipelines.length > 1) {
@@ -490,12 +530,19 @@ function isWorkspaceVerifyProgram(program: ShellProgram): boolean {
       program.listOperators.length !== program.pipelines.length - 1 ||
       !program.listOperators.every((op) => op === '&&')
     ) {
-      return false
+      return undefined
     }
   }
 
   let hasVerifyPipeline = false
+  let hasVersionProbe = false
   for (const pipeline of program.pipelines) {
+    if (isVersionProbe(pipeline)) {
+      // The POSIX lexer strips comments but cmd.exe treats them as arguments.
+      if (source.includes('#')) return undefined
+      hasVersionProbe = true
+      continue
+    }
     if (isWorkspaceVerifyPipeline(pipeline)) {
       hasVerifyPipeline = true
       continue
@@ -503,9 +550,10 @@ function isWorkspaceVerifyProgram(program: ShellProgram): boolean {
     if (isReadOnlyPipeline(pipeline)) {
       continue
     }
-    return false
+    return undefined
   }
-  return hasVerifyPipeline
+  if (hasVersionProbe) return { intent: 'workspace_verify', requiresSandboxForAutoApproval: true }
+  return hasVerifyPipeline ? { intent: 'workspace_verify' } : undefined
 }
 
 /**
@@ -526,11 +574,7 @@ function classifyBashCommandIntent(command: string): BashCommandIntentResult {
     return { intent: 'read_only' }
   }
 
-  if (isWorkspaceVerifyProgram(program)) {
-    return { intent: 'workspace_verify' }
-  }
-
-  return { intent: 'standard' }
+  return classifyVerification(program, trimmed) ?? { intent: 'standard' }
 }
 
 /** Only parallelize simple, recognized commands without env-var hijacks or shell expansions. */

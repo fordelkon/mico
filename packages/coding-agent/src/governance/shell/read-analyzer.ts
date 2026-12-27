@@ -524,8 +524,12 @@ function isSafeReadOnlyGitCommand(parsedGit: ParsedGitCommand): boolean {
   const sub = parsedGit.subcommand
   if (BASH_GIT_READ_SUBCOMMANDS.has(sub)) return true
   if (sub === 'reflog') {
-    const action = parsedGit.subArgs.find((arg) => !arg.value.startsWith('-'))?.value
-    return action !== 'expire' && action !== 'delete'
+    // An omitted action defaults to show. Keep new mutation verbs out of the read path.
+    const action = parsedGit.subArgs.find(
+      (arg, index, args) =>
+        !arg.value.startsWith('-') && !(args[index - 1]?.value === '-n' && /^\d+$/.test(arg.value))
+    )?.value
+    return action === undefined || ['show', 'list', 'exists', 'HEAD'].includes(action)
   }
   if (sub === 'branch') return isSafeReadOnlyGitBranch(parsedGit.subArgs)
   if (sub === 'tag') return isSafeReadOnlyGitTag(parsedGit.subArgs)

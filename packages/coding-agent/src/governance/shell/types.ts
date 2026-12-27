@@ -1,6 +1,7 @@
 import type { BashCommandClassification, BashCommandIntent } from '../../ports/tool-contract'
 
 type BashCommandIntentResult = BashCommandClassification & {
+  requiresSandboxForAutoApproval?: boolean
   /** Actionable safe alternative command or rewrite suggestion when flagged/blocked. */
   safeAlternative?: string
 }

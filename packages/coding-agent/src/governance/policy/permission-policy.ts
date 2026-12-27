@@ -60,10 +60,15 @@ function hasWorkspaceContainment(options: PermissionPolicyOptions): boolean {
 
 // Test and build commands execute project code. Preserve the legacy opt-in for
 // headless hosts that supply their own executor without reporting a posture.
-function canReviewVerification(mode: ApprovalMode, options: PermissionPolicyOptions): boolean {
+function canReviewVerification(
+  mode: ApprovalMode,
+  options: PermissionPolicyOptions,
+  requiresSandbox?: boolean
+): boolean {
   return (
     hasWorkspaceContainment(options) ||
-    (!usesAutomaticReview(mode) &&
+    (!requiresSandbox &&
+      !usesAutomaticReview(mode) &&
       options.sandboxPosture === undefined &&
       options.activeSandbox === undefined)
   )
@@ -106,7 +111,9 @@ function canAutoApprove(
     const allowSafe = automatic || options.autoAllowSafeCommands === true
     if (operation.intent === 'read_only') return allowSafe
     if (operation.intent === 'workspace_verify') {
-      return allowSafe && canReviewVerification(mode, options)
+      return (
+        allowSafe && canReviewVerification(mode, options, operation.requiresSandboxForAutoApproval)
+      )
     }
     return (
       mode === 'turbo' &&
@@ -146,7 +153,7 @@ function canDelegateToClassifier(
   // An explicitly narrowed mode must take precedence over an inherited reviewer.
   if (options.approvalMode !== undefined && !usesAutomaticReview(mode)) return false
   if (operation.kind === 'command' && operation.intent === 'workspace_verify') {
-    return canReviewVerification(mode, options)
+    return canReviewVerification(mode, options, operation.requiresSandboxForAutoApproval)
   }
   if (
     usesAutomaticReview(mode) &&
