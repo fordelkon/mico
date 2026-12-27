@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   assertWritableWorkerSandboxSupported,
+  classifyBashCommandIntent,
   type CodingAgentOptions,
   createLocalBashOperations,
   createPatchVerifyCommandRunner,
@@ -27,6 +28,8 @@ import {
   type AgentSettings,
   effectiveCodeMode,
   HookInputFieldsSchema,
+  type HookMatchInput,
+  type HookRule,
   matchesHook,
   toolGroups
 } from '@shared/ipc/schemas/agent-settings'
@@ -167,11 +170,67 @@ function desktopSandboxOptions(sandbox: AgentSettings['sandbox']) {
   }
 }
 
+function configuredToolDecision(
+  toolName: string,
+  input: HookMatchInput,
+  projectId: string | null,
+  decision: 'default' | 'ask' | 'block' | undefined,
+  hooks: readonly HookRule[]
+) {
+  if (decision === 'block')
+    return { action: 'block' as const, reason: `${toolName} is blocked in Permissions.` }
+  let askReason: string | undefined
+  for (const rule of hooks) {
+    if (!rule.enabled || !matchesHook(rule, toolName, input, projectId)) continue
+    const reason = rule.reason ? `${rule.name} — ${rule.reason}` : rule.name
+    if (rule.action === 'block')
+      return { action: 'block' as const, reason: `Blocked by hook “${reason}”.` }
+    askReason ??= `Hook “${reason}” requires approval.`
+  }
+  if (decision === 'ask' || askReason)
+    return {
+      action: 'ask' as const,
+      reason: askReason ?? `${toolName} requires approval in Permissions.`
+    }
+  return undefined
+}
+
+// A merge can outlive its approval window. Never treat permission to delegate as
+// consent to a command that requires a separate, interactive decision.
+function assertVerificationAllowed(
+  settings: AgentSettings,
+  projectId: string | null,
+  command: string
+) {
+  const { permissions, hooks } = settings
+  if (
+    settings.toolAccess !== 'default' ||
+    settings.excludeTools.includes('Bash') ||
+    permissions.shell === 'block'
+  ) {
+    throw new Error(
+      'Workspace verification requires shell access. Review tool permissions before merging.'
+    )
+  }
+  const decision = configuredToolDecision('Bash', { command }, projectId, permissions.shell, hooks)
+  if (decision?.action === 'block') throw new Error(decision.reason)
+  const dangerous = classifyBashCommandIntent(command).intent === 'dangerous'
+  if (dangerous && permissions.blockDangerousCommands)
+    throw new Error('Blocked dangerous command in workspace verification. Choose a safer check.')
+  if (decision?.action === 'ask' || dangerous) {
+    const reason = decision?.reason ?? 'This verification command requires approval.'
+    throw new Error(
+      `${reason} Merge verification cannot prompt. Run the check separately or choose a different check.`
+    )
+  }
+}
+
 /** The worker and its later verification must enforce the same filesystem and egress policy. */
 function buildWorkerSandboxPolicy(
   settings: AgentSettings,
   deniedReadPaths: readonly string[],
-  getAgentSettings?: () => AgentSettings
+  getAgentSettings?: () => AgentSettings,
+  projectId: string | null = null
 ) {
   const sandbox = structuredClone(settings.sandbox)
   const posture = resolveSandboxPosture(desktopSandboxOptions(sandbox))
@@ -191,13 +250,9 @@ function buildWorkerSandboxPolicy(
     verifySandboxMode: worktreeBash.sandbox,
     verifySandboxFailClosed: true,
     verifyDenyNetwork: worktreeBash.denyNetwork,
-    runVerifyCommand: createPatchVerifyCommandRunner((cwd) => {
+    runVerifyCommand: createPatchVerifyCommandRunner((cwd, command) => {
       const current = getAgentSettings?.() ?? settings
-      if (current.toolAccess !== 'default' || current.permissions.shell === 'block') {
-        throw new Error(
-          'Workspace verification requires shell access. Review tool permissions before merging.'
-        )
-      }
+      assertVerificationAllowed(current, projectId, command)
       if (!isDeepStrictEqual(current.sandbox, sandbox)) {
         throw new Error(
           'Sandbox settings changed. Start a new turn to refresh the policy before merging.'
@@ -214,7 +269,8 @@ function buildSubagentPolicy(
   settings: AgentSettings,
   effectiveSandboxMode: SandboxMode,
   deniedReadPaths: readonly string[],
-  context: AgentPolicyContext
+  context: AgentPolicyContext,
+  projectId: string | null
 ): SubagentWiringOptions {
   const { research, sandbox } = settings
   if (
@@ -273,7 +329,12 @@ function buildSubagentPolicy(
       subagents.worktreePool = workspaceIsolation.worktreePool
       subagents.fileLeases = workspaceIsolation.fileLeases
     }
-    const isolation = buildWorkerSandboxPolicy(settings, deniedReadPaths, context.getAgentSettings)
+    const isolation = buildWorkerSandboxPolicy(
+      settings,
+      deniedReadPaths,
+      context.getAgentSettings,
+      projectId
+    )
     subagents.worktreeBash = isolation.worktreeBash
     subagents.patchTransaction = {
       ...isolation.patchTransaction,
@@ -312,11 +373,10 @@ function createAgentPolicy(
       for (const tool of toolGroups[group]) decisions.set(tool, decision)
     }
   }
-  const activeRules = hooks.filter((rule) => rule.enabled)
   const countedToolCallIds = new Set<string>()
   let calls = 0
   const interceptors: ToolInterceptors = {}
-  if (maxTools || decisions.size || activeRules.length) {
+  if (maxTools || decisions.size || hooks.some((rule) => rule.enabled)) {
     interceptors.beforeToolCall = ({ toolCallId, toolName, input }) => {
       if (maxTools) {
         // Re-running beforeToolCall on the same toolCallId after modify_and_allow must
@@ -331,24 +391,13 @@ function createAgentPolicy(
             reason: 'Tool limit reached. Review progress and continue in another turn.'
           }
       }
-      const decision = decisions.get(toolName)
-      if (decision === 'block')
-        return { action: 'block', reason: `${toolName} is blocked in Permissions.` }
-      const hookInput = HookInputFieldsSchema.parse(input)
-      let askReason: string | undefined
-      for (const rule of activeRules) {
-        if (!matchesHook(rule, toolName, hookInput, projectId)) continue
-        const reason = rule.reason ? `${rule.name} — ${rule.reason}` : rule.name
-        if (rule.action === 'block')
-          return { action: 'block', reason: `Blocked by hook “${reason}”.` }
-        askReason ??= `Hook “${reason}” requires approval.`
-      }
-      if (decision === 'ask' || askReason)
-        return {
-          action: 'ask',
-          reason: askReason ?? `${toolName} requires approval in Permissions.`
-        }
-      return undefined
+      return configuredToolDecision(
+        toolName,
+        HookInputFieldsSchema.parse(input),
+        projectId,
+        decisions.get(toolName),
+        hooks
+      )
     }
   }
 
@@ -387,7 +436,13 @@ function createAgentPolicy(
     inWorktree: sandboxPosture.inWorktree
   })
 
-  const subagents = buildSubagentPolicy(settings, effectiveSandboxMode, deniedReadPaths, context)
+  const subagents = buildSubagentPolicy(
+    settings,
+    effectiveSandboxMode,
+    deniedReadPaths,
+    context,
+    projectId
+  )
   const policy: TurnPolicy = {
     defaultSandboxMode: settings.defaultSandboxMode,
     defaultApprovalMode,

@@ -566,7 +566,8 @@ class SessionHost {
               network,
               worktrees: this.worktrees,
               getRootEvidence
-            }
+            },
+            projectId
           )
           if (sessionId && usesAutomaticReview(effectiveApprovalMode)) {
             const defaultAutoClassify = defaultSettings.permissions.autoClassify
@@ -1092,7 +1093,8 @@ class SessionHost {
     const { patchTransaction } = buildWorkerSandboxPolicy(
       settings,
       buildDeniedReadPaths(this.userDataDir, settings.sandbox.deniedReadPaths),
-      this.agentSettingsFn
+      this.agentSettingsFn,
+      sessionMeta.project_id
     )
     const result = await mergeRetainedWorktree({
       run,

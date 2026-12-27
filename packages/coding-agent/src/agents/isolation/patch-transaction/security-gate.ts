@@ -209,7 +209,7 @@ function createDefaultVerifyCommandRunner(
 
 /** Resolve execution policy at verification time, including for a deferred manual merge. */
 function createPatchVerifyCommandRunner(
-  resolveOperations: (cwd: string) => BashOperations
+  resolveOperations: (cwd: string, command: string) => BashOperations
 ): NonNullable<ExecutePatchTransactionInput['runVerifyCommand']> {
   return async (
     command: string,
@@ -219,7 +219,7 @@ function createPatchVerifyCommandRunner(
     const stdoutChunks: string[] = []
     const stderrChunks: string[] = []
     const controller = new AbortController()
-    const bashOperations = resolveOperations(cwd)
+    const bashOperations = resolveOperations(cwd, command)
     const result = await bashOperations.exec(command, cwd, {
       timeoutMs,
       signal: controller.signal,

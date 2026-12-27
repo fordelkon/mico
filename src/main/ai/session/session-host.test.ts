@@ -3390,7 +3390,9 @@ describe('SessionHost', () => {
     }
   })
 
-  async function createSavedWorker() {
+  async function createSavedWorker(
+    settings = AgentSettingsSchema.parse({ sandbox: { mode: 'none' } })
+  ) {
     const cwd = await createTemporaryWorkspace('mico-host-verify-')
     const poolRootDir = await createTemporaryWorkspace('mico-host-verify-pool-')
     await writeFile(join(cwd, 'app.ts'), 'export const version = 1\n')
@@ -3405,7 +3407,7 @@ describe('SessionHost', () => {
       database,
       models: await createModels(() => createFauxChatProvider()),
       worktrees: new WorktreeManager({ poolRootDir }),
-      agentSettings: () => AgentSettingsSchema.parse({ sandbox: { mode: 'none' } })
+      agentSettings: () => settings
     })
     const { worktreePool } = host.worktrees.forWorkspace(cwd)
     try {
@@ -3457,6 +3459,44 @@ describe('SessionHost', () => {
       throw error
     }
   }
+
+  it.each(['block', 'ask'] as const)(
+    'user applies a project-specific %s hook when merging a saved worker, then verification stops and rolls back',
+    async (action) => {
+      const settings = AgentSettingsSchema.parse({
+        sandbox: { mode: 'none' },
+        hooks: [
+          {
+            id: '218cde22-f4ca-4dd5-83ea-5cae86b789ef',
+            name: 'Review checks',
+            enabled: true,
+            tool: 'Bash',
+            projectId: 'app',
+            field: 'command',
+            contains: 'verified',
+            action,
+            reason: 'Project rule'
+          }
+        ]
+      })
+      const { cwd, host, session } = await createSavedWorker(settings)
+      try {
+        const result = await host.mergeSubagentWorktree({
+          sessionId: session.id,
+          runId: 'waiting',
+          verifyCommand: 'echo verified'
+        })
+        expect(result).toMatchObject({ committed: false, rolledBack: true, stage: 'verify_failed' })
+        expect(result.reason).toContain('Review checks')
+        expect(result.reason).toMatch(
+          action === 'block' ? /blocked by hook/i : /requires approval/i
+        )
+        expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 1')
+      } finally {
+        await host.dispose()
+      }
+    }
+  )
 
   it('user merges a saved worker when isolation is disabled, then verification fails and changes roll back', async () => {
     const { cwd, runtime, host, session, lease } = await createSavedWorker()

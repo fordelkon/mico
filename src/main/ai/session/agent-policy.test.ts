@@ -21,6 +21,71 @@ const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> 
 })
 
 describe('createAgentPolicy', () => {
+  it.runIf(resolveActiveBashSandbox('auto') !== 'none')(
+    'user adds a project hook when a worker is active, then its automatic verification respects the new rule',
+    async () => {
+      const settings = AgentSettingsSchema.parse({})
+      let current = settings
+      const policy = createAgentPolicy(settings, 'app', {
+        cwd: process.cwd(),
+        getAgentSettings: () => current
+      })
+      current = AgentSettingsSchema.parse({
+        hooks: [
+          {
+            id: 'c5cfdfe2-f69c-484e-8d09-3ef214d9af39',
+            name: 'Worker verification',
+            enabled: true,
+            tool: '*',
+            projectId: 'app',
+            field: 'command',
+            contains: 'verified',
+            action: 'block',
+            reason: ''
+          }
+        ]
+      })
+      const verify = policy.subagents?.patchTransaction?.runVerifyCommand
+      await expect(verify?.('echo verified', process.cwd(), 1_000)).rejects.toThrow(
+        'Blocked by hook “Worker verification”.'
+      )
+    }
+  )
+
+  it.each([
+    ['an excluded Bash tool', { excludeTools: ['Bash'] }, /requires shell access/i],
+    ['a shell prompt', { permissions: { shell: 'ask' } }, /requires approval/i],
+    ['read-only tools', { toolAccess: 'read-only' }, /requires shell access/i],
+    ['a blocked shell', { permissions: { shell: 'block' } }, /requires shell access/i]
+  ] as const)(
+    'user sets %s when a worker awaits verification, then the command cannot start',
+    async (_name, restriction, reason) => {
+      const original = AgentSettingsSchema.parse({ sandbox: { mode: 'none' } })
+      let current = original
+      const policy = buildWorkerSandboxPolicy(original, [], () => current)
+      current = AgentSettingsSchema.parse({ ...original, ...restriction })
+      await expect(
+        policy.patchTransaction.runVerifyCommand('echo verified', process.cwd(), 1_000)
+      ).rejects.toThrow(reason)
+    }
+  )
+
+  it.each([true, false])(
+    'user supplies a dangerous check when blocking is %s, then verification never silently approves it',
+    async (blockDangerousCommands) => {
+      const settings = AgentSettingsSchema.parse({
+        sandbox: { mode: 'none' },
+        permissions: { blockDangerousCommands }
+      })
+      const { patchTransaction } = buildWorkerSandboxPolicy(settings, [])
+      await expect(
+        patchTransaction.runVerifyCommand('git -c core.pager=evil log -n 1', process.cwd(), 1_000)
+      ).rejects.toThrow(
+        blockDangerousCommands ? /blocked dangerous command/i : /requires approval/i
+      )
+    }
+  )
+
   it('user removes an MXC tool folder when a worker awaits verification, then the old grant cannot run', async () => {
     const root = 'D:\\Rust\\.rustup'
     const current = AgentSettingsSchema.parse({
