@@ -2,9 +2,11 @@ import { getDesktopApi } from '@renderer/api'
 import type { Appearance, AppearancePreference } from '@shared/data/schemas/preference'
 import type { ThemePreferences, ThemeState } from '@shared/data/schemas/theme'
 import type { AppearanceAPI } from '@shared/ipc/contracts'
+import { isThemePresetId, type ThemePresetId } from '@shared/theme/theme-registry'
 import * as React from 'react'
 
 const LAST_APPEARANCE_STORAGE_KEY = 'mico:last-appearance'
+const LAST_THEME_PRESET_STORAGE_KEY = 'mico:last-theme-preset'
 const DEFAULT_PREHEAT_TIMEOUT_MS = 1_500
 
 const defaultTheme: ThemeState = {
@@ -42,9 +44,21 @@ function readInitialAppearance(): Appearance {
   }
 }
 
-function persistLastAppearance(appearance: Appearance): void {
+function readInitialThemePreset(): ThemePresetId {
+  try {
+    const stored = globalThis.window?.localStorage?.getItem(LAST_THEME_PRESET_STORAGE_KEY)
+    if (stored && isThemePresetId(stored)) return stored
+  } catch {
+    // Ignore restricted or unavailable storage in sandboxed/test environments.
+  }
+
+  return defaultTheme.activeThemePreset
+}
+
+function persistLastAppearance(appearance: Appearance, activeThemePreset: ThemePresetId): void {
   try {
     globalThis.window?.localStorage?.setItem(LAST_APPEARANCE_STORAGE_KEY, appearance)
+    globalThis.window?.localStorage?.setItem(LAST_THEME_PRESET_STORAGE_KEY, activeThemePreset)
   } catch {
     // Ignore restricted or unavailable storage.
   }
@@ -52,8 +66,10 @@ function persistLastAppearance(appearance: Appearance): void {
 
 function createInitialSnapshot(): AppearanceStoreSnapshot {
   const appearance = readInitialAppearance()
+  const activeThemePreset = readInitialThemePreset()
   const theme: ThemeState = {
     ...defaultTheme,
+    activeThemePreset,
     appearance
   }
   return {
@@ -108,7 +124,7 @@ function setSnapshot(next: AppearanceStoreSnapshot): void {
 }
 
 function commitTheme(nextTheme: ThemeState, clearError = false): void {
-  persistLastAppearance(nextTheme.appearance)
+  persistLastAppearance(nextTheme.appearance, nextTheme.activeThemePreset)
   applyThemeToDocument(nextTheme)
   setSnapshot({
     appearance: nextTheme.appearance,
@@ -285,17 +301,18 @@ function resetAppearanceStoreForTests(): void {
 }
 
 export {
+  type AppearanceStoreSnapshot,
   applyThemeToDocument,
   connectAppearanceSync,
   DEFAULT_PREHEAT_TIMEOUT_MS,
   defaultTheme,
   getAppearanceSnapshot,
   LAST_APPEARANCE_STORAGE_KEY,
+  LAST_THEME_PRESET_STORAGE_KEY,
   preheatAppearance,
   resetAppearanceStoreForTests,
   setAppearancePreference,
   setThemePreferences,
   subscribeAppearance,
-  useAppearanceState,
-  type AppearanceStoreSnapshot
+  useAppearanceState
 }

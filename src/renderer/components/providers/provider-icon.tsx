@@ -1,3 +1,15 @@
+import anthropicLogo from '@lobehub/icons-static-svg/icons/anthropic.svg?no-inline'
+import azureLogo from '@lobehub/icons-static-svg/icons/azure-color.svg?no-inline'
+import claudeLogo from '@lobehub/icons-static-svg/icons/claude-color.svg?no-inline'
+import cohereLogo from '@lobehub/icons-static-svg/icons/cohere-color.svg?no-inline'
+import deepseekLogo from '@lobehub/icons-static-svg/icons/deepseek.svg?no-inline'
+import geminiLogo from '@lobehub/icons-static-svg/icons/gemini-color.svg?no-inline'
+import googleLogo from '@lobehub/icons-static-svg/icons/google-brand-color.svg?no-inline'
+import groqLogo from '@lobehub/icons-static-svg/icons/groq.svg?no-inline'
+import mistralLogo from '@lobehub/icons-static-svg/icons/mistral-color.svg?no-inline'
+import openaiLogo from '@lobehub/icons-static-svg/icons/openai.svg?no-inline'
+import openrouterLogo from '@lobehub/icons-static-svg/icons/openrouter-color.svg?no-inline'
+import xaiLogo from '@lobehub/icons-static-svg/icons/xai.svg?no-inline'
 import lmStudioIcon from '@renderer/assets/providers/lmstudio.svg'
 import ollamaIcon from '@renderer/assets/providers/ollama-light.svg'
 import type { CustomProvider } from '@shared/data/schemas/provider'
@@ -8,6 +20,22 @@ type ProviderLogoSource = {
   readonly id: string
   readonly source: string
 }
+
+// Fast-path common vendor icons without dynamically importing the 320-entry logo catalog.
+const COMMON_PROVIDER_LOGO_MAP: ReadonlyMap<string, string> = new Map<string, string>([
+  ['anthropic', anthropicLogo],
+  ['azure', azureLogo],
+  ['claude', claudeLogo],
+  ['cohere', cohereLogo],
+  ['deepseek', deepseekLogo],
+  ['gemini', geminiLogo],
+  ['google', googleLogo],
+  ['groq', groqLogo],
+  ['mistral', mistralLogo],
+  ['openai', openaiLogo],
+  ['openrouter', openrouterLogo],
+  ['xai', xaiLogo]
+])
 
 let logoSourcesCache: readonly ProviderLogoSource[] | null = null
 let logoSourceMapCache: ReadonlyMap<string, string> | null = null
@@ -114,15 +142,16 @@ function VendorProviderIcon({
   className: string
   candidateIds: readonly string[]
 }): React.JSX.Element {
-  const candidateKey = candidateIds.join('\u0000')
+  const fastSource = findLogoSource(COMMON_PROVIDER_LOGO_MAP, candidateIds)
+  const candidateKey = fastSource ? '' : candidateIds.join('\u0000')
   const [logoMap, setLogoMap] = React.useState<ReadonlyMap<string, string> | null>(() =>
-    getCachedProviderLogoSourceMap()
+    fastSource ? null : getCachedProviderLogoSourceMap()
   )
-  const activeMap = getCachedProviderLogoSourceMap() ?? logoMap
+  const activeMap = fastSource ? null : (getCachedProviderLogoSourceMap() ?? logoMap)
 
   React.useEffect(() => {
-    const ids = candidateKey ? candidateKey.split('\u0000') : []
-    if (getCachedProviderLogoSourceMap() || !ids.length) return
+    if (fastSource || getCachedProviderLogoSourceMap() || !candidateKey) return
+    const ids = candidateKey.split('\u0000')
 
     let active = true
     void loadProviderLogoSources()
@@ -137,9 +166,9 @@ function VendorProviderIcon({
     return () => {
       active = false
     }
-  }, [candidateKey])
+  }, [candidateKey, fastSource])
 
-  const source = findLogoSource(activeMap, candidateIds)
+  const source = fastSource ?? findLogoSource(activeMap, candidateIds)
 
   if (!source) {
     return <BoxesIcon aria-hidden="true" className={className} />

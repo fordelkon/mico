@@ -1,7 +1,6 @@
 import { ProjectIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
-
-const TERMINAL_SCROLLBACK_MAX_CHARS = 100_000
+import { TERMINAL_SCROLLBACK_MAX_CHARS } from '../constants/terminal'
 
 const TerminalSessionIdSchema = z.string().trim().min(1).max(64)
 

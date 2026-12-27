@@ -91,12 +91,47 @@
 
 /* Keep native scrollbar tracks attached to the content surface instead of painting a separate rail.
    Rely exclusively on standard scrollbar-color (Chromium disables ::-webkit-scrollbar pseudo-elements
-   whenever scrollbar-color is non-auto, and standard rules compose cleanly with scrollbar-width: none). */
-:where(*) {
+   whenever scrollbar-color is non-auto, and standard rules compose cleanly with scrollbar-width: none).
+   Inherit base color from the theme scope and limit :hover/:focus-within matching strictly to
+   scrollable containers at (0,0,0) specificity so pointer hover avoids universal style invalidation
+   and outer hover never leaks into nested unhovered scrollers. */
+:where(:root, [data-theme-scope]) {
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-:where(*:hover, *:focus-within) {
+:where(
+  .overflow-auto,
+  .overflow-y-auto,
+  .overflow-x-auto,
+  .overflow-scroll,
+  [data-slot="message-scroller-viewport"],
+  .tool-trace__content,
+  .thinking-block__reading,
+  .agent-activity__terminal-viewport,
+  [data-streamdown="table-wrapper"] > div:last-child,
+  .mico-math--display,
+  .appearance-settings__preview-pane,
+  textarea,
+  .xterm-viewport
+) {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+:where(
+  .overflow-auto,
+  .overflow-y-auto,
+  .overflow-x-auto,
+  .overflow-scroll,
+  [data-slot="message-scroller-viewport"],
+  .tool-trace__content,
+  .thinking-block__reading,
+  .agent-activity__terminal-viewport,
+  [data-streamdown="table-wrapper"] > div:last-child,
+  .mico-math--display,
+  .appearance-settings__preview-pane,
+  textarea,
+  .xterm-viewport
+):where(:hover, :focus-within) {
   scrollbar-color: var(--scrollbar-thumb-hover) transparent;
 }
 

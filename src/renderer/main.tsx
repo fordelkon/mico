@@ -8,14 +8,19 @@ import App from './App'
 import { hasDesktopApi } from './api'
 import { AppearanceProvider } from './components/appearance-provider'
 import { applyThemeToDocument, preheatAppearance } from './stores/appearance-store'
+import { fetchPreferences } from './stores/preferences-store'
+import { loadWorkspaces } from './stores/workspace-store'
 
 /**
- * L1 window boot preparation: preheats persisted appearance state and writes
- * root theme attributes before first paint so the window opens without flash.
+ * L1 window boot preparation: kicks off startup IPC prefetches in parallel with
+ * persisted appearance preheat and writes root theme attributes before first
+ * paint so the window opens without flash.
  */
 async function prepareWindow(): Promise<void> {
   try {
     if (hasDesktopApi()) {
+      void loadWorkspaces().catch(() => undefined)
+      void fetchPreferences().catch(() => undefined)
       await preheatAppearance()
     } else {
       applyThemeToDocument()

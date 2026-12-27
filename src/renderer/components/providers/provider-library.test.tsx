@@ -280,4 +280,57 @@ describe('ProviderLibraryProvider', () => {
       expect(saved?.selectedModelId).toBe(refreshed.selectedModelId)
     }
   )
+
+  it('user edits connection fields when selection stays unchanged, then model lists stay stable and autosave skips rerender', async () => {
+    const initial: ProviderLibrary = {
+      configurations: [{ provider: 'ollama', baseUrl: 'http://localhost:11434' }],
+      customProviders: [provider],
+      enabledProviderIds: [provider.id],
+      models: [existingModel],
+      selectedModelId: existingModel.id,
+      selectedProviderId: provider.id
+    }
+    const getLibrary = vi.fn<ProvidersAPI['getLibrary']>().mockResolvedValue(initial)
+    const saveLibrary = vi.fn<ProvidersAPI['saveLibrary']>(async (snapshot) => snapshot)
+    const onProviderDraftFlush = vi.fn<WindowControlsAPI['onProviderDraftFlush']>(
+      () => () => undefined
+    )
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        providers: { getLibrary, saveLibrary },
+        windowControls: { onProviderDraftFlush }
+      }
+    })
+    let stateRenders = 0
+    const { result } = renderHook(
+      () => {
+        stateRenders += 1
+        return { actions: useProviderLibraryActions(), state: useProviderLibraryState() }
+      },
+      { wrapper: ProviderLibraryProvider }
+    )
+    await waitFor(() => expect(result.current.state.isLoaded).toBe(true))
+
+    const initialModelsRef = result.current.state.library.models
+    const initialEnabledModelIdsRef = result.current.state.library.enabledModelIds
+    const initialEnabledProviderIdsRef = result.current.state.library.enabledProviderIds
+
+    act(() => {
+      result.current.actions.updateCustomProvider(provider.id, {
+        baseUrl: 'https://api.updated.example.com/v1',
+        apiKey: 'secret-key'
+      })
+    })
+    expect(result.current.state.library.models).toBe(initialModelsRef)
+    expect(result.current.state.library.enabledModelIds).toBe(initialEnabledModelIdsRef)
+    expect(result.current.state.library.enabledProviderIds).toBe(initialEnabledProviderIdsRef)
+
+    const rendersBeforeFlush = stateRenders
+    await act(async () => {
+      await result.current.actions.flushLibrary()
+    })
+    expect(saveLibrary).toHaveBeenCalledTimes(1)
+    expect(stateRenders).toBe(rendersBeforeFlush)
+  })
 })

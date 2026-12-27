@@ -8,12 +8,6 @@ import type { AddModelRequest, DiscoveredModel } from '@shared/ipc/schemas/provi
 import * as React from 'react'
 
 import {
-  CONFIGURATION_SAVE_DELAY_MS,
-  type CatalogModel,
-  type ProviderCatalog,
-  type ProviderEndpointDraft,
-  type ProviderLibraryActions,
-  type ProviderLibraryState,
   applyAddCustomProvider,
   applyConfigurationUpdate,
   applyRemoveCustomProvider,
@@ -21,8 +15,14 @@ import {
   applySetModelsEnabled,
   applyUpdateCustomProvider,
   applyUpdateModel,
+  type CatalogModel,
+  CONFIGURATION_SAVE_DELAY_MS,
   defaultProviderLibraryActions,
   initialLibrary,
+  type ProviderCatalog,
+  type ProviderEndpointDraft,
+  type ProviderLibraryActions,
+  type ProviderLibraryState,
   toProviderCatalog
 } from './provider-library-model'
 import { useAutosaveQueue } from './use-autosave-queue'
@@ -98,12 +98,17 @@ function ProviderLibraryProvider({ children }: React.PropsWithChildren): React.J
       if (autosave.revision() !== atRevision) return true
       // Local state is already the snapshot's source, so only main's
       // selection sanitization is absorbed back — never the whole snapshot.
-      libraryRef.current = {
-        ...libraryRef.current,
-        selectedModelId: saved.selectedModelId,
-        selectedProviderId: saved.selectedProviderId
+      if (
+        saved.selectedModelId !== libraryRef.current.selectedModelId ||
+        saved.selectedProviderId !== libraryRef.current.selectedProviderId
+      ) {
+        libraryRef.current = {
+          ...libraryRef.current,
+          selectedModelId: saved.selectedModelId,
+          selectedProviderId: saved.selectedProviderId
+        }
+        setLibrary(libraryRef.current)
       }
-      setLibrary(libraryRef.current)
       return true
     }
   })

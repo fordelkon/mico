@@ -111,6 +111,68 @@ const defaultProviderLibraryActions: ProviderLibraryActions = {
   updateCustomProvider: () => undefined
 }
 
+type DerivedModelsCacheEntry = {
+  readonly models: CatalogModel[]
+  readonly enabledModelIds: string[]
+}
+
+const derivedModelsCache = new WeakMap<
+  PersistedProviderLibrary['models'],
+  DerivedModelsCacheEntry
+>()
+
+function deriveCatalogModels(models: PersistedProviderLibrary['models']): DerivedModelsCacheEntry {
+  const cached = derivedModelsCache.get(models)
+  if (cached) return cached
+
+  const catalogModels: CatalogModel[] = []
+  const enabledModelIds: string[] = []
+  for (const {
+    displayName,
+    enabled,
+    manual,
+    id,
+    modelId,
+    provider,
+    parameters,
+    capabilities,
+    pricing
+  } of models) {
+    const entry: CatalogModel = {
+      enabled,
+      manual,
+      id,
+      modelId,
+      parameters,
+      name: displayName || modelId,
+      providerId: provider
+    }
+    if (capabilities !== undefined) entry.capabilities = capabilities
+    if (pricing !== undefined) entry.pricing = pricing
+    catalogModels.push(entry)
+    if (enabled) enabledModelIds.push(id)
+  }
+
+  const derived: DerivedModelsCacheEntry = {
+    models: catalogModels,
+    enabledModelIds
+  }
+  derivedModelsCache.set(models, derived)
+  return derived
+}
+
+function updateEnabledProviderIds(
+  current: ModelProvider[],
+  providerId: ModelProvider,
+  enabled: boolean | undefined
+): ModelProvider[] {
+  const present = current.includes(providerId)
+  if (enabled) {
+    return present ? current : [...current, providerId]
+  }
+  return present ? current.filter((id) => id !== providerId) : current
+}
+
 /**
  * The one derivation from the persisted shape to the catalog view the UI
  * consumes. Mutations happen on the persisted state, so the catalog can never
@@ -137,6 +199,7 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
       secretHeaders: provider.secretHeaders
     }
   }
+  const derivedModels = deriveCatalogModels(next.models)
   return {
     configurations,
     customProviders: next.customProviders,
@@ -144,33 +207,8 @@ function toProviderCatalog(next: PersistedProviderLibrary): ProviderCatalog {
       ...next.configurations.filter(({ enabled }) => enabled).map(({ provider }) => provider),
       ...next.customProviders.filter(({ enabled }) => enabled).map(({ id }) => id)
     ],
-    models: next.models.map(
-      ({
-        displayName,
-        enabled,
-        manual,
-        id,
-        modelId,
-        provider,
-        parameters,
-        capabilities,
-        pricing
-      }) => {
-        const entry: CatalogModel = {
-          enabled,
-          manual,
-          id,
-          modelId,
-          parameters,
-          name: displayName || modelId,
-          providerId: provider
-        }
-        if (capabilities !== undefined) entry.capabilities = capabilities
-        if (pricing !== undefined) entry.pricing = pricing
-        return entry
-      }
-    ),
-    enabledModelIds: next.models.filter(({ enabled }) => enabled).map(({ id }) => id),
+    models: derivedModels.models,
+    enabledModelIds: derivedModels.enabledModelIds,
     selectedModelId: next.selectedModelId ?? null,
     selectedProviderId: next.selectedProviderId ?? null
   }
@@ -211,9 +249,11 @@ function applyConfigurationUpdate(
         ? { ...provider, baseUrl: configuration.baseUrl, enabled: configuration.enabled }
         : provider
     ),
-    enabledProviderIds: configuration.enabled
-      ? [...new Set([...current.enabledProviderIds, providerId])]
-      : current.enabledProviderIds.filter((id) => id !== providerId)
+    enabledProviderIds: updateEnabledProviderIds(
+      current.enabledProviderIds,
+      providerId,
+      configuration.enabled
+    )
   }
 }
 
@@ -225,7 +265,7 @@ function applyAddCustomProvider(
     ...current,
     customProviders: [...current.customProviders, customProvider],
     enabledProviderIds: customProvider.enabled
-      ? [...new Set([...current.enabledProviderIds, customProvider.id])]
+      ? updateEnabledProviderIds(current.enabledProviderIds, customProvider.id, true)
       : current.enabledProviderIds
   }
 }
@@ -288,9 +328,7 @@ function applyUpdateCustomProvider(
   return {
     ...current,
     customProviders,
-    enabledProviderIds: enabled
-      ? [...new Set([...current.enabledProviderIds, providerId])]
-      : current.enabledProviderIds.filter((id) => id !== providerId)
+    enabledProviderIds: updateEnabledProviderIds(current.enabledProviderIds, providerId, enabled)
   }
 }
 
@@ -320,7 +358,6 @@ function applyRemoveCustomProvider(
 }
 
 export {
-  CONFIGURATION_SAVE_DELAY_MS,
   applyAddCustomProvider,
   applyConfigurationUpdate,
   applyRemoveCustomProvider,
@@ -328,13 +365,14 @@ export {
   applySetModelsEnabled,
   applyUpdateCustomProvider,
   applyUpdateModel,
+  type CatalogModel,
+  CONFIGURATION_SAVE_DELAY_MS,
   defaultProviderLibraryActions,
   initialLibrary,
-  toProviderCatalog,
-  type CatalogModel,
   type ModelEntryUpdates,
   type ProviderCatalog,
   type ProviderEndpointDraft,
   type ProviderLibraryActions,
-  type ProviderLibraryState
+  type ProviderLibraryState,
+  toProviderCatalog
 }

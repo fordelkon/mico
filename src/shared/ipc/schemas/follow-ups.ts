@@ -1,9 +1,6 @@
 import { SessionIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
-
-const FOLLOW_UP_LIMIT = 10
-const FOLLOW_UP_TEXT_LIMIT = 65536
-const FOLLOW_UP_PREFIX = 'follow-up:'
+import { FOLLOW_UP_LIMIT, FOLLOW_UP_PREFIX, FOLLOW_UP_TEXT_LIMIT } from '../constants/follow-ups'
 
 const id = z.string().trim().min(1).max(64)
 const text = z.string().trim().min(1).max(FOLLOW_UP_TEXT_LIMIT)
@@ -26,11 +23,11 @@ type FollowUpRequest = z.output<typeof FollowUpRequestSchema>
 
 export {
   FOLLOW_UP_LIMIT,
-  FOLLOW_UP_TEXT_LIMIT,
   FOLLOW_UP_PREFIX,
-  FollowUpsSchema,
-  FollowUpRequestSchema,
-  id as FollowUpIdSchema,
+  FOLLOW_UP_TEXT_LIMIT,
   type FollowUp,
-  type FollowUpRequest
+  type FollowUpRequest,
+  FollowUpRequestSchema,
+  FollowUpsSchema,
+  id as FollowUpIdSchema
 }

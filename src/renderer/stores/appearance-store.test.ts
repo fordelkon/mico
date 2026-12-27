@@ -5,7 +5,9 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   connectAppearanceSync,
+  getAppearanceSnapshot,
   LAST_APPEARANCE_STORAGE_KEY,
+  LAST_THEME_PRESET_STORAGE_KEY,
   preheatAppearance,
   resetAppearanceStoreForTests,
   setAppearancePreference,
@@ -77,6 +79,7 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   window.localStorage.removeItem(LAST_APPEARANCE_STORAGE_KEY)
+  window.localStorage.removeItem(LAST_THEME_PRESET_STORAGE_KEY)
   delete document.documentElement.dataset.appearance
   delete document.documentElement.dataset.themePreset
   document.documentElement.classList.remove('dark')
@@ -157,5 +160,15 @@ describe('appearance-store', () => {
     expect(hook.result.current.appearance).toBe('light')
     expect(document.documentElement).toHaveAttribute('data-appearance', 'light')
     disconnect()
+  })
+
+  it('user relaunches the window when appearance and preset were cached locally, then both apply before IPC resolves', () => {
+    window.localStorage.setItem(LAST_APPEARANCE_STORAGE_KEY, 'dark')
+    window.localStorage.setItem(LAST_THEME_PRESET_STORAGE_KEY, 'tokyo-night')
+
+    resetAppearanceStoreForTests()
+
+    expect(getAppearanceSnapshot().appearance).toBe('dark')
+    expect(getAppearanceSnapshot().theme.activeThemePreset).toBe('tokyo-night')
   })
 })
