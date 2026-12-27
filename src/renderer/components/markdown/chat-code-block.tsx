@@ -1,6 +1,6 @@
 import { Button, IconSwap, IconTooltipButton, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
-import { CheckIcon, CopyIcon, WrapTextIcon } from 'lucide-react'
+import { CheckIcon, CircleAlertIcon, CopyIcon, WrapTextIcon } from 'lucide-react'
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
 
@@ -48,7 +48,7 @@ const CodeLine = React.memo(function CodeLine({
   return (
     <span
       className={cn(
-        'pr-4 pl-1',
+        'pr-4 pl-3',
         wrapLines ? 'whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre'
       )}
     >
@@ -86,7 +86,7 @@ const CodeRow = React.memo(function CodeRow({
   return (
     <span className={rowClassName}>
       {showLineNumbers ? (
-        <span className="select-none pl-2 pr-3 text-right tabular-nums text-text-tertiary/65">
+        <span className="sticky left-0 z-[1] select-none border-r border-border-hairline/70 bg-code-body pl-2.5 pr-2.5 text-right tabular-nums text-text-tertiary">
           {lineNumber}
         </span>
       ) : null}
@@ -111,7 +111,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   showLineNumbers: allowLineNumbers = true
 }: ChatCodeBlockProps): React.JSX.Element {
   const copyTimerRef = React.useRef<number | undefined>(undefined)
-  const [copied, setCopied] = React.useState(false)
+  const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle')
   const { lineNumbers, wrap } = useReadingPreferences()
   const showLineNumbers = allowLineNumbers && lineNumbers
   const [wrapOverride, setWrapOverride] = React.useState<boolean>()
@@ -136,7 +136,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     ? wrapLines
       ? 'grid grid-cols-[minmax(2.75rem,max-content)_minmax(0,1fr)]'
       : 'grid grid-cols-[minmax(2.75rem,max-content)_minmax(max-content,1fr)]'
-    : 'grid grid-cols-[minmax(0,1fr)] pl-2'
+    : 'grid grid-cols-[minmax(0,1fr)]'
   const rowClassName = showLineNumbers
     ? 'grid col-span-2 min-h-[1.54em] grid-cols-subgrid'
     : 'grid min-h-[1.54em] grid-cols-[minmax(0,1fr)]'
@@ -153,10 +153,18 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   )
 
   const copy = React.useCallback(async () => {
-    await navigator.clipboard?.writeText(codeRef.current)
-    setCopied(true)
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
+    try {
+      const clipboard = navigator.clipboard
+      if (!clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable')
+      }
+      await clipboard.writeText(codeRef.current)
+      setCopyState('copied')
+    } catch {
+      setCopyState('failed')
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800)
   }, [])
 
   const toggleWrapLines = React.useCallback(
@@ -205,9 +213,13 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
         )}
       >
         {outputLabel ? (
-          <span className="text-[11px] font-medium text-text-tertiary">{outputLabel}</span>
+          <span className="min-w-0 truncate text-[11px] font-medium text-text-tertiary">
+            {outputLabel}
+          </span>
         ) : displayLanguage ? (
-          <span className="font-mono text-xs text-text-tertiary">{displayLanguage}</span>
+          <span className="min-w-0 truncate font-mono text-xs text-text-tertiary">
+            {displayLanguage}
+          </span>
         ) : null}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {!outputLabel && isStreaming ? (
@@ -218,7 +230,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
           ) : null}
           <IconTooltipButton
             aria-pressed={wrapLines}
-            className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.95] aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary"
             icon={<WrapTextIcon aria-hidden="true" className="size-3.5" />}
             ink={false}
             label={wrapLines ? 'Disable line wrap' : 'Wrap lines'}
@@ -229,40 +241,79 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
           />
           {outputLabel ? (
             <IconTooltipButton
-              className="rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className={cn(
+                'rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary',
+                copyState === 'failed' && 'text-destructive hover:text-destructive'
+              )}
               icon={
-                <IconSwap
-                  from={<CopyIcon aria-hidden="true" className="size-3.5" />}
-                  state={copied ? 'to' : 'from'}
-                  to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
-                />
+                copyState === 'failed' ? (
+                  <CircleAlertIcon aria-hidden="true" className="size-3.5 text-destructive" />
+                ) : (
+                  <IconSwap
+                    from={<CopyIcon aria-hidden="true" className="size-3.5" />}
+                    state={copyState === 'copied' ? 'to' : 'from'}
+                    to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+                  />
+                )
               }
               ink={false}
-              label={copied ? 'Copied' : 'Copy code'}
-              onClick={copy}
+              label={
+                copyState === 'copied'
+                  ? 'Copied'
+                  : copyState === 'failed'
+                    ? 'Could not copy code'
+                    : 'Copy code'
+              }
+              onClick={() => void copy()}
               size="icon-sm"
-              tooltip={copied ? 'Copied' : 'Copy code'}
+              tooltip={
+                copyState === 'copied'
+                  ? 'Copied'
+                  : copyState === 'failed'
+                    ? 'Could not copy'
+                    : 'Copy code'
+              }
               type="button"
             />
           ) : (
             <Button
-              aria-label={copied ? 'Copied' : 'Copy code'}
-              className="h-6.5 min-w-[4.5rem] justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:translate-y-0 active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+              aria-label={
+                copyState === 'copied'
+                  ? 'Copied'
+                  : copyState === 'failed'
+                    ? 'Could not copy code'
+                    : 'Copy code'
+              }
+              className={cn(
+                'h-6.5 min-w-[4.5rem] justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+                copyState === 'failed' && 'text-destructive hover:text-destructive'
+              )}
               ink={false}
-              onClick={copy}
+              onClick={() => void copy()}
               size="xs"
               type="button"
               variant="ghost"
             >
-              <IconSwap
-                className="size-3.5"
-                from={<CopyIcon aria-hidden="true" className="size-3.5" />}
-                state={copied ? 'to' : 'from'}
-                to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
-              />
-              <span>{copied ? 'Copied' : 'Copy'}</span>
+              {copyState === 'failed' ? (
+                <CircleAlertIcon aria-hidden="true" className="size-3.5 text-destructive" />
+              ) : (
+                <IconSwap
+                  className="size-3.5"
+                  from={<CopyIcon aria-hidden="true" className="size-3.5" />}
+                  state={copyState === 'copied' ? 'to' : 'from'}
+                  to={<CheckIcon aria-hidden="true" className="size-3.5 text-success" />}
+                />
+              )}
+              <span>
+                {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Failed' : 'Copy'}
+              </span>
             </Button>
           )}
+          {copyState !== 'idle' ? (
+            <span className="sr-only" role="status">
+              {copyState === 'copied' ? 'Copied' : 'Could not copy code'}
+            </span>
+          ) : null}
         </div>
       </div>
       <div

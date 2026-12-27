@@ -1,7 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Markdown } from './markdown'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function queryCodeBlock(): Element | null {
   return document.querySelector('[data-slot="code-block"]')
@@ -235,5 +240,85 @@ describe('Markdown', () => {
     expect(hasHighlightedTokens()).toBe(true)
     expect(queryCodeBlock()).toHaveAttribute('data-state', 'complete')
     expect(queryCodeBlock()).toHaveTextContent('const next = 43')
+  })
+
+  it('user opens a markdown table fullscreen when exploring data, then actions focus and the dialog toggles cleanly', async () => {
+    const user = userEvent.setup()
+    const tableMarkdown = [
+      '| Metric | Value |',
+      '| --- | --- |',
+      '| Latency | 42ms |',
+      '| Throughput | 1200/s |'
+    ].join('\n')
+
+    const { container } = render(<Markdown isStreaming={false} text={tableMarkdown} />)
+
+    const wrapper = container.querySelector('[data-streamdown="table-wrapper"]')
+    expect(wrapper).toBeInTheDocument()
+    expect(wrapper?.querySelector('[data-streamdown="table-header"]')).toHaveTextContent('Metric')
+
+    const copyButton = screen.getByRole('button', { name: 'Copy table' })
+    copyButton.focus()
+    expect(copyButton).toHaveFocus()
+
+    const fullscreenButton = screen.getByRole('button', { name: 'View fullscreen' })
+    await user.click(fullscreenButton)
+
+    const dialog = screen.getByRole('dialog', { name: 'View fullscreen' })
+    expect(dialog).toHaveAttribute('data-streamdown', 'table-fullscreen')
+    expect(dialog.querySelector('[data-streamdown="table"]')).toHaveTextContent('Latency')
+
+    await user.click(screen.getByRole('button', { name: 'Exit fullscreen' }))
+    expect(screen.queryByRole('dialog', { name: 'View fullscreen' })).not.toBeInTheDocument()
+  })
+
+  it('user copies a code block when clipboard access fails, then failure is announced and retrying succeeds', async () => {
+    const user = userEvent.setup()
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('Clipboard unavailable'))
+      .mockResolvedValueOnce()
+
+    render(<Markdown isStreaming={false} text={'```ts\nconst answer = 42\n```'} />)
+
+    const copyButton = screen.getByRole('button', { name: 'Copy code' })
+    await user.click(copyButton)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Could not copy code')
+    expect(screen.getByRole('button', { name: 'Could not copy code' })).toHaveTextContent('Failed')
+
+    await user.click(screen.getByRole('button', { name: 'Could not copy code' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Copied')
+    expect(screen.getByRole('button', { name: 'Copied' })).toHaveTextContent('Copied')
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith('const answer = 42')
+  })
+
+  it('user reads numbered code lines when scrolling wide lines, then the gutter stays anchored with crisp contrast', () => {
+    render(
+      <Markdown
+        isStreaming={false}
+        text={'```ts\nconst lineOne = true\nconst lineTwo = false\n```'}
+      />
+    )
+
+    const lineOneGutter = screen.getByText('1')
+    expect(lineOneGutter).toHaveClass('sticky', 'left-0', 'bg-code-body', 'text-text-tertiary')
+    expect(lineOneGutter).not.toHaveClass('text-text-tertiary/65')
+  })
+
+  it('user reads GFM checklists and strikethrough prose when rendered, then semantic controls appear', () => {
+    const { container } = render(
+      <Markdown isStreaming={false} text={'- [x] Done ~~old~~\n- [ ] Pending\n'} />
+    )
+
+    const checkboxes = container.querySelectorAll<HTMLInputElement>(
+      'li.task-list-item input[type="checkbox"]'
+    )
+    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).not.toBeChecked()
+    expect(container.querySelector('del')).toHaveTextContent('old')
   })
 })

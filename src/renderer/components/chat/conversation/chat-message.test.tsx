@@ -1,9 +1,11 @@
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { RenderResult } from '@testing-library/react'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useReadingEditor } from '../../settings/appearances/reading-preferences'
 import { ChatMessage } from './chat-message'
 
 beforeEach(() => {
@@ -36,12 +38,15 @@ describe('ChatMessage', () => {
     )
     const toggle = screen.getByRole('button', { name: 'Show full message' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('81 lines')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Copy message' }))
     expect(await navigator.clipboard.readText()).toBe(text)
     await user.click(toggle)
     expect(screen.getByTestId('answer-content')).toHaveTextContent('Final question')
+    expect(screen.queryByText('81 lines')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Show less' }))
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('81 lines')).toBeVisible()
   })
 
   it('user copies a message when clipboard access fails, then a retry replaces the error with confirmation', async () => {
@@ -602,5 +607,104 @@ describe('ChatMessage', () => {
     const correction = screen.getByRole('complementary', { name: 'Reply correction' })
     expect(correction.querySelector('[data-slot="badge"]')).toHaveTextContent('Not applied')
     expect(correction).toHaveTextContent('Reply ended before this was applied.')
+  })
+
+  it('user reads labelled subagent exchanges when rendered, then headers use message-header slot and question tone', () => {
+    const { container } = render(
+      <>
+        <ChatMessage
+          isStreaming={false}
+          label="Instruction"
+          message={{ id: 'sub-user', role: 'user', parts: [{ type: 'text', text: 'Audit CSS' }] }}
+        />
+        <ChatMessage
+          isStreaming={false}
+          label="Question for parent"
+          message={{
+            id: 'sub-question',
+            role: 'assistant',
+            metadata: { completionState: 'complete' },
+            parts: [{ type: 'text', text: 'Should we keep this token?' }]
+          }}
+        />
+      </>
+    )
+
+    const headers = Array.from(container.querySelectorAll('[data-slot="message-header"]'))
+    expect(headers).toHaveLength(2)
+    expect(headers[0]).toHaveTextContent('Instruction')
+    expect(headers[0]).toHaveClass('text-text-tertiary')
+    expect(headers[1]).toHaveTextContent('Question for parent')
+    expect(headers[1]).toHaveClass('text-brand-ink')
+  })
+
+  it('user copies an earlier message when moving pointer away, then the footer stays visible while confirmation is active', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const { container } = render(
+      <ChatMessage
+        isStreaming={false}
+        showActions={false}
+        message={{
+          id: 'historical-reply',
+          role: 'assistant',
+          metadata: { completionState: 'complete' },
+          parts: [{ type: 'text', text: 'Earlier settled answer.' }]
+        }}
+      />
+    )
+
+    const footer = container.querySelector('[data-slot="message-footer"]')
+    expect(footer).toHaveClass('[@media(hover:hover)]:opacity-0')
+
+    await user.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    expect(footer).not.toHaveClass('[@media(hover:hover)]:opacity-0')
+  })
+
+  it('user disables markdown rendering when reading plain text, then assistant prose preserves measure and streaming caret', () => {
+    let setMarkdown: ((enabled: boolean) => void) | undefined
+    function PlainTextHarness(): React.JSX.Element {
+      const { save } = useReadingEditor()
+      setMarkdown = (enabled) => save({ markdown: enabled })
+      return (
+        <>
+          <ChatMessage
+            isStreaming
+            message={{
+              id: 'plain-assistant',
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'Plain text streaming answer' }]
+            }}
+          />
+          <ChatMessage
+            isStreaming={false}
+            message={{
+              id: 'plain-user',
+              role: 'user',
+              parts: [{ type: 'text', text: 'Plain user prompt' }]
+            }}
+          />
+        </>
+      )
+    }
+
+    const { container } = render(<PlainTextHarness />)
+    try {
+      act(() => {
+        setMarkdown?.(false)
+      })
+
+      const blocks = Array.from(container.querySelectorAll('.mico-plaintext'))
+      expect(blocks).toHaveLength(2)
+      expect(blocks[0]).toHaveAttribute('data-streaming', 'true')
+      expect(blocks[0]).toHaveClass('max-w-[min(100%,var(--chat-prose-measure,66ch))]')
+      expect(blocks[1]).toHaveAttribute('data-streaming', 'false')
+      expect(blocks[1]).toHaveClass('max-w-full')
+    } finally {
+      act(() => {
+        setMarkdown?.(true)
+      })
+    }
   })
 })

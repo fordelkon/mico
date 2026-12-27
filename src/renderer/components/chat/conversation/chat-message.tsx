@@ -12,7 +12,8 @@ import {
   IconTooltipButton,
   Message,
   MessageContent,
-  MessageFooter
+  MessageFooter,
+  MessageHeader
 } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import type { MicoUIMessage } from '@renderer/types/chat'
@@ -33,16 +34,26 @@ import { SteeringReceiptRow } from './steering-receipts'
 
 function MessageText({
   text,
-  isStreaming
+  isStreaming,
+  constrainMeasure = true
 }: {
   text: string
   isStreaming: boolean
+  constrainMeasure?: boolean
 }): React.JSX.Element {
   const { markdown } = useReadingPreferences()
   return markdown ? (
     <Markdown text={text} isStreaming={isStreaming} />
   ) : (
-    <div className="whitespace-pre-wrap wrap-break-word">{text}</div>
+    <div
+      className={cn(
+        'mico-plaintext whitespace-pre-wrap wrap-break-word [text-autospace:normal] [line-break:strict]',
+        constrainMeasure ? 'max-w-[min(100%,var(--chat-prose-measure,66ch))]' : 'max-w-full'
+      )}
+      data-streaming={isStreaming ? 'true' : 'false'}
+    >
+      {text}
+    </div>
   )
 }
 
@@ -64,30 +75,41 @@ function UserMessageText({ text }: { text: string }): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(false)
   const contentId = React.useId()
   const long = text.length > 1200 || text.split('\n', 13).length > 12
+  const lineCount = React.useMemo(
+    () => (long ? (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').length : 0),
+    [long, text]
+  )
   return (
     <>
       <div id={contentId} data-testid="answer-content">
         {long && !expanded ? (
-          <div className="line-clamp-6 whitespace-pre-wrap wrap-anywhere">
+          <div className="line-clamp-6 whitespace-pre-wrap wrap-anywhere [mask-image:linear-gradient(to_bottom,#000_68%,transparent_100%)]">
             {text.slice(0, 1200)}
           </div>
         ) : (
-          <MessageText isStreaming={false} text={text} />
+          <MessageText constrainMeasure={false} isStreaming={false} text={text} />
         )}
       </div>
       {long && (
-        <Button
-          aria-controls={contentId}
-          aria-expanded={expanded}
-          className="-ml-1.5 mt-1 h-7 px-1.5 text-xs text-inherit underline-offset-4 hover:underline"
-          ink={false}
-          onClick={() => setExpanded(!expanded)}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {expanded ? 'Show less' : 'Show full message'}
-        </Button>
+        <div className="mt-1.5 flex items-center gap-2">
+          <Button
+            aria-controls={contentId}
+            aria-expanded={expanded}
+            className="-ml-1.5 h-7 px-1.5 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            ink={false}
+            onClick={() => setExpanded(!expanded)}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            {expanded ? 'Show less' : 'Show full message'}
+          </Button>
+          {!expanded && lineCount > 1 ? (
+            <span className="text-[length:var(--type-micro)] tabular-nums text-text-tertiary">
+              {lineCount} lines
+            </span>
+          ) : null}
+        </div>
       )}
     </>
   )
@@ -194,12 +216,21 @@ function ChatMessageComponent({
       )}
     </>
   )
-  const hideActions = !showActions && copyState !== 'failed'
+  const hideActions = !showActions && copyState === 'idle'
 
   return (
     <Message align={isUser ? 'end' : 'start'}>
       <MessageContent className={isUser ? 'gap-1.5' : 'gap-2.5'}>
-        {label && <span className="text-xs font-medium text-text-secondary">{label}</span>}
+        {label && (
+          <MessageHeader
+            className={cn(
+              'px-0 text-[length:var(--type-micro)] font-medium tracking-eyebrow uppercase',
+              label === 'Question for parent' ? 'text-brand-ink' : 'text-text-tertiary'
+            )}
+          >
+            {label}
+          </MessageHeader>
+        )}
         {documents.length > 0 ? (
           <AttachmentGroup aria-label="Attached documents">
             {documents.map(({ name, size }, index) => (
@@ -234,7 +265,7 @@ function ChatMessageComponent({
                   />
                 ) : (
                   <Bubble align="start" ink={false} variant="ghost" className="w-full">
-                    <BubbleContent className="chat-assistant-prose w-full px-0 py-0 chat-reply-type text-text-primary">
+                    <BubbleContent className="w-full px-0 py-0 chat-reply-type text-text-primary">
                       <div data-testid="answer-content">
                         {/* Only the tail block still streams; settled interim
                             text must not carry the live caret. */}

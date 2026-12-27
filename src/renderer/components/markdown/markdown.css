@@ -4,6 +4,8 @@
   --md-h3-size: 1.08em;
   --md-h4-size: 1em;
   --md-h5-size: 0.92em;
+  --md-caret-animation: mico-caret-pulse 1.2s ease-in-out infinite;
+  --md-caret-opacity: 1;
   min-width: 0;
   text-autospace: normal;
   line-break: strict;
@@ -54,6 +56,12 @@
   }
 }
 
+/* Clear Streamdown's injected text caret on every trailing block before applying
+   Mico's zero-width pulsing dot strictly to inline text endpoints. */
+.mico-markdown[data-streaming="true"] > div > :last-child::after {
+  content: none;
+}
+
 .mico-markdown[data-streaming="true"]
   > div
   > :is(p, h1, h2, h3, h4, h5, h6, span):last-child:not([data-sd-caret-hidden]):not(
@@ -81,11 +89,12 @@
   > div
   > :is(ul, ol):last-child:not([data-sd-caret-hidden])
   > li:last-child
-  > p:last-child::after,
+  > p:last-child:not(:has(> :is(.mico-math--display, .mico-math-draft):last-child))::after,
 .mico-markdown[data-streaming="true"]
   > div
   > blockquote:last-child:not([data-sd-caret-hidden])
-  > p:last-child::after {
+  > p:last-child:not(:has(> :is(.mico-math--display, .mico-math-draft):last-child))::after,
+.mico-plaintext[data-streaming="true"]::after {
   content: "";
   display: inline-block;
   width: 0.42em;
@@ -96,28 +105,21 @@
   background-color: var(--brand-ink);
   vertical-align: 0.08em;
   pointer-events: none;
-  animation: mico-caret-pulse 1.2s ease-in-out infinite;
-}
-
-.mico-markdown[data-streaming="true"]
-  > div
-  > :is(
-    [data-slot="code-block"],
-    [data-streamdown="table-wrapper"],
-    hr,
-    pre,
-    [data-footnotes]
-  ):last-child::after {
-  content: none;
+  opacity: var(--md-caret-opacity, 1);
+  animation: var(--md-caret-animation, mico-caret-pulse 1.2s ease-in-out infinite);
 }
 
 .mico-markdown [data-slot="code-block"] {
   margin-block: 1.125rem;
 }
 
-/* Single-boundary paper table framing: override Streamdown's double-bordered wrapper
-   while keeping its controls dropdown unclipped and wide tables smoothly scrollable. */
+/* Single-boundary paper table framing. Streamdown's internal table DOM structure:
+   - `> div:first-child:not(:last-child)`: controls bar (Copy dropdown, Download dropdown, Fullscreen/Exit)
+   - `> div > div`: Copy/Download format dropdown popover
+   - `> div:last-child`: scrollable table viewport
+   - `[data-streamdown="table-fullscreen"]`: modal dialog portaled to document.body */
 .mico-markdown [data-streamdown="table-wrapper"] {
+  position: relative;
   min-width: 0;
   max-width: 100%;
   margin-block: 1.125rem;
@@ -129,58 +131,221 @@
 }
 
 .mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) {
-  padding: 0.375rem 0.625rem;
-  border-bottom: 1px solid var(--border-hairline);
-  border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
-  background: var(--surface-code-header);
+  position: absolute;
+  inset-block-start: 0.3125rem;
+  inset-inline-end: 0.375rem;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.1875rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-primary);
+  box-shadow: var(--elevation-sm);
+  transition:
+    opacity 140ms var(--ease-ui-out),
+    transform 140ms var(--ease-ui-out);
 }
 
-.mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) button {
-  border-radius: var(--radius-sm);
-  transition:
-    background-color 140ms var(--ease-ui-out),
-    color 140ms var(--ease-ui-out);
+.mico-markdown[data-streaming="true"]
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+
+  .mico-markdown:not([data-streaming="true"])
+    [data-streamdown="table-wrapper"]:is(:hover, :focus-within)
+    > div:first-child:not(:last-child),
+  .mico-markdown:not([data-streaming="true"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child):has(div > div) {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (hover: none) {
+  .mico-markdown
+    [data-streamdown="table-wrapper"]:has(> div:first-child:not(:last-child))
+    [data-streamdown="table-header-cell"]:last-child {
+    padding-inline-end: 5.75rem;
+  }
 }
 
 .mico-markdown [data-streamdown="table-wrapper"] > div:last-child {
   min-width: 0;
   max-width: 100%;
   border: 0;
-  border-radius: 0 0 calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px);
+  border-radius: calc(var(--radius-xl) - 1px);
   background: transparent;
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
 
-.mico-markdown [data-streamdown="table-wrapper"] > div:first-child:last-child {
-  border-radius: calc(var(--radius-xl) - 1px);
+/* Shared table controls & format dropdowns across inline and fullscreen dialogs. */
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > button,
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.625rem;
+  min-height: 1.625rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+  transition:
+    background-color 140ms var(--ease-ui-out),
+    color 140ms var(--ease-ui-out),
+    transform 140ms var(--ease-ui-out);
 }
 
-.mico-markdown [data-streamdown="table"] {
+@media (hover: hover) and (pointer: fine) {
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > button:not(:disabled):hover,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > button:not(:disabled):hover {
+    background-color: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > button:not(:disabled):active,
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > button:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > button:focus-visible,
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > button:focus-visible {
+  outline: 2px solid var(--ll-focus);
+  outline-offset: 2px;
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > div {
+  margin-top: 0.375rem;
+  min-width: 8rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--elevation-popover);
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > div
+  > button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.625rem;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--type-ui, 0.8125rem);
+  font-weight: 450;
+  text-align: start;
+  transition:
+    background-color 140ms var(--ease-ui-out),
+    color 140ms var(--ease-ui-out),
+    transform 140ms var(--ease-ui-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > div
+    > button:hover {
+    background-color: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > div
+  > button:active {
+  background-color: var(--surface-active);
+  transform: scale(0.96);
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > div
+  > button:focus-visible {
+  outline: 2px solid var(--ll-focus);
+  outline-offset: -2px;
+}
+
+/* Shared sans tabular typography across inline tables and the fullscreen portal. */
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) [data-streamdown="table"] {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.875rem;
+  font-family: var(--font-sans);
+  font-size: clamp(0.75rem, calc(var(--chat-reply-size, 0.9375rem) * 0.875), 1.0625rem);
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
 
-.mico-markdown [data-streamdown="table-header"] {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) [data-streamdown="table-header"] {
   background: var(--surface-code-header);
 }
 
-.mico-markdown
-  [data-streamdown="table-wrapper"]
-  > div:first-child:not(:last-child)
-  + div
-  [data-streamdown="table-header"] {
-  background: transparent;
-}
-
-.mico-markdown [data-streamdown="table-header-cell"] {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) [data-streamdown="table-header-cell"] {
   padding: 0.5625rem 0.875rem;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: var(--type-caption, 0.75rem);
+  font-size: 0.85em;
+  line-height: 1.4;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
@@ -190,26 +355,124 @@
   word-break: keep-all;
 }
 
-.mico-markdown [data-streamdown="table-body"],
-.mico-markdown [data-streamdown="table-row"] {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) [data-streamdown="table-body"],
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) [data-streamdown="table-row"] {
   border-color: var(--border-hairline);
 }
 
-.mico-markdown [data-streamdown="table-body"] [data-streamdown="table-row"] {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-body"]
+  [data-streamdown="table-row"] {
   transition: background-color 120ms var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .mico-markdown [data-streamdown="table-body"] [data-streamdown="table-row"]:hover {
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-body"]
+    [data-streamdown="table-row"]:hover {
     background-color: var(--surface-hover);
   }
 }
 
-.mico-markdown [data-streamdown="table-cell"] {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) [data-streamdown="table-cell"] {
   padding: 0.5625rem 0.875rem;
   color: var(--text-primary);
+  font-size: inherit;
+  line-height: inherit;
   font-variant-numeric: tabular-nums;
   vertical-align: top;
+}
+
+/* Fullscreen portal shell: clears Electron's titlebar and keeps sticky header borders intact. */
+[data-streamdown="table-fullscreen"] {
+  background: var(--chat-canvas);
+  color: var(--text-primary);
+  padding-top: var(--titlebar-height, 56px);
+}
+
+[data-streamdown="table-fullscreen"] [data-streamdown="table-wrapper"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-streamdown="table-fullscreen"]
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child) {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  padding: 0.625rem 1.25rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-primary);
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+[data-streamdown="table-fullscreen"] [data-streamdown="table-wrapper"] > div:last-child {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  margin-top: 1rem;
+  padding: 0 1.25rem 1.5rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+[data-streamdown="table-fullscreen"] [data-streamdown="table"] {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--surface-primary);
+}
+
+[data-streamdown="table-fullscreen"] [data-streamdown="table-body"],
+[data-streamdown="table-fullscreen"] [data-streamdown="table-row"] {
+  border: 0;
+}
+
+[data-streamdown="table-fullscreen"]
+  [data-streamdown="table-header"]
+  [data-streamdown="table-header-cell"]:first-child {
+  border-start-start-radius: calc(var(--radius-xl) - 1px);
+}
+
+[data-streamdown="table-fullscreen"]
+  [data-streamdown="table-header"]
+  [data-streamdown="table-header-cell"]:last-child {
+  border-start-end-radius: calc(var(--radius-xl) - 1px);
+}
+
+[data-streamdown="table-fullscreen"]
+  [data-streamdown="table-body"]
+  [data-streamdown="table-row"]:not(:last-child)
+  [data-streamdown="table-cell"] {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+[data-streamdown="table-fullscreen"]
+  [data-streamdown="table-body"]
+  [data-streamdown="table-row"]:last-child
+  [data-streamdown="table-cell"]:first-child {
+  border-end-start-radius: calc(var(--radius-xl) - 1px);
+}
+
+[data-streamdown="table-fullscreen"]
+  [data-streamdown="table-body"]
+  [data-streamdown="table-row"]:last-child
+  [data-streamdown="table-cell"]:last-child {
+  border-end-end-radius: calc(var(--radius-xl) - 1px);
 }
 
 .mico-markdown[data-streaming="true"] [data-streamdown="table"] :is(th, td) {
@@ -337,26 +600,61 @@
 
 .mico-markdown .task-list-item > input[type="checkbox"],
 .mico-markdown .task-list-item > p:first-child > input[type="checkbox"] {
+  appearance: none;
   position: absolute;
-  inset-inline-start: -1.1rem;
-  inset-block-start: calc((1lh - 0.875rem) / 2);
-  inline-size: 0.875rem;
-  block-size: 0.875rem;
-  accent-color: var(--brand);
+  inset-inline-start: -1.25em;
+  inset-block-start: calc((1lh - 0.92em) / 2);
+  display: inline-grid;
+  place-items: center;
+  inline-size: 0.92em;
+  block-size: 0.92em;
+  margin: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: var(--surface-primary);
+  opacity: 1;
+  cursor: default;
   font: inherit;
+}
+
+.mico-markdown .task-list-item > input[type="checkbox"]:checked,
+.mico-markdown .task-list-item > p:first-child > input[type="checkbox"]:checked {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.mico-markdown .task-list-item > input[type="checkbox"]:checked::after,
+.mico-markdown .task-list-item > p:first-child > input[type="checkbox"]:checked::after {
+  content: "";
+  width: 0.34em;
+  height: 0.56em;
+  border-right: 1.75px solid var(--text-inverse);
+  border-bottom: 1.75px solid var(--text-inverse);
+  transform: translateY(-0.06em) rotate(42deg);
 }
 
 .mico-markdown :is([data-footnotes] li[id], a[data-footnote-ref]) {
   scroll-margin-block-start: 0.75rem;
 }
 
-.mico-markdown sup {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) :is(sup, sub) {
+  position: relative;
+  font-size: 0.75em;
   line-height: 0;
+  vertical-align: baseline;
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) sup {
+  top: -0.45em;
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) sub {
+  bottom: -0.22em;
 }
 
 .mico-markdown a[data-footnote-ref] {
   padding-inline: 0.125em;
-  font-size: 0.78em;
+  font-size: inherit;
   font-variant-numeric: tabular-nums;
   text-decoration: none;
 }
@@ -432,7 +730,8 @@
   margin-bottom: 0;
 }
 
-.mico-markdown a {
+.mico-markdown a,
+[data-streamdown="table-fullscreen"] [data-streamdown="table"] a {
   color: var(--brand-ink);
   text-decoration: underline;
   text-decoration-color: color-mix(in oklab, var(--brand-ink) 42%, transparent);
@@ -444,15 +743,48 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .mico-markdown a:hover {
+  .mico-markdown a:hover,
+  [data-streamdown="table-fullscreen"] [data-streamdown="table"] a:hover {
     color: var(--brand-ink-hover);
     text-decoration-color: var(--brand-ink-hover);
   }
 }
 
-.mico-markdown :not(pre) > code {
+.mico-markdown a:focus-visible,
+[data-streamdown="table-fullscreen"] [data-streamdown="table"] a:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--ll-focus);
+  outline-offset: 2px;
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) del {
+  color: var(--text-tertiary);
+  text-decoration-line: line-through;
+  text-decoration-color: var(--border-strong);
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) kbd {
+  display: inline-block;
+  border: 1px solid var(--border-subtle);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-well);
+  padding: 0.05em 0.38em;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  line-height: 1.35;
+  vertical-align: 0.04em;
+}
+
+.mico-markdown [data-streamdown="image"] {
   border: 1px solid var(--border-hairline);
-  border-radius: 5px;
+  border-radius: var(--radius-lg);
+}
+
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) :not(pre) > code {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
   background: var(--surface-inline-code);
   padding: 0.08em 0.34em;
   color: var(--text-primary);
@@ -462,7 +794,7 @@
   overflow-wrap: break-word;
 }
 
-.mico-markdown a > code {
+:is(.mico-markdown, [data-streamdown="table-fullscreen"]) a > code {
   color: inherit;
 }
 
@@ -478,36 +810,150 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mico-markdown,
+  .mico-plaintext {
+    --md-caret-animation: none;
+    --md-caret-opacity: 0.65;
+  }
+
   .mico-markdown a,
-  .mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) button,
-  .mico-markdown [data-streamdown="table-body"] [data-streamdown="table-row"] {
+  [data-streamdown="table-fullscreen"] [data-streamdown="table"] a,
+  .mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child),
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > button,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > button,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > div
+    > button,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-body"]
+    [data-streamdown="table-row"] {
     transition: none;
   }
 
-  .mico-markdown[data-streaming="true"] > div > :last-child::after,
-  .mico-markdown[data-streaming="true"] > div > :last-child ::after {
-    animation: none;
-    opacity: 0.65;
+  .mico-markdown [data-streamdown="table-wrapper"] > div:first-child:not(:last-child),
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > button:not(:disabled):active,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > button:not(:disabled):active,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > div
+    > button:active {
+    transform: none;
   }
 }
 
+[data-motion="reduced"] .mico-markdown,
+[data-motion="reduced"] .mico-plaintext {
+  --md-caret-animation: none;
+  --md-caret-opacity: 0.65;
+}
+
 [data-motion="reduced"] .mico-markdown a,
+[data-motion="reduced"] [data-streamdown="table-fullscreen"] [data-streamdown="table"] a,
 [data-motion="reduced"]
   .mico-markdown
   [data-streamdown="table-wrapper"]
-  > div:first-child:not(:last-child)
-  button,
+  > div:first-child:not(:last-child),
 [data-motion="reduced"]
-  .mico-markdown
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > button,
+[data-motion="reduced"]
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > button,
+[data-motion="reduced"]
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > div
+  > button,
+[data-motion="reduced"]
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
   [data-streamdown="table-body"]
   [data-streamdown="table-row"] {
   transition: none;
 }
 
-[data-motion="reduced"] .mico-markdown[data-streaming="true"] > div > :last-child::after,
-[data-motion="reduced"] .mico-markdown[data-streaming="true"] > div > :last-child ::after {
-  animation: none;
-  opacity: 0.65;
+[data-motion="reduced"]
+  .mico-markdown
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child),
+[data-motion="reduced"]
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > button:not(:disabled):active,
+[data-motion="reduced"]
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > button:not(:disabled):active,
+[data-motion="reduced"]
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+  [data-streamdown="table-wrapper"]
+  > div:first-child:not(:last-child)
+  > div
+  > div
+  > button:active {
+  transform: none;
+}
+
+@media (forced-colors: active) {
+  .mico-markdown .task-list-item > input[type="checkbox"],
+  .mico-markdown .task-list-item > p:first-child > input[type="checkbox"] {
+    appearance: auto;
+    border: 0;
+    background: transparent;
+  }
+
+  .mico-markdown .task-list-item > input[type="checkbox"]:checked::after,
+  .mico-markdown .task-list-item > p:first-child > input[type="checkbox"]:checked::after {
+    content: none;
+  }
+
+  .mico-markdown a:focus-visible,
+  [data-streamdown="table-fullscreen"] [data-streamdown="table"] a:focus-visible,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > button:focus-visible,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > button:focus-visible,
+  :is(.mico-markdown, [data-streamdown="table-fullscreen"])
+    [data-streamdown="table-wrapper"]
+    > div:first-child:not(:last-child)
+    > div
+    > div
+    > button:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* User bubbles sit on --chat-user; rebind local code surfaces and soften heading scale. */
@@ -520,6 +966,7 @@
   --md-user-code-surface: var(--surface-primary);
   --surface-inline-code: color-mix(in oklab, var(--md-user-code-surface) 78%, var(--chat-user));
   --surface-code-body: var(--md-user-code-surface);
+  --surface-code-header: color-mix(in oklab, var(--md-user-code-surface) 88%, var(--chat-user));
 }
 
 .dark [data-slot="bubble"][data-align="end"] .mico-markdown {
@@ -558,6 +1005,7 @@
   padding-block: 0.2em;
   overflow-x: auto;
   overflow-y: visible;
+  overscroll-behavior-x: contain;
 }
 
 .mico-math-draft {

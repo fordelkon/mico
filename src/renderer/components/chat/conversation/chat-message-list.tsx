@@ -324,12 +324,19 @@ function ChatMessageList({
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton
-          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-subtle bg-surface-primary/95 px-3 text-xs font-medium text-text-secondary shadow-popover backdrop-blur-xs hover:bg-surface-hover hover:text-text-primary"
+          className="bottom-5 h-8 w-auto gap-1.5 rounded-full border-border-default bg-surface-primary px-3 text-xs font-medium text-text-secondary shadow-popover hover:bg-surface-well hover:text-text-primary"
           data-streaming={isResponding ? 'true' : undefined}
           render={<Button ink={false} size="sm" variant="outline" />}
         >
           <ArrowDownIcon aria-hidden="true" className="size-3.5" />
           Jump to latest
+          {isResponding ? (
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-brand"
+              data-slot="streaming-indicator"
+            />
+          ) : null}
         </MessageScrollerButton>
       </MessageScroller>
     </MessageScrollerProvider>

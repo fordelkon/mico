@@ -315,4 +315,23 @@ describe('ChatMessageList', () => {
     expect(items[2]).toHaveClass('chat-message-item--tail')
     expect(items[3]).toHaveClass('chat-message-item--tail')
   })
+
+  it('user sees Jump to latest when a reply streams, then the opaque pill shows a live cue until settled', () => {
+    const { rerender } = renderMessageList({ isResponding: true })
+
+    const jump = screen.getByRole('button', { name: 'Jump to latest', hidden: true })
+    expect(jump).toHaveAttribute('data-streaming', 'true')
+    expect(jump).toHaveClass('border-border-default', 'bg-surface-primary', 'hover:bg-surface-well')
+    expect(jump).not.toHaveClass('backdrop-blur-xs')
+    expect(jump).not.toHaveClass('hover:bg-surface-hover')
+    const dot = jump.querySelector('[data-slot="streaming-indicator"]')
+    expect(dot).not.toBeNull()
+    expect(dot).toHaveAttribute('aria-hidden', 'true')
+
+    rerender(<ChatMessageList conversationId="conversation-1" isResponding={false} messages={[]} />)
+
+    const settledJump = screen.getByRole('button', { name: 'Jump to latest', hidden: true })
+    expect(settledJump).not.toHaveAttribute('data-streaming')
+    expect(settledJump.querySelector('[data-slot="streaming-indicator"]')).toBeNull()
+  })
 })
