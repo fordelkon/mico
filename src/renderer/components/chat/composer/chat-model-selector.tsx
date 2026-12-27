@@ -109,7 +109,7 @@ function ChatModelSelector({
         variant="ghost"
         onClick={onConfigureProvider}
       >
-        <BoxesIcon aria-hidden="true" className="size-4 shrink-0" />
+        <BoxesIcon aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="truncate">Configure provider</span>
       </Button>
     )
@@ -130,12 +130,19 @@ function ChatModelSelector({
     >
       {selectedModel ? (
         <ProviderIcon
-          className="size-4 shrink-0 rounded-sm"
+          className={isOutline ? 'size-4 shrink-0 rounded-sm' : 'size-3.5 shrink-0 rounded-sm'}
           customIcon={selectedModel.providerIcon}
           providerId={selectedModel.provider}
         />
       ) : (
-        <BoxesIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <BoxesIcon
+          aria-hidden="true"
+          className={
+            isOutline
+              ? 'size-4 shrink-0 text-muted-foreground'
+              : 'size-3.5 shrink-0 text-muted-foreground'
+          }
+        />
       )}
       <span className="chat-composer-footer__label truncate">
         {selectedModel?.displayName ?? 'Select model'}
@@ -257,7 +264,7 @@ function ChatModelSelector({
       <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
         {popover}
         {menuOpen ? null : (
-          <TooltipContent align="start" side="top">
+          <TooltipContent align="start" side="top" sideOffset={6}>
             {selectedModel.providerLabel}
           </TooltipContent>
         )}

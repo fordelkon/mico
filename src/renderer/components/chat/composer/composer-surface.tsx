@@ -15,6 +15,7 @@ function ComposerSurface({
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
 }): React.JSX.Element {
   return (
+    // radius={20} matches --radius-composer (1.25rem); before:hidden keeps single-boundary Paper ink ownership.
     <Paper
       ref={ref}
       stock="paper"

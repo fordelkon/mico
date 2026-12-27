@@ -48,12 +48,18 @@ function ComposerAttachmentList({
           <Attachment
             key={`${document.name}-${index}`}
             size="xs"
-            className="max-w-72 min-w-0 gap-1.5 border-0 bg-surface-well px-2 py-1"
+            className="max-w-72 min-w-0 flex-nowrap gap-1.5 border-0 bg-surface-well px-2 py-1"
             title={tooltipLabel}
           >
             <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-secondary" />
-            <AttachmentContent>
+            <AttachmentContent className="flex items-baseline gap-1.5">
               <AttachmentTitle title={tooltipLabel}>{document.name}</AttachmentTitle>
+              <span
+                aria-hidden="true"
+                className="shrink-0 text-[11px] tabular-nums text-text-tertiary"
+              >
+                {formattedSizes[index]}
+              </span>
             </AttachmentContent>
             <AttachmentActions>
               <AttachmentAction
@@ -123,10 +129,10 @@ function ComposerAttachments({
             type="button"
             variant="ghost"
           >
-            <PlusIcon aria-hidden="true" />
+            <PlusIcon aria-hidden="true" className="size-3.5" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent align="start" side="top">
+        <TooltipContent align="start" side="top" sideOffset={6}>
           Add attachment
         </TooltipContent>
       </Tooltip>

@@ -1,4 +1,5 @@
 import { Alert, Button, IconTooltipButton, Kbd, Paper, Separator, Textarea } from '@mico/ui'
+import { isMacPlatform } from '@renderer/api'
 import type { ChatResponseSlice } from '@renderer/hooks/chat'
 import { FOLLOW_UP_TEXT_LIMIT, type FollowUp } from '@shared/ipc/schemas/follow-ups'
 import {
@@ -52,7 +53,7 @@ function FollowUpPanel({
         : 'Up next'
   return (
     <section
-      className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
+      className="mx-auto w-full max-w-[calc(min(var(--chat-column-max-width,48rem),64rem)+2rem)] shrink-0 px-4 sm:max-w-[calc(min(var(--chat-column-max-width,48rem),64rem)+3rem)] sm:px-6"
       aria-label="Follow-up queue"
     >
       <Paper
@@ -211,7 +212,7 @@ function QueueRow({
                 className={
                   isExpandable
                     ? 'min-w-0 flex-1 justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-surface-hover'
-                    : 'min-w-0 flex-1 cursor-default justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-transparent'
+                    : 'min-w-0 flex-1 cursor-default justify-start px-1 text-[13px] font-normal text-text-primary hover:bg-transparent active:scale-100'
                 }
                 aria-label={`Preview message ${position}`}
                 aria-describedby={previewId}
@@ -233,7 +234,7 @@ function QueueRow({
                   )
                 ) : null}
               </Button>
-              <div className="flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-ui-out [@media(hover:hover)]:opacity-0 group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 motion-reduce:transition-none">
+              <div className="flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-ui-out [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 motion-reduce:transition-none">
                 {movable && (
                   <>
                     <IconTooltipButton
@@ -335,6 +336,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
           : undefined
   const canSave = !queue.busy && !issue && !queue.error
   const hintId = React.useId()
+  const isMac = isMacPlatform()
   return (
     <div className="min-w-0 flex-1 p-1">
       <Textarea
@@ -343,7 +345,7 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         aria-describedby={issue ? hintId : undefined}
         ink={false}
         rows={2}
-        className="max-h-24 min-h-12 resize-none rounded-lg text-[13px]"
+        className="max-h-24 min-h-12 resize-none rounded-lg text-[13px] leading-[1.5] md:text-[13px]"
         ref={focusEditor}
         disabled={queue.busy}
         value={text}
@@ -376,18 +378,22 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
         ) : null}
         <Button
           type="button"
-          className="text-xs"
+          className="gap-1.5 text-xs"
           size="sm"
           variant="ghost"
           ink={false}
+          aria-keyshortcuts="Escape"
           disabled={queue.busy}
           onClick={() => queue.edit()}
         >
-          Cancel
+          <span>Cancel</span>
+          <Kbd aria-hidden="true" className="h-4 min-w-4 px-1 text-[10px] font-normal" ink={false}>
+            Esc
+          </Kbd>
         </Button>
         <Button
           type="button"
-          className="rounded-lg text-xs"
+          className="gap-1.5 rounded-lg text-xs"
           size="sm"
           variant="secondary"
           ink={false}
@@ -395,7 +401,10 @@ function QueueEditor({ queue, item }: { queue: Queue; item: FollowUp }): React.J
           disabled={!canSave}
           onClick={() => void queue.save(item.id, text)}
         >
-          Save
+          <span>Save</span>
+          <Kbd aria-hidden="true" className="h-4 min-w-4 px-1 text-[10px] font-normal" ink={false}>
+            {isMac ? '⌘↵' : 'Ctrl↵'}
+          </Kbd>
         </Button>
       </div>
     </div>

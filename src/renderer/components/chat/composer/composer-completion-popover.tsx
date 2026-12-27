@@ -118,7 +118,7 @@ function ComposerCompletionPopover({
           onInteractOutside={(event) => {
             if (event.target === textareaRef.current) event.preventDefault()
           }}
-          className="w-(--radix-popover-trigger-width) gap-0 border-0 bg-transparent p-0 shadow-none ring-0 motion-reduce:animate-none"
+          className="w-(--radix-popover-trigger-width) gap-0 border-0 bg-transparent p-0 shadow-none ring-0 data-open:animate-none data-open:duration-0 data-closed:animate-none data-closed:duration-0 motion-reduce:animate-none"
         >
           <Paper
             stock="slip"
@@ -186,8 +186,8 @@ function ComposerCompletionPopover({
                         tabIndex={-1}
                         className={
                           hasMeasuredHighlight
-                            ? 'relative z-10 flex w-full min-w-0 flex-col gap-1 rounded-lg px-2 py-2 text-left aria-selected:text-accent-foreground'
-                            : 'relative z-10 flex w-full min-w-0 flex-col gap-1 rounded-lg px-2 py-2 text-left aria-selected:bg-accent aria-selected:text-accent-foreground'
+                            ? 'relative z-10 flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-transform duration-100 ease-ui-out active:scale-[0.99] aria-selected:text-accent-foreground motion-reduce:transition-none motion-reduce:active:scale-100'
+                            : 'relative z-10 flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-transform duration-100 ease-ui-out active:scale-[0.99] aria-selected:bg-accent aria-selected:text-accent-foreground motion-reduce:transition-none motion-reduce:active:scale-100'
                         }
                         onFocus={itemProps.onFocus}
                         onMouseEnter={(event) => {
@@ -200,17 +200,20 @@ function ComposerCompletionPopover({
                       >
                         {item.kind === 'command' ? (
                           <span className="flex w-full min-w-0 items-baseline gap-2">
-                            <span className="text-xs text-muted-foreground">/{item.name}</span>
-                            <span className="truncate text-sm font-medium">{item.label}</span>
+                            <span className="shrink-0 font-mono text-[13px] font-medium text-brand-ink">
+                              <span className="opacity-65">/</span>
+                              {item.name}
+                            </span>
+                            <span className="truncate text-xs text-text-secondary">
+                              {item.label}
+                            </span>
                           </span>
                         ) : (
                           <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
                             <span className="flex min-w-0 items-center gap-1">
-                              <span className="flex min-w-0 items-baseline gap-0.5">
-                                <span className="shrink-0 text-xs text-muted-foreground">$</span>
-                                <span className="min-w-0 truncate text-sm font-medium">
-                                  {item.name}
-                                </span>
+                              <span className="flex min-w-0 items-baseline font-mono text-[13px] font-medium text-brand-ink">
+                                <span className="shrink-0 opacity-65">$</span>
+                                <span className="min-w-0 truncate">{item.name}</span>
                               </span>
                               {item.favorite ? (
                                 <StarIcon
@@ -287,7 +290,7 @@ function ComposerCompletionPopover({
             {matches.length > 0 ? (
               <div
                 aria-hidden="true"
-                className="flex shrink-0 items-center justify-between gap-2 border-t border-border-hairline px-3 py-1.5 text-[11px] text-text-tertiary"
+                className="flex shrink-0 items-center justify-between gap-2 rounded-b-xl border-t border-border-hairline bg-surface-well/45 px-3 py-1.5 font-mono text-[11px] text-text-tertiary"
               >
                 <span>↑↓ Navigate · ↵ Select · Esc Close</span>
               </div>

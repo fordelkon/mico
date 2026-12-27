@@ -11,7 +11,7 @@ type MenuTooltipSuppression = {
 /** Shares one tooltip warmup window across adjacent composer controls. */
 function ComposerTooltipGroup({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
-    <EnsureTooltipProvider delayDuration={500} skipDelayDuration={300}>
+    <EnsureTooltipProvider delayDuration={500} skipDelayDuration={300} disableHoverableContent>
       {children}
     </EnsureTooltipProvider>
   )
@@ -24,7 +24,7 @@ function EnsureComposerTooltipProvider({
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <EnsureTooltipProvider delayDuration={500} skipDelayDuration={300}>
+    <EnsureTooltipProvider delayDuration={500} skipDelayDuration={300} disableHoverableContent>
       {children}
     </EnsureTooltipProvider>
   )

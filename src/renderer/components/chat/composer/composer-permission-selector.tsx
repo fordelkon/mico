@@ -195,7 +195,7 @@ function ComposerPermissionSelector(props: ComposerPermissionSelectorProps): Rea
                 aria-label={`Tool permissions: ${pairLabel}`}
                 data-approval-mode={approvalMode}
                 data-sandbox-mode={sandboxMode}
-                className={`chat-permission-selector__trigger h-7 shrink-0 gap-1.5 rounded-full border px-2 text-xs font-medium data-[state=open]:bg-surface-active ${tone}`}
+                className={`chat-permission-selector__trigger h-7 min-w-0 shrink-0 gap-1.5 rounded-lg border px-2 text-xs font-medium data-[state=open]:bg-surface-active ${tone}`}
                 disabled={disabled}
                 ink={false}
                 size="sm"
@@ -203,15 +203,20 @@ function ComposerPermissionSelector(props: ComposerPermissionSelectorProps): Rea
                 variant="ghost"
               >
                 <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                <span>
-                  <span className="chat-permission-selector__scope">{sandboxLabel} · </span>
-                  {approvalModeLabel(approvalMode)}
+                <span className="chat-permission-selector__text inline-flex min-w-0 items-baseline">
+                  <span className="chat-permission-selector__scope inline-flex min-w-0 items-baseline">
+                    <span className="chat-permission-selector__scope-name min-w-0">
+                      {sandboxLabel}
+                    </span>
+                    <span className="shrink-0 whitespace-pre"> · </span>
+                  </span>
+                  <span className="shrink-0">{approvalModeLabel(approvalMode)}</span>
                 </span>
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
           {open ? null : (
-            <TooltipContent align="start" side="top">
+            <TooltipContent align="start" side="top" sideOffset={6}>
               Change permissions
             </TooltipContent>
           )}

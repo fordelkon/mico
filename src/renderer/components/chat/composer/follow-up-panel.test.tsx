@@ -116,9 +116,9 @@ describe('FollowUpPanel', () => {
     const previewButton = screen.getByRole('button', { name: 'Preview message 1' })
     expect(previewButton).toHaveTextContent('Line one of a queued request…')
     expect(previewButton).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByRole('button', { name: 'Preview message 2' })).not.toHaveAttribute(
-      'aria-expanded'
-    )
+    const staticPreviewButton = screen.getByRole('button', { name: 'Preview message 2' })
+    expect(staticPreviewButton).not.toHaveAttribute('aria-expanded')
+    expect(staticPreviewButton).toHaveClass('active:scale-100')
     expect(screen.queryByText(/Line two with hidden detail/)).not.toBeInTheDocument()
 
     await user.click(previewButton)

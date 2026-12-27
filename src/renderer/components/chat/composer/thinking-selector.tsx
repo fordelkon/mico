@@ -67,7 +67,7 @@ function ThinkingSelector({
     return normalized === 'auto' && hasEffortLevels ? 'Auto' : labels[normalized]
   }
   const selectedLabel = labelFor(selected)
-  const shortLabel = selected === 'auto' && hasEffortLevels ? 'Auto' : shortLabels[selected]
+  const shortLabel = selected === 'auto' && hasEffortLevels ? 'A' : shortLabels[selected]
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
@@ -84,9 +84,9 @@ function ThinkingSelector({
                 variant="ghost"
               >
                 {selected === 'none' ? (
-                  <CircleOffIcon aria-hidden="true" className="size-4 shrink-0" />
+                  <CircleOffIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 ) : (
-                  <LightbulbIcon aria-hidden="true" className="size-4 shrink-0" />
+                  <LightbulbIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 )}
                 <span className="chat-composer-footer__label truncate">{selectedLabel}</span>
                 <span
@@ -102,7 +102,11 @@ function ThinkingSelector({
               </Button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
-          {menuOpen ? null : <TooltipContent side="top">Thinking: {selectedLabel}</TooltipContent>}
+          {menuOpen ? null : (
+            <TooltipContent side="top" sideOffset={6}>
+              Thinking: {selectedLabel}
+            </TooltipContent>
+          )}
         </Tooltip>
       </EnsureComposerTooltipProvider>
       <DropdownMenuContent

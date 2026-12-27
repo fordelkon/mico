@@ -96,7 +96,7 @@ function ActionButtonWithTooltip({
       ) : (
         <TooltipTrigger asChild>{button}</TooltipTrigger>
       )}
-      <TooltipContent side="top">
+      <TooltipContent side="top" sideOffset={6}>
         {showDisabledGuidance ? disabledGuidance : tooltip}
       </TooltipContent>
     </Tooltip>
@@ -205,7 +205,7 @@ function ComposerActionGroup({
         </Button>
       )}
       {showFollowUps && (
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="chat-composer-footer__follow-ups ml-auto flex shrink-0 items-center gap-1.5">
           {canQueue && (
             <ActionButtonWithTooltip
               type="button"

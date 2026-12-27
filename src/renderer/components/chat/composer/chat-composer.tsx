@@ -10,6 +10,7 @@ import {
 } from '@mico/protocol'
 import { Alert, Button } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import { CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import { useSessionResearch } from '../conversation/session-research'
@@ -335,7 +336,7 @@ function ChatComposer({
         submit()
       }}
     >
-      <div className="mx-auto w-full max-w-(--chat-column-max-width,48rem)">
+      <div className="mx-auto w-full max-w-[min(var(--chat-column-max-width,48rem),64rem)]">
         <ComposerApprovalContext.Provider value={setHasActiveApproval}>
           {approval}
         </ComposerApprovalContext.Provider>
@@ -441,12 +442,24 @@ function ChatComposer({
           )}
           {stopState === 'failed' && (
             <Alert
-              className="flex items-center gap-2 border-0 px-2.5 py-1.5 text-xs"
+              className="flex items-center gap-2 rounded-lg border-0 px-2.5 py-1.5 text-xs"
               ink={false}
               variant="destructive"
             >
-              <span className="min-w-0 flex-1">Could not confirm that the response stopped.</span>
-              <Button type="button" size="xs" variant="outline" ink={false} onClick={onStop}>
+              <span aria-hidden="true" className="flex shrink-0 items-center">
+                <CircleAlertIcon className="size-3.5" />
+              </span>
+              <span className="min-w-0 flex-1 leading-snug">
+                Could not confirm that the response stopped.
+              </span>
+              <Button
+                className="shrink-0"
+                type="button"
+                size="xs"
+                variant="outline"
+                ink={false}
+                onClick={onStop}
+              >
                 Retry stop
               </Button>
             </Alert>

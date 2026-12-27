@@ -52,10 +52,10 @@ function ComposerProjectBar({
   if (!canAddProject) return null
 
   return (
-    // The workspace control lives above the input surface as its own
-    // row; existing conversations keep theirs in the conversation header.
-    <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <div className="flex min-w-0 max-w-full items-center gap-1 text-xs text-text-secondary">
+    // The workspace control lives above the input surface on a fixed-height
+    // single row so typing the first character never shifts composer geometry.
+    <div className="mb-2 flex h-7 min-w-0 flex-nowrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1 text-xs text-text-secondary">
         {projectLabel && <span className="shrink-0">Working in</span>}
         <ProjectSelector
           appearance="pill"
@@ -70,29 +70,33 @@ function ComposerProjectBar({
           projects={projects}
         />
       </div>
-      {!hasDraftText && (
-        <div className="ml-auto flex flex-wrap items-center">
-          {(['/', '$'] as const).map((trigger) =>
-            trigger === '$' && !hasSkills ? null : (
-              <Button
-                key={trigger}
-                className="h-7 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                disabled={configurationDisabled}
-                ink={false}
-                onClick={() => onInsertTrigger(trigger)}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <span aria-hidden="true" className="font-mono text-text-tertiary">
-                  {trigger}
-                </span>
-                {trigger === '/' ? 'Commands' : 'Skills'}
-              </Button>
-            )
-          )}
-        </div>
-      )}
+      <div
+        aria-hidden={hasDraftText || undefined}
+        className={`flex shrink-0 items-center transition-opacity duration-150 ease-ui-out motion-reduce:transition-none ${
+          hasDraftText ? 'pointer-events-none opacity-0' : 'opacity-100'
+        }`}
+      >
+        {(['/', '$'] as const).map((trigger) =>
+          trigger === '$' && !hasSkills ? null : (
+            <Button
+              key={trigger}
+              className="h-7 gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+              disabled={configurationDisabled}
+              ink={false}
+              onClick={() => onInsertTrigger(trigger)}
+              size="sm"
+              tabIndex={hasDraftText ? -1 : undefined}
+              type="button"
+              variant="ghost"
+            >
+              <span aria-hidden="true" className="font-mono text-text-tertiary">
+                {trigger}
+              </span>
+              {trigger === '/' ? 'Commands' : 'Skills'}
+            </Button>
+          )
+        )}
+      </div>
     </div>
   )
 }
@@ -143,10 +147,11 @@ function ComposerDraftAlerts({
   return (
     <>
       {hasWaitingDraft ? (
-        <div className="flex items-center gap-2 text-xs text-text-secondary">
+        <div role="status" className="flex items-center gap-2 px-2 text-xs text-text-secondary">
           Another unsent draft is available.
           <Button
             disabled={isSending}
+            ink={false}
             size="xs"
             type="button"
             variant="outline"

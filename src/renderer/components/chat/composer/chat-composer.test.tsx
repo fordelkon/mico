@@ -13,6 +13,7 @@ import { ToolPermissionCard } from '../conversation/tools/tool-permission-card'
 import { stubBrowserEditCommands } from './__tests__/test-helpers/browser-edit-commands'
 import { ChatComposer } from './chat-composer'
 import { chatComposerDrafts, composerDraftKey } from './draft/composer-drafts'
+import { PromptInputs } from './prompt-inputs'
 
 const skillCatalog = {
   skills: [
@@ -499,7 +500,7 @@ describe('ChatComposer', () => {
       await user.click(await screen.findByRole('option', { name: /Summarize conversation/ }))
       expect(screen.getByRole('textbox')).toHaveValue('/compact ')
       expect(screen.getByText('/compact', { selector: '[data-token-kind="command"]' })).toHaveClass(
-        'text-brand'
+        'text-brand-ink'
       )
       await user.keyboard('{Enter}')
       expect(onCompact).toHaveBeenCalledOnce()
@@ -2353,5 +2354,76 @@ describe('ChatComposer', () => {
     expect(screen.getByText('work')).toBeVisible()
     expect(screen.getByText('personal')).toBeVisible()
     expect(screen.queryByText('notes')).toBeNull()
+  })
+
+  it('user pastes long text when drafting, then paste token uses a distinct surface while command tokens stay bare ink', async () => {
+    const user = userEvent.setup()
+    const { container } = renderWithLibrary(<ChatComposer {...props} />)
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+    textarea.focus()
+
+    await user.paste('a'.repeat(1_000))
+    const pasteToken = container.querySelector('[data-token-kind="paste"]')
+    expect(pasteToken).toHaveClass('bg-brand-surface', 'text-brand-ink')
+
+    await user.clear(textarea)
+    await user.type(textarea, '/compact ')
+    const commandToken = container.querySelector('[data-token-kind="command"]')
+    expect(commandToken).toHaveClass('text-brand-ink')
+    expect(commandToken).not.toHaveClass('bg-brand-surface')
+  })
+
+  it('user types and clears a draft when starting a new chat, then shortcut buttons drop out of tab order and reappear cleanly', async () => {
+    const user = userEvent.setup()
+    renderWorkspaceComposer({ projectLabel: 'Project one' })
+    const commandsButton = screen.getByRole('button', { name: 'Commands' })
+    expect(commandsButton).not.toHaveAttribute('tabindex', '-1')
+
+    const textarea = screen.getByRole('textbox', { name: 'Message' })
+    await user.type(textarea, 'Draft text')
+    expect(screen.queryByRole('button', { name: 'Commands' })).not.toBeInTheDocument()
+    expect(commandsButton).toHaveAttribute('tabindex', '-1')
+
+    await user.clear(textarea)
+    expect(screen.getByRole('button', { name: 'Commands' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Commands' })).not.toHaveAttribute('tabindex', '-1')
+  })
+
+  it('user submits prompt variables with Ctrl+Enter when complete, then the expanded prompt inserts without clicking', async () => {
+    const user = userEvent.setup()
+    const insert = vi.fn<(text: string) => void>()
+    const onClose = vi.fn<() => void>()
+    render(
+      <PromptInputs
+        prompt={{
+          id: '00000000-0000-4000-8000-000000000099',
+          name: 'review-pr',
+          description: 'Review changes',
+          content: 'Inspect {{target}} carefully.',
+          projectId: null
+        }}
+        insert={insert}
+        onClose={onClose}
+      />
+    )
+
+    expect(screen.getByText('Preview')).toBeVisible()
+    const input = screen.getByLabelText('target')
+    const insertButton = screen.getByRole('button', { name: 'Insert prompt' })
+    expect(insertButton).toBeDisabled()
+
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    expect(insert).not.toHaveBeenCalled()
+
+    await user.type(input, 'auth.ts')
+    expect(insertButton).toBeEnabled()
+
+    // IME composition must not submit prematurely.
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, keyCode: 229 })
+    expect(screen.getByRole('dialog')).toBeVisible()
+
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(insert).toHaveBeenCalledWith('Inspect auth.ts carefully.'))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })

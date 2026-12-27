@@ -301,7 +301,7 @@ function ChatMain({
         className="chat-paper paper-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <div
-          className="workspace-header-safe flex h-12 shrink-0 items-center px-5 text-[13px] font-medium"
+          className="workspace-header-safe flex h-12 shrink-0 items-center border-b border-border-hairline px-4 text-[13px] font-medium text-text-primary sm:px-5"
           role="status"
         >
           <span className="truncate">{loadingTitle ?? 'Opening conversation…'}</span>

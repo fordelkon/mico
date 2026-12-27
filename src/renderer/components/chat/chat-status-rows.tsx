@@ -8,15 +8,15 @@ function TranscriptSkeleton(): React.JSX.Element {
     <div
       aria-busy="true"
       aria-label="Loading messages"
-      className="mx-auto flex w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] flex-1 flex-col gap-6 px-4 pt-6 pb-8 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
+      className="mx-auto flex w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] flex-1 flex-col gap-(--chat-turn-gap,1.75rem) px-4 pt-6 pb-8 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
     >
       <div aria-hidden="true" className="flex justify-end">
-        <Skeleton className="h-10 w-56 rounded-(--radius-message) motion-reduce:animate-none" />
+        <Skeleton className="h-10 w-56 rounded-(--radius-message) bg-surface-user-message motion-reduce:animate-none" />
       </div>
-      <div aria-hidden="true" className="space-y-2.5">
-        <Skeleton className="h-4 w-4/5 rounded-md motion-reduce:animate-none" />
-        <Skeleton className="h-4 w-full rounded-md motion-reduce:animate-none" />
-        <Skeleton className="h-4 w-2/3 rounded-md motion-reduce:animate-none" />
+      <div aria-hidden="true" className="w-full max-w-(--chat-prose-measure,66ch) space-y-2.5">
+        <Skeleton className="h-4 w-4/5 rounded-md bg-surface-hover motion-reduce:animate-none" />
+        <Skeleton className="h-4 w-full rounded-md bg-surface-hover motion-reduce:animate-none" />
+        <Skeleton className="h-4 w-2/3 rounded-md bg-surface-hover motion-reduce:animate-none" />
       </div>
     </div>
   )
@@ -52,6 +52,7 @@ function ChatCompactionStatus({
         <p className="chat-process-row__label">{state.message}</p>
         <span className="chat-process-row__actions">
           <Button
+            className="text-text-secondary hover:text-text-primary"
             disabled={!canRetry}
             ink={false}
             size="xs"
@@ -61,7 +62,14 @@ function ChatCompactionStatus({
           >
             Retry summary
           </Button>
-          <Button ink={false} size="xs" type="button" variant="ghost" onClick={onDismiss}>
+          <Button
+            className="text-text-secondary hover:text-text-primary"
+            ink={false}
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={onDismiss}
+          >
             Dismiss
           </Button>
         </span>
@@ -77,7 +85,14 @@ function ChatCompactionStatus({
           </span>
           <p className="chat-process-row__label">Summarizing conversation…</p>
           <span className="chat-process-row__actions">
-            <Button ink={false} size="xs" type="button" variant="ghost" onClick={onCancel}>
+            <Button
+              className="text-text-secondary hover:text-text-primary"
+              ink={false}
+              size="xs"
+              type="button"
+              variant="ghost"
+              onClick={onCancel}
+            >
               Cancel summary
             </Button>
           </span>
@@ -97,7 +112,7 @@ function ChatCompactionStatus({
     <div className="chat-process-row" role="status">
       <span aria-hidden="true" className="chat-process-row__node">
         {state.status === 'accepted' ? (
-          <CheckIcon className="size-3.5" />
+          <CheckIcon className="size-3.5 text-success" />
         ) : (
           <CircleMinusIcon className="size-3.5" />
         )}
@@ -108,6 +123,7 @@ function ChatCompactionStatus({
       <span className="chat-process-row__actions">
         {state.status === 'cancelled' && (
           <Button
+            className="text-text-secondary hover:text-text-primary"
             disabled={!canRetry}
             ink={false}
             size="xs"
@@ -118,7 +134,14 @@ function ChatCompactionStatus({
             Retry
           </Button>
         )}
-        <Button ink={false} size="xs" type="button" variant="ghost" onClick={onDismiss}>
+        <Button
+          className="text-text-secondary hover:text-text-primary"
+          ink={false}
+          size="xs"
+          type="button"
+          variant="ghost"
+          onClick={onDismiss}
+        >
           Dismiss
         </Button>
       </span>
@@ -140,7 +163,7 @@ function SteeringFeedback({
           `Correction ${steering.receipts.length} ${last.status === 'expired' ? 'not applied' : last.status}.`}
       </span>
       {steering.error && (
-        <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
+        <div className="mx-auto w-full max-w-[calc(min(var(--chat-column-max-width,48rem),64rem)+2rem)] px-4 sm:max-w-[calc(min(var(--chat-column-max-width,48rem),64rem)+3rem)] sm:px-6">
           <Alert
             className="flex items-center gap-2.5 rounded-xl py-2 pr-3 pl-4 text-xs"
             ink={false}

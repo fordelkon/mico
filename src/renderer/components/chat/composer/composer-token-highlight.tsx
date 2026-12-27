@@ -1,5 +1,6 @@
 import * as React from 'react'
 
+import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
 import type { ComposerToken } from './draft/composer-draft-types'
 
 type Props = {
@@ -87,6 +88,26 @@ function syncMirrorBox(
   syncMirrorScroll(textarea, mirror, lastBox)
 }
 
+function syncMirrorTypographyAndBox(
+  textarea: HTMLTextAreaElement,
+  mirror: HTMLDivElement,
+  lastBox: SyncedMirrorBox,
+  lastTypography: SyncedTypographyCache
+): void {
+  const style = window.getComputedStyle(textarea)
+  const cachedValues = lastTypography.values
+  // Use the actual control metrics, including responsive typography and
+  // scrollbar width. Token spans must never add padding or change fonts.
+  for (const property of MIRRORED_TYPOGRAPHY_PROPERTIES) {
+    const value = style.getPropertyValue(property)
+    if (cachedValues.get(property) !== value) {
+      mirror.style.setProperty(property, value)
+      cachedValues.set(property, value)
+    }
+  }
+  syncMirrorBox(textarea, mirror, lastBox)
+}
+
 /**
  * Renders the visible text for the composer: the native textarea keeps focus,
  * the caret, and selection but paints its glyphs transparent, while this
@@ -100,6 +121,7 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
   tokens,
   textarea
 }: Props): React.JSX.Element | null {
+  const { fontSize, interfaceFont } = useReadingPreferences()
   const mirrorRef = React.useRef<HTMLDivElement>(null)
   const lastBoxRef = React.useRef<SyncedMirrorBox>({
     textarea: null,
@@ -135,18 +157,7 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
     }
 
     const syncTypographyAndBox = (): void => {
-      const style = window.getComputedStyle(textarea)
-      const cachedValues = lastTypography.values
-      // Use the actual control metrics, including responsive typography and
-      // scrollbar width. Token spans must never add padding or change fonts.
-      for (const property of MIRRORED_TYPOGRAPHY_PROPERTIES) {
-        const value = style.getPropertyValue(property)
-        if (cachedValues.get(property) !== value) {
-          mirror.style.setProperty(property, value)
-          cachedValues.set(property, value)
-        }
-      }
-      syncMirrorBox(textarea, mirror, lastBox)
+      syncMirrorTypographyAndBox(textarea, mirror, lastBox, lastTypography)
     }
     const syncScroll = (): void => {
       syncMirrorScroll(textarea, mirror, lastBox)
@@ -160,6 +171,14 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
       textarea.removeEventListener('scroll', syncScroll)
     }
   }, [textarea])
+
+  // Re-sync after root reading-preference layout effects commit updated CSS
+  // variables so mirror metrics never drift when font preferences change.
+  React.useEffect(() => {
+    const mirror = mirrorRef.current
+    if (!textarea || !mirror) return
+    syncMirrorTypographyAndBox(textarea, mirror, lastBoxRef.current, lastTypographyRef.current)
+  }, [textarea, fontSize, interfaceFont])
 
   React.useLayoutEffect(() => {
     const mirror = mirrorRef.current
@@ -183,7 +202,11 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
         data-token-kind={token.kind}
         data-token-state={token.state}
         className={
-          token.state === 'damaged' ? 'text-destructive underline decoration-wavy' : 'text-brand'
+          token.state === 'damaged'
+            ? 'text-destructive underline decoration-wavy underline-offset-2'
+            : token.kind === 'paste'
+              ? 'rounded-[3px] bg-brand-surface text-brand-ink'
+              : 'text-brand-ink'
         }
       >
         {draft.slice(token.start, token.end)}
@@ -201,7 +224,7 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
       ref={mirrorRef}
       aria-hidden="true"
       style={hidden ? { visibility: 'hidden' } : undefined}
-      className="chat-composer__mirror pointer-events-none absolute left-0 top-0 z-0 box-border overflow-hidden select-none text-[length:var(--chat-reply-size,0.9375rem)] leading-6"
+      className="chat-composer__mirror chat-composer__typography pointer-events-none absolute left-0 top-0 z-0 box-border overflow-hidden select-none"
     >
       {segments}
     </div>

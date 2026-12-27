@@ -53,6 +53,8 @@ describe('ComposerPermissionSelector', () => {
 
     const trigger = screen.getByRole('button', { name: 'Tool permissions: Workspace · Request' })
     expect(trigger).toHaveTextContent('Workspace · Request')
+    expect(trigger).toHaveClass('rounded-lg')
+    expect(trigger).not.toHaveClass('rounded-full')
 
     await user.click(trigger)
     expect(screen.getByText('Access')).toBeVisible()

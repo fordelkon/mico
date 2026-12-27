@@ -72,7 +72,7 @@ function ComposerInputField({
       {capabilityHint && !draftText ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 right-0 left-0 z-0 truncate px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 text-text-tertiary/85 select-none"
+          className="chat-composer__hint chat-composer__typography pointer-events-none absolute top-0 right-0 left-0 z-0 box-border truncate px-2 py-2 text-text-tertiary/85 select-none"
           id={capabilityHintId}
         >
           {capabilityHint}
@@ -90,7 +90,7 @@ function ComposerInputField({
         // it replaces was announced).
         aria-describedby={capabilityHint && !draftText ? capabilityHintId : undefined}
         aria-label="Message"
-        className="chat-composer__input field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
+        className="chat-composer__input chat-composer__typography field-sizing-fixed relative min-h-10 max-h-[min(30vh,20rem)] resize-none border-0 px-2 py-2 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent"
         data-composing={isComposing ? 'true' : undefined}
         disabled={isDisabled}
         ink={false}

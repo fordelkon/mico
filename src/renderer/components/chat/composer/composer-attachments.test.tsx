@@ -1,10 +1,9 @@
+import type { ChatDocumentPart } from '@mico/protocol'
+import { stubWindowApi } from '@renderer/test/window-api'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-import type { ChatDocumentPart } from '@mico/protocol'
-import { stubWindowApi } from '@renderer/test/window-api'
 
 import { ComposerAttachmentList, ComposerAttachments } from './composer-attachments'
 
@@ -49,6 +48,7 @@ describe('ComposerAttachments', () => {
 
     expect(await screen.findByText('index.ts')).toBeVisible()
     expect(screen.getByText('index.ts')).toHaveAttribute('title', 'index.ts (6 B)')
+    expect(screen.getByText('6 B')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Remove index.ts' })).toBeVisible()
   })
 
@@ -63,6 +63,7 @@ describe('ComposerAttachments', () => {
 
     expect(await screen.findByText('bundle.ts')).toBeVisible()
     expect(screen.getByText('bundle.ts')).toHaveAttribute('title', 'bundle.ts (1.5 KB)')
+    expect(screen.getByText('1.5 KB')).toBeVisible()
   })
 
   it('user removes just one duplicate when names are identical, then the other stays listed', async () => {
