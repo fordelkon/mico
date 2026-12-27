@@ -8,6 +8,7 @@ import { Button, IconTooltipButton, Paper } from '@mico/ui'
 import { getDesktopApi } from '@renderer/api'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import { useSessionContextMeasurement } from '@renderer/stores'
 import type { SessionContextProjections } from '@shared/ipc/schemas/context-projection'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { ChartPieIcon, ChevronDownIcon, LayersIcon, XIcon } from 'lucide-react'
@@ -155,7 +156,7 @@ function usePersistedContextMeasurement(
   }
 }
 
-function ContextReport({
+const ContextReport = React.memo(function ContextReport({
   conversationId,
   selectedModelEntryId,
   measurement,
@@ -166,13 +167,15 @@ function ContextReport({
   const [expanded, setExpanded] = React.useState(true)
   const { library } = useProviderLibraryState()
   const { value: preferences } = usePreferences('desktop')
+  const storeMeasurement = useSessionContextMeasurement(conversationId)
+  const liveMeasurement = storeMeasurement ?? measurement
   const persisted = usePersistedContextMeasurement(
     conversationId,
-    measurement === undefined && !isResponding
+    liveMeasurement === undefined && !isResponding
   )
   const effectiveMeasurement: ContextReportMeasurement | undefined =
-    measurement ?? persisted.measurement ?? undefined
-  const isPersistedMeasurement = measurement === undefined && effectiveMeasurement !== undefined
+    liveMeasurement ?? persisted.measurement ?? undefined
+  const isPersistedMeasurement = liveMeasurement === undefined && effectiveMeasurement !== undefined
   const modelId =
     effectiveMeasurement?.modelEntryId ?? selectedModelEntryId ?? library.selectedModelId
   const model = library.models.find((entry) => entry.id === modelId)
@@ -262,7 +265,7 @@ function ContextReport({
           <div className="mt-2.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-text-secondary">
               <span className="inline-flex items-center gap-1">
-                {measurement
+                {liveMeasurement
                   ? 'Last request'
                   : isPersistedMeasurement
                     ? 'Saved snapshot'
@@ -358,6 +361,6 @@ function ContextReport({
       </Paper>
     </section>
   )
-}
+})
 
 export { ContextReport }

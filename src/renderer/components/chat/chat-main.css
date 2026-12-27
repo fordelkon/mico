@@ -18,7 +18,6 @@
 
 .chat-paper__conversation {
   position: relative;
-  view-transition-name: conversation-paper;
 }
 
 /* Soft alpha edge-fade only when the viewport actually overflows so non-scrolling
@@ -28,6 +27,8 @@
   --scroll-mask-top: 0px;
   --scroll-mask-bottom: 0px;
   --scroll-mask-gutter-dir: to left;
+  animation: none;
+  animation-timeline: auto;
   mask-image: none;
   -webkit-mask-image: none;
 }
@@ -73,6 +74,10 @@
    paint containment that would clip tooltips, popovers, or Looseleaf ink bleeds. */
 .chat-message-item--settled {
   contain: style;
+}
+
+.chat-message-item--settled.chat-message-item--tail {
+  contain: layout style;
 }
 
 /* Keep the last two transcript turns eagerly measured so streaming updates never
@@ -270,7 +275,7 @@
 /* Segmented connector stops 2px outside each icon so the paper dot grid remains
    visible without painting an opaque background mask behind icons, optically centered
    beneath the 16px node and cleanly terminated around full-width SubagentCard blocks. */
-.agent-activity__item:not(:last-child):not(:has(> [data-subagent-tool]))::before {
+.agent-activity__item:not(:last-child):not([data-subagent-item="true"])::before {
   position: absolute;
   inset: 1.5rem auto -0.375rem calc(0.875rem - 0.5px);
   width: 1px;
@@ -279,7 +284,7 @@
   pointer-events: none;
 }
 
-.agent-activity__item:has(+ .agent-activity__item > [data-subagent-tool])::before {
+.agent-activity__item[data-before-subagent="true"]::before {
   bottom: 0;
 }
 
@@ -343,6 +348,7 @@
 }
 
 .tool-trace__detail {
+  contain: content;
   margin: 0.125rem 0 0.375rem;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -610,38 +616,7 @@
   }
 }
 
-html[data-navigation-transition="conversation"]::view-transition-old(root),
-html[data-navigation-transition="conversation"]::view-transition-new(root),
-html[data-navigation-transition="conversation"]::view-transition-old(workspace-content),
-html[data-navigation-transition="conversation"]::view-transition-new(workspace-content) {
-  animation: none;
-}
-
-html[data-navigation-transition="conversation"]::view-transition-old(conversation-paper) {
-  animation: conversation-paper-exit 120ms var(--ease-ui-out) both;
-}
-
-html[data-navigation-transition="conversation"]::view-transition-new(conversation-paper) {
-  animation: conversation-paper-enter 160ms var(--ease-ui-out) both;
-}
-
-@keyframes conversation-paper-exit {
-  to {
-    opacity: 0;
-    transform: translateY(-2px);
-  }
-}
-
-@keyframes conversation-paper-enter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  html[data-navigation-transition="conversation"]::view-transition-old(conversation-paper),
-  html[data-navigation-transition="conversation"]::view-transition-new(conversation-paper),
   .agent-activity__trigger,
   .agent-activity__fold-chevron,
   .thinking-block__chevron,
@@ -661,12 +636,6 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   }
 }
 
-html[data-motion="reduced"][data-navigation-transition="conversation"]::view-transition-old(
-  conversation-paper
-),
-html[data-motion="reduced"][data-navigation-transition="conversation"]::view-transition-new(
-  conversation-paper
-),
 [data-motion="reduced"] .agent-activity__trigger,
 [data-motion="reduced"] .agent-activity__fold-chevron,
 [data-motion="reduced"] .thinking-block__chevron,

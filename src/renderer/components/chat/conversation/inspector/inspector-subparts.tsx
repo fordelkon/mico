@@ -3,14 +3,9 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import { SearchIcon, XIcon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 import { RunsTab } from '../../workspace-dock/runs-tab'
-import {
-  type BlockFilter,
-  type BlockFilterOption,
-  type InspectorSubTab,
-  matchesBlockFilter
-} from './helpers'
+import type { BlockFilter, BlockFilterOption, InspectorSubTab } from './helpers'
 import { LegacyStepFallback } from './step-header'
 
 interface LegacyInspectorViewProps {
@@ -120,7 +115,7 @@ interface BlockFilterBarProps {
   readonly onFilterChange: (filter: BlockFilter) => void
 }
 
-function BlockFilterBar({
+const BlockFilterBar = React.memo(function BlockFilterBar({
   searchQuery,
   onSearchQueryChange,
   blockFilters,
@@ -128,6 +123,45 @@ function BlockFilterBar({
   searchMatchedBlocks,
   onFilterChange
 }: BlockFilterBarProps): React.JSX.Element {
+  const filterCounts = React.useMemo<Record<BlockFilter, number>>(() => {
+    let ring1 = 0
+    let dynamic = 0
+    let history = 0
+    let tail = 0
+    let processed = 0
+    let changed = 0
+    for (const block of searchMatchedBlocks) {
+      if (
+        block.ring === 'ring1_system' ||
+        block.ring === 'ring1_static' ||
+        block.ring === 'quarantine'
+      ) {
+        ring1 += 1
+      } else if (
+        block.ring === 'dynamic' ||
+        block.ring === 'extension' ||
+        block.ring === 'checkpoint'
+      ) {
+        dynamic += 1
+      } else if (block.ring === 'history') {
+        history += 1
+      } else if (block.ring === 'tail') {
+        tail += 1
+      }
+      if (block.transforms.length > 0) processed += 1
+      if (block.diffStatus !== undefined && block.diffStatus !== 'unchanged') changed += 1
+    }
+    return {
+      all: searchMatchedBlocks.length,
+      ring1,
+      dynamic,
+      history,
+      tail,
+      processed,
+      changed
+    }
+  }, [searchMatchedBlocks])
+
   return (
     <div className="shrink-0 space-y-1 border-b border-border-hairline px-3 py-1.5">
       <div className="relative flex items-center">
@@ -163,9 +197,7 @@ function BlockFilterBar({
       >
         {blockFilters.map((item) => {
           const active = effectiveFilter === item.id
-          const count = searchMatchedBlocks.filter((block) =>
-            matchesBlockFilter(block, item.id)
-          ).length
+          const count = filterCounts[item.id]
           return (
             <button
               key={item.id}
@@ -186,6 +218,6 @@ function BlockFilterBar({
       </div>
     </div>
   )
-}
+})
 
 export { BlockFilterBar, LegacyInspectorView }

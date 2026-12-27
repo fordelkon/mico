@@ -25,6 +25,8 @@ function skipControlString(text: string, start: number): number {
 
 /** Remove terminal control strings and styling in one pass for streamed output. */
 function stripTerminalControlSequences(text: string): string {
+  if (!text.includes('\x1b') && !text.includes('\x9b')) return text
+
   const chunks: string[] = []
   let plainStart = 0
   let index = 0

@@ -1,9 +1,9 @@
 import { Alert, Button, Skeleton, Spinner } from '@mico/ui'
 import type { ChatCompactionState, ChatResponseSlice } from '@renderer/hooks/chat'
 import { CheckIcon, CircleAlertIcon, CircleMinusIcon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 
-function TranscriptSkeleton(): React.JSX.Element {
+const TranscriptSkeleton = React.memo(function TranscriptSkeleton(): React.JSX.Element {
   return (
     <div
       aria-busy="true"
@@ -20,7 +20,7 @@ function TranscriptSkeleton(): React.JSX.Element {
       </div>
     </div>
   )
-}
+})
 
 /**
  * Conversation-local compaction feedback as one compact process row in the
@@ -30,7 +30,7 @@ function TranscriptSkeleton(): React.JSX.Element {
  * cancelled outcomes stay actionable: retry reuses the existing compaction
  * request owner.
  */
-function ChatCompactionStatus({
+const ChatCompactionStatus = React.memo(function ChatCompactionStatus({
   state,
   canRetry,
   onCancel,
@@ -147,9 +147,9 @@ function ChatCompactionStatus({
       </span>
     </div>
   )
-}
+})
 
-function SteeringFeedback({
+const SteeringFeedback = React.memo(function SteeringFeedback({
   steering
 }: {
   steering: NonNullable<ChatResponseSlice['steering']>
@@ -202,6 +202,6 @@ function SteeringFeedback({
       )}
     </>
   )
-}
+})
 
 export { ChatCompactionStatus, SteeringFeedback, TranscriptSkeleton }

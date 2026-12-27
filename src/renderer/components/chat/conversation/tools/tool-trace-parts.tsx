@@ -131,4 +131,27 @@ function useElapsedSeconds(active: boolean): number {
   return active ? elapsedSeconds : 0
 }
 
-export { ToolInlineSummary, ToolNode, ToolSummaryLine, useElapsedSeconds }
+const ElapsedSecondsLabel = React.memo(function ElapsedSecondsLabel({
+  active,
+  className,
+  minSeconds = 1,
+  prefix = '',
+  renderEmpty = false
+}: {
+  active: boolean
+  className?: string
+  minSeconds?: number
+  prefix?: string
+  renderEmpty?: boolean
+}): React.JSX.Element | null {
+  const elapsedSeconds = useElapsedSeconds(active)
+  const visible = active && elapsedSeconds >= minSeconds
+  if (!visible && !renderEmpty) return null
+  return (
+    <span aria-hidden="true" className={className}>
+      {visible ? `${prefix}${elapsedSeconds}s` : null}
+    </span>
+  )
+})
+
+export { ElapsedSecondsLabel, ToolInlineSummary, ToolNode, ToolSummaryLine, useElapsedSeconds }

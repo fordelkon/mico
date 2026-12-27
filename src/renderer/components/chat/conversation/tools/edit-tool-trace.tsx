@@ -8,6 +8,16 @@ import { type EditPreview, editPreview } from './edit-preview'
 
 type EditTrace = { newText: string; oldText: string; replaceAll?: boolean }
 
+function tokensMatchLine(tokens: ThemedToken[] | undefined, text: string): boolean {
+  if (!tokens) return false
+  let offset = 0
+  for (const token of tokens) {
+    if (!text.startsWith(token.content, offset)) return false
+    offset += token.content.length
+  }
+  return offset === text.length
+}
+
 const DiffLine = React.memo(function DiffLine({
   text,
   kind,
@@ -17,8 +27,7 @@ const DiffLine = React.memo(function DiffLine({
   kind: 'context' | 'added' | 'removed'
   tokens?: ThemedToken[]
 }): React.JSX.Element {
-  const completeTokens =
-    tokens?.map((token) => token.content).join('') === text ? tokens : undefined
+  const completeTokens = tokensMatchLine(tokens, text) ? tokens : undefined
   return (
     <span className="tool-trace__diff-line" data-kind={kind}>
       <span className="tool-trace__diff-marker">
@@ -61,13 +70,15 @@ const DiffPreview = React.memo(function DiffPreview({
   showCounts?: boolean
   showIndex?: boolean
 }): React.JSX.Element {
+  const containerRef = React.useRef<HTMLDivElement | null>(null)
   const [copied, setCopied] = React.useState(false)
   const copyTimerRef = React.useRef<number | undefined>(undefined)
   const code = React.useMemo(() => edit.lines.map((line) => line.text).join('\n'), [edit.lines])
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code,
     isStreaming,
-    language
+    language,
+    viewportRef: containerRef
   })
   const highlighted = !isFallback && source.code === code && source.language === language
 
@@ -98,7 +109,10 @@ const DiffPreview = React.memo(function DiffPreview({
   const showHeader = isDraft || showIndex || replaceAll
 
   return (
-    <div className="group/diff relative border-b border-border-hairline last:border-b-0">
+    <div
+      className="group/diff relative border-b border-border-hairline last:border-b-0"
+      ref={containerRef}
+    >
       {showHeader ? (
         <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-2.5 py-1 text-[11px] text-text-tertiary">
           <span>{showIndex ? `${heading} ${index + 1}` : heading}</span>

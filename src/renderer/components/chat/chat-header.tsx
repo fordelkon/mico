@@ -7,17 +7,17 @@ import {
   type ConversationTranscriptSource,
   useConversationTranscript
 } from '@renderer/hooks/chat'
-import { useSessionSubagentSummary } from '@renderer/stores'
+import { useSessionContextMeasurement, useSessionSubagentSummary } from '@renderer/stores'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
 import { ProjectSelector } from './composer/project-selector'
 import { SessionControls } from './conversation/session-controls'
-import { extractChatFileActivity } from './workspace-dock/chat-file-activity'
+import { extractChatEditedFileCount } from './workspace-dock/chat-file-activity'
 import {
   type WorkspaceExternalAppsController,
   WorkspaceExternalControls
 } from './workspace-dock/external-app-menu'
-import { extractLatestTaskProgress } from './workspace-dock/plan-tab'
+import { extractLatestTaskProgress } from './workspace-dock/task-progress-summary'
 import {
   CONTEXT_BUDGET_BADGE_THRESHOLD,
   computeContextBudgetPct,
@@ -46,6 +46,20 @@ interface ConversationWorkspaceControlsProps {
 
 const BRANCH_HIDE_THRESHOLD_PX = 560
 const BRANCH_TIGHTEN_THRESHOLD_PX = 680
+// Above this width every panel item, percentage pill, and status badge fits with room to spare.
+const PANEL_WIDTH_UNCONSTRAINED_PX = 860
+
+type BranchWidthTier = 'hidden' | 'tight' | 'full'
+
+function toBranchWidthTier(width: number): BranchWidthTier {
+  if (width < BRANCH_HIDE_THRESHOLD_PX) return 'hidden'
+  if (width < BRANCH_TIGHTEN_THRESHOLD_PX) return 'tight'
+  return 'full'
+}
+
+function toEffectivePanelWidth(width: number): number {
+  return width >= PANEL_WIDTH_UNCONSTRAINED_PX ? Infinity : width
+}
 
 function estimateTextWidth(text: string, maxWidth: number): number {
   let width = 0
@@ -56,7 +70,7 @@ function estimateTextWidth(text: string, maxWidth: number): number {
   return Math.ceil(width)
 }
 
-function ConversationWorkspaceControls({
+const ConversationWorkspaceControls = React.memo(function ConversationWorkspaceControls({
   sessionId,
   source,
   activeProject,
@@ -72,42 +86,50 @@ function ConversationWorkspaceControls({
   onOpenTab,
   onRegisterTrigger
 }: ConversationWorkspaceControlsProps): React.JSX.Element {
-  const { messages } = useConversationTranscript(source, { throttleMs: 250 })
-  const subagentSummary = useSessionSubagentSummary(sessionId)
+  const { messages } = useConversationTranscript(showDesktopDock ? null : source, {
+    throttleMs: 250
+  })
+  const subagentSummary = useSessionSubagentSummary(showDesktopDock ? null : sessionId)
+  const storeContextMeasurement = useSessionContextMeasurement(showDesktopDock ? null : sessionId)
+  const effectiveContextMeasurement = storeContextMeasurement ?? contextMeasurement
   const hasMessages = messages.length > 0
-  const fileActivity = React.useMemo(
-    () => extractChatFileActivity(messages, activeProject?.rootPath ?? null),
-    [activeProject?.rootPath, messages]
+  const editedCount = React.useMemo(
+    () =>
+      showDesktopDock ? 0 : extractChatEditedFileCount(messages, activeProject?.rootPath ?? null),
+    [activeProject?.rootPath, messages, showDesktopDock]
   )
-  const editedCount = fileActivity.editedFiles.length
   const blockerCount = React.useMemo(
-    () => extractLatestTaskProgress(messages)?.blockers.length ?? 0,
-    [messages]
+    () => (showDesktopDock ? 0 : (extractLatestTaskProgress(messages)?.blockers.length ?? 0)),
+    [messages, showDesktopDock]
   )
 
-  const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
+  const contextBudgetPct = showDesktopDock
+    ? null
+    : computeContextBudgetPct(effectiveContextMeasurement)
 
   const prefix = isMacPlatform() ? '⌘⌥' : 'Ctrl+Alt+'
-  const items = WORKSPACE_DOCK_TABS.filter(({ id }) => {
-    if (id === 'files' || id === 'terminal') return Boolean(activeProject)
-    if (!sessionId) return false
-    if (id === 'plan') return hasMessages || blockerCount > 0
-    if (id === 'context') return hasMessages || Boolean(contextMeasurement)
-    return true
-  }).map(({ id, label }) =>
-    getPanelItem(
-      id,
-      label,
-      {
-        editedCount,
-        blockerCount,
-        contextBudgetPct,
-        terminalRunningCount,
-        subagentSummary
-      },
-      id === 'agents' ? prefix + 'A' : id === 'terminal' ? prefix + 'T' : undefined
-    )
-  )
+  const items = showDesktopDock
+    ? []
+    : WORKSPACE_DOCK_TABS.filter(({ id }) => {
+        if (id === 'files' || id === 'terminal') return Boolean(activeProject)
+        if (!sessionId) return false
+        if (id === 'plan') return hasMessages || blockerCount > 0
+        if (id === 'context') return hasMessages || Boolean(effectiveContextMeasurement)
+        return true
+      }).map(({ id, label }) =>
+        getPanelItem(
+          id,
+          label,
+          {
+            editedCount,
+            blockerCount,
+            contextBudgetPct,
+            terminalRunningCount,
+            subagentSummary
+          },
+          id === 'agents' ? prefix + 'A' : id === 'terminal' ? prefix + 'T' : undefined
+        )
+      )
 
   // The observed content box excludes OS caption safe-area padding and header
   // horizontal padding. Reserve bounded room for the left breadcrumb, title
@@ -132,7 +154,9 @@ function ConversationWorkspaceControls({
     projectReserve -
     branchReserve -
     sessionControlsReserve
-  const { shown, hidden } = fitPanelItems(items, available, dockOpen ? activeTab : undefined)
+  const { shown, hidden } = showDesktopDock
+    ? { shown: [], hidden: [] }
+    : fitPanelItems(items, available, dockOpen ? activeTab : undefined)
   const spare = hidden.length > 0 ? 0 : available - shown.length * 30
   const showPercent =
     contextBudgetPct !== null && contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD && spare >= 36
@@ -228,7 +252,7 @@ function ConversationWorkspaceControls({
       </div>
     </EnsureTooltipProvider>
   )
-}
+})
 
 interface ChatHeaderProps {
   readonly session: ChatActiveSessionSlice
@@ -252,7 +276,7 @@ function measureHeaderContentWidth(header: HTMLElement): number | null {
   return Math.max(0, Math.floor(header.clientWidth - paddingLeft - paddingRight))
 }
 
-function ChatHeader({
+const ChatHeader = React.memo(function ChatHeader({
   session,
   busy,
   reloadConversation,
@@ -266,7 +290,7 @@ function ChatHeader({
   onRegisterTrigger
 }: ChatHeaderProps): React.JSX.Element {
   const headerRef = React.useRef<HTMLElement>(null)
-  const [headerWidth, setHeaderWidth] = React.useState(Infinity)
+  const [branchTier, setBranchTier] = React.useState<BranchWidthTier>('full')
   // Remember the last header width observed while the desktop dock is closed so
   // closing the dock mounts the real panel triggers on commit 1 without a 1-frame
   // PanelOverflow flash or lost focus restoration.
@@ -281,14 +305,36 @@ function ChatHeader({
   React.useLayoutEffect(() => {
     const header = headerRef.current
     if (!header || !window.ResizeObserver) return
+    let frameId: number | null = null
+    let pendingWidth: number | null = null
+
+    const commitWidth = (width: number): void => {
+      const nextTier = toBranchWidthTier(width)
+      setBranchTier((prev) => (prev === nextTier ? prev : nextTier))
+      if (!showDesktopDockRef.current) {
+        const effectiveWidth = toEffectivePanelWidth(width)
+        setPanelHeaderWidth((prev) => (prev === effectiveWidth ? prev : effectiveWidth))
+      }
+    }
+
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return
-      const width = Math.floor(entry.contentRect.width)
-      setHeaderWidth(width)
-      if (!showDesktopDockRef.current) setPanelHeaderWidth(width)
+      pendingWidth = Math.floor(entry.contentRect.width)
+      if (frameId !== null) return
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null
+        if (pendingWidth !== null) {
+          const width = pendingWidth
+          pendingWidth = null
+          commitWidth(width)
+        }
+      })
     })
     observer.observe(header)
-    return () => observer.disconnect()
+    return () => {
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
+      observer.disconnect()
+    }
   }, [headerMode])
 
   React.useLayoutEffect(() => {
@@ -297,14 +343,18 @@ function ChatHeader({
     if (!header) return
     const measured = measureHeaderContentWidth(header)
     if (measured === null) return
-    setHeaderWidth(measured)
-    if (!showDesktopDock) setPanelHeaderWidth(measured)
+    const nextTier = toBranchWidthTier(measured)
+    setBranchTier((prev) => (prev === nextTier ? prev : nextTier))
+    if (!showDesktopDock) {
+      const effectiveWidth = toEffectivePanelWidth(measured)
+      setPanelHeaderWidth((prev) => (prev === effectiveWidth ? prev : effectiveWidth))
+    }
   }, [headerMode, showDesktopDock])
 
   if (session.activeConversation) {
     const branchName = session.activeConversation.branchName
-    const showBranchName = Boolean(branchName) && headerWidth >= BRANCH_HIDE_THRESHOLD_PX
-    const tightBranch = headerWidth < BRANCH_TIGHTEN_THRESHOLD_PX
+    const showBranchName = Boolean(branchName) && branchTier !== 'hidden'
+    const tightBranch = branchTier === 'tight'
 
     return (
       <header
@@ -408,6 +458,6 @@ function ChatHeader({
   }
 
   return <div aria-hidden="true" className="workspace-header-safe h-12 shrink-0" />
-}
+})
 
 export { ChatHeader }

@@ -9,7 +9,7 @@ import {
   type JsonValue,
   MAX_CODE_PROGRAM_CHARS
 } from '@mico/protocol'
-import type { CodeModeRunState } from '@renderer/stores'
+import type { CodeModeRunState, CodeModeRunSummary } from '@renderer/stores'
 import {
   decodeJsonObject,
   decodeJsonValue,
@@ -54,6 +54,24 @@ type DecodedCodeModeTrace = {
   readonly isTruncated: boolean
 }
 
+type CodeModeLiveRun = CodeModeRunState | CodeModeRunSummary
+type ToolOutputPayload = Extract<ToolActivityPart, { state: 'output-available' }>['output']
+
+type CachedDecodedCodeMode = {
+  readonly decoded: DecodedCodeModeTrace
+  readonly errorText: string | undefined
+  readonly input: ToolActivityPart['input']
+  readonly output: ToolOutputPayload
+  readonly presentation: ChatToolTracePresentation | undefined
+  readonly state: ToolActivityPart['state']
+}
+
+const decodedCodeModeCache = new WeakMap<WeakKey, CachedDecodedCodeMode>()
+
+function isWeakMapKey<T>(value: T): value is T & WeakKey {
+  return value !== null && value !== undefined && Object(value) === value
+}
+
 type ResolvedCodeModeTrace = {
   readonly code?: string
   readonly timeoutMs?: number
@@ -73,6 +91,7 @@ type ResolvedCodeModeTrace = {
   readonly isPausedApproval: boolean
   readonly pausedToolName?: string
   readonly pausedReason?: string
+  readonly hasConsoleOutput: boolean
   readonly hasLiveRun: boolean
 }
 
@@ -190,6 +209,25 @@ function decodeCodeModeTrace(
   part: ToolActivityPart,
   presentation?: ChatToolTracePresentation
 ): DecodedCodeModeTrace {
+  const rawOutput = 'output' in part ? part.output : undefined
+  const partErrorText = part.state === 'output-error' ? part.errorText : undefined
+  const cacheKey: WeakKey = isWeakMapKey(part.input)
+    ? part.input
+    : isWeakMapKey(rawOutput)
+      ? rawOutput
+      : part
+  const cached = decodedCodeModeCache.get(cacheKey)
+  if (
+    cached &&
+    cached.state === part.state &&
+    cached.input === part.input &&
+    cached.output === rawOutput &&
+    cached.errorText === partErrorText &&
+    cached.presentation === presentation
+  ) {
+    return cached.decoded
+  }
+
   const inputRecord = decodeJsonObject(part.input)
   const code =
     readString(inputRecord?.code, { max: MAX_CODE_PROGRAM_CHARS }) ??
@@ -207,7 +245,6 @@ function decodeCodeModeTrace(
       ? presentation.isTruncated
       : false
 
-  const rawOutput = 'output' in part ? part.output : undefined
   const decodedOutput = rawOutput !== undefined ? decodeJsonValue(rawOutput) : undefined
 
   let structured: JsonObject | undefined
@@ -301,7 +338,7 @@ function decodeCodeModeTrace(
   const errorText =
     part.state === 'output-error' ? (part.errorText ?? presentationContent) : undefined
 
-  return {
+  const decoded: DecodedCodeModeTrace = {
     code,
     timeoutMs,
     innerCalls,
@@ -318,6 +355,16 @@ function decodeCodeModeTrace(
     errorText,
     isTruncated
   }
+
+  decodedCodeModeCache.set(cacheKey, {
+    decoded,
+    errorText: partErrorText,
+    input: part.input,
+    output: rawOutput,
+    presentation,
+    state: part.state
+  })
+  return decoded
 }
 
 function mergeInnerCalls(
@@ -356,7 +403,7 @@ function mergeInnerCalls(
 function resolveCodeModeTrace(
   part: ToolActivityPart,
   presentation: ChatToolTracePresentation | undefined,
-  liveRun: CodeModeRunState | undefined
+  liveRun: CodeModeLiveRun | undefined
 ): ResolvedCodeModeTrace {
   const decoded = decodeCodeModeTrace(part, presentation)
   const innerCalls = mergeInnerCalls(liveRun?.innerCalls, decoded.innerCalls)
@@ -395,9 +442,14 @@ function resolveCodeModeTrace(
     )
 
   const liveConsoleText =
-    liveRun && liveRun.consoleLines.length > 0
+    liveRun && 'consoleLines' in liveRun && liveRun.consoleLines.length > 0
       ? liveRun.consoleLines.map((line) => line.text).join('\n')
       : undefined
+  const hasConsoleOutput = liveRun
+    ? 'hasConsoleOutput' in liveRun
+      ? liveRun.hasConsoleOutput
+      : liveRun.consoleLines.length > 0
+    : Boolean(decoded.consoleOutput)
   const livePreview = part.liveOutput?.preview || part.liveOutput?.stdout || undefined
   const consoleOutput = decoded.consoleOutput ?? liveConsoleText
   const output = decoded.output ?? liveConsoleText ?? livePreview
@@ -423,6 +475,7 @@ function resolveCodeModeTrace(
     isPausedApproval: liveRun?.status === 'paused_approval',
     pausedToolName: liveRun?.pausedApproval?.toolName,
     pausedReason: liveRun?.pausedApproval?.reason,
+    hasConsoleOutput,
     hasLiveRun: liveRun !== undefined
   }
 }
@@ -430,7 +483,7 @@ function resolveCodeModeTrace(
 /** Exempts `RunCode` traces from timeline auto-folding while running or holding inner calls. */
 function isCodeModeExemptFromFold(
   part: ToolActivityPart,
-  liveRun: CodeModeRunState | undefined,
+  liveRun: CodeModeLiveRun | undefined,
   isLive: boolean
 ): boolean {
   if (!isCodeModeTool(part.toolName)) return false
@@ -458,11 +511,11 @@ function isCodeModeExemptFromFold(
 
 export {
   type CodeModeToolName,
-  decodeCodeModeTrace,
   type DecodedCodeModeInnerCall,
   type DecodedCodeModeTrace,
+  decodeCodeModeTrace,
   isCodeModeExemptFromFold,
   isCodeModeTool,
-  resolveCodeModeTrace,
-  type ResolvedCodeModeTrace
+  type ResolvedCodeModeTrace,
+  resolveCodeModeTrace
 }

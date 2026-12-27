@@ -2,7 +2,7 @@ import { Button } from '@mico/ui'
 import { ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../../settings/appearances/reading-preferences'
 import {
   firstErrorLine,
   getToolActivityState,
@@ -37,23 +37,43 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
   isLive = true,
   parts
 }: ToolTraceGroupProps): React.JSX.Element {
-  const { tools } = useReadingPreferences()
+  const tools = useReadingPreference('tools')
   const [userExpanded, setExpanded] = React.useState<boolean>()
+  const [hasOpened, setHasOpened] = React.useState(false)
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
   const isSingle = parts.length === 1
   const isExpanded = isSingle || (userExpanded ?? tools === 'all')
   const preserveReading = (): void => {
-    if (isSingle) setExpanded(true)
+    if (isSingle) {
+      setHasOpened(true)
+      setExpanded(true)
+    }
   }
-  const states = parts.map((part) => getToolActivityState(part, isLive))
-  const isRunning = states.some((state) =>
-    ['executing', 'preparing', 'streaming-output'].includes(state)
-  )
-  const hasError = states.includes('failed')
-  const incomplete = states.filter((state) => state === 'incomplete').length
-  const failed = states.filter((state) => state === 'failed').length
-  const awaiting = states.filter((state) => state === 'awaiting-approval').length
-  const denied = states.filter((state) => state === 'denied').length
+
+  let isRunning = false
+  let hasError = false
+  let incomplete = 0
+  let failed = 0
+  let awaiting = 0
+  let denied = 0
+  let firstFailure: ToolActivityPart | undefined
+  for (const part of parts) {
+    const state = getToolActivityState(part, isLive)
+    if (state === 'executing' || state === 'preparing' || state === 'streaming-output') {
+      isRunning = true
+    } else if (state === 'failed') {
+      hasError = true
+      failed += 1
+      if (!firstFailure) firstFailure = part
+    } else if (state === 'incomplete') {
+      incomplete += 1
+    } else if (state === 'awaiting-approval') {
+      awaiting += 1
+    } else if (state === 'denied') {
+      denied += 1
+    }
+  }
+
   const nodeState: ToolNodeState = hasError
     ? 'error'
     : isRunning || awaiting
@@ -76,8 +96,8 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           .filter(Boolean)
           .join(', ')
       : `Read ${fileCount}`
-  const firstFailure = parts.find((part) => getToolActivityState(part, isLive) === 'failed')
   const contentId = `tool-trace-group-${parts[0]?.toolCallId ?? '0'}`
+  const shouldRenderChildren = hasOpened || isExpanded
 
   return (
     <section
@@ -98,7 +118,9 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           variant="ghost"
           onClick={(event) => {
             setAnimateDisclosure(event.detail > 0)
-            setExpanded(!isExpanded)
+            const nextExpanded = !isExpanded
+            if (nextExpanded) setHasOpened(true)
+            setExpanded(nextExpanded)
           }}
         >
           <ToolNode state={nodeState} toolName="Read" />
@@ -120,9 +142,8 @@ const ToolTraceGroup = React.memo(function ToolTraceGroup({
           id={contentId}
           inert={!isExpanded}
         >
-          {parts.map((part) => (
-            <ToolTrace isActive={isLive} key={part.toolCallId} part={part} />
-          ))}
+          {shouldRenderChildren &&
+            parts.map((part) => <ToolTrace isActive={isLive} key={part.toolCallId} part={part} />)}
         </div>
       </div>
     </section>

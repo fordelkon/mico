@@ -2,15 +2,89 @@ import { Button, IconTooltipButton, RadioSelect, Toggle } from '@mico/ui'
 import { SquareIcon, Volume2Icon } from 'lucide-react'
 import * as React from 'react'
 
-import { useReadingEditor, useReadingPreferences } from '../appearances/reading-preferences'
+import { useReadingEditor, useReadingPreference } from '../appearances/reading-preferences'
 import { SettingsRangeSlider } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import { SettingsCardAlert } from '../settings-shell'
 import './speech.css'
 
+const EMPTY_VOICES: readonly SpeechSynthesisVoice[] = Object.freeze([])
+
 function localVoices(): SpeechSynthesisVoice[] {
   if (!window.SpeechSynthesisUtterance) return []
   return window.speechSynthesis?.getVoices().filter((voice) => voice.localService) ?? []
+}
+
+function areVoiceListsEqual(
+  previous: readonly SpeechSynthesisVoice[],
+  next: readonly SpeechSynthesisVoice[]
+): boolean {
+  if (previous.length !== next.length) return false
+  for (let index = 0; index < previous.length; index += 1) {
+    if (previous[index] !== next[index] && previous[index].voiceURI !== next[index].voiceURI) {
+      return false
+    }
+  }
+  return true
+}
+
+const voiceStoreListeners = new Set<() => void>()
+let cachedLocalVoices: readonly SpeechSynthesisVoice[] = EMPTY_VOICES
+let boundSpeechSynthesis: SpeechSynthesis | null = null
+
+function emitVoiceStore(): void {
+  for (const listener of Array.from(voiceStoreListeners)) {
+    if (voiceStoreListeners.has(listener)) listener()
+  }
+}
+
+function refreshLocalVoices(): boolean {
+  const next = localVoices()
+  if (areVoiceListsEqual(cachedLocalVoices, next)) return false
+  cachedLocalVoices = next.length > 0 ? next : EMPTY_VOICES
+  emitVoiceStore()
+  return true
+}
+
+function handleVoicesChanged(): void {
+  refreshLocalVoices()
+}
+
+function subscribeLocalVoices(listener: () => void): () => void {
+  voiceStoreListeners.add(listener)
+  const synthesis = window.speechSynthesis ?? null
+  if (synthesis !== boundSpeechSynthesis) {
+    boundSpeechSynthesis?.removeEventListener('voiceschanged', handleVoicesChanged)
+    boundSpeechSynthesis = synthesis
+    boundSpeechSynthesis?.addEventListener('voiceschanged', handleVoicesChanged)
+  }
+  refreshLocalVoices()
+
+  return () => {
+    voiceStoreListeners.delete(listener)
+    if (voiceStoreListeners.size === 0 && boundSpeechSynthesis) {
+      boundSpeechSynthesis.removeEventListener('voiceschanged', handleVoicesChanged)
+      boundSpeechSynthesis = null
+    }
+  }
+}
+
+function getLocalVoicesSnapshot(): readonly SpeechSynthesisVoice[] {
+  if (voiceStoreListeners.size === 0) {
+    const next = localVoices()
+    if (!areVoiceListsEqual(cachedLocalVoices, next)) {
+      cachedLocalVoices = next.length > 0 ? next : EMPTY_VOICES
+    }
+  }
+  return cachedLocalVoices
+}
+
+function useLocalVoices(): readonly SpeechSynthesisVoice[] {
+  return React.useSyncExternalStore(
+    subscribeLocalVoices,
+    getLocalVoicesSnapshot,
+    () => EMPTY_VOICES
+  )
 }
 
 function stripMarkdownForSpeech(raw: string): string {
@@ -34,18 +108,12 @@ interface SpeechController {
 }
 
 function useSpeech(): SpeechController {
-  const { voice, rate } = useReadingPreferences()
+  const voice = useReadingPreference('voice')
+  const rate = useReadingPreference('rate')
   const [playing, setPlaying] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-  const [voices, setVoices] = React.useState<SpeechSynthesisVoice[]>(localVoices)
+  const voices = useLocalVoices()
   const active = React.useRef<SpeechSynthesisUtterance | null>(null)
-
-  React.useEffect(() => {
-    const refresh = (): void => setVoices(localVoices())
-    window.speechSynthesis?.addEventListener('voiceschanged', refresh)
-    refresh()
-    return () => window.speechSynthesis?.removeEventListener('voiceschanged', refresh)
-  }, [])
 
   const stop = React.useCallback(() => {
     if (!active.current) return
@@ -93,10 +161,12 @@ function useSpeech(): SpeechController {
   return { playing, error, play }
 }
 
-function SpeechButton({ text }: { text: string }): React.JSX.Element | null {
-  const { readAloud } = useReadingPreferences()
+const SpeechButtonInner = React.memo(function SpeechButtonInner({
+  text
+}: {
+  text: string
+}): React.JSX.Element {
   const { playing, error, play } = useSpeech()
-  if (!readAloud) return null
   return (
     <>
       <IconTooltipButton
@@ -119,30 +189,30 @@ function SpeechButton({ text }: { text: string }): React.JSX.Element | null {
       ) : null}
     </>
   )
+})
+
+function SpeechButton({ text }: { text: string }): React.JSX.Element | null {
+  const readAloud = useReadingPreference('readAloud')
+  if (!readAloud) return null
+  return <SpeechButtonInner text={text} />
 }
 
 function SpeechSettings(): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()
-  const [voices, setVoices] = React.useState(localVoices)
-  const [settled, setSettled] = React.useState(() => localVoices().length > 0)
+  const voices = useLocalVoices()
+  const [probeTimedOut, setProbeTimedOut] = React.useState(false)
+  const settled = probeTimedOut || voices.length > 0
 
   React.useEffect(() => {
-    const refresh = (): void => {
-      const next = localVoices()
-      setVoices(next)
-      if (next.length > 0) setSettled(true)
-    }
-    window.speechSynthesis?.addEventListener('voiceschanged', refresh)
-    refresh()
+    if (settled) return
     const timer = window.setTimeout(() => {
-      refresh()
-      setSettled(true)
+      refreshLocalVoices()
+      setProbeTimedOut(true)
     }, 350)
     return () => {
       window.clearTimeout(timer)
-      window.speechSynthesis?.removeEventListener('voiceschanged', refresh)
     }
-  }, [])
+  }, [settled])
 
   return (
     <>
@@ -180,7 +250,7 @@ function VoiceSettings({
   voices,
   settled
 }: {
-  voices: SpeechSynthesisVoice[]
+  voices: readonly SpeechSynthesisVoice[]
   settled: boolean
 }): React.JSX.Element {
   const { preferences, save, error } = useReadingEditor()

@@ -279,9 +279,22 @@ function McpPayloadSection({
   )
 }
 
-function McpSchemaDisclosure({ schemaText }: { schemaText: string }): React.JSX.Element {
+function McpSchemaDisclosure({ inputSchema }: { inputSchema: JsonObject }): React.JSX.Element {
+  const [open, setOpen] = React.useState(false)
+  const [hasOpened, setHasOpened] = React.useState(false)
+  const schemaText = React.useMemo(
+    () => (hasOpened || open ? JSON.stringify(inputSchema, null, 2) : null),
+    [hasOpened, inputSchema, open]
+  )
+
   return (
-    <Collapsible>
+    <Collapsible
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) setHasOpened(true)
+        setOpen(nextOpen)
+      }}
+    >
       <CollapsibleTrigger asChild>
         <button
           className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
@@ -295,7 +308,7 @@ function McpSchemaDisclosure({ schemaText }: { schemaText: string }): React.JSX.
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1.5 border-t border-border-hairline" ink={false}>
-        <McpPayloadSection content={schemaText} title="Schema" />
+        {schemaText !== null ? <McpPayloadSection content={schemaText} title="Schema" /> : null}
       </CollapsibleContent>
     </Collapsible>
   )
@@ -321,7 +334,7 @@ function McpSearchResultsList({ tools }: { tools: readonly McpSearchEntry[] }): 
             {entry.description && (
               <p className="whitespace-pre-wrap text-text-secondary">{entry.description}</p>
             )}
-            <McpSchemaDisclosure schemaText={JSON.stringify(entry.inputSchema, null, 2)} />
+            <McpSchemaDisclosure inputSchema={entry.inputSchema} />
           </li>
         ))}
       </ul>
@@ -349,9 +362,18 @@ function firstNonEmptyLine(text: string): string {
   return line ? line.slice(0, 160) : ''
 }
 
+type McpTrace = {
+  readonly text: string
+  readonly isError: boolean
+  readonly renderDetails: () => React.JSX.Element
+}
+
 // Display external text literally. It must not introduce clickable links or
 // executable markup, even if a server describes its response as Markdown.
-function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresentation) {
+function getMcpTrace(
+  part: ToolActivityPart,
+  presentation?: ChatToolTracePresentation
+): McpTrace | null {
   if (part.state !== 'output-available' && part.state !== 'output-error') return null
   const failed = part.state === 'output-error'
   const content = presentation?.type === 'read' ? presentation.content : part.errorText
@@ -369,11 +391,12 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
         return {
           text: `${count} ${count === 1 ? 'tool' : 'tools'}${parsedSearch.nextOffset ? ' (more available)' : ''}`,
           isError: false,
-          details: count ? (
-            <McpSearchResultsList tools={parsedSearch.tools} />
-          ) : (
-            <p>No enabled tools matched this search.</p>
-          )
+          renderDetails: () =>
+            count ? (
+              <McpSearchResultsList tools={parsedSearch.tools} />
+            ) : (
+              <p>No enabled tools matched this search.</p>
+            )
         }
       }
     } else {
@@ -385,23 +408,25 @@ function getMcpTrace(part: ToolActivityPart, presentation?: ChatToolTracePresent
       }
     }
   }
-  const args = call ? decodeMcpCallArguments(part.input) : undefined
   const summaryText = truncated ? (text ? `${text} (truncated)` : 'Truncated') : text
   return {
     text: summaryText,
     isError: failed,
-    details: (
-      <div className="divide-y divide-border-hairline">
-        {args && <McpPayloadSection content={JSON.stringify(args, null, 2)} title="Arguments" />}
-        <McpPayloadSection
-          content={result}
-          footer={truncated ? 'Result truncated' : undefined}
-          isError={failed}
-          title={failed ? 'Error' : 'Result'}
-        />
-      </div>
-    )
+    renderDetails: () => {
+      const args = call ? decodeMcpCallArguments(part.input) : undefined
+      return (
+        <div className="divide-y divide-border-hairline">
+          {args && <McpPayloadSection content={JSON.stringify(args, null, 2)} title="Arguments" />}
+          <McpPayloadSection
+            content={result}
+            footer={truncated ? 'Result truncated' : undefined}
+            isError={failed}
+            title={failed ? 'Error' : 'Result'}
+          />
+        </div>
+      )
+    }
   }
 }
 
-export { getMcpTrace }
+export { getMcpTrace, type McpTrace }

@@ -15,7 +15,12 @@ import {
 } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import { desktopApi } from '@renderer/api'
-import { getCodeModeRun, subscribeCodeModeRun, useCodeModeRun } from '@renderer/stores'
+import {
+  getCodeModeRunSummary,
+  subscribeCodeModeRunSummary,
+  useCodeModeRun,
+  useCodeModeRunSummary
+} from '@renderer/stores'
 import {
   BanIcon,
   CheckIcon,
@@ -30,7 +35,7 @@ import {
   ShieldAlertIcon
 } from 'lucide-react'
 import * as React from 'react'
-import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../../settings/appearances/reading-preferences'
 import { formatBytes, formatElapsed } from '../context-projection-shared'
 import {
   type DecodedCodeModeInnerCall,
@@ -572,7 +577,7 @@ function summarizeCodeModeText(
   presentation: ChatToolTracePresentation | undefined,
   state: ToolActivityState
 ): CodeModeTraceSummary {
-  const liveRun = getCodeModeRun(part.toolCallId)
+  const liveRun = getCodeModeRunSummary(part.toolCallId)
   const resolved = resolveCodeModeTrace(part, presentation, liveRun)
   if (liveRun?.status === 'denied' || state === 'denied') {
     return {
@@ -634,7 +639,7 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
   const [expandedHeight, setExpandedHeight] = React.useState(false)
 
-  const liveRun = useCodeModeRun(part.toolCallId)
+  const liveRun = useCodeModeRunSummary(part.toolCallId)
   const baseActivityState = getToolActivityState(part, isActive)
   const activityState: ToolActivityState =
     liveRun?.status === 'denied'
@@ -668,10 +673,11 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
         resolved.innerCalls.length > 0 ||
         resolved.output !== undefined ||
         resolved.errorText !== undefined ||
-        resolved.spillHandle
+        resolved.spillHandle ||
+        resolved.hasConsoleOutput
     )
 
-  const { tools } = useReadingPreferences()
+  const tools = useReadingPreference('tools')
   const autoOpen = isFailed || tools === 'all'
   const isExpanded = userExpanded ?? (autoOpen && hasPanel)
   const contentId = React.useId()
@@ -888,7 +894,7 @@ function useHasExemptCodeModeTool(tools: readonly ToolActivityPart[], isLive: bo
     (listener: () => void) => {
       if (codeModeParts.length === 0) return () => undefined
       const unsubscribes = codeModeParts.map((part) =>
-        subscribeCodeModeRun(part.toolCallId, listener)
+        subscribeCodeModeRunSummary(part.toolCallId, listener)
       )
       return () => {
         for (const unsubscribe of unsubscribes) unsubscribe()
@@ -898,7 +904,7 @@ function useHasExemptCodeModeTool(tools: readonly ToolActivityPart[], isLive: bo
   )
   const getSnapshot = React.useCallback(() => {
     for (const part of codeModeParts) {
-      if (isCodeModeExemptFromFold(part, getCodeModeRun(part.toolCallId), isLive)) {
+      if (isCodeModeExemptFromFold(part, getCodeModeRunSummary(part.toolCallId), isLive)) {
         return true
       }
     }

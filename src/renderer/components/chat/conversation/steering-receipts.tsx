@@ -5,6 +5,50 @@ import { CheckIcon, CircleMinusIcon, Clock3Icon, CopyIcon, SignpostIcon } from '
 import * as React from 'react'
 
 const EMPTY_RECEIPT_GROUPS: ReadonlyMap<string, SteeringReceipt[]> = new Map()
+const EMPTY_EMBEDDED_IDS: readonly string[] = Object.freeze([])
+
+type CachedEmbeddedSteeringIds = {
+  readonly ids: readonly string[]
+  readonly lastPart: MicoUIMessage['parts'][number] | undefined
+  readonly parts: MicoUIMessage['parts']
+  readonly partsLength: number
+}
+
+const embeddedSteeringIdsCache = new WeakMap<MicoUIMessage, CachedEmbeddedSteeringIds>()
+
+function getEmbeddedSteeringIds(message: MicoUIMessage, isTailMessage: boolean): readonly string[] {
+  const parts = message.parts
+  const partsLength = parts.length
+  const lastPart = partsLength > 0 ? parts[partsLength - 1] : undefined
+
+  const cached = embeddedSteeringIdsCache.get(message)
+  if (
+    cached &&
+    cached.parts === parts &&
+    cached.partsLength === partsLength &&
+    cached.lastPart === lastPart
+  ) {
+    return cached.ids
+  }
+
+  let ids: string[] | null = null
+  for (const part of parts) {
+    if (part.type === 'data-steering') {
+      ids ??= []
+      ids.push(part.data.id)
+    }
+  }
+  const resolved: readonly string[] = ids ? Object.freeze(ids) : EMPTY_EMBEDDED_IDS
+  if (!isTailMessage || message.role !== 'assistant') {
+    embeddedSteeringIdsCache.set(message, {
+      ids: resolved,
+      lastPart,
+      parts,
+      partsLength
+    })
+  }
+  return resolved
+}
 
 // A turn may end before an assistant bubble exists. Keep receipts next to the
 // last message of their own turn without inserting synthetic SDK messages.
@@ -16,10 +60,11 @@ function groupReceipts(
   const groups = new Map<string, SteeringReceipt[]>()
   const tails: string[] = []
   const embedded = new Set<string>()
-  for (const message of messages) {
-    for (const part of message.parts) {
-      if (part.type === 'data-steering') embedded.add(part.data.id)
-    }
+  const tailIndex = messages.length - 1
+  for (let index = 0; index <= tailIndex; index += 1) {
+    const message = messages[index]
+    const embeddedIds = getEmbeddedSteeringIds(message, index === tailIndex)
+    for (const id of embeddedIds) embedded.add(id)
     if (message.role === 'user') tails.push(message.id)
     else if (tails.length) tails[tails.length - 1] = message.id
   }

@@ -1,4 +1,4 @@
-import { useOptionalSidebar } from '@mico/ui'
+import { useOptionalSidebarActions, useOptionalSidebarState } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
 import { COMPACT_SIDEBAR_BREAKPOINT_QUERY, NARROW_VIEWPORT_QUERY } from '@renderer/lib'
 import { selectSubagent } from '@renderer/stores'
@@ -72,7 +72,9 @@ function useChatDockLayout({
   const isNarrowViewport = useIsNarrowViewport()
   const isCompactDesktopViewport = useIsCompactDesktopViewport()
   const isCompactDesktop = !isNarrowViewport && isCompactDesktopViewport
-  const leftSidebar = useOptionalSidebar()
+  const leftSidebarState = useOptionalSidebarState()
+  const leftSidebarActions = useOptionalSidebarActions()
+  const setLeftSidebarOpen = leftSidebarActions?.setOpen
 
   const [availableWidth, setAvailableWidth] = React.useState(0)
   const [workspaceDockOpen, setWorkspaceDockOpen] = React.useState(false)
@@ -84,7 +86,8 @@ function useChatDockLayout({
   const [dockFocusRestoreNonce, setDockFocusRestoreNonce] = React.useState(0)
 
   const lastOpenedTabRef = React.useRef<WorkspaceDockTab>('changes')
-  const leftSidebarOpen = leftSidebar?.open ?? false
+  const leftSidebarOpen = leftSidebarState?.open ?? false
+  const leftSidebarOpenRef = React.useRef(leftSidebarOpen)
   const prevLeftSidebarOpenRef = React.useRef(leftSidebarOpen)
   const prevCompactDesktopRef = React.useRef(isCompactDesktop)
   const triggerRefs = React.useRef<DockTriggerRefs>({
@@ -96,7 +99,12 @@ function useChatDockLayout({
     context: null
   })
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
+    leftSidebarOpenRef.current = leftSidebarOpen
+  }, [leftSidebarOpen])
+
+  React.useLayoutEffect(() => {
+    if (!workspaceDockOpen) return
     const container = chatPaperRef.current
     if (!container) return
     const updateWidth = (nextWidth: number): void => {
@@ -116,7 +124,7 @@ function useChatDockLayout({
     })
     observer.observe(container)
     return () => observer.disconnect()
-  }, [chatPaperRef])
+  }, [chatPaperRef, workspaceDockOpen])
 
   const registerTriggerRef = React.useCallback(
     (key: WorkspaceDockTab, node: HTMLButtonElement | null): void => {
@@ -126,10 +134,10 @@ function useChatDockLayout({
   )
 
   const collapseLeftSidebarIfCompact = React.useCallback((): void => {
-    if (isCompactDesktop && leftSidebar?.open) {
-      leftSidebar.setOpen(false)
+    if (isCompactDesktop && leftSidebarOpenRef.current) {
+      setLeftSidebarOpen?.(false)
     }
-  }, [isCompactDesktop, leftSidebar])
+  }, [isCompactDesktop, setLeftSidebarOpen])
 
   // Expanding the left sidebar in a compact desktop window closes the right inspector to preserve chat width.
   React.useEffect(() => {
@@ -147,13 +155,13 @@ function useChatDockLayout({
     if (
       !wasCompact &&
       isCompactDesktop &&
-      leftSidebar?.open &&
+      leftSidebarOpenRef.current &&
       workspaceDockOpen &&
       hasWorkspaceDock
     ) {
-      leftSidebar.setOpen(false)
+      setLeftSidebarOpen?.(false)
     }
-  }, [hasWorkspaceDock, isCompactDesktop, leftSidebar, workspaceDockOpen])
+  }, [hasWorkspaceDock, isCompactDesktop, setLeftSidebarOpen, workspaceDockOpen])
 
   const openWorkspaceDock = React.useCallback(
     (tab: WorkspaceDockTab, step?: SelectedStepKey | null): void => {

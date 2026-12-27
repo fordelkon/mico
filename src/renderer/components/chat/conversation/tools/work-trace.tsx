@@ -31,7 +31,7 @@ import {
 import { getMcpTrace } from './mcp-trace'
 import { decodeSubagentTrace, isSubagentCardTool } from './subagent-trace-decoder'
 import { readTaskProgress, TaskProgressDetails } from './task-progress-details'
-import type { ToolActivityPart, ToolActivityState } from './tool-trace'
+import type { ToolActivityPart, ToolActivityState, ToolOutputDelta } from './tool-trace'
 
 const INITIAL_RESEARCH_TASKS = 5
 const RESEARCH_INPUT_KEYS = new Set([
@@ -181,9 +181,10 @@ type ResearchTask =
       status: ReturnType<typeof getResearchTaskState> | 'interrupted'
     }
 type WorkTrace = {
-  text: string
-  isError: boolean
-  details: React.JSX.Element | null
+  readonly text: string
+  readonly isError: boolean
+  readonly hasDetails: boolean
+  readonly renderDetails: (() => React.JSX.Element) | null
 }
 
 function WorkDetails({
@@ -308,7 +309,8 @@ function researchTrace(tasks: ResearchTask[], truncated = false): WorkTrace {
   return {
     text: truncated ? `${text}, preview shortened` : text,
     isError: tasks.some((task) => task.status === 'failed'),
-    details: (
+    hasDetails: true,
+    renderDetails: () => (
       <WorkDetails label="Research tasks">
         <ResearchTaskList tasks={tasks} />
       </WorkDetails>
@@ -328,19 +330,22 @@ function getWorkTrace(
   part: ToolActivityPart,
   presentation: ChatToolTracePresentation | undefined,
   state: ToolActivityState,
-  sessionId?: string
+  sessionId?: string,
+  liveOutput: ToolOutputDelta | undefined = part.liveOutput
 ): WorkTrace | null {
   if (part.toolName === 'SearchMcpTools' || part.toolName === 'CallMcpTool') {
     const mcp = getMcpTrace(part, presentation)
     if (!mcp) return null
     return {
-      ...mcp,
-      details: (
+      text: mcp.text,
+      isError: mcp.isError,
+      hasDetails: true,
+      renderDetails: () => (
         <WorkDetails
           flush={part.toolName === 'CallMcpTool'}
           label={part.toolName === 'CallMcpTool' ? 'MCP tool result' : 'MCP tool catalog'}
         >
-          {mcp.details}
+          {mcp.renderDetails()}
         </WorkDetails>
       )
     }
@@ -350,7 +355,8 @@ function getWorkTrace(
     return {
       text: summary.text,
       isError: summary.isError,
-      details: (
+      hasDetails: true,
+      renderDetails: () => (
         <WorkDetails flush label="Code Mode execution">
           <CodeModeTraceDetails
             part={part}
@@ -381,7 +387,8 @@ function getWorkTrace(
     return {
       text,
       isError,
-      details: null
+      hasDetails: false,
+      renderDetails: null
     }
   }
   const research = part.toolName === 'DelegateResearch'
@@ -392,7 +399,7 @@ function getWorkTrace(
     if (!input) return null
     return researchTrace(
       input.tasks.map((task, index) => {
-        const status = getResearchTaskState(index, part.liveOutput?.preview ?? '')
+        const status = getResearchTaskState(index, liveOutput?.preview ?? '')
         return {
           task,
           status:
@@ -413,7 +420,12 @@ function getWorkTrace(
     if (results) return researchTrace(results, saved?.isTruncated)
   } else if (part.state === 'output-available') {
     if (part.toolName === 'ReadTaskProgress' && content === 'null')
-      return { text: 'No task progress recorded yet.', isError: false, details: null }
+      return {
+        text: 'No task progress recorded yet.',
+        isError: false,
+        hasDetails: false,
+        renderDetails: null
+      }
     const progress = readTaskProgress(part, saved)
     if (progress) {
       const { completed, next, blockers } = progress
@@ -426,7 +438,8 @@ function getWorkTrace(
           .filter(Boolean)
           .join(', '),
         isError: false,
-        details: (
+        hasDetails: true,
+        renderDetails: () => (
           <WorkDetails label="Task progress">
             <TaskProgressDetails progress={progress} />
           </WorkDetails>
@@ -438,7 +451,8 @@ function getWorkTrace(
   return {
     text: saved?.isTruncated ? 'Preview truncated' : firstNonEmptyLine(content),
     isError: part.state === 'output-error',
-    details: (
+    hasDetails: true,
+    renderDetails: () => (
       <WorkDetails label="Tool output">
         <pre className="whitespace-pre-wrap">{content}</pre>
       </WorkDetails>
@@ -446,4 +460,4 @@ function getWorkTrace(
   }
 }
 
-export { getWorkTrace }
+export { getWorkTrace, type WorkTrace }

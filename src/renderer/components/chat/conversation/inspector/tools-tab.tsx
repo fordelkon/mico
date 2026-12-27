@@ -1,11 +1,19 @@
 import type { ContextProjectionSnapshot } from '@mico/protocol'
-import type * as React from 'react'
+import * as React from 'react'
 import { formatPercent, formatTokens } from '../context-projection-shared'
 
-function InspectorToolsTab({ detail }: { detail: ContextProjectionSnapshot }): React.JSX.Element {
+const InspectorToolsTab = React.memo(function InspectorToolsTab({
+  detail
+}: {
+  detail: ContextProjectionSnapshot
+}): React.JSX.Element {
   const { measurement, pipeline, tools } = detail
-  const sortedTools = tools.toSorted((a, b) => b.tokens - a.tokens)
-  const totalToolTokens = sortedTools.reduce((sum, tool) => sum + tool.tokens, 0)
+  const { sortedTools, totalToolTokens } = React.useMemo(() => {
+    const sorted = tools.toSorted((a, b) => b.tokens - a.tokens)
+    let total = 0
+    for (const tool of sorted) total += tool.tokens
+    return { sortedTools: sorted, totalToolTokens: total }
+  }, [tools])
 
   return (
     <div className="space-y-3 px-3 py-3">
@@ -69,6 +77,6 @@ function InspectorToolsTab({ detail }: { detail: ContextProjectionSnapshot }): R
       )}
     </div>
   )
-}
+})
 
 export { InspectorToolsTab }

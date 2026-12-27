@@ -955,7 +955,7 @@ describe('ChatMain', () => {
     expect(within(header).queryByRole('button', { name: 'Agents' })).not.toBeInTheDocument()
     expect(within(header).queryByRole('button', { name: 'Plan' })).not.toBeInTheDocument()
 
-    const dock = screen.getByRole('complementary', { name: 'Workspace inspector' })
+    const dock = await screen.findByRole('complementary', { name: 'Workspace inspector' })
     expect(await within(dock).findByText('Message 1 / Step 1')).toBeVisible()
     expect(contextProjections).toHaveBeenCalledWith(diagnostics.sessionId)
     expect(within(dock).getByText('System prompt (standard)')).toBeVisible()
@@ -971,7 +971,7 @@ describe('ChatMain', () => {
     // Switching tabs inside the dock works across Changes, Plan, and Context.
     const tablist = within(dock).getByRole('tablist', { name: 'Workspace panels' })
     await user.click(within(tablist).getByRole('tab', { name: /^Changes/ }))
-    expect(within(dock).getByText('No file changes in this chat yet')).toBeVisible()
+    expect(await within(dock).findByText('No file changes in this chat yet')).toBeVisible()
     await user.click(within(tablist).getByRole('tab', { name: /^Plan/ }))
     expect(await within(dock).findByText('No active plan yet')).toBeVisible()
     await user.click(within(tablist).getByRole('tab', { name: /^Context/ }))

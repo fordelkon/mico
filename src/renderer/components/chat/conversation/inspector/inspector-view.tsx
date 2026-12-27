@@ -1,5 +1,6 @@
 import type {
   ContextProjectionAuxiliaryStep,
+  ContextProjectionBlock,
   ContextProjectionSnapshot,
   ContextProjectionStepSummary
 } from '@mico/protocol'
@@ -26,6 +27,13 @@ import { BlockFilterBar, LegacyInspectorView } from './inspector-subparts'
 import { InspectorPipelineTab } from './pipeline-tab'
 import { ProjectionDetailSkeleton, StepHeaderBar } from './step-header'
 import { InspectorToolsTab } from './tools-tab'
+
+const EMPTY_BLOCKS: readonly ContextProjectionBlock[] = Object.freeze([])
+const EMPTY_EXPANDED_BLOCKS: ReadonlySet<number> = new Set<number>()
+const BLOCK_FILTERS_WITH_CHANGED: readonly BlockFilterOption[] = [
+  ...BASE_BLOCK_FILTERS,
+  { id: 'changed', label: 'Changed' }
+]
 
 interface ContextProjectionInspectorProps {
   sessionId: string
@@ -98,8 +106,91 @@ function ContextProjectionInspector({
     queueMicrotask(() => setPendingScrollBlock(null))
   }, [pendingScrollBlock, activeTab])
 
+  const blocks = detail?.blocks ?? EMPTY_BLOCKS
+  const hasStepDiff = Boolean(detail?.pipeline.stepDiff)
+
   const expandedBlocks: ReadonlySet<number> =
-    expandedState.stepKey === stepKey ? expandedState.indices : new Set<number>()
+    expandedState.stepKey === stepKey ? expandedState.indices : EMPTY_EXPANDED_BLOCKS
+
+  const showChangedChip = React.useMemo(() => {
+    if (hasStepDiff) return true
+    for (const block of blocks) {
+      if (block.diffStatus !== undefined && block.diffStatus !== 'unchanged') return true
+    }
+    return false
+  }, [blocks, hasStepDiff])
+
+  const effectiveFilter: BlockFilter = filter === 'changed' && !showChangedChip ? 'all' : filter
+  const blockFilters = showChangedChip ? BLOCK_FILTERS_WITH_CHANGED : BASE_BLOCK_FILTERS
+
+  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const searchMatchedBlocks = React.useMemo(
+    () =>
+      normalizedQuery
+        ? blocks.filter((block) => matchesBlockSearch(block, normalizedQuery))
+        : blocks,
+    [blocks, normalizedQuery]
+  )
+  const filteredBlocks = React.useMemo(
+    () =>
+      effectiveFilter === 'all'
+        ? searchMatchedBlocks
+        : searchMatchedBlocks.filter((block) => matchesBlockFilter(block, effectiveFilter)),
+    [effectiveFilter, searchMatchedBlocks]
+  )
+
+  const allFilteredExpanded = React.useMemo(
+    () =>
+      filteredBlocks.length > 0 && filteredBlocks.every((block) => expandedBlocks.has(block.index)),
+    [expandedBlocks, filteredBlocks]
+  )
+
+  const toggleBlock = React.useCallback(
+    (index: number): void => {
+      setExpandedState((prev) => {
+        const base = prev.stepKey === stepKey ? prev.indices : EMPTY_EXPANDED_BLOCKS
+        const next = new Set(base)
+        if (next.has(index)) next.delete(index)
+        else next.add(index)
+        return { stepKey, indices: next }
+      })
+    },
+    [stepKey]
+  )
+
+  const toggleAllFiltered = React.useCallback((): void => {
+    setExpandedState((prev) => {
+      const base = prev.stepKey === stepKey ? prev.indices : EMPTY_EXPANDED_BLOCKS
+      const next = new Set(base)
+      if (allFilteredExpanded) {
+        for (const block of filteredBlocks) next.delete(block.index)
+      } else {
+        for (const block of filteredBlocks) next.add(block.index)
+      }
+      return { stepKey, indices: next }
+    })
+  }, [allFilteredExpanded, filteredBlocks, stepKey])
+
+  const jumpToBlock = React.useCallback(
+    (blockIndex: number): void => {
+      const targetBlock = blocks.find((block) => block.index === blockIndex)
+      if (targetBlock && !matchesBlockFilter(targetBlock, effectiveFilter)) {
+        setFilter('all')
+      }
+      if (normalizedQuery) {
+        setSearchQuery('')
+      }
+      setExpandedState((prev) => {
+        const base = prev.stepKey === stepKey ? prev.indices : EMPTY_EXPANDED_BLOCKS
+        const next = new Set(base)
+        next.add(blockIndex)
+        return { stepKey, indices: next }
+      })
+      setActiveTab('assembly')
+      setPendingScrollBlock(blockIndex)
+    },
+    [blocks, effectiveFilter, normalizedQuery, stepKey]
+  )
 
   const canToggleTrajectory = Boolean(orderedSteps.length > 1 && onSelectStep)
   const trajectoryPanel =
@@ -180,68 +271,7 @@ function ContextProjectionInspector({
     )
   }
 
-  const { pipeline, decisions, tools, blocks } = detail
-  const changedCount = blocks.filter(
-    (block) => block.diffStatus !== undefined && block.diffStatus !== 'unchanged'
-  ).length
-  const showChangedChip = Boolean(pipeline.stepDiff) || changedCount > 0
-  const effectiveFilter: BlockFilter = filter === 'changed' && !showChangedChip ? 'all' : filter
-
-  const blockFilters: readonly BlockFilterOption[] = showChangedChip
-    ? [...BASE_BLOCK_FILTERS, { id: 'changed', label: 'Changed' }]
-    : BASE_BLOCK_FILTERS
-
-  const normalizedQuery = searchQuery.trim().toLowerCase()
-  const searchMatchedBlocks = normalizedQuery
-    ? blocks.filter((block) => matchesBlockSearch(block, normalizedQuery))
-    : blocks
-  const filteredBlocks = searchMatchedBlocks.filter((block) =>
-    matchesBlockFilter(block, effectiveFilter)
-  )
-
-  const allFilteredExpanded =
-    filteredBlocks.length > 0 && filteredBlocks.every((block) => expandedBlocks.has(block.index))
-
-  const toggleBlock = (index: number): void => {
-    setExpandedState((prev) => {
-      const base = prev.stepKey === stepKey ? prev.indices : new Set<number>()
-      const next = new Set(base)
-      if (next.has(index)) next.delete(index)
-      else next.add(index)
-      return { stepKey, indices: next }
-    })
-  }
-
-  const toggleAllFiltered = (): void => {
-    setExpandedState((prev) => {
-      const base = prev.stepKey === stepKey ? prev.indices : new Set<number>()
-      const next = new Set(base)
-      if (allFilteredExpanded) {
-        for (const block of filteredBlocks) next.delete(block.index)
-      } else {
-        for (const block of filteredBlocks) next.add(block.index)
-      }
-      return { stepKey, indices: next }
-    })
-  }
-
-  const jumpToBlock = (blockIndex: number): void => {
-    const targetBlock = blocks.find((block) => block.index === blockIndex)
-    if (targetBlock && !matchesBlockFilter(targetBlock, effectiveFilter)) {
-      setFilter('all')
-    }
-    if (normalizedQuery) {
-      setSearchQuery('')
-    }
-    setExpandedState((prev) => {
-      const base = prev.stepKey === stepKey ? prev.indices : new Set<number>()
-      const next = new Set(base)
-      next.add(blockIndex)
-      return { stepKey, indices: next }
-    })
-    setActiveTab('assembly')
-    setPendingScrollBlock(blockIndex)
-  }
+  const { pipeline, decisions, tools } = detail
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

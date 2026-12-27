@@ -1,7 +1,7 @@
 import type { ContextProjectionAuxiliaryStep, ContextProjectionSnapshot } from '@mico/protocol'
 import { cn } from '@mico/ui/lib/utils'
 import { ArrowUpRightIcon, TriangleAlertIcon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 import {
   DECISION_STATUS_META,
   formatBytes,
@@ -18,7 +18,7 @@ import {
   RuntimeGuardsSection
 } from './pipeline-sections'
 
-function InspectorPipelineTab({
+const InspectorPipelineTab = React.memo(function InspectorPipelineTab({
   detail,
   auxiliarySteps,
   onJumpToBlock
@@ -28,37 +28,48 @@ function InspectorPipelineTab({
   onJumpToBlock: (blockIndex: number) => void
 }): React.JSX.Element {
   const { measurement, pipeline, decisions, tools, blocks, reportedUsage } = detail
-  const sortedDecisions = decisions.toSorted(
-    (left, right) =>
-      DECISION_STATUS_META[left.status].order - DECISION_STATUS_META[right.status].order
+  const sortedDecisions = React.useMemo(
+    () =>
+      decisions.toSorted(
+        (left, right) =>
+          DECISION_STATUS_META[left.status].order - DECISION_STATUS_META[right.status].order
+      ),
+    [decisions]
   )
-  const processedParts = blocks.flatMap((block) =>
-    block.parts
-      .filter((part) => part.transforms.length > 0)
-      .map((part, partIdx) => ({
-        key: `${block.index}-${partIdx}-${part.toolCallId ?? part.type}`,
-        blockIndex: block.index,
-        blockLabel: block.label,
-        part
-      }))
+  const processedParts = React.useMemo(
+    () =>
+      blocks.flatMap((block) =>
+        block.parts
+          .filter((part) => part.transforms.length > 0)
+          .map((part, partIdx) => ({
+            key: `${block.index}-${partIdx}-${part.toolCallId ?? part.type}`,
+            blockIndex: block.index,
+            blockLabel: block.label,
+            part
+          }))
+      ),
+    [blocks]
   )
 
   // Honest Anthropic breakpoint list: include system/tools[last] only when actually present.
-  const anthropicBreakpointTokens: string[] = []
-  if (
-    pipeline.anthropicCacheBreakpointIndices &&
-    pipeline.anthropicCacheBreakpointIndices.length > 0
-  ) {
-    if (blocks.some((block) => block.role === 'system')) {
-      anthropicBreakpointTokens.push('system')
+  const anthropicBreakpointTokens = React.useMemo(() => {
+    const tokens: string[] = []
+    if (
+      pipeline.anthropicCacheBreakpointIndices &&
+      pipeline.anthropicCacheBreakpointIndices.length > 0
+    ) {
+      if (blocks.some((block) => block.role === 'system')) {
+        tokens.push('system')
+      }
+      if (tools.length > 0) {
+        tokens.push('tools[last]')
+      }
+      for (const idx of pipeline.anthropicCacheBreakpointIndices) {
+        tokens.push(`#${idx}`)
+      }
     }
-    if (tools.length > 0) {
-      anthropicBreakpointTokens.push('tools[last]')
-    }
-    for (const idx of pipeline.anthropicCacheBreakpointIndices) {
-      anthropicBreakpointTokens.push(`#${idx}`)
-    }
-  }
+    return tokens
+  }, [blocks, pipeline.anthropicCacheBreakpointIndices, tools.length])
 
   const reportedInputTotal = getUsageReportedInputTotal(reportedUsage)
   const calibrationResidual =
@@ -267,6 +278,6 @@ function InspectorPipelineTab({
       )}
     </div>
   )
-}
+})
 
 export { InspectorPipelineTab }

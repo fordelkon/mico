@@ -4,8 +4,9 @@ import type { ReasoningUIPart } from 'ai'
 import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import { CodeModeTrace, isCodeModeTool, useHasExemptCodeModeTool } from './tools/code-mode-trace'
+import { isSubagentCardTool } from './tools/subagent-trace-decoder'
 import { ThinkingTrace } from './tools/thinking-trace'
 import {
   getToolActivityLabel,
@@ -23,6 +24,25 @@ type TimelineSegment =
   | { kind: 'group'; parts: ToolActivityPart[] }
   | { kind: 'reasoning-group'; parts: ReasoningUIPart[] }
   | { kind: 'single'; part: ToolActivityPart }
+
+const NON_FOLDABLE_TOOL_NAMES = new Set([
+  'DelegateResearch',
+  'DelegateTask',
+  'SpawnAgent',
+  'SendAgent',
+  'WaitAgents',
+  'StopAgent',
+  'RecordTaskProgress',
+  'ReadTaskProgress'
+])
+
+function isSubagentSegment(segment: TimelineSegment): boolean {
+  return (
+    segment.kind === 'single' &&
+    !segment.part.statusOnly &&
+    isSubagentCardTool(segment.part.toolName)
+  )
+}
 
 function completedToolSummary(tools: ToolActivityPart[]): string {
   const summaries = new Map<string, { count: number; unit: string; verb: string }>()
@@ -106,6 +126,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   // never causes a jarring 200-600px upward collapse jump; historical loaded
   // timelines mount settled and start auto-folded cleanly.
   const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(() => isLive)
+  const [hasExpanded, setHasExpanded] = React.useState(() => isLive)
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
   const timelineId = React.useId()
   const segments = React.useMemo(() => toTimelineSegments(parts), [parts])
@@ -113,16 +134,29 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
     () => parts.filter((part): part is ToolActivityPart => part.type === 'dynamic-tool'),
     [parts]
   )
-  const awaitingApproval = isLive && tools.some((part) => part.permission?.state === 'pending')
-  const failed = tools.filter((part) => getToolActivityState(part, isLive) === 'failed').length
-  const denied = tools.filter((part) => getToolActivityState(part, isLive) === 'denied').length
-  const incomplete = tools.filter(
-    (part) => getToolActivityState(part, isLive) === 'incomplete'
-  ).length
-  const active = tools.filter((part) =>
-    ['preparing', 'executing', 'streaming-output'].includes(getToolActivityState(part, isLive))
-  )
-  const completed = tools.filter((part) => getToolActivityState(part, isLive) === 'completed')
+
+  let awaitingApproval = false
+  let failed = 0
+  let denied = 0
+  let incomplete = 0
+  let hasNonFoldableTool = false
+  const active: ToolActivityPart[] = []
+  const completed: ToolActivityPart[] = []
+  for (const part of tools) {
+    if (isLive && part.permission?.state === 'pending') awaitingApproval = true
+    const state = getToolActivityState(part, isLive)
+    if (state === 'failed') failed += 1
+    else if (state === 'denied') denied += 1
+    else if (state === 'incomplete') incomplete += 1
+    else if (state === 'completed') completed.push(part)
+    else if (state === 'preparing' || state === 'executing' || state === 'streaming-output') {
+      active.push(part)
+    }
+    if (!hasNonFoldableTool && NON_FOLDABLE_TOOL_NAMES.has(part.toolName)) {
+      hasNonFoldableTool = true
+    }
+  }
+
   const summary = completed.length
     ? completedToolSummary(completed)
     : tools.length
@@ -149,7 +183,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   // A long, successful run can yield the reading column to the answer. If the
   // user inspected a row while it ran, keep that row and its viewport mounted.
   // Successful delegations and progress updates can still report failures or blockers.
-  const { foldTimeline } = useReadingPreferences()
+  const foldTimeline = useReadingPreference('foldTimeline')
   const hasExemptCodeMode = useHasExemptCodeModeTool(tools, isLive)
   const canFold =
     foldTimeline &&
@@ -158,18 +192,8 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
     tools.length > 0 &&
     completed.length === tools.length &&
     !hasExemptCodeMode &&
-    !tools.some(({ toolName }) =>
-      [
-        'DelegateResearch',
-        'DelegateTask',
-        'SpawnAgent',
-        'SendAgent',
-        'WaitAgents',
-        'StopAgent',
-        'RecordTaskProgress',
-        'ReadTaskProgress'
-      ].includes(toolName)
-    )
+    !hasNonFoldableTool
+  const shouldRenderSegments = !canFold || keepDetailsOpen || hasExpanded
   const waitingForNextPart = isLive && liveLabel === 'Working'
   const waitingKey = waitingForNextPart ? `${id}:${parts.length}:${liveLabel}` : null
   const [readyWaitingKey, setReadyWaitingKey] = React.useState<string | null>(null)
@@ -182,6 +206,11 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   }, [waitingKey])
 
   const showWorkingRow = waitingKey !== null && readyWaitingKey === waitingKey
+
+  const revealDetails = React.useCallback((): void => {
+    setHasExpanded(true)
+    setKeepDetailsOpen(true)
+  }, [])
 
   return (
     <section
@@ -203,7 +232,9 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
           ink={false}
           onClick={(event) => {
             setAnimateDisclosure(event.detail > 0)
-            setKeepDetailsOpen(!keepDetailsOpen)
+            const nextOpen = !keepDetailsOpen
+            if (nextOpen) setHasExpanded(true)
+            setKeepDetailsOpen(nextOpen)
           }}
           size="sm"
           variant="ghost"
@@ -233,49 +264,57 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
       <div
         hidden={canFold && !keepDetailsOpen}
         id={timelineId}
-        onFocusCapture={() => setKeepDetailsOpen(true)}
-        onClickCapture={() => setKeepDetailsOpen(true)}
+        onFocusCapture={revealDetails}
+        onClickCapture={revealDetails}
       >
         <div className="agent-activity__body-inner" role="list">
-          {segments.map((segment, index) => (
-            <div
-              className="agent-activity__item"
-              key={
-                segment.kind === 'group'
-                  ? `group-${segment.parts[0]?.toolCallId}`
-                  : segment.kind === 'reasoning-group'
-                    ? `reasoning-group-${id}-${index}`
-                    : segment.part.toolCallId
-              }
-              role="listitem"
-            >
-              {segment.kind === 'group' ? (
-                <ToolTraceGroup isLive={isLive} parts={segment.parts} />
-              ) : segment.kind === 'reasoning-group' ? (
-                <ThinkingTrace
-                  excerptText={segment.parts.at(-1)?.text}
-                  id={`${id}-${index}`}
-                  isStreaming={isLive && segment.parts.at(-1)?.state === 'streaming'}
-                  labelOverride={
-                    segment.parts.length > 1 &&
-                    (!isLive || segment.parts.at(-1)?.state !== 'streaming')
-                      ? `Thought (${segment.parts.length} steps)`
-                      : undefined
+          {shouldRenderSegments &&
+            segments.map((segment, index) => {
+              const isSubagent = isSubagentSegment(segment)
+              const nextIsSubagent =
+                !isSubagent && index + 1 < segments.length && isSubagentSegment(segments[index + 1])
+              return (
+                <div
+                  className="agent-activity__item"
+                  data-before-subagent={nextIsSubagent ? 'true' : undefined}
+                  data-subagent-item={isSubagent ? 'true' : undefined}
+                  key={
+                    segment.kind === 'group'
+                      ? `group-${segment.parts[0]?.toolCallId}`
+                      : segment.kind === 'reasoning-group'
+                        ? `reasoning-group-${id}-${index}`
+                        : segment.part.toolCallId
                   }
-                  text={segment.parts.map((part) => part.text).join('\n\n')}
-                />
-              ) : !segment.part.statusOnly && isCodeModeTool(segment.part.toolName) ? (
-                <CodeModeTrace isActive={isLive} part={segment.part} sessionId={sessionId} />
-              ) : (
-                <ToolTrace
-                  isActive={isLive}
-                  part={segment.part}
-                  sessionId={sessionId}
-                  onOpenAgent={onOpenAgent}
-                />
-              )}
-            </div>
-          ))}
+                  role="listitem"
+                >
+                  {segment.kind === 'group' ? (
+                    <ToolTraceGroup isLive={isLive} parts={segment.parts} />
+                  ) : segment.kind === 'reasoning-group' ? (
+                    <ThinkingTrace
+                      excerptText={segment.parts.at(-1)?.text}
+                      id={`${id}-${index}`}
+                      isStreaming={isLive && segment.parts.at(-1)?.state === 'streaming'}
+                      labelOverride={
+                        segment.parts.length > 1 &&
+                        (!isLive || segment.parts.at(-1)?.state !== 'streaming')
+                          ? `Thought (${segment.parts.length} steps)`
+                          : undefined
+                      }
+                      text={segment.parts.map((part) => part.text).join('\n\n')}
+                    />
+                  ) : !segment.part.statusOnly && isCodeModeTool(segment.part.toolName) ? (
+                    <CodeModeTrace isActive={isLive} part={segment.part} sessionId={sessionId} />
+                  ) : (
+                    <ToolTrace
+                      isActive={isLive}
+                      part={segment.part}
+                      sessionId={sessionId}
+                      onOpenAgent={onOpenAgent}
+                    />
+                  )}
+                </div>
+              )
+            })}
         </div>
       </div>
       {isLive && (

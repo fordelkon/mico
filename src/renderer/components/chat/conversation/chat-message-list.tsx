@@ -9,7 +9,6 @@ import {
   MessageScrollerViewport,
   useMessageScroller
 } from '@mico/ui'
-import { cn } from '@mico/ui/lib/utils'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
 import type { ChatRetryState, MicoUIMessage } from '@renderer/types/chat'
 import { ArrowDownIcon, CircleAlertIcon, RotateCwIcon } from 'lucide-react'
@@ -20,6 +19,9 @@ import { groupReceipts, SteeringReceiptRow } from './steering-receipts'
 
 // A bounded commit rate keeps long streamed Markdown from exhausting the renderer.
 const STREAMING_UPDATE_THROTTLE_MS = 50
+const MESSAGE_ITEM_CLASS_SETTLED = 'chat-message-item--settled'
+const MESSAGE_ITEM_CLASS_SETTLED_TAIL = 'chat-message-item--settled chat-message-item--tail'
+const MESSAGE_ITEM_CLASS_STREAMING_TAIL = 'chat-message-item--tail'
 const PENDING_ASSISTANT_MESSAGE = {
   id: 'pending-assistant',
   role: 'assistant',
@@ -201,6 +203,59 @@ function handleTraceWheel(viewport: HTMLDivElement | null) {
   return () => viewport.removeEventListener('wheel', onWheel)
 }
 
+type ChatMessageRowProps = {
+  feedback: React.ReactNode
+  isLatestAssistant: boolean
+  isMessageStreaming: boolean
+  isNearTail: boolean
+  message: MicoUIMessage & { label?: string }
+  onInspectContext?: () => void
+  onOpenAgent?: (runId: string) => void
+  pendingLabel?: string
+  receipts?: readonly SteeringReceipt[]
+  sessionId: string
+}
+
+const ChatMessageRow = React.memo(function ChatMessageRow({
+  feedback,
+  isLatestAssistant,
+  isMessageStreaming,
+  isNearTail,
+  message,
+  onInspectContext,
+  onOpenAgent,
+  pendingLabel,
+  receipts,
+  sessionId
+}: ChatMessageRowProps): React.JSX.Element {
+  const itemClassName = isMessageStreaming
+    ? isNearTail
+      ? MESSAGE_ITEM_CLASS_STREAMING_TAIL
+      : undefined
+    : isNearTail
+      ? MESSAGE_ITEM_CLASS_SETTLED_TAIL
+      : MESSAGE_ITEM_CLASS_SETTLED
+
+  return (
+    <MessageScrollerItem className={itemClassName} data-role={message.role} messageId={message.id}>
+      <ChatMessage
+        feedback={feedback}
+        isStreaming={isMessageStreaming}
+        label={message.label}
+        message={message}
+        pendingLabel={pendingLabel}
+        sessionId={sessionId}
+        showActions={isLatestAssistant}
+        onInspectContext={message.role === 'assistant' ? onInspectContext : undefined}
+        onOpenAgent={message.role === 'assistant' ? onOpenAgent : undefined}
+      />
+      {receipts?.map((receipt) => (
+        <SteeringReceiptRow key={receipt.id} receipt={receipt} />
+      ))}
+    </MessageScrollerItem>
+  )
+})
+
 function ChatMessageList({
   receipts,
   conversationId,
@@ -276,33 +331,21 @@ function ChatMessageList({
               {messages.map((message, index) => {
                 const isLatestAssistant = message === latestAssistant
                 const isMessageStreaming = isResponding && isLatestAssistant
-                const isSettled = !isMessageStreaming
                 const isNearTail = index >= messages.length - 2
                 return (
-                  <MessageScrollerItem
+                  <ChatMessageRow
                     key={message.id}
-                    messageId={message.id}
-                    data-role={message.role}
-                    className={cn(
-                      isSettled && 'chat-message-item--settled',
-                      isNearTail && 'chat-message-item--tail'
-                    )}
-                  >
-                    <ChatMessage
-                      message={message}
-                      label={message.label}
-                      sessionId={conversationId}
-                      showActions={isLatestAssistant}
-                      feedback={isLatestAssistant ? feedback : null}
-                      onInspectContext={message.role === 'assistant' ? onInspectContext : undefined}
-                      onOpenAgent={message.role === 'assistant' ? onOpenAgent : undefined}
-                      pendingLabel={pendingLabel}
-                      isStreaming={isMessageStreaming}
-                    />
-                    {corrections.get(message.id)?.map((receipt) => (
-                      <SteeringReceiptRow key={receipt.id} receipt={receipt} />
-                    ))}
-                  </MessageScrollerItem>
+                    feedback={isLatestAssistant ? feedback : null}
+                    isLatestAssistant={isLatestAssistant}
+                    isMessageStreaming={isMessageStreaming}
+                    isNearTail={isNearTail}
+                    message={message}
+                    pendingLabel={pendingLabel}
+                    receipts={corrections.get(message.id)}
+                    sessionId={conversationId}
+                    onInspectContext={onInspectContext}
+                    onOpenAgent={onOpenAgent}
+                  />
                 )
               })}
               {showPendingActivity && (
@@ -343,7 +386,7 @@ function ChatMessageList({
   )
 }
 
-function SubscribedChatMessageList({
+const SubscribedChatMessageList = React.memo(function SubscribedChatMessageList({
   source,
   ...props
 }: SubscribedChatMessageListProps): React.JSX.Element {
@@ -352,6 +395,6 @@ function SubscribedChatMessageList({
   })
 
   return <ChatMessageList {...props} messages={messages} />
-}
+})
 
 export { ChatMessageList, SubscribedChatMessageList }

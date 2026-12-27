@@ -10,10 +10,11 @@ import {
 import { cn } from '@mico/ui/lib/utils'
 import {
   isRunActive,
-  useSessionSubagentTree,
-  useSubagentDetail,
+  useSubagentEvents,
   useSubagentRun,
-  useSubagentsByToolCall
+  useSubagentRunsByIds,
+  useSubagentsByToolCall,
+  useSubagentThinking
 } from '@renderer/stores'
 import {
   AlertTriangleIcon,
@@ -177,13 +178,11 @@ function SubagentProgress({
   entries: readonly DecodedSubagentEntry[]
   timedOut?: boolean
 }): React.JSX.Element | null {
-  const tree = useSessionSubagentTree(sessionId)
-  const runs = new Map<string, SubagentRunRecord>()
-  const nodes = [...tree]
-  for (const { run, children } of nodes) {
-    runs.set(run.runId, run)
-    nodes.push(...children)
-  }
+  const runIds = React.useMemo(
+    () => entries.flatMap((entry) => (entry.runId ? [entry.runId] : [])),
+    [entries]
+  )
+  const runs = useSubagentRunsByIds(sessionId, runIds)
   // A wait can return both terminal and still-running workers. Count only this call's targets.
   const counts = new Map<string, { tone: SubagentCardTone; count: number }>()
   let stillWaiting = false
@@ -242,11 +241,11 @@ function AgentDuration({ run }: { run: SubagentRunRecord }): React.JSX.Element {
 }
 
 function AgentActivity({ run }: { run: SubagentRunRecord }): React.JSX.Element | null {
-  const detail = useSubagentDetail(run.sessionId, run.runId)
-  const events = detail?.events
+  const events = useSubagentEvents(run.sessionId, run.runId)
+  const thinking = useSubagentThinking(run.sessionId, run.runId)
   const tools = React.useMemo(
     () =>
-      events
+      events.length > 0
         ? currentTools(run.runId, run.budget.stepsUsed, events).filter(
             (tool) => tool.state === 'input-available'
           )
@@ -255,7 +254,7 @@ function AgentActivity({ run }: { run: SubagentRunRecord }): React.JSX.Element |
   )
   const activity = tools.length
     ? `Using ${toolLabel(tools[0].toolName)}${tools.length > 1 ? ` +${tools.length - 1}` : ''}`
-    : detail?.thinking
+    : thinking
       ? 'Thinking'
       : null
   return activity ? (
@@ -267,8 +266,8 @@ function AgentActivity({ run }: { run: SubagentRunRecord }): React.JSX.Element |
 }
 
 function AgentQuestion({ run }: { run: SubagentRunRecord }): React.JSX.Element | null {
-  const detail = useSubagentDetail(run.sessionId, run.runId)
-  const question = pendingParentQuestion(detail?.events)
+  const events = useSubagentEvents(run.sessionId, run.runId)
+  const question = React.useMemo(() => pendingParentQuestion(events), [events])
   return question ? (
     <p
       role="status"

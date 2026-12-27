@@ -20,19 +20,22 @@ import type { MicoUIMessage } from '@renderer/types/chat'
 import { ArrowUpRightIcon, CheckIcon, CircleMinusIcon, CopyIcon, FileTextIcon } from 'lucide-react'
 import * as React from 'react'
 import { Markdown } from '../../markdown/markdown'
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import { SpeechButton } from '../../settings/chat/speech'
 import { AgentActivityTimeline, AgentLoadingIndicator } from './agent-activity'
 import {
   type AssistantBlock,
   createAssistantPartsCache,
+  type DocumentAttachment,
   EMPTY_ASSISTANT_BLOCKS,
   formatDocumentAttachment,
   groupAssistantParts
 } from './chat-message-parts'
 import { SteeringReceiptRow } from './steering-receipts'
 
-function MessageText({
+const EMPTY_DOCUMENTS: readonly DocumentAttachment[] = Object.freeze([])
+
+const MessageText = React.memo(function MessageText({
   text,
   isStreaming,
   constrainMeasure = true
@@ -41,7 +44,7 @@ function MessageText({
   isStreaming: boolean
   constrainMeasure?: boolean
 }): React.JSX.Element {
-  const { markdown } = useReadingPreferences()
+  const markdown = useReadingPreference('markdown')
   return markdown ? (
     <Markdown text={text} isStreaming={isStreaming} />
   ) : (
@@ -55,7 +58,7 @@ function MessageText({
       {text}
     </div>
   )
-}
+})
 
 type ChatMessageProps = {
   message: MicoUIMessage
@@ -133,35 +136,39 @@ function ChatMessageComponent({
     () => (isUser ? EMPTY_ASSISTANT_BLOCKS : groupAssistantParts(message.parts, partsCache)),
     [isUser, message.parts, partsCache]
   )
-  const text = React.useMemo(
-    () =>
-      isUser
-        ? message.parts
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text)
-            .join('')
-        : assistantBlocks
-            .filter(
-              (block): block is Extract<AssistantBlock, { type: 'text' }> => block.type === 'text'
-            )
-            .map((block) => block.text)
-            .join('\n\n'),
-    [assistantBlocks, isUser, message.parts]
-  )
-  const documents = React.useMemo(
-    () =>
-      message.parts
-        .filter((part) => part.type === 'data-document')
-        .map(({ data }) => formatDocumentAttachment(data)),
-    [message.parts]
-  )
-  const copyText = React.useMemo(
-    () =>
-      [text, documents.map(({ name, size }) => `Attached document: ${name} (${size})`).join('\n')]
-        .filter(Boolean)
-        .join('\n\n'),
-    [documents, text]
-  )
+  const text = React.useMemo(() => {
+    if (!isUser && isStreaming) return ''
+    return isUser
+      ? message.parts
+          .filter((part) => part.type === 'text')
+          .map((part) => part.text)
+          .join('')
+      : assistantBlocks
+          .filter(
+            (block): block is Extract<AssistantBlock, { type: 'text' }> => block.type === 'text'
+          )
+          .map((block) => block.text)
+          .join('\n\n')
+  }, [assistantBlocks, isStreaming, isUser, message.parts])
+  const documents = React.useMemo<readonly DocumentAttachment[]>(() => {
+    let result: DocumentAttachment[] | null = null
+    for (const part of message.parts) {
+      if (part.type !== 'data-document') continue
+      result ??= []
+      result.push(formatDocumentAttachment(part.data))
+    }
+    return result ?? EMPTY_DOCUMENTS
+  }, [message.parts])
+  const copyText = React.useMemo(() => {
+    if (!isUser && isStreaming) return ''
+    if (documents.length === 0) return text
+    return [
+      text,
+      documents.map(({ name, size }) => `Attached document: ${name} (${size})`).join('\n')
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  }, [documents, isStreaming, isUser, text])
   const completionState = message.metadata?.completionState
   const canCopy =
     !isStreaming && copyText.trim().length > 0 && (isUser || completionState === 'complete')

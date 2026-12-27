@@ -37,7 +37,7 @@ function getDiffStatusMeta(status: ContextProjectionBlock['diffStatus']): DiffSt
   return null
 }
 
-function ProjectionBlockRow({
+const ProjectionBlockRow = React.memo(function ProjectionBlockRow({
   sessionId,
   block,
   totalBlockTokens,
@@ -52,7 +52,7 @@ function ProjectionBlockRow({
   block: ContextProjectionBlock
   totalBlockTokens: number
   expanded: boolean
-  onToggle: () => void
+  onToggle: (index: number) => void
   inCachedPrefix: boolean
   isDivergencePoint: boolean
   isAnthropicBreakpoint: boolean
@@ -66,18 +66,25 @@ function ProjectionBlockRow({
     savedBytes > 0 && block.rawBytes > 0 ? Math.round((savedBytes * 100) / block.rawBytes) : 0
   const diffMeta = getDiffStatusMeta(block.diffStatus)
 
-  const serializeBlock = (): string =>
-    block.parts
-      .map((part) => {
-        const header =
-          part.type === 'tool-call'
-            ? `[tool-call ${part.toolName ?? ''} ${part.toolCallId ?? ''}]`
-            : part.type === 'tool-result'
-              ? `[tool-result ${part.toolName ?? ''} ${part.toolCallId ?? ''}${part.isError ? ' ERROR' : ''}]`
-              : `[${part.type}]`
-        return `${header}\n${part.text}`
-      })
-      .join('\n\n')
+  const handleToggle = React.useCallback((): void => {
+    onToggle(block.index)
+  }, [block.index, onToggle])
+
+  const serializeBlock = React.useCallback(
+    (): string =>
+      block.parts
+        .map((part) => {
+          const header =
+            part.type === 'tool-call'
+              ? `[tool-call ${part.toolName ?? ''} ${part.toolCallId ?? ''}]`
+              : part.type === 'tool-result'
+                ? `[tool-result ${part.toolName ?? ''} ${part.toolCallId ?? ''}${part.isError ? ' ERROR' : ''}]`
+                : `[${part.type}]`
+          return `${header}\n${part.text}`
+        })
+        .join('\n\n'),
+    [block.parts]
+  )
 
   return (
     <li className={cn(inCachedPrefix && 'bg-success/[0.03]')} data-projection-block={block.index}>
@@ -85,7 +92,7 @@ function ProjectionBlockRow({
         aria-expanded={expanded}
         className="group flex w-full cursor-pointer items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
         type="button"
-        onClick={onToggle}
+        onClick={handleToggle}
       >
         <span
           aria-hidden="true"
@@ -184,7 +191,7 @@ function ProjectionBlockRow({
       )}
     </li>
   )
-}
+})
 
 function CacheBoundaryRule({
   pipeline,
@@ -244,7 +251,7 @@ function CacheBoundaryRule({
   )
 }
 
-function ProjectionBlockList({
+const ProjectionBlockList = React.memo(function ProjectionBlockList({
   sessionId,
   allBlocks,
   filteredBlocks,
@@ -259,33 +266,81 @@ function ProjectionBlockList({
   expandedBlocks: ReadonlySet<number>
   onToggleBlock: (index: number) => void
 }): React.JSX.Element {
-  const totalBlockTokens = allBlocks.reduce((sum, block) => sum + getBlockTokens(block), 0)
-  const anthropicBreakpoints = new Set(pipeline.anthropicCacheBreakpointIndices ?? [])
-
-  const allPrefixBlocks = allBlocks.filter(isCachedPrefixBlock)
-  const warmPrefixTokens = allPrefixBlocks.reduce((sum, block) => sum + getBlockTokens(block), 0)
-  const firstPrefixIndex = allPrefixBlocks[0]?.index ?? 0
-  const lastPrefixIndex = allPrefixBlocks.at(-1)?.index ?? 0
-
-  let firstVisiblePrefixPos = -1
-  let lastVisiblePrefixPos = -1
-  for (let idx = 0; idx < filteredBlocks.length; idx += 1) {
-    if (isCachedPrefixBlock(filteredBlocks[idx])) {
-      if (firstVisiblePrefixPos === -1) firstVisiblePrefixPos = idx
-      lastVisiblePrefixPos = idx
+  const {
+    totalBlockTokens,
+    prefixBlockCount,
+    warmPrefixTokens,
+    firstPrefixIndex,
+    lastPrefixIndex
+  } = React.useMemo(() => {
+    let total = 0
+    let prefixCount = 0
+    let warmTokens = 0
+    let firstIndex = 0
+    let lastIndex = 0
+    for (const block of allBlocks) {
+      const tokens = getBlockTokens(block)
+      total += tokens
+      if (isCachedPrefixBlock(block)) {
+        if (prefixCount === 0) firstIndex = block.index
+        lastIndex = block.index
+        prefixCount += 1
+        warmTokens += tokens
+      }
     }
-  }
+    return {
+      totalBlockTokens: total,
+      prefixBlockCount: prefixCount,
+      warmPrefixTokens: warmTokens,
+      firstPrefixIndex: firstIndex,
+      lastPrefixIndex: lastIndex
+    }
+  }, [allBlocks])
 
-  const hasVisibleSuffixAfterPrefix =
-    lastVisiblePrefixPos >= 0 && lastVisiblePrefixPos < filteredBlocks.length - 1
-  const shouldRenderBoundaryAfterPrefix =
-    lastVisiblePrefixPos >= 0 &&
-    (pipeline.prefixCacheStableBlocks > 0 || allPrefixBlocks.length > 0) &&
-    (hasVisibleSuffixAfterPrefix || pipeline.firstDivergenceIndex !== null)
-  const shouldRenderStandaloneDivergence =
-    !shouldRenderBoundaryAfterPrefix &&
-    pipeline.firstDivergenceIndex !== null &&
-    filteredBlocks.some((block) => block.index === pipeline.firstDivergenceIndex)
+  const anthropicBreakpoints = React.useMemo(
+    () => new Set(pipeline.anthropicCacheBreakpointIndices ?? []),
+    [pipeline.anthropicCacheBreakpointIndices]
+  )
+
+  const {
+    firstVisiblePrefixPos,
+    lastVisiblePrefixPos,
+    shouldRenderBoundaryAfterPrefix,
+    shouldRenderStandaloneDivergence
+  } = React.useMemo(() => {
+    let firstPos = -1
+    let lastPos = -1
+    let hasDivergenceBlock = false
+    for (let idx = 0; idx < filteredBlocks.length; idx += 1) {
+      const block = filteredBlocks[idx]
+      if (isCachedPrefixBlock(block)) {
+        if (firstPos === -1) firstPos = idx
+        lastPos = idx
+      }
+      if (pipeline.firstDivergenceIndex !== null && block.index === pipeline.firstDivergenceIndex) {
+        hasDivergenceBlock = true
+      }
+    }
+    const hasVisibleSuffixAfterPrefix = lastPos >= 0 && lastPos < filteredBlocks.length - 1
+    const boundaryAfterPrefix =
+      lastPos >= 0 &&
+      (pipeline.prefixCacheStableBlocks > 0 || prefixBlockCount > 0) &&
+      (hasVisibleSuffixAfterPrefix || pipeline.firstDivergenceIndex !== null)
+    const standaloneDivergence =
+      !boundaryAfterPrefix && pipeline.firstDivergenceIndex !== null && hasDivergenceBlock
+
+    return {
+      firstVisiblePrefixPos: firstPos,
+      lastVisiblePrefixPos: lastPos,
+      shouldRenderBoundaryAfterPrefix: boundaryAfterPrefix,
+      shouldRenderStandaloneDivergence: standaloneDivergence
+    }
+  }, [
+    filteredBlocks,
+    pipeline.firstDivergenceIndex,
+    pipeline.prefixCacheStableBlocks,
+    prefixBlockCount
+  ])
 
   const hasAnthropicBreakpoint = anthropicBreakpoints.size > 0
 
@@ -298,7 +353,7 @@ function ProjectionBlockList({
         const inCachedPrefix = isCachedPrefixBlock(block)
         return (
           <React.Fragment key={block.index}>
-            {pos === firstVisiblePrefixPos && allPrefixBlocks.length > 0 && (
+            {pos === firstVisiblePrefixPos && prefixBlockCount > 0 && (
               <li className="bg-success/[0.04] px-3 py-1.5" role="presentation">
                 <div className="flex items-center gap-1.5 text-[11px] text-success tabular-nums">
                   <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
@@ -321,7 +376,7 @@ function ProjectionBlockList({
               isResponsesDeltaStart={pipeline.responsesDeltaStartIndex === block.index}
               sessionId={sessionId}
               totalBlockTokens={totalBlockTokens}
-              onToggle={() => onToggleBlock(block.index)}
+              onToggle={onToggleBlock}
             />
             {shouldRenderBoundaryAfterPrefix && pos === lastVisiblePrefixPos && (
               <CacheBoundaryRule
@@ -334,6 +389,6 @@ function ProjectionBlockList({
       })}
     </ol>
   )
-}
+})
 
 export { ProjectionBlockList }

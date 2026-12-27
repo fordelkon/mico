@@ -1,14 +1,21 @@
 import { getToolPresentation, getToolTracePresentation, toolLabel } from '@mico/protocol'
 import { Button } from '@mico/ui'
+import { useToolLiveOutput } from '@renderer/stores'
 import { ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
-import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../../settings/appearances/reading-preferences'
 import { GenericToolTrace } from './generic-tool-trace'
 import { decodeToolOutputText } from './json-decode'
 import { SubagentCard } from './subagent-card'
 import { isSubagentCardTool } from './subagent-trace-decoder'
 import { ToolPermissionStatus } from './tool-permission-card'
-import { ToolInlineSummary, ToolNode, ToolSummaryLine, useElapsedSeconds } from './tool-trace-parts'
+import {
+  ElapsedSecondsLabel,
+  ToolInlineSummary,
+  ToolNode,
+  ToolSummaryLine,
+  useElapsedSeconds
+} from './tool-trace-parts'
 import { ToolTracePresentationView } from './tool-trace-renderers'
 import {
   describeTool,
@@ -69,17 +76,26 @@ const ToolTrace = React.memo(function ToolTrace({
     )
   }
 
-  return <StandardToolTrace activityState={activityState} isActive={isActive} part={part} />
+  return (
+    <StandardToolTrace
+      activityState={activityState}
+      isActive={isActive}
+      part={part}
+      sessionId={sessionId}
+    />
+  )
 })
 
 const StandardToolTrace = React.memo(function StandardToolTrace({
   part,
   isActive,
-  activityState
+  activityState: baseActivityState,
+  sessionId
 }: {
   part: ToolActivityPart
   isActive: boolean
   activityState: ToolActivityState
+  sessionId?: string
 }): React.JSX.Element {
   // Disclosure is derived with a manual override: a failed trace opens by
   // default, the user's own toggle always wins, and streaming updates never
@@ -88,6 +104,26 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
   const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null)
   const [hasOpened, setHasOpened] = React.useState(false)
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
+  const isLiveTool =
+    isActive && (part.state === 'input-streaming' || part.state === 'input-available')
+  const storeLiveOutput = useToolLiveOutput(isLiveTool ? part.toolCallId : null)
+  const liveOutput = React.useMemo<ToolOutputDelta | undefined>(() => {
+    if (!storeLiveOutput) return part.liveOutput
+    if (!part.liveOutput) return storeLiveOutput
+    return {
+      chunks: storeLiveOutput.chunks ?? part.liveOutput.chunks,
+      preview: storeLiveOutput.preview || part.liveOutput.preview,
+      stderr: storeLiveOutput.stderr || part.liveOutput.stderr,
+      stdout: storeLiveOutput.stdout || part.liveOutput.stdout,
+      lastStream: storeLiveOutput.lastStream ?? part.liveOutput.lastStream
+    }
+  }, [part.liveOutput, storeLiveOutput])
+  const activityState: ToolActivityState =
+    baseActivityState === 'executing' &&
+    part.toolName === 'Bash' &&
+    (liveOutput?.stdout || liveOutput?.stderr)
+      ? 'streaming-output'
+      : baseActivityState
   const isFailed = activityState === 'failed'
   const nodeState = getToolNodeState(activityState)
   const input = React.useMemo(() => parseToolInput(part, part.input), [part])
@@ -110,10 +146,9 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
   const hasGenericPanel = presentation == null && !getToolPresentation(part.toolName).known
   const isRunning = nodeState === 'running'
   const work = React.useMemo(
-    () => getWorkTrace(part, presentation, activityState),
-    [activityState, part, presentation]
+    () => getWorkTrace(part, presentation, activityState, sessionId, liveOutput),
+    [activityState, liveOutput, part, presentation, sessionId]
   )
-  const elapsedSeconds = useElapsedSeconds(isRunning && part.toolName === 'Bash')
   // The bare status words cover the whole summary for approval and interruption;
   // repeating both would make a screen reader announce the same state twice.
   const isStateWordSummary =
@@ -128,8 +163,8 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
           ? work.text
             ? { kind: 'message', text: work.text, isError: work.isError, announce: true }
             : null
-          : getToolSummary(part, activityState, input, output, presentation, part.liveOutput),
-    [activityState, input, isStateWordSummary, output, part, presentation, work]
+          : getToolSummary(part, activityState, input, output, presentation, liveOutput),
+    [activityState, input, isStateWordSummary, liveOutput, output, part, presentation, work]
   )
   // Failed mutations must not render their proposed edits as successfully applied.
   const isFileTool = ['Read', 'Edit', 'Write', 'LoadSkill', 'ReadSkillResource'].includes(
@@ -139,7 +174,7 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
   const hasPanel =
     activityState !== 'denied' &&
     (work
-      ? work.details != null
+      ? work.hasDetails
       : (presentation != null &&
           (activityState !== 'failed' || part.toolName === 'Bash') &&
           (!isFileTool || liveProposal || activityState === 'completed')) ||
@@ -167,15 +202,20 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
   ]
     .filter(Boolean)
     .join(' ')
-  const { tools } = useReadingPreferences()
+  const tools = useReadingPreference('tools')
   const autoOpen =
     isFailed ||
     tools === 'all' ||
     (tools === 'edits' && (part.toolName === 'Edit' || part.toolName === 'Write'))
   const isExpanded = userExpanded ?? (autoOpen && hasPanel)
+  const showPanelBody = hasOpened || isExpanded
   const genericDetails = React.useMemo(
-    () => (hasGenericPanel && (hasOpened || isExpanded) ? genericToolDetails(part) : null),
-    [hasGenericPanel, hasOpened, isExpanded, part]
+    () => (hasGenericPanel && showPanelBody ? genericToolDetails(part) : null),
+    [hasGenericPanel, part, showPanelBody]
+  )
+  const workDetails = React.useMemo(
+    () => (work?.renderDetails && showPanelBody ? work.renderDetails() : null),
+    [showPanelBody, work]
   )
   const showSecondLineSummary = Boolean(
     summary && (summary.kind === 'failure' || (summary.kind === 'message' && summary.isError))
@@ -203,9 +243,12 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
         </span>
       ) : null}
       {part.toolName === 'Bash' ? (
-        <span aria-hidden="true" className="agent-activity__elapsed tabular-nums">
-          {isRunning && elapsedSeconds >= 5 ? `${elapsedSeconds}s` : null}
-        </span>
+        <ElapsedSecondsLabel
+          active={isRunning}
+          className="agent-activity__elapsed tabular-nums"
+          minSeconds={5}
+          renderEmpty
+        />
       ) : null}
       {hasPanel ? (
         <span aria-hidden="true" className="thinking-block__chevron">
@@ -260,22 +303,22 @@ const StandardToolTrace = React.memo(function StandardToolTrace({
             inert={!isExpanded}
           >
             {work
-              ? (hasOpened || isExpanded) && work.details
+              ? workDetails
               : presentation != null
-                ? (hasOpened || isExpanded) && (
+                ? showPanelBody && (
                     <ToolTracePresentationView
                       command={input?.command}
                       errorText={part.state === 'output-error' ? part.errorText : undefined}
                       isDraft={activityState !== 'completed'}
                       isError={isFailed}
                       isStreaming={isRunning}
-                      liveOutput={part.liveOutput}
+                      liveOutput={liveOutput}
                       path={input?.path}
                       presentation={presentation}
                     />
                   )
                 : genericDetails &&
-                  (hasOpened || isExpanded) && (
+                  showPanelBody && (
                     <GenericToolTrace input={genericDetails.input} output={genericDetails.output} />
                   )}
           </div>

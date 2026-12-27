@@ -23,7 +23,7 @@ type ToolOutputStreamChunk = {
   text: string
 }
 type ToolOutputDelta = {
-  chunks?: ToolOutputStreamChunk[]
+  chunks?: readonly ToolOutputStreamChunk[]
   preview: string
   stderr: string
   stdout: string
@@ -55,25 +55,25 @@ type ToolSummary =
 // Keep live summaries stable; full streaming output belongs to the disclosure.
 const MAX_SUMMARY_CHARACTERS = 2_000
 const MAX_COMMAND_CHARACTERS = 120
+const COMPACT_OUTPUT_TAIL_WINDOW = 4_096
 
-const parsedInputCache = new WeakMap<
-  ToolActivityPart,
-  {
-    input: ToolActivityPart['input']
-    parsed: ToolTraceInput | undefined
-  }
->()
+const parsedInputCache = new WeakMap<WeakKey, ToolTraceInput | undefined>()
+
+function isWeakMapKey<T>(value: T): value is T & WeakKey {
+  return value !== null && value !== undefined && Object(value) === value
+}
 
 function parseToolInput(
   part: ToolActivityPart,
   rawInput: ToolActivityPart['input'] = part.input
 ): ToolTraceInput | undefined {
-  const cached = parsedInputCache.get(part)
-  if (cached && cached.input === rawInput) return cached.parsed
-
-  const parsed = parseToolTraceInput(rawInput)
-  parsedInputCache.set(part, { input: rawInput, parsed })
-  return parsed
+  if (isWeakMapKey(rawInput)) {
+    if (parsedInputCache.has(rawInput)) return parsedInputCache.get(rawInput)
+    const parsed = parseToolTraceInput(rawInput)
+    parsedInputCache.set(rawInput, parsed)
+    return parsed
+  }
+  return parseToolTraceInput(rawInput)
 }
 
 function getToolActivityState(part: ToolActivityPart, isActive = true): ToolActivityState {
@@ -96,7 +96,14 @@ function truncateSummary(text: string): string {
 }
 
 function countLines(text: string): number {
-  return text ? text.split('\n').length : 0
+  if (!text) return 0
+  let count = 1
+  let cursor = text.indexOf('\n')
+  while (cursor !== -1) {
+    count += 1
+    cursor = text.indexOf('\n', cursor + 1)
+  }
+  return count
 }
 
 function countUnits(count: number, unit: string): string {
@@ -107,11 +114,54 @@ function toLines(text: string): string[] {
   return text.replaceAll('\r', '').split('\n')
 }
 
+function hasNonWhitespaceChars(text: string, start: number, end: number): boolean {
+  let sawPotentialUnicodeSpace = false
+  for (let index = start; index < end; index += 1) {
+    const ch = text.charCodeAt(index)
+    if (ch <= 32) continue
+    if (
+      ch === 0xa0 ||
+      (ch >= 0x2000 && ch <= 0x200a) ||
+      ch === 0x2028 ||
+      ch === 0x2029 ||
+      ch === 0x202f ||
+      ch === 0x205f ||
+      ch === 0x3000 ||
+      ch === 0xfeff
+    ) {
+      sawPotentialUnicodeSpace = true
+      continue
+    }
+    return true
+  }
+  return sawPotentialUnicodeSpace ? text.slice(start, end).trim().length > 0 : false
+}
+
 function countOutputLines(output: string): number {
+  if (!output) return 0
   // Stored read output can carry a trailing continuation marker; it is not file content.
-  return toLines(output).filter(
-    (line) => line.trim() && !line.startsWith('[More content available')
-  ).length
+  let count = 0
+  let lineStart = 0
+  const length = output.length
+  while (lineStart <= length) {
+    const nextNewline = output.indexOf('\n', lineStart)
+    const lineEnd = nextNewline === -1 ? length : nextNewline
+    if (lineEnd > lineStart) {
+      let firstNonCr = lineStart
+      while (firstNonCr < lineEnd && output.charCodeAt(firstNonCr) === 13) {
+        firstNonCr += 1
+      }
+      if (
+        hasNonWhitespaceChars(output, firstNonCr, lineEnd) &&
+        !output.startsWith('[More content available', firstNonCr)
+      ) {
+        count += 1
+      }
+    }
+    if (nextNewline === -1) break
+    lineStart = nextNewline + 1
+  }
+  return count
 }
 
 function firstErrorLine(errorText: string | undefined): string {
@@ -146,8 +196,12 @@ function displayBashCommand(command: string): string {
     : withoutDirectory
 }
 
-function getFailureDetail(part: ToolActivityPart, headline: string): string | null {
-  const streamed = part.liveOutput?.stderr || part.liveOutput?.stdout
+function getFailureDetail(
+  part: ToolActivityPart,
+  headline: string,
+  liveOutput: ToolOutputDelta | undefined = part.liveOutput
+): string | null {
+  const streamed = liveOutput?.stderr || liveOutput?.stdout
   const candidates = streamed ? toLines(streamed) : toLines(part.errorText ?? '').slice(1)
   const detail = candidates
     .map(stripTerminalControlSequences)
@@ -157,6 +211,39 @@ function getFailureDetail(part: ToolActivityPart, headline: string): string | nu
 }
 
 function compactOutputSummary(text: string): Extract<ToolSummary, { kind: 'output' }> {
+  const truncatedWindow = text.length > COMPACT_OUTPUT_TAIL_WINDOW
+  const tail = truncatedWindow ? text.slice(text.length - COMPACT_OUTPUT_TAIL_WINDOW) : text
+
+  let end = tail.length
+  while (end > 0) {
+    const ch = tail.charCodeAt(end - 1)
+    if (ch !== 10 && ch !== 13 && ch !== 32 && ch !== 9) break
+    end -= 1
+  }
+
+  if (end > 0) {
+    const rawLineStart =
+      Math.max(tail.lastIndexOf('\n', end - 1), tail.lastIndexOf('\r', end - 1)) + 1
+    if (rawLineStart > 0 || !truncatedWindow) {
+      const rawLineClean = stripTerminalControlSequences(tail.slice(rawLineStart, end)).trimEnd()
+      if (rawLineClean.length > 0 || rawLineStart === 0) {
+        return {
+          kind: 'output',
+          text: truncateSummary(rawLineClean)
+        }
+      }
+    }
+
+    const tailClean = stripTerminalControlSequences(tail.slice(0, end)).trimEnd()
+    if (tailClean.length > 0 || !truncatedWindow) {
+      const lineStart = Math.max(tailClean.lastIndexOf('\n'), tailClean.lastIndexOf('\r')) + 1
+      return {
+        kind: 'output',
+        text: truncateSummary(tailClean.slice(lineStart))
+      }
+    }
+  }
+
   const clean = stripTerminalControlSequences(text).trimEnd()
   const lineStart = Math.max(clean.lastIndexOf('\n'), clean.lastIndexOf('\r')) + 1
   return {
@@ -205,7 +292,7 @@ function getToolSummary(
 ): ToolSummary {
   if (state === 'failed') {
     const text = firstErrorLine(part.errorText)
-    return { detail: getFailureDetail(part, text), kind: 'failure', text }
+    return { detail: getFailureDetail(part, text, liveOutput), kind: 'failure', text }
   }
   if (state === 'preparing') {
     const draft = part.toolName === 'Write' ? input?.content : input?.new_string

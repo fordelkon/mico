@@ -3,13 +3,26 @@ import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon, CopyIcon, Maximize2Icon, Minimize2Icon, WrapTextIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { useReadingPreferences } from '../../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../../settings/appearances/reading-preferences'
 import { stripTerminalControlSequences } from './terminal-output'
 import type { ToolOutputStreamChunk } from './tool-trace'
 import { useTraceScroll } from './use-trace-scroll'
 
 function normalizeTerminalChunk(text: string): string {
   return stripTerminalControlSequences(text).replaceAll('\r\n', '\n')
+}
+
+const normalizedChunkCache = new WeakMap<
+  ToolOutputStreamChunk,
+  { readonly clean: string; readonly raw: string }
+>()
+
+function getNormalizedChunkText(chunk: ToolOutputStreamChunk): string {
+  const cached = normalizedChunkCache.get(chunk)
+  if (cached && cached.raw === chunk.text) return cached.clean
+  const clean = normalizeTerminalChunk(chunk.text)
+  normalizedChunkCache.set(chunk, { clean, raw: chunk.text })
+  return clean
 }
 
 const BashToolTrace = React.memo(function BashToolTrace({
@@ -32,7 +45,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
   const [copiedCommand, setCopiedCommand] = React.useState(false)
   const [copiedOutput, setCopiedOutput] = React.useState(false)
   const [expandedHeight, setExpandedHeight] = React.useState(false)
-  const { wrap } = useReadingPreferences()
+  const wrap = useReadingPreference('wrap')
   const [wrapOverride, setWrapOverride] = React.useState<boolean>()
   const wrapLines = wrapOverride ?? wrap
   const copyCommandTimerRef = React.useRef<number | undefined>(undefined)
@@ -42,7 +55,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
     if (chunks?.length) {
       const cleaned: ToolOutputStreamChunk[] = []
       for (const chunk of chunks) {
-        const text = normalizeTerminalChunk(chunk.text)
+        const text = getNormalizedChunkText(chunk)
         if (!text) continue
         const previous = cleaned.at(-1)
         if (previous && previous.stream === chunk.stream) {

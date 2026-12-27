@@ -21,10 +21,8 @@ import { ChatComposer } from './composer/chat-composer'
 import { chatComposerDrafts } from './composer/draft/composer-drafts'
 import { FollowUpPanel } from './composer/follow-up-panel'
 import { SubagentsStatusBar } from './composer/subagents-status-bar'
-import { ContextReport } from './conversation/context-report'
 import { ToolRecovery } from './conversation/tool-recovery'
 import { EmptyConversation } from './empty-conversation'
-import { SubscribedWorkspaceDock } from './subscribed-workspace-dock'
 import { useChatDockLayout } from './use-chat-dock-layout'
 import { useWorkspaceExternalApps } from './workspace-dock/external-app-menu'
 import './chat-main.css'
@@ -32,6 +30,15 @@ import './chat-main.css'
 const SubscribedChatMessageList = React.lazy(async () => {
   const module = await import('./conversation/chat-message-list')
   return { default: module.SubscribedChatMessageList }
+})
+
+const SubscribedWorkspaceDock = React.lazy(() =>
+  import('./subscribed-workspace-dock').then((m) => ({ default: m.SubscribedWorkspaceDock }))
+)
+
+const ContextReport = React.lazy(async () => {
+  const module = await import('./conversation/context-report')
+  return { default: module.ContextReport }
 })
 
 type ChatMainProps = {
@@ -66,7 +73,7 @@ function MainChatColumn({
   )
 }
 
-function ChatMain({
+const ChatMain = React.memo(function ChatMain({
   onConfigureProvider,
   loadingTitle,
   session,
@@ -81,7 +88,7 @@ function ChatMain({
     retry,
     sendMessage
   } = responses
-  const { startCompaction } = compactions
+  const { cancelCompaction, startCompaction } = compactions
   const externalApps = useWorkspaceExternalApps()
   const { openInApp, preferredEditor, preferredTerminal } = externalApps
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
@@ -107,6 +114,7 @@ function ChatMain({
     revision: number
   } | null>(null)
   const [focusAfterClose, setFocusAfterClose] = React.useState(0)
+  const [dockEverOpened, setDockEverOpened] = React.useState(false)
 
   const terminalRunningCount = useProjectRunningTerminalCount(activeProjectId)
   const {
@@ -129,6 +137,10 @@ function ChatMain({
     hasWorkspaceDock
   })
 
+  if (workspaceDockOpen && !dockEverOpened) {
+    setDockEverOpened(true)
+  }
+
   // Mirror active turn subagent approvals into the headless subagent store for the Agents tab.
   React.useEffect(() => {
     if (!conversationId) return
@@ -150,10 +162,22 @@ function ChatMain({
     if (contextRequest) scrollToEndRef.current?.()
   }, [contextRequest])
 
-  const closeContext = (): void => {
+  const closeContext = React.useCallback((): void => {
     setContextRequest(null)
     setFocusAfterClose((key) => key + 1)
-  }
+  }, [])
+
+  const handleInspectContext = React.useCallback((): void => {
+    openWorkspaceDock('context')
+  }, [openWorkspaceDock])
+
+  const handleOpenAgentsTab = React.useCallback((): void => {
+    openWorkspaceDock('agents')
+  }, [openWorkspaceDock])
+
+  const handleCloseDock = React.useCallback((): void => {
+    closeWorkspaceDock({ restoreFocus: true })
+  }, [closeWorkspaceDock])
 
   const openExternalFile = React.useMemo(() => {
     if (!activeProjectId || !preferredEditor) return undefined
@@ -169,37 +193,83 @@ function ChatMain({
     }
   }, [activeProjectId, openInApp, preferredTerminal])
 
-  const contextReport = contextRequest && (
-    <ContextReport
-      key={contextRequest.revision}
-      conversationId={conversationId}
-      isResponding={isActiveResponse}
-      measurement={responses.contextMeasurement}
-      selectedModelEntryId={session.selectedModelEntryId}
-      onClose={closeContext}
-      onOpenInspector={conversationId ? () => openWorkspaceDock('context') : undefined}
-    />
+  const contextReport = React.useMemo(
+    () =>
+      contextRequest ? (
+        <React.Suspense fallback={null}>
+          <ContextReport
+            key={contextRequest.revision}
+            conversationId={conversationId}
+            isResponding={isActiveResponse}
+            measurement={responses.contextMeasurement}
+            selectedModelEntryId={session.selectedModelEntryId}
+            onClose={closeContext}
+            onOpenInspector={conversationId ? handleInspectContext : undefined}
+          />
+        </React.Suspense>
+      ) : null,
+    [
+      closeContext,
+      contextRequest,
+      conversationId,
+      handleInspectContext,
+      isActiveResponse,
+      responses.contextMeasurement,
+      session.selectedModelEntryId
+    ]
   )
+
   const compactionState = conversationId ? compactions.states.get(conversationId) : undefined
   const isCompacting = Boolean(
     conversationId && compactions.compactingConversationIds.has(conversationId)
   )
-  const compactionStatus =
+  const isCompactionVisible = Boolean(
     compactionState &&
-    conversationId &&
-    dismissedCompactions.get(conversationId) !== compactionState ? (
-      <ChatCompactionStatus
-        canRetry={!isActiveResponse}
-        state={compactionState}
-        onCancel={() => void compactions.cancelCompaction(conversationId)}
-        onDismiss={() =>
-          setDismissedCompactions((current) =>
-            new Map(current).set(conversationId, compactionState)
-          )
-        }
-        onRetry={() => void compactions.startCompaction(conversationId)}
-      />
-    ) : undefined
+      conversationId &&
+      dismissedCompactions.get(conversationId) !== compactionState
+  )
+  const compactionStatus = React.useMemo(
+    () =>
+      isCompactionVisible && compactionState && conversationId ? (
+        <ChatCompactionStatus
+          canRetry={!isActiveResponse}
+          state={compactionState}
+          onCancel={() => void cancelCompaction(conversationId)}
+          onDismiss={() =>
+            setDismissedCompactions((current) =>
+              new Map(current).set(conversationId, compactionState)
+            )
+          }
+          onRetry={() => void startCompaction(conversationId)}
+        />
+      ) : undefined,
+    [
+      cancelCompaction,
+      compactionState,
+      conversationId,
+      isActiveResponse,
+      isCompactionVisible,
+      startCompaction
+    ]
+  )
+
+  const listStatus = React.useMemo(() => {
+    const hasToolRecovery = Boolean(conversationId && responses.toolRecovery)
+    if (!contextReport && !compactionStatus && !hasToolRecovery) return null
+    return (
+      <>
+        {contextReport}
+        {compactionStatus}
+        {conversationId && responses.toolRecovery && (
+          <ToolRecovery
+            key={conversationId}
+            sessionId={conversationId}
+            onResolved={responses.toolRecovery}
+          />
+        )}
+      </>
+    )
+  }, [compactionStatus, contextReport, conversationId, responses.toolRecovery])
 
   const handleSend = React.useCallback(
     async (content: Parameters<ChatResponseSlice['sendMessage']>[0]): Promise<boolean> => {
@@ -218,12 +288,20 @@ function ChatMain({
     [sendMessage, contextRequest, conversationId, draftBranchId]
   )
 
-  const handleCompact = conversationId
-    ? () => {
-        setContextRequest(null)
-        void startCompaction(conversationId)
-      }
-    : undefined
+  const handleCompact = React.useMemo(
+    () =>
+      conversationId
+        ? (): void => {
+            setContextRequest(null)
+            void startCompaction(conversationId)
+          }
+        : undefined,
+    [conversationId, startCompaction]
+  )
+
+  const handleContext = React.useCallback((): void => {
+    setContextRequest((current) => ({ branchKey, revision: (current?.revision ?? 0) + 1 }))
+  }, [branchKey])
 
   const composer = (
     <ChatComposer
@@ -268,9 +346,7 @@ function ChatMain({
       thinkingEffort={session.thinkingEffort}
       onAddProject={session.addProjectToNewChat}
       onCompact={handleCompact}
-      onContext={() =>
-        setContextRequest((current) => ({ branchKey, revision: (current?.revision ?? 0) + 1 }))
-      }
+      onContext={handleContext}
       onExecutionModesChange={session.setExecutionModes}
       onModelSelected={session.refreshCapabilities}
       onProjectSelected={session.selectProjectForNewChat}
@@ -290,9 +366,16 @@ function ChatMain({
   const agentChatExpanded = agentChatOpen && expandedAgentChat === branchKey
   if (expandedAgentChat && !agentChatExpanded) setExpandedAgentChat(null)
   const canCompact = Boolean(handleCompact && !isActiveResponse && !isCompacting)
-  const handleInspectContext = React.useCallback((): void => {
-    openWorkspaceDock('context')
-  }, [openWorkspaceDock])
+  const agentChat = React.useMemo(
+    () =>
+      agentChatOpen
+        ? {
+            expanded: agentChatExpanded,
+            toggle: (): void => setExpandedAgentChat(agentChatExpanded ? null : branchKey)
+          }
+        : undefined,
+    [agentChatExpanded, agentChatOpen, branchKey]
+  )
 
   if (switching) {
     return (
@@ -312,6 +395,7 @@ function ChatMain({
   }
 
   const failedId = session.failedConversationId
+  const shouldMountDock = hasWorkspaceDock && (dockEverOpened || workspaceDockOpen)
   return (
     <div
       ref={chatPaperRef}
@@ -388,19 +472,7 @@ function ChatMain({
                   retry={retry}
                   scrollToEndRef={scrollToEndRef}
                   source={session.transcript}
-                  status={
-                    <>
-                      {contextReport}
-                      {compactionStatus}
-                      {conversationId && responses.toolRecovery && (
-                        <ToolRecovery
-                          key={conversationId}
-                          sessionId={conversationId}
-                          onResolved={responses.toolRecovery}
-                        />
-                      )}
-                    </>
-                  }
+                  status={listStatus}
                   onInspectContext={handleInspectContext}
                   onOpenAgent={openAgent}
                   onRetry={responses.canRetry ? responses.retryResponse : undefined}
@@ -433,7 +505,7 @@ function ChatMain({
               <SubagentsStatusBar
                 conversationId={conversationId}
                 onOpenAgent={openAgent}
-                onOpenAgentsTab={() => openWorkspaceDock('agents')}
+                onOpenAgentsTab={handleOpenAgentsTab}
               />
               {responses.steering && <SteeringFeedback steering={responses.steering} />}
               {responses.followUps && (
@@ -453,42 +525,37 @@ function ChatMain({
         )}
       </MainChatColumn>
 
-      {hasWorkspaceDock && (
-        <SubscribedWorkspaceDock
-          key={branchKey}
-          activeTab={workspaceDockTab}
-          agentChat={
-            agentChatOpen
-              ? {
-                  expanded: agentChatExpanded,
-                  toggle: () => setExpandedAgentChat(agentChatExpanded ? null : branchKey)
-                }
-              : undefined
-          }
-          availableWidth={availableWidth}
-          canCompact={canCompact}
-          contextMeasurement={responses.contextMeasurement}
-          externalEditorLabel={preferredEditor?.name}
-          externalSelection={externalSelection}
-          externalTerminalLabel={preferredTerminal?.name}
-          isNarrowViewport={isNarrowViewport}
-          isResponding={isActiveResponse}
-          open={workspaceDockOpen}
-          projectId={session.activeProject?.id ?? null}
-          projectRootPath={session.activeProject?.rootPath ?? null}
-          sessionId={session.activeConversation?.id ?? ''}
-          source={session.transcript}
-          terminalRunningCount={terminalRunningCount}
-          onClose={() => closeWorkspaceDock({ restoreFocus: true })}
-          onCompact={handleCompact}
-          onOpenExternalFile={openExternalFile}
-          onOpenExternalTerminal={openExternalTerminal}
-          onRespondApproval={pendingApprovals.respond}
-          onTabChange={handleDockTabChange}
-        />
+      {shouldMountDock && (
+        <React.Suspense fallback={null}>
+          <SubscribedWorkspaceDock
+            key={branchKey}
+            activeTab={workspaceDockTab}
+            agentChat={agentChat}
+            availableWidth={availableWidth}
+            canCompact={canCompact}
+            contextMeasurement={responses.contextMeasurement}
+            externalEditorLabel={preferredEditor?.name}
+            externalSelection={externalSelection}
+            externalTerminalLabel={preferredTerminal?.name}
+            isNarrowViewport={isNarrowViewport}
+            isResponding={isActiveResponse}
+            open={workspaceDockOpen}
+            projectId={session.activeProject?.id ?? null}
+            projectRootPath={session.activeProject?.rootPath ?? null}
+            sessionId={session.activeConversation?.id ?? ''}
+            source={session.transcript}
+            terminalRunningCount={terminalRunningCount}
+            onClose={handleCloseDock}
+            onCompact={handleCompact}
+            onOpenExternalFile={openExternalFile}
+            onOpenExternalTerminal={openExternalTerminal}
+            onRespondApproval={pendingApprovals.respond}
+            onTabChange={handleDockTabChange}
+          />
+        </React.Suspense>
       )}
     </div>
   )
-}
+})
 
 export { ChatMain, COMPACT_SIDEBAR_BREAKPOINT_QUERY, MIN_CHAT_COLUMN_WIDTH }
