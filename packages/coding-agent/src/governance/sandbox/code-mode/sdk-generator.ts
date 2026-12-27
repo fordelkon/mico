@@ -94,7 +94,7 @@ const AGENT_DECLARATIONS = {
     return [
       `  type SpawnTask = ${agentInput(SpawnAgentSpecSchema)};`,
       '  type SpawnBatch = Pick<SpawnTask, "sandboxMode" | "approvalMode" | "maxSteps" | "timeoutMs"> & { agents: SpawnTask[]; task?: never };',
-      '  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch) & { background?: boolean; runInBackground?: boolean };',
+      '  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch) & { background?: boolean; runInBackground?: boolean; detached?: boolean };',
       '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>;'
     ].join('\n')
   },

@@ -94,8 +94,8 @@ function latchTailNotices(input: {
       input.latchedTailNotices.push({
         insertAt: safeTail,
         message: textMessage('user', trimmed),
-        label: 'Background subagent completion',
-        detail: 'Tail-latched background subagent completion notice'
+        label: 'Subagent notification',
+        detail: 'Worker message or completion report'
       })
     }
   }

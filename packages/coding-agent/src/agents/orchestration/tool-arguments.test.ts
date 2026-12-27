@@ -99,6 +99,7 @@ describe('Subagent tool arguments', () => {
     ['SpawnAgent', { task: 'Inspect', agents: '[{"task":"Also"}]' }, 'not both'],
     ['SpawnAgent', { task: 'Inspect', unexpected: null }, 'unexpected'],
     ['SpawnAgent', { task: 'Inspect', background: 'yes' }, 'background'],
+    ['SpawnAgent', { task: 'Inspect', detached: 'true' }, 'detached'],
     ['SpawnAgent', { task: 'Inspect', maxSteps: '1.5' }, 'maxSteps'],
     ['SpawnAgent', { task: 'Inspect', timeoutMs: '500' }, 'timeoutMs'],
     ['SpawnAgent', { task: 'Edit', role: 'coder', ownedPaths: '["../x"]' }, 'ownedPaths.0'],

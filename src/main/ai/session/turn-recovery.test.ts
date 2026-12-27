@@ -50,7 +50,12 @@ describe('TurnExecutor recovery', () => {
       const parent = createFauxChatProvider({
         responses: [
           fauxResponse([
-            fauxToolCall('SpawnAgent', { role: 'explorer', task: 'Check', background: true })
+            fauxToolCall('SpawnAgent', {
+              role: 'explorer',
+              task: 'Check',
+              background: true,
+              detached: !wait
+            })
           ]),
           ...(wait
             ? [

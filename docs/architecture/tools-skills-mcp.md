@@ -143,17 +143,19 @@ The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `ready
 
 | Tool | Observable outcome |
 | --- | --- |
-| `SpawnAgent` | Starts one worker or a batch in the foreground or background. A long foreground job can return a background run ID. |
+| `SpawnAgent` | Starts one worker or a batch. A live message can return the batch early with background run IDs. |
 | `SendAgent` | Steers a live worker or resumes a settled worker using saved history. |
 | `WaitAgents` | Waits for any or all requested runs. A live update or user correction can return control early. |
-| `MessageParent` | An eligible background worker shares a finding or blocker with its parent and continues working. |
+| `MessageParent` | A worker shares a finding or blocker with its parent and continues working. |
 | `StopAgent` | Requests tool-free wrap-up or aborts execution. |
 
-Use `task` for one worker or `agents` for a batch. Put each role, title, task and any owned paths on its assignment. Only `background`, `sandboxMode`, `approvalMode`, `maxSteps` and `timeoutMs` apply across a batch. The model tool adapter accepts quoted JSON arrays and simple string forms of step limits, timeouts, `background` and `wait` before normal validation and authorization.
+Use `task` for one worker or `agents` for a batch. Put each role, title, task and any owned paths on its assignment. Only `background`, `detached`, `sandboxMode`, `approvalMode`, `maxSteps` and `timeoutMs` apply across a batch. The model tool adapter accepts quoted JSON arrays and simple string forms of step limits, timeouts, `background`, `detached` and `wait` before normal validation and authorization.
 
 If some registrations fail, `runs` contains the registered workers in request order. Each `launchErrors` entry identifies an unstarted assignment by its zero-based index in `agents`. Retry only those assignments. For pending workers, pass their `runId` values to `WaitAgents`. A rejected batch or a batch with no successful registrations still returns a tool error.
 
-Interactive desktop profiles enable `MessageParent` for directly assigned background workers when the parent has both wait and send controls and no exit review hook. The worker can queue up to four unread updates of 1,024 characters each. A model wait returns `messages` with their originating run IDs. The final report supersedes unread live updates. Nested coordinators can control only their direct children.
+Direct workers can use `MessageParent` if their profile allows it, their parent has both wait and send controls and no exit review hook applies. A default foreground batch switches to background execution on the first message. Explicit foreground assignments and foreground forks that reuse cached tool declarations keep their original behavior. Set `background: true` for live coordination with a fork. Add `detached: true` only when the user requests an early return.
+
+Each worker can queue four unread updates of up to 1,024 characters each. The parent receives each update with its run ID at the next model step or in `WaitAgents`, whichever reads it first. Unread updates survive worker settlement within the assigning turn. Automatic delivery requires direct access to `WaitAgents` without an execution gate. Nested coordinators can control only their direct children.
 
 After asynchronous review, the coordinator checks cancellation, the turn allowance and the shared slot limit again. It reserves the batch together. An ID collision releases the partial reservation. If one worker fails to register, only that worker gets its allowance back. Shutdown stops admission and waits for the workers still registering before draining the live handles.
 

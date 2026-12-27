@@ -225,8 +225,8 @@ If relevant, report diagnostics with their source and remediation. Repair owning
 within the user's authorized scope. Start a new turn to refresh discovery.`
 
 const SUBAGENT_POLICY = `Keep simple lookups and dependent steps local. Proactively delegate independent investigations or independent verification when it saves time or improves coverage. Respect requests to work alone.
-Keep the critical path. Give each worker a distinct question, scope and required evidence. Run independent work in one batch. Reassess dependencies after results or corrections. Avoid duplicate work.
-For long tasks persist verified progress. Return failing checks with expected and observed results to the owner. Recheck evidence before accepting a result. Partial work still needs verification.`
+Keep the critical path. Assign each independent result to one owner with a clear scope, acceptance check and required evidence. Launch ready work in one batch. Reassess dependencies after each finding or correction and dispatch newly unblocked work. Avoid duplicate work.
+For long tasks persist verified progress. Return failing checks with expected and observed results to the owner. Recheck evidence before accepting a result. Finish when the requested outcomes are verified or a concrete blocker remains. Partial reports and elapsed time do not prove completion.`
 
 type BuildCodeModePolicyOptions = {
   readonly hasMcp?: boolean

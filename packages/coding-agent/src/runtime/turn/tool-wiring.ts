@@ -10,6 +10,7 @@ import {
   InMemorySubagentRunStore,
   isSettledSubagentState,
   subagentSettlementKey,
+  type SubagentCoordinator,
   type SubagentForkContext
 } from '../../agents/orchestration'
 import {
@@ -220,6 +221,7 @@ interface BuildTurnToolRegistryInput {
 
 interface BuiltTurnTools {
   readonly registry: ToolRegistry | undefined
+  readonly coordinator: SubagentCoordinator | undefined
   readonly noticePolicyKey: string | undefined
   readonly foldContextAvailable: boolean
   readonly getStepsSinceLastVerify: () => number
@@ -502,6 +504,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   workspaceToolOptions.codeMode = nextCodeMode
   applySessionTaintGetters(workspaceToolOptions, sessionState)
   const configuredSubagents = toolOptions.subagents
+  let turnCoordinator: SubagentCoordinator | undefined
   let noticePolicyKey: string | undefined
   if (configuredSubagents?.enabled !== false) {
     const effectiveRunStore: SubagentRunStorePort = sessionState
@@ -561,6 +564,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       eventSink: composeSubagentEventSinks(memoryNotices, effectiveEventSink),
       sharedTreeState: effectiveTreeState,
       onCoordinatorCreated: (coordinator) => {
+        turnCoordinator = coordinator
         if (sessionState) {
           sessionState.subagentCoordinator = coordinator
         }
@@ -650,6 +654,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
 
   return {
     registry,
+    coordinator: turnCoordinator,
     noticePolicyKey,
     foldContextAvailable: Boolean(workspaceToolOptions.foldContext),
     getStepsSinceLastVerify: () =>

@@ -172,7 +172,7 @@ function createSpawnAgentTool(orchestrator: AgentOrchestrationPort, foregroundOn
       'Provide exactly one of {"task":"Inspect the parser"} or {"agents":[{"role":"explorer","task":"Trace input"},{"role":"planner","task":"Plan tests"}]}. Use available roles. Give each writable worker disjoint ownedPaths in its own assignment.',
       foregroundOnly
         ? 'All workers run in the foreground. Background requests are treated as foreground.'
-        : 'Use top-level background:true to work independently or exchange updates while workers run. Track each worker by runs[].runId.',
+        : 'Use background:true to work alongside workers. A worker message can return the batch early. Track pending work by runs[].runId. Use detached:true only for an explicit request to return before completion.',
       'On partial launch, launchErrors identifies unstarted assignments by zero-based index. Retry only those assignments.'
     ].join(' '),
     promptSnippet: foregroundOnly
@@ -185,6 +185,7 @@ function createSpawnAgentTool(orchestrator: AgentOrchestrationPort, foregroundOn
     async execute(input, context) {
       context.signal.throwIfAborted()
       const result = await orchestrator.spawn(input, {
+        receiveMessages: !foregroundOnly,
         parentToolCallId: context.toolCallId,
         signal: context.signal
       })

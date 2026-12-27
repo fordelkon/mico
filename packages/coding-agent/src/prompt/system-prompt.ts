@@ -245,7 +245,7 @@ function delegationGuidance(
       lines.push('Use foreground workers only.')
     } else {
       lines.push(
-        'Use foreground batches for self-contained tasks. Set background:true for live coordination, independent work or an explicit background request.'
+        'Use background:true for parallel work and continue your own part. A batch may return early on a worker message. Use detached:true with background:true only if the user wants an early return. Omit step and time limits unless requested.'
       )
     }
   }
@@ -255,7 +255,7 @@ function delegationGuidance(
     )
   if (names.has('SendAgent'))
     lines.push(
-      `Reply to live workers with ${bridge ? 'agents.send' : 'SendAgent'} using runId, message and wait:false. Sending to a settled worker starts another assignment with saved history.`
+      `Resolve blockers and relay relevant findings to affected workers with ${bridge ? 'agents.send' : 'SendAgent'} using runId, message and wait:false. Sending to a settled worker starts another assignment with saved history. Resume only for specific unfinished work.`
     )
   if (names.has('StopAgent'))
     lines.push(`Use ${bridge ? 'agents.stop' : 'StopAgent'} to abort or request wrap-up.`)

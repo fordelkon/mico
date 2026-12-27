@@ -135,7 +135,7 @@ type PreparedTurnContext = {
   ) => void
   recordStepUsage: (usage: ProviderUsage | undefined) => void
   enableMidTurnSnip: () => void
-  hasPendingBackgroundNotices: () => boolean
+  awaitBackgroundNotices: (remainingMs?: number) => Promise<boolean>
   acknowledgeBackgroundNotices: () => void
   acknowledgeWaitedSubagents: (details: JsonValue | undefined) => void
 }

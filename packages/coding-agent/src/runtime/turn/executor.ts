@@ -368,7 +368,6 @@ class TurnExecutor {
       let extensionPrefixMessages: ChatProviderMessage[] = []
       let midTurnCompacted = false
       let repairingResponse = false
-      let continuedForBackgroundReport = false
       const effectiveValidateResponse =
         hooks?.validateResponse ?? policy?.validateResponse ?? this.validateResponse
       const injectedContinuationPrompts = new Set<string>()
@@ -703,22 +702,21 @@ class TurnExecutor {
             injectedContinuationPrompts.add(afterDecision.continuationPrompt.trim())
           }
         }
-        // A report can arrive after the last request was prepared. Give the parent one
-        // chance to read it through the normal notice queue without waiting for live workers.
+        // Keep this turn open for its workers. Only new evidence warrants another
+        // model request. User steering and cancellation interrupt the same wait.
         if (
-          !continuedForBackgroundReport &&
           !afterDecision &&
           !repairingResponse &&
           !step.continuationPrompt &&
           !step.toolResults.length &&
           !turn.pending.size &&
-          afterContext.remainingSteps !== 0 &&
-          (!policy?.maxDurationMs ||
-            (afterContext.elapsedMs ?? 0) - getApprovalWaitMs() < policy.maxDurationMs) &&
-          context.hasPendingBackgroundNotices()
+          afterContext.remainingSteps !== 0
         ) {
-          continuedForBackgroundReport = true
-          return { action: 'continue' }
+          const remaining = policy?.maxDurationMs
+            ? policy.maxDurationMs -
+              Math.max(0, (afterContext.elapsedMs ?? 0) - getApprovalWaitMs())
+            : undefined
+          if (await context.awaitBackgroundNotices(remaining)) return { action: 'continue' }
         }
         if (!effectiveValidateResponse || step.toolResults.length > 0) {
           return afterDecision

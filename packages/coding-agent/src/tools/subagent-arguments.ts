@@ -31,6 +31,7 @@ function prepareFields(raw: JsonObject, fields: readonly string[]): JsonObject {
         if (/^\d+$/.test(text.data)) result[key] = Number(text.data)
         break
       case 'background':
+      case 'detached':
       case 'wait':
         if (text.data === 'true' || text.data === 'false') result[key] = text.data === 'true'
         break
@@ -56,7 +57,7 @@ const spawnOptions = [
 ]
 
 function prepareSpawnArguments(raw: JsonObject): JsonObject {
-  const result = prepareFields(raw, [...spawnOptions, 'task', 'agents', 'background'])
+  const result = prepareFields(raw, [...spawnOptions, 'task', 'agents', 'background', 'detached'])
   if (Array.isArray(result.agents)) {
     result.agents = result.agents.map((spec) =>
       isJsonObject(spec) ? prepareFields(spec, spawnOptions) : spec

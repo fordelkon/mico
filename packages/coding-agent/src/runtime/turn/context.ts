@@ -272,6 +272,7 @@ async function captureTurnContext(
   const persistedConstraints = currentSessionConstraints(listConstraints?.() ?? [])
   const {
     registry,
+    coordinator,
     noticePolicyKey,
     foldContextAvailable,
     getStepsSinceLastVerify,
@@ -430,6 +431,7 @@ async function captureTurnContext(
           sessionId,
           sessionState,
           registry,
+          coordinator,
           noticePolicyKey,
           observations,
           workspace,

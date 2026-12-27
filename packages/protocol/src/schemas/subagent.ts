@@ -357,13 +357,26 @@ const SpawnAgentInputSchema = z
       .max(8)
       .optional()
       .describe(
-        'For a batch, put each task and its worker options inside agents. Only background, sandboxMode, approvalMode, maxSteps and timeoutMs can apply to the whole batch.'
+        'For a batch, put each task and its worker options inside agents. Only background, detached, sandboxMode, approvalMode, maxSteps and timeoutMs can apply to the whole batch.'
       ),
-    background: z.boolean().optional().describe('Request background execution when available.')
+    background: z.boolean().optional().describe('Request background execution when available.'),
+    detached: z
+      .boolean()
+      .optional()
+      .describe(
+        'With background:true only. Use only when the user wants the parent to return before completion.'
+      )
   })
   .superRefine((value, ctx) => {
     const hasSingleTask = value.task !== undefined
     const hasBatch = value.agents !== undefined
+    if (value.detached && !value.background) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['detached'],
+        message: 'Detached work requires background:true.'
+      })
+    }
     if (!hasSingleTask && !hasBatch) {
       ctx.addIssue({
         code: 'custom',

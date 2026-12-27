@@ -117,7 +117,7 @@ function mergeProfiles(
   const map = new Map<string, SubagentProfile>()
   if (!replaceBuiltInProfiles) {
     for (const profile of BUILTIN_SUBAGENT_PROFILES) {
-      map.set(profile.id, profile)
+      map.set(profile.id, { ...profile, allowedTools: [...profile.allowedTools, 'MessageParent'] })
     }
   }
   if (customProfiles) {
@@ -317,7 +317,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #eventSink?: SubagentEventSink
   readonly #treeState: SharedOrchestrationTreeState
   // The tree spans multiple turns. Live updates belong only to the originating coordinator.
-  readonly #workerUpdates = new WeakMap<LiveSubagentHandle, WorkerUpdates>()
+  readonly #workerUpdates = new WorkerUpdates()
   readonly #turnBudget: SubagentTurnBudget
   readonly #currentDepth: number
   readonly #effectiveMaxDepth: number
@@ -605,6 +605,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
     const runInBackground =
       !this.#options.foregroundOnly && (input.background === true || input.runInBackground === true)
+    const promoteOnMessage =
+      !this.#options.foregroundOnly &&
+      context?.receiveMessages === true &&
+      input.background === undefined &&
+      input.runInBackground === undefined
     const promoteAfterMs = this.#options.foregroundOnly
       ? undefined
       : (input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs)
@@ -647,6 +652,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         try {
           return await this.launchPreparedWorker(item, staggerPlan[idx], {
             runInBackground,
+            promoteOnMessage,
+            detached: runInBackground && input.detached === true,
             promoteAfterMs,
             parentToolCallId: context?.parentToolCallId,
             parentSignal: context?.signal
@@ -674,6 +681,21 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const failed = registrations.filter((entry) => 'error' in entry)
     if (!launched.length) throw failed[0].error
 
+    // A foreground batch shares one tool result. Release the whole batch when a
+    // child needs the parent, including updates sent while siblings registered.
+    const awaitBatch = async () => {
+      const unsubscribe = promoteOnMessage
+        ? this.#workerUpdates.subscribe(new Set(launched.map(({ handle }) => handle.runId)), () => {
+            if (context?.signal?.aborted) return
+            for (const { handle } of launched) handle.promoteToBackground()
+          })
+        : undefined
+      try {
+        return await Promise.all(launched.map((entry) => entry.awaitForegroundOrPromotion()))
+      } finally {
+        unsubscribe?.()
+      }
+    }
     const runs =
       runInBackground && !this.#treeState.sessionAbortController.signal.aborted
         ? launched.map((entry): SubagentSpawnEntryResult => {
@@ -690,7 +712,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               worktree: rec.worktree
             }
           })
-        : await Promise.all(launched.map((entry) => entry.awaitForegroundOrPromotion()))
+        : await awaitBatch()
     if (!failed.length) return { runs }
     return {
       runs,
@@ -945,6 +967,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       existingRecord: existingRun,
       staggerSlot: noopStagger,
       runInBackground,
+      detached: !runInBackground && input.timeoutMs !== undefined,
       parentToolCallId: context?.parentToolCallId,
       parentSignal: context?.signal
     })
@@ -991,14 +1014,29 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     else this.#parentSteering = undefined
   }
 
+  takeWorkerMessages(): { runId: string; message: string }[] {
+    return this.#workerUpdates.take()
+  }
+
+  hasWorkerMessages(): boolean {
+    return this.#workerUpdates.hasMessages
+  }
+
+  /** Wait without consuming messages or taking ownership of earlier turns' workers. */
+  waitForWorkerActivity(signal: AbortSignal): Promise<void> {
+    return this.#workerUpdates.waitForActivity(
+      signal,
+      (this.#parentSteering ??= new AbortController()).signal
+    )
+  }
+
   async wait(input: WaitAgentsInput, context?: AgentCallContext): Promise<SubagentWaitResult> {
     context?.signal?.throwIfAborted()
-    const uniqueIds = [...new Set(input.runIds.map((id) => id.trim()).filter(Boolean))]
-    if (uniqueIds.length === 0) {
+    const uniqueIds = new Set(input.runIds.map((id) => id.trim()).filter(Boolean))
+    if (uniqueIds.size === 0) {
       throw new ToolValidationError('WaitAgents requires at least one non-empty runId.')
     }
     const mode = input.mode ?? 'all'
-    const channels = new Map<string, WorkerUpdates>()
 
     const collectSnapshot = async (
       watch?: Promise<SubagentRunOutcome>[]
@@ -1018,11 +1056,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         } else {
           pending.push(record)
           const handle = live ?? this.getOwnedLiveHandle(id)
-          if (handle && watch) {
-            watch.push(handle.promise)
-            const updates = context?.receiveMessages && this.#workerUpdates.get(handle)
-            if (updates) channels.set(id, updates)
-          }
+          if (handle && watch) watch.push(handle.promise)
         }
       }
       return { completed, pending }
@@ -1032,9 +1066,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const initial = await collectSnapshot(activePromises)
     context?.signal?.throwIfAborted()
     const result = (snapshot: typeof initial, timedOut: boolean): SubagentWaitResult => {
-      const messages = snapshot.pending.flatMap(({ runId }) =>
-        (channels.get(runId)?.take() ?? []).map((message) => ({ runId, message }))
-      )
+      const messages = context?.receiveMessages ? this.#workerUpdates.take(uniqueIds) : []
       return messages.length
         ? { ...snapshot, timedOut: false, messages }
         : { ...snapshot, timedOut }
@@ -1063,9 +1095,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const update = Promise.withResolvers<'message' | 'steering'>()
     const onSteering = (): void => update.resolve('steering')
     steering?.addEventListener('abort', onSteering, { once: true })
-    const unsubscribe = [...channels.values()].map((channel) =>
-      channel.subscribe(() => update.resolve('message'))
-    )
+    const unsubscribe = context?.receiveMessages
+      ? this.#workerUpdates.subscribe(uniqueIds, () => update.resolve('message'))
+      : undefined
 
     let interrupted: boolean
     try {
@@ -1087,7 +1119,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       interrupted = winner === 'steering'
     } finally {
       steering?.removeEventListener('abort', onSteering)
-      for (const detach of unsubscribe) detach()
+      unsubscribe?.()
       context?.signal?.removeEventListener('abort', onAbort)
       timer.abort(new Error('WaitAgents finished'))
     }
@@ -1466,6 +1498,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     staggerSlot: ForkStaggerSlot,
     launchOptions: {
       readonly runInBackground: boolean
+      readonly promoteOnMessage: boolean
+      readonly detached: boolean
       readonly promoteAfterMs?: number
       readonly parentToolCallId?: string
       readonly parentSignal?: AbortSignal
@@ -1578,6 +1612,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       existingRecord: initialRecord,
       staggerSlot,
       runInBackground: launchOptions.runInBackground,
+      promoteOnMessage: launchOptions.promoteOnMessage,
+      detached: launchOptions.detached,
       promoteAfterMs: launchOptions.promoteAfterMs,
       parentToolCallId: launchOptions.parentToolCallId,
       parentSignal: launchOptions.parentSignal
@@ -1620,6 +1656,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     readonly existingRecord: SubagentRunRecord
     readonly staggerSlot: ForkStaggerSlot
     readonly runInBackground: boolean
+    readonly promoteOnMessage?: boolean
+    readonly detached: boolean
     readonly promoteAfterMs?: number
     readonly parentToolCallId?: string
     readonly parentSignal?: AbortSignal
@@ -1719,16 +1757,19 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     // Only the assigning parent can collect live hints. A review hook must see the
     // entire report before any worker text reaches the parent.
     const controls = this.#options.parentOrchestrationTools
+    // A foreground fork reuses the exact cached parent declarations. Adding a
+    // worker-only tool would invalidate that prefix. Background forks opt in.
     const updates =
-      params.runInBackground &&
+      (params.runInBackground ||
+        (params.promoteOnMessage && params.effectiveContextMode !== 'fork')) &&
       params.delegationDepth === 1 &&
       !this.#options.onAfterDelegate &&
       params.profile.allowedTools.includes('MessageParent') &&
       controls?.includes('WaitAgents') &&
       controls.includes('SendAgent')
-        ? new WorkerUpdates()
+        ? this.#workerUpdates
         : undefined
-    const messageParent = updates?.tool((message) => {
+    const messageParent = updates?.tool(params.runId, (message, toolCallId) => {
       this.appendAndEmitEvent({
         id: `evt_${randomUUID().slice(0, 12)}`,
         runId: params.runId,
@@ -1736,6 +1777,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         workerId: params.workerId,
         role: params.profile.id,
         kind: 'progress',
+        payload: { source: 'MessageParent' },
+        toolCallId,
         message,
         timestamp: this.#now()
       })
@@ -1860,6 +1903,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       })
       if (record) {
         latestRecord = record
+        // Publish the report and end the wait in one turn of the event loop.
+        // A parent that already read the report must not wake again on cleanup.
+        this.#workerUpdates.settle(params.runId)
         emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: record })
       } else if (outcome.worktree?.state === 'ready_for_merge') {
         throw new Error('The worker was removed before its changes could be saved.')
@@ -2188,9 +2234,16 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         this.#treeState.sessionAbortController.signal.removeEventListener('abort', onSessionAbort)
         this.#treeState.liveHandles.delete(params.runId)
         this.#treeState.semaphore.release(params.runId)
+        // A failed settlement write may never publish a terminal snapshot.
+        this.#workerUpdates.settle(params.runId)
       }
     }
 
+    const trackBackground = (): void => {
+      if (params.delegationDepth === 1 && !params.detached) {
+        this.#workerUpdates.track(params.runId)
+      }
+    }
     const promise = executeCore()
 
     const handle: LiveSubagentHandle = {
@@ -2230,6 +2283,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         if (this.#options.foregroundOnly || settled || isBackground) return false
         isBackground = true
         promoted = true
+        trackBackground()
         detachParentAbort()
         promotionDeferred.resolve()
         this.appendAndEmitEvent({
@@ -2248,7 +2302,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       getRecord: () => structuredClone(latestRecord)
     }
 
-    if (updates) this.#workerUpdates.set(handle, updates)
+    if (isBackground) trackBackground()
     this.#treeState.liveHandles.set(params.runId, handle)
 
     const awaitForegroundOrPromotion = async (): Promise<SubagentSpawnEntryResult> => {

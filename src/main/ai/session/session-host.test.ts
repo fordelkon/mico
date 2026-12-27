@@ -1418,12 +1418,17 @@ describe('SessionHost', () => {
     const runId = 'run_review'
     const question = 'Which file should I check?'
     const reply = 'Check notes.txt for the number of entries.'
+    const ask = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     const wait = fauxToolCall('WaitAgents', { runIds: [runId], timeoutMs: 1_000 })
     const parent = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('SpawnAgent', { task: 'Review the notes.', background: true })]),
-        fauxResponse([wait]),
+        () => {
+          // Ask after the parent has prepared its request, so the explicit wait gets the update.
+          ask.resolve()
+          return fauxResponse([wait])
+        },
         fauxResponse([fauxToolCall('SendAgent', { runId, message: reply, wait: false })]),
         () => {
           release.resolve()
@@ -1449,6 +1454,7 @@ describe('SessionHost', () => {
           getModelCapabilities: async () => null,
           stream: async (input) => {
             // Keep the worker live until SendAgent settles. The next step applies the reply.
+            await ask.promise
             if (worker.getState().callCount === 1) await release.promise
             return worker.stream(input)
           }
@@ -1493,6 +1499,7 @@ describe('SessionHost', () => {
       })
       expect(waits[1].output).not.toContain(question)
     } finally {
+      ask.resolve()
       release.resolve()
       await host.agent.drain()
       await host.dispose()
@@ -1522,7 +1529,13 @@ describe('SessionHost', () => {
       await writeFile(join(cwd, 'evidence.txt'), content)
       const parent = createFauxChatProvider({
         responses: [
-          fauxResponse([fauxToolCall('SpawnAgent', { task: 'Review evidence.', background })]),
+          fauxResponse([
+            fauxToolCall('SpawnAgent', {
+              task: 'Review evidence.',
+              background,
+              detached: background
+            })
+          ]),
           fauxResponse('Done.')
         ]
       })
@@ -3640,6 +3653,7 @@ describe('SessionHost', () => {
               input: {
                 role: 'explorer',
                 task: 'Inspect notes.txt in background.',
+                detached: true,
                 background: true
               }
             }

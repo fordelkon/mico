@@ -100,8 +100,8 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 排查 CI 时，可以让 explorer 定位失败断言，同时让 verifier 核对证据。[角色配置](../../packages/protocol/src/types/subagent.ts)定义工具与预算。[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)限制委派深度与共用并发数。桌面策略默认最多两层、八个活跃子代理。子代理只能收窄继承的权限。分叉可以复用已结算的父级前缀，模型路由不同、前缀不可用或缓存已冷却时改用隔离上下文。
 
 - `SpawnAgent` 启动前台或后台任务。`SendAgent` 向运行中的任务发出纠正，或根据已保存的历史恢复符合条件的已结算任务。
-- 子代理交付报告后即结束。调用 `WaitAgents` 时可省略 `timeoutMs`，直接等待事件。后台子代理可用 `MessageParent` 唤醒正在等待的主代理。主代理用 `SendAgent` 和 `wait: false` 回复，再等待剩余任务。两个工具的等待超时都不会缩短任务的执行预算。
-- 若后台报告在主代理生成最终回复期间到达，主代理可在本回合剩余预算内额外读取一次。已经结束的会话会等到下一回合再处理。
+- 子代理用 `MessageParent` 报告阻碍时，默认前台批次可提前返回，主代理可用 `SendAgent` 和 `wait: false` 回复。`WaitAgents` 与模型下一步自动投递共用未读消息。省略 `timeoutMs` 即可等待事件。等待超时不会缩短任务的执行预算。
+- 主代理准备结束时会等待本回合分派的后台子代理。每次收到新消息或报告，主代理都可在剩余预算内继续处理。用户纠正或取消可打断等待。用户明确要求先回复、让任务在后台继续时，使用 `background: true, detached: true`。已经结束的会话会等到下一回合再处理。
 - `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
 
 [桌面策略](../../src/main/ai/session/agent-policy.ts)仅在工作区与沙箱支持时提供可写角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)需要非空的 `ownedPaths`、独占文件租约和独立工作树。手动合并模式下，任务可能停留在 `waiting_merge`。应用或丢弃修改前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。

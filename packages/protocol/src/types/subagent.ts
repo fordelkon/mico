@@ -303,6 +303,8 @@ type SpawnAgentInput = {
   timeoutMs?: number
   agents?: SpawnAgentSpec[]
   background?: boolean
+  /** Allow the parent turn to finish while this background assignment is still active. */
+  detached?: boolean
 }
 
 type SendAgentInput = {

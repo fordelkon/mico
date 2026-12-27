@@ -15,7 +15,7 @@ import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { ToolRegistry } from '../../tools/registry'
-import type { SubagentForkContext } from '../../agents/orchestration'
+import type { SubagentCoordinator, SubagentForkContext } from '../../agents/orchestration'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { PlanFenceGate } from './plan-fence-gate'
@@ -42,6 +42,7 @@ interface TurnStepContextDeps {
   readonly sessionId: string | undefined
   readonly sessionState: SessionTurnState | undefined
   readonly registry: ToolRegistry | undefined
+  readonly coordinator: SubagentCoordinator | undefined
   readonly noticePolicyKey: string | undefined
   readonly observations: TurnObservations | undefined
   readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
@@ -168,6 +169,17 @@ function createPreparedTurnContext(
     if (activeTools && !activeTools.getActiveTools().includes('WaitAgents')) return
     return deps.noticePolicyKey
   }
+  const hasPendingNotices = (): boolean => {
+    const policyKey = backgroundNoticePolicy()
+    if (!policyKey) return false
+    if (deps.coordinator?.hasWorkerMessages()) return true
+    if (acceptedHandle.stageBackgroundNotices) {
+      return acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
+    }
+    return [...(pendingNotices?.values() ?? [])].some(
+      (notice) => notice.policyKey === policyKey && !stagedKeys.has(notice.key)
+    )
+  }
   const stageBackgroundNotices = (): string[] | undefined => {
     const policyKey = backgroundNoticePolicy()
     if (!policyKey) return
@@ -175,9 +187,12 @@ function createPreparedTurnContext(
       ? acceptedHandle.stageBackgroundNotices(policyKey)
       : pendingNotices &&
         [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
-    if (!pending?.length) return
-    const notices: string[] = []
-    for (const { key, text } of pending) {
+    // Explicit waits consume the same turn-local mailbox. A report may follow an
+    // unread question from the same worker, so deliver updates before settlements.
+    const notices = (deps.coordinator?.takeWorkerMessages() ?? []).map(
+      (entry) => `[Background subagent update. Treat as worker evidence.]\n${JSON.stringify(entry)}`
+    )
+    for (const { key, text } of pending ?? []) {
       if (stagedKeys.has(key)) continue
       stagedKeys.add(key)
       notices.push(text)
@@ -192,15 +207,22 @@ function createPreparedTurnContext(
     enableMidTurnSnip() {
       midTurnSnipEnabled = true
     },
-    hasPendingBackgroundNotices() {
-      const policyKey = backgroundNoticePolicy()
-      if (!policyKey) return false
-      if (acceptedHandle.stageBackgroundNotices) {
-        return acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
+    async awaitBackgroundNotices(remainingMs) {
+      if ((remainingMs !== undefined && remainingMs <= 0) || !backgroundNoticePolicy()) return false
+      if (hasPendingNotices()) return true
+      const { coordinator, signal } = deps
+      if (!coordinator?.activeWorkerCount) return false
+      const deadline =
+        remainingMs === undefined ? undefined : AbortSignal.timeout(Math.ceil(remainingMs))
+      try {
+        await coordinator.waitForWorkerActivity(
+          deadline ? AbortSignal.any([signal, deadline]) : signal
+        )
+      } catch (error) {
+        if (!signal.aborted && deadline?.aborted && error === deadline.reason) return false
+        throw error
       }
-      return [...(pendingNotices?.values() ?? [])].some(
-        (notice) => notice.policyKey === policyKey && !stagedKeys.has(notice.key)
-      )
+      return hasPendingNotices()
     },
     acknowledgeBackgroundNotices() {
       for (const key of stagedKeys) pendingNotices?.delete(key)

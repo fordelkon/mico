@@ -73,7 +73,7 @@ it('user starts a new turn when a worker has a live update, then only the assign
   const ready = Promise.withResolvers<void>()
   const provider = createFauxChatProvider({
     responses: [
-      fauxResponse([fauxToolCall('MessageParent', { message: 'Found a duplicate.' })]),
+      fauxResponse([fauxToolCall('MessageParent', { message: 'Found a duplicate.' }, 'update-1')]),
       fauxResponse('Finished')
     ]
   })
@@ -97,18 +97,57 @@ it('user starts a new turn when a worker has a live update, then only the assign
   const request = { runIds: [runId], timeoutMs: 1000 }
   try {
     await ready.promise
+    await next.waitForWorkerActivity(new AbortController().signal)
+    expect(next.takeWorkerMessages()).toEqual([])
+    expect(await root.runStore.listEvents(runId)).toContainEqual(
+      expect.objectContaining({
+        kind: 'progress',
+        message: 'Found a duplicate.',
+        payload: { source: 'MessageParent' },
+        toolCallId: 'update-1'
+      })
+    )
     const waiting = await next.wait(request, { receiveMessages: true })
     expect(waiting.messages).toBeUndefined()
     expect(waiting.timedOut).toBe(true)
+    await root.waitForWorkerActivity(new AbortController().signal)
     expect((await root.wait(request, { receiveMessages: true })).messages).toEqual([
       { runId, message: 'Found a duplicate.' }
     ])
+    expect(root.takeWorkerMessages()).toEqual([])
     release.resolve()
     expect((await next.wait({ runIds: [runId] })).completed[0].summary).toBe('Finished')
   } finally {
     release.resolve()
     await root.drain()
   }
+})
+
+it('user collects updates when workers finish, then each message arrives once', async () => {
+  const options = await treeOptions()
+  const root = new SubagentCoordinator({
+    ...options,
+    parentOrchestrationTools: ['WaitAgents', 'SendAgent'],
+    profiles: [{ ...DEFAULT_SUBAGENT_PROFILES.explorer, allowedTools: ['Read', 'MessageParent'] }],
+    provider: createFauxChatProvider({
+      responses: ['First', 'Second'].flatMap((message) => [
+        fauxResponse([fauxToolCall('MessageParent', { message })]),
+        fauxResponse('Finished')
+      ])
+    })
+  })
+  const launch = async (task: string) => {
+    const [{ runId }] = (await root.spawn({ task, background: true })).runs
+    await root.wait({ runIds: [runId] })
+    return runId
+  }
+  const first = await launch('Inspect')
+  const second = await launch('Verify')
+  const wait = (id: string) => root.wait({ runIds: [id] }, { receiveMessages: true })
+  expect((await wait(second)).messages).toEqual([{ runId: second, message: 'Second' }])
+  expect(root.takeWorkerMessages()).toEqual([{ runId: first, message: 'First' }])
+  expect((await wait(first)).messages).toBeUndefined()
+  expect(root.hasWorkerMessages()).toBe(false)
 })
 
 it('user runs two workers when one tries to stop its peer, then the peer finishes', async () => {

@@ -19,7 +19,7 @@ import type { ToolOperation } from './tool-contract'
 interface AgentCallContext {
   readonly parentToolCallId?: string
   readonly signal?: AbortSignal
-  /** Model waits can return live updates. Host waits still wait for settlement. */
+  /** Model spawns and waits may yield to worker updates. Host calls wait for settlement. */
   readonly receiveMessages?: boolean
 }
 
