@@ -390,7 +390,7 @@ function AgentsWorktreeDiff({
       </div>
 
       {canActOnWorktree ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-hairline bg-surface-primary px-3 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-hairline bg-surface-well/35 px-3 py-2.5">
           {confirmingDiscard ? (
             <div className="flex w-full items-center justify-between gap-2">
               <span className="text-xs text-text-secondary">

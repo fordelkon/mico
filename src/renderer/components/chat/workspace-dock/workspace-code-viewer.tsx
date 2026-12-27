@@ -317,7 +317,7 @@ const WorkspaceCodeViewer = React.memo(function WorkspaceCodeViewer({
     <div
       aria-label={ariaLabel ?? 'File content'}
       className={cn(
-        'flex min-h-0 flex-1 flex-col overflow-hidden bg-code-body focus-visible:outline-2 focus-visible:outline-ring',
+        'flex min-h-0 flex-1 flex-col overflow-hidden bg-code-body focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
         className
       )}
       data-slot="code-block"

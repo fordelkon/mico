@@ -316,7 +316,7 @@ function ProjectionPartCard({
                 aria-label="Raw CAS payload"
                 className={cn(
                   expandedHeight ? 'max-h-[30rem]' : 'max-h-60',
-                  'overflow-auto overscroll-contain whitespace-pre-wrap break-words p-2.5 font-mono text-[11px] leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-ring'
+                  'overflow-auto overscroll-contain whitespace-pre-wrap break-words p-2.5 font-mono text-[11px] leading-relaxed text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
                 )}
                 role="region"
                 tabIndex={0}
@@ -330,7 +330,7 @@ function ProjectionPartCard({
             aria-label="Block payload"
             className={cn(
               expandedHeight ? 'max-h-[30rem]' : 'max-h-60',
-              'overflow-auto overscroll-contain whitespace-pre-wrap break-words p-2.5 font-mono text-[11px] leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-ring'
+              'overflow-auto overscroll-contain whitespace-pre-wrap break-words p-2.5 font-mono text-[11px] leading-relaxed text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
             )}
             role="region"
             tabIndex={0}

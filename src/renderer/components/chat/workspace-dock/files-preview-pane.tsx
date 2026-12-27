@@ -1,4 +1,4 @@
-import { Button, IconTooltipButton, Skeleton } from '@mico/ui'
+import { Button, IconSwap, IconTooltipButton, Skeleton } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
 import {
   AlertTriangleIcon,
@@ -93,7 +93,7 @@ function FilesPreviewPane({
     readyPreview !== null && (readyPreview.redactedSecretsCount > 0 || readyPreview.truncated)
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-primary">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border-hairline px-2">
         {showBackButton ? (
           <IconTooltipButton
@@ -166,14 +166,15 @@ function FilesPreviewPane({
           />
 
           <IconTooltipButton
-            className="size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none"
+            className="size-6 rounded-md text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
             disabled={!canCopyContent}
             icon={
-              isContentCopied ? (
-                <CheckIcon aria-hidden="true" className="size-3 text-success" />
-              ) : (
-                <CopyIcon aria-hidden="true" className="size-3" />
-              )
+              <IconSwap
+                className="size-3"
+                from={<CopyIcon aria-hidden="true" className="size-3" />}
+                state={isContentCopied ? 'to' : 'from'}
+                to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+              />
             }
             ink={false}
             label={isContentCopied ? 'Copied file content' : 'Copy file content'}
@@ -236,7 +237,7 @@ function FilesPreviewPane({
       ) : activePreviewState.data.isBinary ? (
         <div
           aria-label={`File preview for ${activePreviewState.data.path}`}
-          className="flex min-h-0 flex-1 flex-col items-center justify-center bg-code-body px-6 py-10 text-center focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex min-h-0 flex-1 flex-col items-center justify-center bg-code-body px-6 py-10 text-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           role="region"
           tabIndex={0}
         >

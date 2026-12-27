@@ -448,4 +448,40 @@ describe('CodeModeTrace', () => {
     expect(getCodeModeRun('tc-lru-2')).toBeDefined()
     expect(getCodeModeRun(`tc-lru-${MAX_CODE_MODE_RUNS + 1}`)).toBeDefined()
   })
+
+  it('user expands a Code Mode trace when execution fails, then semantic data-state, single-boundary program view, and height toggle apply', () => {
+    const { container } = render(
+      <CodeModeTrace
+        isActive={false}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'run-code-grid-check',
+          toolName: 'RunCode',
+          state: 'output-error',
+          input: { code: 'throw new Error("boom")' },
+          errorText: 'Error: boom'
+        }}
+        sessionId="session-1"
+      />
+    )
+
+    const root = container.querySelector('section[data-code-mode-state="failed"]')
+    expect(root).toHaveAttribute('data-state', 'failed')
+    expect(root?.querySelector('.agent-activity__state')).toHaveTextContent('Failed')
+
+    // Single outer detail boundary even with Program code expanded.
+    const codeToggle = screen.getByRole('button', { name: /Program code/i })
+    fireEvent.click(codeToggle)
+    expect(container.querySelectorAll('.tool-trace__detail')).toHaveLength(1)
+
+    const viewport = screen.getByRole('region', { name: 'Code Mode execution' })
+    expect(viewport).not.toHaveAttribute('data-expanded', 'true')
+    const expandButton = screen.getByRole('button', { name: 'Expand output' })
+    fireEvent.click(expandButton)
+    expect(viewport).toHaveAttribute('data-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Collapse output' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+  })
 })

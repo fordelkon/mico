@@ -11,6 +11,7 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  IconSwap,
   IconTooltipButton
 } from '@mico/ui'
 import { CheckIcon, ChevronDownIcon, CopyIcon } from 'lucide-react'
@@ -244,13 +245,14 @@ function McpPayloadSection({
           {title}
         </p>
         <IconTooltipButton
-          className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+          className="size-5 rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
           icon={
-            copied ? (
-              <CheckIcon aria-hidden="true" className="size-3 text-success" />
-            ) : (
-              <CopyIcon aria-hidden="true" className="size-3" />
-            )
+            <IconSwap
+              className="size-3"
+              from={<CopyIcon aria-hidden="true" className="size-3" />}
+              state={copied ? 'to' : 'from'}
+              to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+            />
           }
           ink={false}
           label={copyLabel}

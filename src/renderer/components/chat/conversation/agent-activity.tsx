@@ -106,6 +106,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
   // never causes a jarring 200-600px upward collapse jump; historical loaded
   // timelines mount settled and start auto-folded cleanly.
   const [keepDetailsOpen, setKeepDetailsOpen] = React.useState(() => isLive)
+  const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
   const timelineId = React.useId()
   const segments = React.useMemo(() => toTimelineSegments(parts), [parts])
   const tools = React.useMemo(
@@ -198,8 +199,12 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
           aria-expanded={keepDetailsOpen}
           aria-label={label}
           className="agent-activity__trigger hover:text-text-primary"
+          data-animate-disclosure={animateDisclosure}
           ink={false}
-          onClick={() => setKeepDetailsOpen(!keepDetailsOpen)}
+          onClick={(event) => {
+            setAnimateDisclosure(event.detail > 0)
+            setKeepDetailsOpen(!keepDetailsOpen)
+          }}
           size="sm"
           variant="ghost"
         >
@@ -219,8 +224,8 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
             aria-hidden="true"
             className={
               keepDetailsOpen
-                ? 'size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-180 ease-ui-out motion-reduce:transition-none'
-                : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-180 ease-ui-out motion-reduce:transition-none'
+                ? 'agent-activity__fold-chevron size-3.5 shrink-0 rotate-180 text-text-tertiary transition-transform duration-180 ease-ui-out motion-reduce:transition-none'
+                : 'agent-activity__fold-chevron size-3.5 shrink-0 text-text-tertiary transition-transform duration-180 ease-ui-out motion-reduce:transition-none'
             }
           />
         </Button>

@@ -114,7 +114,7 @@ function ChangesTab({
 
   return (
     <Tabs
-      className="flex min-h-0 flex-1 flex-col gap-0 bg-surface-primary"
+      className="flex min-h-0 flex-1 flex-col gap-0"
       ink={false}
       onValueChange={handleScopeChange}
       value={scope}

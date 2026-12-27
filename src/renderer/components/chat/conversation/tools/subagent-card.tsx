@@ -497,7 +497,7 @@ const SubagentCard = React.memo(function SubagentCard({
       <Paper
         className={cn(
           'rounded-xl border border-border-subtle px-3 py-2 text-xs text-foreground [--ll-paper:var(--surface-primary)]',
-          'has-[[data-run-state=waiting_approval]]:border-warning/45 has-[[data-run-state=waiting_approval]]:bg-warning-surface/35'
+          'has-[[data-run-state=waiting_approval]]:border-warning/45 has-[[data-run-state=waiting_approval]]:[--ll-stock:color-mix(in_oklab,var(--warning)_10%,var(--surface-primary))]'
         )}
         ink={false}
         radius={12}

@@ -1,4 +1,4 @@
-import { Button, IconTooltipButton, Skeleton, Spinner } from '@mico/ui'
+import { Button, IconSwap, IconTooltipButton, Skeleton, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import type {
   WorkspaceGitChange,
@@ -67,15 +67,17 @@ function CopyPathButton({ path }: { readonly path: string }): React.JSX.Element 
   return (
     <IconTooltipButton
       className={cn(
-        'size-6 rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary motion-reduce:transition-none',
+        'size-6 rounded-md text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100',
         copied && 'opacity-100'
       )}
+      data-copied={copied ? 'true' : undefined}
       icon={
-        copied ? (
-          <CheckIcon aria-hidden="true" className="size-3 text-success" />
-        ) : (
-          <CopyIcon aria-hidden="true" className="size-3" />
-        )
+        <IconSwap
+          className="size-3"
+          from={<CopyIcon aria-hidden="true" className="size-3" />}
+          state={copied ? 'to' : 'from'}
+          to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+        />
       }
       ink={false}
       label={copied ? `Copied path: ${path}` : `Copy path: ${path}`}
@@ -149,7 +151,7 @@ function ChatEditedFileRow({
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 motion-reduce:transition-none">
+        <div className="flex shrink-0 items-center gap-1.5">
           {file.editCount > 1 ? (
             <span
               className="font-mono text-[11px] text-text-tertiary tabular-nums"
@@ -176,7 +178,7 @@ function ChatEditedFileRow({
         </div>
 
         <div
-          className="pointer-events-none absolute inset-y-0 right-2 flex items-center gap-0.5 pl-3 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 motion-reduce:transition-none"
+          className="flex shrink-0 items-center gap-0.5 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-copied=true]]:opacity-100 motion-reduce:transition-none"
           data-row-actions="overlay"
         >
           {projectId && onSelectFile ? (
@@ -202,7 +204,7 @@ function ChatEditedFileRow({
               aria-label={`File diff for ${displayPath}`}
               aria-live="off"
               className={cn(
-                'max-h-80 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-ring',
+                'max-h-80 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                 wrapLines &&
                   '[&_pre]:w-full [&_pre]:min-w-0 [&_[data-kind]]:whitespace-pre-wrap [&_[data-kind]]:break-words'
               )}
@@ -328,7 +330,7 @@ function GitChangedFileRow({
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 motion-reduce:transition-none">
+        <div className="flex shrink-0 items-center gap-1.5">
           {diffStats && (diffStats.added > 0 || diffStats.removed > 0) ? (
             <span
               aria-label={`${diffStats.added} additions, ${diffStats.removed} deletions`}
@@ -360,7 +362,7 @@ function GitChangedFileRow({
         </div>
 
         <div
-          className="pointer-events-none absolute inset-y-0 right-2 flex items-center gap-0.5 pl-3 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 motion-reduce:transition-none"
+          className="flex shrink-0 items-center gap-0.5 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-copied=true]]:opacity-100 motion-reduce:transition-none"
           data-row-actions="overlay"
         >
           {canOpenInFiles && onSelectFile ? (

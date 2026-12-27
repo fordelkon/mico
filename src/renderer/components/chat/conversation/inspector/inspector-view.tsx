@@ -343,7 +343,7 @@ function ContextProjectionInspector({
           <div
             ref={assemblyScrollRef}
             aria-label="Assembled context blocks"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             role="region"
             tabIndex={0}
           >
@@ -367,7 +367,7 @@ function ContextProjectionInspector({
         <TabsContent
           ref={pipelineScrollRef}
           aria-label="Pipeline telemetry"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           role="region"
           tabIndex={0}
           value="pipeline"
@@ -382,7 +382,7 @@ function ContextProjectionInspector({
         <TabsContent
           ref={toolsScrollRef}
           aria-label="Declared tool schemas"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           role="region"
           tabIndex={0}
           value="tools"

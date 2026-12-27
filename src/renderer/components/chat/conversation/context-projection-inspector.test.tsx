@@ -738,4 +738,57 @@ describe('ContextProjectionWorkbench', () => {
     )
     expect(screen.getByRole('button', { name: 'Compact now' })).toBeDisabled()
   })
+
+  it('user navigates the step trajectory sparkline when pressing keyboard arrows, then roving tabindex moves selection and focus', async () => {
+    const user = userEvent.setup()
+    const step1 = createStepSummary({ stepIndex: 1, estimatedInputTokens: 900 })
+    const step2 = createStepSummary({
+      stepIndex: 2,
+      estimatedInputTokens: 1_500,
+      shortenedToolResults: 1
+    })
+    const step3 = createStepSummary({ stepIndex: 3, estimatedInputTokens: 2_100 })
+    const contextProjections = vi
+      .fn<(sessionId: string) => Promise<SessionContextProjections>>()
+      .mockResolvedValue({
+        sessionId: '00000000-0000-4000-8000-000000000001',
+        diagnostics: createSessionDiagnostics(),
+        steps: [step3, step2, step1]
+      })
+    const contextProjectionDetail = vi.fn<
+      (input: ContextProjectionDetailRequest) => Promise<ContextProjectionSnapshot | null>
+    >(async ({ stepIndex }) => createProjectionSnapshot({ stepIndex }))
+
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { sessions: { contextProjections, contextProjectionDetail } }
+    })
+
+    render(<ContextProjectionWorkbench embedded sessionId="session-1" />)
+    expect(await screen.findByText('Message 1 / Step 3')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Toggle step trajectory' }))
+    expect(screen.getByText('Compressed')).toBeVisible()
+
+    const listbox = screen.getByRole('listbox', { name: 'Step token trajectory' })
+    const options = within(listbox).getAllByRole('option')
+    expect(options).toHaveLength(3)
+    expect(options[0]).toHaveAttribute('tabindex', '-1')
+    expect(options[1]).toHaveAttribute('tabindex', '-1')
+    expect(options[2]).toHaveAttribute('tabindex', '0')
+
+    options[2].focus()
+    await user.keyboard('{ArrowLeft}')
+    expect(options[1]).toHaveFocus()
+    expect(options[1]).toHaveAttribute('tabindex', '0')
+    expect(options[2]).toHaveAttribute('tabindex', '-1')
+
+    await user.keyboard('{Home}')
+    expect(options[0]).toHaveFocus()
+    expect(options[0]).toHaveAttribute('tabindex', '0')
+
+    await user.keyboard('{End}')
+    expect(options[2]).toHaveFocus()
+    expect(options[2]).toHaveAttribute('tabindex', '0')
+  })
 })

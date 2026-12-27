@@ -10,6 +10,7 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  IconTooltipButton,
   Spinner
 } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
@@ -23,6 +24,8 @@ import {
   Code2Icon,
   DatabaseIcon,
   FilePenLineIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   RefreshCwIcon,
   ShieldAlertIcon
 } from 'lucide-react'
@@ -33,8 +36,8 @@ import {
   type DecodedCodeModeInnerCall,
   isCodeModeExemptFromFold,
   isCodeModeTool,
-  resolveCodeModeTrace,
-  type ResolvedCodeModeTrace
+  type ResolvedCodeModeTrace,
+  resolveCodeModeTrace
 } from './code-mode-trace-decoder'
 import { decodeToolOutputText } from './json-decode'
 import { ToolCodePreview } from './tool-code-preview'
@@ -245,8 +248,8 @@ function CodeProgramPreviewSection({
           </button>
         </CollapsibleTrigger>
       </div>
-      <CollapsibleContent className="border-t border-border-hairline p-2" ink={false}>
-        <ToolCodePreview content={code} label="Code Mode program" language="ts" />
+      <CollapsibleContent className="border-t border-border-hairline p-0" ink={false}>
+        <ToolCodePreview bare content={code} label="Code Mode program" language="ts" />
       </CollapsibleContent>
     </Collapsible>
   )
@@ -362,7 +365,7 @@ function SpillArtifactBar({
               </div>
               <pre
                 aria-label="Full CAS output"
-                className="m-0 max-h-72 overflow-auto overscroll-contain p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="m-0 overflow-x-auto overscroll-x-contain p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 role="region"
                 tabIndex={0}
               >
@@ -393,7 +396,7 @@ function OutputSection({
         </p>
         <pre
           aria-label="Code Mode error"
-          className="m-0 max-h-64 overflow-auto p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-destructive focus-visible:outline-2 focus-visible:outline-ring"
+          className="m-0 overflow-x-auto overscroll-x-contain p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-destructive focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           role="log"
           tabIndex={0}
         >
@@ -417,7 +420,7 @@ function OutputSection({
           </p>
           <pre
             aria-label="Code Mode console output"
-            className="m-0 max-h-56 overflow-auto bg-code-body p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="m-0 overflow-x-auto overscroll-x-contain bg-code-body p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             role="log"
             tabIndex={0}
           >
@@ -430,7 +433,7 @@ function OutputSection({
           </p>
           <pre
             aria-label="Code Mode return value"
-            className="m-0 max-h-56 overflow-auto bg-code-body p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="m-0 overflow-x-auto overscroll-x-contain bg-code-body p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             role="log"
             tabIndex={0}
           >
@@ -451,7 +454,7 @@ function OutputSection({
       </p>
       <pre
         aria-label="Code Mode output"
-        className="m-0 max-h-64 overflow-auto bg-code-body p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className="m-0 overflow-x-auto overscroll-x-contain bg-code-body p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="log"
         tabIndex={0}
       >
@@ -629,6 +632,7 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
   const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null)
   const [hasOpened, setHasOpened] = React.useState(false)
   const [animateDisclosure, setAnimateDisclosure] = React.useState(false)
+  const [expandedHeight, setExpandedHeight] = React.useState(false)
 
   const liveRun = useCodeModeRun(part.toolCallId)
   const baseActivityState = getToolActivityState(part, isActive)
@@ -685,6 +689,11 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
   const mutatedText = resolved.mutatedWorkspace ? 'Modified files' : null
   const failureHeadline = isFailed ? firstErrorLine(resolved.errorText ?? part.errorText) : null
 
+  const summaryText = [callsText, epochText].filter(Boolean).join(' · ')
+  const hasMeta = Boolean(tokensSavedText || mutatedText)
+  const hasSummaryBadges = Boolean(tokensSavedText || epochText || mutatedText)
+  const heightToggleLabel = expandedHeight ? 'Collapse output' : 'Expand output'
+
   const accessibleName = [
     'Code Mode',
     callsText,
@@ -701,47 +710,24 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
     <>
       <ToolNode state={nodeState} toolName={part.toolName} />
       <span className="agent-activity__action">Code Mode</span>
-      {callsText ? (
-        <span className="shrink-0 text-xs tabular-nums text-text-tertiary">{callsText}</span>
+      {summaryText ? (
+        <span className="agent-activity__summary tabular-nums" title={summaryText}>
+          {summaryText}
+        </span>
       ) : null}
-      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
-        {tokensSavedText ? (
-          <Badge
-            className="h-4.5 px-1.5 text-[10px] tabular-nums"
-            ink={false}
-            size="sm"
-            variant="success"
-          >
-            {tokensSavedText}
-          </Badge>
-        ) : null}
-        {epochText ? (
-          <Badge
-            className="h-4.5 px-1.5 text-[10px] tabular-nums"
-            ink={false}
-            size="sm"
-            title={`Replayed across ${resolved.epochs} epochs`}
-            variant="secondary"
-          >
-            <RefreshCwIcon aria-hidden="true" className="size-2.5" />
-            <span>{epochText}</span>
-          </Badge>
-        ) : null}
-        {mutatedText ? (
-          <Badge
-            className="h-4.5 px-1.5 text-[10px]"
-            ink={false}
-            size="sm"
-            title="Workspace files were modified during execution"
-            variant="warning"
-          >
-            <FilePenLineIcon aria-hidden="true" className="size-2.5" />
-            <span>{mutatedText}</span>
-          </Badge>
-        ) : null}
-      </span>
+      {hasMeta ? (
+        <span
+          className="agent-activity__meta tabular-nums"
+          title={[tokensSavedText, mutatedText].filter(Boolean).join(' · ')}
+        >
+          {tokensSavedText ? (
+            <span className="min-w-0 truncate text-success">{tokensSavedText}</span>
+          ) : null}
+          {mutatedText ? <span className="shrink-0 text-warning">{mutatedText}</span> : null}
+        </span>
+      ) : null}
       {stateWord ? (
-        <span className="shrink-0 text-[11px] text-text-secondary" data-state={activityState}>
+        <span className="agent-activity__state" data-state={activityState}>
           {stateWord}
         </span>
       ) : null}
@@ -759,6 +745,7 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
       data-animate-disclosure={animateDisclosure}
       data-code-mode-state={activityState}
       data-open={isExpanded}
+      data-state={activityState}
     >
       {hasPanel ? (
         <Button
@@ -806,9 +793,71 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
           >
             {(hasOpened || isExpanded) && (
               <div className="tool-trace__detail">
+                <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-code-header px-3 py-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {hasSummaryBadges ? (
+                      <>
+                        {tokensSavedText ? (
+                          <Badge
+                            className="h-4.5 px-1.5 text-[10px] tabular-nums"
+                            ink={false}
+                            size="sm"
+                            variant="success"
+                          >
+                            {tokensSavedText}
+                          </Badge>
+                        ) : null}
+                        {epochText ? (
+                          <Badge
+                            className="h-4.5 px-1.5 text-[10px] tabular-nums"
+                            ink={false}
+                            size="sm"
+                            title={`Replayed across ${resolved.epochs} epochs`}
+                            variant="secondary"
+                          >
+                            <RefreshCwIcon aria-hidden="true" className="size-2.5" />
+                            <span>{epochText}</span>
+                          </Badge>
+                        ) : null}
+                        {mutatedText ? (
+                          <Badge
+                            className="h-4.5 px-1.5 text-[10px]"
+                            ink={false}
+                            size="sm"
+                            title="Workspace files were modified during execution"
+                            variant="warning"
+                          >
+                            <FilePenLineIcon aria-hidden="true" className="size-2.5" />
+                            <span>{mutatedText}</span>
+                          </Badge>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="text-[11px] font-medium text-text-tertiary">Execution</span>
+                    )}
+                  </div>
+                  <IconTooltipButton
+                    aria-pressed={expandedHeight}
+                    className="-my-0.5 -mr-1 shrink-0 rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+                    icon={
+                      expandedHeight ? (
+                        <Minimize2Icon aria-hidden="true" className="size-3.5" />
+                      ) : (
+                        <Maximize2Icon aria-hidden="true" className="size-3.5" />
+                      )
+                    }
+                    ink={false}
+                    label={heightToggleLabel}
+                    size="icon-xs"
+                    tooltip={heightToggleLabel}
+                    type="button"
+                    onClick={() => setExpandedHeight((current) => !current)}
+                  />
+                </div>
                 <div
                   aria-label="Code Mode execution"
-                  className="tool-trace__content overflow-y-auto wrap-anywhere text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  className="agent-activity__terminal-viewport wrap-anywhere text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  data-expanded={expandedHeight ? 'true' : undefined}
                   role="region"
                   tabIndex={0}
                 >
@@ -816,6 +865,7 @@ const CodeModeTrace = React.memo(function CodeModeTrace({
                     part={part}
                     presentation={presentation}
                     sessionId={sessionId}
+                    showSummaryBadges={false}
                     state={activityState}
                   />
                 </div>

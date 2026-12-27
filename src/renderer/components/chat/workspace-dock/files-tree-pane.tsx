@@ -104,7 +104,7 @@ function FilesTreePane({
   onFocusTreePath
 }: FilesTreePaneProps): React.JSX.Element {
   return (
-    <div className={cn('flex min-h-0 flex-col bg-surface-primary', className)}>
+    <div className={cn('flex min-h-0 flex-col', className)}>
       <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border-hairline px-2.5">
         <div className="relative min-w-0 flex-1">
           <SearchIcon
@@ -176,7 +176,7 @@ function FilesTreePane({
 
       <div
         aria-label="Workspace file tree"
-        className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+        className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="region"
         tabIndex={0}
       >

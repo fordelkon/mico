@@ -1,4 +1,3 @@
-import * as React from 'react'
 import {
   Button,
   Dialog,
@@ -17,10 +16,12 @@ import {
   TabsTrigger,
   Textarea
 } from '@mico/ui'
-import { GitBranchIcon, CheckIcon, PlusIcon } from 'lucide-react'
-import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session-actions'
+import { cn } from '@mico/ui/lib/utils'
 import { desktopApi } from '@renderer/api'
 import { cleanIpcMessage } from '@renderer/components/settings/ipc-error'
+import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session-actions'
+import { CheckIcon, GitBranchIcon, PlusIcon } from 'lucide-react'
+import * as React from 'react'
 import { runSessionResearch, useSessionResearch } from './session-research'
 import { ToolRecovery } from './tool-recovery'
 
@@ -33,6 +34,21 @@ type ControlsProps = {
 const row = 'flex items-center gap-3 border-b border-border-hairline py-3 last:border-0'
 const hint = 'text-xs leading-relaxed text-text-secondary'
 const inline = 'flex flex-wrap items-center gap-2'
+
+function goalStatusTone(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'text-brand'
+    case 'paused':
+      return 'text-warning'
+    case 'completed':
+      return 'text-success'
+    case 'failed':
+      return 'text-destructive'
+    default:
+      return 'text-text-tertiary'
+  }
+}
 
 function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false)
@@ -175,6 +191,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
     >
       <DialogTrigger asChild>
         <IconTooltipButton
+          className="size-7 rounded-[7px] text-text-secondary hover:bg-surface-hover hover:text-text-primary"
           icon={
             runningGoal ? (
               <Spinner aria-hidden="true" className="size-3.5" />
@@ -193,7 +210,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
           }
           tooltipDisabled={open}
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
         />
       </DialogTrigger>
       <DialogContent className="top-[clamp(1.5rem,calc(50dvh-13rem),28dvh)] flex max-h-[min(34rem,calc(100dvh-3rem),calc(50dvh+11.5rem))] min-h-0 translate-y-0 flex-col gap-4 [--dialog-p:1.5rem] sm:max-w-xl">
@@ -207,6 +224,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
           <div role="alert" className={inline}>
             <p className="flex-1 text-sm text-destructive wrap-anywhere">{error}</p>
             <Button
+              ink={false}
               size="xs"
               variant="outline"
               disabled={!!pending}
@@ -251,6 +269,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                 {!pending && (
                   <Button
                     disabled={stopping}
+                    ink={false}
                     size="xs"
                     variant="ghost"
                     onClick={() => void send({ action: 'read', sessionId })}
@@ -258,10 +277,11 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                     Refresh
                   </Button>
                 )}
-                <Button size="xs" variant="ghost" onClick={() => setOpen(false)}>
+                <Button ink={false} size="xs" variant="ghost" onClick={() => setOpen(false)}>
                   Hide
                 </Button>
                 <Button
+                  ink={false}
                   size="xs"
                   variant="outline"
                   disabled={stopping}
@@ -283,6 +303,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                 <div className="my-3 flex gap-2">
                   <Input
                     aria-label="Branch name"
+                    ink={false}
                     maxLength={80}
                     placeholder="Branch name"
                     value={name}
@@ -291,6 +312,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                   <Button
                     aria-describedby={branchHintId}
                     disabled={disabled || !name.trim() || !current?.head}
+                    ink={false}
                     size="sm"
                     onClick={() => {
                       if (current?.head)
@@ -311,6 +333,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                       </span>
                     ) : (
                       <Button
+                        ink={false}
                         size="xs"
                         variant="outline"
                         disabled={disabled}
@@ -326,6 +349,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                 <h3 className="mb-2 font-medium">Active constraints</h3>
                 <Textarea
                   aria-label="Constraint"
+                  ink={false}
                   placeholder="Add guidance for this branch"
                   maxLength={4096}
                   value={editing.content}
@@ -333,11 +357,17 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                 />
                 <div className="mt-2 flex justify-end gap-2">
                   {editing.id && (
-                    <Button size="xs" variant="ghost" onClick={() => setEditing({ content: '' })}>
+                    <Button
+                      ink={false}
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setEditing({ content: '' })}
+                    >
                       Cancel
                     </Button>
                   )}
                   <Button
+                    ink={false}
                     size="xs"
                     disabled={disabled || !editing.content.trim()}
                     onClick={() =>
@@ -363,6 +393,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                     </p>
                     <Button
                       disabled={disabled}
+                      ink={false}
                       size="xs"
                       variant="ghost"
                       onClick={() => setEditing(item)}
@@ -401,6 +432,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                 <div className="my-3 space-y-2">
                   <Textarea
                     aria-label="Research prompt"
+                    ink={false}
                     placeholder="What should the agent investigate?"
                     value={prompt}
                     maxLength={4096}
@@ -409,12 +441,14 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                   <div className="flex gap-2">
                     <Input
                       aria-label="Required report text"
+                      ink={false}
                       placeholder="Required text in the answer"
                       value={check}
                       maxLength={160}
                       onChange={(e) => setCheck(e.target.value)}
                     />
                     <Button
+                      ink={false}
                       size="sm"
                       disabled={disabled || !prompt.trim() || !check.trim()}
                       onClick={() => void send({ ...branch, action: 'goal', prompt, check })}
@@ -427,7 +461,13 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                   <div className="space-y-2 border-t border-border-hairline py-3" key={goal.id}>
                     <p className="whitespace-pre-wrap wrap-anywhere">{goal.prompt}</p>
                     <p className={hint + ' wrap-anywhere'}>Required text · {goal.check}</p>
-                    <p className={hint}>
+                    <p
+                      className={cn(
+                        hint,
+                        'tabular-nums first-letter:uppercase',
+                        goalStatusTone(goal.status)
+                      )}
+                    >
                       {goal.status.replaceAll('_', ' ')} · {goal.turns} of {goal.maxTurns} turns
                     </p>
                     {goal.error && (
@@ -438,6 +478,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                         {goal.status === 'active' && (
                           <>
                             <Button
+                              ink={false}
                               size="xs"
                               disabled={disabled}
                               onClick={() => void send({ ...branch, action: 'run', id: goal.id })}
@@ -445,6 +486,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                               Run once
                             </Button>
                             <Button
+                              ink={false}
                               size="xs"
                               variant="outline"
                               disabled={disabled}
@@ -462,6 +504,7 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                           </>
                         )}
                         <Button
+                          ink={false}
                           size="xs"
                           variant="outline"
                           disabled={disabled}
@@ -493,12 +536,16 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                 {snapshot.interrupted.map((item) => (
                   <div key={item.id} className={row}>
                     <div className="min-w-0 flex-1 wrap-anywhere">
-                      {item.toolName} · {new Date(item.requestedAt).toLocaleString()}
+                      {item.toolName} ·{' '}
+                      <span className="tabular-nums">
+                        {new Date(item.requestedAt).toLocaleString()}
+                      </span>
                       <p className={hint}>
                         Approval interrupted. Retry the turn to request a fresh review.
                       </p>
                     </div>
                     <Button
+                      ink={false}
                       size="xs"
                       disabled={disabled}
                       variant="outline"
@@ -527,7 +574,9 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
                       )}
                     </p>
                     <p className={hint + ' wrap-anywhere'}>{item.reason}</p>
-                    <time className={hint}>{new Date(item.createdAt).toLocaleString()}</time>
+                    <time className={cn(hint, 'tabular-nums')}>
+                      {new Date(item.createdAt).toLocaleString()}
+                    </time>
                   </div>
                 ))}
               </TabsContent>
@@ -538,4 +587,5 @@ function SessionControls({ sessionId, busy, onReload }: ControlsProps): React.JS
     </Dialog>
   )
 }
+
 export { SessionControls }

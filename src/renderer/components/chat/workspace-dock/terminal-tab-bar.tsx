@@ -112,7 +112,7 @@ function TerminalTabBar({
                   'mr-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs text-text-tertiary transition-opacity duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
                   isSelected
                     ? 'opacity-80 hover:opacity-100'
-                    : 'opacity-0 group-hover/term-tab:opacity-100'
+                    : '[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/term-tab:opacity-100 group-focus-within/term-tab:opacity-100 focus-visible:opacity-100'
                 )}
                 type="button"
                 onClick={() => onKillSession(session.id)}

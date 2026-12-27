@@ -1,4 +1,4 @@
-import { Button, Textarea } from '@mico/ui'
+import { Button, Paper, RadioGroup, RadioGroupItem, Textarea } from '@mico/ui'
 import { desktopApi } from '@renderer/api'
 import type { ToolRecoveryRequest, ToolRecoveryState } from '@shared/ipc/schemas/tool-recovery'
 import * as React from 'react'
@@ -47,11 +47,17 @@ function ToolRecovery({
   return (
     <section aria-label="Tool recovery" className="my-3 space-y-2 text-sm text-text-secondary">
       {tool && !error ? (
-        <>
-          <p className="font-medium text-text-primary wrap-anywhere">
+        <Paper
+          className="space-y-2.5 rounded-xl border-warning/35 p-3.5 text-sm text-text-secondary"
+          ink={false}
+          radius={12}
+          shadow="hair"
+          stock="slip"
+        >
+          <p className="font-medium text-text-primary tabular-nums wrap-anywhere">
             {tool.toolName} · Step {tool.stepIndex} · {tool.remaining} unresolved
           </p>
-          <p className="text-xs wrap-anywhere">
+          <p className="text-xs tabular-nums wrap-anywhere">
             {tool.startedAt !== null && <>{new Date(tool.startedAt).toLocaleString()} · </>}
             Call {tool.toolCallId}
           </p>
@@ -63,25 +69,40 @@ function ToolRecovery({
               </pre>
             </>
           )}
-          <fieldset className="flex flex-wrap gap-x-4 gap-y-1" disabled={busy}>
-            <legend className="mb-2">
+          <fieldset className="space-y-2" disabled={busy}>
+            <legend className="mb-2 text-xs leading-relaxed text-text-secondary">
               Check the workspace or terminal first. Only record an outcome you verified.
             </legend>
-            {choices.map(({ value, label }) => (
-              <label key={value} className="flex items-center gap-1.5">
-                <input
-                  type="radio"
-                  name={outcomeGroup}
-                  checked={outcome === value}
-                  onChange={() => setOutcome(value)}
-                />
-                {label}
-              </label>
-            ))}
+            <RadioGroup
+              aria-label="Verified tool outcome"
+              className="flex flex-wrap gap-x-4 gap-y-2"
+              disabled={busy}
+              orientation="horizontal"
+              value={outcome ?? ''}
+              onValueChange={(value) => {
+                const matched = choices.find((choice) => choice.value === value)
+                if (matched) setOutcome(matched.value)
+              }}
+            >
+              {choices.map(({ value, label }) => {
+                const itemId = `${outcomeGroup}-${value}`
+                return (
+                  <label
+                    className="inline-flex cursor-pointer items-center gap-2 text-sm text-text-primary has-disabled:cursor-not-allowed has-disabled:opacity-50"
+                    htmlFor={itemId}
+                    key={value}
+                  >
+                    <RadioGroupItem id={itemId} ink={false} value={value} />
+                    <span>{label}</span>
+                  </label>
+                )
+              })}
+            </RadioGroup>
           </fieldset>
           <Textarea
             aria-label="Verification notes"
             disabled={busy}
+            ink={false}
             maxLength={1000}
             onChange={(event) => setNote(event.target.value)}
             placeholder="Describe what you verified. Leave out secrets."
@@ -94,9 +115,10 @@ function ToolRecovery({
           </p>
           <div className="flex gap-2">
             <Button
-              type="button"
-              size="sm"
               disabled={busy || !outcome || !note.trim()}
+              ink={false}
+              size="sm"
+              type="button"
               onClick={() => {
                 if (!outcome || !note.trim()) return
                 void review({
@@ -113,22 +135,24 @@ function ToolRecovery({
               Confirm outcome
             </Button>
             <Button
-              type="button"
-              size="sm"
-              variant="ghost"
               disabled={busy}
+              ink={false}
+              size="sm"
+              type="button"
+              variant="ghost"
               onClick={() => setTool(null)}
             >
               Cancel
             </Button>
           </div>
-        </>
+        </Paper>
       ) : (
         <Button
-          type="button"
-          size="sm"
-          variant="outline"
           disabled={busy}
+          ink={false}
+          size="sm"
+          type="button"
+          variant="outline"
           onClick={() => void review({ action: 'review', sessionId })}
         >
           Review tool outcome

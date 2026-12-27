@@ -243,7 +243,7 @@ function RunsTab({
 
       <div
         aria-label="Session activity runs"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="region"
         tabIndex={0}
       >

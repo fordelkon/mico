@@ -16,6 +16,7 @@ import type { ChatAPI } from '@shared/ipc/contracts'
 import {
   ArrowUpRightIcon,
   BotIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   PlugIcon,
   ShieldAlertIcon,
@@ -111,7 +112,9 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
   const [draftText, setDraftText] = React.useState('')
   const [editError, setEditError] = React.useState<string | null>(null)
   const [feedback, setFeedback] = React.useState('')
+  const [detailsOverflowing, setDetailsOverflowing] = React.useState(false)
   const card = React.useRef<HTMLElement>(null)
+  const detailsRef = React.useRef<HTMLDivElement>(null)
 
   const pending = isActive && permission.state === 'pending'
   const editing = editingApprovalId === permission.approvalId
@@ -152,6 +155,36 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         .join(' · ')
     : undefined
   const classifierRationale = permission.classifierVerdict?.rationale?.trim() || undefined
+
+  React.useLayoutEffect(() => {
+    const node = detailsRef.current
+    if (!node || !pending) {
+      setDetailsOverflowing(false)
+      return
+    }
+    const measure = (): void => {
+      setDetailsOverflowing(
+        node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1
+      )
+    }
+    measure()
+    const Observer = globalThis.ResizeObserver
+    if (!Observer) return
+    const observer = new Observer(measure)
+    observer.observe(node)
+    for (const child of node.children) {
+      observer.observe(child)
+    }
+    return () => observer.disconnect()
+  }, [
+    classifierRationale,
+    commandScope,
+    draftText,
+    editing,
+    pending,
+    permission.approvalId,
+    permission.reason
+  ])
 
   const submitResponse = React.useCallback(
     async (response: PermissionResponse): Promise<void> => {
@@ -441,16 +474,14 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
                   )}
                 </span>
               )}
-              {containment && (
-                <Badge
-                  className="shrink-0 font-medium"
-                  ink={false}
-                  size="sm"
-                  variant={isolated ? 'secondary' : 'warning'}
-                >
-                  {isolated ? 'Sandboxed' : 'Unsandboxed'}
-                </Badge>
-              )}
+              {containment &&
+                (isolated ? (
+                  <span className="shrink-0 text-xs text-text-tertiary">Sandboxed</span>
+                ) : (
+                  <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="warning">
+                    Unsandboxed
+                  </Badge>
+                ))}
               {isDangerous && (
                 <Badge className="shrink-0 font-medium" ink={false} size="sm" variant="destructive">
                   High risk
@@ -461,10 +492,11 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
         </div>
       </div>
       <div
+        ref={detailsRef}
         aria-label="Approval details"
-        className="max-h-[min(18rem,32vh)] space-y-2 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+        className="max-h-[min(18rem,32vh)] space-y-2 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="region"
-        tabIndex={0}
+        tabIndex={detailsOverflowing ? 0 : undefined}
       >
         {commandScope && (
           <p className="text-xs font-medium text-text-secondary wrap-anywhere">{commandScope}</p>
@@ -513,10 +545,12 @@ const ToolPermissionCard = React.memo(function ToolPermissionCard({
             <p className="min-w-0 flex-1 wrap-anywhere">{persistentBannerLabel}</p>
           )}
           <details className="group ml-auto open:w-full">
-            <summary className="w-fit cursor-pointer">
-              <span className="ml-auto hover:text-text-primary group-open:text-text-primary">
-                {feedback ? 'Edit denial note' : 'Add denial note'}
-              </span>
+            <summary className="inline-flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring group-open:text-text-primary motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3 shrink-0 text-text-tertiary transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+              />
+              <span>{feedback ? 'Edit denial note' : 'Add denial note'}</span>
             </summary>
             <Textarea
               aria-label="Reason for denying"

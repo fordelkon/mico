@@ -4,7 +4,7 @@ import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit
 } from '@mico/protocol'
-import { Button } from '@mico/ui'
+import { Button, IconTooltipButton, Paper } from '@mico/ui'
 import { getDesktopApi } from '@renderer/api'
 import { useProviderLibraryState } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
@@ -201,13 +201,19 @@ function ContextReport({
       aria-label="Context usage"
       className="mx-auto w-full max-w-(--chat-column-max-width,48rem) shrink-0 pb-3 text-xs leading-relaxed tabular-nums text-text-primary"
     >
-      <div className="w-full rounded-xl border border-border-subtle bg-surface-primary/85 px-4 py-3">
+      <Paper
+        className="w-full rounded-xl px-4 py-3"
+        ink={false}
+        radius={12}
+        shadow="hair"
+        stock="slip"
+      >
         <div className="flex items-center gap-2">
           <Button
             ink={false}
             type="button"
             aria-expanded={expanded}
-            className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-2 p-0 text-[13px] hover:bg-transparent"
+            className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-2 p-0 text-[13px] hover:bg-transparent active:scale-100"
             variant="ghost"
             onClick={() => setExpanded(!expanded)}
           >
@@ -238,20 +244,19 @@ function ContextReport({
               onClick={onOpenInspector}
             >
               <LayersIcon aria-hidden="true" className="size-3" />
-              Open workbench
+              Inspect context
             </Button>
           )}
-          <Button
+          <IconTooltipButton
+            className="size-6 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+            icon={<XIcon aria-hidden="true" className="size-3" />}
             ink={false}
-            aria-label="Close context"
-            className="size-6 text-text-tertiary"
-            type="button"
-            variant="ghost"
+            label="Close context"
             size="icon-xs"
+            tooltip="Close context"
+            type="button"
             onClick={onClose}
-          >
-            <XIcon aria-hidden="true" className="size-3" />
-          </Button>
+          />
         </div>
         {expanded && (
           <div className="mt-2.5 space-y-2.5">
@@ -350,7 +355,7 @@ function ContextReport({
             )}
           </div>
         )}
-      </div>
+      </Paper>
     </section>
   )
 }

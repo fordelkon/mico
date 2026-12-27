@@ -1,4 +1,4 @@
-import { Button, IconTooltipButton } from '@mico/ui'
+import { Button, IconSwap, IconTooltipButton } from '@mico/ui'
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -49,18 +49,19 @@ function CopyButton({
     <span className="inline-flex items-center">
       <Button
         aria-label={visibleLabel}
-        className="h-6 gap-1 px-1.5 text-[11px] text-text-secondary transition-colors motion-reduce:transition-none"
+        className="h-6 gap-1 px-1.5 text-[11px] text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-ui-out active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
         ink={false}
         size="xs"
         type="button"
         variant="ghost"
         onClick={handleCopy}
       >
-        {status === 'copied' ? (
-          <CheckIcon aria-hidden="true" className="size-3 text-success" />
-        ) : (
-          <CopyIcon aria-hidden="true" className="size-3" />
-        )}
+        <IconSwap
+          className="size-3"
+          from={<CopyIcon aria-hidden="true" className="size-3" />}
+          state={status === 'copied' ? 'to' : 'from'}
+          to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+        />
         <span>{visibleLabel}</span>
       </Button>
       <span aria-live="polite" className="sr-only">
@@ -116,13 +117,14 @@ function CopyIconButton({
   return (
     <span className="inline-flex items-center">
       <IconTooltipButton
-        className="size-6 rounded-md text-text-secondary hover:bg-surface-hover hover:text-foreground"
+        className="size-6 rounded-md text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-foreground active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
         icon={
-          status === 'copied' ? (
-            <CheckIcon aria-hidden="true" className="size-3 text-success" />
-          ) : (
-            <CopyIcon aria-hidden="true" className="size-3" />
-          )
+          <IconSwap
+            className="size-3"
+            from={<CopyIcon aria-hidden="true" className="size-3" />}
+            state={status === 'copied' ? 'to' : 'from'}
+            to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+          />
         }
         ink={false}
         label={resolvedTooltip}

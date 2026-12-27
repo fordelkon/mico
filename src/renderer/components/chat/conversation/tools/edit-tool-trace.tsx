@@ -1,4 +1,5 @@
-import { IconTooltipButton } from '@mico/ui'
+import { IconSwap, IconTooltipButton } from '@mico/ui'
+import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
@@ -114,13 +115,14 @@ const DiffPreview = React.memo(function DiffPreview({
               </span>
             )}
             <IconTooltipButton
-              className="size-5 rounded-lg text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+              className="size-5 rounded-lg text-text-tertiary transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
               icon={
-                copied ? (
-                  <CheckIcon aria-hidden="true" className="size-3 text-success" />
-                ) : (
-                  <CopyIcon aria-hidden="true" className="size-3" />
-                )
+                <IconSwap
+                  className="size-3"
+                  from={<CopyIcon aria-hidden="true" className="size-3" />}
+                  state={copied ? 'to' : 'from'}
+                  to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+                />
               }
               ink={false}
               label={copyLabel}
@@ -131,15 +133,21 @@ const DiffPreview = React.memo(function DiffPreview({
           </div>
         </div>
       ) : (
-        <div className="sticky top-1.5 right-1.5 z-10 float-right -mb-6 pr-1.5 pt-1 transition-opacity duration-150 ease-ui-out [@media(hover:hover)]:opacity-0 group-hover/diff:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
+        <div
+          className={cn(
+            'pointer-events-none sticky top-1.5 z-10 flex h-0 justify-end overflow-visible px-1.5 transition-opacity duration-150 ease-ui-out [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/diff:opacity-100 focus-within:opacity-100 motion-reduce:transition-none',
+            copied && 'opacity-100'
+          )}
+        >
           <IconTooltipButton
-            className="size-5 rounded-md bg-code-body/90 text-text-tertiary backdrop-blur-xs hover:bg-surface-hover hover:text-text-primary"
+            className="pointer-events-auto size-5 rounded-md border border-border-hairline bg-code-header text-text-tertiary shadow-hairline transition-[transform,scale,background-color,color] duration-150 ease-ui-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
             icon={
-              copied ? (
-                <CheckIcon aria-hidden="true" className="size-3 text-success" />
-              ) : (
-                <CopyIcon aria-hidden="true" className="size-3" />
-              )
+              <IconSwap
+                className="size-3"
+                from={<CopyIcon aria-hidden="true" className="size-3" />}
+                state={copied ? 'to' : 'from'}
+                to={<CheckIcon aria-hidden="true" className="size-3 text-success" />}
+              />
             }
             ink={false}
             label={copyLabel}
@@ -208,7 +216,7 @@ const EditToolTrace = React.memo(function EditToolTrace({
       <div
         aria-label="File diff"
         aria-live="off"
-        className="tool-trace__content overflow-auto"
+        className="tool-trace__content overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="log"
         tabIndex={0}
       >

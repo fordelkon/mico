@@ -111,11 +111,7 @@ function FilesTab({
   // Adaptive Split View (>= 600px): persistent 210px file tree + right code viewer.
   if (controller.isSplitLayout) {
     return (
-      <div
-        ref={rootRef}
-        className="flex min-h-0 flex-1 overflow-hidden bg-surface-primary"
-        data-layout="split"
-      >
+      <div ref={rootRef} className="flex min-h-0 flex-1 overflow-hidden" data-layout="split">
         {treePane('w-[210px] shrink-0 border-r border-border-hairline')}
         {previewPane(false)}
       </div>
@@ -124,11 +120,7 @@ function FilesTab({
 
   // Push Mode (< 600px): full-height Read Mode or Browse Mode.
   return (
-    <div
-      ref={rootRef}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-primary"
-      data-layout="push"
-    >
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col overflow-hidden" data-layout="push">
       {controller.normalizedSelectedPath !== null ? previewPane(true) : treePane('flex-1')}
     </div>
   )

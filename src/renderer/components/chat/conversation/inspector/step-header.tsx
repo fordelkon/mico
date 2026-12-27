@@ -126,7 +126,7 @@ function StepHeaderBar({
   return (
     <div
       className={cn(
-        'flex h-8 shrink-0 items-center justify-between gap-2 px-3',
+        'flex h-9 shrink-0 items-center justify-between gap-2 px-3',
         bordered && 'border-b border-border-hairline'
       )}
     >

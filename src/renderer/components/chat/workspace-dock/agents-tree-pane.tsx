@@ -101,7 +101,7 @@ function AgentsTreePane({
   ]
 
   return (
-    <div className={cn('flex min-h-0 flex-col overflow-hidden bg-surface-primary', className)}>
+    <div className={cn('flex min-h-0 flex-col overflow-hidden', className)}>
       <div className="flex shrink-0 items-center justify-between gap-1 border-b border-border-hairline px-2.5 py-2">
         <div
           aria-label="Filter subagents"

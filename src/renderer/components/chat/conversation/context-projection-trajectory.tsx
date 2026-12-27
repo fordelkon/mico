@@ -16,6 +16,7 @@ const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP
 const BAR_SLOT_WIDTH = 18
 const BAR_WIDTH = 12
 const MIN_CHART_WIDTH = 144
+const THRESHOLD_LABEL_GUTTER = 24
 
 interface StepNavigationResult {
   readonly orderedSteps: readonly ContextProjectionStepSummary[]
@@ -74,18 +75,28 @@ function StepTrajectorySparkline({
   onSelectStep: (step: ContextProjectionStepSummary) => void
 }): React.JSX.Element | null {
   const orderedSteps = React.useMemo(() => sortStepsChronologically(steps), [steps])
+  const barRefs = React.useRef<Map<string, SVGGElement | null>>(new Map())
   const currentIndex = orderedSteps.findIndex(
     (item) => item.runId === selectedStep.runId && item.stepIndex === selectedStep.stepIndex
   )
 
   if (orderedSteps.length === 0) return null
 
+  const focusableIndex = currentIndex >= 0 ? currentIndex : orderedSteps.length - 1
+  const focusAndSelect = (targetIndex: number): void => {
+    const target = orderedSteps[targetIndex]
+    if (!target) return
+    onSelectStep(target)
+    barRefs.current.get(toStepKey(target))?.focus()
+  }
+
   const fallbackPeak = orderedSteps.reduce((max, item) => {
     const total = getStepReportedInputTotal(item) ?? item.estimatedInputTokens ?? 0
     return Math.max(max, total)
   }, 1)
 
-  const chartWidth = Math.max(orderedSteps.length * BAR_SLOT_WIDTH + 8, MIN_CHART_WIDTH)
+  const plotRight = Math.max(orderedSteps.length * BAR_SLOT_WIDTH + 8, MIN_CHART_WIDTH)
+  const chartWidth = plotRight + THRESHOLD_LABEL_GUTTER
   const line75Y = PLOT_BOTTOM - 0.75 * PLOT_HEIGHT
   const line85Y = PLOT_BOTTOM - 0.85 * PLOT_HEIGHT
 
@@ -100,7 +111,7 @@ function StepTrajectorySparkline({
               : orderedSteps.length}
           </span>
         </div>
-        <div className="flex items-center gap-2.5 text-text-tertiary">
+        <div className="flex flex-wrap items-center gap-2.5 text-text-tertiary">
           <span className="inline-flex items-center gap-1">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-success/75" />
             <span>Cached</span>
@@ -108,6 +119,10 @@ function StepTrajectorySparkline({
           <span className="inline-flex items-center gap-1">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-brand/80" />
             <span>New</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-(--ll-tangerine)" />
+            <span>Compressed</span>
           </span>
         </div>
       </div>
@@ -128,7 +143,7 @@ function StepTrajectorySparkline({
             strokeDasharray="3 3"
             strokeWidth={1}
             x1={0}
-            x2={chartWidth}
+            x2={plotRight}
             y1={line75Y}
             y2={line75Y}
           />
@@ -138,7 +153,7 @@ function StepTrajectorySparkline({
             strokeDasharray="3 3"
             strokeWidth={1}
             x1={0}
-            x2={chartWidth}
+            x2={plotRight}
             y1={line85Y}
             y2={line85Y}
           />
@@ -147,10 +162,28 @@ function StepTrajectorySparkline({
             className="stroke-border-hairline"
             strokeWidth={1}
             x1={0}
-            x2={chartWidth}
+            x2={plotRight}
             y1={PLOT_BOTTOM}
             y2={PLOT_BOTTOM}
           />
+          <text
+            aria-hidden="true"
+            className="fill-warning/80 select-none font-mono text-[8px] tabular-nums"
+            textAnchor="end"
+            x={chartWidth - 1}
+            y={10}
+          >
+            85%
+          </text>
+          <text
+            aria-hidden="true"
+            className="fill-text-tertiary select-none font-mono text-[8px] tabular-nums"
+            textAnchor="end"
+            x={chartWidth - 1}
+            y={22}
+          >
+            75%
+          </text>
 
           {orderedSteps.map((item, idx) => {
             const selected =
@@ -188,14 +221,20 @@ function StepTrajectorySparkline({
             if (exceeded) labelParts.push('budget exceeded')
             const barLabel = labelParts.join(', ')
 
+            const stepKey = toStepKey(item)
+
             return (
               <g
-                key={toStepKey(item)}
+                ref={(node) => {
+                  if (node) barRefs.current.set(stepKey, node)
+                  else barRefs.current.delete(stepKey)
+                }}
+                key={stepKey}
                 aria-label={barLabel}
                 aria-selected={selected}
                 className="cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-ring"
                 role="option"
-                tabIndex={0}
+                tabIndex={idx === focusableIndex ? 0 : -1}
                 onClick={() => onSelectStep(item)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
@@ -203,10 +242,16 @@ function StepTrajectorySparkline({
                     onSelectStep(item)
                   } else if (event.key === 'ArrowLeft' && idx > 0) {
                     event.preventDefault()
-                    onSelectStep(orderedSteps[idx - 1])
+                    focusAndSelect(idx - 1)
                   } else if (event.key === 'ArrowRight' && idx < orderedSteps.length - 1) {
                     event.preventDefault()
-                    onSelectStep(orderedSteps[idx + 1])
+                    focusAndSelect(idx + 1)
+                  } else if (event.key === 'Home') {
+                    event.preventDefault()
+                    focusAndSelect(0)
+                  } else if (event.key === 'End') {
+                    event.preventDefault()
+                    focusAndSelect(orderedSteps.length - 1)
                   }
                 }}
               >

@@ -3,7 +3,17 @@ import type {
   SubagentRunRecord,
   SubagentRunState
 } from '@mico/protocol'
-import { Alert, Badge, Button, IconTooltipButton, Textarea } from '@mico/ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  EnsureTooltipProvider,
+  IconTooltipButton,
+  Textarea,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger
+} from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import { getDesktopApi } from '@renderer/api'
 import { ACCESS_LABELS, approvalModeLabel } from '@renderer/lib/permission-modes'
@@ -22,12 +32,12 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   FileTextIcon,
+  FlagIcon,
   GitBranchIcon,
   MessagesSquareIcon,
   ShieldIcon,
   SignpostIcon,
-  SquareIcon,
-  WrapTextIcon
+  SquareIcon
 } from 'lucide-react'
 import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
@@ -37,7 +47,7 @@ import { useChatComposerDraft } from '../composer/draft/composer-drafts'
 import { formatElapsedDuration, formatSubagentSteps } from '../subagent-steps'
 import { pendingParentQuestion } from '../subagent-tools'
 import { AgentsApprovalStrip } from './agents-approval-strip'
-import { agentExchanges, AgentsConversation } from './agents-conversation'
+import { AgentsConversation, agentExchanges } from './agents-conversation'
 import { AgentsWorktreeDiff } from './agents-worktree-diff'
 import {
   type AgentsActionFeedback,
@@ -113,6 +123,7 @@ interface ArtifactPreviewState {
 }
 
 interface AgentsInspectorPaneProps {
+  readonly expanded?: boolean
   readonly onMainChat?: () => void
   readonly sessionId: string
   readonly run: SubagentRunRecord | null
@@ -148,6 +159,7 @@ interface AgentsInspectorPaneProps {
 }
 
 function AgentsInspectorPane({
+  expanded = false,
   onMainChat,
   sessionId,
   run,
@@ -250,22 +262,50 @@ function AgentsInspectorPane({
   }
 
   const headline = run.title?.trim() || run.task.trim() || run.workerId
+  const permissionsText = `${run.isolationMode === 'worktree' ? 'Isolated worktree' : 'Shared workspace'} · ${ACCESS_LABELS[run.sandboxMode]} · ${approvalModeLabel(run.approvalMode)}`
 
   return (
-    <div className="paper-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 space-y-2 border-b border-border-hairline px-3 py-2.5">
-        <div className="flex items-center gap-1.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 space-y-1.5 border-b border-border-hairline px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           {showBackButton ? (
             <IconTooltipButton
-              className="size-7 shrink-0 rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+              className="size-6 shrink-0 rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               icon={<ArrowLeftIcon aria-hidden="true" className="size-3.5" />}
               ink={false}
               label="Back to agents list"
-              size="icon-sm"
+              size="icon-xs"
               tooltip="Back to agents"
               type="button"
               onClick={onBack}
             />
+          ) : null}
+
+          {onMainChat && (
+            <Button
+              className="h-6 shrink-0 gap-1 px-1.5 text-xs text-text-secondary hover:text-text-primary"
+              ink={false}
+              size="xs"
+              type="button"
+              variant="ghost"
+              onClick={onMainChat}
+            >
+              <MessagesSquareIcon aria-hidden="true" className="size-3" />
+              Main chat
+            </Button>
+          )}
+
+          {parentRun ? (
+            <button
+              className="inline-flex h-6 min-w-0 max-w-32 shrink cursor-pointer items-center gap-1 truncate rounded-md px-1.5 text-xs text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              title={`Parent: ${parentRun.title?.trim() || formatRoleLabel(parentRun.role)}`}
+              type="button"
+              onClick={() => onSelectRun(parentRun.runId)}
+            >
+              <span className="truncate">
+                Parent: {parentRun.title?.trim() || formatRoleLabel(parentRun.role)}
+              </span>
+            </button>
           ) : null}
 
           <span
@@ -304,60 +344,16 @@ function AgentsInspectorPane({
           ) : null}
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-text-secondary">
-          {onMainChat && (
-            <Button type="button" size="xs" variant="ghost" ink={false} onClick={onMainChat}>
-              <MessagesSquareIcon aria-hidden="true" className="size-3" />
-              Main chat
-            </Button>
-          )}
-          <span>{formatRoleLabel(run.role)}</span>
-          <Badge ink={false} size="sm" variant={getStateBadgeVariant(run.state)}>
-            {formatSubagentStateLabel(run.state, run.worktree?.state)}
-          </Badge>
-          {parentRun ? (
-            <button
-              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 truncate rounded px-1 py-0.5 text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              type="button"
-              onClick={() => onSelectRun(parentRun.runId)}
-            >
-              <span className="truncate">
-                Parent: {parentRun.title?.trim() || formatRoleLabel(parentRun.role)}
-              </span>
-            </button>
-          ) : null}
-          <span className="tabular-nums">{formatSubagentSteps(run.budget)}</span>
-          {run.usage.totalTokens > 0 && (
-            <span className="tabular-nums">{formatCompactTokens(run.usage.totalTokens)}</span>
-          )}
-          {run.budget.elapsedMs > 0 ? (
-            <span className="tabular-nums">{formatElapsedDuration(run.budget.elapsedMs)}</span>
-          ) : null}
-          {run.delegationDepth > 1 ? <span>Depth {run.delegationDepth}</span> : null}
-          <span
-            role="group"
-            aria-label="Agent permissions"
-            className={cn(
-              'inline-flex min-w-0 items-center gap-1',
-              run.sandboxMode === 'full-access' && 'text-warning'
-            )}
-          >
-            <ShieldIcon aria-hidden="true" className="size-3 shrink-0" />
-            {run.isolationMode === 'worktree' ? 'Isolated worktree' : 'Shared workspace'} ·{' '}
-            {ACCESS_LABELS[run.sandboxMode]} · {approvalModeLabel(run.approvalMode)}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <div
             aria-label="Agent details view"
-            className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5"
+            className="flex min-w-0 items-center gap-1"
             role="tablist"
           >
             <button
               aria-selected={activeSubTab === 'activity'}
               className={cn(
-                'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
+                'inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
                 activeSubTab === 'activity'
                   ? 'bg-surface-active text-text-primary'
                   : 'text-text-tertiary hover:bg-surface-hover hover:text-text-secondary'
@@ -371,7 +367,7 @@ function AgentsInspectorPane({
             <button
               aria-selected={activeSubTab === 'changes'}
               className={cn(
-                'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
+                'inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
                 activeSubTab === 'changes'
                   ? 'bg-surface-active text-text-primary'
                   : 'text-text-tertiary hover:bg-surface-hover hover:text-text-secondary'
@@ -389,28 +385,98 @@ function AgentsInspectorPane({
               ) : null}
             </button>
           </div>
+
+          <Badge ink={false} size="sm" variant={getStateBadgeVariant(run.state)}>
+            {formatSubagentStateLabel(run.state, run.worktree?.state)}
+          </Badge>
+
           {active && (
             <div role="group" aria-label="Run controls" className="ml-auto flex items-center gap-1">
+              <EnsureTooltipProvider delayDuration={400} skipDelayDuration={300}>
+                <Tooltip disableHoverableContent>
+                  <TooltipTrigger asChild>
+                    <Button
+                      aria-label="Force Wrap-Up"
+                      className="h-6 gap-1 px-2 text-xs text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      disabled={actionBusy || isWrappingUp}
+                      ink={false}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void onWrapUp()}
+                    >
+                      <FlagIcon aria-hidden="true" className="size-3" />
+                      <span>Wrap up</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" sideOffset={6}>
+                    Finish with a report and no further tool calls
+                  </TooltipContent>
+                </Tooltip>
+              </EnsureTooltipProvider>
               <IconTooltipButton
-                disabled={actionBusy || isWrappingUp}
-                label="Force Wrap-Up"
-                tooltip="Finish with a report and no further tool calls"
-                size="icon-sm"
-                ink={false}
-                icon={<WrapTextIcon aria-hidden="true" className="size-3.5" />}
-                onClick={() => void onWrapUp()}
-              />
-              <IconTooltipButton
+                className="size-6 rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                 disabled={actionBusy}
                 label="Cancel"
                 tooltip="Stop this agent"
-                size="icon-sm"
+                size="icon-xs"
                 ink={false}
                 icon={<SquareIcon aria-hidden="true" className="size-3" />}
                 onClick={() => void onAbort()}
               />
             </div>
           )}
+        </div>
+
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-text-tertiary">
+          <span className="shrink-0 text-text-secondary">{formatRoleLabel(run.role)}</span>
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <span className="shrink-0 tabular-nums">{formatSubagentSteps(run.budget)}</span>
+          {run.usage.totalTokens > 0 && (
+            <>
+              <span aria-hidden="true" className="shrink-0">
+                ·
+              </span>
+              <span className="shrink-0 tabular-nums">
+                {formatCompactTokens(run.usage.totalTokens)}
+              </span>
+            </>
+          )}
+          {run.budget.elapsedMs > 0 ? (
+            <>
+              <span aria-hidden="true" className="shrink-0">
+                ·
+              </span>
+              <span className="shrink-0 tabular-nums">
+                {formatElapsedDuration(run.budget.elapsedMs)}
+              </span>
+            </>
+          ) : null}
+          {run.delegationDepth > 1 ? (
+            <>
+              <span aria-hidden="true" className="shrink-0">
+                ·
+              </span>
+              <span className="shrink-0 tabular-nums">Depth {run.delegationDepth}</span>
+            </>
+          ) : null}
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <span
+            role="group"
+            aria-label="Agent permissions"
+            className={cn(
+              'inline-flex min-w-0 items-center gap-1 truncate',
+              run.sandboxMode === 'full-access' && 'text-warning'
+            )}
+            title={permissionsText}
+          >
+            <ShieldIcon aria-hidden="true" className="size-3 shrink-0" />
+            <span className="truncate">{permissionsText}</span>
+          </span>
         </div>
       </div>
 
@@ -436,267 +502,284 @@ function AgentsInspectorPane({
         </div>
       ) : null}
 
-      {activeSubTab === 'changes' ? (
-        <AgentsWorktreeDiff
-          actionBusy={actionBusy || sendingMessage}
-          diff={detail?.worktreeDiff ?? null}
-          error={detail?.worktreeDiffError ?? null}
-          loading={detail?.worktreeDiffLoading ?? false}
-          mergeResult={mergeResult}
-          run={run}
-          onDiscard={onDiscardWorktree}
-          onMerge={onMergeWorktree}
-          onRefresh={onRefreshWorktreeDiff}
-        />
-      ) : (
-        <AgentsConversation
-          run={run}
-          detail={detail}
-          active={active}
-          exchanges={exchanges}
-          scrollToEndRef={scrollToEndRef}
-        >
-          <div className="space-y-4 text-xs">
-            {run.forkFallbackReason ? (
-              <p className="text-[11px] text-text-tertiary">
-                Context mode: {run.effectiveContextMode ?? run.contextMode} (fork fallback:{' '}
-                {run.forkFallbackReason.replaceAll('_', ' ')})
-              </p>
-            ) : null}
-
-            {run.state === 'timeout' || run.state === 'partial_budget' ? (
-              <div className="space-y-1 rounded-lg bg-warning-surface/40 px-3 py-2 text-[13px] leading-relaxed text-text-primary">
-                <p>
-                  {run.state === 'timeout'
-                    ? `The agent reached its ${formatElapsedDuration(run.budget.timeoutMs)} active time limit.`
-                    : formatWrapUp(run, detail)}
-                  {run.worktree?.diffStat?.filesChanged === 0
-                    ? ' No file changes were recorded.'
-                    : run.worktree?.state === 'discarded' && worktreeFileCount > 0
-                      ? ' Changes in the discarded worktree were not kept.'
-                      : null}
-                  {canResume ? ' Send a follow-up to continue.' : null}
-                  {run.worktree?.state === 'ready_for_merge'
-                    ? ' Review and merge any changes you want to keep before quitting Mico. Quitting deletes the isolated worktree.'
-                    : null}
+      <div
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+          expanded && activeSubTab === 'activity' && 'paper-canvas'
+        )}
+      >
+        {activeSubTab === 'changes' ? (
+          <AgentsWorktreeDiff
+            actionBusy={actionBusy || sendingMessage}
+            diff={detail?.worktreeDiff ?? null}
+            error={detail?.worktreeDiffError ?? null}
+            loading={detail?.worktreeDiffLoading ?? false}
+            mergeResult={mergeResult}
+            run={run}
+            onDiscard={onDiscardWorktree}
+            onMerge={onMergeWorktree}
+            onRefresh={onRefreshWorktreeDiff}
+          />
+        ) : (
+          <AgentsConversation
+            run={run}
+            detail={detail}
+            active={active}
+            exchanges={exchanges}
+            scrollToEndRef={scrollToEndRef}
+          >
+            <div className="space-y-4 text-xs">
+              {run.forkFallbackReason ? (
+                <p className="text-[11px] text-text-tertiary">
+                  Context mode: {run.effectiveContextMode ?? run.contextMode} (fork fallback:{' '}
+                  {run.forkFallbackReason.replaceAll('_', ' ')})
                 </p>
-                {run.worktree?.state === 'ready_for_merge' ? (
-                  <Button
-                    className="-ml-1.5 gap-1.5 text-xs"
-                    ink={false}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => onSubTabChange('changes')}
-                  >
-                    <GitBranchIcon aria-hidden="true" className="size-3.5" />
-                    Review unmerged changes
-                  </Button>
-                ) : null}
-                {run.error && (
-                  <details className="text-xs text-text-secondary">
-                    <summary className="cursor-pointer">Technical details</summary>
-                    <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{run.error}</p>
-                  </details>
-                )}
-              </div>
-            ) : !active && run.error && run.error !== feedback?.message ? (
-              <Alert
-                className="rounded-lg border-0 px-3 py-2 text-xs"
-                ink={false}
-                variant="destructive"
-              >
-                <CircleAlertIcon aria-hidden="true" className="size-3.5" />
-                <p className="col-start-2 whitespace-pre-wrap wrap-anywhere">{run.error}</p>
-              </Alert>
-            ) : null}
+              ) : null}
 
-            {detail?.error ? (
-              <Alert
-                className="rounded-lg border-0 px-3 py-2 text-xs"
-                ink={false}
-                variant="destructive"
-              >
-                <CircleAlertIcon aria-hidden="true" className="size-3.5" />
-                <p className="col-start-2 wrap-anywhere">{detail.error}</p>
-                <Button
-                  className="col-start-2 w-fit"
-                  disabled={detail.loading}
-                  ink={false}
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                  onClick={onRefresh}
-                >
-                  Retry details
-                </Button>
-              </Alert>
-            ) : null}
-
-            {liveTerminalText ? (
-              <pre className="max-h-40 overflow-auto rounded-md bg-code-body p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
-                {liveTerminalText}
-              </pre>
-            ) : null}
-
-            {run.artifactHandle ? (
-              <section
-                aria-label="Saved full report"
-                className="space-y-2 rounded-lg border border-border-hairline bg-surface-well/30 p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-text-secondary">
-                    <FileTextIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
-                    <span>Saved report</span>
-                  </span>
-                  {getDesktopApi()?.sessions?.readArtifactPreview ? (
+              {run.state === 'timeout' || run.state === 'partial_budget' ? (
+                <div className="space-y-1 rounded-lg bg-warning-surface/40 px-3 py-2 text-[13px] leading-relaxed text-text-primary">
+                  <p>
+                    {run.state === 'timeout'
+                      ? `The agent reached its ${formatElapsedDuration(run.budget.timeoutMs)} active time limit.`
+                      : formatWrapUp(run, detail)}
+                    {run.worktree?.diffStat?.filesChanged === 0
+                      ? ' No file changes were recorded.'
+                      : run.worktree?.state === 'discarded' && worktreeFileCount > 0
+                        ? ' Changes in the discarded worktree were not kept.'
+                        : null}
+                    {canResume ? ' Send a follow-up to continue.' : null}
+                    {run.worktree?.state === 'ready_for_merge'
+                      ? ' Review and merge any changes you want to keep before quitting Mico. Quitting deletes the isolated worktree.'
+                      : null}
+                  </p>
+                  {run.worktree?.state === 'ready_for_merge' ? (
                     <Button
-                      disabled={activeArtifactState?.status === 'loading'}
+                      className="-ml-1.5 gap-1.5 text-xs"
                       ink={false}
-                      size="xs"
+                      size="sm"
                       type="button"
-                      variant="outline"
-                      onClick={() => void handleLoadArtifact()}
+                      variant="ghost"
+                      onClick={() => onSubTabChange('changes')}
                     >
-                      {activeArtifactState?.status === 'loading'
-                        ? 'Loading…'
-                        : activeArtifactState?.status === 'loaded'
-                          ? 'Reload output'
-                          : 'Load full output'}
+                      <GitBranchIcon aria-hidden="true" className="size-3.5" />
+                      Review unmerged changes
                     </Button>
                   ) : null}
+                  {run.error && (
+                    <details className="group text-xs text-text-secondary">
+                      <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className="size-3 shrink-0 text-text-tertiary transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+                        />
+                        <span>Technical details</span>
+                      </summary>
+                      <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{run.error}</p>
+                    </details>
+                  )}
                 </div>
-                {activeArtifactState?.status === 'error' ? (
-                  <p className="text-[11px] text-destructive">
-                    Could not load the saved artifact preview.
+              ) : !active && run.error && run.error !== feedback?.message ? (
+                <Alert
+                  className="rounded-lg border-0 px-3 py-2 text-xs"
+                  ink={false}
+                  variant="destructive"
+                >
+                  <CircleAlertIcon aria-hidden="true" className="size-3.5" />
+                  <p className="col-start-2 whitespace-pre-wrap wrap-anywhere">{run.error}</p>
+                </Alert>
+              ) : null}
+
+              {detail?.error ? (
+                <Alert
+                  className="rounded-lg border-0 px-3 py-2 text-xs"
+                  ink={false}
+                  variant="destructive"
+                >
+                  <CircleAlertIcon aria-hidden="true" className="size-3.5" />
+                  <p className="col-start-2 wrap-anywhere">{detail.error}</p>
+                  <Button
+                    className="col-start-2 w-fit"
+                    disabled={detail.loading}
+                    ink={false}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                    onClick={onRefresh}
+                  >
+                    Retry details
+                  </Button>
+                </Alert>
+              ) : null}
+
+              {liveTerminalText ? (
+                <pre className="max-h-40 overflow-auto rounded-md bg-code-body p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
+                  {liveTerminalText}
+                </pre>
+              ) : null}
+
+              {run.artifactHandle ? (
+                <section
+                  aria-label="Saved full report"
+                  className="space-y-2 rounded-lg border border-border-hairline bg-surface-well/30 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-text-secondary">
+                      <FileTextIcon aria-hidden="true" className="size-3.5 text-text-tertiary" />
+                      <span>Saved report</span>
+                    </span>
+                    {getDesktopApi()?.sessions?.readArtifactPreview ? (
+                      <Button
+                        disabled={activeArtifactState?.status === 'loading'}
+                        ink={false}
+                        size="xs"
+                        type="button"
+                        variant="outline"
+                        onClick={() => void handleLoadArtifact()}
+                      >
+                        {activeArtifactState?.status === 'loading'
+                          ? 'Loading…'
+                          : activeArtifactState?.status === 'loaded'
+                            ? 'Reload output'
+                            : 'Load full output'}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {activeArtifactState?.status === 'error' ? (
+                    <p className="text-[11px] text-destructive">
+                      Could not load the saved artifact preview.
+                    </p>
+                  ) : null}
+                  {activeArtifactState?.status === 'loaded' && activeArtifactState.preview ? (
+                    <pre className="max-h-60 overflow-auto rounded-md bg-code-body p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-text-primary">
+                      {activeArtifactState.preview.text}
+                    </pre>
+                  ) : null}
+                </section>
+              ) : null}
+
+              <details
+                aria-label="Agent timeline"
+                className="group space-y-1.5 border-t border-border-hairline pt-2"
+                open={showTimeline}
+                onToggle={(event) => {
+                  if (event.currentTarget.open !== showTimeline)
+                    setTimelineOpen(event.currentTarget.open)
+                }}
+              >
+                <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm font-medium text-text-secondary tabular-nums transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className="size-3 shrink-0 text-text-tertiary transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+                  />
+                  <span>Timeline · {events.length}</span>
+                </summary>
+
+                {!showTimeline ? null : events.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border-hairline px-3 py-4 text-center text-[11px] text-text-tertiary">
+                    {detail?.loading ? 'Loading milestones…' : 'No milestones recorded yet.'}
                   </p>
-                ) : null}
-                {activeArtifactState?.status === 'loaded' && activeArtifactState.preview ? (
-                  <pre className="max-h-60 overflow-auto rounded-md bg-code-body p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-text-primary">
-                    {activeArtifactState.preview.text}
-                  </pre>
-                ) : null}
-              </section>
-            ) : null}
-
-            <details
-              aria-label="Agent timeline"
-              className="space-y-1.5 border-t border-border-hairline pt-2"
-              open={showTimeline}
-              onToggle={(event) => {
-                if (event.currentTarget.open !== showTimeline)
-                  setTimelineOpen(event.currentTarget.open)
-              }}
-            >
-              <summary className="cursor-pointer font-medium text-text-secondary">
-                Timeline · {events.length}
-              </summary>
-
-              {!showTimeline ? null : events.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border-hairline px-3 py-4 text-center text-[11px] text-text-tertiary">
-                  {detail?.loading ? 'Loading milestones…' : 'No milestones recorded yet.'}
-                </p>
-              ) : (
-                <ol className="space-y-1.5">
-                  {events.map((event) => (
-                    <li className="flex items-start gap-2 py-1" key={event.id}>
-                      <span className="shrink-0 font-mono text-[10px] text-text-tertiary tabular-nums">
-                        {formatEventTime(event.timestamp)}
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-text-primary">
-                            {formatEventKindLabel(event.kind)}
-                          </span>
-                          {event.toolName ? (
-                            <span className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
-                              {event.toolName}
+                ) : (
+                  <ol className="space-y-1.5">
+                    {events.map((event) => (
+                      <li className="flex items-start gap-2 py-1" key={event.id}>
+                        <span className="shrink-0 font-mono text-[10px] text-text-tertiary tabular-nums">
+                          {formatEventTime(event.timestamp)}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-text-primary">
+                              {formatEventKindLabel(event.kind)}
                             </span>
-                          ) : null}
-                          {event.state ? (
-                            <span className="text-[10px] text-text-tertiary">
-                              {formatSubagentStateLabel(event.state)}
-                            </span>
+                            {event.toolName ? (
+                              <span className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                                {event.toolName}
+                              </span>
+                            ) : null}
+                            {event.state ? (
+                              <span className="text-[10px] text-text-tertiary">
+                                {formatSubagentStateLabel(event.state)}
+                              </span>
+                            ) : null}
+                          </div>
+                          {event.message ? (
+                            <p className="leading-snug whitespace-pre-wrap wrap-anywhere text-text-secondary">
+                              {event.message}
+                            </p>
                           ) : null}
                         </div>
-                        {event.message ? (
-                          <p className="leading-snug whitespace-pre-wrap wrap-anywhere text-text-secondary">
-                            {event.message}
-                          </p>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </details>
-          </div>
-        </AgentsConversation>
-      )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </details>
+            </div>
+          </AgentsConversation>
+        )}
 
-      <form
-        className="chat-composer mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 pt-3 pb-5 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submitComposer()
-        }}
-      >
-        {resumeUnavailableReason ? (
-          <p className="mb-2 text-xs text-text-secondary wrap-anywhere" role="status">
-            {resumeUnavailableReason}
-          </p>
-        ) : null}
-        <ComposerSurface textareaRef={textareaRef}>
-          <Textarea
-            ref={textareaRef}
-            aria-label={
-              waiting ? 'Reply to agent' : active ? 'Steer agent' : 'Resume agent with follow-up'
-            }
-            className="min-h-10 max-h-[min(30vh,20rem)] min-w-0 resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
-            disabled={composerDisabled}
-            ink={false}
-            placeholder={
-              waiting
-                ? replyTo
-                  ? 'Reply to this agent…'
-                  : 'Waiting for the question…'
-                : active
-                  ? 'Message this agent…'
-                  : canResume
-                    ? 'Send a follow-up…'
-                    : resumeUnavailableReason
-                      ? 'Resume unavailable'
-                      : detail?.loading
-                        ? 'Loading agent history…'
-                        : 'History is unavailable for resuming this agent.'
-            }
-            rows={1}
-            value={composerText}
-            onChange={(event) => draft.observe(event.target.value)}
-            onKeyDown={(event) => {
-              if (isComposerImeKey(event.nativeEvent) || event.defaultPrevented) return
-              if (isComposerSendKey(event, sendKey)) {
-                event.preventDefault()
-                if (!event.repeat) void submitComposer()
+        <form
+          className="chat-composer mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 pt-3 pb-5 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submitComposer()
+          }}
+        >
+          {resumeUnavailableReason ? (
+            <p className="mb-2 text-xs text-text-secondary wrap-anywhere" role="status">
+              {resumeUnavailableReason}
+            </p>
+          ) : null}
+          <ComposerSurface textareaRef={textareaRef}>
+            <Textarea
+              ref={textareaRef}
+              aria-label={
+                waiting ? 'Reply to agent' : active ? 'Steer agent' : 'Resume agent with follow-up'
               }
-            }}
-          />
-          <Button
-            className="self-end rounded-full"
-            disabled={composerDisabled || !composerText.trim()}
-            size="sm"
-            type="submit"
-            variant={active && !waiting ? 'secondary' : 'default'}
-          >
-            {active && !waiting ? (
-              <SignpostIcon aria-hidden="true" className="size-3.5" />
-            ) : (
-              <ArrowUpIcon aria-hidden="true" className="size-3.5" />
-            )}
-            <span>{waiting ? 'Reply' : active ? 'Steer' : 'Resume'}</span>
-          </Button>
-        </ComposerSurface>
-      </form>
+              className="min-h-10 max-h-[min(30vh,20rem)] min-w-0 resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+              disabled={composerDisabled}
+              ink={false}
+              placeholder={
+                waiting
+                  ? replyTo
+                    ? 'Reply to this agent…'
+                    : 'Waiting for the question…'
+                  : active
+                    ? 'Message this agent…'
+                    : canResume
+                      ? 'Send a follow-up…'
+                      : resumeUnavailableReason
+                        ? 'Resume unavailable'
+                        : detail?.loading
+                          ? 'Loading agent history…'
+                          : 'History is unavailable for resuming this agent.'
+              }
+              rows={1}
+              value={composerText}
+              onChange={(event) => draft.observe(event.target.value)}
+              onKeyDown={(event) => {
+                if (isComposerImeKey(event.nativeEvent) || event.defaultPrevented) return
+                if (isComposerSendKey(event, sendKey)) {
+                  event.preventDefault()
+                  if (!event.repeat) void submitComposer()
+                }
+              }}
+            />
+            <Button
+              className="self-end rounded-full"
+              disabled={composerDisabled || !composerText.trim()}
+              size="sm"
+              type="submit"
+              variant={active && !waiting ? 'secondary' : 'default'}
+            >
+              {active && !waiting ? (
+                <SignpostIcon aria-hidden="true" className="size-3.5" />
+              ) : (
+                <ArrowUpIcon aria-hidden="true" className="size-3.5" />
+              )}
+              <span>{waiting ? 'Reply' : active ? 'Steer' : 'Resume'}</span>
+            </Button>
+          </ComposerSurface>
+        </form>
+      </div>
     </div>
   )
 }

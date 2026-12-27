@@ -55,21 +55,21 @@ function LegacyInspectorView({
           }
         }}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
           <TabsList
-            className="h-9 items-stretch gap-3 bg-transparent p-0 compact:aria-[orientation=horizontal]:h-9 calm:aria-[orientation=horizontal]:h-9"
+            className="h-8 items-stretch gap-3 bg-transparent p-0 compact:aria-[orientation=horizontal]:h-8 calm:aria-[orientation=horizontal]:h-8"
             ink={false}
             variant="line"
           >
             <TabsTrigger
-              className="h-9 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-9 calm:h-9"
+              className="h-8 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-8 calm:h-8"
               ink={false}
               value="assembly"
             >
               <span>Assembly</span>
             </TabsTrigger>
             <TabsTrigger
-              className="h-9 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-9 calm:h-9"
+              className="h-8 flex-none gap-1 rounded-none border-b-2 border-transparent px-0.5 text-xs font-normal text-text-secondary hover:text-foreground data-[orientation=horizontal]:pt-0 data-[state=active]:border-brand data-[state=active]:font-medium data-[state=active]:text-foreground compact:h-8 calm:h-8"
               ink={false}
               value="runs"
             >

@@ -22,13 +22,19 @@
 }
 
 /* Soft alpha edge-fade only when the viewport actually overflows so non-scrolling
-   conversations skip compositor mask passes, while keeping the rightmost scrollbar
-   gutter unmasked across all themes. */
+   conversations skip compositor mask passes, while keeping the scrollbar gutter
+   unmasked across all themes and writing directions. */
 .chat-message-scroller [data-slot="message-scroller-viewport"] {
   --scroll-mask-top: 0px;
   --scroll-mask-bottom: 0px;
+  --scroll-mask-gutter-dir: to left;
   mask-image: none;
   -webkit-mask-image: none;
+}
+
+[dir="rtl"] .chat-message-scroller [data-slot="message-scroller-viewport"],
+.chat-message-scroller[dir="rtl"] [data-slot="message-scroller-viewport"] {
+  --scroll-mask-gutter-dir: to right;
 }
 
 .chat-message-scroller
@@ -41,7 +47,7 @@
       #000 calc(100% - var(--scroll-mask-bottom)),
       transparent 100%
     ),
-    linear-gradient(to left, #000 0, #000 14px, transparent 14px);
+    linear-gradient(var(--scroll-mask-gutter-dir), #000 0, #000 14px, transparent 14px);
   mask-composite: add;
   -webkit-mask-image:
     linear-gradient(
@@ -51,7 +57,7 @@
       #000 calc(100% - var(--scroll-mask-bottom)),
       transparent 100%
     ),
-    linear-gradient(to left, #000 0, #000 14px, transparent 14px);
+    linear-gradient(var(--scroll-mask-gutter-dir), #000 0, #000 14px, transparent 14px);
   -webkit-mask-composite: source-over;
 }
 
@@ -81,25 +87,6 @@
     [data-scrollable~="end"]
   ) {
   scrollbar-color: transparent transparent;
-}
-
-.chat-message-scroller [data-slot="message-scroller-button"]::after {
-  position: absolute;
-  top: -0.2rem;
-  right: -0.25rem;
-  width: 0.45rem;
-  height: 0.45rem;
-  content: "";
-  pointer-events: none;
-  border-radius: 999px;
-  background-color: var(--brand);
-  opacity: 0;
-  transition: opacity 140ms var(--ease-ui-out);
-}
-
-.chat-message-scroller
-  [data-slot="message-scroller-button"][data-streaming="true"][data-active="true"]::after {
-  opacity: 1;
 }
 
 .agent-activity {
@@ -133,6 +120,18 @@
   transition:
     background-color 140ms var(--ease-ui-out),
     color 140ms var(--ease-ui-out);
+}
+
+/* Full-width timeline triggers give instant ink surface response without shrinking
+   from center and tearing leading nodes off the vertical timeline rail. */
+.agent-activity__trigger:active {
+  transform: none;
+  scale: 1;
+  background-color: var(--surface-active);
+}
+
+.agent-activity__trigger[data-animate-disclosure="false"] .agent-activity__fold-chevron {
+  transition: none;
 }
 
 /* Single-row scannable tool trace: icon, action, target, inline summary chip,
@@ -269,14 +268,19 @@
 }
 
 /* Segmented connector stops 2px outside each icon so the paper dot grid remains
-   visible without painting an opaque background mask behind icons. */
-.agent-activity__item:not(:last-child)::before {
+   visible without painting an opaque background mask behind icons, optically centered
+   beneath the 16px node and cleanly terminated around full-width SubagentCard blocks. */
+.agent-activity__item:not(:last-child):not(:has(> [data-subagent-tool]))::before {
   position: absolute;
-  inset: 1.5rem auto -0.375rem 0.875rem;
+  inset: 1.5rem auto -0.375rem calc(0.875rem - 0.5px);
   width: 1px;
   background: var(--border-subtle);
   content: "";
   pointer-events: none;
+}
+
+.agent-activity__item:has(+ .agent-activity__item > [data-subagent-tool])::before {
+  bottom: 0;
 }
 
 .agent-activity[data-live="true"] .agent-activity__item,
@@ -532,6 +536,20 @@
   gap: 0.125rem;
 }
 
+.chat-process-row__actions button {
+  color: var(--text-secondary);
+}
+
+.chat-process-row__actions button:focus-visible {
+  color: var(--text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-process-row__actions button:hover {
+    color: var(--text-primary);
+  }
+}
+
 /* The word carries the state next to the color so neither is the only signal. */
 .agent-activity__state {
   flex: none;
@@ -625,12 +643,12 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   html[data-navigation-transition="conversation"]::view-transition-old(conversation-paper),
   html[data-navigation-transition="conversation"]::view-transition-new(conversation-paper),
   .agent-activity__trigger,
+  .agent-activity__fold-chevron,
   .thinking-block__chevron,
   .thinking-block__panel,
   .thinking-block__panel-inner,
   .agent-activity__working-slot,
   .agent-activity__node,
-  .chat-message-scroller [data-slot="message-scroller-button"]::after,
   .workspace-dock-aside,
   .workspace-dock-sash::after {
     animation: none;
@@ -641,6 +659,33 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
   .agent-activity[data-live="true"] .thinking-block__panel-inner > .thinking-block[data-state] {
     animation: none;
   }
+}
+
+html[data-motion="reduced"][data-navigation-transition="conversation"]::view-transition-old(
+  conversation-paper
+),
+html[data-motion="reduced"][data-navigation-transition="conversation"]::view-transition-new(
+  conversation-paper
+),
+[data-motion="reduced"] .agent-activity__trigger,
+[data-motion="reduced"] .agent-activity__fold-chevron,
+[data-motion="reduced"] .thinking-block__chevron,
+[data-motion="reduced"] .thinking-block__panel,
+[data-motion="reduced"] .thinking-block__panel-inner,
+[data-motion="reduced"] .agent-activity__working-slot,
+[data-motion="reduced"] .agent-activity__node,
+[data-motion="reduced"] .workspace-dock-aside,
+[data-motion="reduced"] .workspace-dock-sash::after {
+  animation: none;
+  transition: none;
+}
+
+[data-motion="reduced"] .agent-activity[data-live="true"] .agent-activity__item,
+[data-motion="reduced"]
+  .agent-activity[data-live="true"]
+  .thinking-block__panel-inner
+  > .thinking-block[data-state] {
+  animation: none;
 }
 
 /* Windows caption handoff when the docked right workspace panel occupies the top-right corner. */
@@ -656,12 +701,17 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
 
 .workspace-dock-aside {
   width: var(--workspace-dock-width, 496px);
-  transition: width 180ms var(--ease-ui-out);
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 160ms var(--ease-ui-out),
+    transform 160ms var(--ease-ui-out);
 }
 
 @starting-style {
   .workspace-dock-aside {
-    width: 0px;
+    opacity: 0;
+    transform: translateX(12px);
   }
 }
 
@@ -680,11 +730,6 @@ html[data-navigation-transition="conversation"]::view-transition-new(conversatio
 
 .workspace-terminal-pane .xterm-viewport {
   background-color: var(--surface-code-body);
-}
-
-/* Let top-level inspector tab roots inherit the recessed dock paper surface while inner code canvases keep their own surface. */
-.workspace-dock-panel > .bg-surface-primary {
-  background-color: transparent;
 }
 
 .workspace-dock-sash {

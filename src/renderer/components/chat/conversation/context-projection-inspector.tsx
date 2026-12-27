@@ -64,7 +64,7 @@ function ContextProjectionWorkbench({
   }, [refresh])
 
   const fallbackActionBar = (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
+    <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3">
       <span className="truncate text-xs text-text-tertiary">
         {report && report.runs > 0 ? 'Session activity' : 'No steps yet'}
       </span>

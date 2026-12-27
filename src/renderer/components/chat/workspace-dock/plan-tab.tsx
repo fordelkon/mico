@@ -315,7 +315,7 @@ function PlanTab({
 
       <div
         aria-label="Session plan and governance"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 focus-visible:outline-2 focus-visible:outline-ring"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="region"
         tabIndex={0}
       >

@@ -397,6 +397,7 @@ function WorkspaceDock({
           <AgentsTab
             active={open && resolvedActiveTab === 'agents'}
             dockWidth={isNarrowViewport ? undefined : panelWidth}
+            expanded={Boolean(agentChat?.expanded)}
             isResponding={isResponding}
             sessionId={sessionId}
             onMainChat={onClose}

@@ -76,7 +76,7 @@ function UnifiedGitDiffView({
 
       <div
         aria-label={`Git diff for ${filePath}`}
-        className="max-h-80 overflow-auto overscroll-x-contain bg-code-body focus-visible:outline-2 focus-visible:outline-ring"
+        className="max-h-80 overflow-auto overscroll-x-contain bg-code-body focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         data-diff-added={stats.added}
         data-diff-removed={stats.removed}
         data-wrap={wrapLines ? 'true' : 'false'}

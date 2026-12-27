@@ -617,4 +617,26 @@ describe('tool permission card', () => {
     expect(screen.getByText('Workspace · No network isolation')).toBeVisible()
     expect(screen.queryByText(/Network blocked/)).not.toBeInTheDocument()
   })
+
+  it('user inspects approval details when content does not overflow, then the region stays out of tab order until overflowing', () => {
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const { rerender } = render(
+      <ToolPermissionCard permission={permission} isActive onRespond={respond} />
+    )
+
+    const details = screen.getByRole('region', { name: 'Approval details' })
+    expect(details).not.toHaveAttribute('tabindex')
+
+    Object.defineProperty(details, 'scrollHeight', { configurable: true, value: 420 })
+    Object.defineProperty(details, 'clientHeight', { configurable: true, value: 200 })
+
+    rerender(
+      <ToolPermissionCard
+        permission={{ ...permission, reason: 'Updated reason triggering re-measurement' }}
+        isActive
+        onRespond={respond}
+      />
+    )
+    expect(details).toHaveAttribute('tabindex', '0')
+  })
 })

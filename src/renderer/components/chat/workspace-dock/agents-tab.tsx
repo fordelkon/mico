@@ -11,6 +11,7 @@ interface AgentsTabProps {
   readonly active?: boolean
   readonly isResponding?: boolean
   readonly dockWidth?: number
+  readonly expanded?: boolean
   readonly enableApprovalShortcuts?: boolean
   readonly onRespondApproval?: ChatAPI['respondToPermission']
   readonly onMainChat?: () => void
@@ -21,6 +22,7 @@ function AgentsTab({
   active = true,
   isResponding,
   dockWidth,
+  expanded = false,
   enableApprovalShortcuts = true,
   onRespondApproval,
   onMainChat
@@ -124,6 +126,7 @@ function AgentsTab({
   const inspectorPane = (showBackButton: boolean): React.JSX.Element => (
     <AgentsInspectorPane
       key={controller.effectiveSelectedRunId}
+      expanded={expanded}
       onMainChat={onMainChat}
       actionBusy={controller.actionBusy}
       sendingMessage={controller.sendingMessage}
@@ -158,7 +161,7 @@ function AgentsTab({
   return (
     <div
       ref={rootRef}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-primary"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
       data-layout={controller.isSplitLayout ? 'split' : 'push'}
     >
       {listError}
