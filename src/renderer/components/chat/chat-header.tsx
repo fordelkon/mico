@@ -31,6 +31,9 @@ interface ConversationWorkspaceControlsProps {
   readonly sessionId: string | null
   readonly source: ConversationTranscriptSource | null
   readonly activeProject: WorkspaceProject | null
+  readonly branchName?: string
+  readonly branchMaxWidth?: number
+  readonly headerWidth: number
   readonly externalApps: WorkspaceExternalAppsController
   readonly contextMeasurement?: ContextMeasurement
   readonly showDesktopDock: boolean
@@ -41,10 +44,25 @@ interface ConversationWorkspaceControlsProps {
   readonly onRegisterTrigger: (key: WorkspaceDockTab, node: HTMLButtonElement | null) => void
 }
 
+const BRANCH_HIDE_THRESHOLD_PX = 560
+const BRANCH_TIGHTEN_THRESHOLD_PX = 680
+
+function estimateTextWidth(text: string, maxWidth: number): number {
+  let width = 0
+  for (const ch of text) {
+    width += ch.charCodeAt(0) > 0x7f ? 13 : 7.2
+    if (width >= maxWidth) return maxWidth
+  }
+  return Math.ceil(width)
+}
+
 function ConversationWorkspaceControls({
   sessionId,
   source,
   activeProject,
+  branchName,
+  branchMaxWidth = 112,
+  headerWidth,
   externalApps,
   contextMeasurement,
   showDesktopDock,
@@ -68,17 +86,6 @@ function ConversationWorkspaceControls({
   )
 
   const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
-  const controlsRef = React.useRef<HTMLDivElement>(null)
-  const [headerWidth, setHeaderWidth] = React.useState(Infinity)
-  React.useLayoutEffect(() => {
-    const header = controlsRef.current?.closest('header')
-    if (!header || !window.ResizeObserver) return
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setHeaderWidth(Math.floor(entry.contentRect.width))
-    })
-    observer.observe(header)
-    return () => observer.disconnect()
-  }, [])
 
   const prefix = isMacPlatform() ? '⌘⌥' : 'Ctrl+Alt+'
   const items = WORKSPACE_DOCK_TABS.filter(({ id }) => {
@@ -102,20 +109,38 @@ function ConversationWorkspaceControls({
     )
   )
 
-  // The observed content box excludes the OS caption buttons. Keep up to
-  // 120px for the title, plus the session button and gaps, independently of
-  // which icons or status labels were visible on the previous frame.
-  const titleWidth = Math.min(120, headerWidth / 3)
-  const available = headerWidth - (activeProject ? 41 : 0) - (sessionId ? titleWidth + 48 : 0)
-  const { shown, hidden } = fitPanelItems(items, available)
-  const spare = available - items.length * 30
+  // The observed content box excludes OS caption safe-area padding and header
+  // horizontal padding. Reserve bounded room for the left breadcrumb, title
+  // floor, optional branch label, and SessionControls independently of the
+  // previous frame's panel pills so ResizeObserver never oscillates.
+  const titleReserve = sessionId ? Math.min(120, headerWidth / 3) : 0
+  // ProjectSelector (16px padding + 14px icon + 6px gap + label, max 176px) + '/' & gaps (~18px).
+  const projectReserve =
+    sessionId && activeProject
+      ? Math.min(176, 36 + estimateTextWidth(activeProject.name, 140)) + 18
+      : 0
+  const branchReserve =
+    sessionId && branchName ? estimateTextWidth(branchName, branchMaxWidth) + 6 : 0
+  // SessionControls trigger (28px) + header flex gaps (2 × 12px = 24px).
+  const sessionControlsReserve = sessionId ? 52 : 0
+  // WorkspaceExternalControls (28px) + divider (9px) + flex gaps (4px).
+  const externalControlsReserve = activeProject ? 41 : 0
+  const available =
+    headerWidth -
+    externalControlsReserve -
+    titleReserve -
+    projectReserve -
+    branchReserve -
+    sessionControlsReserve
+  const { shown, hidden } = fitPanelItems(items, available, dockOpen ? activeTab : undefined)
+  const spare = hidden.length > 0 ? 0 : available - shown.length * 30
   const showPercent =
     contextBudgetPct !== null && contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD && spare >= 36
   const showStatus = spare - (showPercent ? 36 : 0) >= 96
 
   return (
     <EnsureTooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
-      <div ref={controlsRef} className="ml-auto flex shrink-0 items-center gap-0.5">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
         {activeProject && (
           <WorkspaceExternalControls
             externalApps={externalApps}
@@ -145,9 +170,9 @@ function ConversationWorkspaceControls({
                       aria-label={name}
                       aria-pressed={dockOpen && activeTab === item.id}
                       className={cn(
-                        'relative shrink-0 rounded-[7px] text-xs font-normal text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary motion-reduce:transition-none',
+                        'relative shrink-0 rounded-[7px] text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary aria-pressed:bg-surface-active aria-pressed:text-text-primary',
                         withPercent || withStatus ? 'h-7 gap-1.5 px-1.5' : 'size-7 px-0',
-                        withStatus && 'rounded-full bg-surface-secondary px-2'
+                        withStatus && 'rounded-[7px] bg-surface-secondary/80 px-2'
                       )}
                       ink={false}
                       size={withPercent || withStatus ? 'sm' : 'icon-sm'}
@@ -219,6 +244,14 @@ interface ChatHeaderProps {
   readonly onRegisterTrigger: (key: WorkspaceDockTab, node: HTMLButtonElement | null) => void
 }
 
+function measureHeaderContentWidth(header: HTMLElement): number | null {
+  if (header.clientWidth <= 0) return null
+  const style = window.getComputedStyle(header)
+  const paddingLeft = Number.parseFloat(style.paddingLeft) || 0
+  const paddingRight = Number.parseFloat(style.paddingRight) || 0
+  return Math.max(0, Math.floor(header.clientWidth - paddingLeft - paddingRight))
+}
+
 function ChatHeader({
   session,
   busy,
@@ -232,25 +265,74 @@ function ChatHeader({
   onOpenTab,
   onRegisterTrigger
 }: ChatHeaderProps): React.JSX.Element {
+  const headerRef = React.useRef<HTMLElement>(null)
+  const [headerWidth, setHeaderWidth] = React.useState(Infinity)
+  // Remember the last header width observed while the desktop dock is closed so
+  // closing the dock mounts the real panel triggers on commit 1 without a 1-frame
+  // PanelOverflow flash or lost focus restoration.
+  const [panelHeaderWidth, setPanelHeaderWidth] = React.useState(Infinity)
+  const showDesktopDockRef = React.useRef(showDesktopDock)
+  const headerMode = session.activeConversation
+    ? 'conversation'
+    : session.activeProject
+      ? 'project'
+      : 'empty'
+
+  React.useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!header || !window.ResizeObserver) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return
+      const width = Math.floor(entry.contentRect.width)
+      setHeaderWidth(width)
+      if (!showDesktopDockRef.current) setPanelHeaderWidth(width)
+    })
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [headerMode])
+
+  React.useLayoutEffect(() => {
+    showDesktopDockRef.current = showDesktopDock
+    const header = headerRef.current
+    if (!header) return
+    const measured = measureHeaderContentWidth(header)
+    if (measured === null) return
+    setHeaderWidth(measured)
+    if (!showDesktopDock) setPanelHeaderWidth(measured)
+  }, [headerMode, showDesktopDock])
+
   if (session.activeConversation) {
+    const branchName = session.activeConversation.branchName
+    const showBranchName = Boolean(branchName) && headerWidth >= BRANCH_HIDE_THRESHOLD_PX
+    const tightBranch = headerWidth < BRANCH_TIGHTEN_THRESHOLD_PX
+
     return (
       <header
+        ref={headerRef}
         aria-label="Conversation workspace"
         className="workspace-header-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-hairline px-4 sm:px-5"
         role="group"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {session.activeProject && (
-            <div className="min-w-0 max-w-44 shrink">
-              <ProjectSelector
-                canAddProject={false}
-                projectId={session.activeProject.id}
-                projectLabel={session.activeProject.name}
-                projectPath={session.activeProject.rootPath}
-                projects={session.projects}
-                side="bottom"
-              />
-            </div>
+            <>
+              <div className="min-w-0 max-w-44 shrink">
+                <ProjectSelector
+                  canAddProject={false}
+                  projectId={session.activeProject.id}
+                  projectLabel={session.activeProject.name}
+                  projectPath={session.activeProject.rootPath}
+                  projects={session.projects}
+                  side="bottom"
+                />
+              </div>
+              <span
+                aria-hidden="true"
+                className="shrink-0 select-none text-xs text-text-tertiary/60"
+              >
+                /
+              </span>
+            </>
           )}
           <span
             className="min-w-0 truncate text-[13px] font-medium text-text-primary"
@@ -258,28 +340,36 @@ function ChatHeader({
           >
             {session.activeConversation.title}
           </span>
-          {session.activeConversation.branchName && (
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {showBranchName && branchName && (
             <span
-              className="ml-auto max-w-28 truncate text-xs text-text-secondary"
-              title={session.activeConversation.branchName}
+              className={cn(
+                'truncate text-xs text-text-secondary',
+                tightBranch ? 'max-w-20' : 'max-w-28'
+              )}
+              title={branchName}
             >
-              {session.activeConversation.branchName}
+              {branchName}
             </span>
           )}
+          <SessionControls
+            key={session.activeConversation.id + '-controls'}
+            busy={busy}
+            sessionId={session.activeConversation.id}
+            onReload={reloadConversation}
+          />
         </div>
-        <SessionControls
-          key={session.activeConversation.id + '-controls'}
-          busy={busy}
-          sessionId={session.activeConversation.id}
-          onReload={reloadConversation}
-        />
         <ConversationWorkspaceControls
           key={session.activeConversation.id}
           activeProject={session.activeProject}
           activeTab={activeTab}
+          branchMaxWidth={tightBranch ? 80 : 112}
+          branchName={showBranchName ? branchName : undefined}
           contextMeasurement={contextMeasurement}
           dockOpen={dockOpen}
           externalApps={externalApps}
+          headerWidth={panelHeaderWidth}
           sessionId={session.activeConversation.id}
           showDesktopDock={showDesktopDock}
           source={session.transcript}
@@ -294,6 +384,7 @@ function ChatHeader({
   if (session.activeProject) {
     return (
       <header
+        ref={headerRef}
         aria-label="Conversation workspace"
         className="workspace-header-safe flex h-12 shrink-0 items-center justify-end gap-3 px-4 sm:px-5"
         role="group"
@@ -301,8 +392,10 @@ function ChatHeader({
         <ConversationWorkspaceControls
           activeProject={session.activeProject}
           activeTab={activeTab}
+          contextMeasurement={contextMeasurement}
           dockOpen={dockOpen}
           externalApps={externalApps}
+          headerWidth={panelHeaderWidth}
           sessionId={null}
           showDesktopDock={showDesktopDock}
           source={null}

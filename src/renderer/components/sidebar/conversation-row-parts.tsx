@@ -53,11 +53,11 @@ function ApprovalIndicator({ name }: { name: string }): React.JSX.Element {
   return (
     <Badge
       aria-label={`Approval needed in ${name}`}
-      className="conversation-row__approval px-1.5"
+      className="conversation-row__approval border-warning/35 px-1.5"
+      ink={false}
       role="status"
-      seed="approval"
       size="sm"
-      variant="destructive"
+      variant="warning"
     >
       <ShieldQuestionMarkIcon aria-hidden="true" className="size-3" />
     </Badge>

@@ -11,13 +11,22 @@ import {
 } from '@mico/ui'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { Moon, Settings, SquarePen } from 'lucide-react'
+import {
+  ArrowLeft,
+  MessageSquare,
+  Monitor,
+  Moon,
+  PanelLeft,
+  Settings,
+  SquarePen,
+  Sun
+} from 'lucide-react'
 import * as React from 'react'
 import { useAppearance } from '../appearance-provider'
 import {
-  searchSettings,
   type SettingsDeepHit,
   type SettingsPage,
+  searchSettings,
   settingsItems
 } from '../settings/settings-catalog'
 
@@ -47,6 +56,8 @@ type SidebarCommandDialogProps = {
   onSelectConversation: (conversationId: string) => void
   onNewChat: () => void
   onOpenSettings: () => void
+  onBackFromSettings: () => void
+  onToggleSidebar: () => void
   onSelectSettings: (page: SettingsPage, hit?: SettingsDeepHit) => void
 }
 
@@ -62,9 +73,13 @@ function SidebarCommandDialog({
   onSelectConversation,
   onNewChat,
   onOpenSettings,
+  onBackFromSettings,
+  onToggleSidebar,
   onSelectSettings
 }: SidebarCommandDialogProps): React.JSX.Element {
   const { preference, setPreference } = useAppearance()
+  const nextPreference = nextAppearancePreference(preference)
+  const ThemeIcon = preference === 'system' ? Monitor : preference === 'light' ? Sun : Moon
 
   const sortedChats = React.useMemo(
     () => [...conversations].sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)),
@@ -116,6 +131,7 @@ function SidebarCommandDialog({
                           onSelectConversation(conversation.id)
                         }}
                       >
+                        <MessageSquare aria-hidden="true" />
                         <span className="min-w-0 truncate">{conversation.title}</span>
                         <span
                           data-slot="command-shortcut"
@@ -148,41 +164,85 @@ function SidebarCommandDialog({
                 </CommandShortcut>
               </CommandItem>
               <CommandItem
+                keywords={['sidebar', 'navigation', 'collapse', 'expand', 'toggle', 'panel']}
+                onSelect={() => {
+                  onOpenChange(false)
+                  onToggleSidebar()
+                }}
+                value="Toggle sidebar"
+              >
+                <PanelLeft aria-hidden="true" />
+                <span className="min-w-0 truncate">Toggle sidebar</span>
+                <CommandShortcut>
+                  <Kbd
+                    className="app-sidebar__search-command-kbd"
+                    ink={false}
+                    seed="cmd-toggle-sidebar"
+                  >
+                    {shortcutModifier} B
+                  </Kbd>
+                </CommandShortcut>
+              </CommandItem>
+              <CommandItem
                 keywords={['appearance', 'mode', 'color', 'theme', 'system', 'light', 'dark']}
                 onSelect={() => {
-                  void setPreference(nextAppearancePreference(preference))
+                  void setPreference(nextPreference)
                 }}
                 value="Switch theme"
               >
-                <Moon aria-hidden="true" />
+                <ThemeIcon aria-hidden="true" />
                 <span className="min-w-0 truncate">Switch theme</span>
                 <span
                   data-slot="command-shortcut"
                   className="app-sidebar__search-command-meta ml-auto shrink-0 text-[11px] font-normal tracking-normal text-text-tertiary"
                 >
-                  {appearancePreferenceLabels[preference]}
+                  {appearancePreferenceLabels[preference]} →{' '}
+                  {appearancePreferenceLabels[nextPreference]}
                 </span>
               </CommandItem>
-              <CommandItem
-                keywords={['settings', 'preferences', 'config', 'options']}
-                onSelect={() => {
-                  onOpenChange(false)
-                  if (!settingsActive) onOpenSettings()
-                }}
-                value="Open Settings"
-              >
-                <Settings aria-hidden="true" />
-                <span className="min-w-0 truncate">Open Settings</span>
-                <CommandShortcut>
-                  <Kbd
-                    className="app-sidebar__search-command-kbd"
-                    ink={false}
-                    seed="cmd-open-settings"
-                  >
-                    {shortcutModifier} ,
-                  </Kbd>
-                </CommandShortcut>
-              </CommandItem>
+              {settingsActive ? (
+                <CommandItem
+                  keywords={['back', 'chat', 'close', 'exit', 'leave', 'settings']}
+                  onSelect={() => {
+                    onOpenChange(false)
+                    onBackFromSettings()
+                  }}
+                  value="Back to chat"
+                >
+                  <ArrowLeft aria-hidden="true" />
+                  <span className="min-w-0 truncate">Back to chat</span>
+                  <CommandShortcut>
+                    <Kbd
+                      className="app-sidebar__search-command-kbd"
+                      ink={false}
+                      seed="cmd-back-to-chat"
+                    >
+                      Esc
+                    </Kbd>
+                  </CommandShortcut>
+                </CommandItem>
+              ) : (
+                <CommandItem
+                  keywords={['settings', 'preferences', 'config', 'options']}
+                  onSelect={() => {
+                    onOpenChange(false)
+                    onOpenSettings()
+                  }}
+                  value="Open Settings"
+                >
+                  <Settings aria-hidden="true" />
+                  <span className="min-w-0 truncate">Open Settings</span>
+                  <CommandShortcut>
+                    <Kbd
+                      className="app-sidebar__search-command-kbd"
+                      ink={false}
+                      seed="cmd-open-settings"
+                    >
+                      {shortcutModifier} ,
+                    </Kbd>
+                  </CommandShortcut>
+                </CommandItem>
+              )}
             </CommandGroup>
             <CommandSeparator />
             {matches.length > 0 && (
@@ -202,7 +262,11 @@ function SidebarCommandDialog({
                     >
                       <page.Icon aria-hidden="true" />
                       <span className="min-w-0 truncate">{hit.title}</span>
-                      <span className="ml-auto shrink-0 text-xs text-text-tertiary">
+                      <span
+                        aria-hidden="true"
+                        data-slot="command-shortcut"
+                        className="app-sidebar__search-command-meta ml-auto shrink-0 text-[11px] font-normal tracking-normal text-text-tertiary"
+                      >
                         {page.label}
                       </span>
                     </CommandItem>

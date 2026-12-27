@@ -990,4 +990,91 @@ describe('AppSidebar', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     }
   )
+
+  it('user opens command palette when switching between chat and settings, then quick actions adapt and deep hits align trailing metadata', async () => {
+    const user = userEvent.setup()
+    const onOpenSettings = vi.fn<() => void>()
+    const onBackFromSettings = vi.fn<() => void>()
+    const { rerender } = renderSidebar({
+      onOpenSettings,
+      onBackFromSettings,
+      settingsActive: false
+    })
+
+    // Settings footer button carries its shortcut keycap while keeping exact accessible name.
+    const settingsButton = screen.getByRole('button', { name: 'Settings' })
+    expect(settingsButton).toHaveTextContent('⌘ ,')
+
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
+    expect(screen.getByRole('option', { name: /Open Settings/ })).toBeVisible()
+    expect(screen.queryByRole('option', { name: /Back to chat/ })).not.toBeInTheDocument()
+
+    // Chat rows include a leading icon so every group shares one vertical text spine.
+    const chatOption = screen.getByRole('option', { name: /First conversation/ })
+    expect(chatOption.querySelector('svg')).not.toBeNull()
+
+    // Toggle sidebar quick action toggles sidebar state and closes the palette.
+    const sidebar = screen.getByLabelText('Sidebar')
+    expect(sidebar).not.toHaveAttribute('inert')
+    await user.click(screen.getByRole('option', { name: /Toggle sidebar/ }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(sidebar).toHaveAttribute('inert')
+
+    // Deep settings hits tag trailing metadata with data-slot="command-shortcut" to suppress phantom CheckIcon.
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
+    await user.type(screen.getByRole('combobox'), 'mxc')
+    const deepHitOption = screen.getByRole('option', { name: /OS sandbox & network allowlist/ })
+    const meta = deepHitOption.querySelector('[data-slot="command-shortcut"]')
+    expect(meta).not.toBeNull()
+    expect(meta).toHaveClass('app-sidebar__search-command-meta')
+
+    await user.keyboard('{Escape}')
+
+    // In Settings, Open Settings swaps to Back to chat and invokes onBackFromSettings.
+    rerender(
+      <SidebarProvider>
+        <AppSidebar
+          {...sidebarProps}
+          onBackFromSettings={onBackFromSettings}
+          onOpenSettings={onOpenSettings}
+          settingsActive
+        />
+      </SidebarProvider>
+    )
+    await user.click(screen.getByRole('button', { name: 'Search chats' }))
+    expect(screen.queryByRole('option', { name: /Open Settings/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: /Back to chat/ }))
+    expect(onBackFromSettings).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('user navigates settings search when a stationary pointer sits over results, then only pointer movement changes active selection', async () => {
+    const user = userEvent.setup()
+    renderSidebar({ settingsActive: true })
+
+    const search = screen.getByRole('combobox', { name: 'Search settings' })
+    expect(search).toHaveAttribute('placeholder', 'Search settings…')
+    await user.type(search, 'chat')
+
+    const options = screen.getAllByRole('option')
+    expect(options.length).toBeGreaterThan(1)
+    const first = options[0]
+    const second = options[1]
+    if (!first || !second) throw new Error('Expected at least two settings search results.')
+
+    // Record pointer location on enter, move selection via keyboard, then dispatch stationary pointerMove.
+    fireEvent.pointerEnter(screen.getByRole('listbox', { name: 'Settings search results' }), {
+      clientX: 40,
+      clientY: 80
+    })
+    await user.keyboard('{ArrowDown}')
+    expect(second).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.pointerMove(first, { clientX: 40, clientY: 80 })
+    expect(second).toHaveAttribute('aria-selected', 'true')
+
+    // Genuine pointer movement to new coordinates updates selection.
+    fireEvent.pointerMove(first, { clientX: 42, clientY: 80 })
+    expect(first).toHaveAttribute('aria-selected', 'true')
+  })
 })

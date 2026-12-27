@@ -26,8 +26,8 @@ import {
   searchSettings
 } from '../settings/settings-catalog'
 import {
-  type ConversationGroup,
   type ConversationDeletion,
+  type ConversationGroup,
   ConversationNavigation,
   getVisibleConversations,
   groupSidebarConversations
@@ -347,6 +347,7 @@ function AppSidebar({
         ink={false}
         label="Toggle sidebar"
         onClick={toggleSidebar}
+        tooltipSide="bottom"
         tooltip={
           <>
             <span>{sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}</span>
@@ -362,6 +363,7 @@ function AppSidebar({
         ink={false}
         label="Search chats"
         onClick={() => handleSearchOpenChange(true)}
+        tooltipSide="bottom"
         tooltip={
           <>
             <span>Search chats and actions</span>
@@ -377,6 +379,7 @@ function AppSidebar({
         ink={false}
         label="New chat"
         onClick={onNewChat}
+        tooltipSide="bottom"
         tooltip={
           <>
             <span>New chat</span>
@@ -472,7 +475,15 @@ function AppSidebar({
                     onClick={onOpenSettings}
                   >
                     <Settings aria-hidden="true" />
-                    <span>Settings</span>
+                    <span className="min-w-0 flex-1 truncate">Settings</span>
+                    <Kbd
+                      aria-hidden="true"
+                      className="app-sidebar__hint-kbd ml-auto shrink-0"
+                      ink={false}
+                      seed="shortcut-open-settings"
+                    >
+                      {shortcutModifier} ,
+                    </Kbd>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               </SidebarMenu>
@@ -493,12 +504,14 @@ function AppSidebar({
             ? conversations.filter(({ id }) => !deletions.get(id)?.pending)
             : conversations
         }
+        onBackFromSettings={onBackFromSettings}
         onNewChat={onNewChat}
         onOpenChange={handleSearchOpenChange}
         onOpenSettings={onOpenSettings}
         onSearchQueryChange={setSearchQuery}
         onSelectConversation={handleConversationSelection}
         onSelectSettings={selectSettings}
+        onToggleSidebar={toggleSidebar}
         open={searchOpen}
         projectsById={projectsById}
         searchQuery={searchQuery}

@@ -39,6 +39,19 @@
   white-space: nowrap;
 }
 
+.conversation-row__approval-slot {
+  position: absolute;
+  z-index: 16;
+  inset-block: 0;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  overflow: visible;
+  margin-block: auto;
+  pointer-events: none;
+  transition: transform 150ms var(--ease-ui-out, ease-out);
+}
+
 .conversation-row__approval svg:not([data-ink]) {
   width: 12px;
   height: 12px;
@@ -64,24 +77,60 @@
 /* Keep the current chat's menu reachable if a refresh moves the row under the pointer. */
 .conversation-row:not([data-deleting], [data-responding]):has([aria-current="page"])
   .conversation-row__meta,
-.conversation-row:not([data-deleting]):hover .conversation-row__meta,
 .conversation-row:not([data-deleting]):focus-within .conversation-row__meta,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__meta {
   opacity: 0;
 }
 
 .conversation-row:not([data-responding]):has([aria-current="page"]) .conversation-row__actions,
-.conversation-row:hover .conversation-row__actions,
 .conversation-row:focus-within .conversation-row__actions,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__actions {
   opacity: 1;
   pointer-events: auto;
 }
 
+.conversation-row:not([data-responding]):has([aria-current="page"])
+  .conversation-row__approval-slot,
+.conversation-row:focus-within .conversation-row__approval-slot,
+.conversation-row:has([aria-expanded="true"]) .conversation-row__approval-slot {
+  transform: translateX(-28px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .conversation-row:not([data-deleting]):hover .conversation-row__meta {
+    opacity: 0;
+  }
+
+  .conversation-row:not([data-deleting]):hover .conversation-row__actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .conversation-row:not([data-deleting]):hover .conversation-row__approval-slot {
+    transform: translateX(-28px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .conversation-row__actions,
-  .conversation-row__meta {
+  .conversation-row__meta,
+  .conversation-row__approval-slot {
     transition: none;
     animation: none;
   }
+}
+
+[data-motion="reduced"] .conversation-row__actions,
+[data-motion="reduced"] .conversation-row__meta,
+[data-motion="reduced"] .conversation-row__approval-slot,
+[data-motion="reduced"] .conversation-row [data-slot="sidebar-menu-button"],
+[data-motion="reduced"] .conversation-row__actions button {
+  transition: none;
+  animation: none;
+}
+
+[data-motion="reduced"] .conversation-row [data-slot="sidebar-menu-button"]:active,
+[data-motion="reduced"] .conversation-row__actions button:active {
+  transform: none;
+  scale: none;
 }

@@ -479,4 +479,42 @@ describe('ConversationRow', () => {
     )
     expect(screen.getByText('⌘ 2')).not.toHaveAttribute('data-ink-host')
   })
+
+  it('user views a chat when approval is pending, then the trailing warning indicator keeps titles aligned without ink overlays', () => {
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps(
+            { id: 'conversation-1', title: 'Deploy pipeline' },
+            { awaitingApproval: true }
+          )}
+        />
+      </SidebarProvider>
+    )
+
+    const rowButton = screen.getByRole('button', { name: 'Deploy pipeline' })
+    const approval = screen.getByRole('status', { name: 'Approval needed in Deploy pipeline' })
+    expect(rowButton).toHaveAccessibleDescription('Approval needed')
+    expect(rowButton).toContainElement(approval)
+    expect(rowButton.firstElementChild).toHaveClass('conversation-row__title')
+    expect(approval.closest('.conversation-row__approval-slot')).not.toBeNull()
+    expect(approval).toHaveAttribute('data-variant', 'warning')
+    expect(approval).not.toHaveAttribute('data-ink-host')
+  })
+
+  it('user holds Alt when previewing shortcuts on Windows, then row reserves trailing clearance for Alt shortcut chips', () => {
+    vi.stubGlobal('api', { windowControls: { platform: 'win32' } })
+
+    render(
+      <SidebarProvider>
+        <ConversationRow
+          {...rowProps({ id: 'conversation-1', title: 'Release notes' }, { shortcutNumber: 2 })}
+        />
+      </SidebarProvider>
+    )
+
+    const rowButton = screen.getByRole('button', { name: /Release notes/ })
+    expect(screen.getByText('Alt 2')).toBeVisible()
+    expect(rowButton.className).toContain('pr-12')
+  })
 })

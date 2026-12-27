@@ -14,7 +14,7 @@ import {
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
-import { ChevronRight, FolderOpen, Plus } from 'lucide-react'
+import { ChevronRight, Plus } from 'lucide-react'
 import * as React from 'react'
 import { ApprovalIndicator, ConversationRow, DeleteChatDialog } from './conversation-row'
 
@@ -263,7 +263,6 @@ function ProjectConversations({
                         : 'size-3.5 shrink-0 text-text-tertiary transition-transform duration-200 ease-ll-out motion-reduce:transition-none'
                     }
                   />
-                  <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
                   <span className="min-w-0 flex-1 truncate">{group.name}</span>
                   {!open && awaitingApproval ? (
                     <ApprovalIndicator name={group.name} />
@@ -291,7 +290,7 @@ function ProjectConversations({
             </div>
           </SidebarMenuItem>
         </SidebarMenu>
-        <CollapsibleContent className="ml-3.5 border-l border-border-hairline pl-3">
+        <CollapsibleContent className="ml-[20px] border-l border-border-hairline pl-1.5">
           {group.conversations.length ? (
             <ConversationList {...listProps} conversations={group.conversations} />
           ) : (

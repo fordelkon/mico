@@ -79,16 +79,20 @@ function writeSessionStorage(key: string, value: string): void {
   }
 }
 
+type TaskNotification = {
+  id: number
+  title: string
+  sessionId: string
+}
+
 function AppContent(): React.JSX.Element {
   const workspace = useChatWorkspaceState()
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [activePage, setActivePage] = React.useState<'chat' | 'settings'>(readPersistedActivePage)
   const [settingsPage, setSettingsPage] = React.useState<SettingsPage>(readPersistedSettingsPage)
   const [settingsTarget, setSettingsTarget] = React.useState<SettingsDeepHit | null>(null)
-  const [taskNotification, setTaskNotification] = React.useState<{
-    title: string
-    sessionId: string
-  } | null>(null)
+  const nextTaskNotificationIdRef = React.useRef(1)
+  const [taskNotifications, setTaskNotifications] = React.useState<readonly TaskNotification[]>([])
   const [sidebarResize] = React.useState(() => ({
     ...SIDEBAR_RESIZE_BOUNDS,
     defaultWidth: readPersistedSidebarWidth()
@@ -131,10 +135,12 @@ function AppContent(): React.JSX.Element {
     return merged
   }, [subagentAwaitingApprovalIds, workspace.awaitingApprovalIds])
   useIpcEvent(getDesktopApi()?.tasks?.onTriggered, (event) => {
-    if (!event.sessionId) return
-    setTaskNotification({ title: event.title, sessionId: event.sessionId })
+    const { sessionId, title } = event
+    if (!sessionId) return
+    const id = nextTaskNotificationIdRef.current++
+    setTaskNotifications((current) => [...current, { id, title, sessionId }])
     // Opening the notification also adopts the summary if the initial refresh failed.
-    void registerTaskConversation(event.sessionId).catch(() => undefined)
+    void registerTaskConversation(sessionId).catch(() => undefined)
   })
   const leaveSettings = React.useCallback(
     async (changePage: () => void): Promise<void> => {
@@ -260,23 +266,26 @@ function AppContent(): React.JSX.Element {
         })
         return
       }
-      // Conversation switches run synchronously via runPaperTransition('conversation', ...)
-      // so rapid clicks never wait on a view transition.
-      runPaperTransition('conversation', () => selectConversation(conversationId, options), {
-        skip: activeConversationId === conversationId || options?.focusComposer === false
-      })
+      selectConversation(conversationId, options)
     },
-    [activeConversationId, leaveSettings, selectConversation]
+    [leaveSettings, selectConversation]
   )
 
   const handleAnchorConsumed = React.useCallback((): void => {
     setSettingsTarget(null)
   }, [])
 
+  const activeTaskNotification = taskNotifications[0] ?? null
+  const queuedTaskCount = Math.max(0, taskNotifications.length - 1)
+
+  const handleDismissTaskNotification = React.useCallback((): void => {
+    setTaskNotifications((current) => current.slice(1))
+  }, [])
+
   const handleOpenTaskSession = React.useCallback((): void => {
-    if (!taskNotification) return
-    const { sessionId } = taskNotification
-    setTaskNotification(null)
+    if (!activeTaskNotification) return
+    const { id, sessionId } = activeTaskNotification
+    setTaskNotifications((current) => current.filter((item) => item.id !== id))
     if (activePageRef.current === 'settings') {
       void leaveSettings(() => {
         setActivePage('chat')
@@ -285,7 +294,7 @@ function AppContent(): React.JSX.Element {
       return
     }
     selectConversation(sessionId)
-  }, [leaveSettings, selectConversation, taskNotification])
+  }, [activeTaskNotification, leaveSettings, selectConversation])
 
   return (
     <SidebarProvider
@@ -347,16 +356,29 @@ function AppContent(): React.JSX.Element {
           />
         )}
       </SidebarInset>
-      {taskNotification ? (
+      {activeTaskNotification ? (
         <div
+          key={activeTaskNotification.id}
           aria-live="polite"
-          className="fixed right-5 bottom-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-border-default bg-surface-primary px-4 py-3 shadow-popover"
+          className="task-notification-slip ll-paper ll-sheet-slip fixed top-[calc(var(--titlebar-height)+8px)] right-5 z-50 flex w-[min(22rem,calc(100vw-2.5rem))] items-start gap-3 rounded-xl border border-border-subtle px-3.5 py-3 [--ll-stock:var(--ll-slip)] [app-region:no-drag] [-webkit-app-region:no-drag]"
           role="status"
         >
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-text-primary wrap-anywhere">
-            Scheduled task finished: <span className="font-medium">{taskNotification.title}</span>
-          </p>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <span aria-hidden="true" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-success" />
+          <div className="min-w-0 flex-1">
+            <p
+              className="truncate text-[13px] leading-snug font-medium text-text-primary"
+              title={activeTaskNotification.title}
+            >
+              {activeTaskNotification.title}
+            </p>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs leading-snug text-text-secondary">
+              <span>Scheduled task finished</span>
+              {queuedTaskCount > 0 ? (
+                <span className="text-text-tertiary tabular-nums">+{queuedTaskCount} more</span>
+              ) : null}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1 self-center">
             <Button
               ink={false}
               onClick={handleOpenTaskSession}
@@ -368,7 +390,7 @@ function AppContent(): React.JSX.Element {
             </Button>
             <Button
               ink={false}
-              onClick={() => setTaskNotification(null)}
+              onClick={handleDismissTaskNotification}
               size="xs"
               type="button"
               variant="ghost"

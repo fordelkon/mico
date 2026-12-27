@@ -1,5 +1,5 @@
 import type { WindowControlsAPI } from '@shared/ipc/contracts'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WindowControls } from './window-controls'
@@ -84,4 +84,24 @@ describe('WindowControls', () => {
       }
     }
   )
+
+  it('user loses window focus when hovering a Windows caption control, then stale hover clears', async () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { windowControls: { ...windowControls, platform: 'win32' } }
+    })
+
+    render(<WindowControls />)
+    await act(async () => undefined)
+
+    const closeButton = screen.getByRole('button', { name: 'Close' })
+    fireEvent.pointerMove(closeButton)
+    expect(closeButton).toHaveAttribute('data-hovered', 'true')
+    expect(focusListener).toBeDefined()
+
+    act(() => {
+      focusListener?.(false)
+    })
+    expect(closeButton).toHaveAttribute('data-hovered', 'false')
+  })
 })

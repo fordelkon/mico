@@ -96,8 +96,9 @@
 }
 
 .window-control-group[data-platform="darwin"] .window-control-group__traffic-light svg {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
+  stroke-width: 2.3;
   opacity: 0;
   transition: opacity 40ms linear;
 }
@@ -114,7 +115,7 @@
   background: var(--window-traffic-light-zoom);
 }
 
-.window-control-group[data-platform="darwin"][data-group-hovered="true"]
+.window-control-group[data-platform="darwin"]:is([data-group-hovered="true"], :focus-within)
   .window-control-group__traffic-light
   svg {
   opacity: 1;
@@ -128,7 +129,8 @@
 }
 
 .window-control-group[data-platform="darwin"][data-window-focused="false"]:not(
-    [data-group-hovered="true"]
+    [data-group-hovered="true"],
+    :focus-within
   )
   .window-control-group__traffic-light {
   border-color: var(--window-traffic-light-inactive-border);
@@ -136,6 +138,54 @@
   box-shadow:
     inset 0 0.5px 0 var(--window-traffic-light-inactive-highlight),
     inset 0 -0.5px 0 var(--window-traffic-light-inactive-shadow);
+}
+
+@media (forced-colors: active) {
+  .window-control-group .titlebar-button {
+    border: 1px solid ButtonBorder;
+    background: ButtonFace;
+    color: ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .window-control-group .titlebar-button:is([data-hovered="true"], :hover, :active, :focus-visible),
+  .window-control-group
+    .window-control-group__close:is([data-hovered="true"], :hover, :active, :focus-visible) {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .window-control-group[data-platform="darwin"] .window-control-group__traffic-light,
+  .window-control-group[data-platform="darwin"][data-window-focused="false"]:not(
+      [data-group-hovered="true"],
+      :focus-within
+    )
+    .window-control-group__traffic-light {
+    border: 1px solid ButtonBorder;
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+    filter: none;
+  }
+
+  .window-control-group[data-platform="darwin"] .window-control-group__traffic-light svg {
+    opacity: 1;
+  }
+
+  .window-control-group[data-platform="darwin"]
+    .window-control-group__traffic-light:is(
+      [data-hovered="true"],
+      :hover,
+      :active,
+      :focus-visible
+    ) {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+    filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

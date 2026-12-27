@@ -44,9 +44,10 @@
 }
 
 .app-sidebar__toolbar {
-  left: var(--app-sidebar-toolbar-left);
+  left: 0;
+  transform: translateX(var(--app-sidebar-toolbar-left));
   color: var(--sidebar-toolbar-foreground);
-  transition-property: left;
+  transition-property: transform;
 }
 
 .app-sidebar__toolbar .titlebar-button {
@@ -58,6 +59,7 @@
 
 .app-sidebar__toolbar .app-sidebar__toggle[aria-expanded="true"]:not(:hover) {
   background: transparent;
+  color: inherit;
 }
 
 .app-sidebar__toolbar .titlebar-button:hover {
@@ -75,7 +77,7 @@
 }
 
 .home-workspace[data-state="collapsed"] .app-sidebar__toolbar {
-  --app-sidebar-toolbar-left: 12px;
+  --app-sidebar-toolbar-left: 18px;
 }
 
 .home-workspace[data-platform="darwin"][data-state="collapsed"] .app-sidebar__toolbar {
@@ -84,7 +86,7 @@
 
 @media (max-width: 767px) {
   .home-workspace .app-sidebar__toolbar {
-    --app-sidebar-toolbar-left: 12px;
+    --app-sidebar-toolbar-left: 18px;
   }
 
   .home-workspace[data-platform="darwin"] .app-sidebar__toolbar {
@@ -121,14 +123,20 @@
   right: 6px;
   z-index: 2;
   transform: translateY(-50%);
-  opacity: 0.55;
+  opacity: 1;
   pointer-events: auto;
   transition: opacity 150ms ease-out;
 }
 
-.project-group__bar:hover .project-group__new-chat,
-.project-group__bar:focus-within .project-group__new-chat {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .project-group__new-chat {
+    opacity: 0;
+  }
+
+  .project-group__bar:hover .project-group__new-chat,
+  .project-group__bar:focus-within .project-group__new-chat {
+    opacity: 1;
+  }
 }
 
 .app-sidebar__resize-handle {
@@ -137,6 +145,10 @@
   bottom: var(--app-sidebar-corner-radius);
   app-region: no-drag;
   -webkit-app-region: no-drag;
+}
+
+.app-sidebar__resize-handle:focus-visible {
+  box-shadow: none;
 }
 
 .app-sidebar__resize-handle::after {
@@ -159,7 +171,6 @@
 }
 
 .app-sidebar__resize-handle:hover::after,
-.app-sidebar__resize-handle:focus-visible::after,
 .home-workspace[data-resizing] .app-sidebar__resize-handle::after {
   background: var(--sidebar-resize-active);
 }
@@ -169,11 +180,23 @@
 }
 
 .home-workspace[data-resizing][data-resize-edge="min"] .app-sidebar__resize-handle::after,
-.home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle:hover::after,
-.home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle:focus-visible::after {
+.home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle:hover::after {
   left: calc(50% - 1.5px);
   width: 3px;
   background: color-mix(in oklab, var(--brand) 78%, var(--sidebar-resize-active));
+}
+
+.home-workspace .app-sidebar__resize-handle:focus-visible::after {
+  left: calc(50% - 1.5px);
+  width: 3px;
+  background: var(--ll-focus);
+}
+
+@media (forced-colors: active) {
+  .home-workspace .app-sidebar__resize-handle:focus-visible::after,
+  .home-workspace[data-resizing] .app-sidebar__resize-handle::after {
+    background: Highlight;
+  }
 }
 
 .home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle {
@@ -193,10 +216,6 @@
   top: min(22vh, 180px);
   max-width: min(460px, calc(100vw - 2rem));
   gap: 0;
-}
-
-.app-sidebar__search-command-dialog[data-state="closed"] {
-  animation: none;
 }
 
 .app-sidebar__search-command-dialog [data-slot="command"] {
@@ -374,11 +393,56 @@
   .app-sidebar__search-command-dialog [data-slot="command-item"],
   .app-sidebar__search-command-dialog [data-slot="command-item"] svg:not([data-ink]),
   .project-group__bar,
-  .project-group__new-chat {
+  .project-group__new-chat,
+  .app-sidebar [data-slot="sidebar-menu-button"],
+  .app-sidebar .project-group__main svg,
+  .app-sidebar .project-group__new-chat button {
     transition: none;
   }
 
-  .app-sidebar__toolbar .titlebar-button:active {
+  .app-sidebar__toolbar .titlebar-button:active,
+  .app-sidebar [data-slot="sidebar-menu-button"]:active,
+  .app-sidebar .project-group__new-chat button:active {
     transform: none;
+    scale: none;
   }
+}
+
+[data-motion="reduced"] .home-workspace [data-slot="sidebar-gap"],
+[data-motion="reduced"] .app-sidebar,
+[data-motion="reduced"] .app-sidebar__toolbar,
+[data-motion="reduced"] .app-sidebar__toolbar .titlebar-button,
+[data-motion="reduced"] .app-sidebar [data-slot="sidebar-inner"],
+[data-motion="reduced"] .app-sidebar__resize-handle::after,
+[data-motion="reduced"] .app-sidebar__search-command-dialog [data-slot="command-input-wrapper"],
+[data-motion="reduced"]
+  .app-sidebar__search-command-dialog
+  [data-slot="command-input-wrapper"]
+  [data-slot="input-group-addon"],
+[data-motion="reduced"] .app-sidebar__search-command-dialog [data-slot="command-item"],
+[data-motion="reduced"]
+  .app-sidebar__search-command-dialog
+  [data-slot="command-item"]
+  svg:not([data-ink]),
+.app-sidebar__search-command-dialog[data-motion="reduced"] [data-slot="command-input-wrapper"],
+.app-sidebar__search-command-dialog[data-motion="reduced"]
+  [data-slot="command-input-wrapper"]
+  [data-slot="input-group-addon"],
+.app-sidebar__search-command-dialog[data-motion="reduced"] [data-slot="command-item"],
+.app-sidebar__search-command-dialog[data-motion="reduced"]
+  [data-slot="command-item"]
+  svg:not([data-ink]),
+[data-motion="reduced"] .project-group__bar,
+[data-motion="reduced"] .project-group__new-chat,
+[data-motion="reduced"] .app-sidebar [data-slot="sidebar-menu-button"],
+[data-motion="reduced"] .app-sidebar .project-group__main svg,
+[data-motion="reduced"] .app-sidebar .project-group__new-chat button {
+  transition: none;
+}
+
+[data-motion="reduced"] .app-sidebar__toolbar .titlebar-button:active,
+[data-motion="reduced"] .app-sidebar [data-slot="sidebar-menu-button"]:active,
+[data-motion="reduced"] .app-sidebar .project-group__new-chat button:active {
+  transform: none;
+  scale: none;
 }

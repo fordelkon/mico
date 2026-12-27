@@ -84,7 +84,7 @@ function SidebarSettingsHeader({
           aria-controls={hasResults ? resultsId : undefined}
           aria-expanded={hasResults}
           aria-label="Search settings"
-          className="h-full text-[13px] md:text-[13px] placeholder:text-text-tertiary"
+          className="h-full text-[13px] caret-brand md:text-[13px] placeholder:text-text-tertiary"
           onChange={(event) => onFilterChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.defaultPrevented) return
@@ -118,31 +118,36 @@ function SidebarSettingsHeader({
               onSelectSettings(target.page, target.hit)
             }
           }}
-          placeholder="Search settings..."
+          placeholder="Search settings…"
           ref={settingsSearchInputRef}
           role="combobox"
           type="text"
           value={filter}
         />
-        {hasResults && (
-          <span className="shrink-0 text-xs text-text-tertiary tabular-nums" role="status">
-            <span className="sr-only">Result </span>
-            {boundedResultIndex + 1} / {flatSearchResults.length}
-          </span>
-        )}
-        {filter ? (
-          <InputGroupAddon align="inline-end" className="pr-1">
-            <InputGroupButton
-              aria-label="Clear settings search"
-              className="size-5 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
-              onClick={() => {
-                onFilterChange('')
-                settingsSearchInputRef.current?.focus()
-              }}
-              size="icon-xs"
-            >
-              <X aria-hidden="true" className="size-3" />
-            </InputGroupButton>
+        {hasResults || filter ? (
+          <InputGroupAddon align="inline-end" className="gap-1.5 pr-1.5 has-[>button]:mr-0">
+            {hasResults && (
+              <span
+                className="shrink-0 text-xs font-normal text-text-tertiary tabular-nums"
+                role="status"
+              >
+                <span className="sr-only">Result </span>
+                {boundedResultIndex + 1} / {flatSearchResults.length}
+              </span>
+            )}
+            {filter ? (
+              <InputGroupButton
+                aria-label="Clear settings search"
+                className="size-5 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
+                onClick={() => {
+                  onFilterChange('')
+                  settingsSearchInputRef.current?.focus()
+                }}
+                size="icon-xs"
+              >
+                <X aria-hidden="true" className="size-3" />
+              </InputGroupButton>
+            ) : null}
           </InputGroupAddon>
         ) : null}
       </InputGroup>
@@ -181,9 +186,20 @@ function SidebarSettingsNav({
   const browsingItems = showMore ? settingsItems : primarySettings
   const settingsHighlight = useGlidingHighlight<HTMLLIElement>()
   const selectedPageRef = React.useRef<HTMLButtonElement>(null)
+  const lastPointerRef = React.useRef<{ x: number; y: number } | null>(null)
   React.useLayoutEffect(() => {
     if (!isFilteringSettings) selectedPageRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [isFilteringSettings, settingsPage])
+
+  const handleResultPointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    index: number
+  ): void => {
+    const last = lastPointerRef.current
+    if (last && last.x === event.clientX && last.y === event.clientY) return
+    lastPointerRef.current = { x: event.clientX, y: event.clientY }
+    onActiveResultIndexChange(index)
+  }
 
   if (isFilteringSettings) {
     if (flatSearchResults.length === 0) {
@@ -202,6 +218,9 @@ function SidebarSettingsNav({
         aria-label="Settings search results"
         className="relative pb-4"
         id={resultsId}
+        onPointerEnter={(event) => {
+          lastPointerRef.current = { x: event.clientX, y: event.clientY }
+        }}
         role="listbox"
       >
         {searchMatches.pages.length > 0 ? (
@@ -226,7 +245,7 @@ function SidebarSettingsNav({
                   onActiveResultIndexChange(pageIndex)
                   onSelectSettings(page)
                 }}
-                onPointerMove={() => onActiveResultIndexChange(pageIndex)}
+                onPointerMove={(event) => handleResultPointerMove(event, pageIndex)}
                 ref={(node) => {
                   resultItemRefs.current.set(pageIndex, node)
                 }}
@@ -271,7 +290,7 @@ function SidebarSettingsNav({
                   onActiveResultIndexChange(flatIndex)
                   onSelectSettings(hit.page, hit)
                 }}
-                onPointerMove={() => onActiveResultIndexChange(flatIndex)}
+                onPointerMove={(event) => handleResultPointerMove(event, flatIndex)}
                 ref={(node) => {
                   resultItemRefs.current.set(flatIndex, node)
                 }}

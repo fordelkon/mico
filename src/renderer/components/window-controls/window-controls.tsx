@@ -50,7 +50,7 @@ function WindowControls(): React.JSX.Element | null {
       }
       setIsWindowFocused(isFocused)
     },
-    isMac
+    isMac || isWindows
   )
 
   React.useEffect(() => {
@@ -168,6 +168,7 @@ function WindowControls(): React.JSX.Element | null {
           ink={false}
           label="Close"
           onClick={closeWindow}
+          tooltipSide="bottom"
         />
         <IconTooltipButton
           className="titlebar-button window-control-group__traffic-light window-control-group__minimize"
@@ -177,6 +178,7 @@ function WindowControls(): React.JSX.Element | null {
           ink={false}
           label="Minimize"
           onClick={minimizeWindow}
+          tooltipSide="bottom"
         />
         <IconTooltipButton
           className="titlebar-button window-control-group__traffic-light window-control-group__zoom"
@@ -186,6 +188,7 @@ function WindowControls(): React.JSX.Element | null {
           ink={false}
           label={fullScreenLabel}
           onClick={isZoomAction ? toggleMaximize : toggleFullScreen}
+          tooltipSide="bottom"
         />
       </div>
     )
@@ -211,6 +214,7 @@ function WindowControls(): React.JSX.Element | null {
         ink={false}
         label="Minimize"
         onClick={minimizeWindow}
+        tooltipSide="bottom"
       />
       <IconTooltipButton
         className="titlebar-button"
@@ -220,6 +224,7 @@ function WindowControls(): React.JSX.Element | null {
         ink={false}
         label={maximizeLabel}
         onClick={toggleMaximize}
+        tooltipSide="bottom"
       />
       <IconTooltipButton
         className="titlebar-button window-control-group__close"
@@ -229,6 +234,7 @@ function WindowControls(): React.JSX.Element | null {
         ink={false}
         label="Close"
         onClick={closeWindow}
+        tooltipSide="bottom"
       />
     </div>
   )

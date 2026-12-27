@@ -82,7 +82,6 @@ body {
   border-radius: var(--radius-panel);
   background: var(--background);
   box-shadow: var(--workspace-panel-shadow);
-  view-transition-name: workspace-content;
   transition: margin-left var(--app-sidebar-motion-duration) var(--app-sidebar-motion-easing);
 }
 
@@ -134,7 +133,7 @@ body {
 }
 
 .home-workspace[data-state="collapsed"] {
-  --workspace-header-safe-left: 6.5rem;
+  --workspace-header-safe-left: 7rem;
 }
 
 .home-workspace[data-platform="darwin"][data-state="collapsed"] {
@@ -153,16 +152,43 @@ body {
   padding-right: var(--workspace-header-safe-right);
 }
 
-/* Keep centered SettingsPageShell headers aligned on the same max-w-3xl axis as their content cards. */
+/* Keep centered SettingsPageShell headers aligned on the same content axis (max-w-3xl default, or --settings-shell-half-max for wider shells like max-w-5xl). */
 .home-workspace
   .home-workspace__content[data-page="settings"]
-  .workspace-header-safe:has(> .max-w-3xl) {
-  padding-left: max(var(--workspace-header-safe-left), var(--settings-header-gutter), 50% - 24rem);
+  .workspace-header-safe:is(
+    :has(> [data-settings-shell-inner]),
+    :has(> .max-w-3xl),
+    :has(> .max-w-5xl),
+    [style*="--settings-shell-half-max"]
+  ) {
+  padding-left: max(
+    var(--workspace-header-safe-left),
+    var(--settings-header-gutter),
+    50% -
+    var(--settings-shell-half-max, 24rem)
+  );
   padding-right: max(
     var(--workspace-header-safe-right),
     var(--settings-header-gutter),
     50% -
-    24rem
+    var(--settings-shell-half-max, 24rem)
+  );
+}
+
+.home-workspace
+  .home-workspace__content[data-page="settings"]
+  .workspace-header-safe:has(> .max-w-5xl):not([style*="--settings-shell-half-max"]) {
+  padding-left: max(
+    var(--workspace-header-safe-left),
+    var(--settings-header-gutter),
+    50% -
+    var(--settings-shell-half-max, 32rem)
+  );
+  padding-right: max(
+    var(--workspace-header-safe-right),
+    var(--settings-header-gutter),
+    50% -
+    var(--settings-shell-half-max, 32rem)
   );
 }
 
@@ -175,6 +201,10 @@ body {
   background-image: radial-gradient(circle, var(--chat-paper-dot) 1px, transparent 1px);
   background-size: 22px 22px;
   background-position: 11px 11px;
+}
+
+html[data-navigation-transition="settings"] .home-workspace__content {
+  view-transition-name: workspace-content;
 }
 
 html[data-navigation-transition="settings"]::view-transition-old(root),
@@ -232,9 +262,24 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   -webkit-app-region: drag;
 }
 
+.task-notification-slip {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 180ms var(--ease-ui-out),
+    transform 180ms var(--ease-ui-out);
+}
+
+@starting-style {
+  .task-notification-slip {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
 @media (max-width: 767px) {
   .home-workspace {
-    --workspace-header-safe-left: 6.5rem;
+    --workspace-header-safe-left: 7rem;
   }
 
   .home-workspace[data-platform="darwin"] {
@@ -257,7 +302,8 @@ html[data-navigation-transition="settings"]::view-transition-new(workspace-conte
   }
 
   .home-workspace__content,
-  .workspace-header-safe {
+  .workspace-header-safe,
+  .task-notification-slip {
     transition: none;
   }
 }
@@ -272,6 +318,7 @@ html[data-motion="reduced"][data-navigation-transition="settings"]::view-transit
 }
 
 [data-motion="reduced"] .home-workspace__content,
-[data-motion="reduced"] .workspace-header-safe {
+[data-motion="reduced"] .workspace-header-safe,
+[data-motion="reduced"] .task-notification-slip {
   transition: none;
 }

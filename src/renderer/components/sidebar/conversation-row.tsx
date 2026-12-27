@@ -12,6 +12,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem
 } from '@mico/ui'
+import { cn } from '@mico/ui/lib/utils'
 import { isMacPlatform } from '@renderer/api'
 import type { GlidingHighlightItemProps } from '@renderer/hooks/use-gliding-highlight'
 import { useSessionSubagentSummary } from '@renderer/stores'
@@ -218,12 +219,20 @@ function ConversationRowComponent({
     Math.abs(conversation.lastActivityAt) <= MAX_DATE_MS
       ? new Date(conversation.lastActivityAt).toISOString()
       : undefined
+  const showTrailingApproval =
+    !editing && !deleting && shortcutNumber === undefined && awaitingApproval
   const showTrailingMeta =
     !editing &&
     !deleting &&
     shortcutNumber === undefined &&
     !awaitingApproval &&
     (isResponding || workerRunning || waitingForReply || relativeTime !== null)
+  const rightPaddingClass =
+    shortcutNumber !== undefined && !isMacPlatform()
+      ? 'pr-12'
+      : showTrailingApproval
+        ? 'pr-16'
+        : 'pr-10.5'
   const dropdownCompactingHintId = `${compactingHintId}-dropdown`
   const contextCompactingHintId = `${compactingHintId}-context`
 
@@ -233,6 +242,7 @@ function ConversationRowComponent({
         <SidebarMenuItem
           aria-busy={deleting || savingTitle || undefined}
           className="conversation-row relative z-10 mx-1.5 my-px"
+          data-awaiting-approval={awaitingApproval || undefined}
           data-deleting={deleting || undefined}
           data-responding={isResponding || undefined}
           {...glidingHighlightItemProps}
@@ -275,7 +285,10 @@ function ConversationRowComponent({
               aria-current={selected ? 'page' : undefined}
               aria-label={awaitingApproval ? conversation.title : undefined}
               title={awaitingApproval ? 'Approval needed' : undefined}
-              className="relative h-8.5 rounded-lg pr-10.5 pl-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-active:font-normal data-[active=true]:bg-sidebar-row-active data-[active=true]:font-normal data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100"
+              className={cn(
+                'relative h-8.5 rounded-lg pl-2.5 text-[13px] font-normal text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sidebar-ring/75 data-[active=true]:bg-sidebar-row-active data-[active=true]:font-normal data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) motion-reduce:transition-none motion-reduce:active:scale-100',
+                rightPaddingClass
+              )}
               disabled={deleting}
               isActive={selected}
               onClick={handleClick}
@@ -284,7 +297,6 @@ function ConversationRowComponent({
               onMouseDown={handleMouseDown}
               ref={buttonRef}
             >
-              {awaitingApproval && <ApprovalIndicator name={conversation.title} />}
               <span
                 className="conversation-row__title min-w-0 flex-1 truncate"
                 ref={titleRef}
@@ -292,6 +304,11 @@ function ConversationRowComponent({
               >
                 {conversation.title}
               </span>
+              {showTrailingApproval && (
+                <span className="conversation-row__approval-slot">
+                  <ApprovalIndicator name={conversation.title} />
+                </span>
+              )}
               {!deleting && shortcutNumber !== undefined && (
                 <Kbd className="conversation-row__shortcut" ink={false}>
                   {shortcutLabel} {shortcutNumber}
