@@ -89,7 +89,74 @@ function CopyPathButton({ path }: { readonly path: string }): React.JSX.Element 
   )
 }
 
-function ChatEditedFileRow({
+const ChatEditedFileDiffBody = React.memo(function ChatEditedFileDiffBody({
+  displayPath,
+  file,
+  panelId,
+  wrapLines
+}: {
+  readonly displayPath: string
+  readonly file: ChatEditedFile
+  readonly panelId: string
+  readonly wrapLines: boolean
+}): React.JSX.Element {
+  const editPreviews = React.useMemo(() => file.edits.map(editPreview), [file.edits])
+  const hasDiffContent = editPreviews.length > 0 || file.latestWriteContent !== null
+
+  return (
+    <div className="border-t border-border-hairline bg-code-body" id={panelId}>
+      {editPreviews.length > 0 ? (
+        <div
+          aria-label={`File diff for ${displayPath}`}
+          aria-live="off"
+          className={cn(
+            'max-h-80 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+            wrapLines &&
+              '[&_pre]:w-full [&_pre]:min-w-0 [&_[data-kind]]:whitespace-pre-wrap [&_[data-kind]]:break-words'
+          )}
+          data-wrap={wrapLines ? 'true' : 'false'}
+          role="region"
+          tabIndex={0}
+        >
+          {editPreviews.map((preview, index) => (
+            <DiffPreview
+              edit={preview}
+              index={index}
+              isDraft={false}
+              isStreaming={false}
+              key={index}
+              language={file.language}
+              showCounts={editPreviews.length > 1}
+              showIndex={editPreviews.length > 1}
+            />
+          ))}
+        </div>
+      ) : null}
+      {file.latestWriteContent !== null ? (
+        <WorkspaceCodeViewer
+          ariaLabel={`File preview for ${displayPath}`}
+          className={cn(
+            'max-h-80 flex-none',
+            editPreviews.length > 0 && 'border-t border-border-hairline'
+          )}
+          code={file.latestWriteContent}
+          language={file.language}
+          wrapLines={wrapLines}
+        />
+      ) : null}
+      {file.isTruncated ? (
+        <p className="border-t border-border-hairline bg-surface-well/50 px-3 py-1.5 text-[11px] text-text-tertiary">
+          Preview truncated
+        </p>
+      ) : null}
+      {!hasDiffContent ? (
+        <p className="px-3 py-2.5 text-xs text-text-tertiary">Diff preview unavailable.</p>
+      ) : null}
+    </div>
+  )
+})
+
+const ChatEditedFileRow = React.memo(function ChatEditedFileRow({
   file,
   isExpanded,
   wrapLines,
@@ -109,8 +176,6 @@ function ChatEditedFileRow({
   const panelId = React.useId()
   const displayPath = normalizeWorkspaceRelativePath(file.path, projectRootPath) || file.path
   const { fileName, directory } = splitDisplayPath(displayPath)
-  const editPreviews = React.useMemo(() => file.edits.map(editPreview), [file.edits])
-  const hasDiffContent = editPreviews.length > 0 || file.latestWriteContent !== null
 
   return (
     <li className="min-w-0">
@@ -198,61 +263,18 @@ function ChatEditedFileRow({
       </div>
 
       {isExpanded ? (
-        <div className="border-t border-border-hairline bg-code-body" id={panelId}>
-          {editPreviews.length > 0 ? (
-            <div
-              aria-label={`File diff for ${displayPath}`}
-              aria-live="off"
-              className={cn(
-                'max-h-80 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-                wrapLines &&
-                  '[&_pre]:w-full [&_pre]:min-w-0 [&_[data-kind]]:whitespace-pre-wrap [&_[data-kind]]:break-words'
-              )}
-              data-wrap={wrapLines ? 'true' : 'false'}
-              role="region"
-              tabIndex={0}
-            >
-              {editPreviews.map((preview, index) => (
-                <DiffPreview
-                  edit={preview}
-                  index={index}
-                  isDraft={false}
-                  isStreaming={false}
-                  key={index}
-                  language={file.language}
-                  showCounts={editPreviews.length > 1}
-                  showIndex={editPreviews.length > 1}
-                />
-              ))}
-            </div>
-          ) : null}
-          {file.latestWriteContent !== null ? (
-            <WorkspaceCodeViewer
-              ariaLabel={`File preview for ${displayPath}`}
-              className={cn(
-                'max-h-80 flex-none',
-                editPreviews.length > 0 && 'border-t border-border-hairline'
-              )}
-              code={file.latestWriteContent}
-              language={file.language}
-              wrapLines={wrapLines}
-            />
-          ) : null}
-          {file.isTruncated ? (
-            <p className="border-t border-border-hairline bg-surface-well/50 px-3 py-1.5 text-[11px] text-text-tertiary">
-              Preview truncated
-            </p>
-          ) : null}
-          {!hasDiffContent ? (
-            <p className="px-3 py-2.5 text-xs text-text-tertiary">Diff preview unavailable.</p>
-          ) : null}
-        </div>
+        <ChatEditedFileDiffBody
+          displayPath={displayPath}
+          file={file}
+          panelId={panelId}
+          wrapLines={wrapLines}
+        />
       ) : null}
     </li>
   )
-}
+})
 
-function GitChangedFileRow({
+const GitChangedFileRow = React.memo(function GitChangedFileRow({
   file,
   isExpanded,
   wrapLines,
@@ -411,7 +433,7 @@ function GitChangedFileRow({
       ) : null}
     </li>
   )
-}
+})
 
 function GitLoadingSkeleton(): React.JSX.Element {
   return (

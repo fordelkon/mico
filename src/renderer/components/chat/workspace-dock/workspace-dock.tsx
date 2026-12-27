@@ -15,14 +15,8 @@ import { type SubagentSessionSummary, useSessionSubagentSummary } from '@rendere
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import * as React from 'react'
-import { ContextProjectionWorkbench } from '../conversation/context-projection-inspector'
 import type { ExternalStepSelection } from '../conversation/use-context-projections'
-import { AgentsTab } from './agents-tab'
-import { ChangesTab } from './changes-tab'
 import type { ChatFileActivity } from './chat-file-activity'
-import { FilesTab } from './files-tab'
-import { PlanTab } from './plan-tab'
-import { TerminalTab } from './terminal-tab'
 import { useWorkspaceDockDiagnostics } from './use-workspace-dock-diagnostics'
 import { useWorkspaceDockResize } from './use-workspace-dock-resize'
 import { WorkspaceDockHeader } from './workspace-dock-header'
@@ -36,6 +30,66 @@ import {
   WORKSPACE_DOCK_TABS,
   type WorkspaceDockTab
 } from './workspace-dock-helpers'
+
+const SPLIT_LAYOUT_WIDTH_THRESHOLD = 600
+
+const loadChangesTab = () =>
+  import('./changes-tab').then((module) => ({ default: module.ChangesTab }))
+const loadFilesTab = () => import('./files-tab').then((module) => ({ default: module.FilesTab }))
+const loadTerminalTab = () =>
+  import('./terminal-tab').then((module) => ({ default: module.TerminalTab }))
+const loadAgentsTab = () => import('./agents-tab').then((module) => ({ default: module.AgentsTab }))
+const loadPlanTab = () => import('./plan-tab').then((module) => ({ default: module.PlanTab }))
+const loadContextWorkbench = () =>
+  import('../conversation/context-projection-inspector').then((module) => ({
+    default: module.ContextProjectionWorkbench
+  }))
+
+const LazyChangesTab = React.lazy(loadChangesTab)
+const LazyFilesTab = React.lazy(loadFilesTab)
+const LazyTerminalTab = React.lazy(loadTerminalTab)
+const LazyAgentsTab = React.lazy(loadAgentsTab)
+const LazyPlanTab = React.lazy(loadPlanTab)
+const LazyContextProjectionWorkbench = React.lazy(loadContextWorkbench)
+
+function preloadDockTab(tab: WorkspaceDockTab): void {
+  switch (tab) {
+    case 'changes':
+      void loadChangesTab()
+      return
+    case 'files':
+      void loadFilesTab()
+      return
+    case 'terminal':
+      void loadTerminalTab()
+      return
+    case 'agents':
+      void loadAgentsTab()
+      return
+    case 'plan':
+      void loadPlanTab()
+      return
+    case 'context':
+      void loadContextWorkbench()
+      return
+  }
+}
+
+function DockTabFallback({ label }: { readonly label?: string }): React.JSX.Element {
+  if (label) {
+    return (
+      <div
+        aria-busy="true"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center"
+      >
+        <p className="text-xs text-text-secondary" role="status">
+          {label}
+        </p>
+      </div>
+    )
+  }
+  return <div aria-busy="true" className="min-h-0 flex-1 bg-surface-primary/40" />
+}
 
 interface WorkspaceDockCssStyle extends React.CSSProperties {
   readonly '--workspace-dock-width': string
@@ -104,19 +158,24 @@ function WorkspaceDock({
   onClose
 }: WorkspaceDockProps): React.JSX.Element | null {
   const idPrefix = React.useId()
-  const {
-    effectiveWidth,
-    maxAllowedWidth,
-    expanded,
-    isResizing,
-    handleToggleExpand,
-    handleSashPointerDown,
-    handleSashDoubleClick,
-    handleSashKeyDown
-  } = useWorkspaceDockResize(availableWidth)
+  const asideRef = React.useRef<HTMLElement | null>(null)
+  const sashRef = React.useRef<HTMLDivElement | null>(null)
+  const tabRefs = React.useRef<DockTabButtonRefs>({
+    changes: null,
+    files: null,
+    terminal: null,
+    agents: null,
+    plan: null,
+    context: null
+  })
+  const prevDesktopOpenRef = React.useRef(false)
 
   const [domPlatform, setDomPlatform] = React.useState<DesktopPlatform | null>(
     readInitialDesktopPlatform
+  )
+  const [changesEverOpened, setChangesEverOpened] = React.useState(activeTab === 'changes')
+  const [filesEverOpened, setFilesEverOpened] = React.useState(
+    Boolean(projectId) && activeTab === 'files'
   )
   const [terminalEverOpened, setTerminalEverOpened] = React.useState(
     Boolean(projectId) && activeTab === 'terminal'
@@ -127,7 +186,9 @@ function WorkspaceDock({
     path: null
   }))
 
-  const storeSubagentSummary = useSessionSubagentSummary(sessionId || null)
+  const storeSubagentSummary = useSessionSubagentSummary(
+    subagentSummary === undefined ? sessionId || null : null
+  )
   const effectiveSubagentSummary = subagentSummary ?? storeSubagentSummary
 
   const visibleTabs = React.useMemo(
@@ -145,9 +206,52 @@ function WorkspaceDock({
     return visibleTabs[0]?.id ?? 'changes'
   }, [activeTab, visibleTabs])
 
-  if (projectId && resolvedActiveTab === 'terminal' && !terminalEverOpened) {
+  if (open && resolvedActiveTab === 'changes' && !changesEverOpened) {
+    setChangesEverOpened(true)
+  }
+  if (open && projectId && resolvedActiveTab === 'files' && !filesEverOpened) {
+    setFilesEverOpened(true)
+  }
+  if (open && projectId && resolvedActiveTab === 'terminal' && !terminalEverOpened) {
     setTerminalEverOpened(true)
   }
+
+  const platform = domPlatform ?? parseDesktopPlatform(getDesktopApi()?.windowControls?.platform)
+  const isWin32 = platform === 'win32'
+  const compactTabsThreshold = !projectId
+    ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
+    : visibleTabs.length >= 6
+      ? COMPACT_TABS_WIDTH_THRESHOLD + 56
+      : COMPACT_TABS_WIDTH_THRESHOLD
+
+  const getLayoutBucket = React.useCallback(
+    (candidateWidth: number): string => {
+      const tabStripWidth = candidateWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
+      const candidateStrip = tabStripWidth - (isWin32 ? 78 : 88)
+      const iconOnly = tabStripWidth < compactTabsThreshold ? 1 : 0
+      const split = candidateWidth >= SPLIT_LAYOUT_WIDTH_THRESHOLD ? 1 : 0
+      const slots = Math.min(visibleTabs.length, Math.max(0, Math.floor((candidateStrip + 2) / 30)))
+      const showPct = candidateStrip >= visibleTabs.length * 30 + 30 ? 1 : 0
+      return `${split}:${iconOnly}:${slots}:${showPct}`
+    },
+    [compactTabsThreshold, isWin32, visibleTabs.length]
+  )
+
+  const {
+    effectiveWidth,
+    maxAllowedWidth,
+    expanded,
+    isResizing,
+    handleToggleExpand,
+    handleSashPointerDown,
+    handleSashDoubleClick,
+    handleSashKeyDown
+  } = useWorkspaceDockResize({
+    availableWidth,
+    asideRef,
+    sashRef,
+    getLayoutBucket
+  })
 
   const { sessionDiagnostics, handleDiagnosticsChange, refreshDiagnostics } =
     useWorkspaceDockDiagnostics({
@@ -158,30 +262,12 @@ function WorkspaceDock({
       resolvedActiveTab
     })
 
-  const asideRef = React.useRef<HTMLElement | null>(null)
-  const tabRefs = React.useRef<DockTabButtonRefs>({
-    changes: null,
-    files: null,
-    terminal: null,
-    agents: null,
-    plan: null,
-    context: null
-  })
-  const prevDesktopOpenRef = React.useRef(false)
-
-  const platform = domPlatform ?? parseDesktopPlatform(getDesktopApi()?.windowControls?.platform)
-  const isWin32 = platform === 'win32'
   const panelWidth = agentChat?.expanded ? availableWidth || window.innerWidth : effectiveWidth
   const effectiveTabStripWidth = isNarrowViewport
     ? Math.min(576, (availableWidth ?? window.innerWidth) * 0.94)
     : panelWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
   // Reserve padding, the action gap and the fixed expand/close controls.
   const stripWidth = effectiveTabStripWidth - (isNarrowViewport ? 56 : isWin32 ? 78 : 88)
-  const compactTabsThreshold = !projectId
-    ? COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD
-    : visibleTabs.length >= 6
-      ? COMPACT_TABS_WIDTH_THRESHOLD + 56
-      : COMPACT_TABS_WIDTH_THRESHOLD
   const isIconOnlyTabs = effectiveTabStripWidth < compactTabsThreshold
   const selectedFilePath = selectedFileState.sessionId === fileScope ? selectedFileState.path : null
   const contextBudgetPct = computeContextBudgetPct(contextMeasurement)
@@ -311,9 +397,14 @@ function WorkspaceDock({
   )
 
   const panelId = `${idPrefix}-panel`
-  const getTabId = (tab: WorkspaceDockTab): string => `${idPrefix}-tab-${tab}`
+  const getTabId = React.useCallback(
+    (tab: WorkspaceDockTab): string => `${idPrefix}-tab-${tab}`,
+    [idPrefix]
+  )
 
-  const dockContent = (
+  if (!isNarrowViewport && !open) return null
+
+  const dockContent = open ? (
     <div className="workspace-dock-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <WorkspaceDockHeader
         blockerCount={blockerCount}
@@ -331,6 +422,7 @@ function WorkspaceDock({
         terminalRunningCount={terminalRunningCount}
         visibleTabs={visibleTabs}
         onClose={onClose}
+        onPreloadTab={preloadDockTab}
         onRegisterTabRef={handleRegisterTabRef}
         onTabChange={onTabChange}
         onTabListKeyDown={handleTabListKeyDown}
@@ -339,7 +431,7 @@ function WorkspaceDock({
 
       <div
         aria-labelledby={getTabId(resolvedActiveTab)}
-        className="workspace-dock-panel flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="workspace-dock-panel flex min-h-0 flex-1 flex-col overflow-hidden [contain:content]"
         id={panelId}
         role="tabpanel"
       >
@@ -352,86 +444,98 @@ function WorkspaceDock({
                 : 'hidden'
             }
           >
-            <TerminalTab
-              active={open && resolvedActiveTab === 'terminal'}
-              externalTerminalLabel={externalTerminalLabel}
-              projectId={projectId}
-              onOpenExternalTerminal={onOpenExternalTerminal}
-              onRunningCountChange={onTerminalRunningCountChange}
-            />
+            <React.Suspense fallback={<DockTabFallback />}>
+              <LazyTerminalTab
+                active={open && resolvedActiveTab === 'terminal'}
+                externalTerminalLabel={externalTerminalLabel}
+                projectId={projectId}
+                onOpenExternalTerminal={onOpenExternalTerminal}
+                onRunningCountChange={onTerminalRunningCountChange}
+              />
+            </React.Suspense>
           </div>
         ) : null}
 
-        <React.Activity
-          key={`changes:${fileScope}`}
-          mode={resolvedActiveTab === 'changes' ? 'visible' : 'hidden'}
-        >
-          <ChangesTab
-            activity={fileActivity}
-            isResponding={isResponding}
-            messages={messages}
-            projectId={projectId}
-            projectRootPath={projectRootPath}
-            onSelectFile={handleJumpToFile}
-          />
-        </React.Activity>
-        {projectId && (
+        {changesEverOpened ? (
+          <React.Activity
+            key={`changes:${fileScope}`}
+            mode={resolvedActiveTab === 'changes' ? 'visible' : 'hidden'}
+          >
+            <React.Suspense fallback={<DockTabFallback />}>
+              <LazyChangesTab
+                activity={fileActivity}
+                isResponding={isResponding}
+                messages={messages}
+                projectId={projectId}
+                projectRootPath={projectRootPath}
+                onSelectFile={handleJumpToFile}
+              />
+            </React.Suspense>
+          </React.Activity>
+        ) : null}
+        {projectId && filesEverOpened ? (
           <React.Activity
             key={`files:${fileScope}`}
             mode={resolvedActiveTab === 'files' ? 'visible' : 'hidden'}
           >
-            <FilesTab
-              dockWidth={isNarrowViewport ? undefined : effectiveWidth}
-              externalEditorLabel={externalEditorLabel}
-              isResponding={isResponding}
-              projectId={projectId}
-              projectRootPath={projectRootPath}
-              selectedFilePath={selectedFilePath}
-              touchedPaths={fileActivity.touchedPaths}
-              onOpenExternalFile={onOpenExternalFile}
-              onSelectFilePath={handleSelectFilePath}
-            />
+            <React.Suspense fallback={<DockTabFallback />}>
+              <LazyFilesTab
+                dockWidth={isNarrowViewport ? undefined : effectiveWidth}
+                externalEditorLabel={externalEditorLabel}
+                isResponding={isResponding}
+                projectId={projectId}
+                projectRootPath={projectRootPath}
+                selectedFilePath={selectedFilePath}
+                touchedPaths={fileActivity.touchedPaths}
+                onOpenExternalFile={onOpenExternalFile}
+                onSelectFilePath={handleSelectFilePath}
+              />
+            </React.Suspense>
           </React.Activity>
-        )}
+        ) : null}
         {resolvedActiveTab === 'agents' ? (
-          <AgentsTab
-            active={open && resolvedActiveTab === 'agents'}
-            dockWidth={isNarrowViewport ? undefined : panelWidth}
-            expanded={Boolean(agentChat?.expanded)}
-            isResponding={isResponding}
-            sessionId={sessionId}
-            onMainChat={onClose}
-            onRespondApproval={onRespondApproval}
-          />
+          <React.Suspense fallback={<DockTabFallback label="Loading agents…" />}>
+            <LazyAgentsTab
+              active={open && resolvedActiveTab === 'agents'}
+              dockWidth={isNarrowViewport ? undefined : panelWidth}
+              expanded={Boolean(agentChat?.expanded)}
+              isResponding={isResponding}
+              sessionId={sessionId}
+              onMainChat={onClose}
+              onRespondApproval={onRespondApproval}
+            />
+          </React.Suspense>
         ) : resolvedActiveTab === 'plan' ? (
-          <PlanTab
-            diagnostics={sessionDiagnostics}
-            onRefreshDiagnostics={refreshDiagnostics}
-            isResponding={isResponding}
-            messages={messages}
-            sessionId={sessionId}
-            onSelectFile={handleJumpToFile}
-          />
+          <React.Suspense fallback={<DockTabFallback />}>
+            <LazyPlanTab
+              diagnostics={sessionDiagnostics}
+              onRefreshDiagnostics={refreshDiagnostics}
+              isResponding={isResponding}
+              messages={messages}
+              sessionId={sessionId}
+              onSelectFile={handleJumpToFile}
+            />
+          </React.Suspense>
         ) : resolvedActiveTab === 'context' ? (
-          <ContextProjectionWorkbench
-            canCompact={canCompact}
-            contextMeasurement={contextMeasurement}
-            embedded
-            externalSelection={externalSelection}
-            isResponding={isResponding}
-            sessionId={sessionId}
-            onClose={onClose}
-            onCompact={onCompact}
-            onDiagnosticsChange={handleDiagnosticsChange}
-          />
+          <React.Suspense fallback={<DockTabFallback />}>
+            <LazyContextProjectionWorkbench
+              canCompact={canCompact}
+              contextMeasurement={contextMeasurement}
+              embedded
+              externalSelection={externalSelection}
+              isResponding={isResponding}
+              sessionId={sessionId}
+              onClose={onClose}
+              onCompact={onCompact}
+              onDiagnosticsChange={handleDiagnosticsChange}
+            />
+          </React.Suspense>
         ) : null}
       </div>
     </div>
-  )
+  ) : null
 
   if (!isNarrowViewport) {
-    if (!open) return null
-
     const asideStyle: WorkspaceDockCssStyle = {
       '--workspace-dock-width': agentChat?.expanded ? '100%' : `${effectiveWidth}px`
     }
@@ -447,6 +551,7 @@ function WorkspaceDock({
         onKeyDown={handleAsideKeyDown}
       >
         <div
+          ref={sashRef}
           aria-label="Resize workspace panel"
           hidden={agentChat?.expanded}
           aria-orientation="vertical"

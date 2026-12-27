@@ -1,4 +1,3 @@
-import type { TaskProgress } from '@mico/protocol'
 import { Button, IconTooltipButton, Spinner } from '@mico/ui'
 import { getDesktopApi } from '@renderer/api'
 import type { MicoUIMessage } from '@renderer/types/chat'
@@ -6,9 +5,10 @@ import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { SessionPlanState } from '@shared/ipc/schemas/plan-state'
 import { CircleAlertIcon, ListChecksIcon, RefreshCwIcon } from 'lucide-react'
 import * as React from 'react'
-import { readTaskProgress, TaskProgressDetails } from '../conversation/tools/task-progress-details'
+import { TaskProgressDetails } from '../conversation/tools/task-progress-details'
 import { buildDiagnosticCheckItems, GovernanceSection } from './plan-governance-section'
 import { CollapsibleHandoffNotes, PlanSkeleton, TaskGraphSection } from './plan-tab-sections'
+import { extractLatestTaskProgress } from './task-progress-summary'
 
 type PlanFetchStatus = 'idle' | 'loading' | 'loaded' | 'failed'
 
@@ -48,20 +48,7 @@ interface PlanTabProps {
   onSelectFile?: (relativePath: string) => void
 }
 
-function extractLatestTaskProgress(messages: readonly MicoUIMessage[]): TaskProgress | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const part = messages[i].parts.findLast(
-      (candidate) =>
-        candidate.type === 'dynamic-tool' &&
-        candidate.state === 'output-available' &&
-        (candidate.toolName === 'RecordTaskProgress' || candidate.toolName === 'ReadTaskProgress')
-    )
-    if (part?.type === 'dynamic-tool') return readTaskProgress(part)
-  }
-  return undefined
-}
-
-function PlanTab({
+const PlanTab = React.memo(function PlanTab({
   sessionId,
   messages,
   diagnostics,
@@ -434,7 +421,7 @@ function PlanTab({
       </div>
     </div>
   )
-}
+})
 
 export type { PlanTabProps }
 export { extractLatestTaskProgress, PlanTab }

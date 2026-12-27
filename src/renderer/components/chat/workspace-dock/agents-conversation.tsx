@@ -62,7 +62,7 @@ function agentExchanges(events: readonly SubagentEventRecord[]) {
   return { messages, byText, byTool, milestones }
 }
 
-function AgentsConversation({
+const AgentsConversation = React.memo(function AgentsConversation({
   run,
   detail,
   active,
@@ -223,6 +223,6 @@ function AgentsConversation({
       </section>
     </React.Suspense>
   )
-}
+})
 
 export { agentExchanges, AgentsConversation }

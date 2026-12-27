@@ -5,7 +5,14 @@ import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
 import { useStreamingCodeHighlight } from '../../markdown/use-streaming-code-highlight'
 import { getToolCodeLanguage } from '../conversation/tools/tool-code-preview'
-import { countUnifiedDiffLines, parseUnifiedDiffLines } from './git-diff-parser'
+import {
+  countUnifiedDiffLines,
+  parseUnifiedDiffLines,
+  type UnifiedDiffLine
+} from './git-diff-parser'
+
+const LARGE_DIFF_LINE_THRESHOLD = 250
+const DIFF_CHUNK_LINE_COUNT = 50
 
 function tokensMatchLine(tokens: ThemedToken[] | undefined, code: string): boolean {
   if (!tokens) return false
@@ -17,7 +24,121 @@ function tokensMatchLine(tokens: ThemedToken[] | undefined, code: string): boole
   return offset === code.length
 }
 
-function UnifiedGitDiffView({
+function renderUnifiedDiffLine(
+  line: UnifiedDiffLine,
+  index: number,
+  activeTokenLines: readonly ThemedToken[][] | undefined,
+  wrapLines: boolean
+): React.JSX.Element {
+  if (line.kind === 'hunk') {
+    return (
+      <span
+        className="block min-h-[19px] bg-code-header/80 px-3 text-[11px] leading-[19px] font-medium text-text-tertiary"
+        data-diff-kind="hunk"
+        key={index}
+      >
+        {line.content}
+      </span>
+    )
+  }
+  if (line.kind === 'note') {
+    return (
+      <span
+        className="block min-h-[19px] px-3 text-[11px] leading-[19px] text-text-tertiary"
+        data-diff-kind="note"
+        key={index}
+      >
+        {line.content}
+      </span>
+    )
+  }
+  const rowTokens = activeTokenLines?.[index]
+  const completeTokens = tokensMatchLine(rowTokens, line.content) ? rowTokens : undefined
+
+  return (
+    <span
+      className={cn(
+        'grid grid-cols-[2.5rem_2.5rem_1.25rem_minmax(0,1fr)] pr-4',
+        line.kind === 'added' && 'bg-(--chat-diff-added-surface) text-foreground',
+        line.kind === 'removed' && 'bg-(--chat-diff-removed-surface) text-foreground',
+        line.kind === 'context' && 'text-foreground/90'
+      )}
+      data-diff-kind={line.kind}
+      key={index}
+    >
+      <span
+        aria-hidden="true"
+        className="min-h-[19px] select-none pr-2 pl-2 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
+        data-old-line={line.oldLineNumber ?? undefined}
+      >
+        {line.oldLineNumber ?? ''}
+      </span>
+      <span
+        aria-hidden="true"
+        className="min-h-[19px] select-none border-r border-border-hairline/70 pr-2 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
+        data-new-line={line.newLineNumber ?? undefined}
+      >
+        {line.newLineNumber ?? ''}
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'min-h-[19px] select-none text-center leading-[19px]',
+          line.kind === 'added' && 'text-(--chat-diff-added)',
+          line.kind === 'removed' && 'text-(--chat-diff-removed)',
+          line.kind === 'context' && 'text-text-tertiary'
+        )}
+      >
+        {line.marker}
+      </span>
+      <span
+        className={cn(
+          'min-h-[19px] leading-[19px]',
+          wrapLines ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre'
+        )}
+      >
+        {completeTokens
+          ? completeTokens.map((token, tokenIndex) => (
+              <span
+                className="text-(--shiki-light) dark:text-(--shiki-dark)"
+                data-code-token
+                key={`${tokenIndex}-${token.content}`}
+                style={token.htmlStyle}
+              >
+                {token.content}
+              </span>
+            ))
+          : line.content || ' '}
+      </span>
+    </span>
+  )
+}
+
+const UnifiedGitDiffChunk = React.memo(function UnifiedGitDiffChunk({
+  startIndex,
+  endIndex,
+  lines,
+  activeTokenLines,
+  wrapLines
+}: {
+  readonly startIndex: number
+  readonly endIndex: number
+  readonly lines: readonly UnifiedDiffLine[]
+  readonly activeTokenLines?: readonly ThemedToken[][]
+  readonly wrapLines: boolean
+}): React.JSX.Element {
+  const rows: React.ReactNode[] = []
+  for (let index = startIndex; index < endIndex; index += 1) {
+    rows.push(renderUnifiedDiffLine(lines[index], index, activeTokenLines, wrapLines))
+  }
+  return (
+    <span className="block [content-visibility:auto] [contain-intrinsic-size:auto_950px]">
+      {rows}
+    </span>
+  )
+})
+
+const UnifiedGitDiffView = React.memo(function UnifiedGitDiffView({
   diff,
   filePath,
   wrapLines
@@ -44,11 +165,12 @@ function UnifiedGitDiffView({
   const activeTokenLines = React.useMemo(
     () =>
       !isFallback && source.code === highlightCode && source.language === language
-        ? tokenLines
+        ? (tokenLines ?? undefined)
         : undefined,
     [highlightCode, isFallback, language, source.code, source.language, tokenLines]
   )
   const hasNotice = diff.redactedSecretsCount > 0 || diff.truncated
+  const useChunkedRendering = lines.length > LARGE_DIFF_LINE_THRESHOLD
 
   return (
     <div className="bg-code-body">
@@ -96,97 +218,32 @@ function UnifiedGitDiffView({
               wrapLines ? 'w-full min-w-0' : 'w-max min-w-full'
             )}
           >
-            {lines.map((line, index) => {
-              if (line.kind === 'hunk') {
-                return (
-                  <span
-                    className="block min-h-[19px] bg-code-header/80 px-3 text-[11px] leading-[19px] font-medium text-text-tertiary"
-                    data-diff-kind="hunk"
-                    key={index}
-                  >
-                    {line.content}
-                  </span>
+            {useChunkedRendering
+              ? Array.from(
+                  { length: Math.ceil(lines.length / DIFF_CHUNK_LINE_COUNT) },
+                  (_, chunkIndex) => {
+                    const startIndex = chunkIndex * DIFF_CHUNK_LINE_COUNT
+                    const endIndex = Math.min(lines.length, startIndex + DIFF_CHUNK_LINE_COUNT)
+                    return (
+                      <UnifiedGitDiffChunk
+                        activeTokenLines={activeTokenLines}
+                        endIndex={endIndex}
+                        key={startIndex}
+                        lines={lines}
+                        startIndex={startIndex}
+                        wrapLines={wrapLines}
+                      />
+                    )
+                  }
                 )
-              }
-              if (line.kind === 'note') {
-                return (
-                  <span
-                    className="block min-h-[19px] px-3 text-[11px] leading-[19px] text-text-tertiary"
-                    data-diff-kind="note"
-                    key={index}
-                  >
-                    {line.content}
-                  </span>
-                )
-              }
-              const rowTokens = activeTokenLines?.[index]
-              const completeTokens = tokensMatchLine(rowTokens, line.content)
-                ? rowTokens
-                : undefined
-
-              return (
-                <span
-                  className={cn(
-                    'grid grid-cols-[2.5rem_2.5rem_1.25rem_minmax(0,1fr)] pr-4',
-                    line.kind === 'added' && 'bg-(--chat-diff-added-surface) text-foreground',
-                    line.kind === 'removed' && 'bg-(--chat-diff-removed-surface) text-foreground',
-                    line.kind === 'context' && 'text-foreground/90'
-                  )}
-                  data-diff-kind={line.kind}
-                  key={index}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="min-h-[19px] select-none pr-2 pl-2 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
-                    data-old-line={line.oldLineNumber ?? undefined}
-                  >
-                    {line.oldLineNumber ?? ''}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="min-h-[19px] select-none border-r border-border-hairline/70 pr-2 text-right font-mono text-[11px] leading-[19px] text-text-tertiary/65 tabular-nums"
-                    data-new-line={line.newLineNumber ?? undefined}
-                  >
-                    {line.newLineNumber ?? ''}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'min-h-[19px] select-none text-center leading-[19px]',
-                      line.kind === 'added' && 'text-(--chat-diff-added)',
-                      line.kind === 'removed' && 'text-(--chat-diff-removed)',
-                      line.kind === 'context' && 'text-text-tertiary'
-                    )}
-                  >
-                    {line.marker}
-                  </span>
-                  <span
-                    className={cn(
-                      'min-h-[19px] leading-[19px]',
-                      wrapLines ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre'
-                    )}
-                  >
-                    {completeTokens
-                      ? completeTokens.map((token, tokenIndex) => (
-                          <span
-                            className="text-(--shiki-light) dark:text-(--shiki-dark)"
-                            data-code-token
-                            key={`${tokenIndex}-${token.content}`}
-                            style={token.htmlStyle}
-                          >
-                            {token.content}
-                          </span>
-                        ))
-                      : line.content || ' '}
-                  </span>
-                </span>
-              )
-            })}
+              : lines.map((line, index) =>
+                  renderUnifiedDiffLine(line, index, activeTokenLines, wrapLines)
+                )}
           </pre>
         )}
       </div>
     </div>
   )
-}
+})
 
 export { UnifiedGitDiffView }

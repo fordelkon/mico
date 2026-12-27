@@ -81,7 +81,7 @@ function useFilesTab({
     readonly path: string | null
     readonly open: boolean
   }>({ path: null, open: false })
-  const [observedWidth, setObservedWidth] = React.useState<number | null>(null)
+  const [observedSplitLayout, setObservedSplitLayout] = React.useState<boolean | null>(null)
   const [focusedTreePath, setFocusedTreePath] = React.useState<string | null>(null)
   const [pathCopyFeedback, setPathCopyFeedback] = React.useState<CopyFeedback>(IDLE_COPY_FEEDBACK)
   const [contentCopyFeedback, setContentCopyFeedback] =
@@ -122,9 +122,9 @@ function useFilesTab({
     const node = rootRef.current
     if (!node) return
     const updateWidth = (nextWidth: number): void => {
-      const rounded = Math.round(nextWidth)
-      if (rounded > 0) {
-        setObservedWidth((prev) => (prev === rounded ? prev : rounded))
+      if (nextWidth > 0) {
+        const nextSplit = nextWidth >= SPLIT_VIEW_WIDTH_THRESHOLD
+        setObservedSplitLayout((prev) => (prev === nextSplit ? prev : nextSplit))
       }
     }
     if (node.clientWidth > 0) {
@@ -140,9 +140,10 @@ function useFilesTab({
     return () => observer.disconnect()
   }, [projectId, rootRef])
 
-  const effectiveContainerWidth =
-    observedWidth !== null && observedWidth > 0 ? observedWidth : (dockWidth ?? 0)
-  const isSplitLayout = effectiveContainerWidth >= SPLIT_VIEW_WIDTH_THRESHOLD
+  const isSplitLayout =
+    observedSplitLayout !== null
+      ? observedSplitLayout
+      : (dockWidth ?? 0) >= SPLIT_VIEW_WIDTH_THRESHOLD
 
   const normalizedTouchedMap = React.useMemo(
     () => normalizeTouchedPathsMap(touchedPaths, projectRootPath),

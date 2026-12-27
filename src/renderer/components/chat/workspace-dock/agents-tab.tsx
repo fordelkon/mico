@@ -17,7 +17,7 @@ interface AgentsTabProps {
   readonly onMainChat?: () => void
 }
 
-function AgentsTab({
+const AgentsTab = React.memo(function AgentsTab({
   sessionId,
   active = true,
   isResponding,
@@ -177,6 +177,6 @@ function AgentsTab({
       )}
     </div>
   )
-}
+})
 
 export { AgentsTab, type AgentsTabProps }

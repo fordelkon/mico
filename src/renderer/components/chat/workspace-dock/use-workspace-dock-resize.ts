@@ -13,19 +13,39 @@ interface DragResizeSession {
   readonly startX: number
   readonly startWidth: number
   latestWidth: number
+  lastCommittedBucket: string | null
 }
 
-function useWorkspaceDockResize(availableWidth?: number) {
+interface UseWorkspaceDockResizeOptions {
+  readonly availableWidth?: number
+  readonly asideRef?: React.RefObject<HTMLElement | null>
+  readonly sashRef?: React.RefObject<HTMLDivElement | null>
+  readonly getLayoutBucket?: (width: number) => string
+}
+
+function useWorkspaceDockResize({
+  availableWidth,
+  asideRef,
+  sashRef,
+  getLayoutBucket
+}: UseWorkspaceDockResizeOptions = {}) {
   const [width, setWidth] = React.useState<number>(readStoredDockWidth)
   const [expanded, setExpanded] = React.useState(false)
   const [restoreWidth, setRestoreWidth] = React.useState<number>(DEFAULT_WORKSPACE_DOCK_WIDTH)
   const [isResizing, setIsResizing] = React.useState(false)
   const dragSessionRef = React.useRef<DragResizeSession | null>(null)
+  const getLayoutBucketRef = React.useRef(getLayoutBucket)
+
+  React.useLayoutEffect(() => {
+    getLayoutBucketRef.current = getLayoutBucket
+  }, [getLayoutBucket])
 
   const maxAllowedWidth = getMaxAllowedDockWidth(availableWidth)
   const effectiveWidth = clampDockWidth(width, maxAllowedWidth)
 
   // Track pointer dragging globally while resizing so fast cursor travel stays smooth.
+  // Live pixels update CSS custom property + sash aria-valuenow directly inside rAF;
+  // React state only commits when crossing a layout threshold or on drag end.
   React.useEffect(() => {
     if (!isResizing) return
 
@@ -33,6 +53,13 @@ function useWorkspaceDockResize(availableWidth?: number) {
     const previousCursor = document.body.style.cursor
     document.body.style.userSelect = 'none'
     document.body.style.cursor = 'col-resize'
+
+    let frameId: number | null = null
+
+    const applyLiveDomWidth = (nextWidth: number): void => {
+      asideRef?.current?.style.setProperty('--workspace-dock-width', `${nextWidth}px`)
+      sashRef?.current?.setAttribute('aria-valuenow', String(nextWidth))
+    }
 
     const handlePointerMove = (event: PointerEvent): void => {
       const drag = dragSessionRef.current
@@ -42,16 +69,45 @@ function useWorkspaceDockResize(availableWidth?: number) {
         drag.startWidth + deltaX,
         getDynamicMaxDockWidth(availableWidth)
       )
+      if (nextWidth === drag.latestWidth) return
       drag.latestWidth = nextWidth
-      setWidth(nextWidth)
+
+      const bucketFn = getLayoutBucketRef.current
+      const nextBucket = bucketFn ? bucketFn(nextWidth) : null
+      const crossedThreshold = bucketFn ? nextBucket !== drag.lastCommittedBucket : !asideRef
+
+      if (crossedThreshold) {
+        drag.lastCommittedBucket = nextBucket
+        applyLiveDomWidth(nextWidth)
+        setWidth(nextWidth)
+        return
+      }
+
+      if (window.requestAnimationFrame) {
+        if (frameId === null) {
+          frameId = window.requestAnimationFrame(() => {
+            frameId = null
+            const activeDrag = dragSessionRef.current
+            if (activeDrag) applyLiveDomWidth(activeDrag.latestWidth)
+          })
+        }
+      } else {
+        applyLiveDomWidth(nextWidth)
+      }
     }
 
     const finishDrag = (): void => {
+      if (frameId !== null && window.cancelAnimationFrame) {
+        window.cancelAnimationFrame(frameId)
+        frameId = null
+      }
       const drag = dragSessionRef.current
       dragSessionRef.current = null
       setIsResizing(false)
       setExpanded(false)
       if (drag) {
+        applyLiveDomWidth(drag.latestWidth)
+        setWidth(drag.latestWidth)
         writeStoredDockWidth(drag.latestWidth)
       }
     }
@@ -61,13 +117,16 @@ function useWorkspaceDockResize(availableWidth?: number) {
     window.addEventListener('pointercancel', finishDrag)
 
     return () => {
+      if (frameId !== null && window.cancelAnimationFrame) {
+        window.cancelAnimationFrame(frameId)
+      }
       document.body.style.userSelect = previousUserSelect
       document.body.style.cursor = previousCursor
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', finishDrag)
       window.removeEventListener('pointercancel', finishDrag)
     }
-  }, [availableWidth, isResizing])
+  }, [asideRef, availableWidth, isResizing, sashRef])
 
   const handleToggleExpand = React.useCallback((): void => {
     if (expanded) {
@@ -92,7 +151,8 @@ function useWorkspaceDockResize(availableWidth?: number) {
       dragSessionRef.current = {
         startX: event.clientX,
         startWidth: effectiveWidth,
-        latestWidth: effectiveWidth
+        latestWidth: effectiveWidth,
+        lastCommittedBucket: getLayoutBucketRef.current?.(effectiveWidth) ?? null
       }
       setIsResizing(true)
     },
@@ -153,4 +213,4 @@ function useWorkspaceDockResize(availableWidth?: number) {
   }
 }
 
-export { useWorkspaceDockResize }
+export { type UseWorkspaceDockResizeOptions, useWorkspaceDockResize }

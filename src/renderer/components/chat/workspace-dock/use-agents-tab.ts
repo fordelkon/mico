@@ -216,7 +216,7 @@ function useAgentsTab({
     readonly runId: string | null
     readonly tab: AgentsInspectorSubTab
   }>({ runId: null, tab: 'activity' })
-  const [observedWidth, setObservedWidth] = React.useState<number | null>(null)
+  const [observedSplitLayout, setObservedSplitLayout] = React.useState<boolean | null>(null)
   const [focusedRunId, setFocusedRunId] = React.useState<string | null>(null)
   const [refreshRevision, setRefreshRevision] = React.useState(0)
   const [listResult, setListResult] = React.useState<{
@@ -242,9 +242,9 @@ function useAgentsTab({
     const node = rootRef.current
     if (!node) return
     const updateWidth = (nextWidth: number): void => {
-      const rounded = Math.round(nextWidth)
-      if (rounded > 0) {
-        setObservedWidth((prev) => (prev === rounded ? prev : rounded))
+      if (nextWidth > 0) {
+        const nextSplit = nextWidth >= AGENTS_SPLIT_VIEW_WIDTH_THRESHOLD
+        setObservedSplitLayout((prev) => (prev === nextSplit ? prev : nextSplit))
       }
     }
     if (node.clientWidth > 0) {
@@ -260,9 +260,10 @@ function useAgentsTab({
     return () => observer.disconnect()
   }, [rootRef, sessionId])
 
-  const effectiveContainerWidth =
-    observedWidth !== null && observedWidth > 0 ? observedWidth : (dockWidth ?? 0)
-  const isSplitLayout = effectiveContainerWidth >= AGENTS_SPLIT_VIEW_WIDTH_THRESHOLD
+  const isSplitLayout =
+    observedSplitLayout !== null
+      ? observedSplitLayout
+      : (dockWidth ?? 0) >= AGENTS_SPLIT_VIEW_WIDTH_THRESHOLD
 
   const visibleItems = React.useMemo(
     () => flattenFilteredTree(tree, filterMode),

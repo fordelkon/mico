@@ -1,5 +1,5 @@
 import { getDesktopApi, isMacPlatform } from '@renderer/api'
-import { TERMINAL_SCROLLBACK_MAX_CHARS } from '@shared/ipc/schemas/terminal'
+import { TERMINAL_SCROLLBACK_MAX_CHARS } from '@shared/ipc/constants/terminal'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import * as React from 'react'

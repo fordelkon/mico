@@ -1,11 +1,11 @@
 import type { ContextMeasurement } from '@mico/protocol'
 import { type ConversationTranscriptSource, useConversationTranscript } from '@renderer/hooks/chat'
-import { useSessionSubagentSummary } from '@renderer/stores'
+import { useSessionContextMeasurement, useSessionSubagentSummary } from '@renderer/stores'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import * as React from 'react'
 import type { ExternalStepSelection } from './conversation/use-context-projections'
 import { extractChatFileActivity } from './workspace-dock/chat-file-activity'
-import { extractLatestTaskProgress } from './workspace-dock/plan-tab'
+import { extractLatestTaskProgress } from './workspace-dock/task-progress-summary'
 import { WorkspaceDock, type WorkspaceDockTab } from './workspace-dock/workspace-dock'
 
 interface SubscribedWorkspaceDockProps {
@@ -33,7 +33,7 @@ interface SubscribedWorkspaceDockProps {
   onClose: () => void
 }
 
-function SubscribedWorkspaceDock({
+const SubscribedWorkspaceDock = React.memo(function SubscribedWorkspaceDock({
   agentChat,
   source,
   sessionId,
@@ -59,6 +59,10 @@ function SubscribedWorkspaceDock({
 }: SubscribedWorkspaceDockProps): React.JSX.Element | null {
   const { messages } = useConversationTranscript(open ? source : null, { throttleMs: 250 })
   const subagentSummary = useSessionSubagentSummary(sessionId || null)
+  const storeContextMeasurement = useSessionContextMeasurement(
+    contextMeasurement === undefined ? sessionId || null : null
+  )
+  const resolvedContextMeasurement = contextMeasurement ?? storeContextMeasurement
   const fileActivity = React.useMemo(
     () => extractChatFileActivity(messages, projectRootPath),
     [messages, projectRootPath]
@@ -75,7 +79,7 @@ function SubscribedWorkspaceDock({
       availableWidth={availableWidth}
       blockerCount={blockerCount}
       canCompact={canCompact && messages.length > 0}
-      contextMeasurement={contextMeasurement}
+      contextMeasurement={resolvedContextMeasurement}
       externalEditorLabel={externalEditorLabel}
       externalSelection={externalSelection}
       externalTerminalLabel={externalTerminalLabel}
@@ -97,6 +101,6 @@ function SubscribedWorkspaceDock({
       onTabChange={onTabChange}
     />
   )
-}
+})
 
 export { SubscribedWorkspaceDock }

@@ -20,7 +20,7 @@ interface TerminalTabProps {
   readonly onRunningCountChange?: (count: number) => void
 }
 
-function TerminalTab({
+const TerminalTab = React.memo(function TerminalTab({
   projectId,
   active,
   onOpenExternalTerminal,
@@ -176,7 +176,7 @@ function TerminalTab({
       </div>
     </EnsureTooltipProvider>
   )
-}
+})
 
 export type { TerminalTabProps }
 export { readXtermTheme, TerminalTab }

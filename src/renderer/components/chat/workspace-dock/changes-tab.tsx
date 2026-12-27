@@ -27,7 +27,7 @@ type ChangesTabProps = {
   onSelectFile?: (relativePath: string) => void
 }
 
-function ChangesTab({
+const ChangesTab = React.memo(function ChangesTab({
   projectId,
   projectRootPath,
   messages,
@@ -337,6 +337,6 @@ function ChangesTab({
       </TabsContent>
     </Tabs>
   )
-}
+})
 
 export { ChangesTab, type ChangesTabProps }

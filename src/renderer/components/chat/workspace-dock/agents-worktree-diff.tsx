@@ -6,6 +6,7 @@ import type {
   AgentsWorktreeDiffFile,
   AgentsWorktreeDiffResponse
 } from '@shared/ipc/schemas/agents'
+import type { WorkspaceGitFileDiff } from '@shared/ipc/schemas/workspace-inspector'
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -86,7 +87,7 @@ interface AgentsWorktreeDiffProps {
   readonly onDiscard: () => Promise<void>
 }
 
-function AgentsWorktreeDiff({
+const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
   run,
   diff,
   loading,
@@ -107,10 +108,20 @@ function AgentsWorktreeDiff({
   const worktree = run.worktree
   const files = React.useMemo(() => diff?.files ?? [], [diff?.files])
   const diffText = diff?.diffText ?? ''
-  const perFileDiffs = React.useMemo(
-    () => splitUnifiedDiffByFile(diffText, files),
-    [diffText, files]
-  )
+  const perFileDiffObjects = React.useMemo(() => {
+    const perFileText = splitUnifiedDiffByFile(diffText, files)
+    const map = new Map<string, WorkspaceGitFileDiff>()
+    for (const file of files) {
+      map.set(file.path, {
+        path: file.path,
+        diff: perFileText.get(file.path) ?? '',
+        isBinary: file.binary,
+        truncated: false,
+        redactedSecretsCount: 0
+      })
+    }
+    return map
+  }, [diffText, files])
   const totalParsedStats = React.useMemo(
     () => (diffText ? countUnifiedDiffLines(parseUnifiedDiffLines(diffText)) : null),
     [diffText]
@@ -327,7 +338,7 @@ function AgentsWorktreeDiff({
               const isExpanded = isFileExpanded(file.path)
               const { fileName, directory } = splitDisplayPath(file.path)
               const statusMeta = WORKTREE_FILE_STATUS_META[file.status]
-              const fileDiffText = perFileDiffs.get(file.path) ?? ''
+              const fileDiff = perFileDiffObjects.get(file.path)
 
               return (
                 <li className="min-w-0" key={file.path}>
@@ -367,16 +378,10 @@ function AgentsWorktreeDiff({
                       <span className="text-(--chat-diff-removed)">-{file.deletions}</span>
                     </span>
                   </button>
-                  {isExpanded ? (
+                  {isExpanded && fileDiff ? (
                     <div className="border-t border-border-hairline">
                       <UnifiedGitDiffView
-                        diff={{
-                          path: file.path,
-                          diff: fileDiffText,
-                          isBinary: file.binary,
-                          truncated: false,
-                          redactedSecretsCount: 0
-                        }}
+                        diff={fileDiff}
                         filePath={file.path}
                         wrapLines={wrapLines}
                       />
@@ -453,6 +458,6 @@ function AgentsWorktreeDiff({
       ) : null}
     </div>
   )
-}
+})
 
 export { AgentsWorktreeDiff, type AgentsWorktreeDiffProps }

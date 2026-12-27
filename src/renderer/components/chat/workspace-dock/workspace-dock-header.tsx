@@ -35,13 +35,14 @@ interface WorkspaceDockHeaderProps {
   readonly subagentSummary?: SubagentSessionSummary
   readonly contextBudgetPct: number | null
   readonly onTabChange: (tab: WorkspaceDockTab) => void
+  readonly onPreloadTab?: (tab: WorkspaceDockTab) => void
   readonly onTabListKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void
   readonly onRegisterTabRef: (tab: WorkspaceDockTab, node: HTMLButtonElement | null) => void
   readonly onToggleExpand: () => void
   readonly onClose: () => void
 }
 
-function WorkspaceDockHeader({
+const WorkspaceDockHeader = React.memo(function WorkspaceDockHeader({
   visibleTabs,
   resolvedActiveTab,
   stripWidth,
@@ -57,6 +58,7 @@ function WorkspaceDockHeader({
   subagentSummary = EMPTY_SUBAGENT_SUMMARY,
   contextBudgetPct,
   onTabChange,
+  onPreloadTab,
   onTabListKeyDown,
   onRegisterTabRef,
   onToggleExpand,
@@ -131,6 +133,8 @@ function WorkspaceDockHeader({
                       tabIndex={selected ? 0 : -1}
                       type="button"
                       onClick={() => onTabChange(item.id)}
+                      onFocus={() => onPreloadTab?.(item.id)}
+                      onPointerEnter={() => onPreloadTab?.(item.id)}
                     >
                       {(compact || item.id === 'context') && item.icon}
                       {!compact && <span>{item.label}</span>}
@@ -218,6 +222,6 @@ function WorkspaceDockHeader({
       </div>
     </EnsureTooltipProvider>
   )
-}
+})
 
 export { WorkspaceDockHeader }

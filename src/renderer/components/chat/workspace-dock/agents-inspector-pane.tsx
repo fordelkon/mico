@@ -40,7 +40,7 @@ import {
   SquareIcon
 } from 'lucide-react'
 import * as React from 'react'
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import { isComposerImeKey, isComposerSendKey } from '../composer/composer-keydown'
 import { ComposerSurface } from '../composer/composer-surface'
 import { useChatComposerDraft } from '../composer/draft/composer-drafts'
@@ -158,6 +158,117 @@ interface AgentsInspectorPaneProps {
   readonly onDiscardWorktree: () => Promise<void>
 }
 
+interface AgentComposerBarProps {
+  readonly draftKey: string
+  readonly active: boolean
+  readonly waiting: boolean
+  readonly replyTo: string | undefined
+  readonly canResume: boolean
+  readonly composerDisabled: boolean
+  readonly detailLoading: boolean
+  readonly resumeUnavailableReason: string | undefined
+  readonly scrollToEndRef: React.RefObject<(() => void) | null>
+  readonly onMessage: (
+    message: string,
+    mode: 'steer' | 'resume',
+    replyTo?: string
+  ) => Promise<boolean>
+}
+
+const AgentComposerBar = React.memo(function AgentComposerBar({
+  draftKey,
+  active,
+  waiting,
+  replyTo,
+  canResume,
+  composerDisabled,
+  detailLoading,
+  resumeUnavailableReason,
+  scrollToEndRef,
+  onMessage
+}: AgentComposerBarProps): React.JSX.Element {
+  const sendKey = useReadingPreference('sendKey')
+  const [{ text: composerText }, draft] = useChatComposerDraft(draftKey)
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+
+  const submitComposer = async (): Promise<void> => {
+    const trimmed = composerText.trim()
+    if (!trimmed || composerDisabled) return
+    const acknowledge = draft.captureAcknowledge()
+    const ok = await onMessage(trimmed, active ? 'steer' : 'resume', replyTo)
+    if (ok) {
+      acknowledge()
+      scrollToEndRef.current?.()
+    }
+  }
+
+  return (
+    <form
+      className="chat-composer mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 pt-3 pb-5 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void submitComposer()
+      }}
+    >
+      {resumeUnavailableReason ? (
+        <p className="mb-2 text-xs text-text-secondary wrap-anywhere" role="status">
+          {resumeUnavailableReason}
+        </p>
+      ) : null}
+      <ComposerSurface textareaRef={textareaRef}>
+        <Textarea
+          ref={textareaRef}
+          aria-label={
+            waiting ? 'Reply to agent' : active ? 'Steer agent' : 'Resume agent with follow-up'
+          }
+          className="min-h-10 max-h-[min(30vh,20rem)] min-w-0 resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+          disabled={composerDisabled}
+          ink={false}
+          placeholder={
+            waiting
+              ? replyTo
+                ? 'Reply to this agent…'
+                : 'Waiting for the question…'
+              : active
+                ? 'Message this agent…'
+                : canResume
+                  ? 'Send a follow-up…'
+                  : resumeUnavailableReason
+                    ? 'Resume unavailable'
+                    : detailLoading
+                      ? 'Loading agent history…'
+                      : 'History is unavailable for resuming this agent.'
+          }
+          rows={1}
+          value={composerText}
+          onChange={(event) => draft.observe(event.target.value)}
+          onKeyDown={(event) => {
+            if (isComposerImeKey(event.nativeEvent) || event.defaultPrevented) return
+            if (isComposerSendKey(event, sendKey)) {
+              event.preventDefault()
+              if (!event.repeat) void submitComposer()
+            }
+          }}
+        />
+        <Button
+          className="self-end rounded-full"
+          disabled={composerDisabled || !composerText.trim()}
+          size="sm"
+          type="submit"
+          variant={active && !waiting ? 'secondary' : 'default'}
+        >
+          {active && !waiting ? (
+            <SignpostIcon aria-hidden="true" className="size-3.5" />
+          ) : (
+            <ArrowUpIcon aria-hidden="true" className="size-3.5" />
+          )}
+          <span>{waiting ? 'Reply' : active ? 'Steer' : 'Resume'}</span>
+        </Button>
+      </ComposerSurface>
+    </form>
+  )
+})
+
 function AgentsInspectorPane({
   expanded = false,
   onMainChat,
@@ -189,13 +300,9 @@ function AgentsInspectorPane({
   onMergeWorktree,
   onDiscardWorktree
 }: AgentsInspectorPaneProps): React.JSX.Element {
-  const { sendKey } = useReadingPreferences()
   const waiting = run?.state === 'waiting_parent'
   const replyTo = waiting ? pendingParentQuestion(detail?.events)?.id : undefined
-  const [{ text: composerText }, draft] = useChatComposerDraft(
-    `agent:${JSON.stringify([sessionId, run?.runId, replyTo])}`
-  )
-  const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+  const draftKey = `agent:${JSON.stringify([sessionId, run?.runId, replyTo])}`
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
   const exchanges = React.useMemo(() => agentExchanges(detail?.events ?? []), [detail?.events])
   const [timelineOpen, setTimelineOpen] = React.useState<boolean>()
@@ -249,17 +356,6 @@ function AgentsInspectorPane({
 
   const activeArtifactState =
     artifactState.handle === (run.artifactHandle ?? null) ? artifactState : null
-
-  const submitComposer = async (): Promise<void> => {
-    const trimmed = composerText.trim()
-    if (!trimmed || composerDisabled) return
-    const acknowledge = draft.captureAcknowledge()
-    const ok = await onMessage(trimmed, active ? 'steer' : 'resume', replyTo)
-    if (ok) {
-      acknowledge()
-      scrollToEndRef.current?.()
-    }
-  }
 
   const headline = run.title?.trim() || run.task.trim() || run.workerId
   const permissionsText = `${run.isolationMode === 'worktree' ? 'Isolated worktree' : 'Shared workspace'} · ${ACCESS_LABELS[run.sandboxMode]} · ${approvalModeLabel(run.approvalMode)}`
@@ -716,69 +812,18 @@ function AgentsInspectorPane({
           </AgentsConversation>
         )}
 
-        <form
-          className="chat-composer mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 pt-3 pb-5 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void submitComposer()
-          }}
-        >
-          {resumeUnavailableReason ? (
-            <p className="mb-2 text-xs text-text-secondary wrap-anywhere" role="status">
-              {resumeUnavailableReason}
-            </p>
-          ) : null}
-          <ComposerSurface textareaRef={textareaRef}>
-            <Textarea
-              ref={textareaRef}
-              aria-label={
-                waiting ? 'Reply to agent' : active ? 'Steer agent' : 'Resume agent with follow-up'
-              }
-              className="min-h-10 max-h-[min(30vh,20rem)] min-w-0 resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
-              disabled={composerDisabled}
-              ink={false}
-              placeholder={
-                waiting
-                  ? replyTo
-                    ? 'Reply to this agent…'
-                    : 'Waiting for the question…'
-                  : active
-                    ? 'Message this agent…'
-                    : canResume
-                      ? 'Send a follow-up…'
-                      : resumeUnavailableReason
-                        ? 'Resume unavailable'
-                        : detail?.loading
-                          ? 'Loading agent history…'
-                          : 'History is unavailable for resuming this agent.'
-              }
-              rows={1}
-              value={composerText}
-              onChange={(event) => draft.observe(event.target.value)}
-              onKeyDown={(event) => {
-                if (isComposerImeKey(event.nativeEvent) || event.defaultPrevented) return
-                if (isComposerSendKey(event, sendKey)) {
-                  event.preventDefault()
-                  if (!event.repeat) void submitComposer()
-                }
-              }}
-            />
-            <Button
-              className="self-end rounded-full"
-              disabled={composerDisabled || !composerText.trim()}
-              size="sm"
-              type="submit"
-              variant={active && !waiting ? 'secondary' : 'default'}
-            >
-              {active && !waiting ? (
-                <SignpostIcon aria-hidden="true" className="size-3.5" />
-              ) : (
-                <ArrowUpIcon aria-hidden="true" className="size-3.5" />
-              )}
-              <span>{waiting ? 'Reply' : active ? 'Steer' : 'Resume'}</span>
-            </Button>
-          </ComposerSurface>
-        </form>
+        <AgentComposerBar
+          active={active}
+          canResume={canResume}
+          composerDisabled={composerDisabled}
+          detailLoading={Boolean(detail?.loading)}
+          draftKey={draftKey}
+          replyTo={replyTo}
+          resumeUnavailableReason={resumeUnavailableReason}
+          scrollToEndRef={scrollToEndRef}
+          waiting={waiting}
+          onMessage={onMessage}
+        />
       </div>
     </div>
   )

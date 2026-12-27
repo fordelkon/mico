@@ -252,9 +252,9 @@ describe('WorkspaceDock', () => {
     })
     render(<ControlledWorkspaceDock />)
     const tabs = within(screen.getByRole('tablist', { name: 'Workspace panels' }))
-    await user.click(screen.getByRole('tab', { name: 'Git' }))
+    await user.click(await screen.findByRole('tab', { name: 'Git' }))
     await user.click(tabs.getByRole('tab', { name: 'Files' }))
-    await user.type(screen.getByLabelText('Search workspace files'), 'app')
+    await user.type(await screen.findByLabelText('Search workspace files'), 'app')
     await user.click(tabs.getByRole('tab', { name: /^Changes/ }))
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true')
     await user.click(tabs.getByRole('tab', { name: 'Files' }))
@@ -382,7 +382,7 @@ describe('WorkspaceDock', () => {
 
     // Switch to Agents tab with zero subagents and verify clean empty state.
     await user.click(within(tablist).getByRole('tab', { name: 'Agents' }))
-    expect(within(dock).getByText('No subagents in this session')).toBeVisible()
+    expect(await within(dock).findByText('No subagents in this session')).toBeVisible()
 
     // Switch to Plan tab and jump via scopeFiles chip to Files preview.
     await user.click(within(tablist).getByRole('tab', { name: /^Plan/ }))

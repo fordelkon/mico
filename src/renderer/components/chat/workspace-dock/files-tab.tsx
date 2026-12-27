@@ -17,7 +17,7 @@ type FilesTabProps = {
   dockWidth?: number
 }
 
-function FilesTab({
+const FilesTab = React.memo(function FilesTab({
   projectId,
   projectRootPath,
   touchedPaths,
@@ -124,6 +124,6 @@ function FilesTab({
       {controller.normalizedSelectedPath !== null ? previewPane(true) : treePane('flex-1')}
     </div>
   )
-}
+})
 
 export { FilesTab, type FilesTabProps, SPLIT_VIEW_WIDTH_THRESHOLD }
