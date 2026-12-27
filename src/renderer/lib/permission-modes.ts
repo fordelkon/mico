@@ -58,6 +58,19 @@ export function sandboxNetworkPolicy(
   return mxc || sandbox.denyNetwork ? 'deny' : sandbox.networkPolicy
 }
 
+/** The installed backend can differ from the one required by the user. */
+export function sandboxAvailability(
+  sandbox?: AgentSettings['sandbox'],
+  detected?: OsSandboxBackend
+) {
+  if (sandbox?.mode === 'none') return 'disabled'
+  if (!detected) return 'checking'
+  if (detected !== 'none' && (!sandbox || sandbox.mode === 'auto' || sandbox.mode === detected)) {
+    return 'active'
+  }
+  return sandbox?.mode === 'mxc' || sandbox?.failClosed ? 'blocked' : 'fallback'
+}
+
 export function sandboxNotice(
   access: SandboxMode,
   approval: ApprovalMode,
@@ -68,19 +81,15 @@ export function sandboxNotice(
   if (access === 'full-access') {
     return `Commands run without a sandbox or network limits.${fallback}`
   }
-  if (sandbox?.mode === 'none') {
-    return `Sandbox off. Commands can access files outside the workspace.${fallback}`
-  }
-  if (sandbox?.mode === 'mxc' && detected !== undefined && detected !== 'mxc') {
-    return 'Microsoft MXC is unavailable. Commands are blocked until MXC is available or you change isolation.'
-  }
-  if (
-    detected === 'none' ||
-    (detected && sandbox && sandbox.mode !== 'auto' && sandbox.mode !== detected)
-  ) {
-    return sandbox?.failClosed
-      ? 'Shell commands are blocked because the sandbox is unavailable.'
-      : `No sandbox available.${fallback}`
+  switch (sandboxAvailability(sandbox, detected)) {
+    case 'disabled':
+      return `Sandbox off. Commands can access files outside the workspace and use the network.${fallback}`
+    case 'blocked':
+      return sandbox?.mode === 'mxc'
+        ? 'Microsoft MXC is unavailable. Commands are blocked until MXC is available or you change isolation.'
+        : 'Shell commands are blocked because the sandbox is unavailable.'
+    case 'fallback':
+      return `No sandbox available. Commands run without workspace or network limits.${fallback}`
   }
   if (approval === 'turbo') {
     if (access === 'read-only') {

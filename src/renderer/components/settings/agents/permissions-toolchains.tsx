@@ -64,7 +64,7 @@ function DetectedToolchains({
   return (
     <div className="space-y-2 px-4">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-[13px] font-medium text-text-primary">Detected tools</h4>
+        <h3 className="text-[13px] font-medium text-text-primary">Detected tools</h3>
         <Button
           disabled={busy || saving}
           ink={false}
@@ -80,7 +80,7 @@ function DetectedToolchains({
         {windows
           ? 'MXC checks the first matching installation for each tool. Preferring a folder grants read access in all workspaces.'
           : 'Preferred folders move ahead of other tools on PATH for all workspaces.'}{' '}
-        Workspace restrictions still apply.
+        Workspace restrictions can change which tools are available.
       </p>
       {error ? (
         <p role="alert" className="text-xs text-danger">
@@ -135,18 +135,6 @@ function DetectedToolchains({
           variant="ghost"
         >
           {expanded ? 'Hide other installations' : 'Show other installations'}
-        </Button>
-      ) : null}
-      {!windows && preferred.length > 0 ? (
-        <Button
-          disabled={saving}
-          ink={false}
-          onClick={() => void patch({ sandbox: { macToolBins: [] } })}
-          size="xs"
-          type="button"
-          variant="ghost"
-        >
-          Clear tool preferences
         </Button>
       ) : null}
     </div>

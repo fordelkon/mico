@@ -1,12 +1,5 @@
-import { SANDBOX_MODES } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
-import {
-  ACCESS_LABELS,
-  approvalModeDescription,
-  approvalModeLabel,
-  PRIMARY_APPROVAL_MODES,
-  sandboxNotice
-} from '@renderer/lib/permission-modes'
+import { useSandboxBackend } from '@renderer/hooks/use-sandbox-backend'
 import type {
   AgentSettings,
   AutoClassifyRules,
@@ -17,6 +10,7 @@ import { ArrowRightIcon, PlusIcon, RotateCcwIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { BackgroundModel } from '../background-model'
+import { NewChatAccess } from '../new-chat-access'
 import {
   type SegmentedOption,
   SettingsNumberInput,
@@ -25,15 +19,10 @@ import {
 } from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
-import {
-  SettingsAdvancedDisclosure,
-  SettingsCardAlert,
-  SettingsSectionCard
-} from '../settings-shell'
-import { useSystemSettings } from '../use-system-settings'
+import { SettingsAdvancedDisclosure, SettingsSectionCard } from '../settings-shell'
 import { DEFAULT_AGENTS } from './agents-defaults'
 import { PermissionsGrantsSection } from './permissions-grants-section'
-import { ExecutionSandboxSection } from './permissions-sandbox-section'
+import { ExecutionSandboxSection, LocalEnvironmentSection } from './permissions-sandbox-section'
 import { PolicyPage } from './policy-page'
 
 type ToolGroupKey = keyof typeof toolGroups
@@ -52,16 +41,6 @@ interface RuleBucketSpec {
   help: string
   placeholder: string
 }
-
-const DEFAULT_SANDBOX_OPTIONS = SANDBOX_MODES.map((value) => ({
-  value,
-  label: ACCESS_LABELS[value]
-}))
-
-const DEFAULT_APPROVAL_OPTIONS = PRIMARY_APPROVAL_MODES.map((mode) => ({
-  label: approvalModeLabel(mode),
-  value: mode
-}))
 
 const TOOL_GROUPS: readonly ToolGroupSpec[] = [
   { key: 'read', label: 'Read and search', tooltip: 'Includes reads by subagents.' },
@@ -96,20 +75,20 @@ const AUTO_MODE_RULE_BUCKETS: readonly RuleBucketSpec[] = [
   },
   {
     key: 'allow',
-    label: 'Allow rules',
-    help: 'Actions the model may approve.',
+    label: 'When to approve',
+    help: 'Describe actions the reviewer may approve.',
     placeholder: 'Allow running pnpm vitest and typecheck scripts'
   },
   {
     key: 'softDeny',
-    label: 'Ask rules',
-    help: 'Actions that should pause and ask for your manual review.',
+    label: 'When to ask',
+    help: 'Describe actions you prefer to review yourself.',
     placeholder: 'Ask before installing packages or changing lockfiles'
   },
   {
     key: 'hardDeny',
-    label: 'Block rules',
-    help: 'Actions the model should deny.',
+    label: 'When to deny',
+    help: 'Describe actions you want the reviewer to reject.',
     placeholder: 'Never push directly to main or drop database tables'
   }
 ]
@@ -270,8 +249,7 @@ function AutoModeRuleList({
 
 function PermissionsSettings(): React.JSX.Element {
   const navigate = useSettingsNavigation()
-  const about = useSystemSettings('about')
-  const detectedSandbox = about.data?.kind === 'about' ? about.data.bashSandbox : undefined
+  const detectedSandbox = useSandboxBackend()
   const [pathError, setPathError] = React.useState<string>()
 
   const autoAllowId = React.useId()
@@ -282,13 +260,7 @@ function PermissionsSettings(): React.JSX.Element {
   return (
     <PolicyPage title="Permissions">
       {(value, _update, saving, _error, patch) => {
-        const {
-          defaultSandboxMode,
-          defaultApprovalMode,
-          permissions,
-          sandbox,
-          bashTimeoutSeconds
-        } = value
+        const { permissions, sandbox, bashTimeoutSeconds } = value
         const classifier = permissions.autoClassify
         const changeClassifier = (delta: Partial<AutoClassifySettings>): Promise<boolean> =>
           patch((current) => ({
@@ -310,12 +282,6 @@ function PermissionsSettings(): React.JSX.Element {
             }
           }))
         const atDefaults = isAtDefaults(value)
-        const notice = sandboxNotice(
-          defaultSandboxMode,
-          defaultApprovalMode,
-          sandbox,
-          detectedSandbox
-        )
 
         const changePermissions = (delta: Partial<typeof permissions>): void => {
           void patch((current) => ({
@@ -328,71 +294,16 @@ function PermissionsSettings(): React.JSX.Element {
             <SettingsSectionCard
               anchorId="settings-permissions-defaults"
               contentClassName={settingsRowListClass}
+              description="Change approval and access for an existing chat in its composer."
               padded={false}
               title="New chats"
             >
-              <SettingsRow
-                help={approvalModeDescription(defaultApprovalMode)}
-                title="Approval"
-                badge={
-                  PRIMARY_APPROVAL_MODES.some((mode) => mode === defaultApprovalMode) ? null : (
-                    <Badge ink={false} size="sm" variant="secondary">
-                      {approvalModeLabel(defaultApprovalMode)}
-                    </Badge>
-                  )
-                }
-              >
-                <SettingsSegmentedControl
-                  aria-label="Default approval mode"
-                  disabled={saving}
-                  onValueChange={(defaultApprovalMode) => void patch({ defaultApprovalMode })}
-                  options={DEFAULT_APPROVAL_OPTIONS}
-                  value={defaultApprovalMode}
-                />
-              </SettingsRow>
-              <SettingsRow
-                help={
-                  defaultSandboxMode === 'read-only'
-                    ? 'Pause automatic edits.'
-                    : defaultSandboxMode === 'workspace-write'
-                      ? 'Allow edits in the workspace.'
-                      : undefined
-                }
-                title="Access"
-              >
-                <SettingsSegmentedControl
-                  aria-label="Default sandbox mode"
-                  disabled={saving}
-                  onValueChange={(defaultSandboxMode) => void patch({ defaultSandboxMode })}
-                  options={DEFAULT_SANDBOX_OPTIONS}
-                  value={defaultSandboxMode}
-                />
-              </SettingsRow>
-              {notice ? (
-                <SettingsCardAlert role="status" variant="warning">
-                  {notice}
-                </SettingsCardAlert>
-              ) : null}
-            </SettingsSectionCard>
-
-            <SettingsSectionCard
-              anchorId="settings-permissions-tools"
-              contentClassName={settingsRowListClass}
-              description="Always ask and Block override the chat mode."
-              padded={false}
-              title="Tool exceptions"
-            >
-              {TOOL_GROUPS.map(({ key, label, tooltip }) => (
-                <SettingsRow tooltip={tooltip} key={key} title={label}>
-                  <SettingsSegmentedControl
-                    aria-label={label}
-                    disabled={saving}
-                    onValueChange={(choice) => changePermissions({ [key]: choice })}
-                    options={STANDARD_OPTIONS}
-                    value={permissions[key]}
-                  />
-                </SettingsRow>
-              ))}
+              <NewChatAccess
+                settings={value}
+                detected={detectedSandbox}
+                saving={saving}
+                patch={patch}
+              />
             </SettingsSectionCard>
 
             <SettingsSectionCard
@@ -410,6 +321,34 @@ function PermissionsSettings(): React.JSX.Element {
                   </Button>
                 ) : undefined
               }
+              anchorId="settings-permissions-tools"
+              contentClassName={settingsRowListClass}
+              description="Always ask and Block override the approval mode in every chat."
+              padded={false}
+              title="Tool exceptions"
+            >
+              <SettingsAdvancedDisclosure
+                revealFor={['permissions-tools']}
+                title="Permissions by tool"
+                customizedCount={
+                  TOOL_GROUPS.filter(({ key }) => permissions[key] !== 'default').length
+                }
+              >
+                {TOOL_GROUPS.map(({ key, label, tooltip }) => (
+                  <SettingsRow tooltip={tooltip} key={key} title={label}>
+                    <SettingsSegmentedControl
+                      aria-label={label}
+                      disabled={saving}
+                      onValueChange={(choice) => changePermissions({ [key]: choice })}
+                      options={STANDARD_OPTIONS}
+                      value={permissions[key]}
+                    />
+                  </SettingsRow>
+                ))}
+              </SettingsAdvancedDisclosure>
+            </SettingsSectionCard>
+
+            <SettingsSectionCard
               anchorId="settings-permissions-guards"
               contentClassName={settingsRowListClass}
               padded={false}
@@ -417,7 +356,7 @@ function PermissionsSettings(): React.JSX.Element {
             >
               {permissions.shell === 'default' ? (
                 <SettingsRow
-                  help="Request can run read-only commands and sandboxed checks. Other scripts need approval or a saved grant."
+                  help="In Request mode, allow read-only commands and sandboxed checks without asking."
                   htmlFor={autoAllowId}
                   title="Skip prompts for routine checks"
                   tooltip="Includes git status, git diff, ls and rg. Version checks like node -v also require an active sandbox with restricted networking. Approval does not change which folders the sandbox can read."
@@ -471,13 +410,13 @@ function PermissionsSettings(): React.JSX.Element {
             <SettingsSectionCard
               anchorId="settings-permissions-classifier"
               contentClassName={settingsRowListClass}
-              description="If Auto or Turbo cannot finish a review, Mico asks you."
+              description="Auto and Turbo use model guidance for eligible actions. If review fails, Mico asks you."
               padded={false}
               title="Model review"
             >
               <SettingsAdvancedDisclosure
                 revealFor={['permissions-classifier']}
-                title="Models, rules and limits"
+                title="Models, guidance and limits"
                 defaultOpen={false}
                 customizedCount={reviewChangeCount(classifier)}
               >
@@ -529,8 +468,8 @@ function PermissionsSettings(): React.JSX.Element {
                 <div className="space-y-4 border-t border-border-hairline pt-4">
                   <div className="px-4">
                     <p className="text-xs leading-relaxed text-text-secondary">
-                      These rules guide the model. Use tool exceptions or hooks for mandatory
-                      checks.
+                      These suggestions apply only during model review. For mandatory checks, use
+                      tool exceptions or hooks.
                     </p>
                   </div>
                   {AUTO_MODE_RULE_BUCKETS.map((spec) => (
@@ -559,7 +498,18 @@ function PermissionsSettings(): React.JSX.Element {
               saving={saving}
             />
 
-            <div className="flex justify-end px-0.5">
+            <LocalEnvironmentSection
+              detectedSandbox={detectedSandbox}
+              patch={patch}
+              sandbox={sandbox}
+              saving={saving}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+              <p className="min-w-0 flex-[1_1_14rem] text-xs text-text-secondary">
+                Restoring defaults resets new chat permissions and sandbox preferences. Saved
+                approvals and hooks stay in place.
+              </p>
               <Button
                 disabled={saving || atDefaults}
                 ink={false}

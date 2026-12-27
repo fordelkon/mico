@@ -1,3 +1,4 @@
+import { isMacPlatform, isWindowsPlatform } from '@renderer/api'
 import {
   Bell,
   Bot,
@@ -228,6 +229,9 @@ function searchSettings(query: string): SettingsSearchResult {
 
   const deepHits = settingsDeepHits
     .map((hit, index) => {
+      if (hit.id === 'permissions-git' && !isWindowsPlatform()) return null
+      if (hit.id === 'permissions-environment' && !isMacPlatform() && !isWindowsPlatform())
+        return null
       const parent = pageById.get(hit.page)
       const haystack =
         `${hit.title} ${parent?.label ?? ''} ${parent?.group ?? ''} ${hit.keywords}`.toLowerCase()

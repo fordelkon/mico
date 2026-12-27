@@ -136,6 +136,7 @@ function MxcGitAccess({
       >
         <Toggle
           aria-label="Read Git metadata"
+          data-settings-hit="permissions-git"
           checked={enabled}
           disabled={saving}
           onCheckedChange={(checked) => (checked ? setConfirmOpen(true) : save(false))}

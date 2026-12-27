@@ -11,12 +11,14 @@ import {
   useProviderLibraryState
 } from '@renderer/components/providers/provider-library'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import { useSandboxBackend } from '@renderer/hooks/use-sandbox-backend'
 import * as React from 'react'
 
+import { NewChatAccess } from '../new-chat-access'
 import { settingsRowListClass } from '../settings-controls'
 import { useSettingsNavigation } from '../settings-main'
 import { SettingsRow } from '../settings-row'
-import { SettingsCardAlert, SettingsSectionCard } from '../settings-shell'
+import { SettingsCardAlert, SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 
 function ThinkingDepthSetting(): React.JSX.Element | null {
   const { value: desktop, saving, error, patch } = usePreferences('desktop')
@@ -117,6 +119,8 @@ function ThinkingDepthSetting(): React.JSX.Element | null {
 
 function NewChatSettings(): React.JSX.Element {
   const navigate = useSettingsNavigation()
+  const agents = usePreferences('agents')
+  const detected = useSandboxBackend()
   const { library, isLoaded, loadError, saveError } = useProviderLibraryState()
   const { selectModel } = useProviderLibraryActions()
   const { selectedModelId } = library
@@ -126,8 +130,22 @@ function NewChatSettings(): React.JSX.Element {
 
   return (
     <SettingsSectionCard
+      action={
+        navigate ? (
+          <Button
+            ink={false}
+            onClick={() => navigate('permissions')}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            Manage permissions
+          </Button>
+        ) : undefined
+      }
       anchorId="settings-chat-new"
       contentClassName={settingsRowListClass}
+      description="Existing chats keep their own approval and access settings."
       padded={false}
       title="New chats"
     >
@@ -170,18 +188,15 @@ function NewChatSettings(): React.JSX.Element {
       ) : selectedModelId ? (
         <ThinkingDepthSetting key={selectedModelId} />
       ) : null}
-      {navigate ? (
-        <SettingsRow title="Tool access" help="Choose the approval mode and sandbox for new chats.">
-          <Button
-            ink={false}
-            onClick={() => navigate('permissions')}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            Manage permissions
-          </Button>
-        </SettingsRow>
+      {agents.value ? (
+        <NewChatAccess
+          settings={agents.value}
+          detected={detected}
+          saving={agents.saving}
+          patch={agents.patch}
+        />
+      ) : !agents.error ? (
+        <SettingsRowsSkeleton label="Loading chat defaults" rows={2} />
       ) : null}
     </SettingsSectionCard>
   )

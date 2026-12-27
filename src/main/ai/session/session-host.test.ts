@@ -3020,7 +3020,7 @@ describe('SessionHost', () => {
 
       const containment = host.getContainmentStatus({ sessionId: session.id })
       expect(containment.networkPolicy).toBe(containment.active ? 'deny' : 'unrestricted')
-      expect(containment.writableRoots).toEqual([cwd])
+      expect(containment.writableRoots).toEqual(containment.active ? [cwd] : undefined)
 
       expect(host.revokeApprovalGrant(grants[0].id, 'done')).toBe(true)
       expect(host.listApprovalGrants({ sessionId: session.id })).toEqual([])

@@ -15,6 +15,8 @@ import type { ScheduledTaskView } from '@shared/ipc/schemas/tasks'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NewChatSettings } from '../chat/new-chat-settings'
+import { SettingsMain } from '../settings-main'
 import { GeneralSettings } from '../general/general-settings'
 import { GitSettings } from '../more/git-settings'
 import { HooksSettings } from '../more/hooks-settings'
@@ -109,6 +111,51 @@ describe('Settings alignment UI', () => {
     resetApprovalGrantsStoreForTests()
   })
 
+  it('user sets new chat access when tools are restricted, then existing tool restrictions remain visible and unchanged', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({ toolAccess: 'read-only' })
+    })
+    stubWindowApi({
+      preferences,
+      systemSettings: windowsDiagnostics('mxc'),
+      providers: {
+        getLibrary: async () => createProviderLibraryFixture({ selectedModelId: null })
+      },
+      windowControls: { onProviderDraftFlush: () => () => undefined }
+    })
+    render(
+      <ProviderLibraryProvider>
+        <NewChatSettings />
+      </ProviderLibraryProvider>
+    )
+    const approval = await screen.findByRole('group', { name: 'Default approval mode' })
+    const access = screen.getByRole('group', { name: 'Default sandbox mode' })
+    await user.click(within(approval).getByRole('button', { name: 'Auto' }))
+    await user.click(within(access).getByRole('button', { name: 'Read-only' }))
+    expect(getState().agents).toMatchObject({
+      defaultApprovalMode: 'auto',
+      defaultSandboxMode: 'read-only',
+      toolAccess: 'read-only'
+    })
+    expect(screen.getByText(/limit every chat to file reads and searches/)).toBeVisible()
+  })
+
+  it('user checks permissions when tools are off, then the warning links to global tool availability', async () => {
+    const user = userEvent.setup()
+    const { preferences } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({ toolAccess: 'none' })
+    })
+    const navigate = vi.fn<NonNullable<Parameters<typeof SettingsMain>[0]['onNavigatePage']>>()
+    stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
+    render(<SettingsMain page="permissions" onNavigatePage={navigate} />)
+    await user.click(await screen.findByRole('button', { name: 'Manage tools' }))
+    expect(navigate).toHaveBeenCalledWith(
+      'chat',
+      expect.objectContaining({ id: 'chat-tools', anchor: 'settings-chat-tools' })
+    )
+  })
+
   it('user changes review models and rules when configuring Auto, then limits persist and reset restores defaults', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake()
@@ -141,7 +188,7 @@ describe('Settings alignment UI', () => {
         <PermissionsSettings />
       </ProviderLibraryProvider>
     )
-    const reviewDetails = await screen.findByRole('button', { name: /Models, rules and limits/ })
+    const reviewDetails = await screen.findByRole('button', { name: /Models, guidance and limits/ })
     expect(reviewDetails).toHaveAttribute('aria-expanded', 'false')
     await user.click(reviewDetails)
     expect(screen.getByText(/may incur charges/)).toBeVisible()
@@ -151,10 +198,11 @@ describe('Settings alignment UI', () => {
     await user.click(screen.getByRole('menuitemradio', { name: /Qwen 3 8B/ }))
     await user.click(screen.getByRole('button', { name: 'Increase Consecutive denials' }))
 
-    await user.type(screen.getByLabelText('Allow rules'), 'Allow pnpm vitest')
-    await user.click(screen.getByRole('button', { name: 'Add Allow rules' }))
-    await user.type(screen.getByLabelText('Block rules'), 'Never push to main')
-    await user.click(screen.getByRole('button', { name: 'Add Block rules' }))
+    expect(screen.getByText(/suggestions apply only during model review/)).toBeVisible()
+    await user.type(screen.getByLabelText('When to approve'), 'Allow pnpm vitest')
+    await user.click(screen.getByRole('button', { name: 'Add When to approve' }))
+    await user.type(screen.getByLabelText('When to deny'), 'Never push to main')
+    await user.click(screen.getByRole('button', { name: 'Add When to deny' }))
     await user.click(reviewDetails)
     expect(screen.queryByRole('button', { name: 'Approval model' })).not.toBeInTheDocument()
     expect(getState().agents.permissions.autoClassify).toMatchObject({
@@ -168,6 +216,7 @@ describe('Settings alignment UI', () => {
         hardDeny: ['Never push to main']
       }
     })
+    expect(screen.getByText(/Saved approvals and hooks stay in place/)).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect(getState().agents.permissions.autoClassify.model).toBeUndefined()
     expect(getState().agents.permissions.autoClassify.stage1Model).toBeUndefined()
@@ -176,7 +225,12 @@ describe('Settings alignment UI', () => {
 
   it('user requires MXC when Windows lacks support, then commands stay blocked and offline', async () => {
     const user = userEvent.setup()
-    const { preferences, getState } = createPreferencesFake()
+    const { preferences, getState } = createPreferencesFake({
+      agents: AgentSettingsSchema.parse({
+        sandbox: { networkPolicy: 'allowlist-proxy', allowedDomains: ['example.org'] }
+      })
+    })
+    const original = getState().agents.sandbox
     stubWindowApi({
       preferences,
       systemSettings: windowsDiagnostics('none'),
@@ -185,12 +239,7 @@ describe('Settings alignment UI', () => {
     render(<PermissionsSettings />)
     const isolation = await screen.findByRole('group', { name: 'OS isolation' })
     await user.click(within(isolation).getByRole('button', { name: 'MXC' }))
-    expect(getState().agents.sandbox).toMatchObject({
-      mode: 'mxc',
-      networkPolicy: 'deny',
-      denyNetwork: true,
-      failClosed: true
-    })
+    expect(getState().agents.sandbox).toEqual({ ...original, mode: 'mxc' })
     expect(
       await screen.findByText(/Microsoft MXC is unavailable. Commands are blocked/)
     ).toBeVisible()
@@ -198,9 +247,13 @@ describe('Settings alignment UI', () => {
     expect(block).toBeChecked()
     expect(block).toBeDisabled()
     const network = screen.getByRole('group', { name: 'Network access' })
+    expect(within(network).getByRole('button', { name: 'Deny all' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
     expect(within(network).getByRole('button', { name: 'Unrestricted' })).toBeDisabled()
     await user.click(within(isolation).getByRole('button', { name: 'Automatic' }))
-    expect(getState().agents.sandbox.mode).toBe('auto')
+    expect(getState().agents.sandbox).toEqual(original)
     expect(block).toBeEnabled()
   })
 
@@ -242,7 +295,7 @@ describe('Settings alignment UI', () => {
         windowControls: { platform: windows ? 'win32' : 'darwin' }
       })
       render(<PermissionsSettings />)
-      await user.click(await screen.findByRole('button', { name: /Advanced/ }))
+      await user.click(await screen.findByRole('button', { name: /Tool installations/ }))
       await user.click(await screen.findByRole('button', { name: 'Show other installations' }))
       expect(getState().agents.sandbox.mxcToolRoots).toBeUndefined()
       await user.click(screen.getByRole('button', { name: 'Prefer ' + folder }))
@@ -261,7 +314,7 @@ describe('Settings alignment UI', () => {
       windowControls: { platform: 'win32' }
     })
     render(<PermissionsSettings />)
-    await user.click(await screen.findByRole('button', { name: /Advanced/ }))
+    await user.click(await screen.findByRole('button', { name: /Tool installations/ }))
     const input = screen.getByLabelText('Windows tool folders')
     const add = screen.getByRole('button', { name: 'Allow read access' })
     const root = 'D:\\Rust\\.rustup'
@@ -275,7 +328,7 @@ describe('Settings alignment UI', () => {
     await user.click(screen.getByRole('button', { name: 'Remove tool folder ' + root }))
     expect(getState().agents.sandbox.mxcToolRoots).toEqual([])
     await user.click(add)
-    await user.click(screen.getByRole('button', { name: 'Reset sandbox advanced' }))
+    await user.click(screen.getByRole('button', { name: 'Reset tool preferences' }))
     expect(getState().agents.sandbox.mxcToolRoots).toEqual([])
   })
 
@@ -615,6 +668,9 @@ describe('Settings alignment UI', () => {
     await user.click(within(defaultApprovalGroup).getByRole('button', { name: 'Auto' }))
     expect(getState().agents.defaultSandboxMode).toBe('read-only')
     expect(getState().agents.defaultApprovalMode).toBe('auto')
+    const toolDetails = screen.getByRole('button', { name: 'Permissions by tool' })
+    expect(toolDetails).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toolDetails)
     const shellGroup = screen.getByRole('group', { name: 'Shell commands' })
     await user.click(within(shellGroup).getByRole('button', { name: 'Always ask' }))
     expect(getState().agents.permissions.shell).toBe('ask')

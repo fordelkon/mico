@@ -105,9 +105,9 @@ flowchart LR
 
 ### 隔离范围与审批
 
-[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)将 **Containment**（Workspace、Read-only、Full）和 **Approval**（Ask、Auto-edit、Auto、Plan）分开选择。[Settings → Permissions → New chat defaults](../../src/renderer/components/settings/agents/permissions-settings.tsx) 初始为 **Workspace · Ask**。新会话保存两项选择，现有会话使用 [`sessions.setExecutionModes`](../../src/main/ipc/handlers/sessions.ts) 更新。[SessionHost](../../src/main/ai/session/session-host.ts) 依次使用轮次显式设置、会话已保存值和默认值。
+[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置当前会话的访问范围（Workspace、Read-only、Full）与审批方式（Request、Auto、Turbo、Plan）。[Chat 和 Permissions](../../src/renderer/components/settings/new-chat-access.tsx) 共用新会话默认值，初始为 **Workspace · Request**。新会话保存两项选择，现有会话通过 [`sessions.setExecutionModes`](../../src/main/ipc/handlers/sessions.ts) 更新。[SessionHost](../../src/main/ai/session/session-host.ts) 优先使用轮次显式设置，再使用会话已保存值，最后使用默认值。Chat → Tools 会限制所有会话下一轮可用的工具。
 
-- **Auto Mode & Classifier** 可设置首阶段快速模型、审批模型、规则、超时与拒绝次数限制。分类器开关默认关闭。选择 **Auto** 后，符合条件的操作仍可能调用审批模型并产生费用。模型可能收到保留的用户指令、近期决策和操作上下文。[权限策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)逐项判断。普通命令要获得直接自动批准，需有生效的操作系统隔离并限制网络访问。
+- **Model review** 为 Auto 和 Turbo 提供审核建议、快速模型、审批模型、超时与拒绝次数限制。模型可接收用户指令、近期决策和操作上下文，审核可能产生费用。需要强制询问或阻止时，使用 **Permissions by tool** 或 **Hooks**。恢复权限默认值保留已保存授权及 Hooks。
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) 控制隔离不可用时的处理方式及网络策略（Deny all、Allowlist only 或 Unrestricted）。`approvals.getContainmentStatus` 报告实际后端和降级原因。单凭选定的工作区模式无法证明内核隔离已生效。
 - [审批卡片](../../src/renderer/components/chat/conversation/tools/tool-permission-card.tsx)提供单次决策，若有建议还可按作用域授权。[Approval grants](../../src/renderer/components/settings/agents/permissions-grants-section.tsx) 列出已保存的权限，支持通过[授权状态仓库](../../src/renderer/stores/approval-grants-store.ts)单独或批量撤销。
 - 只读研究目标和[定时运行](../../src/main/desktop/task-scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode，跳过模型审批。定时任务和 Run once 禁用委派。工具访问为默认模式且启用委派时，Auto run 每次尝试可用当前模型启动最多两个隔离的前台只读助手。目标合计主代理和助手的步数，按轮数、步数、活跃时间和连续失败次数限额。报告驱动未上报金额，通用美元上限无法限制报告费用。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。定时任务页订阅当前运行的任务 ID。运行期间暂时禁止手动发起其他只读任务，仍可发送提醒。

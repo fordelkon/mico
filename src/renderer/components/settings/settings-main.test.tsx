@@ -8,7 +8,7 @@ import type { UserEvent } from '@testing-library/user-event'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { settingsDeepHits } from './settings-catalog'
+import { searchSettings, settingsDeepHits } from './settings-catalog'
 import { SettingsMain } from './settings-main'
 
 type CustomProvider = PersistedProviderLibrary['customProviders'][number]
@@ -144,6 +144,88 @@ beforeEach(() => {
 })
 
 describe('SettingsMain', () => {
+  it('user finds Git access when MXC is unavailable, then the switch stays off and fallback is explicit', async () => {
+    const preferences = PreferencesSchema.parse({
+      desktop: {},
+      skills: {},
+      agents: {},
+      workspace: {}
+    })
+    stubWindowApi({
+      providers: providerApi,
+      windowControls: { ...windowControlsApi, platform: 'win32' },
+      preferences: { get: async () => preferences, onChange: () => () => undefined },
+      systemSettings: {
+        manage: async () => ({
+          kind: 'about',
+          platform: 'win32',
+          version: '1',
+          electron: '1',
+          node: '1',
+          chrome: '1',
+          bashSandbox: 'none'
+        })
+      }
+    })
+    const target = searchSettings('git metadata').deepHits.find(
+      (hit) => hit.id === 'permissions-git'
+    )
+    expect(target).toBeDefined()
+    render(
+      <ProviderLibraryProvider>
+        <SettingsMain page="permissions" target={target} />
+      </ProviderLibraryProvider>
+    )
+    const access = await screen.findByRole('switch', { name: 'Read Git metadata' })
+    expect(access).toHaveFocus()
+    expect(access).not.toBeChecked()
+    expect(await screen.findByText('Running without isolation')).toBeVisible()
+    expect(screen.getByText(/Network unrestricted\. Your saved policy/)).toBeVisible()
+  })
+
+  it('user searches for NVM when isolation is off on Mac, then tool preferences remain accessible', async () => {
+    const preferences = PreferencesSchema.parse({
+      desktop: {},
+      skills: {},
+      agents: { sandbox: { mode: 'none' } },
+      workspace: {}
+    })
+    stubWindowApi({
+      providers: providerApi,
+      windowControls: { ...windowControlsApi, platform: 'darwin' },
+      preferences: { get: async () => preferences, onChange: () => () => undefined },
+      systemSettings: {
+        manage: async ({ action }) =>
+          action === 'toolchains'
+            ? {
+                kind: 'toolchains',
+                installations: [{ name: 'node', bin: '/opt/node/bin', root: '/opt/node' }]
+              }
+            : {
+                kind: 'about',
+                platform: 'darwin',
+                version: '1',
+                electron: '1',
+                node: '1',
+                chrome: '1',
+                bashSandbox: 'seatbelt'
+              }
+      }
+    })
+    const target = searchSettings('nvm').deepHits.find(
+      (hit) => hit.id === 'permissions-environment'
+    )
+    expect(target).toBeDefined()
+    render(
+      <ProviderLibraryProvider>
+        <SettingsMain page="permissions" target={target} />
+      </ProviderLibraryProvider>
+    )
+    expect(await screen.findByText('/opt/node/bin')).toBeVisible()
+    expect(screen.getByText('Isolation off')).toBeVisible()
+    expect(screen.queryByLabelText('Read Git metadata')).toBeNull()
+  })
+
   it('user picks another field when preferences are loading, then only the last field gets focus', async () => {
     const pending = Promise.withResolvers<Awaited<ReturnType<PreferencesAPI['get']>>>()
     const preferences = PreferencesSchema.parse({

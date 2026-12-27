@@ -327,7 +327,22 @@ const settingsDeepHits = [
     page: 'permissions',
     anchor: 'settings-permissions-sandbox',
     keywords:
-      'execution sandbox mode seatbelt bubblewrap bwrap Windows Microsoft MXC macOS detected tools installations versions PATH Homebrew NVM uv pyenv tool folders Rust rustup cargo read Git metadata history Go Node Python .NET CMake PowerShell JDK fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
+      'execution sandbox mode seatbelt bubblewrap bwrap Windows Microsoft MXC macOS fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
+  },
+  {
+    id: 'permissions-git',
+    title: 'Read Git metadata',
+    page: 'permissions',
+    anchor: 'settings-permissions-sandbox',
+    keywords: 'Windows MXC repository access git status diff history config'
+  },
+  {
+    id: 'permissions-environment',
+    title: 'Local environment & tool installations',
+    page: 'permissions',
+    anchor: 'settings-permissions-environment',
+    keywords:
+      'Windows MXC macOS detected tools versions PATH Homebrew NVM uv pyenv tool folders Rust rustup cargo Git Go Node Python .NET CMake PowerShell JDK'
   },
 
   // More — AI

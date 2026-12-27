@@ -1,7 +1,11 @@
 import type { SandboxNetworkPolicy } from '@mico/protocol'
 import { Badge, Button, Input, Toggle } from '@mico/ui'
-import { isWindowsPlatform } from '@renderer/api'
-import { sandboxLabel, sandboxNetworkPolicy } from '@renderer/lib/permission-modes'
+import { isMacPlatform, isWindowsPlatform } from '@renderer/api'
+import {
+  sandboxAvailability,
+  sandboxLabel,
+  sandboxNetworkPolicy
+} from '@renderer/lib/permission-modes'
 import type { AgentSettings, BashSandboxModeSetting } from '@shared/ipc/schemas/agent-settings'
 import type { BashSandboxStatus } from '@shared/ipc/schemas/system-settings'
 import { PlusIcon, XIcon } from 'lucide-react'
@@ -38,6 +42,13 @@ const NETWORK_POLICY_OPTIONS: readonly SegmentedOption<SandboxNetworkPolicy>[] =
 
 const MAX_ALLOWED_DOMAINS = 64
 
+const isolationLabels = {
+  checking: 'Checking availability…',
+  blocked: 'Commands blocked',
+  disabled: 'Isolation off',
+  fallback: 'Running without isolation'
+} as const
+
 interface ExecutionSandboxSectionProps {
   sandbox: AgentSettings['sandbox']
   bashTimeoutSeconds: number
@@ -72,6 +83,12 @@ function ExecutionSandboxSection({
   const usesMxc = requireMxc || (sandbox.mode === 'auto' && detectedSandbox === 'mxc')
   const effectiveNetworkPolicy = sandboxNetworkPolicy(sandbox, detectedSandbox)
   const showMxc = requireMxc || detectedSandbox === 'mxc' || isWindowsPlatform()
+  const availability = sandboxAvailability(sandbox, detectedSandbox)
+  const modeOptions = showMxc ? WINDOWS_MODE_OPTIONS : SANDBOX_MODE_OPTIONS
+  const options =
+    sandbox.mode === 'seatbelt' || sandbox.mode === 'bwrap'
+      ? [...modeOptions, { value: sandbox.mode, label: sandboxLabel(sandbox.mode) }]
+      : modeOptions
 
   const changeSandbox = (delta: Partial<AgentSettings['sandbox']>): void => {
     void patch((current) => ({
@@ -169,9 +186,7 @@ function ExecutionSandboxSection({
   }
 
   const sandboxAdvancedCount =
-    (sandbox.macToolBins?.length ? 1 : 0) +
-    (sandboxEnabled && showMxc && sandbox.mxcToolRoots?.length ? 1 : 0) +
-    (usesMxc && sandbox.mxcReadGitMetadata ? 1 : 0) +
+    (showMxc && sandbox.mxcReadGitMetadata ? 1 : 0) +
     (sandboxEnabled && sandbox.deniedReadPaths.length > 0 ? 1 : 0) +
     (bashTimeoutSeconds !== defaultBashTimeout ? 1 : 0)
 
@@ -183,22 +198,24 @@ function ExecutionSandboxSection({
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
           <span>Command sandbox</span>
-          {detectedSandbox && sandboxEnabled ? (
-            <Badge
-              ink={false}
-              size="sm"
-              variant={detectedSandbox === 'none' ? 'warning' : 'secondary'}
-            >
-              {sandboxLabel(detectedSandbox)}
-            </Badge>
-          ) : null}
+          <Badge
+            ink={false}
+            size="sm"
+            variant={
+              availability === 'active' || availability === 'checking' ? 'secondary' : 'warning'
+            }
+          >
+            {availability === 'active'
+              ? sandboxLabel(detectedSandbox ?? 'none')
+              : isolationLabels[availability]}
+          </Badge>
         </span>
       }
     >
       <SettingsRow
         help={
           usesMxc
-            ? 'Microsoft MXC runs cmd.exe with selected tool directories for Read-only and Workspace access. Check a tool inside the sandbox with a command like cargo --version. A failed launch blocks the command.'
+            ? 'MXC runs cmd.exe offline for Read-only and Workspace access. Failed launches stay blocked.'
             : 'Applies to Read-only and Workspace access.'
         }
         title="OS isolation"
@@ -206,15 +223,9 @@ function ExecutionSandboxSection({
         <SettingsSegmentedControl
           aria-label="OS isolation"
           disabled={saving}
-          onValueChange={(mode: BashSandboxModeSetting) =>
-            changeSandbox(
-              mode === 'mxc'
-                ? { mode, networkPolicy: 'deny', denyNetwork: true, failClosed: true }
-                : { mode }
-            )
-          }
-          options={showMxc ? WINDOWS_MODE_OPTIONS : SANDBOX_MODE_OPTIONS}
-          value={requireMxc ? 'mxc' : sandboxEnabled ? 'auto' : 'none'}
+          onValueChange={(mode: BashSandboxModeSetting) => changeSandbox({ mode })}
+          options={options}
+          value={sandbox.mode}
         />
       </SettingsRow>
 
@@ -242,9 +253,13 @@ function ExecutionSandboxSection({
           </SettingsRow>
           <SettingsRow
             help={
-              usesMxc
-                ? 'MXC always blocks network access for sandboxed commands.'
-                : 'For sandboxed commands only.'
+              availability === 'fallback'
+                ? 'Network unrestricted. Your saved policy applies only when isolation is available.'
+                : availability === 'blocked'
+                  ? 'Commands cannot start. The policy below applies when isolation is available.'
+                  : usesMxc
+                    ? 'MXC always blocks network access for sandboxed commands.'
+                    : 'For sandboxed commands only.'
             }
             title="Network access"
           >
@@ -345,7 +360,7 @@ function ExecutionSandboxSection({
       ) : null}
 
       <SettingsAdvancedDisclosure
-        revealFor={['permissions-sandbox']}
+        revealFor={['permissions-sandbox', 'permissions-git']}
         customizedCount={sandboxAdvancedCount}
         onReset={() => {
           onPathErrorChange(undefined)
@@ -353,8 +368,6 @@ function ExecutionSandboxSection({
             sandbox: {
               ...current.sandbox,
               deniedReadPaths: [],
-              mxcToolRoots: [],
-              macToolBins: [],
               mxcReadGitMetadata: false
             },
             bashTimeoutSeconds: defaultBashTimeout
@@ -364,24 +377,7 @@ function ExecutionSandboxSection({
         resetLabel="Reset sandbox advanced"
         title="Advanced"
       >
-        {usesMxc || (sandboxEnabled && detectedSandbox === 'seatbelt') ? (
-          <DetectedToolchains
-            key={JSON.stringify([
-              usesMxc,
-              sandbox.mxcToolRoots,
-              sandbox.macToolBins,
-              sandbox.deniedReadPaths
-            ])}
-            windows={usesMxc}
-            preferred={(usesMxc ? sandbox.mxcToolRoots : sandbox.macToolBins) ?? []}
-            saving={saving}
-            patch={patch}
-          />
-        ) : null}
-        {sandboxEnabled && showMxc ? (
-          <MxcToolFolders roots={sandbox.mxcToolRoots ?? []} saving={saving} patch={patch} />
-        ) : null}
-        {usesMxc ? (
+        {showMxc ? (
           <MxcGitAccess
             enabled={sandbox.mxcReadGitMetadata === true}
             saving={saving}
@@ -490,4 +486,57 @@ function ExecutionSandboxSection({
   )
 }
 
-export { ExecutionSandboxSection }
+function LocalEnvironmentSection({
+  sandbox,
+  detectedSandbox,
+  saving,
+  patch
+}: Pick<
+  ExecutionSandboxSectionProps,
+  'sandbox' | 'detectedSandbox' | 'saving' | 'patch'
+>): React.JSX.Element | null {
+  const showMacTools = isMacPlatform() || detectedSandbox === 'seatbelt'
+  if (!showMacTools && !isWindowsPlatform() && detectedSandbox !== 'mxc') return null
+  const preferred = (showMacTools ? sandbox.macToolBins : sandbox.mxcToolRoots) ?? []
+  return (
+    <SettingsSectionCard
+      anchorId="settings-permissions-environment"
+      title="Local environment"
+      description={
+        showMacTools
+          ? 'Choose which installed tools run first on this Mac. Preferences also apply with isolation off.'
+          : 'Choose which Windows installations MXC can use. Scanning does not run tools or grant access.'
+      }
+      padded={false}
+    >
+      <SettingsAdvancedDisclosure
+        title="Tool installations"
+        revealFor={['permissions-environment']}
+        customizedCount={preferred.length}
+        onReset={() =>
+          void patch({ sandbox: showMacTools ? { macToolBins: [] } : { mxcToolRoots: [] } })
+        }
+        resetDisabled={saving}
+        resetLabel="Reset tool preferences"
+      >
+        <DetectedToolchains
+          key={JSON.stringify([
+            showMacTools,
+            sandbox.mxcToolRoots,
+            sandbox.macToolBins,
+            sandbox.deniedReadPaths
+          ])}
+          windows={!showMacTools}
+          preferred={preferred}
+          saving={saving}
+          patch={patch}
+        />
+        {!showMacTools ? (
+          <MxcToolFolders roots={sandbox.mxcToolRoots ?? []} saving={saving} patch={patch} />
+        ) : null}
+      </SettingsAdvancedDisclosure>
+    </SettingsSectionCard>
+  )
+}
+
+export { ExecutionSandboxSection, LocalEnvironmentSection }

@@ -823,18 +823,20 @@ class SessionHost {
       active,
       networkPolicy: active ? posture.networkPolicy : 'unrestricted'
     }
-    if (posture.mode === 'read-only') {
+    if (active && posture.mode === 'read-only') {
       status.writableRoots = []
-    } else if (sessionMeta?.cwd) {
+    } else if (active && sessionMeta?.cwd) {
       status.writableRoots = [sessionMeta.cwd]
     }
     if (posture.mode === 'full-access') {
       status.degradedReason = 'Sandbox disabled because session is in full-access mode.'
     } else if (settings.sandbox.mode === 'none') {
       status.degradedReason = 'OS sandbox is disabled in Permissions settings.'
+    } else if (posture.engine === 'none' && posture.failClosed && posture.unavailableBackend) {
+      status.degradedReason = 'Commands are blocked because the required OS sandbox is unavailable.'
     } else if (posture.engine === 'none') {
       status.degradedReason =
-        'The selected OS sandbox is unavailable. Check Windows MXC, macOS Seatbelt or Linux bubblewrap support.'
+        'The selected OS sandbox is unavailable. Commands run without workspace or network limits.'
     }
     return status
   }

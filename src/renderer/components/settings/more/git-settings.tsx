@@ -1,5 +1,8 @@
 import { Button, Field, FieldLabel, Input, RadioSelect, Textarea, Toggle } from '@mico/ui'
+import { isWindowsPlatform } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
+import { settingsDeepHits } from '../settings-catalog'
+import { useSettingsNavigation } from '../settings-main'
 import type { GitPreferences } from '@shared/ipc/schemas/workspace-settings'
 import { Check, Copy } from 'lucide-react'
 import * as React from 'react'
@@ -118,6 +121,7 @@ function WorktreeCommand(): React.JSX.Element {
 }
 
 function GitSettings({ initialProjectId }: { initialProjectId?: string }): React.JSX.Element {
+  const navigate = useSettingsNavigation()
   const { projects, isLoading, error: projectsError } = useWorkspaceSettings()
   const { value, saving, error, patch, reload } = usePreferences('workspace')
   const [scope, setScope] = React.useState(initialProjectId ?? '')
@@ -339,6 +343,29 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
               </div>
             ) : null}
           </div>
+        </SettingsSectionCard>
+      ) : null}
+      {isWindowsPlatform() && navigate ? (
+        <SettingsSectionCard title="Sandbox access" padded={false}>
+          <SettingsRow
+            title="Git status and diff"
+            help="Review whether Windows MXC commands can read repository history and configuration."
+          >
+            <Button
+              ink={false}
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() =>
+                navigate(
+                  'permissions',
+                  settingsDeepHits.find((hit) => hit.id === 'permissions-git')
+                )
+              }
+            >
+              Review Git access
+            </Button>
+          </SettingsRow>
         </SettingsSectionCard>
       ) : null}
       <WorktreeCommand />

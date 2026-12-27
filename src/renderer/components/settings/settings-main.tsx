@@ -6,11 +6,10 @@ import type { SettingsDeepHit, SettingsPage } from './settings-catalog'
 import { SettingsSearchTarget } from './settings-search-target'
 import { SettingsPageSkeleton } from './settings-shell'
 
-const SettingsNavigationContext = React.createContext<((page: SettingsPage) => void) | undefined>(
-  undefined
-)
+type NavigateSettings = (page: SettingsPage, hit?: SettingsDeepHit) => void
+const SettingsNavigationContext = React.createContext<NavigateSettings | undefined>(undefined)
 
-function useSettingsNavigation(): ((page: SettingsPage) => void) | undefined {
+function useSettingsNavigation(): NavigateSettings | undefined {
   return React.useContext(SettingsNavigationContext)
 }
 
@@ -175,7 +174,7 @@ function SettingsMain({
   initialProjectId?: string
   contextMeasurement?: ContextMeasurement
   activeConversationId?: string | null
-  onNavigatePage?: (page: SettingsPage) => void
+  onNavigatePage?: NavigateSettings
   onOpenSession?: (sessionId: string) => void
 }): React.JSX.Element {
   const containerRef = React.useRef<HTMLDivElement>(null)

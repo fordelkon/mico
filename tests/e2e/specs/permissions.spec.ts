@@ -7,6 +7,28 @@ import { assistantMessages, composer, sendUserMessage, waitForReply } from '../u
 import { disableVerificationGate } from '../utils/provider'
 import { selectWorkspace } from '../utils/workspace'
 
+test('user reviews Git access when on Windows, then tool discovery leaves Git permission unchanged', async ({
+  app
+}, testInfo) => {
+  test.skip(process.platform !== 'win32', 'Windows MXC settings')
+  const page = app.window
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await selectTheme(page, 'Dark')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'More settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Git', exact: true }).click()
+  await page.getByRole('button', { name: 'Review Git access' }).click()
+  const access = page.getByRole('switch', { name: 'Read Git metadata' })
+  await expect(access).toBeFocused()
+  await expect(access).not.toBeChecked()
+  await resizeToMinimum(app)
+  await page.getByRole('button', { name: 'Tool installations' }).click()
+  await expect(page.getByRole('button', { name: 'Rescan' })).toBeEnabled()
+  await page.getByLabel('Windows tool folders').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('local-environment.png') })
+  await expect(access).not.toBeChecked()
+})
+
 test('user changes approval when drafting a chat, then access stays unchanged', async ({
   app
 }, testInfo) => {
