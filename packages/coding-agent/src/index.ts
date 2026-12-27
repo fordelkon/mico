@@ -370,6 +370,7 @@ export {
   presentMcpCallOutput
 } from './tools/mcp-tools'
 export { resolveSandboxPosture } from './tools/operations/bash'
+export { discoverLocalToolchains } from './tools/operations/toolchains'
 export {
   type BashOperations,
   createLocalBashOperations,

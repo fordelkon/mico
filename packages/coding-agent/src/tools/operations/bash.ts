@@ -18,6 +18,7 @@ import {
 } from './bwrap'
 import { isMxcAvailable, runMxc } from './mxc'
 import { utf8CmdArgs } from './cmd'
+import { macToolPath } from './macos-tools'
 import { scrubbedParentEnv, waitForChildProcess } from './process'
 import { canonicalizePath, isValidTcpPort, resolveEffectiveNetworkPolicy } from './sandbox'
 import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
@@ -179,6 +180,8 @@ function createLocalBashOperations(
           cwd,
           {
             readOnly: sandboxMode === 'read-only',
+            mxcToolRoots: options.mxcToolRoots,
+            mxcReadGitMetadata: options.mxcReadGitMetadata,
             deniedReadPaths: options.deniedReadPaths
           },
           execution
@@ -240,7 +243,13 @@ function createLocalBashOperations(
       let bwrapCleanup: (() => void) | undefined
 
       try {
+        if (process.platform === 'darwin') {
+          env.PATH = await macToolPath(baseEnv, canonicalCwd, options.macToolBins)
+          if (signal.aborted) throw new Error('Command aborted')
+        }
         if (activeSandbox === 'seatbelt') {
+          env.GIT_OPTIONAL_LOCKS = '0'
+          env.GIT_TERMINAL_PROMPT = '0'
           spawnExecutable = MACOS_SANDBOX_EXEC
           spawnArgs = [
             '-p',

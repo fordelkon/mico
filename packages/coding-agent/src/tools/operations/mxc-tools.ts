@@ -1,15 +1,15 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { rgPath } from '@vscode/ripgrep'
 
-function contains(parent: string, path: string): boolean {
+export function contains(parent: string, path: string): boolean {
   const rel = relative(parent, path)
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
 }
 
 function localPath(path: string | undefined): path is string {
-  if (!path || !isAbsolute(path) || /[;"]/.test(path)) return false
+  if (!path || !isAbsolute(path) || /[;"\0\r\n]/.test(path)) return false
   return process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(path)
 }
 
@@ -37,106 +37,217 @@ async function versions(roots: string[], subpath: string, pattern: RegExp): Prom
     const entries = await readdir(parent, { withFileTypes: true }).catch(() => [])
     const names = entries.filter((item) => item.isDirectory() && pattern.test(item.name))
     names.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }))
-    for (const entry of names) result.push(join(parent, entry.name))
+    for (const entry of names.slice(0, 24)) result.push(join(parent, entry.name))
   }
   return result
 }
 
-// Electron's directory is the app. Accept a dedicated nodejs installation,
-// or NVM's active link only when its target is a version directly under NVM.
-async function resolveNodeRoot(
-  execPath: string,
-  host: NodeJS.ProcessEnv
-): Promise<string | undefined> {
+const nvmVersion = /^v\d+\.\d+\.\d+$/
+const uvVersion = /^cpython-\d+\.\d+\.\d+-windows-[\w-]+$/
+const rustChannel = /(?:stable|beta|nightly|\d+\.\d+(?:\.\d+)?)(?:-\d{4}-\d{2}-\d{2})?/
+const jdkVersion = /^jdk-?\d[\w.+-]*$/i
+
+// A Windows NVM link is only a hint. Never grant the link, its siblings,
+// or targets outside the manager's own version directories.
+async function nodeRoots(host: NodeJS.ProcessEnv, execPath: string, path: string[]) {
+  const nvm = host.NVM_HOME ?? (host.LOCALAPPDATA && join(host.LOCALAPPDATA, 'nvm'))
+  const managed = (root: string) =>
+    localPath(nvm) && relative(nvm, dirname(root)) === '' && nvmVersion.test(basename(root))
+  const roots: string[] = []
+  const candidates = path.filter((dir) => basename(dir).toLowerCase() === 'nodejs' || managed(dir))
+  if (localPath(host.NVM_SYMLINK)) candidates.unshift(host.NVM_SYMLINK)
+  for (const candidate of candidates.slice(0, 16)) {
+    const root = await realpath(candidate).catch(() => undefined)
+    if (!localPath(root)) continue
+    const standalone = relative(candidate, root) === '' && basename(root).toLowerCase() === 'nodejs'
+    if (standalone || managed(root)) roots.push(root)
+  }
+  // The desktop runs Electron, whose directory must not become a grant.
   if (basename(execPath).toLowerCase() === 'node.exe') {
     const node = await realpath(execPath).catch(() => undefined)
-    if (node) return dirname(node)
+    if (node) roots.push(dirname(node))
   }
-  const nvm = host.NVM_HOME ?? (host.LOCALAPPDATA && join(host.LOCALAPPDATA, 'nvm'))
-  const candidates = (host.PATH ?? '')
-    .split(';')
-    .filter((dir) => basename(dir).toLowerCase() === 'nodejs')
-  if (host.NVM_SYMLINK) candidates.unshift(host.NVM_SYMLINK)
-  for (const candidate of candidates.filter(localPath)) {
-    const root = await realpath(candidate).catch(() => undefined)
-    if (!root || !localPath(root)) continue
-    const standalone = relative(candidate, root) === '' && basename(root).toLowerCase() === 'nodejs'
-    const managed =
-      localPath(nvm) &&
-      relative(nvm, dirname(root)) === '' &&
-      /^v\d+\.\d+\.\d+$/.test(basename(root))
-    if ((standalone || managed) && (await installed(join(root, 'node.exe')))) return root
-  }
-  return undefined
+  if (localPath(nvm)) roots.push(...(await versions([nvm], '', nvmVersion)))
+  return roots
 }
 
-/** Pair each PATH entry with a read-only grant for its own runtime and dependencies. */
+type Installation = { name: string; root: string; bin: string }
+
+/** Pair each active executable directory with its own read-only installation.
+ * Settings may also enumerate alternatives without mounting them. */
 export async function resolveMxcTools(
   denied: readonly string[],
-  { env: host, execPath }: Pick<NodeJS.Process, 'env' | 'execPath'>
+  { env: host, execPath }: Pick<NodeJS.Process, 'env' | 'execPath'>,
+  toolRoots: readonly string[] = [],
+  enumerate = false
 ) {
+  const installations: Installation[] = []
   const paths = new Set<string>()
   const readonlyPaths = new Set<string>()
   const env: Record<string, string> = {}
   const home = localPath(host.USERPROFILE) ? host.USERPROFILE : homedir()
+  const blocked = (root: string) => denied.some((path) => contains(path, root))
   const allowed = (root: string) =>
     localPath(root) &&
-    root !== parse(root).root &&
+    resolve(root) !== parse(resolve(root)).root &&
     !contains(root, home) &&
     // A more specific MXC rule wins over an ancestor deny.
-    !denied.some((path) => contains(path, root))
+    !blocked(root)
 
-  async function add(root: string, executable: string): Promise<boolean> {
+  async function available(root: string, executable: string) {
     const binary = join(root, executable)
-    if (!allowed(root) || !(await installed(binary))) return false
+    return allowed(root) && !blocked(binary) && (await installed(binary))
+  }
+
+  function mount(root: string, executable: string) {
     readonlyPaths.add(root)
-    paths.add(dirname(binary))
-    return true
+    paths.add(dirname(join(root, executable)))
   }
 
-  const node = await resolveNodeRoot(execPath, host)
-  let hasNode = node ? await add(node, 'node.exe') : false
-
+  const configured = toolRoots
+    .slice(0, 12)
+    .filter(localPath)
+    .map((path) => resolve(path))
+    .filter(allowed)
   const programs = [host.ProgramFiles, host['ProgramFiles(x86)']].filter(localPath)
-  const local = host.LOCALAPPDATA
-  if (localPath(local)) programs.push(join(local, 'Programs'))
-  for (const base of programs) {
-    await add(join(base, 'Git'), 'cmd/git.exe')
-    if (!hasNode) hasNode = await add(join(base, 'nodejs'), 'node.exe')
-    await add(join(base, 'Go'), 'bin/go.exe')
-    await add(join(base, 'dotnet'), 'dotnet.exe')
-    await add(join(base, 'CMake'), 'bin/cmake.exe')
-    await add(join(base, 'PowerShell', '7'), 'pwsh.exe')
+  if (localPath(host.LOCALAPPDATA)) programs.push(join(host.LOCALAPPDATA, 'Programs'))
+  const standard = (folder: string) => programs.map((base) => join(base, folder))
+  const path = (host.PATH ?? host.Path ?? '').split(';', 128).filter(localPath).filter(allowed)
+  // Only recognize dedicated product layouts. Never mount shared bin folders,
+  // package-manager shims or the entire host search path.
+  const fromPath = (pattern: RegExp, subdir?: RegExp) =>
+    path
+      .filter((dir) => !subdir || subdir.test(basename(dir)))
+      .map((dir) => (subdir ? dirname(dir) : dir))
+      .filter((root) => pattern.test(basename(root)))
+      .slice(0, 16)
+
+  async function select(
+    name: string,
+    executable: string,
+    candidates: (string | undefined)[],
+    variable?: string,
+    validate?: (root: string) => Promise<boolean>
+  ) {
+    const seen = new Set<string>()
+    let selected: string | undefined
+    const limit = installations.length + (enumerate ? 12 : 1)
+    for (const candidate of candidates) {
+      if (!localPath(candidate)) continue
+      const root = resolve(candidate)
+      const key = root.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      if (!(await available(root, executable)) || (validate && !(await validate(root)))) continue
+      installations.push({ name, root, bin: dirname(join(root, executable)) })
+      if (!selected) {
+        selected = root
+        mount(root, executable)
+        if (variable) env[variable] = root
+      }
+      if (installations.length >= limit) break
+    }
+    return selected
   }
 
-  // uv's .local/bin launcher needs the actual interpreter. Avoid exposing other
-  // per-user shims, shell profiles or package manager credentials.
-  const pythonRoots = await versions(programs, 'Python', /^Python\d+$/i)
-  const roaming = host.APPDATA
-  if (localPath(roaming)) {
-    pythonRoots.push(...(await versions([roaming], 'uv/python', /^cpython-[\d.]+-windows-[\w-]+$/)))
-  }
-  for (const python of pythonRoots) {
-    if (await add(python, 'python.exe')) break
-  }
+  await select('node', 'node.exe', [
+    ...configured,
+    ...(await nodeRoots(host, execPath, path)),
+    ...standard('nodejs')
+  ])
+  await select('git', 'cmd/git.exe', [
+    ...configured,
+    ...fromPath(/^(?:Portable)?Git$/i, /^(?:cmd|bin)$/i),
+    ...standard('Git')
+  ])
+  await select(
+    'go',
+    'bin/go.exe',
+    [...configured, host.GOROOT, ...fromPath(/^go(?:\d+[\d.]*)?$/i, /^bin$/i), ...standard('Go')],
+    'GOROOT'
+  )
+  await select(
+    'dotnet',
+    'dotnet.exe',
+    [...configured, host.DOTNET_ROOT, ...fromPath(/^dotnet$/i), ...standard('dotnet')],
+    'DOTNET_ROOT'
+  )
+  await select(
+    'java',
+    'bin/java.exe',
+    [
+      ...configured,
+      host.JAVA_HOME,
+      ...fromPath(jdkVersion, /^bin$/i),
+      ...(await versions(programs, 'Java', jdkVersion)),
+      ...(await versions(programs, 'Eclipse Adoptium', jdkVersion))
+    ],
+    'JAVA_HOME'
+  )
+  await select('cmake', 'bin/cmake.exe', [
+    ...configured,
+    ...fromPath(/^cmake$/i, /^bin$/i),
+    ...standard('CMake')
+  ])
+  await select('pwsh', 'pwsh.exe', [...configured, ...standard('PowerShell/7')])
+
+  const uv = [
+    host.UV_PYTHON_INSTALL_DIR,
+    localPath(host.APPDATA) ? join(host.APPDATA, 'uv/python') : undefined
+  ].filter(localPath)
+  await select('python', 'python.exe', [
+    ...configured,
+    ...fromPath(/^Python\d{2,3}$/i),
+    ...fromPath(uvVersion),
+    ...(await versions(uv, '', uvVersion)),
+    ...(await versions(programs, 'Python', /^Python\d+$/i))
+  ])
   const rg = rgPath.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
-  await add(dirname(rg), 'rg.exe')
+  if (await available(dirname(rg), 'rg.exe')) mount(dirname(rg), 'rg.exe')
 
-  // Run the installed compiler directly, without the rustup shims or ~/.cargo.
+  // Both cargo.exe and rustc.exe can be rustup proxies. Require a matching
+  // standard library tree before granting the compiler directory.
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
-  const triple = arch === 'arm64' ? 'aarch64' : 'x86_64'
-  const rust = join(home, '.rustup', 'toolchains', 'stable-' + triple + '-pc-windows-msvc')
-  if (await add(rust, 'bin/cargo.exe')) {
+  const target = (arch === 'arm64' ? 'aarch64' : 'x86_64') + '-pc-windows-msvc'
+  const stable = (root: string) => join(root, 'toolchains', 'stable-' + target)
+  const rustRoots = configured.flatMap((root) => [root, stable(root)])
+  const homes = [host.RUSTUP_HOME, join(home, '.rustup')].filter(localPath)
+  const managedRust = new RegExp('^' + rustChannel.source + '-' + target + '$')
+  const hint = host.RUSTUP_TOOLCHAIN
+  if (hint) {
+    const version = hint.endsWith('-' + target) ? hint : hint + '-' + target
+    if (managedRust.test(version)) {
+      for (const root of homes) rustRoots.push(join(root, 'toolchains', version))
+    }
+  }
+  rustRoots.push(...fromPath(managedRust, /^bin$/i), ...homes.map(stable))
+  rustRoots.push(...(await versions([...configured, ...homes], 'toolchains', managedRust)))
+  const rust = await select(
+    'rust',
+    'bin/cargo.exe',
+    rustRoots,
+    undefined,
+    async (root) =>
+      (await available(root, 'bin/rustc.exe')) &&
+      (await canonical(join(root, 'lib/rustlib', target, 'lib')))
+  )
+  if (rust) {
     // A Rust build needs the native linker, CRT and Windows import libraries.
     const years = await versions(programs, 'Microsoft Visual Studio', /^\d+$/)
     const editions = await versions(years, '', /^(BuildTools|Community|Professional|Enterprise)$/i)
-    for (const vc of await versions(editions, 'VC/Tools/MSVC', /^[\d.]+$/)) {
-      if (await add(vc, join('bin', 'Host' + arch, arch, 'link.exe'))) {
+    const compilers = await versions(editions, 'VC/Tools/MSVC', /^[\d.]+$/)
+    if (localPath(host.VCToolsInstallDir)) compilers.unshift(host.VCToolsInstallDir)
+    for (const vc of [...configured, ...compilers]) {
+      const linker = join('bin', 'Host' + arch, arch, 'link.exe')
+      if (await available(vc, linker)) {
+        mount(vc, linker)
         env.LIB = join(vc, 'lib', arch)
         break
       }
     }
-    for (const sdk of await versions(programs, 'Windows Kits/10/Lib', /^[\d.]+$/)) {
+    const kits = standard('Windows Kits/10')
+    if (localPath(host.WindowsSdkDir)) kits.unshift(host.WindowsSdkDir)
+    for (const sdk of await versions([...configured, ...kits], 'Lib', /^[\d.]+$/)) {
       if (allowed(sdk) && (await installed(join(sdk, 'um', arch, 'kernel32.lib')))) {
         readonlyPaths.add(sdk)
         env.LIB = [env.LIB, join(sdk, 'um', arch), join(sdk, 'ucrt', arch)]
@@ -146,5 +257,5 @@ export async function resolveMxcTools(
       }
     }
   }
-  return { paths, readonlyPaths, env }
+  return { paths, readonlyPaths, env, installations }
 }

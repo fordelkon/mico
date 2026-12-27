@@ -2,11 +2,11 @@ import { existsSync, realpathSync } from 'node:fs'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, parse } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 import { utf8CmdArgs } from './cmd'
-import { resolveMxcTools } from './mxc-tools'
+import { contains, resolveMxcTools } from './mxc-tools'
 import {
   isTier0ProtectedFileName,
   PROTECTED_FILES,
@@ -58,6 +58,8 @@ function isMxcAvailable(): boolean {
 
 export interface MxcExecutionPolicy {
   readonly readOnly: boolean
+  readonly mxcToolRoots?: readonly string[]
+  readonly mxcReadGitMetadata?: boolean
   readonly deniedReadPaths?: readonly string[]
 }
 
@@ -93,14 +95,26 @@ async function workspaceRequest(
       root
     )
   )
-  for (const name of [...PROTECTED_SUBPATHS, ...PROTECTED_FILES]) denied.add(join(root, name))
+  const entries = await readdir(root, { withFileTypes: true })
+  const git = join(root, '.git')
+  // Never follow a linked worktree pointer or junction into another project.
+  const readGit =
+    policy.mxcReadGitMetadata &&
+    entries.some((entry) => entry.name.toLowerCase() === '.git' && entry.isDirectory()) &&
+    relative(git, realpathSync.native(git)) === '' &&
+    ![...denied].some((path) => contains(path, git))
+  for (const name of [...PROTECTED_SUBPATHS, ...PROTECTED_FILES]) {
+    if (name !== '.git' || !readGit) denied.add(join(root, name))
+  }
   for (const parts of PROTECTED_SEGMENT_SEQUENCES) denied.add(join(root, ...parts))
-  for (const name of await readdir(root)) {
+  for (const { name } of entries) {
     if (isTier0ProtectedFileName(name)) denied.add(join(root, name))
   }
   const deniedPaths = [...new Set([...denied].map(denyTarget))]
-  const tools = await resolveMxcTools(deniedPaths, process)
+  // Tool discovery must not add a writable project directory to the trusted PATH.
+  const tools = await resolveMxcTools([...deniedPaths, root], process, policy.mxcToolRoots)
   const readable = new Set([windows, ...tools.readonlyPaths])
+  if (readGit) readable.add(git)
   const writable = [scratch]
   if (policy.readOnly) readable.add(root)
   else writable.push(root)
@@ -126,7 +140,10 @@ async function workspaceRequest(
       ...tools.env,
       PATH: [system, windows, join(system, 'WindowsPowerShell', 'v1.0'), ...tools.paths].join(';'),
       PATHEXT: '.COM;.EXE;.BAT;.CMD',
+      // A workspace-local node.cmd or git.exe must not shadow an installed tool.
+      NoDefaultCurrentDirectoryInExePath: '1',
       NO_COLOR: '1',
+      GIT_OPTIONAL_LOCKS: '0',
       GIT_TERMINAL_PROMPT: '0'
     },
     inheritDefaultEnvironment: false,
@@ -165,7 +182,11 @@ async function runMxc(
     }
     try {
       const stdout = child.standardOutput?.setEncoding('utf8').on('data', onStdout)
-      const stderr = child.standardError?.setEncoding('utf8').on('data', onStderr)
+      let gitError = ''
+      const stderr = child.standardError?.setEncoding('utf8').on('data', (text: string) => {
+        if (gitError.length < 2048) gitError += text.slice(0, 2048 - gitError.length)
+        onStderr(text)
+      })
       const drained = Promise.allSettled(
         [stdout, stderr].flatMap((stream) => (stream ? [finished(stream, { cleanup: true })] : []))
       )
@@ -176,6 +197,13 @@ async function runMxc(
       if (!result.timedOut) {
         for (const stream of await drained) {
           if (stream.status === 'rejected') throw stream.reason
+        }
+        if (/^fatal: error reading '[^\r\n]*[\\/]\.git'/im.test(gitError)) {
+          onStderr(
+            !existsSync(join(cwd, '.git'))
+              ? 'MXC: This workspace has no .git directory. Open a repository to use Git status or diff.\n'
+              : 'MXC: Git metadata is protected. Check Read Git metadata and blocked paths. Only regular .git directories at the workspace root are supported.\n'
+          )
         }
       }
       return { exitCode: result.exitCode, timedOut: result.timedOut }

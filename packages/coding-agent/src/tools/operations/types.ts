@@ -124,6 +124,12 @@ type LocalBashSandboxOptions = {
    * - `'none'`: no OS sandbox wrapper (default)
    */
   sandbox?: LocalBashSandboxMode
+  /** User-selected installation roots to check before automatic MXC discovery. */
+  mxcToolRoots?: readonly string[]
+  /** Prefer these bin directories only when discovered on this Mac. */
+  macToolBins?: readonly string[]
+  /** Allow read-only access to a regular workspace-root .git directory in MXC. */
+  mxcReadGitMetadata?: boolean
   /**
    * Filesystem containment tier:
    * - `'read-only'`: kernel blocks writes to the workspace (only `/dev/*` and temp dirs writable)

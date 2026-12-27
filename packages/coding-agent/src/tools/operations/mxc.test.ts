@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { type AddressInfo, createServer } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildHardenedGitEnv, runGit } from '../../workspace/snapshot'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createLocalBashOperations, resolveSandboxPosture } from './bash'
 import { isMxcAvailable } from './mxc'
@@ -47,6 +48,73 @@ describe('Microsoft MXC', () => {
   })
 
   describe.runIf(isMxcAvailable())('native ProcessContainer', () => {
+    it('user checks a tool version when a workspace script shares its name, then cmd uses the installed tool', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-shadow-')
+      await writeFile(join(cwd, 'node.cmd'), '@echo unexpected workspace script')
+      const local = join(cwd, 'nodejs')
+      await mkdir(local)
+      await writeFile(join(local, 'node.exe'), 'not an installed tool')
+      const out = capture()
+      const result = await createLocalBashOperations({
+        sandbox: 'mxc',
+        mxcToolRoots: [local]
+      }).exec('node --version', cwd, out.options)
+      expect(result.exitCode).toBe(0)
+      expect(out.output().trim()).toMatch(/^v\d+\.\d+\.\d+$/)
+    })
+
+    it('user runs git status when the workspace is empty, then MXC explains the missing repository', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-empty-')
+      const out = capture()
+      const result = await createLocalBashOperations({ sandbox: 'mxc' }).exec(
+        'git status',
+        cwd,
+        out.options
+      )
+      expect(result.exitCode).toBe(128)
+      expect(out.output()).toContain('no .git directory')
+    })
+
+    it('user allows Git reads when a worktree points elsewhere, then the pointer stays protected', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-pointer-')
+      await writeFile(join(cwd, '.git'), 'gitdir: ../private')
+      const ops = createLocalBashOperations({ sandbox: 'mxc', mxcReadGitMetadata: true })
+      const out = capture()
+      const result = await ops.exec('type .git', cwd, out.options)
+      expect(result.exitCode).not.toBe(0)
+      expect(out.output()).not.toContain('../private')
+    })
+
+    it('user allows Git reads when reviewing a repository, then status and diff work but metadata stays protected', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-git-')
+      const git = { cwd, env: buildHardenedGitEnv() }
+      await runGit('git', ['init', '--quiet'], git)
+      await writeFile(join(cwd, 'tracked.txt'), 'original\n')
+      await runGit('git', ['add', 'tracked.txt'], git)
+      await writeFile(join(cwd, 'tracked.txt'), 'edited\n')
+      const options = { sandbox: 'mxc' as const, mxcReadGitMetadata: true }
+      const protectedOutput = capture()
+      await createLocalBashOperations({ sandbox: 'mxc' }).exec(
+        'git status',
+        cwd,
+        protectedOutput.options
+      )
+      expect(protectedOutput.output()).toContain('Git metadata is protected')
+      const ops = createLocalBashOperations(options)
+      const out = capture()
+      const result = await ops.exec('git status --short && git diff', cwd, out.options)
+      expect(out.output()).toContain('AM tracked.txt')
+      expect(out.output()).toContain('+edited')
+      expect(result.exitCode).toBe(0)
+      const config = join(cwd, '.git', 'config')
+      const before = await readFile(config, 'utf8')
+      const write = await ops.exec('echo unsafe>.git/config', cwd, capture().options)
+      expect(write.exitCode).not.toBe(0)
+      expect(await readFile(config, 'utf8')).toBe(before)
+      const blocked = createLocalBashOperations({ ...options, deniedReadPaths: ['.git'] })
+      expect((await blocked.exec('type .git\\config', cwd, capture().options)).exitCode).not.toBe(0)
+    })
+
     it('user prints Unicode when MXC runs cmd, then both output streams preserve the text', async () => {
       const cwd = await createTemporaryWorkspace('mico-mxc-unicode-')
       const out = capture()

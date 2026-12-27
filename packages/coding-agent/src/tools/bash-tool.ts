@@ -347,7 +347,7 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     name: 'Bash',
     description:
       operations.shell === 'cmd'
-        ? 'Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. timeout is in milliseconds.'
+        ? 'Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Git metadata requires read access and cannot be modified. timeout is in milliseconds.'
         : 'Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported.',
     promptSnippet:
       operations.shell === 'cmd'
