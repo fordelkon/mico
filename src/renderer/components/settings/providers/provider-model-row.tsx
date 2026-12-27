@@ -7,18 +7,18 @@ import {
 } from '@renderer/components/providers/model-summary'
 import type { CatalogModel } from '@renderer/components/providers/provider-library'
 import { BrainIcon, EyeIcon, SlidersHorizontalIcon, StarIcon, WrenchIcon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 
 interface ProviderModelRowProps {
   model: CatalogModel
   isDefaultModel: boolean
   available: boolean
-  onEdit: (trigger?: HTMLButtonElement) => void
-  onSelectDefault: () => void
-  onToggle: (enabled: boolean) => void
+  onEdit: (model: CatalogModel, trigger?: HTMLButtonElement) => void
+  onSelectDefault: (modelId: string) => void
+  onToggle: (model: CatalogModel, enabled: boolean) => void
 }
 
-function ProviderModelRow({
+const ProviderModelRow = React.memo(function ProviderModelRow({
   model,
   isDefaultModel,
   available,
@@ -56,7 +56,7 @@ function ProviderModelRow({
         const editButton = event.currentTarget.querySelector<HTMLButtonElement>(
           '[data-slot="model-edit-trigger"]'
         )
-        onEdit(editButton ?? undefined)
+        onEdit(model, editButton ?? undefined)
       }}
     >
       <div className="min-w-0 flex-1">
@@ -146,7 +146,7 @@ function ProviderModelRow({
             ink={false}
             onClick={(event) => {
               event.stopPropagation()
-              onSelectDefault()
+              onSelectDefault(model.id)
             }}
             size="xs"
             type="button"
@@ -164,7 +164,7 @@ function ProviderModelRow({
           label={`Edit ${model.name}`}
           onClick={(event) => {
             event.stopPropagation()
-            onEdit(event.currentTarget)
+            onEdit(model, event.currentTarget)
           }}
           size="icon-sm"
           variant="ghost"
@@ -174,12 +174,12 @@ function ProviderModelRow({
             aria-label={`Enable ${model.name}`}
             checked={model.enabled}
             ink={false}
-            onCheckedChange={onToggle}
+            onCheckedChange={(enabled) => onToggle(model, enabled)}
           />
         </div>
       </div>
     </div>
   )
-}
+})
 
 export { ProviderModelRow }

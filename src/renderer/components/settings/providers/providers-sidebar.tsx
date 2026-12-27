@@ -42,7 +42,7 @@ function isCompactContainerWidth(width: number): boolean {
   return width < threshold
 }
 
-function ProvidersSidebar({
+const ProvidersSidebar = React.memo(function ProvidersSidebar({
   activeProviderId,
   customProviders,
   enabledProviderIds = [],
@@ -83,12 +83,16 @@ function ProvidersSidebar({
   const [initialEnabledProviderIds] = React.useState(() => enabledProviderIds)
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  const visibleProviders = sortByEnabledOrder(
-    allDescriptors.filter(
-      ({ label }) => !normalizedQuery || label.toLocaleLowerCase().includes(normalizedQuery)
-    ),
-    initialEnabledProviderIds,
-    ({ id }) => id
+  const visibleProviders = React.useMemo(
+    () =>
+      sortByEnabledOrder(
+        allDescriptors.filter(
+          ({ label }) => !normalizedQuery || label.toLocaleLowerCase().includes(normalizedQuery)
+        ),
+        initialEnabledProviderIds,
+        ({ id }) => id
+      ),
+    [allDescriptors, initialEnabledProviderIds, normalizedQuery]
   )
 
   React.useLayoutEffect(() => {
@@ -318,6 +322,6 @@ function ProvidersSidebar({
       </aside>
     </EnsureTooltipProvider>
   )
-}
+})
 
 export { builtInProviderIds, ProvidersSidebar }

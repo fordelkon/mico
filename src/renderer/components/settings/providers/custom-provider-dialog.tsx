@@ -43,16 +43,12 @@ const CUSTOM_KEY_SOURCE_OPTIONS: readonly SegmentedOption<ApiKeySource>[] = [
   { value: 'secret', label: 'Saved secret' }
 ]
 
-function CustomProviderDialog({
-  children,
+function CustomProviderDialogContent({
   onAdded,
-  onOpenChange,
-  open
+  onClose
 }: {
-  children: React.ReactElement
   onAdded: (providerId: string) => void
-  onOpenChange: (open: boolean) => void
-  open: boolean
+  onClose: () => void
 }): React.JSX.Element {
   const { addCustomProvider } = useProviderLibraryActions()
   const [customProviderIcon, setCustomProviderIcon] = React.useState('default')
@@ -70,7 +66,7 @@ function CustomProviderDialog({
 
   React.useEffect(() => {
     const secretsApi = getDesktopApi()?.secrets
-    if (!open || !secretsApi) return
+    if (!secretsApi) return
     let active = true
     void secretsApi
       .manage({ action: 'list' })
@@ -81,7 +77,7 @@ function CustomProviderDialog({
     return () => {
       active = false
     }
-  }, [open])
+  }, [])
 
   const endpointPreview = resolveProviderEndpointPreview(
     customProviderApiFormat,
@@ -102,24 +98,6 @@ function CustomProviderDialog({
     setCustomProviderApiFormat(preset.apiFormat)
     setCustomProviderIcon(preset.icon)
     setCustomProviderError(null)
-  }
-
-  const resetCustomProviderForm = (): void => {
-    setSelectedPresetId('custom')
-    setCustomProviderIcon('default')
-    setCustomProviderName('')
-    setCustomProviderBaseUrl('')
-    setCustomProviderApiKey('')
-    setKeySource('manual')
-    setSelectedSecretId('')
-    setCustomProviderApiFormat('openai-compatible')
-    setCustomProviderHeaders('')
-    setCustomProviderError(null)
-  }
-
-  const handleOpenChange = (nextOpen: boolean): void => {
-    if (!nextOpen) resetCustomProviderForm()
-    onOpenChange(nextOpen)
   }
 
   const submitCustomProvider = async (): Promise<void> => {
@@ -156,7 +134,7 @@ function CustomProviderDialog({
 
     try {
       const provider = await addCustomProvider(result.data)
-      handleOpenChange(false)
+      onClose()
       onAdded(provider.id)
     } catch (error) {
       setCustomProviderError(cleanIpcMessage(error, 'Unable to add the custom provider.'))
@@ -164,178 +142,192 @@ function CustomProviderDialog({
   }
 
   return (
-    <Dialog onOpenChange={handleOpenChange} open={open}>
-      <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] font-sans sm:max-w-136">
-        <DialogHeader className="pb-4">
-          <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
-            Add custom provider
-          </DialogTitle>
-        </DialogHeader>
-        <DialogBody className="-mx-(--dialog-p) overflow-x-hidden px-(--dialog-p) py-1">
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-text-secondary">Quick templates</span>
-              <div
-                aria-label="Provider quick templates"
-                className="flex flex-wrap gap-1.5"
-                role="group"
-              >
-                {quickProviderPresets.map((preset) => {
-                  const active = selectedPresetId === preset.id
-                  return (
-                    <Button
-                      aria-label={`Use ${preset.label} template`}
-                      aria-pressed={active}
-                      className="h-7 rounded-md px-2.5 text-xs"
-                      ink={false}
-                      key={preset.id}
-                      onClick={() => applyQuickPreset(preset)}
-                      size="xs"
-                      type="button"
-                      variant={active ? 'secondary' : 'outline'}
-                    >
-                      {preset.label}
-                    </Button>
-                  )
-                })}
-              </div>
-            </div>
-            <Field>
-              <FieldLabel htmlFor="custom-provider-name">Provider name</FieldLabel>
-              <Input
-                id="custom-provider-name"
-                ink={false}
-                onChange={(event) => setCustomProviderName(event.target.value)}
-                placeholder="My Custom Provider"
-                value={customProviderName}
-              />
-            </Field>
-            <fieldset aria-label="Provider icon" className="space-y-1.5">
-              <legend className="text-sm font-medium text-foreground">Icon</legend>
-              <ProviderIconPicker
-                active={open}
-                onValueChange={setCustomProviderIcon}
-                value={customProviderIcon}
-              />
-            </fieldset>
-            <Field>
-              <FieldLabel htmlFor="custom-provider-base-url">Base URL</FieldLabel>
-              <Input
-                className="font-mono"
-                id="custom-provider-base-url"
-                ink={false}
-                onChange={(event) => setCustomProviderBaseUrl(event.target.value)}
-                placeholder="https://api.example.com/v1"
-                type="url"
-                value={customProviderBaseUrl}
-              />
-              {endpointPreview ? (
-                <p
-                  className="truncate font-mono text-[11px] text-text-tertiary"
-                  title={endpointPreview}
-                >
-                  Resolved endpoint: {endpointPreview}
-                </p>
-              ) : null}
-            </Field>
-            <Field>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <FieldLabel htmlFor="custom-provider-api-key">API key (optional)</FieldLabel>
-                <SettingsSegmentedControl
-                  aria-label="API key source"
-                  onValueChange={(next) => {
-                    setKeySource(next)
-                    if (next === 'secret') setCustomProviderApiKey('')
-                    else setSelectedSecretId('')
-                  }}
-                  options={CUSTOM_KEY_SOURCE_OPTIONS}
-                  value={keySource}
-                />
-              </div>
-              {keySource === 'manual' ? (
-                <Input
-                  autoComplete="off"
-                  className="font-mono"
-                  id="custom-provider-api-key"
-                  ink={false}
-                  onChange={(event) => setCustomProviderApiKey(event.target.value)}
-                  placeholder="your-api-key"
-                  type="password"
-                  value={customProviderApiKey}
-                />
-              ) : (
-                <RadioSelect
-                  aria-label="Saved API key secret"
-                  className="w-full justify-between [&_span]:truncate"
-                  disabled={secrets.length === 0}
-                  ink={false}
-                  onValueChange={setSelectedSecretId}
-                  options={secretOptions}
-                  value={selectedSecretId}
-                />
-              )}
-            </Field>
-            <fieldset aria-label="API format" className="space-y-1.5">
-              <legend className="text-sm font-medium text-foreground">API format</legend>
-              <RadioSelect
-                align="start"
-                aria-label="API format"
-                className="w-full justify-between"
-                ink={false}
-                onValueChange={setCustomProviderApiFormat}
-                options={customProviderApiFormats}
-                value={customProviderApiFormat}
-              />
-              <p className="text-[12px] leading-[1.45] text-text-tertiary">
-                {apiFormatHints[customProviderApiFormat]}
-              </p>
-            </fieldset>
-            <SettingsAdvancedDisclosure
-              customizedCount={customProviderHeaders.trim() ? 1 : 0}
-              defaultOpen={false}
-              placement="dialog"
-              title="Custom headers"
+    <DialogContent className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-0 [--dialog-p:1.5rem] font-sans sm:max-w-136">
+      <DialogHeader className="pb-4">
+        <DialogTitle className="font-serif text-xl font-semibold tracking-heading text-text-primary">
+          Add custom provider
+        </DialogTitle>
+      </DialogHeader>
+      <DialogBody className="-mx-(--dialog-p) overflow-x-hidden px-(--dialog-p) py-1">
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-text-secondary">Quick templates</span>
+            <div
+              aria-label="Provider quick templates"
+              className="flex flex-wrap gap-1.5"
+              role="group"
             >
-              <Textarea
-                aria-label="Custom headers"
-                className="min-h-24 font-mono text-xs"
-                id="custom-provider-headers"
-                ink={false}
-                onChange={(event) => setCustomProviderHeaders(event.target.value)}
-                placeholder={'{\n  "User-Agent": "Mico"\n}'}
-                spellCheck={false}
-                value={customProviderHeaders}
-              />
-            </SettingsAdvancedDisclosure>
+              {quickProviderPresets.map((preset) => {
+                const active = selectedPresetId === preset.id
+                return (
+                  <Button
+                    aria-label={`Use ${preset.label} template`}
+                    aria-pressed={active}
+                    className="h-7 rounded-md px-2.5 text-xs"
+                    ink={false}
+                    key={preset.id}
+                    onClick={() => applyQuickPreset(preset)}
+                    size="xs"
+                    type="button"
+                    variant={active ? 'secondary' : 'outline'}
+                  >
+                    {preset.label}
+                  </Button>
+                )
+              })}
+            </div>
           </div>
-        </DialogBody>
-        {customProviderError ? (
-          <SettingsAlert className="mt-3 shrink-0" variant="destructive">
-            {customProviderError}
-          </SettingsAlert>
-        ) : null}
-        <DialogFooter className="mt-4">
-          <Button
-            ink={false}
-            onClick={() => handleOpenChange(false)}
-            size="sm"
-            type="button"
-            variant="ghost"
+          <Field>
+            <FieldLabel htmlFor="custom-provider-name">Provider name</FieldLabel>
+            <Input
+              id="custom-provider-name"
+              ink={false}
+              onChange={(event) => setCustomProviderName(event.target.value)}
+              placeholder="My Custom Provider"
+              value={customProviderName}
+            />
+          </Field>
+          <fieldset aria-label="Provider icon" className="space-y-1.5">
+            <legend className="text-sm font-medium text-foreground">Icon</legend>
+            <ProviderIconPicker
+              active={true}
+              onValueChange={setCustomProviderIcon}
+              value={customProviderIcon}
+            />
+          </fieldset>
+          <Field>
+            <FieldLabel htmlFor="custom-provider-base-url">Base URL</FieldLabel>
+            <Input
+              className="font-mono"
+              id="custom-provider-base-url"
+              ink={false}
+              onChange={(event) => setCustomProviderBaseUrl(event.target.value)}
+              placeholder="https://api.example.com/v1"
+              type="url"
+              value={customProviderBaseUrl}
+            />
+            {endpointPreview ? (
+              <p
+                className="truncate font-mono text-[11px] text-text-tertiary"
+                title={endpointPreview}
+              >
+                Resolved endpoint: {endpointPreview}
+              </p>
+            ) : null}
+          </Field>
+          <Field>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <FieldLabel htmlFor="custom-provider-api-key">API key (optional)</FieldLabel>
+              <SettingsSegmentedControl
+                aria-label="API key source"
+                onValueChange={(next) => {
+                  setKeySource(next)
+                  if (next === 'secret') setCustomProviderApiKey('')
+                  else setSelectedSecretId('')
+                }}
+                options={CUSTOM_KEY_SOURCE_OPTIONS}
+                value={keySource}
+              />
+            </div>
+            {keySource === 'manual' ? (
+              <Input
+                autoComplete="off"
+                className="font-mono"
+                id="custom-provider-api-key"
+                ink={false}
+                onChange={(event) => setCustomProviderApiKey(event.target.value)}
+                placeholder="your-api-key"
+                type="password"
+                value={customProviderApiKey}
+              />
+            ) : (
+              <RadioSelect
+                aria-label="Saved API key secret"
+                className="w-full justify-between [&_span]:truncate"
+                disabled={secrets.length === 0}
+                ink={false}
+                onValueChange={setSelectedSecretId}
+                options={secretOptions}
+                value={selectedSecretId}
+              />
+            )}
+          </Field>
+          <fieldset aria-label="API format" className="space-y-1.5">
+            <legend className="text-sm font-medium text-foreground">API format</legend>
+            <RadioSelect
+              align="start"
+              aria-label="API format"
+              className="w-full justify-between"
+              ink={false}
+              onValueChange={setCustomProviderApiFormat}
+              options={customProviderApiFormats}
+              value={customProviderApiFormat}
+            />
+            <p className="text-[12px] leading-[1.45] text-text-tertiary">
+              {apiFormatHints[customProviderApiFormat]}
+            </p>
+          </fieldset>
+          <SettingsAdvancedDisclosure
+            customizedCount={customProviderHeaders.trim() ? 1 : 0}
+            defaultOpen={false}
+            placement="dialog"
+            title="Custom headers"
           >
-            Cancel
-          </Button>
-          <Button
-            disabled={!customProviderName.trim() || !customProviderBaseUrl.trim()}
-            ink={true}
-            onClick={() => void submitCustomProvider()}
-            size="sm"
-            type="button"
-          >
-            Add provider
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+            <Textarea
+              aria-label="Custom headers"
+              className="min-h-24 font-mono text-xs"
+              id="custom-provider-headers"
+              ink={false}
+              onChange={(event) => setCustomProviderHeaders(event.target.value)}
+              placeholder={'{\n  "User-Agent": "Mico"\n}'}
+              spellCheck={false}
+              value={customProviderHeaders}
+            />
+          </SettingsAdvancedDisclosure>
+        </div>
+      </DialogBody>
+      {customProviderError ? (
+        <SettingsAlert className="mt-3 shrink-0" variant="destructive">
+          {customProviderError}
+        </SettingsAlert>
+      ) : null}
+      <DialogFooter className="mt-4">
+        <Button ink={false} onClick={onClose} size="sm" type="button" variant="ghost">
+          Cancel
+        </Button>
+        <Button
+          disabled={!customProviderName.trim() || !customProviderBaseUrl.trim()}
+          ink={true}
+          onClick={() => void submitCustomProvider()}
+          size="sm"
+          type="button"
+        >
+          Add provider
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
+function CustomProviderDialog({
+  children,
+  onAdded,
+  onOpenChange,
+  open
+}: {
+  children: React.ReactElement
+  onAdded: (providerId: string) => void
+  onOpenChange: (open: boolean) => void
+  open: boolean
+}): React.JSX.Element {
+  const handleClose = React.useCallback((): void => {
+    onOpenChange(false)
+  }, [onOpenChange])
+
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      {open ? <CustomProviderDialogContent onAdded={onAdded} onClose={handleClose} /> : null}
     </Dialog>
   )
 }

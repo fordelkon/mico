@@ -122,7 +122,7 @@ const radioNavigationKeys = new Set([
   'Home'
 ])
 
-function ThemePreferenceSection(): React.JSX.Element {
+const ThemePreferenceSection = React.memo(function ThemePreferenceSection(): React.JSX.Element {
   const { preference, setPreference } = useAppearance()
   const keyboardNavPendingRef = React.useRef(false)
 
@@ -183,9 +183,9 @@ function ThemePreferenceSection(): React.JSX.Element {
       </RadioGroup>
     </SettingsSectionCard>
   )
-}
+})
 
-function AppearanceSection({
+const AppearanceSection = React.memo(function AppearanceSection({
   appearance,
   onSelectAppearance
 }: {
@@ -276,7 +276,7 @@ function AppearanceSection({
       </RadioGroup>
     </SettingsSectionCard>
   )
-}
+})
 
 function AppearanceSettings(): React.JSX.Element {
   const { appearance, preference, error } = useAppearance()
@@ -290,6 +290,16 @@ function AppearanceSettings(): React.JSX.Element {
     editingOverride && editingOverride.base === resolvedAppearance
       ? editingOverride.target
       : resolvedAppearance
+
+  const handleSelectAppearance = React.useCallback(
+    (target: Appearance): void => {
+      setEditingOverride({ base: resolvedAppearance, target })
+    },
+    [resolvedAppearance]
+  )
+  const handleTogglePreviewCollapsed = React.useCallback((): void => {
+    setPreviewCollapsed((value) => !value)
+  }, [])
 
   return (
     <SettingsPageShell
@@ -308,9 +318,7 @@ function AppearanceSettings(): React.JSX.Element {
             <ThemePreferenceSection />
             <AppearanceSection
               appearance={editingAppearance}
-              onSelectAppearance={(target) =>
-                setEditingOverride({ base: resolvedAppearance, target })
-              }
+              onSelectAppearance={handleSelectAppearance}
             />
             <ReadingSettings appearance={editingAppearance} />
           </div>
@@ -319,7 +327,7 @@ function AppearanceSettings(): React.JSX.Element {
               activeAppearance={resolvedAppearance}
               collapsed={previewCollapsed}
               editingAppearance={editingAppearance}
-              onToggleCollapsed={() => setPreviewCollapsed((value) => !value)}
+              onToggleCollapsed={handleTogglePreviewCollapsed}
             />
           </aside>
         </div>

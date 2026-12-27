@@ -1,7 +1,6 @@
 import type { ContextMeasurement } from '@mico/protocol'
 import * as React from 'react'
 
-import { ProvidersSettings } from './providers/providers-settings'
 import type { SettingsDeepHit, SettingsPage } from './settings-catalog'
 import { SettingsSearchTarget } from './settings-search-target'
 import { SettingsPageSkeleton } from './settings-shell'
@@ -12,6 +11,11 @@ const SettingsNavigationContext = React.createContext<NavigateSettings | undefin
 function useSettingsNavigation(): NavigateSettings | undefined {
   return React.useContext(SettingsNavigationContext)
 }
+
+const ProvidersSettings = React.lazy(async () => {
+  const module = await import('./providers/providers-settings')
+  return { default: module.ProvidersSettings }
+})
 
 const AboutSettings = React.lazy(async () => {
   const module = await import('./more/about-settings')
@@ -158,7 +162,7 @@ function renderSettingsPage(
 
 const ANCHOR_PULSE_DURATION_MS = 1400
 
-function SettingsMain({
+const SettingsMain = React.memo(function SettingsMain({
   page = 'providers',
   target,
   onAnchorConsumed,
@@ -285,7 +289,7 @@ function SettingsMain({
       </SettingsSearchTarget.Provider>
     </SettingsNavigationContext.Provider>
   )
-}
+})
 
 export { SettingsMain, useSettingsNavigation, type SettingsPage }
 export default SettingsMain

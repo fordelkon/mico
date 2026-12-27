@@ -15,6 +15,7 @@ import {
 import { desktopApi } from '@renderer/api'
 import { hasCustomSamplingOrAdvancedParams } from '@renderer/components/providers/model-summary'
 import {
+  type CatalogModel,
   useProviderLibraryActions,
   useProviderLibraryState
 } from '@renderer/components/providers/provider-library'
@@ -44,7 +45,7 @@ const MODEL_FILTER_OPTIONS: ReadonlyArray<{ value: ModelFilter; label: string }>
 
 type ProviderStatus = { kind: 'error' | 'success'; message: string } | null
 
-function ProviderModelsSection({
+const ProviderModelsSection = React.memo(function ProviderModelsSection({
   isCustomProvider,
   onFetchStart,
   onStatusChange,
@@ -96,28 +97,55 @@ function ProviderModelsSection({
   }
 
   const hasModels = models.length > 0
-  const enabledCount = models.filter((model) => model.enabled).length
+  const enabledCount = React.useMemo(
+    () => models.reduce((count, model) => (model.enabled ? count + 1 : count), 0),
+    [models]
+  )
   const query = modelsSearch.trim().toLowerCase()
-  const filteredModels = models.filter((model) => {
-    if (modelFilter === 'enabled' && !model.enabled) return false
-    if (modelFilter === 'tuned' && !hasCustomSamplingOrAdvancedParams(model)) return false
-    if (modelFilter === 'reasoning' && model.capabilities?.reasoning !== true) return false
-    if (modelFilter === 'tools' && model.capabilities?.toolCalling !== true) return false
-    if (modelFilter === 'vision' && model.capabilities?.vision !== true) return false
-    if (
-      query &&
-      !model.name.toLowerCase().includes(query) &&
-      !model.modelId.toLowerCase().includes(query)
-    ) {
-      return false
-    }
-    return true
-  })
+  const filteredModels = React.useMemo(
+    () =>
+      models.filter((model) => {
+        if (modelFilter === 'enabled' && !model.enabled) return false
+        if (modelFilter === 'tuned' && !hasCustomSamplingOrAdvancedParams(model)) return false
+        if (modelFilter === 'reasoning' && model.capabilities?.reasoning !== true) return false
+        if (modelFilter === 'tools' && model.capabilities?.toolCalling !== true) return false
+        if (modelFilter === 'vision' && model.capabilities?.vision !== true) return false
+        if (
+          query &&
+          !model.name.toLowerCase().includes(query) &&
+          !model.modelId.toLowerCase().includes(query)
+        ) {
+          return false
+        }
+        return true
+      }),
+    [modelFilter, models, query]
+  )
 
-  const orderedModels = sortByEnabledOrder(
-    filteredModels,
-    activeEnabledSnapshot,
-    (model) => model.id
+  const orderedModels = React.useMemo(
+    () => sortByEnabledOrder(filteredModels, activeEnabledSnapshot, (model) => model.id),
+    [activeEnabledSnapshot, filteredModels]
+  )
+
+  const providerEnabled = library.enabledProviderIds.includes(providerId)
+
+  const handleEditModel = React.useCallback(
+    (model: CatalogModel, trigger?: HTMLButtonElement): void => {
+      setEditor({ model, trigger })
+    },
+    []
+  )
+  const handleSelectDefaultModel = React.useCallback(
+    (modelId: string): void => {
+      void selectModel(modelId)
+    },
+    [selectModel]
+  )
+  const handleToggleModel = React.useCallback(
+    (model: CatalogModel, enabled: boolean): void => {
+      void toggleModel(model, enabled)
+    },
+    [toggleModel]
   )
 
   const canCollapseModels =
@@ -350,13 +378,13 @@ function ProviderModelsSection({
             <>
               {visibleModels.map((model) => (
                 <ProviderModelRow
-                  available={model.enabled && library.enabledProviderIds.includes(providerId)}
+                  available={model.enabled && providerEnabled}
                   isDefaultModel={model.id === library.selectedModelId}
                   key={model.id}
                   model={model}
-                  onEdit={(trigger) => setEditor({ model, trigger })}
-                  onSelectDefault={() => void selectModel(model.id)}
-                  onToggle={(enabled) => void toggleModel(model, enabled)}
+                  onEdit={handleEditModel}
+                  onSelectDefault={handleSelectDefaultModel}
+                  onToggle={handleToggleModel}
                 />
               ))}
               {canCollapseModels ? (
@@ -452,6 +480,6 @@ function ProviderModelsSection({
       ) : null}
     </SettingsSectionCard>
   )
-}
+})
 
 export { ProviderModelsSection }

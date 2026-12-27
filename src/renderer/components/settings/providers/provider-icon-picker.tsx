@@ -171,33 +171,80 @@ function buildCustomProviderLogoIcons(
   return cachedLogoIcons
 }
 
-function ProviderIconPicker({
-  active = true,
+type PreviewedIcon = { id: string; label: string }
+
+const ProviderIconGrid = React.memo(function ProviderIconGrid({
+  icons,
+  iconPreviewId,
+  value,
+  onValueChange,
+  onPreviewChange
+}: {
+  icons: readonly CustomProviderIcon[]
+  iconPreviewId: string
+  value: string
+  onValueChange: (iconId: string) => void
+  onPreviewChange: (icon: PreviewedIcon | null) => void
+}): React.JSX.Element {
+  const clearPreviewAttr = (element: HTMLElement): void => {
+    element.removeAttribute('aria-describedby')
+  }
+
+  return (
+    <div
+      className="max-h-96 overflow-y-auto p-1"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          onPreviewChange(null)
+        }
+      }}
+      onMouseLeave={() => onPreviewChange(null)}
+    >
+      <DropdownMenuRadioGroup
+        className="grid grid-cols-7 gap-1"
+        onValueChange={onValueChange}
+        value={value}
+      >
+        {icons.map(({ id, label, preview }) => (
+          <DropdownMenuRadioItem
+            aria-label={label}
+            className="size-12 justify-center rounded-lg p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
+            key={id}
+            onBlur={(event) => clearPreviewAttr(event.currentTarget)}
+            onFocus={(event) => {
+              event.currentTarget.setAttribute('aria-describedby', iconPreviewId)
+              onPreviewChange({ id, label })
+            }}
+            onMouseEnter={(event) => {
+              event.currentTarget.setAttribute('aria-describedby', iconPreviewId)
+              onPreviewChange({ id, label })
+            }}
+            onMouseLeave={(event) => clearPreviewAttr(event.currentTarget)}
+            value={id}
+          >
+            {preview}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </div>
+  )
+})
+
+function ProviderIconMenuContent({
+  allIcons,
+  selectedIcon,
   value,
   onValueChange
 }: {
-  active?: boolean
+  allIcons: readonly CustomProviderIcon[]
+  selectedIcon: CustomProviderIcon
   value: string
   onValueChange: (iconId: string) => void
 }): React.JSX.Element {
   const [iconSearch, setIconSearch] = React.useState('')
-  const [isMenuOpen, setIsMenuOpen] = React.useState(false)
-  const [previewedIcon, setPreviewedIcon] = React.useState<{ id: string; label: string } | null>(
-    null
-  )
-  const [vendorProviderIcons, setVendorProviderIcons] = React.useState<
-    readonly CustomProviderIcon[]
-  >(() => {
-    const cachedSources = getCachedProviderLogoSources()
-    return cachedSources ? buildCustomProviderLogoIcons(cachedSources) : []
-  })
+  const [previewedIcon, setPreviewedIcon] = React.useState<PreviewedIcon | null>(null)
   const iconPreviewId = React.useId()
   const searchRef = React.useRef<HTMLInputElement>(null)
-  const allIcons = React.useMemo<readonly CustomProviderIcon[]>(
-    () => [...customProviderIcons, ...vendorProviderIcons],
-    [vendorProviderIcons]
-  )
-  const selectedIcon = allIcons.find((icon) => icon.id === value) ?? customProviderIcons[0]
   const normalizedSearch = iconSearch.trim().toLocaleLowerCase()
   const visibleIcons = React.useMemo(
     () =>
@@ -209,6 +256,76 @@ function ProviderIconPicker({
       ),
     [allIcons, normalizedSearch]
   )
+
+  React.useEffect(() => {
+    const animationFrame = requestAnimationFrame(() => searchRef.current?.focus())
+    return () => cancelAnimationFrame(animationFrame)
+  }, [])
+
+  return (
+    <DropdownMenuContent className="max-w-[calc(100vw-4rem)]" ink={false}>
+      <div className="p-1">
+        <Input
+          aria-label="Search provider icons"
+          className="border-border-subtle bg-surface-well"
+          ink={false}
+          onChange={(event) => setIconSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+              event.stopPropagation()
+            }
+          }}
+          placeholder="Search icons"
+          ref={searchRef}
+          type="search"
+          value={iconSearch}
+        />
+      </div>
+      <ProviderIconGrid
+        iconPreviewId={iconPreviewId}
+        icons={visibleIcons}
+        onPreviewChange={setPreviewedIcon}
+        onValueChange={onValueChange}
+        value={value}
+      />
+      <div className="flex min-h-7 items-center border-t border-border-hairline px-2 py-1 text-xs">
+        {previewedIcon ? (
+          <span
+            className="truncate font-medium text-text-primary"
+            id={iconPreviewId}
+            role="tooltip"
+          >
+            {previewedIcon.label}
+          </span>
+        ) : (
+          <span className="truncate text-text-tertiary">{selectedIcon.label}</span>
+        )}
+      </div>
+    </DropdownMenuContent>
+  )
+}
+
+const ProviderIconPicker = React.memo(function ProviderIconPicker({
+  active = true,
+  value,
+  onValueChange
+}: {
+  active?: boolean
+  value: string
+  onValueChange: (iconId: string) => void
+}): React.JSX.Element {
+  const [isMenuOpen, setIsMenuOpen] = React.useState(false)
+  const [vendorProviderIcons, setVendorProviderIcons] = React.useState<
+    readonly CustomProviderIcon[]
+  >(() => {
+    const cachedSources = getCachedProviderLogoSources()
+    return cachedSources ? buildCustomProviderLogoIcons(cachedSources) : []
+  })
+  const allIcons = React.useMemo<readonly CustomProviderIcon[]>(
+    () => [...customProviderIcons, ...vendorProviderIcons],
+    [vendorProviderIcons]
+  )
+  const selectedIcon = allIcons.find((icon) => icon.id === value) ?? customProviderIcons[0]
 
   React.useEffect(() => {
     if ((!active && !isMenuOpen) || vendorProviderIcons.length > 0) return
@@ -227,28 +344,8 @@ function ProviderIconPicker({
     }
   }, [active, isMenuOpen, vendorProviderIcons.length])
 
-  React.useEffect(() => {
-    const animationFrame = isMenuOpen
-      ? requestAnimationFrame(() => searchRef.current?.focus())
-      : null
-
-    return () => {
-      if (animationFrame !== null) {
-        cancelAnimationFrame(animationFrame)
-      }
-    }
-  }, [isMenuOpen])
-
-  const handleMenuOpenChange = (menuOpen: boolean): void => {
-    setIsMenuOpen(menuOpen)
-    if (!menuOpen) {
-      setIconSearch('')
-      setPreviewedIcon(null)
-    }
-  }
-
   return (
-    <DropdownMenu onOpenChange={handleMenuOpenChange} open={isMenuOpen}>
+    <DropdownMenu onOpenChange={setIsMenuOpen} open={isMenuOpen}>
       <DropdownMenuTrigger asChild>
         <Button
           aria-label={selectedIcon.label}
@@ -267,70 +364,17 @@ function ProviderIconPicker({
           />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="max-w-[calc(100vw-4rem)]" ink={false}>
-        <div className="p-1">
-          <Input
-            aria-label="Search provider icons"
-            className="border-border-subtle bg-surface-well"
-            ink={false}
-            onChange={(event) => setIconSearch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
-                event.stopPropagation()
-              }
-            }}
-            placeholder="Search icons"
-            ref={searchRef}
-            type="search"
-            value={iconSearch}
-          />
-        </div>
-        <div
-          className="max-h-96 overflow-y-auto p-1"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
-              setPreviewedIcon(null)
-            }
-          }}
-          onMouseLeave={() => setPreviewedIcon(null)}
-        >
-          <DropdownMenuRadioGroup
-            className="grid grid-cols-7 gap-1"
-            onValueChange={onValueChange}
-            value={value}
-          >
-            {visibleIcons.map(({ id, label, preview }) => (
-              <DropdownMenuRadioItem
-                aria-describedby={previewedIcon?.id === id ? iconPreviewId : undefined}
-                aria-label={label}
-                className="size-12 justify-center rounded-lg p-0 data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground *:data-[slot=dropdown-menu-radio-item-indicator]:hidden"
-                key={id}
-                onFocus={() => setPreviewedIcon({ id, label })}
-                onMouseEnter={() => setPreviewedIcon({ id, label })}
-                value={id}
-              >
-                {preview}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </div>
-        <div className="flex min-h-7 items-center border-t border-border-hairline px-2 py-1 text-xs">
-          {previewedIcon ? (
-            <span
-              className="truncate font-medium text-text-primary"
-              id={iconPreviewId}
-              role="tooltip"
-            >
-              {previewedIcon.label}
-            </span>
-          ) : (
-            <span className="truncate text-text-tertiary">{selectedIcon.label}</span>
-          )}
-        </div>
-      </DropdownMenuContent>
+      {isMenuOpen ? (
+        <ProviderIconMenuContent
+          allIcons={allIcons}
+          onValueChange={onValueChange}
+          selectedIcon={selectedIcon}
+          value={value}
+        />
+      ) : null}
     </DropdownMenu>
   )
-}
+})
 
 export {
   apiFormatHints,

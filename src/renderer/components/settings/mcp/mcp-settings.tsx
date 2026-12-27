@@ -23,8 +23,9 @@ import {
   TabsList,
   TabsTrigger
 } from '@mico/ui'
+import type { McpSavedServer } from '@shared/ipc/schemas/mcp'
 import { PlusIcon, RefreshCwIcon, SearchIcon, ServerIcon, StoreIcon, XIcon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 
 import {
   SettingsAlert,
@@ -51,6 +52,25 @@ const statusFilterOptions = [
 
 function McpSettings(): React.JSX.Element {
   const state = useMcpSettings()
+  const { disconnect, toggleEnabled, toggleTool } = state
+  const handleDisconnectServer = React.useCallback(
+    (serverId: string): void => {
+      void disconnect(serverId)
+    },
+    [disconnect]
+  )
+  const handleToggleServer = React.useCallback(
+    (server: McpSavedServer, enabled: boolean): void => {
+      void toggleEnabled(server, enabled)
+    },
+    [toggleEnabled]
+  )
+  const handleToggleServerTool = React.useCallback(
+    (server: McpSavedServer, toolName: string, allowed: boolean): void => {
+      void toggleTool(server, toolName, allowed)
+    },
+    [toggleTool]
+  )
 
   const addServer = (
     <Button
@@ -290,13 +310,11 @@ function McpSettings(): React.JSX.Element {
                                 destination={destination}
                                 key={server.id}
                                 matching={matching}
-                                onDisconnect={() => void state.disconnect(server.id)}
-                                onEdit={() => state.startManualEdit(server)}
-                                onRemove={() => state.setServerToRemove(server)}
-                                onToggle={(enabled) => void state.toggleEnabled(server, enabled)}
-                                onToggleTool={(toolName, allowed) =>
-                                  void state.toggleTool(server, toolName, allowed)
-                                }
+                                onDisconnect={handleDisconnectServer}
+                                onEdit={state.startManualEdit}
+                                onRemove={state.setServerToRemove}
+                                onToggle={handleToggleServer}
+                                onToggleTool={handleToggleServerTool}
                                 server={server}
                                 tools={tools}
                                 totalAllowedTools={state.totalAllowedTools}

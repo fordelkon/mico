@@ -46,49 +46,56 @@ function useMcpSettings() {
   }, [activeTab, includeOnline, loadMarketplace])
 
   const normalizedQuery = query.trim().toLowerCase()
-  const visibleServers =
-    servers?.flatMap((server) => {
-      if (status !== 'all' && (status === 'enabled') !== server.enabled) return []
-      const destination =
-        server.transport === 'http'
-          ? server.url
-          : server.args.length > 0
-            ? `${server.command} ${server.args.join(' ')}`
-            : server.command
-      const matchesServer = [server.name, server.description ?? '', destination].some((value) =>
-        value.toLowerCase().includes(normalizedQuery)
-      )
-      const tools = server.discovery?.tools ?? []
-      const matches = normalizedQuery
-        ? tools.filter((tool) =>
-            `${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(normalizedQuery)
-          )
-        : []
-      if (!matchesServer && !matches.length) return []
-      return [
-        {
-          server,
-          destination,
-          tools: matches.length ? matches : tools,
-          matching: matches.length > 0
-        }
-      ]
-    }) ?? []
+  const visibleServers = React.useMemo(
+    () =>
+      servers?.flatMap((server) => {
+        if (status !== 'all' && (status === 'enabled') !== server.enabled) return []
+        const destination =
+          server.transport === 'http'
+            ? server.url
+            : server.args.length > 0
+              ? `${server.command} ${server.args.join(' ')}`
+              : server.command
+        const matchesServer = [server.name, server.description ?? '', destination].some((value) =>
+          value.toLowerCase().includes(normalizedQuery)
+        )
+        const tools = server.discovery?.tools ?? []
+        const matches = normalizedQuery
+          ? tools.filter((tool) =>
+              `${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(normalizedQuery)
+            )
+          : []
+        if (!matchesServer && !matches.length) return []
+        return [
+          {
+            server,
+            destination,
+            tools: matches.length ? matches : tools,
+            matching: matches.length > 0
+          }
+        ]
+      }) ?? [],
+    [normalizedQuery, servers, status]
+  )
 
-  const displayedServers = showAllServers
-    ? visibleServers
-    : visibleServers.slice(0, SERVERS_VISIBLE_CAP)
+  const displayedServers = React.useMemo(
+    () => (showAllServers ? visibleServers : visibleServers.slice(0, SERVERS_VISIBLE_CAP)),
+    [showAllServers, visibleServers]
+  )
   const hiddenServersCount = visibleServers.length - displayedServers.length
 
   const serverCount = servers?.length ?? 0
-  const totalAllowedTools = servers ? countSelectedTools(servers) : 0
+  const totalAllowedTools = React.useMemo(
+    () => (servers ? countSelectedTools(servers) : 0),
+    [servers]
+  )
   const approachingToolLimit = totalAllowedTools >= Math.floor(MAX_MCP_ALLOWED_TOOLS * 0.85)
 
-  const startManualEdit = (server: McpSavedServer): void => {
+  const startManualEdit = React.useCallback((server: McpSavedServer): void => {
     setImportQueue([])
     setImportTotal(0)
     setEditing(server)
-  }
+  }, [])
 
   const startImportReview = (first: McpServer, remainingQueue?: McpServer[]): void => {
     const queue = remainingQueue ?? []

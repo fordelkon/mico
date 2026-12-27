@@ -200,16 +200,62 @@ const pageById = new Map<SettingsPage, SettingsCatalogItem>(
   settingsItems.map((item) => [item.page, item])
 )
 
+interface IndexedSettingsPage {
+  readonly item: SettingsCatalogItem
+  readonly index: number
+  readonly labelLower: string
+  readonly haystack: string
+}
+
+interface IndexedSettingsDeepHit {
+  readonly hit: SettingsDeepHit
+  readonly index: number
+  readonly titleLower: string
+  readonly haystack: string
+}
+
+const indexedPages: readonly IndexedSettingsPage[] = settingsItems.map((item, index) => ({
+  item,
+  index,
+  labelLower: item.label.toLowerCase(),
+  haystack: `${item.group} ${item.label} ${item.keywords}`.toLowerCase()
+}))
+
+const indexedDeepHits: readonly IndexedSettingsDeepHit[] = settingsDeepHits.map((hit, index) => {
+  const parent = pageById.get(hit.page)
+  return {
+    hit,
+    index,
+    titleLower: hit.title.toLowerCase(),
+    haystack:
+      `${hit.title} ${parent?.label ?? ''} ${parent?.group ?? ''} ${hit.keywords}`.toLowerCase()
+  }
+})
+
+const deepHitsForWindows: readonly IndexedSettingsDeepHit[] = indexedDeepHits
+const deepHitsForMac: readonly IndexedSettingsDeepHit[] = indexedDeepHits.filter(
+  ({ hit }) => hit.id !== 'permissions-git'
+)
+const deepHitsForOther: readonly IndexedSettingsDeepHit[] = indexedDeepHits.filter(
+  ({ hit }) => hit.id !== 'permissions-git' && hit.id !== 'permissions-environment'
+)
+
 interface SettingsSearchResult {
   pages: SettingsCatalogItem[]
   deepHits: SettingsDeepHit[]
 }
 
-function rankText(text: string, fullQuery: string): number {
-  const normalized = text.toLowerCase()
-  if (normalized.startsWith(fullQuery)) return 0
-  if (normalized.includes(fullQuery)) return 1
+function rankLowerText(normalizedText: string, fullQuery: string): number {
+  if (normalizedText.startsWith(fullQuery)) return 0
+  if (normalizedText.includes(fullQuery)) return 1
   return 2
+}
+
+function matchesAllTerms(haystack: string, terms: readonly string[]): boolean {
+  for (const term of terms) {
+    if (!haystack.includes(term)) return false
+  }
+  return true
 }
 
 function searchSettings(query: string): SettingsSearchResult {
@@ -217,32 +263,37 @@ function searchSettings(query: string): SettingsSearchResult {
   if (!normalized) return { pages: [], deepHits: [] }
   const terms = normalized.split(/\s+/).filter(Boolean)
 
-  const pages = settingsItems
-    .map((item, index) => {
-      const haystack = `${item.group} ${item.label} ${item.keywords}`.toLowerCase()
-      if (!terms.every((term) => haystack.includes(term))) return null
-      return { item, rank: rankText(item.label, normalized), index }
+  const matchedPages: Array<{ item: SettingsCatalogItem; rank: number; index: number }> = []
+  for (const entry of indexedPages) {
+    if (!matchesAllTerms(entry.haystack, terms)) continue
+    matchedPages.push({
+      item: entry.item,
+      rank: rankLowerText(entry.labelLower, normalized),
+      index: entry.index
     })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((entry) => entry.item)
+  }
+  matchedPages.sort((a, b) => a.rank - b.rank || a.index - b.index)
 
-  const deepHits = settingsDeepHits
-    .map((hit, index) => {
-      if (hit.id === 'permissions-git' && !isWindowsPlatform()) return null
-      if (hit.id === 'permissions-environment' && !isMacPlatform() && !isWindowsPlatform())
-        return null
-      const parent = pageById.get(hit.page)
-      const haystack =
-        `${hit.title} ${parent?.label ?? ''} ${parent?.group ?? ''} ${hit.keywords}`.toLowerCase()
-      if (!terms.every((term) => haystack.includes(term))) return null
-      return { hit, rank: rankText(hit.title, normalized), index }
+  const candidateDeepHits = isWindowsPlatform()
+    ? deepHitsForWindows
+    : isMacPlatform()
+      ? deepHitsForMac
+      : deepHitsForOther
+  const matchedHits: Array<{ hit: SettingsDeepHit; rank: number; index: number }> = []
+  for (const entry of candidateDeepHits) {
+    if (!matchesAllTerms(entry.haystack, terms)) continue
+    matchedHits.push({
+      hit: entry.hit,
+      rank: rankLowerText(entry.titleLower, normalized),
+      index: entry.index
     })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((entry) => entry.hit)
+  }
+  matchedHits.sort((a, b) => a.rank - b.rank || a.index - b.index)
 
-  return { pages, deepHits }
+  return {
+    pages: matchedPages.map((entry) => entry.item),
+    deepHits: matchedHits.map((entry) => entry.hit)
+  }
 }
 
 export {

@@ -11,6 +11,7 @@ import {
 } from '@mico/ui'
 import { getDesktopApi } from '@renderer/api'
 import { PROJECTION_BUCKETS } from '@renderer/components/chat/conversation/context-projection-shared'
+import { useSessionContextMeasurement } from '@renderer/stores'
 import type { SessionCacheDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { UsagePeriod, UsageRow } from '@shared/ipc/schemas/system-settings'
 import { DownloadIcon, RefreshCwIcon } from 'lucide-react'
@@ -410,6 +411,10 @@ function UsageSettings({
   contextMeasurement?: ContextMeasurement
   activeConversationId?: string | null
 }): React.JSX.Element {
+  const storeContextMeasurement = useSessionContextMeasurement(
+    contextMeasurement === undefined ? (activeConversationId ?? null) : null
+  )
+  const resolvedContextMeasurement = contextMeasurement ?? storeContextMeasurement
   const [period, setPeriod] = React.useState<UsagePeriod>('30')
   const [exporting, setExporting] = React.useState(false)
   const [cacheRefreshKey, bumpCacheRefresh] = React.useReducer((value: number) => value + 1, 0)
@@ -483,9 +488,9 @@ function UsageSettings({
           </Button>
         </div>
       ) : null}
-      {activeConversationId || contextMeasurement ? (
+      {activeConversationId || resolvedContextMeasurement ? (
         <>
-          <ContextInspector measurement={contextMeasurement} />
+          <ContextInspector measurement={resolvedContextMeasurement} />
           <SessionCacheCoverage
             activeConversationId={activeConversationId}
             refreshKey={cacheRefreshKey}

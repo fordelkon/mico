@@ -52,7 +52,7 @@ function ConnectionStatusBadge({ server }: { server: McpSavedServer }): React.JS
   }
 }
 
-function ServerRow({
+const ServerRow = React.memo(function ServerRow({
   server,
   destination,
   tools,
@@ -71,11 +71,11 @@ function ServerRow({
   matching: boolean
   busy: boolean
   totalAllowedTools: number
-  onDisconnect: () => void
-  onEdit: () => void
-  onRemove: () => void
-  onToggle: (enabled: boolean) => void
-  onToggleTool: (toolName: string, allowed: boolean) => void
+  onDisconnect: (serverId: string) => void
+  onEdit: (server: McpSavedServer) => void
+  onRemove: (server: McpSavedServer) => void
+  onToggle: (server: McpSavedServer, enabled: boolean) => void
+  onToggleTool: (server: McpSavedServer, toolName: string, allowed: boolean) => void
 }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false)
   const copyTimerRef = React.useRef<number | null>(null)
@@ -112,14 +112,14 @@ function ServerRow({
             ) {
               return
             }
-            if (!busy) onEdit()
+            if (!busy) onEdit(server)
           }}
         >
           <button
             aria-label={`Edit ${server.name}`}
             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             disabled={busy}
-            onClick={onEdit}
+            onClick={() => onEdit(server)}
             type="button"
           >
             <span className="min-w-0 flex-1 space-y-1">
@@ -172,7 +172,7 @@ function ServerRow({
                 icon={<UnplugIcon aria-hidden="true" className="size-3.5" />}
                 ink={false}
                 label={`Disconnect ${server.name}`}
-                onClick={onDisconnect}
+                onClick={() => onDisconnect(server.id)}
                 size="icon-sm"
                 type="button"
               />
@@ -199,7 +199,7 @@ function ServerRow({
               icon={<Trash2Icon aria-hidden="true" className="size-3.5" />}
               ink={false}
               label={`Remove ${server.name}`}
-              onClick={onRemove}
+              onClick={() => onRemove(server)}
               size="icon-sm"
               type="button"
             />
@@ -208,7 +208,7 @@ function ServerRow({
               checked={server.enabled}
               disabled={busy || (!server.enabled && !canEnable)}
               ink={false}
-              onCheckedChange={onToggle}
+              onCheckedChange={(enabled) => onToggle(server, enabled)}
             />
           </div>
         </div>
@@ -229,7 +229,7 @@ function ServerRow({
                         disabled={busy || !server.catalogId || atQuota}
                         id={checkboxId}
                         ink={false}
-                        onCheckedChange={(next) => onToggleTool(name, next === true)}
+                        onCheckedChange={(next) => onToggleTool(server, name, next === true)}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -268,7 +268,7 @@ function ServerRow({
               className="mt-2"
               disabled={busy}
               ink={false}
-              onClick={onEdit}
+              onClick={() => onEdit(server)}
               size="xs"
               type="button"
               variant="outline"
@@ -280,6 +280,6 @@ function ServerRow({
       </Collapsible>
     </section>
   )
-}
+})
 
 export { ConnectionStatusBadge, ServerRow }

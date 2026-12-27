@@ -15,7 +15,7 @@ import { ProviderIcon } from '@renderer/components/providers/provider-icon'
 import type { CatalogModel } from '@renderer/components/providers/provider-library'
 import type { CustomProvider, ModelProvider } from '@shared/data/schemas/provider'
 import { CheckCircle2Icon, Trash2Icon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 
 import { SettingsAlert } from '../settings-shell'
 import { ProviderTestMenu, type ProviderTestState } from './provider-test-menu'
@@ -45,7 +45,7 @@ interface ProviderDetailHeaderProps {
   onRetrySave: () => void
 }
 
-function ProviderDetailPanel({
+const ProviderDetailPanel = React.memo(function ProviderDetailPanel({
   providerId,
   providerLabel,
   customProvider,
@@ -173,6 +173,6 @@ function ProviderDetailPanel({
       ) : null}
     </>
   )
-}
+})
 
 export { ProviderDetailPanel }

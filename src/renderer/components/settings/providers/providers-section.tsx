@@ -1,5 +1,5 @@
 import type { ModelProvider } from '@shared/data/schemas/provider'
-import type * as React from 'react'
+import * as React from 'react'
 
 import { useSettingsNavigation } from '../settings-main'
 import { ProviderConnectionFields } from './provider-connection-fields'
@@ -16,7 +16,23 @@ function ProvidersSection({
 }): React.JSX.Element {
   const navigate = useSettingsNavigation()
   const state = useProvidersSection({ providerId, onCustomProviderRemoved })
-  const onManageSecrets = navigate ? () => navigate('secrets') : undefined
+  const onManageSecrets = React.useMemo(
+    () => (navigate ? () => navigate('secrets') : undefined),
+    [navigate]
+  )
+  const { deleteCustomProvider, saveCustomProvider, testModel } = state
+  const handleDeleteCustomProvider = React.useCallback((): void => {
+    void deleteCustomProvider()
+  }, [deleteCustomProvider])
+  const handleRetrySave = React.useCallback((): void => {
+    saveCustomProvider()
+  }, [saveCustomProvider])
+  const handleTestModel = React.useCallback(
+    (modelId: string): void => {
+      void testModel(modelId)
+    },
+    [testModel]
+  )
 
   return (
     <section aria-label="Provider configuration" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
@@ -29,10 +45,10 @@ function ProvidersSection({
           isDeleteDialogOpen={state.isDeleteDialogOpen}
           isTestingModel={state.isTestingModel}
           models={state.models}
-          onDeleteCustomProvider={() => void state.deleteCustomProvider()}
+          onDeleteCustomProvider={handleDeleteCustomProvider}
           onDeleteDialogOpenChange={state.setIsDeleteDialogOpen}
-          onRetrySave={() => state.saveCustomProvider()}
-          onTestModel={(modelId) => void state.testModel(modelId)}
+          onRetrySave={handleRetrySave}
+          onTestModel={handleTestModel}
           onToggleEnabled={state.toggleEnabled}
           providerId={providerId}
           providerLabel={state.providerLabel}

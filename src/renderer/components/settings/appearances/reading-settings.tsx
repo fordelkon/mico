@@ -193,12 +193,7 @@ function ReadingPreview({
                   <p className="mt-1.5 max-w-(--preview-prose-max-width,100%) text-text-secondary">
                     整理工作区名称并处理空值。
                   </p>
-                  <ChatCodeBlock
-                    code={PREVIEW_CODE}
-                    isStreaming={false}
-                    key={String(preferences.wrap)}
-                    language="ts"
-                  />
+                  <ChatCodeBlock code={PREVIEW_CODE} isStreaming={false} language="ts" />
                 </div>
               </div>
             </div>
