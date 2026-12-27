@@ -446,17 +446,19 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
       inputTokensUsed: 500,
       maxInputTokens: 64_000,
       elapsedMs: 75_000,
-      timeoutMs: 600_000
+      timeoutMs: 0
     }
     expect(SubagentBudgetSnapshotSchema.parse(budget)).toEqual(budget)
-    for (const key of ['maxSteps', 'maxToolCalls']) {
+    for (const key of ['maxSteps', 'maxToolCalls', 'timeoutMs']) {
       expect(SubagentBudgetSnapshotSchema.safeParse({ ...budget, [key]: -1 }).success).toBe(false)
       const profile = { ...DEFAULT_SUBAGENT_PROFILES.coder, [key]: 0 }
       expect(SubagentProfileSchema.safeParse(profile).success).toBe(false)
     }
-    const assignment = { task: 'Update the parser', maxSteps: 0 }
-    expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(false)
-    expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(false)
+    for (const key of ['maxSteps', 'timeoutMs']) {
+      const assignment = { task: 'Update the parser', [key]: 0 }
+      expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(false)
+      expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(false)
+    }
   })
 
   it('user imports pure types from root and schemas from subpath when compiling, then inferred schema types match exactly', () => {

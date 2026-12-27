@@ -99,6 +99,52 @@ function buildParentRegistry(
 }
 
 describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, background/promotion, steering, and worktree lifecycle', () => {
+  it('user delegates a long investigation when limits are off, then a reader finishes naturally and honors explicit assignment limits', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-reader-')
+    await writeFile(join(cwd, 'input.txt'), 'evidence')
+    const { registry } = buildParentRegistry(cwd)
+    let step = 0
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'reader',
+      parentRegistry: registry,
+      turnLimits: { unlimitedReaderSteps: true, unlimitedWorkerTime: true },
+      provider: makeProvider(async (request) => {
+        await vi.advanceTimersByTimeAsync(20_000)
+        request.signal.throwIfAborted()
+        if (request.toolChoice === 'none') return streamParts(textChunk('Partial'), finishPart())
+        if (++step <= 33) {
+          return streamParts(
+            toolCallChunk(`read-${step}`, 'Read', { file_path: 'input.txt' }),
+            finishPart('tool-calls')
+          )
+        }
+        return streamParts(textChunk('Verified.'), finishPart())
+      })
+    })
+    const [run] = (await coordinator.spawn({ task: 'Inspect the evidence.' })).runs
+    expect(run).toMatchObject({ state: 'completed', summary: 'Verified.' })
+    expect((await coordinator.runStore.getRun(run.runId))?.budget).toMatchObject({
+      maxSteps: 0,
+      maxToolCalls: 0,
+      timeoutMs: 0,
+      stepsUsed: 34,
+      toolCallsUsed: 33
+    })
+    const [limited] = (
+      await coordinator.spawn({
+        task: 'Recheck.',
+        maxSteps: 3,
+        timeoutMs: 5_000
+      })
+    ).runs
+    expect(limited.state).toBe('timeout')
+    expect((await coordinator.runStore.getRun(limited.runId))?.budget).toMatchObject({
+      maxSteps: 3,
+      timeoutMs: 5_000
+    })
+  })
+
   it('user delegates a long edit when count limits are off, then the coder finishes beyond 64 calls and releases its slot', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-unlimited-edit-')
     const poolRootDir = await createTemporaryWorkspace('mico-unlimited-pool-')
@@ -157,13 +203,16 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const capped = new SubagentCoordinator({ ...options, turnLimits: { maxSteps: 5 } })
     const uncapped = new SubagentCoordinator({
       ...options,
-      turnLimits: { maxSteps: 5, unlimitedCoderSteps: true }
+      turnLimits: { maxSteps: 5, unlimitedCoderSteps: true, unlimitedWorkerTime: true }
     })
     const [run] = (await capped.spawn({ role: 'coder', task: 'Review.' })).runs
     await uncapped.send({ runId: run.runId, message: 'Continue.' })
-    expect(options.runStore.getRun(run.runId)?.budget.maxSteps).toBe(0)
+    expect(options.runStore.getRun(run.runId)?.budget).toMatchObject({ maxSteps: 0, timeoutMs: 0 })
     await capped.send({ runId: run.runId, message: 'Recheck.' })
-    expect(options.runStore.getRun(run.runId)?.budget.maxSteps).toBe(5)
+    expect(options.runStore.getRun(run.runId)?.budget).toMatchObject({
+      maxSteps: 5,
+      timeoutMs: DEFAULT_SUBAGENT_PROFILES.coder.timeoutMs
+    })
     const [limited] = (await uncapped.spawn({ role: 'coder', task: 'Review.', maxSteps: 2 })).runs
     expect(options.runStore.getRun(limited.runId)?.budget.maxSteps).toBe(2)
     const [reader] = (await uncapped.spawn({ role: 'explorer', task: 'Read.' })).runs

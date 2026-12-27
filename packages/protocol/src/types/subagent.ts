@@ -150,6 +150,7 @@ type SubagentBudgetSnapshot = {
   inputTokensUsed: number
   maxInputTokens: number
   elapsedMs: number
+  /** Zero means the assignment has no active-time limit. */
   timeoutMs: number
 }
 
@@ -454,7 +455,7 @@ const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
   DEFAULT_SUBAGENT_PROFILES.coder
 ]
 
-/** Desktop coding assignments use the configured budget. Read-only roles retain shorter caps. */
+/** Numeric ceilings when desktop limits are enabled. Readers retain shorter role caps. */
 function resolveDesktopWorkerLimits(
   profile: SubagentProfile,
   research: Pick<AgentResearchDefaults, 'steps' | 'timeout'>

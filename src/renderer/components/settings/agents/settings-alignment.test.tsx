@@ -395,11 +395,12 @@ describe('Settings alignment UI', () => {
         await screen.findByText(backend === 'mxc' ? 'Isolated worktree' : 'Unavailable')
       ).toBeVisible()
       expect(screen.getAllByText(/3 steps ·/)).toHaveLength(4)
-      expect(screen.getByText(/No default step or tool call limit ·/)).toBeVisible()
+      expect(screen.getByText('64,000 input tokens')).toBeVisible()
       expect(screen.queryByText(/10 steps ·/)).not.toBeInTheDocument()
       const limits = screen.getByRole('button', { name: /Worker limits/ })
       await userEvent.setup().click(limits)
-      expect(limits).toHaveTextContent(/Up to 3 steps for read-only workers · \d+s active time/)
+      expect(limits).toHaveTextContent('Up to 3 steps per read-only worker')
+      expect(limits).not.toHaveTextContent(/active time/)
       expect(limits).toHaveTextContent('1 changed')
     }
   )
@@ -426,9 +427,9 @@ describe('Settings alignment UI', () => {
       tasks: 3,
       workerTokens: 90000
     })
-    expect(await screen.findByText(/No default step or tool call limit · 600s ·/)).toBeVisible()
-    expect(screen.getByText(/10 steps · 300s ·/)).toBeVisible()
-    expect(limits).toHaveTextContent('Up to 24 steps for read-only workers · 600s active time')
+    expect(await screen.findByText('600s · 64,000 input tokens')).toBeVisible()
+    expect(screen.getByText(/10 steps · 24 tool calls · 300s ·/)).toBeVisible()
+    expect(limits).toHaveTextContent('Up to 24 steps per read-only worker · 600s active time')
     expect(screen.queryByRole('button', { name: 'Use longer limits' })).not.toBeInTheDocument()
   })
 
@@ -442,7 +443,7 @@ describe('Settings alignment UI', () => {
     const toggle = await screen.findByRole('switch', { name: 'Limit Coder steps and tool calls' })
     expect(toggle).not.toBeChecked()
     expect(screen.getByText('Steps per read-only worker')).toBeVisible()
-    expect(screen.getByText(/No default step or tool call limit · 420s/)).toBeVisible()
+    expect(screen.getByText('420s · 64,000 input tokens')).toBeVisible()
     await user.click(toggle)
     expect(getState().agents.research).toMatchObject({
       limitCoderSteps: true,
@@ -451,7 +452,7 @@ describe('Settings alignment UI', () => {
     })
     expect(screen.getByText('Steps per worker')).toBeVisible()
     expect(screen.getByText(/17 steps · 64 tool calls · 420s/)).toBeVisible()
-    expect(screen.getByText(/10 steps · 300s/)).toBeVisible()
+    expect(screen.getByText(/10 steps · 24 tool calls · 300s/)).toBeVisible()
     const limits = screen.getByRole('button', { name: /Worker limits/ })
     await user.click(limits)
     expect(limits).toHaveTextContent('Up to 17 steps per worker · 420s active time')
@@ -462,7 +463,20 @@ describe('Settings alignment UI', () => {
     expect(
       screen.getByRole('switch', { name: 'Limit Coder steps and tool calls' })
     ).not.toBeChecked()
-    expect(screen.getByText(/No default step or tool call limit · 600s/)).toBeVisible()
+    expect(screen.getByText('64,000 input tokens')).toBeVisible()
+    expect(screen.getAllByText('48,000 input tokens')).toHaveLength(4)
+    expect(screen.queryByText('Steps per worker')).not.toBeInTheDocument()
+    expect(screen.queryByText('Active time per worker')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('switch', { name: 'Limit read-only steps and tool calls' }))
+    await user.click(screen.getByRole('switch', { name: 'Limit worker active time' }))
+    expect(getState().agents.research).toMatchObject({
+      limitReaderSteps: true,
+      limitWorkerTime: true,
+      steps: 24,
+      timeout: 600
+    })
+    expect(screen.getByText('Steps per read-only worker')).toBeVisible()
+    expect(screen.getByText('Active time per worker')).toBeVisible()
   })
 
   it('user enables a per-turn start limit when a previous value exists, then can edit or remove it', async () => {
@@ -540,8 +554,10 @@ describe('Settings alignment UI', () => {
       name: 'Verify before finishing'
     })
     expect(verifyGate).toBeChecked()
-    await user.click(screen.getByRole('switch', { name: 'Automatic delegation' }))
-    expect(getState().agents.delegateTask).toBe(true)
+    const automatic = screen.getByRole('switch', { name: 'Automatic delegation' })
+    expect(automatic).toBeChecked()
+    await user.click(automatic)
+    expect(getState().agents.delegateTask).toBe(false)
 
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
     expect(screen.getByRole('heading', { level: 4, name: 'Phase thinking' })).toBeVisible()

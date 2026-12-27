@@ -316,7 +316,9 @@ function buildSubagentPolicy(
     turnLimits: {
       ...workerLimits(research),
       maxTasks: research.limitWorkerStarts ? research.tasks : undefined,
-      unlimitedCoderSteps: !research.limitCoderSteps
+      unlimitedCoderSteps: !research.limitCoderSteps,
+      unlimitedReaderSteps: !research.limitReaderSteps,
+      unlimitedWorkerTime: !research.limitWorkerTime
     },
     allowFork: research.allowFork,
     profiles,

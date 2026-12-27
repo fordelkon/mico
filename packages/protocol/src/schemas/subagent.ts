@@ -194,7 +194,7 @@ const SubagentBudgetSnapshotSchema = z.strictObject({
   inputTokensUsed: z.number().int().nonnegative(),
   maxInputTokens: z.number().int().positive(),
   elapsedMs: z.number().int().nonnegative(),
-  timeoutMs: z.number().int().positive()
+  timeoutMs: z.number().int().nonnegative()
 }) satisfies z.ZodType<SubagentBudgetSnapshot>
 
 const SubagentWorktreeDiffStatSchema = z.strictObject({

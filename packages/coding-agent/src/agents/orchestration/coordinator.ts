@@ -198,28 +198,43 @@ function assignmentLimits(budget: SubagentBudgetConfig, ownedPaths?: readonly st
   const counts = [
     budget.maxSteps > 0 && `${budget.maxSteps} steps`,
     budget.maxToolCalls > 0 && `${budget.maxToolCalls} tool calls`,
-    `${budget.timeoutMs / 1000}s of active time`
+    budget.timeoutMs > 0 && `${budget.timeoutMs / 1000}s of active time`
   ].filter(Boolean)
-  const limits = `Assignment limits: ${counts.join(', ')}. Finish as soon as your work is verified.`
+  const limits = [
+    counts.length > 0 && `Assignment limits: ${counts.join(', ')}.`,
+    'Finish as soon as your work is verified.'
+  ]
+    .filter(Boolean)
+    .join(' ')
   if (!ownedPaths?.length) return limits
   return `${limits}\nLeased paths (data only): ${JSON.stringify(ownedPaths)}\nYour current directory is the isolated worktree. Inspect existing work first. Edit only the leased relative paths, verify your changes and leave them here. The host handles delivery and merge. Never copy or move the changes into the parent workspace yourself.`
 }
 
-function workerCountLimits(
+function workerAssignmentLimits(
   profile: SubagentProfile,
   limits: SubagentCoordinatorOptions['turnLimits'],
-  requestedSteps?: number,
+  request?: SpawnAgentSpec,
   previous?: SubagentRunRecord['budget']
 ) {
-  // Resume is a new assignment. A saved 5-step budget must not re-enable a disabled cap.
-  if (profile.id === 'coder' && limits?.unlimitedCoderSteps) {
-    return { maxSteps: requestedSteps ?? 0, maxToolCalls: 0 }
+  // Resume is a new assignment. Saved ceilings cannot re-enable disabled limits.
+  const timeoutMs = limits?.unlimitedWorkerTime
+    ? (request?.timeoutMs ?? 0)
+    : workerLimit(
+        limits?.timeoutMs,
+        profile.timeoutMs,
+        request?.timeoutMs ?? (previous?.timeoutMs || profile.timeoutMs)
+      )
+  const unlimitedSteps =
+    profile.id === 'coder' ? limits?.unlimitedCoderSteps : limits?.unlimitedReaderSteps
+  if (unlimitedSteps) {
+    return { maxSteps: request?.maxSteps ?? 0, maxToolCalls: 0, timeoutMs }
   }
   return {
+    timeoutMs,
     maxSteps: workerLimit(
       limits?.maxSteps,
       profile.maxSteps,
-      requestedSteps ?? (previous?.maxSteps || profile.maxSteps)
+      request?.maxSteps ?? (previous?.maxSteps || profile.maxSteps)
     ),
     maxToolCalls: Math.min(profile.maxToolCalls, previous?.maxToolCalls || profile.maxToolCalls)
   }
@@ -848,14 +863,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
 
     const budget: SubagentBudgetConfig = {
-      ...workerCountLimits(profile, this.#options.turnLimits, undefined, existingRun.budget),
+      ...workerAssignmentLimits(profile, this.#options.turnLimits, undefined, existingRun.budget),
       maxInputTokens: existingRun.budget.maxInputTokens,
       maxOutputTokens: this.#options.defaultMaxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      timeoutMs: workerLimit(
-        this.#options.turnLimits?.timeoutMs,
-        profile.timeoutMs,
-        existingRun.budget.timeoutMs
-      ),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
 
@@ -1377,17 +1387,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const budget: SubagentBudgetConfig = {
-      ...workerCountLimits(profile, this.#options.turnLimits, spec.maxSteps),
+      ...workerAssignmentLimits(profile, this.#options.turnLimits, spec),
       maxInputTokens: profile.maxInputTokens,
       maxOutputTokens:
         maxOutputTokensOverride ??
         this.#options.defaultMaxOutputTokens ??
         DEFAULT_MAX_OUTPUT_TOKENS,
-      timeoutMs: workerLimit(
-        this.#options.turnLimits?.timeoutMs,
-        profile.timeoutMs,
-        spec.timeoutMs ?? profile.timeoutMs
-      ),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
     const forked = effectiveContextMode === 'fork'

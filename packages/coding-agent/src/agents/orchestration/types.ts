@@ -271,8 +271,10 @@ interface SubagentCoordinatorOptions {
   readonly maxActiveWorkers?: number
   /** Per parent turn, shared with all descendant coordinators. */
   readonly turnLimits?: {
-    /** Interactive coder assignments can finish naturally without default count limits. */
+    /** Interactive assignments can finish naturally unless a caller sets explicit limits. */
     readonly unlimitedCoderSteps?: boolean
+    readonly unlimitedReaderSteps?: boolean
+    readonly unlimitedWorkerTime?: boolean
     readonly maxTasks?: number
     readonly maxSteps?: number
     readonly timeoutMs?: number

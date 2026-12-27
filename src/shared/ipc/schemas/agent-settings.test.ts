@@ -51,13 +51,15 @@ describe('AgentSettingsSchema safe defaults', () => {
     }
   })
 
-  it('user loads earlier worker settings when upgrading, then both caps stay off until explicitly enabled', () => {
+  it('user loads earlier worker settings when upgrading, then custom reader and time limits remain enabled', () => {
     const legacy = { tasks: 3, steps: 5, timeout: 120 }
     const { research } = AgentSettingsSchema.parse({ research: legacy })
     expect(research).toMatchObject({
       ...legacy,
       limitWorkerStarts: false,
-      limitCoderSteps: false
+      limitCoderSteps: false,
+      limitReaderSteps: true,
+      limitWorkerTime: true
     })
     const enabled = { limitWorkerStarts: true, limitCoderSteps: true }
     const patch = AgentSettingsPatchSchema.parse({ research: enabled })
@@ -107,7 +109,9 @@ describe('AgentSettingsSchema safe defaults', () => {
     expect(defaults.defaultSandboxMode).toBe('workspace-write')
     expect(defaults.permissions.autoAllowSafeCommands).toBe(true)
     expect(defaults.codeMode).toBe('hybrid')
-    expect(defaults.delegateTask).toBe(false)
+    expect(defaults.delegateTask).toBe(true)
+    expect(defaults.research).toMatchObject({ limitReaderSteps: false, limitWorkerTime: false })
+    expect(AgentSettingsSchema.parse({ delegateTask: false }).delegateTask).toBe(false)
     expect(defaults.sandbox.mode).toBe('auto')
     expect(defaults.sandbox.failClosed).toBe(false)
     expect(defaults.sandbox.denyNetwork).toBe(false)

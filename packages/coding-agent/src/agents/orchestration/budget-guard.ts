@@ -213,7 +213,7 @@ class SubagentBudgetGuard {
   readonly #config: SubagentBudgetConfig
   readonly #onUsage?: SubagentBudgetGuardOptions['onUsage']
   readonly #softWarningRatio: number
-  readonly #timer: PausableBudgetTimer
+  readonly #timer?: PausableBudgetTimer
 
   #stepsUsed = 0
   #toolCallsUsed = 0
@@ -231,16 +231,18 @@ class SubagentBudgetGuard {
     this.#config = options.config
     this.#onUsage = options.onUsage
     this.#softWarningRatio = options.config.softWarningRatio ?? DEFAULT_SOFT_WARNING_RATIO
-    this.#timer = createPausableBudgetTimer({
-      timeoutMs: options.config.timeoutMs,
-      canStart: options.canStartTimer,
-      onTimeout: options.onTimeout
-    })
+    if (options.config.timeoutMs > 0) {
+      this.#timer = createPausableBudgetTimer({
+        timeoutMs: options.config.timeoutMs,
+        canStart: options.canStartTimer,
+        onTimeout: options.onTimeout
+      })
+    }
   }
 
   startClock(): void {
     if (this.#pauseDepth === 0) {
-      this.#timer.start()
+      this.#timer?.start()
     }
   }
 
@@ -252,7 +254,7 @@ class SubagentBudgetGuard {
     let resumed = false
     this.#pauseDepth += 1
     if (this.#pauseDepth === 1) {
-      this.#timer.pause()
+      this.#timer?.pause()
     }
     return () => {
       if (resumed) return
@@ -260,24 +262,23 @@ class SubagentBudgetGuard {
       if (this.#pauseDepth <= 0) return
       this.#pauseDepth -= 1
       if (this.#pauseDepth === 0 && !this.#wrapUpCompleted) {
-        this.#timer.start()
+        this.#timer?.start()
       }
     }
   }
 
   dispose(): void {
-    this.#timer.dispose()
+    this.#timer?.dispose()
   }
 
   isTimedOut(): boolean {
-    return this.#timer.isTimedOut()
+    return this.#timer?.isTimedOut() ?? false
   }
 
   getActiveElapsedMs(loopElapsedMs?: number): number {
-    const timerElapsed = Math.max(
-      0,
-      Math.round(this.#config.timeoutMs - this.#timer.getRemainingMs())
-    )
+    const timerElapsed = this.#timer
+      ? Math.max(0, Math.round(this.#config.timeoutMs - this.#timer.getRemainingMs()))
+      : 0
     if (loopElapsedMs !== undefined && Number.isFinite(loopElapsedMs) && loopElapsedMs >= 0) {
       return Math.max(timerElapsed, Math.round(loopElapsedMs))
     }
@@ -376,7 +377,7 @@ class SubagentBudgetGuard {
 
   markWrapUpCompleted(): void {
     this.#wrapUpCompleted = true
-    this.#timer.pause()
+    this.#timer?.pause()
   }
 
   /**
@@ -402,7 +403,7 @@ class SubagentBudgetGuard {
       reasons.push(`output tokens ${this.#outputTokensUsed}/${this.#config.maxOutputTokens}`)
     }
     const elapsedMs = this.getActiveElapsedMs(loopElapsedMs)
-    if (elapsedMs / this.#config.timeoutMs >= ratio) {
+    if (this.#timer && elapsedMs / this.#config.timeoutMs >= ratio) {
       reasons.push(`active time ${elapsedMs}ms/${this.#config.timeoutMs}ms`)
     }
     return reasons
@@ -439,7 +440,7 @@ class SubagentBudgetGuard {
       return 'output_token_limit'
     }
     const elapsedMs = this.getActiveElapsedMs(loopElapsedMs)
-    if (elapsedMs >= this.#config.timeoutMs) return 'time_limit'
+    if (this.#timer && elapsedMs >= this.#config.timeoutMs) return 'time_limit'
     return undefined
   }
 

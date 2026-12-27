@@ -61,16 +61,35 @@ function ResearchLimitsDisclosure({
 }): React.JSX.Element {
   const startsId = React.useId()
   const coderStepsId = React.useId()
+  const readerStepsId = React.useId()
+  const workerTimeId = React.useId()
   const defaults = DEFAULT_AGENTS.research
   const customizedCount =
-    RESEARCH_LIMITS.filter(({ key }) => research[key] !== defaults[key]).length +
+    Number(research.workerTokens !== defaults.workerTokens) +
+    Number(research.consecutiveFailures !== defaults.consecutiveFailures) +
+    Number(research.limitReaderSteps || research.steps !== defaults.steps) +
+    Number(research.limitWorkerTime || research.timeout !== defaults.timeout) +
     Number(research.tasks !== defaults.tasks) +
     Number(research.limitWorkerStarts !== defaults.limitWorkerStarts) +
     Number(research.limitCoderSteps !== defaults.limitCoderSteps)
-  const stepScope = research.limitCoderSteps ? 'per worker' : 'for read-only workers'
+  const stepScope = research.limitReaderSteps
+    ? research.limitCoderSteps
+      ? 'worker'
+      : 'read-only worker'
+    : research.limitCoderSteps
+      ? 'Coder'
+      : undefined
   const startLimit = research.limitWorkerStarts
     ? `${research.tasks} ${research.tasks === 1 ? 'start' : 'starts'} per turn`
     : 'No per-turn cap on starts'
+  const summary = [
+    startLimit,
+    stepScope && `Up to ${research.steps} steps per ${stepScope}`,
+    research.limitWorkerTime && `${research.timeout}s active time`,
+    !stepScope && !research.limitWorkerTime && 'Workers finish when the task is done'
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   const handleResetDefaults = (): void => {
     void onSave({
@@ -79,7 +98,9 @@ function ResearchLimitsDisclosure({
       limitWorkerStarts: defaults.limitWorkerStarts,
       tasks: defaults.tasks,
       limitCoderSteps: defaults.limitCoderSteps,
+      limitReaderSteps: defaults.limitReaderSteps,
       steps: defaults.steps,
+      limitWorkerTime: defaults.limitWorkerTime,
       timeout: defaults.timeout
     })
   }
@@ -91,7 +112,7 @@ function ResearchLimitsDisclosure({
       onReset={handleResetDefaults}
       resetDisabled={saving}
       resetLabel="Reset worker limits"
-      summary={`${startLimit} · Up to ${research.steps} steps ${stepScope} · ${research.timeout}s active time`}
+      summary={summary}
       title="Worker limits"
     >
       <SettingsRow
@@ -125,7 +146,7 @@ function ResearchLimitsDisclosure({
       <SettingsRow
         title="Limit Coder steps and tool calls"
         htmlFor={coderStepsId}
-        help="Turn on to apply the worker step limit and Coder’s tool call limit. Active time, token budgets and limits set for individual assignments always apply."
+        help="Cap Coder at the selected step count and 64 tool calls. Token budgets and explicit assignment limits always apply."
       >
         <Toggle
           aria-label="Limit Coder steps and tool calls"
@@ -136,19 +157,47 @@ function ResearchLimitsDisclosure({
           onCheckedChange={(limitCoderSteps) => void onSave({ limitCoderSteps })}
         />
       </SettingsRow>
-      {RESEARCH_LIMITS.map((spec) => (
-        <ResearchLimitRow
+      <SettingsRow
+        title="Limit read-only steps and tool calls"
+        htmlFor={readerStepsId}
+        help="Apply the selected step count and the limits for each read-only role, including custom profiles."
+      >
+        <Toggle
+          aria-label="Limit read-only steps and tool calls"
+          checked={research.limitReaderSteps}
           disabled={saving}
-          key={spec.key}
-          onCommit={(nextValue) => onSave({ [spec.key]: nextValue })}
-          spec={
-            spec.key === 'steps' && !research.limitCoderSteps
-              ? { ...spec, label: 'Steps per read-only worker' }
-              : spec
-          }
-          value={research[spec.key]}
+          id={readerStepsId}
+          ink={false}
+          onCheckedChange={(limitReaderSteps) => void onSave({ limitReaderSteps })}
         />
-      ))}
+      </SettingsRow>
+      <SettingsRow
+        title="Limit worker active time"
+        htmlFor={workerTimeId}
+        help="Set a time limit for each assignment. Waiting for approval pauses the timer."
+      >
+        <Toggle
+          aria-label="Limit worker active time"
+          checked={research.limitWorkerTime}
+          disabled={saving}
+          id={workerTimeId}
+          ink={false}
+          onCheckedChange={(limitWorkerTime) => void onSave({ limitWorkerTime })}
+        />
+      </SettingsRow>
+      {RESEARCH_LIMITS.map((spec) => {
+        if (spec.key === 'timeout' && !research.limitWorkerTime) return null
+        if (spec.key === 'steps' && !stepScope) return null
+        return (
+          <ResearchLimitRow
+            disabled={saving}
+            key={spec.key}
+            onCommit={(nextValue) => onSave({ [spec.key]: nextValue })}
+            spec={spec.key === 'steps' ? { ...spec, label: `Steps per ${stepScope}` } : spec}
+            value={research[spec.key]}
+          />
+        )
+      })}
     </SettingsAdvancedDisclosure>
   )
 }
@@ -230,7 +279,7 @@ function ResearchWorkersSection({
             />
           </SettingsRow>
           <SettingsRow
-            help="Let Mico decide when to delegate. Turn off to delegate only on request. Set approvals separately in Permissions."
+            help="Let Mico delegate independent work automatically. Workers use additional tokens. Turn off to delegate only on request."
             htmlFor={taskId}
             title="Automatic delegation"
           >
@@ -243,28 +292,31 @@ function ResearchWorkersSection({
               onCheckedChange={(delegateTask) => void patch({ delegateTask })}
             />
           </SettingsRow>
-          {research.steps === 5 && research.timeout === 120 && (
-            <SettingsRow
-              title="Longer assignments"
-              description={`Raise active time to ${DEFAULT_AGENTS.research.timeout}s and the step limit to ${DEFAULT_AGENTS.research.steps} for ${research.limitCoderSteps ? 'all workers' : 'read-only workers'}. Workers may use more tokens.`}
-            >
-              <Button
-                disabled={saving}
-                ink={false}
-                size="sm"
-                type="button"
-                variant="outline"
-                onClick={() =>
-                  void onChangeResearch({
-                    steps: DEFAULT_AGENTS.research.steps,
-                    timeout: DEFAULT_AGENTS.research.timeout
-                  })
-                }
+          {research.limitReaderSteps &&
+            research.limitWorkerTime &&
+            research.steps === 5 &&
+            research.timeout === 120 && (
+              <SettingsRow
+                title="Longer assignments"
+                description={`Raise active time to ${DEFAULT_AGENTS.research.timeout}s and the step limit to ${DEFAULT_AGENTS.research.steps} for ${research.limitCoderSteps ? 'all workers' : 'read-only workers'}. Workers may use more tokens.`}
               >
-                Use longer limits
-              </Button>
-            </SettingsRow>
-          )}
+                <Button
+                  disabled={saving}
+                  ink={false}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    void onChangeResearch({
+                      steps: DEFAULT_AGENTS.research.steps,
+                      timeout: DEFAULT_AGENTS.research.timeout
+                    })
+                  }
+                >
+                  Use longer limits
+                </Button>
+              </SettingsRow>
+            )}
           <ResearchLimitsDisclosure onSave={onChangeResearch} research={research} saving={saving} />
         </>
       ) : null}

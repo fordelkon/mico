@@ -105,6 +105,8 @@ describe('createAgentPolicy', () => {
     expect(reportWorkers(settings, 5, 180_000).enabled).toBe(false)
     const report = reportWorkers(settings, 6, 180_000)
     expect(report.turnLimits?.unlimitedCoderSteps).toBeUndefined()
+    expect(report.turnLimits?.unlimitedReaderSteps).toBeUndefined()
+    expect(report.turnLimits?.unlimitedWorkerTime).toBeUndefined()
     expect(report.turnLimits).toMatchObject({
       maxTasks: 1,
       maxSteps: 5,
@@ -291,6 +293,8 @@ describe('createAgentPolicy', () => {
     expect(policy.subagents?.maxActiveWorkers).toBe(8)
     expect(policy.subagents?.turnLimits).toEqual({
       unlimitedCoderSteps: true,
+      unlimitedReaderSteps: false,
+      unlimitedWorkerTime: false,
       maxTasks: 2,
       maxSteps: 4,
       timeoutMs: 45_000,
@@ -335,11 +339,25 @@ describe('createAgentPolicy', () => {
     )
   })
 
+  it('user starts a default chat when delegation is available, then assignments have no default step or time cap', () => {
+    const policy = createAgentPolicy(AgentSettingsSchema.parse({}), 'proj-1', {
+      cwd: process.cwd()
+    })
+    expect(policy.subagents?.delegationMode).toBe('auto')
+    expect(policy.subagents?.turnLimits).toMatchObject({
+      unlimitedCoderSteps: true,
+      unlimitedReaderSteps: true,
+      unlimitedWorkerTime: true
+    })
+  })
+
   it('user enables the coder step limit when starting a chat, then the selected worker ceiling applies to coders too', () => {
     const settings = AgentSettingsSchema.parse({
+      delegateTask: false,
       research: { limitCoderSteps: true, steps: 3, timeout: 45 }
     })
     const policy = createAgentPolicy(settings, 'proj-1', { cwd: process.cwd() })
+    expect(policy.subagents?.delegationMode).toBe('explicit')
     expect(policy.subagents?.turnLimits).toMatchObject({
       unlimitedCoderSteps: false,
       maxTasks: undefined,

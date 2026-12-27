@@ -155,9 +155,11 @@ type AgentResearchDefaults = {
   /** Apply the saved tasks limit to worker starts and resumes in a turn. */
   limitWorkerStarts: boolean
   tasks: number
-  /** Apply the saved step budget to coding workers as well as research workers. */
+  /** Apply the saved count limits independently by role. */
   limitCoderSteps: boolean
+  limitReaderSteps: boolean
   steps: number
+  limitWorkerTime: boolean
   timeout: number
   allowFork: boolean
   roles: AgentResearchRoleDefaults[]
@@ -194,7 +196,7 @@ const DEFAULT_AGENT_SETTINGS: AgentSettingsDefaults = {
   defaultApprovalMode: 'ask',
   toolAccess: 'default',
   codeMode: 'hybrid',
-  delegateTask: false,
+  delegateTask: true,
   permissions: {
     read: 'default',
     change: 'default',
@@ -276,7 +278,9 @@ const DEFAULT_AGENT_SETTINGS: AgentSettingsDefaults = {
     limitWorkerStarts: false,
     tasks: 6,
     limitCoderSteps: false,
+    limitReaderSteps: false,
     steps: 24,
+    limitWorkerTime: false,
     timeout: 600,
     allowFork: true,
     roles: [],
