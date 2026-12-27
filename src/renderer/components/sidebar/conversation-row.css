@@ -1,5 +1,6 @@
 .conversation-row {
   position: relative;
+  contain: layout style;
 }
 
 .conversation-row[data-deleting="true"] {
@@ -75,22 +76,21 @@
 }
 
 /* Keep the current chat's menu reachable if a refresh moves the row under the pointer. */
-.conversation-row:not([data-deleting], [data-responding]):has([aria-current="page"])
+.conversation-row:not([data-deleting], [data-responding])[data-selected="true"]
   .conversation-row__meta,
 .conversation-row:not([data-deleting]):focus-within .conversation-row__meta,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__meta {
   opacity: 0;
 }
 
-.conversation-row:not([data-responding]):has([aria-current="page"]) .conversation-row__actions,
+.conversation-row:not([data-responding])[data-selected="true"] .conversation-row__actions,
 .conversation-row:focus-within .conversation-row__actions,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.conversation-row:not([data-responding]):has([aria-current="page"])
-  .conversation-row__approval-slot,
+.conversation-row:not([data-responding])[data-selected="true"] .conversation-row__approval-slot,
 .conversation-row:focus-within .conversation-row__approval-slot,
 .conversation-row:has([aria-expanded="true"]) .conversation-row__approval-slot {
   transform: translateX(-28px);

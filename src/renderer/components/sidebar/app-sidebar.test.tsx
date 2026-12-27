@@ -47,6 +47,7 @@ describe('AppSidebar', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -74,7 +75,7 @@ describe('AppSidebar', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
       await user.keyboard(shortcut)
-      expect(screen.getByRole('dialog', { name: 'Search' })).toBeVisible()
+      expect(await screen.findByRole('dialog', { name: 'Search' })).toBeVisible()
       expect(screen.getByRole('combobox')).toHaveFocus()
 
       await user.keyboard('{Escape}')
@@ -355,10 +356,16 @@ describe('AppSidebar', () => {
   ] as const)(
     'user sees shortcuts when holding $key on $platform, then they hide on release',
     ({ platform: currentPlatform, key, modifier, hint }) => {
+      vi.useFakeTimers()
       platform = currentPlatform
       renderSidebar()
 
       fireEvent.keyDown(window, { key, ...modifier })
+      expect(screen.queryByText(`${hint} 1`)).not.toBeInTheDocument()
+
+      act(() => {
+        vi.advanceTimersByTime(150)
+      })
 
       expect(screen.getByText(`${hint} 1`)).toBeVisible()
       expect(screen.getByText(`${hint} 2`)).toBeVisible()
@@ -375,6 +382,21 @@ describe('AppSidebar', () => {
     }
   )
 
+  it('user presses a quick chord like Cmd+C when holding Meta briefly, then shortcut hints stay hidden', () => {
+    vi.useFakeTimers()
+    platform = 'darwin'
+    renderSidebar()
+
+    fireEvent.keyDown(window, { key: 'Meta', metaKey: true })
+    fireEvent.keyDown(window, { key: 'c', metaKey: true })
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+
+    expect(screen.queryByText('⌘ 1')).not.toBeInTheDocument()
+    fireEvent.keyUp(window, { key: 'Meta' })
+  })
+
   it('user selects a conversation when pressing its command shortcut, then it opens', () => {
     const onSelectConversation =
       vi.fn<(conversationId: string, options?: { focusComposer?: boolean }) => void>()
@@ -386,10 +408,14 @@ describe('AppSidebar', () => {
   })
 
   it('user leaves the window when holding Alt on Windows, then shortcut hints hide', () => {
+    vi.useFakeTimers()
     platform = 'win32'
     renderSidebar()
 
     fireEvent.keyDown(window, { key: 'Alt', altKey: true })
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
     expect(screen.getByText('Alt 1')).toBeVisible()
 
     fireEvent.blur(window)
@@ -495,7 +521,11 @@ describe('AppSidebar', () => {
       onSelectConversation
     })
 
+    vi.useFakeTimers()
     fireEvent.keyDown(window, { key: 'Meta', metaKey: true })
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
     expect(screen.getByRole('button', { name: /Project chat/ })).toHaveTextContent('⌘ 1')
     expect(screen.getByRole('button', { name: /Newer recent/ })).toHaveTextContent('⌘ 2')
     expect(screen.getByRole('button', { name: /Older recent/ })).toHaveTextContent('⌘ 3')

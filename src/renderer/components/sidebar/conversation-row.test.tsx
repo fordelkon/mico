@@ -69,22 +69,6 @@ describe('ConversationRow', () => {
   )
 
   it('user sees a full-title tooltip when a title is clipped, then short titles stay clean', () => {
-    const observers = new Map<Element, () => void>()
-
-    class ResizeObserverMock {
-      constructor(private readonly callback: () => void) {}
-
-      observe(target: Element): void {
-        observers.set(target, this.callback)
-      }
-
-      disconnect(): void {
-        observers.clear()
-      }
-    }
-
-    vi.stubGlobal('ResizeObserver', ResizeObserverMock)
-
     render(
       <SidebarProvider>
         <ConversationRow
@@ -95,9 +79,9 @@ describe('ConversationRow', () => {
     )
 
     const setTitleDimensions = (title: string, scrollWidth: number): HTMLSpanElement => {
-      const titleElement = [...observers.keys()].find((element) => element.textContent === title)
+      const titleElement = screen.getByText(title)
       if (!(titleElement instanceof HTMLSpanElement)) {
-        throw new Error('Conversation title must be observed for truncation.')
+        throw new Error('Conversation title must render as a span.')
       }
 
       Object.defineProperties(titleElement, {
@@ -105,9 +89,7 @@ describe('ConversationRow', () => {
         scrollWidth: { configurable: true, value: scrollWidth }
       })
 
-      const observer = observers.get(titleElement)
-      if (!observer) throw new Error('Conversation title must be observed for truncation.')
-      act(() => observer())
+      fireEvent.pointerEnter(screen.getByRole('button', { name: title }))
       return titleElement
     }
 

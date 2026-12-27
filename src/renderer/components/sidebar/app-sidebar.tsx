@@ -114,9 +114,16 @@ function AppSidebar({
   const [deletions, setDeletions] = React.useState<ReadonlyMap<string, ConversationDeletion>>(
     () => new Map()
   )
+  const deletionsRef = React.useRef(deletions)
+  const compactingIdsRef = React.useRef(compactingConversationIds)
+  React.useLayoutEffect(() => {
+    deletionsRef.current = deletions
+    compactingIdsRef.current = compactingConversationIds
+  }, [compactingConversationIds, deletions])
+
   const confirmDelete = React.useCallback(
     async (id: string): Promise<void> => {
-      if (deletions.get(id)?.pending || compactingConversationIds?.has(id)) return
+      if (deletionsRef.current.get(id)?.pending || compactingIdsRef.current?.has(id)) return
       setDeletions((previous) => new Map(previous).set(id, { pending: true }))
       try {
         await onDeleteConversation(id)
@@ -130,7 +137,7 @@ function AppSidebar({
         setDeletions((previous) => new Map(previous).set(id, { pending: false, error }))
       }
     },
-    [compactingConversationIds, deletions, onDeleteConversation]
+    [onDeleteConversation]
   )
   const handleToggleExpandedList = React.useCallback((listId: string): void => {
     setExpandedListIds((current) => {
@@ -146,12 +153,12 @@ function AppSidebar({
   } | null>(null)
   const handleConversationSelection = React.useCallback(
     (id: string, options?: { focusComposer?: boolean }): void => {
-      if (deletions.get(id)?.pending) return
+      if (deletionsRef.current.get(id)?.pending) return
       setSelectionRequest((previous) => ({ id, key: (previous?.key ?? 0) + 1 }))
       if (options) onSelectConversation(id, options)
       else onSelectConversation(id)
     },
-    [deletions, onSelectConversation]
+    [onSelectConversation]
   )
   const [filter, setFilter] = React.useState('')
   const settingsResultsId = React.useId()
@@ -498,26 +505,28 @@ function AppSidebar({
       </Sidebar>
 
       {toolbarPortalTarget ? createPortal(toolbar, toolbarPortalTarget) : toolbar}
-      <SidebarCommandDialog
-        conversations={
-          deletions.size
-            ? conversations.filter(({ id }) => !deletions.get(id)?.pending)
-            : conversations
-        }
-        onBackFromSettings={onBackFromSettings}
-        onNewChat={onNewChat}
-        onOpenChange={handleSearchOpenChange}
-        onOpenSettings={onOpenSettings}
-        onSearchQueryChange={setSearchQuery}
-        onSelectConversation={handleConversationSelection}
-        onSelectSettings={selectSettings}
-        onToggleSidebar={toggleSidebar}
-        open={searchOpen}
-        projectsById={projectsById}
-        searchQuery={searchQuery}
-        settingsActive={settingsActive}
-        shortcutModifier={shortcutModifier}
-      />
+      {searchOpen ? (
+        <SidebarCommandDialog
+          conversations={
+            deletions.size
+              ? conversations.filter(({ id }) => !deletions.get(id)?.pending)
+              : conversations
+          }
+          onBackFromSettings={onBackFromSettings}
+          onNewChat={onNewChat}
+          onOpenChange={handleSearchOpenChange}
+          onOpenSettings={onOpenSettings}
+          onSearchQueryChange={setSearchQuery}
+          onSelectConversation={handleConversationSelection}
+          onSelectSettings={selectSettings}
+          onToggleSidebar={toggleSidebar}
+          open={searchOpen}
+          projectsById={projectsById}
+          searchQuery={searchQuery}
+          settingsActive={settingsActive}
+          shortcutModifier={shortcutModifier}
+        />
+      ) : null}
     </>
   )
 }

@@ -160,10 +160,10 @@
   border-radius: 9999px;
   content: "";
   background: transparent;
+  transform-origin: center;
   transition:
     background-color 120ms ease-out,
-    width 120ms ease-out,
-    left 120ms ease-out;
+    transform 120ms ease-out;
 }
 
 .home-workspace[data-resize-edge] .app-sidebar__resize-handle::after {
@@ -181,14 +181,12 @@
 
 .home-workspace[data-resizing][data-resize-edge="min"] .app-sidebar__resize-handle::after,
 .home-workspace[data-resize-edge="min"] .app-sidebar__resize-handle:hover::after {
-  left: calc(50% - 1.5px);
-  width: 3px;
+  transform: scaleX(1.5);
   background: color-mix(in oklab, var(--brand) 78%, var(--sidebar-resize-active));
 }
 
 .home-workspace .app-sidebar__resize-handle:focus-visible::after {
-  left: calc(50% - 1.5px);
-  width: 3px;
+  transform: scaleX(1.5);
   background: var(--ll-focus);
 }
 
@@ -208,7 +206,7 @@
 }
 
 .home-workspace[data-resizing],
-.home-workspace[data-resizing] * {
+.home-workspace[data-resizing] .select-text {
   user-select: none;
 }
 

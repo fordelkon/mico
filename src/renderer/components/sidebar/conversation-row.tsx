@@ -55,6 +55,7 @@ type ConversationRowProps = {
   awaitingApproval?: boolean
   isResponding: boolean
   now?: number
+  relativeTime?: string | null
   selected: boolean
   deleting?: boolean
   deleteError?: string
@@ -71,6 +72,7 @@ function ConversationRowComponent({
   awaitingApproval = false,
   isResponding,
   now,
+  relativeTime: relativeTimeProp,
   selected,
   deleting = false,
   deleteError,
@@ -94,26 +96,20 @@ function ConversationRowComponent({
   const cancelledRef = React.useRef(false)
   const restoreFocusToButtonRef = React.useRef(false)
   const selectedAtFirstMouseDownRef = React.useRef<boolean | null>(null)
-  const [titleTruncated, setTitleTruncated] = React.useState(false)
 
-  React.useLayoutEffect(() => {
+  const syncTitleTruncation = (): void => {
     const titleElement = titleRef.current
     if (!titleElement) return
-
-    const measureTitleTruncation = (): void => {
-      const truncated = titleElement.scrollWidth > titleElement.clientWidth
-      setTitleTruncated((current) => (current === truncated ? current : truncated))
+    if (titleElement.scrollWidth > titleElement.clientWidth) {
+      titleElement.title = conversation.title
+    } else {
+      titleElement.removeAttribute('title')
     }
+  }
 
-    measureTitleTruncation()
-
-    const ResizeObserverClass = window.ResizeObserver
-    if (!ResizeObserverClass) return
-
-    const resizeObserver = new ResizeObserverClass(measureTitleTruncation)
-    resizeObserver.observe(titleElement)
-    return () => resizeObserver.disconnect()
-  }, [conversation.title, editing])
+  React.useEffect(() => {
+    titleRef.current?.removeAttribute('title')
+  }, [conversation.title])
 
   // Focus after edit mode renders its input; restore focus to the row when exiting via keyboard.
   React.useEffect(() => {
@@ -211,7 +207,10 @@ function ConversationRowComponent({
   const waitingForReply = agents.waitingParentCount > 0
   const workerRunning = !isResponding && agents.runningCount + agents.wrappingUpCount > 0
   const shortcutLabel = shortcutNumber !== undefined && !isMacPlatform() ? 'Alt' : '⌘'
-  const relativeTime = formatCompactRelativeTime(conversation.lastActivityAt, now ?? fallbackNow)
+  const relativeTime =
+    relativeTimeProp !== undefined
+      ? relativeTimeProp
+      : formatCompactRelativeTime(conversation.lastActivityAt, now ?? fallbackNow)
   const timestampIso =
     conversation.lastActivityAt !== undefined &&
     Number.isFinite(conversation.lastActivityAt) &&
@@ -245,6 +244,7 @@ function ConversationRowComponent({
           data-awaiting-approval={awaitingApproval || undefined}
           data-deleting={deleting || undefined}
           data-responding={isResponding || undefined}
+          data-selected={selected || undefined}
           {...glidingHighlightItemProps}
         >
           {editing ? (
@@ -293,15 +293,13 @@ function ConversationRowComponent({
               isActive={selected}
               onClick={handleClick}
               onDoubleClick={handleDoubleClick}
+              onFocus={syncTitleTruncation}
               onKeyDown={handleButtonKeyDown}
               onMouseDown={handleMouseDown}
+              onPointerEnter={syncTitleTruncation}
               ref={buttonRef}
             >
-              <span
-                className="conversation-row__title min-w-0 flex-1 truncate"
-                ref={titleRef}
-                title={titleTruncated ? conversation.title : undefined}
-              >
+              <span className="conversation-row__title min-w-0 flex-1 truncate" ref={titleRef}>
                 {conversation.title}
               </span>
               {showTrailingApproval && (
@@ -417,4 +415,4 @@ function ConversationRowComponent({
 
 const ConversationRow = React.memo(ConversationRowComponent)
 
-export { ApprovalIndicator, ConversationRow, DeleteChatDialog }
+export { ApprovalIndicator, ConversationRow, DeleteChatDialog, formatCompactRelativeTime }

@@ -198,6 +198,7 @@ function SidebarSettingsNav({
     const last = lastPointerRef.current
     if (last && last.x === event.clientX && last.y === event.clientY) return
     lastPointerRef.current = { x: event.clientX, y: event.clientY }
+    if (index === boundedResultIndex) return
     onActiveResultIndexChange(index)
   }
 

@@ -14,6 +14,8 @@ type UseSidebarShortcutsOptions = {
   onSelectConversation: (conversationId: string) => void
 }
 
+const SHORTCUT_HINT_HOLD_MS = 150
+
 function useSidebarShortcuts({
   settingsActive,
   settingsSearchInputRef,
@@ -25,6 +27,13 @@ function useSidebarShortcuts({
   onSelectConversation
 }: UseSidebarShortcutsOptions): boolean {
   const [commandKeyPressed, setCommandKeyPressed] = React.useState(false)
+  const shortcutTargetsRef = React.useRef(shortcutTargets)
+  const onSelectConversationRef = React.useRef(onSelectConversation)
+
+  React.useLayoutEffect(() => {
+    shortcutTargetsRef.current = shortcutTargets
+    onSelectConversationRef.current = onSelectConversation
+  }, [onSelectConversation, shortcutTargets])
 
   // Keep application shortcuts available while focus is inside navigation or the composer.
   React.useEffect(() => {
@@ -85,44 +94,85 @@ function useSidebarShortcuts({
   }, [settingsActive, settingsSearchInputRef])
 
   // Windows and Linux shells reserve Win/Super+digit for the taskbar/dock, so they use Alt.
+  // Digit shortcuts execute immediately; the visual badge overlay waits for a brief hold so
+  // rapid Cmd+C/V/Z chords never re-render the sidebar.
   React.useEffect(() => {
-    const isMacOS = isMacPlatform()
-    const modifierHeld = (event: KeyboardEvent): boolean => (isMacOS ? event.metaKey : event.altKey)
-    const otherModifierHeld = (event: KeyboardEvent): boolean =>
-      isMacOS
-        ? event.ctrlKey || event.altKey || event.shiftKey
-        : event.ctrlKey || event.shiftKey || event.metaKey
+    let hintTimer: ReturnType<typeof window.setTimeout> | undefined
+    let hintShown = false
+
+    const cancelHintTimer = (): void => {
+      if (hintTimer !== undefined) {
+        window.clearTimeout(hintTimer)
+        hintTimer = undefined
+      }
+    }
+
+    const resetHints = (): void => {
+      cancelHintTimer()
+      if (hintShown) {
+        hintShown = false
+        setCommandKeyPressed(false)
+      }
+    }
 
     const handleKeyDown = (event: KeyboardEvent): void => {
-      const active = modifierHeld(event) && !otherModifierHeld(event)
-      setCommandKeyPressed(active)
+      const isMacOS = isMacPlatform()
+      const modifierHeld = isMacOS ? event.metaKey : event.altKey
+      const otherModifierHeld = isMacOS
+        ? event.ctrlKey || event.altKey || event.shiftKey
+        : event.ctrlKey || event.shiftKey || event.metaKey
+      const active = modifierHeld && !otherModifierHeld
 
-      if (!active || event.isComposing || event.defaultPrevented || !/^[1-9]$/.test(event.key))
+      if (!active) {
+        resetHints()
         return
+      }
 
-      const conversation = shortcutTargets[Number(event.key) - 1]
+      const isModifierKeyOnly = isMacOS ? event.key === 'Meta' : event.key === 'Alt'
+      if (isModifierKeyOnly) {
+        if (!hintShown && hintTimer === undefined) {
+          hintTimer = window.setTimeout(() => {
+            hintTimer = undefined
+            hintShown = true
+            setCommandKeyPressed(true)
+          }, SHORTCUT_HINT_HOLD_MS)
+        }
+        return
+      }
+
+      // Any chord pressed before the hold threshold (such as Cmd+C/V/Z) cancels
+      // the pending badge reveal while leaving already-visible hints intact.
+      cancelHintTimer()
+
+      if (event.isComposing || event.defaultPrevented || !/^[1-9]$/.test(event.key)) return
+
+      const conversation = shortcutTargetsRef.current[Number(event.key) - 1]
       if (!conversation) return
 
       event.preventDefault()
-      onSelectConversation(conversation.id)
+      onSelectConversationRef.current(conversation.id)
     }
+
     const handleKeyUp = (event: KeyboardEvent): void => {
+      const isMacOS = isMacPlatform()
       const modifierReleased = isMacOS
         ? event.key === 'Meta' || !event.metaKey
         : event.key === 'Alt' || !event.altKey
-      if (modifierReleased) setCommandKeyPressed(false)
+      if (modifierReleased) resetHints()
     }
-    const handleWindowBlur = (): void => setCommandKeyPressed(false)
+
+    const handleWindowBlur = (): void => resetHints()
 
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
     window.addEventListener('blur', handleWindowBlur)
     return () => {
+      cancelHintTimer()
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)
     }
-  }, [onSelectConversation, shortcutTargets])
+  }, [])
 
   return commandKeyPressed
 }

@@ -16,7 +16,12 @@ import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { ChevronRight, Plus } from 'lucide-react'
 import * as React from 'react'
-import { ApprovalIndicator, ConversationRow, DeleteChatDialog } from './conversation-row'
+import {
+  ApprovalIndicator,
+  ConversationRow,
+  DeleteChatDialog,
+  formatCompactRelativeTime
+} from './conversation-row'
 
 const DEFAULT_VISIBLE_CONVERSATIONS = 8
 const LOADING_SKELETON_ROWS = 5
@@ -136,6 +141,7 @@ function groupSidebarConversations(
 }
 
 type ConversationListProps = {
+  listId: string
   deletions: ReadonlyMap<string, ConversationDeletion>
   awaitingApprovalIds?: ReadonlySet<string>
   compactingConversationIds?: ReadonlySet<string>
@@ -145,7 +151,7 @@ type ConversationListProps = {
   commandKeyPressed: boolean
   expanded?: boolean
   now: number
-  onToggleExpanded?: () => void
+  onToggleExpanded?: (listId: string) => void
   onRenameConversation: (id: string, title: string) => Promise<void>
   onRequestDelete: (conversation: Conversation) => void
   onSelectConversation: (id: string, options?: { focusComposer?: boolean }) => void
@@ -153,6 +159,7 @@ type ConversationListProps = {
 }
 
 function ConversationList({
+  listId,
   awaitingApprovalIds,
   compactingConversationIds,
   conversations,
@@ -170,7 +177,10 @@ function ConversationList({
 }: ConversationListProps): React.JSX.Element {
   const [uncontrolledExpanded, setUncontrolledExpanded] = React.useState(false)
   const expanded = controlledExpanded ?? uncontrolledExpanded
-  const toggleExpanded = onToggleExpanded ?? (() => setUncontrolledExpanded((current) => !current))
+  const toggleExpanded = React.useCallback((): void => {
+    if (onToggleExpanded) onToggleExpanded(listId)
+    else setUncontrolledExpanded((current) => !current)
+  }, [listId, onToggleExpanded])
   const highlight = useGlidingHighlight<HTMLLIElement>()
   const visibleConversations = React.useMemo(
     () => getVisibleConversations(conversations, activeConversationId, expanded),
@@ -192,7 +202,7 @@ function ConversationList({
           awaitingApproval={awaitingApprovalIds?.has(conversation.id)}
           isCompacting={compactingConversationIds?.has(conversation.id) ?? false}
           isResponding={respondingConversationIds.has(conversation.id)}
-          now={now}
+          relativeTime={formatCompactRelativeTime(conversation.lastActivityAt, now)}
           shortcutNumber={commandKeyPressed ? shortcutIndexes.get(conversation.id) : undefined}
           selected={conversation.id === activeConversationId}
           deleting={deletions.get(conversation.id)?.pending}
@@ -217,16 +227,16 @@ function ConversationList({
   )
 }
 
-function ProjectConversations({
+const ProjectConversations = React.memo(function ProjectConversations({
   group,
   open,
   onToggle,
   onSelectProject,
   ...listProps
-}: Omit<ConversationListProps, 'conversations'> & {
+}: Omit<ConversationListProps, 'conversations' | 'listId'> & {
   group: ConversationGroup
   open: boolean
-  onToggle: () => void
+  onToggle: (group: ConversationGroup) => void
   onSelectProject: (project: WorkspaceProject) => void
 }): React.JSX.Element {
   const responding = group.conversations.some(({ id }) =>
@@ -242,7 +252,7 @@ function ProjectConversations({
       asChild
       open={open}
       onOpenChange={(nextOpen) => {
-        if (nextOpen !== open) onToggle()
+        if (nextOpen !== open) onToggle(group)
       }}
     >
       <section aria-label={group.name}>
@@ -292,7 +302,11 @@ function ProjectConversations({
         </SidebarMenu>
         <CollapsibleContent className="ml-[20px] border-l border-border-hairline pl-1.5">
           {group.conversations.length ? (
-            <ConversationList {...listProps} conversations={group.conversations} />
+            <ConversationList
+              {...listProps}
+              conversations={group.conversations}
+              listId={group.id}
+            />
           ) : (
             <p className="px-2.5 py-2 text-[11px] leading-snug text-text-tertiary">
               No chats in this workspace
@@ -302,7 +316,7 @@ function ProjectConversations({
       </section>
     </Collapsible>
   )
-}
+})
 
 function ConversationNavigation({
   expandedListIds,
@@ -339,8 +353,8 @@ function ConversationNavigation({
           now={now}
           onRequestDelete={setPendingDelete}
           onSelectProject={onSelectProject}
-          onToggle={() => onToggleGroup(group)}
-          onToggleExpanded={onToggleExpandedList ? () => onToggleExpandedList(group.id) : undefined}
+          onToggle={onToggleGroup}
+          onToggleExpanded={onToggleExpandedList}
           open={isGroupOpen(group)}
         />
       ))}
@@ -358,11 +372,10 @@ function ConversationNavigation({
             {...listProps}
             conversations={recent}
             expanded={expandedListIds?.has('recent')}
+            listId="recent"
             now={now}
             onRequestDelete={setPendingDelete}
-            onToggleExpanded={
-              onToggleExpandedList ? () => onToggleExpandedList('recent') : undefined
-            }
+            onToggleExpanded={onToggleExpandedList}
           />
         </>
       )}
