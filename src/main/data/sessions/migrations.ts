@@ -13,6 +13,7 @@ type SessionMigrationId =
   | '0009_code_mode_store_and_replay'
   | '0010_turbo_approval'
   | '0011_subagent_notices'
+  | '0012_subagent_parent_wait'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -1389,6 +1390,30 @@ const sessionMigrations: readonly SessionMigration[] = [
       );
       CREATE INDEX subagent_notices_unread
         ON subagent_notices(subagent_run_id, policy_key) WHERE delivered_by IS NULL;
+    `
+  },
+  {
+    id: '0012_subagent_parent_wait',
+    // Replace the constrained columns in place to preserve child rows, notices and CAS triggers.
+    sql: `
+      DROP INDEX subagent_runs_active;
+      ALTER TABLE subagent_runs RENAME COLUMN state TO previous_state;
+      ALTER TABLE subagent_runs ADD COLUMN state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN (
+        'queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up',
+        'partial_budget', 'waiting_merge', 'completed', 'failed', 'timeout', 'aborted', 'merged', 'discarded'
+      ));
+      UPDATE subagent_runs SET state = previous_state WHERE previous_state <> 'queued';
+      ALTER TABLE subagent_runs DROP COLUMN previous_state;
+      CREATE INDEX subagent_runs_active ON subagent_runs(session_id, state)
+        WHERE state IN ('queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up', 'waiting_merge');
+
+      ALTER TABLE subagent_events RENAME COLUMN state TO previous_state;
+      ALTER TABLE subagent_events ADD COLUMN state TEXT CHECK(state IS NULL OR state IN (
+        'queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up',
+        'partial_budget', 'waiting_merge', 'completed', 'failed', 'timeout', 'aborted', 'merged', 'discarded'
+      ));
+      UPDATE subagent_events SET state = previous_state WHERE previous_state IS NOT NULL;
+      ALTER TABLE subagent_events DROP COLUMN previous_state;
     `
   }
 ]

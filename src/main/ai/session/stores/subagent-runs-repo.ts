@@ -2,7 +2,11 @@ import type { CasJsonValue } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
-import { attenuateApprovalMode, attenuateSandboxMode } from '@mico/protocol'
+import {
+  ACTIVE_SUBAGENT_RUN_STATES,
+  attenuateApprovalMode,
+  attenuateSandboxMode
+} from '@mico/protocol'
 import type {
   ApprovalMode,
   JsonObject,
@@ -36,13 +40,6 @@ import type { SessionEventLog } from '../journal/event-log'
 import { serializeJson } from '../journal/event-log-types'
 
 const EVENT_PAYLOAD_INLINE_MAX_BYTES = 8 * 1024
-
-const ACTIVE_INTERRUPTABLE_STATES = [
-  'queued',
-  'running',
-  'waiting_approval',
-  'wrapping_up'
-] as const satisfies readonly SubagentRunState[]
 
 const INTERRUPTED_RECOVERY_ERROR =
   'Interrupted during previous session lifecycle and recovered on startup.'
@@ -1324,8 +1321,8 @@ class SubagentRunsRepo {
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
       const effectiveNow = now ?? this.deps.now()
-      const statePlaceholders = ACTIVE_INTERRUPTABLE_STATES.map(() => '?').join(', ')
-      const params: string[] = [...ACTIVE_INTERRUPTABLE_STATES]
+      const statePlaceholders = ACTIVE_SUBAGENT_RUN_STATES.map(() => '?').join(', ')
+      const params: string[] = [...ACTIVE_SUBAGENT_RUN_STATES]
       let sessionClause = ''
       if (sessionId !== undefined) {
         sessionClause = 'AND session_id = ?'

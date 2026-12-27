@@ -1,4 +1,4 @@
-import type { SubagentRunRecord } from '@mico/protocol'
+import { isActiveSubagentState, type SubagentRunRecord } from '@mico/protocol'
 import { Alert, Badge, Button, IconTooltipButton, Spinner } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import type {
@@ -159,11 +159,7 @@ function AgentsWorktreeDiff({
     worktree.state === 'conflict' ||
     worktree.state === 'active' ||
     run.state === 'waiting_merge'
-  const isActivelyRunning =
-    run.state === 'running' ||
-    run.state === 'queued' ||
-    run.state === 'waiting_approval' ||
-    run.state === 'wrapping_up'
+  const isActivelyRunning = isActiveSubagentState(run.state)
   const insertions =
     diff?.diffStat.insertions ?? worktree.diffStat?.insertions ?? totalParsedStats?.added ?? 0
   const deletions =

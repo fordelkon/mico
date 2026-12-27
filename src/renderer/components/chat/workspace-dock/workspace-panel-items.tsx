@@ -98,6 +98,7 @@ function getPanelItem(
     case 'agents': {
       const {
         waitingApprovalCount,
+        waitingParentCount,
         failedOrPartialCount,
         waitingMergeCount,
         mergeConflictCount,
@@ -111,6 +112,12 @@ function getPanelItem(
           count: waitingApprovalCount,
           text: 'waiting approval',
           short: 'pending',
+          dot: 'bg-warning'
+        },
+        {
+          count: waitingParentCount,
+          text: 'waiting for reply',
+          short: 'waiting',
           dot: 'bg-warning'
         },
         {

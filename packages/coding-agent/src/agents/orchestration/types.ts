@@ -24,7 +24,7 @@ import type {
   SubagentWorktreeInfo
 } from '@mico/protocol'
 import type { TurnObservations } from '../../context/observations'
-import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS } from '@mico/protocol'
+import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS, isActiveSubagentState } from '@mico/protocol'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
@@ -380,15 +380,6 @@ function isSettledSubagentState(state: SubagentRunState): boolean {
     state === 'aborted' ||
     state === 'merged' ||
     state === 'discarded'
-  )
-}
-
-function isActiveSubagentState(state: SubagentRunState): boolean {
-  return (
-    state === 'queued' ||
-    state === 'running' ||
-    state === 'waiting_approval' ||
-    state === 'wrapping_up'
   )
 }
 

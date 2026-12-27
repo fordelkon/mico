@@ -52,6 +52,7 @@ function getStateBadgeVariant(
 ): 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' {
   switch (state) {
     case 'waiting_approval':
+    case 'waiting_parent':
     case 'partial_budget':
     case 'timeout':
     case 'waiting_merge':

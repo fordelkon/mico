@@ -29,11 +29,15 @@ const SUBAGENT_ISOLATION_MODES = ['shared-readonly', 'worktree'] as const
 const SUBAGENT_MERGE_MODES = ['auto', 'manual'] as const
 const SUBAGENT_OUTPUT_FORMATS = ['markdown', 'json'] as const
 const SUBAGENT_STATUSES = ['completed', 'failed', 'timeout', 'aborted'] as const
-const SUBAGENT_RUN_STATES = [
+const ACTIVE_SUBAGENT_RUN_STATES = [
   'queued',
   'running',
   'waiting_approval',
-  'wrapping_up',
+  'waiting_parent',
+  'wrapping_up'
+] as const
+const SUBAGENT_RUN_STATES = [
+  ...ACTIVE_SUBAGENT_RUN_STATES,
   'partial_budget',
   'waiting_merge',
   'completed',
@@ -471,6 +475,10 @@ function resolveDesktopWorkerLimits(
   }
 }
 
+function isActiveSubagentState(state: SubagentRunState): boolean {
+  return ACTIVE_SUBAGENT_RUN_STATES.some((active) => active === state)
+}
+
 function hasMutatingSubagentTool(allowedTools: readonly string[]): boolean {
   return allowedTools.some((tool) => MUTATING_SUBAGENT_TOOLS.includes(tool))
 }
@@ -576,6 +584,7 @@ export type {
   WaitAgentsInput
 }
 export {
+  ACTIVE_SUBAGENT_RUN_STATES,
   BUILTIN_SUBAGENT_PROFILES,
   BUILTIN_SUBAGENT_ROLES,
   canDelegateAtDepth,
@@ -584,6 +593,7 @@ export {
   formatSubagentProgress,
   hasMutatingSubagentTool,
   intersectAllowedTools,
+  isActiveSubagentState,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   MAX_RESUMABLE_WORKERS,

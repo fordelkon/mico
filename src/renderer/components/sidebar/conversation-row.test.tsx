@@ -391,6 +391,16 @@ describe('ConversationRow', () => {
       applySubagentEvent({
         type: 'subagent.upsert',
         sessionId: conversation.id,
+        run: { ...run, state: 'waiting_parent', updatedAt: 2500 }
+      })
+    )
+    expect(
+      screen.getByRole('status', { name: 'Agent waiting for reply in Design notes' })
+    ).toBeVisible()
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: conversation.id,
         run: { ...run, state: 'completed', updatedAt: 3000 }
       })
     )

@@ -77,6 +77,8 @@ function formatCardState(
     switch (state) {
       case 'waiting_approval':
         return { label: 'Waiting approval', tone: 'warning' }
+      case 'waiting_parent':
+        return { label: 'Waiting for reply', tone: 'warning' }
       case 'running':
         return { label: 'Running', tone: 'active' }
       case 'queued':

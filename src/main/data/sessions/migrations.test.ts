@@ -29,7 +29,8 @@ const EXPECTED_MIGRATIONS = [
   '0008_subagent_runs_and_events',
   '0009_code_mode_store_and_replay',
   '0010_turbo_approval',
-  '0011_subagent_notices'
+  '0011_subagent_notices',
+  '0012_subagent_parent_wait'
 ] as const satisfies readonly SessionMigrationId[]
 
 // The two 0005 migrations also shipped independently.
@@ -101,6 +102,47 @@ const EXPECTED_SCHEMA_TABLES = [
 ] as const
 
 describe('Session migrations', () => {
+  it('user upgrades when a worker has events and a notice, then both survive the new wait state', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-worker-wait-'))
+    paths.push(directory)
+    const legacy = new Database(join(directory, 'sessions.db'))
+    try {
+      createLegacySchema(legacy, '0011_subagent_notices')
+      legacy.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at)
+          VALUES ('s', 'Existing session', 1, 1, 1);
+        INSERT INTO subagent_runs (
+          id, session_id, worker_id, role, task, state, context_mode,
+          max_steps, max_tool_calls, max_input_tokens, timeout_ms, created_tx, updated_tx, updated_at
+        ) VALUES ('w', 's', 'worker', 'explorer', 'Inspect', 'completed', 'isolated',
+          8, 24, 48000, 120000, 1, 1, 10);
+        INSERT INTO subagent_events (id, subagent_run_id, session_id, seq, kind, state, created_at)
+          VALUES ('e1', 'w', 's', 1, 'progress', NULL, 9),
+                 ('e2', 'w', 's', 2, 'completed', 'completed', 10);
+        INSERT INTO subagent_notices (settlement_key, subagent_run_id, policy_key, notice, created_tx)
+          VALUES ('done', 'w', 'policy', 'Found it', 1);
+      `)
+    } finally {
+      legacy.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+    const db = upgraded.connection
+    expect(db.prepare('SELECT state FROM subagent_runs').pluck().get()).toBe('completed')
+    expect(db.prepare('SELECT state FROM subagent_events ORDER BY seq').pluck().all()).toEqual([
+      null,
+      'completed'
+    ])
+    expect(db.prepare('SELECT notice FROM subagent_notices').pluck().get()).toBe('Found it')
+    for (const table of ['subagent_runs', 'subagent_events']) {
+      db.exec(`UPDATE ${table} SET state = 'waiting_parent'`)
+      expect(() => db.exec(`UPDATE ${table} SET state = 'unknown'`)).toThrow(/CHECK/i)
+    }
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
   it('user upgrades when Turbo becomes available, then previous decisions and worker limits are preserved', () => {
     const db = new Database(':memory:')
     try {

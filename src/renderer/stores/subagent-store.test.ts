@@ -13,6 +13,7 @@ import {
   getSubagentDetail,
   getSubagentRun,
   hydrateSubagentDetail,
+  isRunActive,
   loadSessionSubagents,
   loadSubagentWorktreeDiff,
   MAX_HYDRATED_DETAILS,
@@ -346,6 +347,11 @@ describe('subagent-store', () => {
       applySubagentEvent({
         type: 'subagent.upsert',
         sessionId: 'session-1',
+        run: createRun({ runId: 'question', state: 'waiting_parent', updatedAt: 10_000 })
+      })
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
         run: createRun({ runId: 'completed-1', state: 'completed', updatedAt: 9_000 })
       })
       applySubagentEvent({
@@ -388,6 +394,7 @@ describe('subagent-store', () => {
     // parent-1 bubbles to top because its depth-2 child needs approval!
     expect(result.current.tree.map((node) => node.run.runId)).toEqual([
       'parent-1',
+      'question',
       'merge-1',
       'failed-1',
       'completed-1'
@@ -397,12 +404,14 @@ describe('subagent-store', () => {
     expect(result.current.tree[0].children[0].depth).toBe(1)
 
     expect(result.current.summary).toEqual({
-      totalCount: 5,
+      totalCount: 6,
       queuedCount: 0,
       firstQueuedRunId: null,
       runningCount: 1,
       wrappingUpCount: 0,
       waitingApprovalCount: 1,
+      waitingParentCount: 1,
+      firstWaitingParentRunId: 'question',
       failedOrPartialCount: 1,
       waitingMergeCount: 1,
       mergeConflictCount: 0,
@@ -410,6 +419,49 @@ describe('subagent-store', () => {
       firstMergeRunId: 'merge-1',
       firstReviewRunId: 'failed-1',
       firstAttentionRunId: 'child-approval'
+    })
+  })
+
+  it('user reopens chat when a worker needs a reply, then sees the active question without an approval', async () => {
+    const run = createRun({ runId: 'question', state: 'waiting_parent' })
+    const { runId, sessionId } = run
+    const event = createEventRecord({
+      id: 'ask',
+      runId,
+      kind: 'progress',
+      message: 'Which source?',
+      payload: { source: 'MessageParent', waitForReply: true }
+    })
+    const getRunDetail = vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+      run,
+      events: [event],
+      hasHistory: true
+    })
+    stubWindowApi({
+      agents: { listRuns: async () => [run, createRun({ runId: 'working' })], getRunDetail }
+    })
+    const { result } = renderHook(() => useSessionSubagentSummary(sessionId))
+    await act(async () => {
+      await loadSessionSubagents(sessionId)
+      await loadSessionSubagents(sessionId)
+    })
+    expect(isRunActive(run.state)).toBe(true)
+    expect(getSubagentDetail(sessionId, runId)?.events).toEqual([event])
+    expect(getRunDetail).toHaveBeenCalledTimes(1)
+    expect(getSessionBubbledApprovals(sessionId)).toHaveLength(0)
+    expect(result.current.firstAttentionRunId).toBe(runId)
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId,
+        run: { ...run, state: 'running', updatedAt: 3_000 }
+      })
+    )
+    expect(result.current).toMatchObject({
+      runningCount: 2,
+      waitingParentCount: 0,
+      firstWaitingParentRunId: null,
+      firstAttentionRunId: null
     })
   })
 

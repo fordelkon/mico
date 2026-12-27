@@ -16,7 +16,7 @@ import { isMacPlatform } from '@renderer/api'
 import type { GlidingHighlightItemProps } from '@renderer/hooks/use-gliding-highlight'
 import { useSessionSubagentSummary } from '@renderer/stores'
 import type { Conversation } from '@renderer/types/chat'
-import { MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react'
+import { MessagesSquareIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import * as React from 'react'
 import {
   ApprovalIndicator,
@@ -206,10 +206,9 @@ function ConversationRowComponent({
 
   const rowError = actionError ?? deleteError
   // The open chat already shows its agents. Keep its always-visible menu and approval priority.
-  const agents = useSessionSubagentSummary(
-    selected || isResponding || awaitingApproval ? null : conversation.id
-  )
-  const workerRunning = agents.runningCount + agents.wrappingUpCount > 0
+  const agents = useSessionSubagentSummary(selected || awaitingApproval ? null : conversation.id)
+  const waitingForReply = agents.waitingParentCount > 0
+  const workerRunning = !isResponding && agents.runningCount + agents.wrappingUpCount > 0
   const shortcutLabel = shortcutNumber !== undefined && !isMacPlatform() ? 'Alt' : '⌘'
   const relativeTime = formatCompactRelativeTime(conversation.lastActivityAt, now ?? fallbackNow)
   const timestampIso =
@@ -224,7 +223,7 @@ function ConversationRowComponent({
     !deleting &&
     shortcutNumber === undefined &&
     !awaitingApproval &&
-    (isResponding || workerRunning || relativeTime !== null)
+    (isResponding || workerRunning || waitingForReply || relativeTime !== null)
   const dropdownCompactingHintId = `${compactingHintId}-dropdown`
   const contextCompactingHintId = `${compactingHintId}-context`
 
@@ -340,7 +339,15 @@ function ConversationRowComponent({
           )}
           {showTrailingMeta && (
             <div className="conversation-row__meta">
-              {isResponding || workerRunning ? (
+              {waitingForReply ? (
+                <span
+                  role="status"
+                  aria-label={`Agent waiting for reply in ${conversation.title}`}
+                  title="Agent waiting for reply"
+                >
+                  <MessagesSquareIcon aria-hidden="true" className="size-3.5 text-warning" />
+                </span>
+              ) : isResponding || workerRunning ? (
                 <ConversationRowStatus
                   label={workerRunning ? `Agent running in ${conversation.title}` : undefined}
                 />

@@ -55,6 +55,7 @@
 | `0009_code_mode_store_and_replay` | [`code_mode_store`](../../src/main/ai/session/stores/code-mode-repo.ts) 按会话、分支和键存储 JSON。[存储限制](../../packages/coding-agent/src/ports/code-mode.ts)为单值 64 KiB，每个范围最多 64 个键、合计 512 KiB。`code_mode_replay_logs` 将工具调用、代码哈希、轮次与状态关联到 CAS 日志。 |
 | `0010_turbo_approval` | 会话和工作者的审批模式增加 `turbo`，历史授权决策保留原有模式。 |
 | `0011_subagent_notices` | [后台通知](../../src/main/ai/session/stores/subagent-runs-repo.ts)在可直接使用 `WaitAgents` 且没有退出钩子过滤报告时，随新的顶层后台工作者结算持久化。仅向会话、分支、模型配置和策略匹配的父轮投递。在记录模型步骤或成功的直接等待时确认消费。历史运行不回填。 |
+| `0012_subagent_parent_wait` | 运行记录与事件支持独立于审批的 `waiting_parent` 状态。重启恢复会结束被中断的等待，已保存的问答仍可查阅。 |
 
 [`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) 绑定各存储，并在恢复父运行后处理被中断的子代理。处于 `queued`、`running`、`waiting_approval`、`wrapping_up` 的子运行变为 `aborted`。恢复时清空它们的待审批 ID，将待处理的子代理引导消息标为过期，并追加审计记录。`waiting_merge` 保留供独立审核。
 

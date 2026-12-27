@@ -34,7 +34,7 @@
 | [SteeringQueue](../../packages/coding-agent/models/SteeringQueue.tla) | 先进先出快照、文本不可变、重复请求幂等、非法批次原子拒绝、结束后禁止写入及快照最终结算。 | SQLite 事件、请求校验与渲染进程投递 |
 | [CodeModeApprovalReplay](../../packages/coding-agent/models/CodeModeApprovalReplay.tla) | 继承的污染标记只能增加。双重污染时对外读取须先审批。日志只追加，崩溃清除待审批项，重放轮数耗尽后不再请求审批。 | 桥接副作用与重放存储 |
 | [CodeModeReplyOrder](../../packages/coding-agent/models/CodeModeReplyOrder.tla) | 重放保持原始结果的交付顺序，后续调用依赖先前结果时也能完成 | 工作线程调度、回调交付与取消 |
-| [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 子代理权限受直接上级约束，恢复时不能扩权。前台转后台后继续执行，停机时禁止派生并等待工作者退出。 | [嵌套 Shell 限制](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、具体权限模式与超时 |
+| [SubagentLifecycle](../../packages/coding-agent/models/SubagentLifecycle.tla) | 子代理权限受直接上级约束，恢复时不能扩权。前台转后台后继续执行，等待父代理答复时保留并发槽，停机时禁止派生并等待工作者退出。 | [嵌套 Shell 限制](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、具体权限模式与超时 |
 | [SubagentResumePermissions](../../packages/coding-agent/models/SubagentResumePermissions.tla) | 同一工作者恢复两次。持久化审批和沙箱上限只能收紧，派发遵守审查期间提交的限制。 | 具体权限与 SQLite 进度写入 |
 | [SubagentTurnBudget](../../packages/coding-agent/models/SubagentTurnBudget.tla) | 两个回合共享会话并发槽位。批量预留要么全部成功，要么全部撤销。建档失败只退还失败成员的配额。关停时等待已预留和运行中的工作者。 | [审批和存储写入延迟](../../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)、Token 计量和连续失败顺序 |
 | [ToolBatchWindow](../../packages/coding-agent/models/ToolBatchWindow.tla) | 4 个调用、2 个读槽。按先入先出顺序授锁，写操作独占。取消或派发失败后不再启动新调用，在公平结算假设下等待在途调用结束后返回。 | [钩子改写与实际释放锁](../../packages/coding-agent/src/tools/execution/batch.test.ts)、[结果顺序](../../packages/coding-agent/src/tools/registry.test.ts)和回调 |

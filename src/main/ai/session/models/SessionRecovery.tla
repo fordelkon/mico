@@ -5,7 +5,7 @@ EXTENDS Integers, TLC
 
 CONSTANT MaxWorkers, MaxRestarts
 Workers == 1..MaxWorkers
-Active == {"queued", "running", "waiting_approval", "wrapping_up"}
+Active == {"queued", "running", "waiting_approval", "waiting_parent", "wrapping_up"}
 Preserved == {"waiting_merge", "completed"}
 
 VARIABLES phase, restarts, initial, parent, failures, parentAudits,

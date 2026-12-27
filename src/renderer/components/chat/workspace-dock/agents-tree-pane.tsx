@@ -8,6 +8,7 @@ import {
   CircleAlertIcon,
   ClockIcon,
   GitBranchIcon,
+  MessagesSquareIcon,
   RefreshCwIcon,
   ShieldAlertIcon
 } from 'lucide-react'
@@ -26,6 +27,8 @@ function AgentStatusMarker({ run }: { readonly run: SubagentRunRecord }): React.
   switch (run.state) {
     case 'waiting_approval':
       return <ShieldAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+    case 'waiting_parent':
+      return <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
     case 'running':
     case 'wrapping_up':
       return (
@@ -212,7 +215,11 @@ function AgentsTreePane({
                         className="h-4.5 px-1.5 text-[10px]"
                         ink={false}
                         size="sm"
-                        variant={run.state === 'waiting_approval' ? 'warning' : 'secondary'}
+                        variant={
+                          run.state === 'waiting_approval' || run.state === 'waiting_parent'
+                            ? 'warning'
+                            : 'secondary'
+                        }
                       >
                         {formatRoleLabel(run.role)}
                       </Badge>

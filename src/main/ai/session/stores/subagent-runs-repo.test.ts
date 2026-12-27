@@ -670,6 +670,9 @@ describe('SubagentRunsRepo', () => {
       })
     )
     repo.createRun(
+      buildRunRecord({ runId: 'srun-question', state: 'waiting_parent', createdAt: 1_250 })
+    )
+    repo.createRun(
       buildRunRecord({ runId: 'srun-wrapping', state: 'wrapping_up', createdAt: 1_300 })
     )
     repo.createRun(
@@ -710,6 +713,7 @@ describe('SubagentRunsRepo', () => {
       'srun-queued',
       'srun-running',
       'srun-approval',
+      'srun-question',
       'srun-wrapping'
     ])
     for (const run of recoveredSession1) {

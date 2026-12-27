@@ -9,8 +9,8 @@ CONSTANT MaxDepth, MaxWorkers, MaxActive, MaxInvocations
 
 Workers == 1..MaxWorkers
 WorkerStates ==
-  {"unused", "running_fg", "running_bg", "wrapping_up", "partial_budget", "completed", "failed", "aborted"}
-ActiveStates == {"running_fg", "running_bg", "wrapping_up"}
+  {"unused", "running_fg", "running_bg", "waiting_parent", "wrapping_up", "partial_budget", "completed", "failed", "aborted"}
+ActiveStates == {"running_fg", "running_bg", "waiting_parent", "wrapping_up"}
 SettledStates == {"partial_budget", "completed", "failed", "aborted"}
 \* One permission axis for nesting. SubagentResumePermissions checks both axes during review.
 PermLevels == {0, 1}
@@ -95,11 +95,21 @@ PromoteToBackground(w) ==
   /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, toolsEnabled, activeRuns,
                  invocationsLeft, shutdownRequested, sessionDone>>
 
+\* Questions keep the worker's slot and assignment. A foreground batch promotes before yielding.
+ExchangeWithParent(w) ==
+  /\ ~sessionDone
+  /\ ~shutdownRequested
+  /\ depth[w] = 1
+  /\ state[w] \in {"running_bg", "waiting_parent"}
+  /\ state' = [state EXCEPT ![w] = IF @ = "running_bg" THEN "waiting_parent" ELSE "running_bg"]
+  /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, toolsEnabled, promoted, activeRuns,
+                 invocationsLeft, shutdownRequested, sessionDone>>
+
 \* Layer-3 soft wrap-up (100% budget or StopAgent({ mode: 'wrap_up' })): disables tools for 1 final synthesis turn.
 EnterWrapUp(w) ==
   /\ ~sessionDone
   /\ ~shutdownRequested
-  /\ state[w] \in {"running_fg", "running_bg"}
+  /\ state[w] \in {"running_fg", "running_bg", "waiting_parent"}
   /\ state' = [state EXCEPT ![w] = "wrapping_up"]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
   /\ UNCHANGED <<parentPerm, inheritedLimit, depth, perm, promoted, activeRuns,
@@ -126,7 +136,7 @@ CompleteWorker(w) ==
 \* Worker fails cleanly (persisting full history for potential SendAgent resume).
 FailWorker(w) ==
   /\ ~shutdownRequested
-  /\ state[w] \in {"running_fg", "running_bg", "wrapping_up"}
+  /\ state[w] \in ActiveStates
   /\ state' = [state EXCEPT ![w] = "failed"]
   /\ activeRuns' = [activeRuns EXCEPT ![w] = 0]
   /\ toolsEnabled' = [toolsEnabled EXCEPT ![w] = FALSE]
@@ -179,6 +189,7 @@ NextNoStutter ==
   \/ (\E w \in Workers, bg \in BOOLEAN, rp \in PermLevels : SpawnFromRoot(w, bg, rp))
   \/ (\E p \in Workers, c \in Workers, bg \in BOOLEAN, rp \in PermLevels : SpawnNested(p, c, bg, rp))
   \/ (\E w \in Workers : PromoteToBackground(w))
+  \/ (\E w \in Workers : ExchangeWithParent(w))
   \/ (\E w \in Workers : EnterWrapUp(w))
   \/ (\E w \in Workers : SettleWrapUp(w))
   \/ (\E w \in Workers : CompleteWorker(w))
@@ -262,6 +273,12 @@ ForegroundPromotionKeepsWorkerRunning ==
 
 NoSpawnAfterShutdown ==
   [][shutdownRequested => invocationsLeft' = invocationsLeft]_vars
+
+ReplyKeepsAssignment ==
+  [][\A w \in Workers :
+      (state[w] = "waiting_parent" /\ state'[w] = "running_bg")
+        => (activeRuns'[w] = 1 /\ invocationsLeft' = invocationsLeft
+            /\ perm'[w] = perm[w] /\ depth'[w] = depth[w])]_vars
 
 ShutdownDrainsFgAndBg ==
   shutdownRequested ~> (ActiveWorkers = {})

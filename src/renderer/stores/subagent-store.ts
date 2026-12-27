@@ -1,8 +1,8 @@
-import type {
-  SubagentEventRecord,
-  SubagentRunRecord,
-  SubagentRunState,
-  ToolPermissionData
+import {
+  isActiveSubagentState as isRunActive,
+  type SubagentEventRecord,
+  type SubagentRunRecord,
+  type ToolPermissionData
 } from '@mico/protocol'
 import { getDesktopApi, useIpcEvent } from '@renderer/api'
 import type {
@@ -71,6 +71,8 @@ type SubagentSessionSummary = {
   readonly runningCount: number
   readonly wrappingUpCount: number
   readonly waitingApprovalCount: number
+  readonly waitingParentCount: number
+  readonly firstWaitingParentRunId: string | null
   readonly failedOrPartialCount: number
   readonly waitingMergeCount: number
   readonly mergeConflictCount: number
@@ -104,6 +106,8 @@ const EMPTY_SUBAGENT_SUMMARY: SubagentSessionSummary = Object.freeze({
   runningCount: 0,
   wrappingUpCount: 0,
   waitingApprovalCount: 0,
+  waitingParentCount: 0,
+  firstWaitingParentRunId: null,
   failedOrPartialCount: 0,
   waitingMergeCount: 0,
   mergeConflictCount: 0,
@@ -195,27 +199,20 @@ function isRunWaitingMerge(run: SubagentRunRecord): boolean {
   return run.worktree?.state === 'ready_for_merge' || run.worktree?.state === 'conflict'
 }
 
-function isRunActive(state: SubagentRunState): boolean {
-  return (
-    state === 'queued' ||
-    state === 'running' ||
-    state === 'waiting_approval' ||
-    state === 'wrapping_up'
-  )
-}
-
 function getRunTriagePriority(run: SubagentRunRecord): number {
   if (run.state === 'waiting_approval') return 0
-  if (run.state === 'running' || run.state === 'wrapping_up' || run.state === 'queued') return 1
-  if (isRunWaitingMerge(run)) return 2
-  if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 3
-  return 4
+  if (run.state === 'waiting_parent') return 1
+  if (isRunActive(run.state)) return 2
+  if (isRunWaitingMerge(run)) return 3
+  if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 4
+  return 5
 }
 
 function getRunAttentionTier(run: SubagentRunRecord): number | null {
   if (run.state === 'waiting_approval') return 0
-  if (isRunWaitingMerge(run)) return 1
-  if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 2
+  if (run.state === 'waiting_parent') return 1
+  if (isRunWaitingMerge(run)) return 2
+  if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 3
   return null
 }
 
@@ -228,6 +225,8 @@ function computeSessionSummary(
   let runningCount = 0
   let wrappingUpCount = 0
   let waitingApprovalCount = 0
+  let waitingParentCount = 0
+  let firstWaitingParentRun: SubagentRunRecord | null = null
   let failedOrPartialCount = 0
   let waitingMergeCount = 0
   let mergeConflictCount = 0
@@ -253,6 +252,11 @@ function computeSessionSummary(
       wrappingUpCount += 1
     } else if (run.state === 'waiting_approval') {
       waitingApprovalCount += 1
+    } else if (run.state === 'waiting_parent') {
+      waitingParentCount += 1
+      if (!firstWaitingParentRun || compareRecency(run, firstWaitingParentRun) < 0) {
+        firstWaitingParentRun = run
+      }
     } else if (
       run.state === 'partial_budget' ||
       run.state === 'failed' ||
@@ -276,10 +280,8 @@ function computeSessionSummary(
       if (
         tier < firstAttentionTier ||
         (tier === firstAttentionTier &&
-          firstAttentionRun !== null &&
-          (run.updatedAt > firstAttentionRun.updatedAt ||
-            (run.updatedAt === firstAttentionRun.updatedAt &&
-              run.runId.localeCompare(firstAttentionRun.runId) < 0)))
+          firstAttentionRun &&
+          compareRecency(run, firstAttentionRun) < 0)
       ) {
         firstAttentionTier = tier
         firstAttentionRun = run
@@ -294,6 +296,8 @@ function computeSessionSummary(
     runningCount,
     wrappingUpCount,
     waitingApprovalCount,
+    waitingParentCount,
+    firstWaitingParentRunId: firstWaitingParentRun?.runId ?? null,
     failedOrPartialCount,
     waitingMergeCount,
     mergeConflictCount,
@@ -312,6 +316,8 @@ function areSummariesEqual(left: SubagentSessionSummary, right: SubagentSessionS
     left.runningCount === right.runningCount &&
     left.wrappingUpCount === right.wrappingUpCount &&
     left.waitingApprovalCount === right.waitingApprovalCount &&
+    left.waitingParentCount === right.waitingParentCount &&
+    left.firstWaitingParentRunId === right.firstWaitingParentRunId &&
     left.failedOrPartialCount === right.failedOrPartialCount &&
     left.waitingMergeCount === right.waitingMergeCount &&
     left.mergeConflictCount === right.mergeConflictCount &&
@@ -322,14 +328,15 @@ function areSummariesEqual(left: SubagentSessionSummary, right: SubagentSessionS
   )
 }
 
+function compareRecency(left: SubagentRunRecord, right: SubagentRunRecord): number {
+  return right.updatedAt - left.updatedAt || left.runId.localeCompare(right.runId)
+}
+
 function compareTreeNodes(left: SubagentTreeNode, right: SubagentTreeNode): number {
   if (left.effectivePriority !== right.effectivePriority) {
     return left.effectivePriority - right.effectivePriority
   }
-  if (left.run.updatedAt !== right.run.updatedAt) {
-    return right.run.updatedAt - left.run.updatedAt
-  }
-  return left.run.runId.localeCompare(right.run.runId)
+  return compareRecency(left.run, right.run)
 }
 
 function buildSessionTree(
@@ -682,7 +689,7 @@ function syncRunDetail(
     Object.freeze({
       ...detail,
       run,
-      thinking: active && detail.thinking,
+      thinking: (run.state === 'running' || run.state === 'wrapping_up') && detail.thinking,
       deltas: active ? detail.deltas : EMPTY_DELTAS,
       worktreeDiff: invalidate ? null : detail.worktreeDiff,
       worktreeDiffLoading: !invalidate && detail.worktreeDiffLoading,
@@ -864,6 +871,15 @@ function loadSessionSubagents(sessionId: string): Promise<readonly SubagentRunRe
           nextMap.set(id, current)
       }
       commitSessionRuns(sessionId, nextMap, changedRunIds)
+      // A reloaded window can miss the original question. Fetch only blocked workers
+      // and reuse the normal checkpoint request if the inspector is already open.
+      for (const run of nextMap.values()) {
+        if (run.state !== 'waiting_parent') continue
+        const previous = previousMap?.get(run.runId)
+        void hydrateSubagentDetail(sessionId, run.runId, {
+          force: previous?.state !== run.state || previous.updatedAt !== run.updatedAt
+        })
+      }
       return [...nextMap.values()]
     })
     .finally(() => {

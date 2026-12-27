@@ -70,6 +70,8 @@ function formatSubagentStateLabel(
       return 'Running'
     case 'waiting_approval':
       return 'Waiting approval'
+    case 'waiting_parent':
+      return 'Waiting for reply'
     case 'wrapping_up':
       return 'Wrapping up'
     case 'partial_budget':
@@ -147,6 +149,7 @@ function formatCompactTokens(tokens: number): string {
 function isRunNeedsAttention(run: SubagentRunRecord): boolean {
   return (
     run.state === 'waiting_approval' ||
+    run.state === 'waiting_parent' ||
     isRunWaitingMerge(run) ||
     run.state === 'partial_budget' ||
     run.state === 'failed' ||
@@ -630,6 +633,7 @@ function useAgentsTab({
     summary.queuedCount +
     summary.runningCount +
     summary.wrappingUpCount +
+    summary.waitingParentCount +
     summary.waitingApprovalCount
   const attentionCount = allFlatItems.filter(({ run }) => isRunNeedsAttention(run)).length
 
