@@ -82,6 +82,14 @@ function WorkspaceDockHeader({
     contextBudgetPct >= CONTEXT_BUDGET_BADGE_THRESHOLD &&
     stripWidth >= items.length * 30 + 30
   const compact = isIconOnlyTabs || hidden.length > 0
+  const expandLabel =
+    resolvedActiveTab === 'agents'
+      ? expanded
+        ? 'Restore side-by-side chat'
+        : 'Expand agent chat'
+      : expanded
+        ? 'Restore workspace panel width'
+        : 'Expand workspace panel'
   const list = React.useRef<HTMLDivElement>(null)
   return (
     <EnsureTooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
@@ -187,9 +195,9 @@ function WorkspaceDockHeader({
                 )
               }
               ink={false}
-              label={expanded ? 'Restore workspace panel width' : 'Expand workspace panel'}
+              label={expandLabel}
               size="icon-sm"
-              tooltip={expanded ? 'Restore panel width' : 'Expand panel'}
+              tooltip={expandLabel}
               tooltipSide="bottom"
               type="button"
               onClick={onToggleExpand}

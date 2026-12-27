@@ -9,6 +9,7 @@ import { extractLatestTaskProgress } from './workspace-dock/plan-tab'
 import { WorkspaceDock, type WorkspaceDockTab } from './workspace-dock/workspace-dock'
 
 interface SubscribedWorkspaceDockProps {
+  agentChat?: { expanded: boolean; toggle: () => void }
   source: ConversationTranscriptSource | null
   sessionId: string
   projectId: string | null
@@ -33,6 +34,7 @@ interface SubscribedWorkspaceDockProps {
 }
 
 function SubscribedWorkspaceDock({
+  agentChat,
   source,
   sessionId,
   projectId,
@@ -69,6 +71,7 @@ function SubscribedWorkspaceDock({
   return (
     <WorkspaceDock
       activeTab={activeTab}
+      agentChat={agentChat}
       availableWidth={availableWidth}
       blockerCount={blockerCount}
       canCompact={canCompact && messages.length > 0}

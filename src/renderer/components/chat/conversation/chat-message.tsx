@@ -48,6 +48,7 @@ function MessageText({
 
 type ChatMessageProps = {
   message: MicoUIMessage
+  label?: string
   sessionId?: string
   isStreaming: boolean
   feedback?: React.ReactNode
@@ -94,6 +95,7 @@ function UserMessageText({ text }: { text: string }): React.JSX.Element {
 
 function ChatMessageComponent({
   message,
+  label,
   sessionId,
   isStreaming,
   feedback,
@@ -197,6 +199,7 @@ function ChatMessageComponent({
   return (
     <Message align={isUser ? 'end' : 'start'}>
       <MessageContent className={isUser ? 'gap-1.5' : 'gap-2.5'}>
+        {label && <span className="text-xs font-medium text-text-secondary">{label}</span>}
         {documents.length > 0 ? (
           <AttachmentGroup aria-label="Attached documents">
             {documents.map(({ name, size }, index) => (

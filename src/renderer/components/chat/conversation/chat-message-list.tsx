@@ -44,7 +44,8 @@ type ChatMessageListProps = {
   errorMessage?: string
   failureCode?: TurnFailureCode
   isThinkingEnabled?: boolean
-  messages: readonly MicoUIMessage[]
+  messages: readonly (MicoUIMessage & { label?: string })[]
+  pendingLabel?: string
   isResponding: boolean
   onInspectContext?: () => void
   onOpenAgent?: (runId: string) => void
@@ -208,6 +209,7 @@ function ChatMessageList({
   failureCode,
   isThinkingEnabled = true,
   messages,
+  pendingLabel = isThinkingEnabled ? undefined : 'Working',
   isResponding,
   onInspectContext,
   onOpenAgent,
@@ -226,7 +228,6 @@ function ChatMessageList({
     <ChatFailure message={errorMessage} failureCode={failureCode} onRetry={onRetry} />
   ) : null
   const showPendingActivity = isResponding && !latestAssistant && !feedback
-  const pendingLabel = isThinkingEnabled ? undefined : 'Working'
   const [autoScrollHold, setAutoScrollHold] = React.useState(isResponding)
 
   // Hold autoScroll through the final two animation frames after streaming ends so
@@ -289,6 +290,7 @@ function ChatMessageList({
                   >
                     <ChatMessage
                       message={message}
+                      label={message.label}
                       sessionId={conversationId}
                       showActions={isLatestAssistant}
                       feedback={isLatestAssistant ? feedback : null}

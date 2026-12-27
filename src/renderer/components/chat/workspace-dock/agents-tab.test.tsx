@@ -312,6 +312,71 @@ describe('AgentsTab', () => {
     expect(thought).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('user follows a worker when messages cross a checkpoint, then sees each exchange once in order', async () => {
+    let run = createRun({ runId: 'exchange' })
+    const { runId, sessionId } = run
+    const events = [
+      createEvent({
+        id: 'update',
+        runId,
+        kind: 'progress',
+        payload: { source: 'MessageParent' },
+        toolCallId: 'report-1',
+        message: 'Which branch?'
+      }),
+      createEvent({ id: 'send', runId, kind: 'message_sent', message: 'Use main.' }),
+      createEvent({
+        id: 'legacy-start',
+        runId,
+        kind: 'tool_call',
+        toolName: 'MessageParent',
+        toolCallId: 'report-2',
+        payload: { phase: 'start', step: 2 }
+      }),
+      createEvent({ id: 'legacy-update', runId, kind: 'progress', message: 'Which base?' }),
+      createEvent({ id: 'repeat', runId, kind: 'message_sent', message: 'Use main.' })
+    ]
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({
+          run,
+          events: run.state === 'running' ? [] : events,
+          hasHistory: true,
+          transcript:
+            run.state === 'running'
+              ? []
+              : [
+                  { kind: 'tool', toolCallId: 'report-1', text: 'MessageParent' },
+                  { kind: 'instruction', text: 'Use main.' },
+                  { kind: 'tool', toolCallId: 'report-2', text: 'MessageParent' },
+                  { kind: 'instruction', text: 'Use main.' },
+                  { kind: 'text', text: 'Finished.' }
+                ]
+        })
+      }
+    })
+    render(<AgentsTab dockWidth={680} sessionId={sessionId} />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    act(() => {
+      for (const event of events) applySubagentEvent({ type: 'subagent.event', sessionId, event })
+    })
+    expect(chat.getAllByText('To parent')).toHaveLength(2)
+    expect(chat.getByText('Which branch?')).toBeVisible()
+    expect(chat.getAllByText('Use main.')).toHaveLength(2)
+    run = { ...run, state: 'completed', updatedAt: 4000 }
+    act(() => applySubagentEvent({ type: 'subagent.upsert', sessionId, run }))
+    await chat.findByText('Finished.')
+    expect(chat.getAllByTestId('answer-content').map((item) => item.textContent)).toEqual([
+      run.task,
+      'Which branch?',
+      'Use main.',
+      'Which base?',
+      'Use main.',
+      'Finished.'
+    ])
+  })
+
   it('user watches a resumed worker when a tool fails, then only the current status appears', async () => {
     const run = createRun({
       runId: 'tool-progress',

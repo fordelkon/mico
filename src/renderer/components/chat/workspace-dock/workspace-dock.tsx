@@ -42,6 +42,7 @@ interface WorkspaceDockCssStyle extends React.CSSProperties {
 }
 
 interface WorkspaceDockProps {
+  agentChat?: { expanded: boolean; toggle: () => void }
   sessionId: string
   projectId: string | null
   projectRootPath: string | null
@@ -75,6 +76,7 @@ interface ScopedSelectedFile {
 }
 
 function WorkspaceDock({
+  agentChat,
   sessionId,
   projectId,
   projectRootPath,
@@ -169,9 +171,10 @@ function WorkspaceDock({
 
   const platform = domPlatform ?? parseDesktopPlatform(getDesktopApi()?.windowControls?.platform)
   const isWin32 = platform === 'win32'
+  const panelWidth = agentChat?.expanded ? availableWidth || window.innerWidth : effectiveWidth
   const effectiveTabStripWidth = isNarrowViewport
     ? Math.min(576, (availableWidth ?? window.innerWidth) * 0.94)
-    : effectiveWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
+    : panelWidth - (isWin32 ? WIN32_HEADER_SAFE_RIGHT_PX : 0)
   // Reserve padding, the action gap and the fixed expand/close controls.
   const stripWidth = effectiveTabStripWidth - (isNarrowViewport ? 56 : isWin32 ? 78 : 88)
   const compactTabsThreshold = !projectId
@@ -316,7 +319,7 @@ function WorkspaceDock({
         blockerCount={blockerCount}
         contextBudgetPct={contextBudgetPct}
         editedCount={fileActivity.editedFiles.length}
-        expanded={expanded}
+        expanded={agentChat?.expanded ?? expanded}
         getTabId={getTabId}
         isIconOnlyTabs={isIconOnlyTabs}
         isNarrowViewport={isNarrowViewport}
@@ -331,7 +334,7 @@ function WorkspaceDock({
         onRegisterTabRef={handleRegisterTabRef}
         onTabChange={onTabChange}
         onTabListKeyDown={handleTabListKeyDown}
-        onToggleExpand={handleToggleExpand}
+        onToggleExpand={agentChat?.toggle ?? handleToggleExpand}
       />
 
       <div
@@ -393,9 +396,10 @@ function WorkspaceDock({
         {resolvedActiveTab === 'agents' ? (
           <AgentsTab
             active={open && resolvedActiveTab === 'agents'}
-            dockWidth={isNarrowViewport ? undefined : effectiveWidth}
+            dockWidth={isNarrowViewport ? undefined : panelWidth}
             isResponding={isResponding}
             sessionId={sessionId}
+            onMainChat={onClose}
             onRespondApproval={onRespondApproval}
           />
         ) : resolvedActiveTab === 'plan' ? (
@@ -428,7 +432,7 @@ function WorkspaceDock({
     if (!open) return null
 
     const asideStyle: WorkspaceDockCssStyle = {
-      '--workspace-dock-width': `${effectiveWidth}px`
+      '--workspace-dock-width': agentChat?.expanded ? '100%' : `${effectiveWidth}px`
     }
 
     return (
@@ -443,6 +447,7 @@ function WorkspaceDock({
       >
         <div
           aria-label="Resize workspace panel"
+          hidden={agentChat?.expanded}
           aria-orientation="vertical"
           aria-valuemax={maxAllowedWidth}
           aria-valuemin={MIN_WORKSPACE_DOCK_WIDTH}

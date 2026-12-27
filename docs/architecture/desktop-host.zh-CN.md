@@ -122,6 +122,8 @@ flowchart LR
 
 [切换对话](../../src/renderer/components/chat/chat-main.tsx)时预加载该会话已持久化的子运行，标题徽标和状态栏无需等待打开面板即可更新。右侧 [Agents 面板](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx)读取[会话独立的子代理树](../../src/renderer/stores/subagent-store.ts)，支持 **All**、**Active** 和 **Needs attention** 筛选。[Chat](../../src/renderer/components/chat/workspace-dock/agents-inspector-pane.tsx) 汇集实时输出、审批、时间线和报告。活动运行提供 **Steer**、**Force Wrap-Up** 与 **Cancel**。保留历史的已停止子代理可接收 **Resume** 请求。[Changes](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx) 展示分配的路径、文件差异和冲突。检查后再选择 **Merge worktree** 或确认 **Discard**。
 
+子代理聊天与主聊天共用消息列表和输入框样式。**Instruction** 和 **To parent** 标明消息方向。每个子代理的草稿分别保存在内存中。桌面端选择 **Expand agent chat** 可在主区域查看子代理对话，选择 **Restore side-by-side chat** 可恢复双栏。用 **Parent** 查看上级子代理，用 **Main chat** 返回主对话。
+
 空间不足时，标题栏优先保留当前面板与需要关注的子代理入口。分派卡片按状态汇总数量，有数据时显示每个子代理正在使用的工具和活动耗时。**Report** 可就地展开 Markdown 报告，**Inspect** 打开子代理的 **Chat**，显示指令、工具活动和回复。实时 **Thinking** 状态不携带推理文本。模型完成输出并过滤私密内容后，对话中可显示公开的思考摘要。
 
 模型开始输出前遇到暂时性网络错误时，子代理按桌面端网络设置重试。列表加载失败时可在面板内重试。**Resume** 在后台恢复任务。应用重启后，请启用委派并在主对话中发送一条消息，重新连接协调器后即可恢复已有历史的子代理。

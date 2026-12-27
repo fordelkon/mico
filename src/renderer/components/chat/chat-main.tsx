@@ -43,6 +43,29 @@ type ChatMainProps = {
   compactions: ChatCompactionsStore
 }
 
+// Pause keyboard shortcuts and effects in the parent while keeping its scroll
+// position and draft mounted when an agent takes over the chat area.
+function MainChatColumn({
+  hidden,
+  docked,
+  children
+}: {
+  hidden: boolean
+  docked: boolean
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <React.Activity mode={hidden ? 'hidden' : 'visible'}>
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        style={docked ? { minWidth: `min(${MIN_CHAT_COLUMN_WIDTH}px, 100%)` } : undefined}
+      >
+        {children}
+      </div>
+    </React.Activity>
+  )
+}
+
 function ChatMain({
   onConfigureProvider,
   loadingTitle,
@@ -262,6 +285,10 @@ function ChatMain({
 
   const isConversationOpen = Boolean(session.activeConversation)
   const showDesktopDock = Boolean(hasWorkspaceDock && workspaceDockOpen && !isNarrowViewport)
+  const [expandedAgentChat, setExpandedAgentChat] = React.useState<string | null>(null)
+  const agentChatOpen = showDesktopDock && workspaceDockTab === 'agents'
+  const agentChatExpanded = agentChatOpen && expandedAgentChat === branchKey
+  if (expandedAgentChat && !agentChatExpanded) setExpandedAgentChat(null)
   const canCompact = Boolean(handleCompact && !isActiveResponse && !isCompacting)
   const handleInspectContext = React.useCallback((): void => {
     openWorkspaceDock('context')
@@ -302,10 +329,7 @@ function ChatMain({
         }
       }}
     >
-      <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        style={showDesktopDock ? { minWidth: `min(${MIN_CHAT_COLUMN_WIDTH}px, 100%)` } : undefined}
-      >
+      <MainChatColumn hidden={agentChatExpanded} docked={showDesktopDock}>
         {session.activationError && (
           <div className="mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] px-4 pt-3 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6">
             <Alert
@@ -427,12 +451,20 @@ function ChatMain({
         {isConversationOpen || contextReport ? null : (
           <div aria-hidden="true" className="min-h-0 flex-[1.3_1_0%]" />
         )}
-      </div>
+      </MainChatColumn>
 
       {hasWorkspaceDock && (
         <SubscribedWorkspaceDock
           key={branchKey}
           activeTab={workspaceDockTab}
+          agentChat={
+            agentChatOpen
+              ? {
+                  expanded: agentChatExpanded,
+                  toggle: () => setExpandedAgentChat(agentChatExpanded ? null : branchKey)
+                }
+              : undefined
+          }
           availableWidth={availableWidth}
           canCompact={canCompact}
           contextMeasurement={responses.contextMeasurement}

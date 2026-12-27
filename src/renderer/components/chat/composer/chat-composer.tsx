@@ -8,7 +8,7 @@ import {
   type SessionExecutionModes,
   type ThinkingSelection
 } from '@mico/protocol'
-import { Alert, Button, Paper } from '@mico/ui'
+import { Alert, Button } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
@@ -20,6 +20,7 @@ import { ComposerCompletionPopover } from './composer-completion-popover'
 import { insertTextareaText } from './composer-edit-commands'
 import { ComposerInputField } from './composer-input-field'
 import { handleComposerKeyDown } from './composer-keydown'
+import { ComposerSurface } from './composer-surface'
 import {
   ComposerDraftAlerts,
   ComposerFooterToolbar,
@@ -32,8 +33,7 @@ import { PromptInputs } from './prompt-inputs'
 import { promptVariables } from './prompt-template'
 import { useComposerModelSelection } from './use-composer-model-selection'
 import { type ComposerMenuItem, useComposerSkills } from './use-composer-skills'
-import { INTERACTIVE_TARGET_SELECTOR, useComposerTextarea } from './use-composer-textarea'
-import './chat-composer.css'
+import { useComposerTextarea } from './use-composer-textarea'
 
 type ChatComposerMode = 'disabled' | 'send' | 'stop'
 type FollowUpAction = (text: string, onRecovered?: () => void) => Promise<boolean>
@@ -362,25 +362,7 @@ function ChatComposer({
             the menu.
           </Alert>
         )}
-        <Paper
-          ref={surfaceRef}
-          stock="paper"
-          shadow="paper"
-          ink={true}
-          radius={20}
-          seed="chat-composer"
-          data-input-focused={isFocused ? 'true' : undefined}
-          className="chat-composer__surface relative flex w-full flex-col gap-2 rounded-(--radius-composer) bg-chat-composer p-3 before:hidden sm:p-3.5"
-          onClick={(event) => {
-            const target = event.target
-            if (
-              target instanceof Element &&
-              !target.closest(INTERACTIVE_TARGET_SELECTOR) &&
-              !window.getSelection()?.toString()
-            )
-              textareaRef.current?.focus()
-          }}
-        >
+        <ComposerSurface ref={surfaceRef} focused={isFocused} textareaRef={textareaRef}>
           <ComposerCompletionPopover
             open={showCompletions}
             anchorRef={surfaceRef}
@@ -509,7 +491,7 @@ function ChatComposer({
               Sending message
             </span>
           ) : null}
-        </Paper>
+        </ComposerSurface>
       </div>
       {pendingPrompt ? (
         <PromptInputs

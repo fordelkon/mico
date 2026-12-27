@@ -30,6 +30,22 @@ type ComposerKeyDownContext = {
   onSubmitFollowUp: (intent: 'queue' | 'steer') => void
 }
 
+function isComposerImeKey(nativeEvent: KeyboardEvent): boolean {
+  return nativeEvent.isComposing || nativeEvent.keyCode === 229 || nativeEvent.key === 'Process'
+}
+
+function isComposerSendKey(
+  event: React.KeyboardEvent<HTMLTextAreaElement>,
+  sendKey: ComposerKeyDownContext['sendKey']
+): boolean {
+  return (
+    event.key === 'Enter' &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (sendKey === 'enter' ? !event.metaKey && !event.ctrlKey : event.metaKey || event.ctrlKey)
+  )
+}
+
 function handleComposerKeyDown(
   event: React.KeyboardEvent<HTMLTextAreaElement>,
   context: ComposerKeyDownContext
@@ -38,12 +54,7 @@ function handleComposerKeyDown(
   // IME confirmation arrives as a composition event (isComposing, keyCode
   // 229, or key "Process"); selection and sending must wait for the composed
   // text instead of treating the confirming keystroke as a command.
-  if (
-    context.isComposing ||
-    nativeEvent.isComposing ||
-    nativeEvent.keyCode === 229 ||
-    nativeEvent.key === 'Process'
-  ) {
+  if (context.isComposing || isComposerImeKey(nativeEvent)) {
     return
   }
 
@@ -125,8 +136,7 @@ function handleComposerKeyDown(
     }
   }
 
-  const modifiedEnter =
-    event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+  const modifiedEnter = isComposerSendKey(event, 'modified')
   if (
     context.showFollowUps &&
     modifiedEnter &&
@@ -139,9 +149,8 @@ function handleComposerKeyDown(
 
   // Never send an incomplete command or skill from the completion menu.
   if (
-    (context.sendKey === 'enter'
-      ? event.key === 'Enter' && isPlainKey
-      : modifiedEnter && (!context.showCompletions || exactCommand)) &&
+    isComposerSendKey(event, context.sendKey) &&
+    (!context.showCompletions || exactCommand) &&
     (context.mode === 'send' || context.contextDuringReply) &&
     !context.isSending &&
     context.canSubmitDraft
@@ -151,4 +160,4 @@ function handleComposerKeyDown(
   }
 }
 
-export { type ComposerKeyDownContext, handleComposerKeyDown }
+export { type ComposerKeyDownContext, handleComposerKeyDown, isComposerImeKey, isComposerSendKey }

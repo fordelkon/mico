@@ -16,23 +16,27 @@ import type { ChatAPI } from '@shared/ipc/contracts'
 import type { AgentsMergeWorktreeResponse } from '@shared/ipc/schemas/agents'
 import {
   ArrowLeftIcon,
+  ArrowUpIcon,
   BotIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   FileTextIcon,
   GitBranchIcon,
-  SendHorizontalIcon,
+  MessagesSquareIcon,
   ShieldIcon,
+  SignpostIcon,
   SquareIcon,
   WrapTextIcon
 } from 'lucide-react'
 import * as React from 'react'
 import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
-import { useTraceScroll } from '../conversation/tools/use-trace-scroll'
+import { isComposerImeKey, isComposerSendKey } from '../composer/composer-keydown'
+import { ComposerSurface } from '../composer/composer-surface'
+import { useChatComposerDraft } from '../composer/draft/composer-drafts'
 import { formatElapsedDuration, formatSubagentSteps } from '../subagent-steps'
 import { AgentsApprovalStrip } from './agents-approval-strip'
-import { AgentsConversation } from './agents-conversation'
+import { agentExchanges, AgentsConversation } from './agents-conversation'
 import { AgentsWorktreeDiff } from './agents-worktree-diff'
 import {
   type AgentsActionFeedback,
@@ -107,8 +111,7 @@ interface ArtifactPreviewState {
 }
 
 interface AgentsInspectorPaneProps {
-  readonly composerText: string
-  readonly onComposerChange: (text: string) => void
+  readonly onMainChat?: () => void
   readonly sessionId: string
   readonly run: SubagentRunRecord | null
   readonly parentRun: SubagentRunRecord | null
@@ -139,8 +142,7 @@ interface AgentsInspectorPaneProps {
 }
 
 function AgentsInspectorPane({
-  composerText,
-  onComposerChange,
+  onMainChat,
   sessionId,
   run,
   parentRun,
@@ -170,10 +172,13 @@ function AgentsInspectorPane({
   onDiscardWorktree
 }: AgentsInspectorPaneProps): React.JSX.Element {
   const { sendKey } = useReadingPreferences()
-  const { contentRef, viewportRef, onScroll } = useTraceScroll(
-    Boolean(run && isRunActive(run.state) && activeSubTab === 'activity'),
-    run?.summary
+  const [{ text: composerText }, draft] = useChatComposerDraft(
+    `agent:${JSON.stringify([sessionId, run?.runId])}`
   )
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+  const scrollToEndRef = React.useRef<(() => void) | null>(null)
+  const exchanges = React.useMemo(() => agentExchanges(detail?.events ?? []), [detail?.events])
+  const [timelineOpen, setTimelineOpen] = React.useState<boolean>()
   const [artifactState, setArtifactState] = React.useState<ArtifactPreviewState>({
     handle: null,
     status: 'idle',
@@ -217,7 +222,9 @@ function AgentsInspectorPane({
 
   const deltas = detail?.deltas
   const liveTerminalText = [deltas?.stdout, deltas?.stderr].filter(Boolean).join('\n')
-  const events = detail?.events ?? []
+  const events = exchanges.milestones
+  const showTimeline =
+    timelineOpen ?? (!detail?.transcript?.length && !exchanges.messages.size && !deltas?.text)
 
   const activeArtifactState =
     artifactState.handle === (run.artifactHandle ?? null) ? artifactState : null
@@ -225,16 +232,18 @@ function AgentsInspectorPane({
   const submitComposer = async (): Promise<void> => {
     const trimmed = composerText.trim()
     if (!trimmed || composerDisabled) return
+    const acknowledge = draft.captureAcknowledge()
     const ok = await onMessage(trimmed, active ? 'steer' : 'resume')
     if (ok) {
-      onComposerChange('')
+      acknowledge()
+      scrollToEndRef.current?.()
     }
   }
 
   const headline = run.title?.trim() || run.task.trim() || run.workerId
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-primary">
+    <div className="paper-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 space-y-2 border-b border-border-hairline px-3 py-2.5">
         <div className="flex items-center gap-1.5">
           {showBackButton ? (
@@ -287,6 +296,12 @@ function AgentsInspectorPane({
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+          {onMainChat && (
+            <Button type="button" size="xs" variant="ghost" ink={false} onClick={onMainChat}>
+              <MessagesSquareIcon aria-hidden="true" className="size-3" />
+              Main chat
+            </Button>
+          )}
           <span>{formatRoleLabel(run.role)}</span>
           <Badge ink={false} size="sm" variant={getStateBadgeVariant(run.state)}>
             {formatSubagentStateLabel(run.state, run.worktree?.state)}
@@ -425,13 +440,14 @@ function AgentsInspectorPane({
           onRefresh={onRefreshWorktreeDiff}
         />
       ) : (
-        <div
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 text-xs"
-          ref={viewportRef}
-          onScroll={onScroll}
+        <AgentsConversation
+          run={run}
+          detail={detail}
+          active={active}
+          exchanges={exchanges}
+          scrollToEndRef={scrollToEndRef}
         >
-          <div ref={contentRef} className="space-y-4">
-            <AgentsConversation run={run} detail={detail} active={active} />
+          <div className="space-y-4 text-xs">
             {run.forkFallbackReason ? (
               <p className="text-[11px] text-text-tertiary">
                 Context mode: {run.effectiveContextMode ?? run.contextMode} (fork fallback:{' '}
@@ -557,13 +573,17 @@ function AgentsInspectorPane({
             <details
               aria-label="Agent timeline"
               className="space-y-1.5 border-t border-border-hairline pt-2"
-              open={!detail?.transcript?.length}
+              open={showTimeline}
+              onToggle={(event) => {
+                if (event.currentTarget.open !== showTimeline)
+                  setTimelineOpen(event.currentTarget.open)
+              }}
             >
               <summary className="cursor-pointer font-medium text-text-secondary">
                 Timeline · {events.length}
               </summary>
 
-              {events.length === 0 ? (
+              {!showTimeline ? null : events.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border-hairline px-3 py-4 text-center text-[11px] text-text-tertiary">
                   {detail?.loading ? 'Loading milestones…' : 'No milestones recorded yet.'}
                 </p>
@@ -602,11 +622,11 @@ function AgentsInspectorPane({
               )}
             </details>
           </div>
-        </div>
+        </AgentsConversation>
       )}
 
       <form
-        className="shrink-0 border-t border-border-hairline bg-surface-primary p-2.5"
+        className="chat-composer mx-auto w-full max-w-[calc(var(--chat-column-max-width,48rem)+2rem)] shrink-0 px-4 pt-3 pb-5 sm:max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] sm:px-6"
         onSubmit={(event) => {
           event.preventDefault()
           void submitComposer()
@@ -617,10 +637,11 @@ function AgentsInspectorPane({
             {resumeUnavailableReason}
           </p>
         ) : null}
-        <div className="flex items-end gap-2">
+        <ComposerSurface textareaRef={textareaRef}>
           <Textarea
+            ref={textareaRef}
             aria-label={active ? 'Steer agent' : 'Resume agent with follow-up'}
-            className="max-h-28 min-h-9 min-w-0 flex-1 resize-none rounded-lg text-[13px] leading-relaxed md:text-[13px]"
+            className="min-h-10 max-h-[min(30vh,20rem)] min-w-0 resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
             disabled={composerDisabled}
             ink={false}
             placeholder={
@@ -636,33 +657,30 @@ function AgentsInspectorPane({
             }
             rows={1}
             value={composerText}
-            onChange={(event) => onComposerChange(event.target.value)}
+            onChange={(event) => draft.observe(event.target.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.defaultPrevented) return
-              if (
-                event.key === 'Enter' &&
-                (sendKey === 'enter'
-                  ? !event.ctrlKey && !event.metaKey
-                  : event.metaKey || event.ctrlKey) &&
-                !event.shiftKey &&
-                !event.altKey
-              ) {
+              if (isComposerImeKey(event.nativeEvent) || event.defaultPrevented) return
+              if (isComposerSendKey(event, sendKey)) {
                 event.preventDefault()
-                void submitComposer()
+                if (!event.repeat) void submitComposer()
               }
             }}
           />
           <Button
+            className="self-end rounded-full"
             disabled={composerDisabled || !composerText.trim()}
-            ink={false}
             size="sm"
             type="submit"
-            variant="default"
+            variant={active ? 'secondary' : 'default'}
           >
-            <SendHorizontalIcon aria-hidden="true" className="size-3.5" />
+            {active ? (
+              <SignpostIcon aria-hidden="true" className="size-3.5" />
+            ) : (
+              <ArrowUpIcon aria-hidden="true" className="size-3.5" />
+            )}
             <span>{active ? 'Steer' : 'Resume'}</span>
           </Button>
-        </div>
+        </ComposerSurface>
       </form>
     </div>
   )

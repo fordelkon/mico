@@ -1514,6 +1514,21 @@ describe('ChatMain', () => {
       'aria-selected',
       'true'
     )
+
+    const agentInput = within(dock).getByRole('textbox', { name: 'Steer agent' })
+    await user.type(agentInput, 'Check the login route')
+    await user.click(within(dock).getByRole('button', { name: 'Expand agent chat' }))
+    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument()
+    expect(within(dock).getByLabelText('Messages')).toBeVisible()
+    expect(within(dock).getByRole('textbox', { name: 'Steer agent' })).toHaveValue(
+      'Check the login route'
+    )
+    await user.click(within(dock).getByRole('button', { name: 'Main chat' }))
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeVisible()
+    await user.click(within(transcript).getByRole('button', { name: 'Inspect' }))
+    expect(await screen.findByRole('textbox', { name: 'Steer agent' })).toHaveValue(
+      'Check the login route'
+    )
   })
 
   it('user switches to a saved conversation when persisted subagents exist, then runs preload into header badge and status bar', async () => {
