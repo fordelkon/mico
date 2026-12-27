@@ -85,7 +85,7 @@ function TooltipTrigger({
 
 function TooltipContent({
   className,
-  sideOffset = 0,
+  sideOffset = 6,
   ink = true,
   seed,
   children,
@@ -115,14 +115,14 @@ function TooltipContent({
         {...scope}
         {...hostProps}
         className={cn(
-          'group/tooltip pointer-events-none relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1 text-[11px] font-medium text-background shadow-md ease-ui-out has-data-[slot=kbd]:pr-1.5 data-ink-ready:bg-transparent data-ink-ready:text-foreground data-ink-ready:shadow-none data-[side=bottom]:slide-in-from-top-1 data-[side=bottom]:slide-out-to-top-1 data-[side=left]:slide-in-from-right-1 data-[side=left]:slide-out-to-right-1 data-[side=right]:slide-in-from-left-1 data-[side=right]:slide-out-to-left-1 data-[side=top]:slide-in-from-bottom-1 data-[side=top]:slide-out-to-bottom-1 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-[state=delayed-open]:duration-125 data-[state=instant-open]:animate-none data-[state=instant-open]:duration-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-80 motion-reduce:animate-none',
+          'group/tooltip pointer-events-none relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1 text-[11px] font-medium text-background shadow-md ease-ui-out has-data-[slot=kbd]:pr-1.5 data-ink-ready:bg-transparent data-ink-ready:text-foreground data-ink-ready:shadow-ll-slip data-[side=bottom]:slide-in-from-top-1 data-[side=bottom]:slide-out-to-top-1 data-[side=left]:slide-in-from-right-1 data-[side=left]:slide-out-to-right-1 data-[side=right]:slide-in-from-left-1 data-[side=right]:slide-out-to-left-1 data-[side=top]:slide-in-from-bottom-1 data-[side=top]:slide-out-to-bottom-1 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-[state=delayed-open]:duration-125 data-[state=instant-open]:animate-none data-[state=instant-open]:duration-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-80 motion-reduce:animate-none',
           className
         )}
         {...props}
       >
         {node}
         {children}
-        <TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground group-data-ink-ready/tooltip:bg-(--ll-sticky-yellow) group-data-ink-ready/tooltip:fill-(--ll-sticky-yellow)" />
+        <TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground group-data-ink-ready/tooltip:hidden" />
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   )

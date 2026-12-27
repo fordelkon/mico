@@ -69,6 +69,7 @@ describe('RadioGroup', () => {
 
     expect(parchment).toHaveAttribute('data-slot', 'radio-card-item')
     expect(parchment).toHaveAttribute('data-ink-ready', '')
+    expect(parchment.className).toContain('data-ink-ready:data-[state=checked]:ring-0')
     expect(parchment.querySelector('svg[data-ink="card"]')).not.toBeNull()
     expect(parchment).toBeChecked()
     expect(forest).toBeDisabled()

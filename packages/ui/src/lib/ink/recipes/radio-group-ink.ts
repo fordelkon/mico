@@ -95,8 +95,8 @@ export const radioRecipe = defineRecipe<RadioParams>({
       }
       const dotR = clamp(R * 0.68, 2.6, 14)
       ink.part('fill', () =>
-        blobFill(ink, ellipsePoly(cx, cy, dotR, dotR, 20), 'marker', {
-          alpha: 0.88,
+        blobFill(ink, ellipsePoly(cx, cy, dotR, dotR, 20), 'ink-you', {
+          alpha: 0.96,
           mis: clamp(s * 0.07, 0.8, 2)
         })
       )
@@ -110,6 +110,7 @@ export const radioRecipe = defineRecipe<RadioParams>({
         id: revealId(ctx.seed, 'd'),
         lines: spiral,
         pen: fine ? 'ink.fine' : 'ink',
+        color: 'ink-inverse',
         box: { w, h },
         width: fine ? 0.9 : 1,
         revealWidth: Math.max(3, dotR * 0.9)

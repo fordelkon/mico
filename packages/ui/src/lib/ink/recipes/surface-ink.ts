@@ -1,5 +1,5 @@
 import { Ink, type InkResult } from '../builder'
-import { bandFill, blobFill, highlight, wash } from '../fills'
+import { bandFill, blobFill, highlight, solidFill, wash } from '../fills'
 import { pillPoly, roundRectPoly, seg } from '../geom'
 import type { PaintKey } from '../paint'
 import { clamp } from '../rng'
@@ -376,7 +376,10 @@ export const bubbleRecipe = defineRecipe<BubbleParams>({
                 ? { alpha: 0.96, inset: 0, shift: 0, wobble: 0.2, material: 'wash' }
                 : { alpha: 0.95, material: 'wash' }
             )
-          if (calm)
+          if (calm) {
+            if (variant === 'default') {
+              return solidFill(ink, body, color, { alpha: 0.96 })
+            }
             return wash(ink, body, color, {
               alpha: 0.6,
               inset: 0,
@@ -384,6 +387,7 @@ export const bubbleRecipe = defineRecipe<BubbleParams>({
               wobble: 0.2,
               material: 'wash'
             })
+          }
           const mis = clamp(h * 0.04, 1.4, 3)
           if (h < 30) return blobFill(ink, body, color, { alpha: f.alpha, mis })
           return bandFill(ink, body, color, {
@@ -424,13 +428,17 @@ export const bubbleRecipe = defineRecipe<BubbleParams>({
                 : { alpha: 0.95, inset: 0, material: pale }
             )
           } else if (color && calm) {
-            wash(ink, t.wedge, color, {
-              alpha: 0.6,
-              inset: 0,
-              shift: 0,
-              wobble: 0.15,
-              material: 'wash'
-            })
+            if (variant === 'default') {
+              solidFill(ink, t.wedge, color, { alpha: 0.96 })
+            } else {
+              wash(ink, t.wedge, color, {
+                alpha: 0.6,
+                inset: 0,
+                shift: 0,
+                wobble: 0.15,
+                material: 'wash'
+              })
+            }
           } else if (color) {
             blobFill(ink, t.wedge, color, { alpha: f.alpha, mis: 1 })
           } else if (variant === 'tinted') {

@@ -44,7 +44,7 @@ function readKnobs(el: Element): Knobs {
 const sameKnobs = (a: Knobs, b: Knobs) =>
   a.wobble === b.wobble && a.misreg === b.misreg && a.bleed === b.bleed && a.width === b.width
 
-const ATTRS = ['data-theme', 'data-density', 'data-motion', 'dir']
+const ATTRS = ['data-theme', 'data-density', 'data-motion', 'data-ink-tier', 'dir']
 
 export function InkProvider({
   enabled = true,
@@ -81,9 +81,9 @@ export function InkProvider({
       mo.observe(el.ownerDocument.documentElement, { attributes: true, attributeFilter: ATTRS })
       return () => mo.disconnect()
     },
-    // Re-sync computed CSS knobs when provider theme, density, or motion attributes change.
+    // Re-sync computed CSS knobs when provider theme, density, tier, or motion attributes change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [theme, densityProp, motion]
+    [theme, densityProp, tier, motion]
   )
 
   const density = densityProp ?? inheritedDensity
@@ -92,10 +92,11 @@ export function InkProvider({
   const scope = React.useMemo<InkScopeProps>(() => {
     const own: InkScopeProps = {}
     if (densityProp) own['data-density'] = densityProp
+    if (tier === 'hi') own['data-ink-tier'] = 'hi'
     if (motion === 'reduced') own['data-motion'] = 'reduced'
     if (theme) own['data-theme'] = theme
     return { ...outerScope, ...own }
-  }, [outerScope, densityProp, motion, theme])
+  }, [outerScope, densityProp, tier, motion, theme])
   const knobsPropKey = knobsProp ? stableStringify(knobsProp) : ''
   const knobs = React.useMemo(
     () => resolveKnobs(knobsProp ? { ...css, ...knobsProp } : css, density),
@@ -114,6 +115,7 @@ export function InkProvider({
         ref={scopeRef}
         data-ll-scope=""
         data-density={densityProp}
+        data-ink-tier={tier === 'hi' ? 'hi' : undefined}
         data-motion={motion === 'reduced' ? 'reduced' : undefined}
         data-theme={theme}
         style={wrapperStyle}

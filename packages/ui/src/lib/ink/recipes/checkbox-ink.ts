@@ -89,8 +89,9 @@ export const checkboxRecipe = defineRecipe<CheckboxParams>({
     }
 
     const markPen: PenName = disabled ? 'pencil' : s < 26 ? 'ink' : 'ink.brush'
-    const fillColor = disabled ? 'pencil-mark' : 'marker'
-    const fillAlpha = disabled ? 0.4 : 0.86
+    const markColor = disabled ? undefined : ('ink-inverse' as const)
+    const fillColor = disabled ? 'pencil-mark' : 'ink-you'
+    const fillAlpha = disabled ? 0.4 : 0.96
     const fill = (alpha: number) =>
       ink.part('fill', () => blobFill(ink, body, fillColor, { alpha, mis: clamp(s * 0.08, 1, 2) }))
 
@@ -125,11 +126,12 @@ export const checkboxRecipe = defineRecipe<CheckboxParams>({
         id: revealId(ctx.seed, 'c'),
         lines: checkLines(ink.next('check'), s * 0.12, -s * 0.1, s * 1.02),
         pen: markPen,
+        color: markColor,
         box: { w, h }
       })
     })
     ink.layer('indeterminate', () => {
-      fill(fillAlpha * 0.9)
+      fill(disabled ? 0.36 : 0.94)
       invalidMark()
       const y = h * 0.52
       reveal(ink, {
@@ -144,6 +146,7 @@ export const checkboxRecipe = defineRecipe<CheckboxParams>({
           }
         ],
         pen: disabled ? 'pencil' : 'ink',
+        color: markColor,
         box: { w, h },
         width: s < 20 ? 1.1 : 1.35
       })

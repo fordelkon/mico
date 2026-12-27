@@ -25,10 +25,19 @@
     border-radius: 6px;
     background: var(--surface-primary);
     box-shadow: var(--shadow-hairline);
-    will-change: transform, width, height;
+  }
+
+  .dark .ui-segmented__thumb,
+  [data-theme-scope][data-appearance="dark"] .ui-segmented__thumb {
+    box-shadow: var(--surface-chamfer), var(--shadow-hairline);
+  }
+
+  [data-theme-scope][data-appearance="light"] .ui-segmented__thumb {
+    box-shadow: var(--shadow-hairline);
   }
 
   .ui-segmented__thumb[data-animate="true"] {
+    will-change: transform, width, height;
     transition:
       transform 180ms var(--ll-ease-out),
       width 180ms var(--ll-ease-out),
@@ -37,7 +46,7 @@
 
   .ui-number {
     display: inline-flex;
-    height: 2rem;
+    height: var(--ll-hit, 2rem);
     min-width: 0;
     max-width: 100%;
     flex-shrink: 0;
@@ -53,8 +62,13 @@
       background-color 150ms var(--ll-ease-out);
   }
 
-  .dark .ui-number {
-    background: color-mix(in srgb, var(--surface-primary) 72%, var(--surface-tertiary));
+  .dark .ui-number,
+  [data-theme-scope][data-appearance="dark"] .ui-number {
+    background: color-mix(in oklab, var(--surface-primary) 72%, var(--surface-tertiary));
+  }
+
+  [data-theme-scope][data-appearance="light"] .ui-number {
+    background: var(--surface-primary);
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -65,17 +79,23 @@
 
   .ui-number:has(.ui-number__input:focus-visible) {
     border-color: var(--ring);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 26%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 32%, transparent);
   }
 
   .ui-number[data-invalid="true"] {
     border-color: var(--destructive);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 20%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 20%, transparent);
   }
 
-  .dark .ui-number[data-invalid="true"] {
-    border-color: color-mix(in srgb, var(--destructive) 75%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 36%, transparent);
+  .dark .ui-number[data-invalid="true"],
+  [data-theme-scope][data-appearance="dark"] .ui-number[data-invalid="true"] {
+    border-color: color-mix(in oklab, var(--destructive) 75%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 36%, transparent);
+  }
+
+  [data-theme-scope][data-appearance="light"] .ui-number[data-invalid="true"] {
+    border-color: var(--destructive);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 20%, transparent);
   }
 
   .ui-number[data-disabled="true"] {
@@ -92,7 +112,7 @@
     align-items: center;
     justify-content: center;
     border: 0;
-    background: color-mix(in srgb, var(--surface-well) 68%, transparent);
+    background: color-mix(in oklab, var(--surface-well) 68%, transparent);
     color: var(--text-secondary);
     cursor: pointer;
     user-select: none;
@@ -190,6 +210,7 @@
   }
 
   .ui-number__clear {
+    position: relative;
     display: inline-flex;
     width: 1.125rem;
     height: 1.125rem;
@@ -206,6 +227,12 @@
       background-color 140ms var(--ll-ease-out),
       color 140ms var(--ll-ease-out),
       transform 120ms var(--ll-ease-out);
+  }
+
+  .ui-number__clear::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
   }
 
   .ui-number__clear svg {
@@ -245,7 +272,8 @@
 
   .gliding-highlight-pill,
   .gliding-highlight-pill[data-instant="true"],
-  .ui-segmented__thumb {
+  .ui-segmented__thumb,
+  .ui-segmented__thumb[data-animate="true"] {
     will-change: auto;
   }
 
@@ -269,12 +297,24 @@
 
   .gliding-highlight-pill,
   .gliding-highlight-pill[data-instant="true"],
-  .ui-segmented__thumb {
+  .ui-segmented__thumb,
+  .ui-segmented__thumb[data-animate="true"] {
     will-change: auto;
   }
 
   .ui-number__step:not(:disabled):active svg,
   .ui-number__clear:not(:disabled):active {
     transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ui-segmented__thumb {
+    display: none;
+  }
+
+  .ui-number:has(.ui-number__input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
   }
 }

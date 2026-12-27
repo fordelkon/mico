@@ -18,6 +18,34 @@
 @custom-variant compact (&:where([data-density="compact"], [data-density="compact"] *));
 
 :root {
+  /* Calm desktop ink geometry, physics, and comfortable density spacing defaults */
+  --ll-wobble: 0.42;
+  --ll-stroke-fine: 1.28;
+  --ll-bleed: 6;
+  --ll-misreg-k: 0;
+  --ll-tilt-max: 0deg;
+  --ll-hover-tilt: 0deg;
+  --ll-hover-misreg: 0.3;
+  --ll-press-misreg: -0.65;
+  --ll-press-sink: 1px;
+  --ll-sheet-radius: 0.75rem;
+  --ll-motion: 1;
+  --ll-hit: 36px;
+  --ll-hit-min: 24px;
+  --chat-turn-gap: 2.25rem;
+  --chat-item-gap: 1.125rem;
+  --chat-bubble-px: 1.125rem;
+  --chat-bubble-py: 0.6875rem;
+  --ll-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ll-ease-settle: cubic-bezier(0.2, 0.9, 0.25, 1.12);
+  --ll-ease-pop: cubic-bezier(0.2, 0.9, 0.3, 1.15);
+  --ll-z-sheet: -1;
+  --ll-wipe-r: 100%;
+  --ll-wipe-l: -4%;
+}
+
+:root,
+[data-theme-scope][data-appearance="light"] {
   /* Paper stocks and surfaces derived from Mico semantic tokens (Light mode) */
   --ll-desk-deep: color-mix(in oklab, var(--surface-sidebar) 90%, var(--text-primary));
   --ll-paper: var(--surface-tertiary);
@@ -70,33 +98,18 @@
     rgb(var(--ll-shade) / 0.34)
   );
 
-  /* Ink geometry, physics, and comfortable density defaults */
-  --ll-wobble: 0.72;
-  --ll-stroke-fine: 1.45;
-  --ll-bleed: 6;
-  --ll-misreg-k: 0.65;
-  --ll-tilt-max: 1.2deg;
-  --ll-hover-tilt: -0.5deg;
-  --ll-hover-misreg: 0.3;
-  --ll-press-misreg: -0.65;
-  --ll-press-sink: 1px;
-  --ll-sheet-radius: 2px;
-  --ll-motion: 1;
-  --ll-hit: 36px;
-  --ll-hit-min: 24px;
-  --chat-turn-gap: 2.25rem;
-  --chat-item-gap: 1.125rem;
-  --chat-bubble-px: 1.125rem;
-  --chat-bubble-py: 0.6875rem;
-  --ll-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ll-ease-settle: cubic-bezier(0.2, 0.9, 0.25, 1.12);
-  --ll-ease-pop: cubic-bezier(0.2, 0.9, 0.3, 1.15);
-  --ll-z-sheet: -1;
-  --ll-wipe-r: 100%;
-  --ll-wipe-l: -4%;
+  --ll-shadow-lift:
+    0 1px 1.5px rgb(var(--ll-shade) / 0.2), 0 7px 16px -4px rgb(var(--ll-shade) / 0.2);
+  --ll-shadow-slip: 0 1px 1px rgb(var(--ll-shade) / 0.2), 0 4px 8px -3px rgb(var(--ll-shade) / 0.2);
+  --ll-shadow-card:
+    0 1px 1.5px rgb(var(--ll-shade) / 0.2), 0 6px 11px -5px rgb(var(--ll-shade) / 0.24);
+  --ll-shadow-paper:
+    0 1px 1.5px rgb(var(--ll-shade) / 0.2), 0 2px 5px -1px rgb(var(--ll-shade) / 0.1),
+    0 12px 22px -8px rgb(var(--ll-shade) / 0.2);
 }
 
-.dark {
+.dark,
+[data-theme-scope][data-appearance="dark"] {
   /* Matte dark stationery with crisp chalk/vellum inks and zero multiply-blackout */
   --ll-desk-deep: var(--surface-tertiary);
   --ll-paper: var(--surface-primary);
@@ -145,16 +158,31 @@
     rgb(0 0 0 / 0.46) 55%,
     rgb(0 0 0 / 0.62)
   );
+
+  --ll-shadow-lift:
+    var(--surface-chamfer), 0 2px 6px rgb(var(--ll-shade) / 0.4),
+    0 12px 28px -4px rgb(var(--ll-shade) / 0.54);
+  --ll-shadow-slip:
+    var(--surface-chamfer), 0 1px 3px rgb(var(--ll-shade) / 0.36),
+    0 6px 14px -3px rgb(var(--ll-shade) / 0.44);
+  --ll-shadow-card:
+    var(--surface-chamfer), 0 2px 4px rgb(var(--ll-shade) / 0.36),
+    0 8px 18px -6px rgb(var(--ll-shade) / 0.46);
+  --ll-shadow-paper:
+    var(--surface-chamfer), 0 2px 6px rgb(var(--ll-shade) / 0.42),
+    0 18px 40px -10px rgb(var(--ll-shade) / 0.62);
 }
 
-/* Re-evaluate downstream bridges on both :root and .dark so nested .dark scopes stay consistent. */
+/* Re-evaluate downstream bridges on :root, .dark, and [data-theme-scope] so scoped theme boundaries stay consistent. */
 :root,
-.dark {
+.dark,
+[data-theme-scope] {
   --ll-shade: var(--shadow-rgb);
   --ll-desk: var(--surface-sidebar);
   --ll-pad: var(--surface-sidebar);
   --ll-pad-rule: var(--border-subtle);
   --ll-ink: var(--text-primary);
+  --ll-ink-inverse: var(--text-inverse);
   --ll-ink-soft: var(--text-secondary);
   --ll-ink-muted: var(--text-tertiary);
   --ll-ink-you: var(--brand-ink);
@@ -170,14 +198,6 @@
   --ll-link-hover: var(--brand-ink-hover);
 
   --ll-shadow-hair: 0 1px 1.5px rgb(var(--ll-shade) / 0.16);
-  --ll-shadow-lift:
-    0 1px 1.5px rgb(var(--ll-shade) / 0.2), 0 7px 16px -4px rgb(var(--ll-shade) / 0.2);
-  --ll-shadow-slip: 0 1px 1px rgb(var(--ll-shade) / 0.2), 0 4px 8px -3px rgb(var(--ll-shade) / 0.2);
-  --ll-shadow-card:
-    0 1px 1.5px rgb(var(--ll-shade) / 0.2), 0 6px 11px -5px rgb(var(--ll-shade) / 0.24);
-  --ll-shadow-paper:
-    0 1px 1.5px rgb(var(--ll-shade) / 0.2), 0 2px 5px -1px rgb(var(--ll-shade) / 0.1),
-    0 12px 22px -8px rgb(var(--ll-shade) / 0.2);
   --ll-drop-sticker: drop-shadow(0 1px 0.6px rgb(var(--ll-shade) / 0.26))
     drop-shadow(0 3px 3px rgb(var(--ll-shade) / 0.14));
 }
@@ -192,6 +212,17 @@
   --ll-wipe-l: -4%;
 }
 
+/* Expressive sketch geometry opt-in (decoupled from spacing density) */
+[data-ink-tier="hi"],
+[data-ink-style="sketch"] {
+  --ll-wobble: 0.72;
+  --ll-stroke-fine: 1.45;
+  --ll-misreg-k: 0.65;
+  --ll-tilt-max: 1.2deg;
+  --ll-hover-tilt: -0.5deg;
+  --ll-sheet-radius: 2px;
+}
+
 /* Monotonic density scale: comfortable (:root) > calm > compact */
 [data-density="calm"] {
   --ll-hit: 32px;
@@ -199,12 +230,6 @@
   --chat-item-gap: 0.9375rem;
   --chat-bubble-px: 1rem;
   --chat-bubble-py: 0.5625rem;
-  --ll-wobble: 0.42;
-  --ll-stroke-fine: 1.28;
-  --ll-misreg-k: 0;
-  --ll-tilt-max: 0deg;
-  --ll-hover-tilt: 0deg;
-  --ll-sheet-radius: 0.75rem;
 }
 
 [data-density="compact"] {

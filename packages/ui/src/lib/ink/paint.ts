@@ -1,5 +1,6 @@
 export type PaintKey =
   | 'ink'
+  | 'ink-inverse'
   | 'ink-soft'
   | 'ink-you'
   | 'pencil'
@@ -47,6 +48,7 @@ export type PaintKey =
 
 export const PAINT_KEYS: readonly PaintKey[] = [
   'ink',
+  'ink-inverse',
   'ink-soft',
   'ink-you',
   'pencil',

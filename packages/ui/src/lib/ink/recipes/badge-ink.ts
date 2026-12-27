@@ -58,13 +58,13 @@ export const badgeRecipe = defineRecipe<BadgeParams>({
   layers: ['rest', 'hover', 'focus'],
   lazy: ['focus'],
   pad: 12,
-  draw(ink, { w, h }, { variant, size, tone = 'marker', borderTone, tally, hoverable }, ctx) {
+  draw(ink, { w, h }, { variant, size, tone, borderTone, tally, hoverable }, ctx) {
     const r = h / 2
     const calm = ctx.calm
     ctx.lazy('focus', (fink) => focusRing(fink, 0, 0, w, h, { r }))
     if (ctx.lazyOnly) return
     const body = pillPoly(0.5, 0.5, w - 1, h - 1)
-    const fillTone: PaintKey = tone
+    const fillTone: PaintKey = tone ?? 'ink-you'
     const labelBase = h / 2 + LABEL_PX[size] * 0.56
     const semanticOutlinePen =
       borderTone === 'success'
@@ -84,7 +84,7 @@ export const badgeRecipe = defineRecipe<BadgeParams>({
       const outlinePen = calm ? 'pencil.fine' : 'ink.fine'
       if (variant === 'default') {
         ink.part('fill', () =>
-          blobFill(ink, body, fillTone, { alpha: 0.9, mis: calm ? false : undefined })
+          blobFill(ink, body, fillTone, { alpha: 0.96, mis: calm ? false : undefined })
         )
         box(ink, 0, 0, w, h, { pen: outlinePen, corner: r })
       } else if (variant === 'secondary') {

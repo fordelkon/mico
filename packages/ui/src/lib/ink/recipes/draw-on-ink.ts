@@ -1,7 +1,7 @@
 import type { Ink } from '../builder'
-import { paint } from '../paint'
+import { type PaintKey, paint } from '../paint'
 import { hashSeed } from '../rng'
-import type { Line, PenName, Pt } from '../types'
+import type { Line, PenName, Pt, StrokeOpts } from '../types'
 import type { Box } from './runtime'
 
 export const REVEAL_DASH = '[&>svg_[data-part=reveal]]:[stroke-dasharray:1]'
@@ -24,13 +24,16 @@ export interface RevealOpts {
   id: string
   lines: Line[]
   pen: PenName
+  color?: PaintKey
   box: Box
   width?: number
   revealWidth?: number
 }
 
 export function reveal(ink: Ink, o: RevealOpts): void {
-  const sym = ink.define(() => ink.lines(o.lines, o.pen, { width: o.width }))
+  const strokeOpts: StrokeOpts = { width: o.width }
+  if (o.color) strokeOpts.color = o.color
+  const sym = ink.define(() => ink.lines(o.lines, o.pen, strokeOpts))
   const d = o.lines
     .map((l) =>
       l.pts.map((p: Pt, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('')

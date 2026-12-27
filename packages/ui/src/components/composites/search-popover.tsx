@@ -1,9 +1,8 @@
-import * as React from 'react'
-
 import { InputGroupInput } from '@mico/ui/components/primitives/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '@mico/ui/components/primitives/popover'
 import { cn } from '@mico/ui/lib/utils'
-import { SearchIcon } from 'lucide-react'
+import { SearchIcon, XIcon } from 'lucide-react'
+import * as React from 'react'
 
 type SearchPopoverRenderContext = {
   /** Closes the popover and clears the current query. */
@@ -71,7 +70,7 @@ function SearchPopover({
         }}
         side={side}
       >
-        <div className="border-b border-border/70 px-3 transition-colors hover:bg-accent/40">
+        <div className="border-b border-border-subtle px-3 transition-colors focus-within:border-brand/60 [&:focus-within_svg]:opacity-80">
           <div className="flex h-10 items-center gap-2">
             <SearchIcon aria-hidden="true" className="size-4 shrink-0 opacity-50" />
             <InputGroupInput
@@ -86,6 +85,19 @@ function SearchPopover({
               ref={searchRef}
               value={query}
             />
+            {query.length > 0 ? (
+              <button
+                aria-label="Clear search"
+                className="relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-text-tertiary transition-colors after:absolute after:-inset-0.5 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                onClick={() => {
+                  setQuery('')
+                  searchRef.current?.focus()
+                }}
+                type="button"
+              >
+                <XIcon aria-hidden="true" className="size-3.5" />
+              </button>
+            ) : null}
           </div>
         </div>
         {children({ close: () => handleOpenChange(false), query })}

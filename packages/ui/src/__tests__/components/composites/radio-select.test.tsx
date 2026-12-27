@@ -82,4 +82,24 @@ describe('RadioSelect', () => {
     expect(trigger).not.toHaveAttribute('data-ink-host')
     expect(trigger.querySelector('svg[data-ink]')).toBeNull()
   })
+
+  it('user labels a RadioSelect when passing an id prop, then it forwards to the trigger button for label association', () => {
+    render(
+      <>
+        <label htmlFor="code-font-select">Code font</label>
+        <RadioSelect
+          aria-label="Code font"
+          id="code-font-select"
+          onValueChange={vi.fn<(value: string) => void>()}
+          options={[{ label: 'JetBrains Mono', value: 'jetbrains' }]}
+          value="jetbrains"
+        />
+      </>
+    )
+
+    expect(screen.getByRole('button', { name: 'Code font' })).toHaveAttribute(
+      'id',
+      'code-font-select'
+    )
+  })
 })

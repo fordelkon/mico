@@ -141,8 +141,8 @@ export function runRecipe<P extends InkParamValue>(
   req: RunRequest<P>
 ): RawFrame {
   const { box, params } = req
-  const calm = req.density === 'calm'
-  const tier: Tier = calm ? 'lo' : req.tier
+  const calm = req.tier !== 'hi'
+  const tier: Tier = req.tier
   const wanted = new Set<InkLayerName>(req.lazy ?? [])
   const inkOpts: InkOptions = { tier, calm, knobs: req.knobs }
   const seed = `${req.seed}|${recipe.id}`

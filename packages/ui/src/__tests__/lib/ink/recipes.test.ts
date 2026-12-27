@@ -51,6 +51,7 @@ import {
   separatorVariantList,
   stableStringify,
   stampRecipe,
+  type Tier,
   tabsRecipe,
   tallyHeight,
   tallyWidth,
@@ -66,6 +67,7 @@ function renderFrame<P extends InkParamValue>(
     h?: number
     seed?: string
     density?: Density
+    tier?: Tier
     dir?: Dir
     lazy?: readonly InkLayerName[]
   } = {}
@@ -74,7 +76,7 @@ function renderFrame<P extends InkParamValue>(
     box: { w: opts.w ?? 140, h: opts.h ?? 38 },
     params,
     seed: opts.seed ?? 'test-seed',
-    tier: opts.density === 'calm' ? 'lo' : 'hi',
+    tier: opts.tier ?? (opts.density === 'comfortable' ? 'hi' : 'lo'),
     density: opts.density ?? 'calm',
     dir: opts.dir ?? 'ltr',
     knobs: resolveKnobs(DEFAULT_KNOBS, opts.density ?? 'calm'),
@@ -251,6 +253,23 @@ describe('ink component recipes', () => {
     expect(calmSecondary.parts.rest).toContain('var(--ll-paper-shade)')
     expect(calmSecondary.parts.rest).not.toContain('var(--ll-hi)')
 
+    // Spacing density (comfortable / compact) stays calm under desktop tier="lo".
+    for (const density of ['comfortable', 'calm', 'compact'] as const) {
+      const secondaryLo = renderFrame(
+        buttonRecipe,
+        { variant: 'secondary', size: 'default' },
+        { density, tier: 'lo' }
+      )
+      expect(secondaryLo.parts.rest).toContain('var(--ll-paper-shade)')
+      expect(secondaryLo.parts.rest).not.toContain('var(--ll-hi)')
+    }
+    const secondarySketch = renderFrame(
+      buttonRecipe,
+      { variant: 'secondary', size: 'default' },
+      { density: 'calm', tier: 'hi' }
+    )
+    expect(secondarySketch.parts.rest).toContain('var(--ll-hi)')
+
     const wide = renderFrame(
       buttonRecipe,
       { variant: 'default', size: 'default' },
@@ -389,6 +408,14 @@ describe('ink component recipes', () => {
       )
       expect(bCalm.parts.rest ?? '').toMatch(variant === 'ghost' ? /^$/ : /<path/)
     }
+    const calmDefaultBubble = renderFrame(
+      bubbleRecipe,
+      { variant: 'default', tail: 'end' },
+      { w: 180, h: 40, density: 'calm', tier: 'lo' }
+    )
+    expect(calmDefaultBubble.parts.rest).toContain('var(--ll-ink-you)')
+    expect(calmDefaultBubble.parts.rest).toContain('fill-opacity=".96"')
+    expect(calmDefaultBubble.parts.rest).not.toContain('fill-opacity=".6"')
     const rx = renderFrame(bubbleReactionsRecipe, { dashed: true }, { w: 72, h: 24 })
     expect(rx.parts.rest).toContain('var(--ll-photo)')
   })
@@ -412,6 +439,20 @@ describe('ink component recipes', () => {
       expect(f.parts.focus).toContain('<path')
       expect(fCalm.parts.hover).toContain('<path')
     }
+
+    const badgeDefault = renderFrame(
+      badgeRecipe,
+      { variant: 'default', size: 'default' },
+      { w: 80, h: 24, density: 'calm', tier: 'lo' }
+    )
+    const badgeCustomTone = renderFrame(
+      badgeRecipe,
+      { variant: 'default', size: 'default', tone: 'sky' },
+      { w: 80, h: 24, density: 'calm', tier: 'lo' }
+    )
+    expect(badgeDefault.parts.rest).toContain('var(--ll-ink-you)')
+    expect(badgeDefault.parts.rest).not.toContain('var(--ll-marker)')
+    expect(badgeCustomTone.parts.rest).toContain('var(--ll-sky)')
 
     const badgeSuccess = renderFrame(
       badgeRecipe,
@@ -438,28 +479,42 @@ describe('ink component recipes', () => {
       const aComfy = renderFrame(
         alertRecipe,
         { tone },
-        { w: 380, h: 72, density: 'comfortable', dir: 'rtl' }
+        { w: 380, h: 72, density: 'comfortable', tier: 'hi', dir: 'rtl' }
       )
-      const aCalm = renderFrame(alertRecipe, { tone }, { w: 300, h: 64, density: 'calm' })
+      const aCalm = renderFrame(
+        alertRecipe,
+        { tone },
+        { w: 300, h: 64, density: 'calm', tier: 'lo' }
+      )
       expect(aComfy.parts.rest ?? '').toMatch(tone === 'note' ? /^$/ : /<path/)
       expect(aCalm.parts.rest ?? '').toMatch(tone === 'note' ? /^$/ : /<path/)
       expect(Boolean(aComfy.parts.rest?.includes('data-part="icon-mark"'))).toBe(tone !== 'note')
       expect(aCalm.parts.rest ?? '').not.toContain('data-part="icon-mark"')
     }
+    const warningCalm = renderFrame(
+      alertRecipe,
+      { tone: 'warning' },
+      { w: 300, h: 64, density: 'calm', tier: 'lo' }
+    )
+    expect(warningCalm.parts.rest).toContain('var(--ll-hi-deep)')
+    expect(warningCalm.parts.rest).not.toContain('var(--ll-hi)')
 
     const cb = renderFrame(
       checkboxRecipe,
       {},
-      { w: 20, h: 20, density: 'comfortable', lazy: ['focus'] }
+      { w: 20, h: 20, density: 'comfortable', tier: 'hi', lazy: ['focus'] }
     )
     const cbInvalid = renderFrame(
       checkboxRecipe,
       { invalid: true },
-      { w: 16, h: 16, density: 'calm' }
+      { w: 16, h: 16, density: 'calm', tier: 'lo' }
     )
     const cbDisabled = renderFrame(checkboxRecipe, { disabled: true }, { w: 20, h: 20 })
     expect(cb.parts.checked).toContain('data-part="reveal"')
+    expect(cb.parts.checked).toContain('var(--ll-ink-you)')
+    expect(cb.parts.checked).toContain('var(--ll-ink-inverse)')
     expect(cb.parts.indeterminate).toContain('data-part="reveal"')
+    expect(cb.parts.indeterminate).toContain('var(--ll-ink-inverse)')
     expect(cb.parts.focus).toContain('<path')
     expect(cbInvalid.parts.checked).toContain('var(--ll-red)')
     expect(cbDisabled.parts.rest).toContain('var(--ll-pencil)')
@@ -471,11 +526,17 @@ describe('ink component recipes', () => {
     const rd = renderFrame(
       radioRecipe,
       {},
-      { w: 20, h: 20, density: 'comfortable', lazy: ['focus'] }
+      { w: 20, h: 20, density: 'comfortable', tier: 'hi', lazy: ['focus'] }
     )
-    const rdInvalid = renderFrame(radioRecipe, { invalid: true }, { w: 16, h: 16, density: 'calm' })
+    const rdInvalid = renderFrame(
+      radioRecipe,
+      { invalid: true },
+      { w: 16, h: 16, density: 'calm', tier: 'lo' }
+    )
     const rdDisabled = renderFrame(radioRecipe, { disabled: true }, { w: 20, h: 20 })
     expect(rd.parts.checked).toContain('data-part="reveal"')
+    expect(rd.parts.checked).toContain('var(--ll-ink-you)')
+    expect(rd.parts.checked).toContain('var(--ll-ink-inverse)')
     expect(rd.parts.focus).toContain('<path')
     expect(rdInvalid.parts.checked).toContain('var(--ll-red)')
     expect(rdDisabled.parts.checked).toContain('var(--ll-pencil-mark)')
@@ -524,9 +585,19 @@ describe('ink component recipes', () => {
     }
 
     expect(KEY_DEPTH).toBeGreaterThan(0)
-    const kbdComfy = renderFrame(kbdRecipe, {}, { w: 36, h: 26, density: 'comfortable' })
-    const kbdCalm = renderFrame(kbdRecipe, {}, { w: 36, h: 26, density: 'calm' })
-    expect(kbdComfy.parts.rest).toContain('data-part="depth"')
+    const kbdSketch = renderFrame(
+      kbdRecipe,
+      {},
+      { w: 36, h: 26, density: 'comfortable', tier: 'hi' }
+    )
+    const kbdComfyLo = renderFrame(
+      kbdRecipe,
+      {},
+      { w: 36, h: 26, density: 'comfortable', tier: 'lo' }
+    )
+    const kbdCalm = renderFrame(kbdRecipe, {}, { w: 36, h: 26, density: 'calm', tier: 'lo' })
+    expect(kbdSketch.parts.rest).toContain('data-part="depth"')
+    expect(kbdComfyLo.parts.rest).not.toContain('data-part="depth"')
     expect(kbdCalm.parts.rest).not.toContain('data-part="depth"')
 
     const empComfy = renderFrame(emptyRecipe, {}, { w: 220, h: 120, density: 'comfortable' })

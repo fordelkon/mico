@@ -80,6 +80,11 @@ function MessageScrollerItem({
   )
 }
 
+const isReducedMotion = (element: Element): boolean =>
+  (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
+  document.documentElement.dataset.motion === 'reduced' ||
+  Boolean(element.closest('[data-motion="reduced"]'))
+
 function MessageScrollerButton({
   direction = 'end',
   className,
@@ -95,8 +100,7 @@ function MessageScrollerButton({
 
   const handleClick: React.MouseEventHandler<HTMLButtonElement> = (event) => {
     onClick?.(event)
-    if (event.defaultPrevented || !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-      return
+    if (event.defaultPrevented || !isReducedMotion(event.currentTarget)) return
 
     // Read the current preference on interaction, including changes while mounted.
     // Cancel the primitive's smooth default without bypassing its follow-state owner.

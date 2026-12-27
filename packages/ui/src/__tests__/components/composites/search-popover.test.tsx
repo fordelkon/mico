@@ -100,4 +100,33 @@ describe('SearchPopover', () => {
 
     expect(option).toHaveFocus()
   })
+
+  it('user clicks Clear search when a query is entered, then the query resets and focus returns to the input', async () => {
+    const user = userEvent.setup()
+    render(
+      <SearchPopover
+        contentClassName="w-64"
+        searchLabel="Search options"
+        searchPlaceholder="Search options"
+        trigger={<Button>Choose option</Button>}
+      >
+        {({ query }) => <output>{query || 'Empty'}</output>}
+      </SearchPopover>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Choose option' }))
+    const searchInput = screen.getByRole('textbox', { name: 'Search options' })
+    expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument()
+
+    await user.type(searchInput, 'Tokyo')
+    expect(screen.getByRole('status')).toHaveTextContent('Tokyo')
+
+    const clearButton = screen.getByRole('button', { name: 'Clear search' })
+    await user.click(clearButton)
+
+    expect(searchInput).toHaveValue('')
+    expect(searchInput).toHaveFocus()
+    expect(screen.getByRole('status')).toHaveTextContent('Empty')
+    expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument()
+  })
 })

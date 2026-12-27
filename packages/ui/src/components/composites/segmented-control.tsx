@@ -101,7 +101,7 @@ function SegmentedControl<T extends string>({
     <div
       aria-label={ariaLabel}
       className={cn(
-        'ui-segmented inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-surface-well-strong p-0.5',
+        'ui-segmented inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border-hairline bg-surface-well-strong p-0.5',
         disabled && 'opacity-60',
         className
       )}
@@ -128,7 +128,7 @@ function SegmentedControl<T extends string>({
           <Button
             aria-pressed={selected}
             className={cn(
-              'relative z-10 h-7 gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-ll-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
+              'relative z-10 h-7 gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-ll-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 forced-colors:aria-pressed:bg-[Highlight] forced-colors:aria-pressed:text-[HighlightText]',
               selected
                 ? hasThumb
                   ? 'bg-transparent text-text-primary hover:bg-transparent'

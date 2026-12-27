@@ -12,10 +12,53 @@
 @import "./controls.css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant motion-reduce {
+  @media (prefers-reduced-motion: reduce) {
+    @slot;
+  }
+  &:where([data-motion="reduced"], [data-motion="reduced"] *) {
+    @slot;
+  }
+}
 
 :root {
+  --font-family-sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
+    "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-family-serif:
+    ui-serif, "Iowan Old Style", Georgia, "Noto Serif SC", "Songti SC", Cambria, "Times New Roman",
+    Times, serif;
+  --font-family-mono:
+    "JetBrains Mono Variable", ui-monospace, "PingFang SC", "Noto Sans SC", monospace;
+  --font-family-stamp: "Kevin Sans", var(--font-family-sans);
+
+  --type-micro: 0.6875rem;
+  --type-caption: 0.75rem;
+  --type-ui: 0.8125rem;
+  --type-panel: 0.875rem;
+  --type-prose: 0.9375rem;
+  --type-title: 1.25rem;
+  --tracking-display: -0.028em;
+  --tracking-heading: -0.018em;
+  --tracking-eyebrow: 0.07em;
+  --tracking-normal: 0em;
+
+  --ease-ui-out: var(--ll-ease-out);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --sidebar-motion-duration: 250ms;
+
+  --radius: 0.75rem;
+  --radius-panel: 0.75rem;
+  --radius-composer: 1.25rem;
+  --radius-message: 1.125rem;
+  --radius-pill: 9999px;
+  --spacing: 0.25rem;
+}
+
+:root,
+[data-theme-scope][data-appearance="light"] {
   --brand: #d97757;
-  --brand-ink: color-mix(in oklab, var(--brand) 68%, var(--text-primary));
+  --brand-ink: color-mix(in oklab, var(--brand) 64%, var(--text-primary));
   --brand-ink-hover: color-mix(in oklab, var(--brand) 58%, var(--text-primary));
   --brand-surface: color-mix(in oklab, var(--brand) 11%, transparent);
   --brand-border: color-mix(in oklab, var(--brand) 32%, transparent);
@@ -62,45 +105,15 @@
   --warning: #9a5b13;
   --warning-surface: color-mix(in oklab, var(--warning) 11%, var(--surface-primary));
 
-  --font-family-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
-    "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-  --font-family-serif:
-    ui-serif, "Iowan Old Style", Georgia, "Noto Serif SC", "Songti SC", Cambria, "Times New Roman",
-    Times, serif;
-  --font-family-mono:
-    "JetBrains Mono Variable", ui-monospace, "PingFang SC", "Noto Sans SC", monospace;
-  --font-family-stamp: "Kevin Sans", var(--font-family-sans);
-
-  --type-micro: 0.6875rem;
-  --type-caption: 0.75rem;
-  --type-ui: 0.8125rem;
-  --type-panel: 0.875rem;
-  --type-prose: 0.9375rem;
-  --type-title: 1.25rem;
-  --tracking-display: -0.028em;
-  --tracking-heading: -0.018em;
-  --tracking-eyebrow: 0.07em;
-  --tracking-normal: 0em;
-
-  --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --sidebar-motion-duration: 250ms;
-
-  --radius: 0.75rem;
-  --radius-panel: 0.75rem;
-  --radius-composer: 1.25rem;
-  --radius-message: 1.125rem;
-  --radius-pill: 9999px;
-  --spacing: 0.25rem;
-
   --background: var(--surface-tertiary);
   --card: color-mix(in oklab, var(--surface-primary) 86%, var(--surface-tertiary));
   --secondary: var(--surface-secondary);
   --muted: var(--surface-secondary);
 }
 
-.dark {
+.dark,
+[data-theme-scope][data-appearance="dark"] {
+  --brand: #d97757;
   --brand-ink: color-mix(in oklab, var(--brand) 82%, var(--text-primary));
   --brand-ink-hover: color-mix(in oklab, var(--brand) 74%, var(--text-primary));
   --brand-surface: color-mix(in oklab, var(--brand) 16%, transparent);
@@ -152,9 +165,10 @@
   --muted: var(--surface-tertiary);
 }
 
-/* Re-evaluate semantic aliases on both :root and .dark so nested .dark scopes recompute cleanly. */
+/* Re-evaluate semantic aliases on :root, .dark, and [data-theme-scope] so scoped theme boundaries recompute cleanly. */
 :root,
-.dark {
+.dark,
+[data-theme-scope] {
   --brand-foreground: var(--text-inverse);
   --foreground: var(--text-primary);
   --card-foreground: var(--text-primary);
@@ -170,7 +184,7 @@
   --destructive-foreground: var(--text-inverse);
   --border: var(--border-default);
   --input: var(--border-default);
-  --ring: var(--text-primary);
+  --ring: var(--ll-focus);
   --sidebar: var(--surface-sidebar);
   --sidebar-foreground: var(--text-secondary);
   --sidebar-primary: var(--text-primary);
@@ -280,8 +294,9 @@
   --shadow-dialog: var(--elevation-dialog);
   --shadow-ll-lift: var(--ll-shadow-lift);
   --shadow-ll-paper: var(--ll-shadow-paper);
+  --shadow-ll-slip: var(--ll-shadow-slip);
 
-  --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-ui-out: var(--ll-ease-out);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-ll-out: var(--ll-ease-out);
 

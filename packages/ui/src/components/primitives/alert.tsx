@@ -17,7 +17,7 @@ const alertVariants = cva(
         success:
           'border-success/40 bg-success-surface text-card-foreground [&>svg:not([data-ink])]:text-success data-ink-ready:bg-transparent',
         warning:
-          'border-warning/40 bg-warning-surface text-card-foreground [&>svg:not([data-ink])]:text-warning data-ink-ready:bg-transparent',
+          'border-warning/40 bg-warning-surface text-card-foreground *:data-[slot=alert-description]:text-text-secondary [&>svg:not([data-ink])]:text-warning data-ink-ready:bg-transparent',
         note: 'border-border-subtle bg-surface-secondary/75 text-foreground *:data-[slot=alert-description]:text-text-secondary'
       }
     },

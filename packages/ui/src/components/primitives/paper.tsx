@@ -48,9 +48,9 @@ const DEFAULT_SHADOW = {
 const SHADOW_CLASS = {
   none: '[--ll-sheet-shadow:none]',
   hair: '[--ll-sheet-shadow:var(--ll-shadow-hair)]',
-  card: 'll-sheet-card calm:[--ll-sheet-shadow:var(--ll-shadow-hair)]',
-  slip: 'll-sheet-slip calm:[--ll-sheet-shadow:var(--ll-shadow-hair)]',
-  paper: '[--ll-sheet-shadow:var(--ll-shadow-paper)] calm:[--ll-sheet-shadow:var(--ll-shadow-hair)]'
+  card: '[--ll-sheet-shadow:var(--ll-shadow-hair)]',
+  slip: 'll-sheet-slip',
+  paper: '[--ll-sheet-shadow:var(--ll-shadow-hair)]'
 } satisfies Record<PaperShadow, string>
 
 const RULED_STYLE: React.CSSProperties = {
@@ -111,7 +111,7 @@ function Paper({
       {...props}
       style={sheetStyle}
       className={cn(
-        'll-paper rounded-md calm:rounded-xl border border-border-subtle text-card-foreground data-ink-ready:border-transparent',
+        'll-paper rounded-(--ll-sheet-radius) border border-border-subtle text-card-foreground data-ink-ready:border-transparent',
         STOCK_SURFACE[stock],
         SHADOW_CLASS[resolvedShadow],
         className

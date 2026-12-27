@@ -63,7 +63,11 @@ describe('Tooltip', () => {
     expect(content).toHaveAttribute('data-density', 'compact')
     expect(content).toHaveAttribute('data-motion', 'reduced')
     expect(content).toHaveAttribute('data-ink-ready', '')
+    expect(content?.className).toContain('data-ink-ready:shadow-ll-slip')
+    expect(content?.className).not.toContain('data-ink-ready:shadow-none')
     expect(content?.querySelector('svg[data-ink="tooltip"]')).not.toBeNull()
+    const arrow = content?.querySelector('svg:not([data-ink])')
+    expect(arrow?.getAttribute('class')).toContain('group-data-ink-ready/tooltip:hidden')
   })
 
   it('user opens a tooltip when ink is disabled, then no SVG ink layer mounts', () => {

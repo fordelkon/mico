@@ -18,16 +18,16 @@ const buttonVariants = cva(
         ghost:
           'bg-transparent hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground data-ink-ready:hover:bg-transparent data-ink-ready:aria-expanded:bg-transparent',
         destructive:
-          'border-danger-border bg-danger-surface text-danger hover:bg-danger-surface/90 focus-visible:border-danger-border focus-visible:ring-danger-border/40 data-ink-ready:text-destructive-foreground data-ink-ready:hover:bg-transparent',
+          'border-danger-border bg-danger-surface text-danger hover:bg-[color-mix(in_oklab,var(--danger-surface),var(--danger)_10%)] focus-visible:border-danger-border focus-visible:ring-danger-border/40 data-ink-ready:text-destructive-foreground data-ink-ready:hover:bg-transparent',
         link: 'text-primary underline-offset-4 hover:underline data-ink-ready:hover:no-underline'
       },
       size: {
         default:
-          'h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
+          'h-(--ll-hit,2rem) gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
         xs: "h-6 gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([data-ink]):not([class*='size-'])]:size-3",
         sm: "h-7 gap-1 rounded-md px-2.5 text-[0.8rem] has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([data-ink]):not([class*='size-'])]:size-3.5",
         lg: 'h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
-        icon: 'size-8',
+        icon: 'size-(--ll-hit,2rem)',
         'icon-xs': "size-6 rounded-md [&_svg:not([data-ink]):not([class*='size-'])]:size-3",
         'icon-sm': 'size-7 rounded-md',
         'icon-lg': 'size-9'

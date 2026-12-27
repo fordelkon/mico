@@ -1,4 +1,4 @@
-html[data-theme-preset="one-nord-light"][data-appearance="light"] {
+:is(html, [data-theme-scope])[data-theme-preset="one-nord-light"][data-appearance="light"] {
   --brand: #5e81ac;
   --surface-primary: #f7f9fc;
   --surface-secondary: #e5e9f0;
@@ -17,7 +17,7 @@ html[data-theme-preset="one-nord-light"][data-appearance="light"] {
   --shadow-rgb: 46 52 64;
 }
 
-html[data-theme-preset="nord"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="nord"][data-appearance="dark"] {
   --brand: #88c0d0;
   --surface-primary: #3b4252;
   --surface-secondary: #2e3440;
@@ -35,7 +35,7 @@ html[data-theme-preset="nord"][data-appearance="dark"] {
   --warning: #ebcb8b;
 }
 
-html[data-theme-preset="tokyo-night"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="tokyo-night"][data-appearance="dark"] {
   --brand: #7aa2f7;
   --surface-primary: #24283b;
   --surface-secondary: #1f2335;
@@ -53,7 +53,7 @@ html[data-theme-preset="tokyo-night"][data-appearance="dark"] {
   --warning: #e0af68;
 }
 
-html[data-theme-preset="catppuccin-mocha"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="catppuccin-mocha"][data-appearance="dark"] {
   --brand: #cba6f7;
   --surface-primary: #1e1e2e;
   --surface-secondary: #181825;
@@ -71,7 +71,7 @@ html[data-theme-preset="catppuccin-mocha"][data-appearance="dark"] {
   --warning: #f9e2af;
 }
 
-html[data-theme-preset="catppuccin-latte"][data-appearance="light"] {
+:is(html, [data-theme-scope])[data-theme-preset="catppuccin-latte"][data-appearance="light"] {
   --brand: #8839ef;
   --surface-primary: #f8f9fc;
   --surface-secondary: #e6e9ef;
@@ -90,7 +90,7 @@ html[data-theme-preset="catppuccin-latte"][data-appearance="light"] {
   --shadow-rgb: 76 79 105;
 }
 
-html[data-theme-preset="gruvbox-dark"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="gruvbox-dark"][data-appearance="dark"] {
   --brand: #d79921;
   --surface-primary: #3c3836;
   --surface-secondary: #282828;
@@ -108,7 +108,7 @@ html[data-theme-preset="gruvbox-dark"][data-appearance="dark"] {
   --warning: #fabd2f;
 }
 
-html[data-theme-preset="gruvbox-light"][data-appearance="light"] {
+:is(html, [data-theme-scope])[data-theme-preset="gruvbox-light"][data-appearance="light"] {
   --brand: #b57614;
   --surface-primary: #fffbe6;
   --surface-secondary: #f2e5bc;
@@ -127,7 +127,7 @@ html[data-theme-preset="gruvbox-light"][data-appearance="light"] {
   --shadow-rgb: 60 56 54;
 }
 
-html[data-theme-preset="material-palenight"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="material-palenight"][data-appearance="dark"] {
   --brand: #c792ea;
   --surface-primary: #292d3e;
   --surface-secondary: #1b1e2b;
@@ -145,7 +145,7 @@ html[data-theme-preset="material-palenight"][data-appearance="dark"] {
   --warning: #ffcb6b;
 }
 
-html[data-theme-preset="material-lighter"][data-appearance="light"] {
+:is(html, [data-theme-scope])[data-theme-preset="material-lighter"][data-appearance="light"] {
   --brand: #7c4dff;
   --surface-primary: #ffffff;
   --surface-secondary: #f1f3f5;
@@ -164,7 +164,7 @@ html[data-theme-preset="material-lighter"][data-appearance="light"] {
   --shadow-rgb: 38 50 56;
 }
 
-html[data-theme-preset="rose-pine-moon"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="rose-pine-moon"][data-appearance="dark"] {
   --brand: #c4a7e7;
   --surface-primary: #2a273f;
   --surface-secondary: #232136;
@@ -182,8 +182,8 @@ html[data-theme-preset="rose-pine-moon"][data-appearance="dark"] {
   --warning: #f6c177;
 }
 
-html[data-theme-preset="rose-pine-dawn"][data-appearance="light"] {
-  --brand: #907aa9;
+:is(html, [data-theme-scope])[data-theme-preset="rose-pine-dawn"][data-appearance="light"] {
+  --brand: #846ca0;
   --surface-primary: #fffaf3;
   --surface-secondary: #f2e9e1;
   --surface-tertiary: #faf4ed;
@@ -201,7 +201,7 @@ html[data-theme-preset="rose-pine-dawn"][data-appearance="light"] {
   --shadow-rgb: 87 82 121;
 }
 
-html[data-theme-preset="solarized-dark"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="solarized-dark"][data-appearance="dark"] {
   --brand: #268bd2;
   --surface-primary: #073642;
   --surface-secondary: #002b36;
@@ -219,7 +219,7 @@ html[data-theme-preset="solarized-dark"][data-appearance="dark"] {
   --warning: #e0ad26;
 }
 
-html[data-theme-preset="solarized-light"][data-appearance="light"] {
+:is(html, [data-theme-scope])[data-theme-preset="solarized-light"][data-appearance="light"] {
   --brand: #268bd2;
   --surface-primary: #fffdf5;
   --surface-secondary: #eee8d5;
@@ -238,7 +238,7 @@ html[data-theme-preset="solarized-light"][data-appearance="light"] {
   --shadow-rgb: 7 54 66;
 }
 
-html[data-theme-preset="vitesse-dark"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="vitesse-dark"][data-appearance="dark"] {
   --brand: #4d9375;
   --surface-primary: #1e1e1e;
   --surface-secondary: #121212;
@@ -256,7 +256,7 @@ html[data-theme-preset="vitesse-dark"][data-appearance="dark"] {
   --warning: #e6cc77;
 }
 
-html[data-theme-preset="vitesse-light"][data-appearance="light"] {
+:is(html, [data-theme-scope])[data-theme-preset="vitesse-light"][data-appearance="light"] {
   --brand: #1c6b48;
   --surface-primary: #ffffff;
   --surface-secondary: #f4f4f1;
@@ -275,7 +275,7 @@ html[data-theme-preset="vitesse-light"][data-appearance="light"] {
   --shadow-rgb: 57 58 52;
 }
 
-html[data-theme-preset="dracula"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="dracula"][data-appearance="dark"] {
   --brand: #bd93f9;
   --surface-primary: #282a36;
   --surface-secondary: #21222c;
@@ -293,7 +293,7 @@ html[data-theme-preset="dracula"][data-appearance="dark"] {
   --warning: #f1fa8c;
 }
 
-html[data-theme-preset="monokai"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="monokai"][data-appearance="dark"] {
   --brand: #f92672;
   --surface-primary: #272822;
   --surface-secondary: #1e1f1c;
@@ -311,7 +311,7 @@ html[data-theme-preset="monokai"][data-appearance="dark"] {
   --warning: #e6db74;
 }
 
-html[data-theme-preset="one-dark-pro"][data-appearance="dark"] {
+:is(html, [data-theme-scope])[data-theme-preset="one-dark-pro"][data-appearance="dark"] {
   --brand: #c678dd;
   --surface-primary: #282c34;
   --surface-secondary: #21252b;

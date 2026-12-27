@@ -154,6 +154,7 @@ describe('ink core engine', () => {
 
   it('user resolves paint tokens and formats SVG numbers when generating markup, then values are CSS vars and escaped safely', () => {
     expect(paint('ink')).toBe('var(--ll-ink)')
+    expect(paint('ink-inverse')).toBe('var(--ll-ink-inverse)')
     expect(paint('current')).toBe('currentColor')
     // SAFETY: exercising runtime guard for an invalid external paint key.
     expect(() => paint('not-a-paint' as PaintKey)).toThrow(/unknown paint key/)

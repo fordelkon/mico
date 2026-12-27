@@ -149,7 +149,7 @@ function SearchableListbox<T>({
                 aria-selected={selectedKey !== undefined ? selected : undefined}
                 {...getItemProps(key)}
                 className={cn(
-                  'relative z-10 h-auto min-h-8 w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left font-sans text-[13px] font-normal text-text-primary hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0',
+                  'relative z-10 h-auto min-h-8 w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left font-sans text-[13px] font-normal text-text-primary hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0 active:scale-100 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-[Highlight] forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-selected:border-[Highlight]',
                   optionClassName
                 )}
                 disabled={itemDisabled}

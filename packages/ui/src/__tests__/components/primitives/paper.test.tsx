@@ -71,6 +71,8 @@ describe('Paper', () => {
 
     const sheet = screen.getByTestId('inked-paper')
     expect(sheet).toHaveAttribute('data-ink-ready', '')
+    expect(sheet.className).toContain('rounded-(--ll-sheet-radius)')
+    expect(sheet.className).not.toContain('calm:rounded-xl')
     expect(sheet).toHaveStyle({ '--ll-sheet-radius': '14px' })
     expect(sheet.querySelector('svg[data-ink="card"]')).not.toBeNull()
   })

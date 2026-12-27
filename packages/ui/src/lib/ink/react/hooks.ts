@@ -20,6 +20,7 @@ import { InkSvg } from './svg'
 
 export interface InkScopeProps {
   'data-density'?: Density
+  'data-ink-tier'?: Tier
   'data-motion'?: 'reduced'
   'data-theme'?: string
 }
@@ -313,7 +314,7 @@ export function useInkCore<P extends InkParamValue>(o: UseInkOptions<P>): UseInk
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [enabled, recipe, box, seed, tier, ctx.density, dir, ctx.knobs, o.pad, paramsKey, lazyList]
   )
-  const still = o.still ?? (ctx.density === 'calm' || ctx.motion === 'reduced')
+  const still = o.still ?? (tier !== 'hi' || ctx.motion === 'reduced')
   const hostProps: InkHostProps = !enabled
     ? NO_HOST_PROPS
     : frame

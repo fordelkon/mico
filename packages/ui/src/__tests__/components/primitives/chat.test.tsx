@@ -2,9 +2,9 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ArrowDownIcon, FileTextIcon } from 'lucide-react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { mockLayoutBox } from '../../../../test/layout'
+import { createLayoutRect, mockLayoutBox } from '../../../../test/layout'
 
 import {
   Attachment,
@@ -339,4 +339,69 @@ describe('chat primitives', () => {
       expect(screen.getByRole('button', { name: accessibleName })).toBeInTheDocument()
     }
   )
+
+  it('user clicks MessageScrollerButton when InkProvider sets reduced motion, then viewport scrolls with instant behavior', async () => {
+    const user = userEvent.setup()
+    const scrollTo = vi.fn<(options?: ScrollToOptions) => void>()
+
+    const setupViewport = (el: HTMLDivElement | null) => {
+      if (!el) return
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 200 })
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(el, 'scrollTop', { configurable: true, writable: true, value: 0 })
+      Object.defineProperty(el, 'scrollTo', {
+        configurable: true,
+        writable: true,
+        value: scrollTo
+      })
+      el.getBoundingClientRect = () => createLayoutRect(320, 200)
+    }
+    const setupMessage = (el: HTMLDivElement | null) => {
+      if (!el) return
+      el.getBoundingClientRect = () => createLayoutRect(320, 1000)
+    }
+
+    const { rerender } = render(
+      <InkProvider motion="reduced">
+        <MessageScrollerProvider defaultScrollPosition="start">
+          <MessageScroller>
+            <MessageScrollerViewport ref={setupViewport}>
+              <MessageScrollerContent>
+                <div ref={setupMessage}>Message</div>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton direction="end" />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </InkProvider>
+    )
+
+    const button = screen.getByRole('button', { name: 'Scroll to end' })
+    expect(button).toHaveAttribute('data-active', 'true')
+    await user.click(button)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 800, behavior: 'instant' })
+
+    scrollTo.mockClear()
+    rerender(
+      <InkProvider motion="system">
+        <MessageScrollerProvider defaultScrollPosition="start">
+          <MessageScroller>
+            <MessageScrollerViewport ref={setupViewport}>
+              <MessageScrollerContent>
+                <div ref={setupMessage}>Message</div>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton direction="end" />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </InkProvider>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Scroll to end' }))
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 800, behavior: 'smooth' })
+  })
+})
+
+afterEach(() => {
+  delete document.documentElement.dataset.motion
 })

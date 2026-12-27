@@ -24,6 +24,8 @@ type RadioSelectProps<Value extends string> = {
   side?: React.ComponentProps<typeof DropdownMenuContent>['side']
   /** Distance from the trigger, in pixels. Defaults to the menu's offset. */
   sideOffset?: React.ComponentProps<typeof DropdownMenuContent>['sideOffset']
+  /** Optional element ID forwarded to the trigger button (for `<label htmlFor>` association). */
+  id?: string
   /** Accessible name for the menu trigger. */
   'aria-label': string
   /** Called with the selected option value. */
@@ -49,6 +51,7 @@ function RadioSelect<Value extends string>({
   align,
   side,
   sideOffset,
+  id,
   'aria-label': ariaLabel,
   className,
   contentClassName,
@@ -65,6 +68,7 @@ function RadioSelect<Value extends string>({
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
+          id={id}
           aria-label={ariaLabel}
           className={cn('group/radio-select w-fit justify-between', className)}
           disabled={disabled}
@@ -76,7 +80,7 @@ function RadioSelect<Value extends string>({
           {selectedOption?.label}
           <ChevronDownIcon
             aria-hidden="true"
-            className="transition-transform duration-150 ease-out group-data-[state=open]/radio-select:rotate-180 motion-reduce:transition-none"
+            className="transition-transform duration-150 ease-ui-out group-data-[state=open]/radio-select:rotate-180 motion-reduce:transition-none"
           />
         </Button>
       </DropdownMenuTrigger>

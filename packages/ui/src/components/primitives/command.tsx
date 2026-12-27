@@ -48,7 +48,7 @@ function CommandDialog({
         seed={seed}
         overlayClassName="animate-none duration-0 data-open:animate-none data-closed:animate-none"
         className={cn(
-          'top-1/3 [app-region:no-drag] [-webkit-app-region:no-drag] translate-y-0 overflow-hidden rounded-xl p-0 animate-none duration-0 data-open:animate-none data-closed:animate-none',
+          'top-[min(22vh,180px)] [app-region:no-drag] [-webkit-app-region:no-drag] translate-y-0 overflow-hidden rounded-xl p-0 animate-none duration-0 data-open:animate-none data-closed:animate-none',
           className
         )}
         showCloseButton={showCloseButton}
@@ -57,7 +57,7 @@ function CommandDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <Command className="**:data-[slot=command-input-wrapper]:h-12 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground **:[[cmdk-group]]:px-2 [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-input-wrapper]_svg:not([data-ink])]:h-5 [&_[cmdk-input-wrapper]_svg:not([data-ink])]:w-5 **:[[cmdk-input]]:h-12 **:[[cmdk-item]]:px-2 **:[[cmdk-item]]:py-3 [&_[cmdk-item]_svg:not([data-ink])]:h-5 [&_[cmdk-item]_svg:not([data-ink])]:w-5">
+        <Command className="**:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground **:[[cmdk-group]]:px-2 [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-input-wrapper]_svg:not([data-ink])]:h-5 [&_[cmdk-input-wrapper]_svg:not([data-ink])]:w-5 **:[[cmdk-item]]:px-2 **:[[cmdk-item]]:py-3 [&_[cmdk-item]_svg:not([data-ink])]:h-5 [&_[cmdk-item]_svg:not([data-ink])]:w-5">
           {children}
         </Command>
       </DialogContent>
@@ -70,15 +70,18 @@ function CommandInput({
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+    <div
+      data-slot="command-input-wrapper"
+      className="p-1 pb-0 in-data-[slot=dialog-content]:border-b in-data-[slot=dialog-content]:border-border-subtle in-data-[slot=dialog-content]:p-0 in-data-[slot=dialog-content]:transition-colors in-data-[slot=dialog-content]:focus-within:border-brand/60"
+    >
       <InputGroup
         ink={false}
-        className="h-8 rounded-lg border-input/30 bg-input/30 shadow-none *:data-[slot=input-group-addon]:pl-2"
+        className="h-9 rounded-lg border-input/30 bg-input/30 shadow-none *:data-[slot=input-group-addon]:pl-2 in-data-[slot=dialog-content]:h-11 in-data-[slot=dialog-content]:rounded-none in-data-[slot=dialog-content]:border-0 in-data-[slot=dialog-content]:bg-transparent in-data-[slot=dialog-content]:px-1 in-data-[slot=dialog-content]:has-[[data-slot=input-group-control]:focus-visible]:ring-0"
       >
         <CommandPrimitive.Input
           data-slot="command-input"
           className={cn(
-            'w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50',
+            'h-full w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50',
             className
           )}
           {...props}

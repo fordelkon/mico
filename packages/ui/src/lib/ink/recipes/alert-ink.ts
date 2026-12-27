@@ -16,7 +16,7 @@ const PEN = {
   destructive: 'redfelt',
   info: 'blue',
   success: 'greenfelt',
-  warning: 'ink',
+  warning: 'orange',
   note: 'ink'
 } satisfies Record<AlertTone, PenName>
 
@@ -25,7 +25,7 @@ const HAIR = {
   destructive: 'red.fine',
   info: 'bluepencil.fine',
   success: 'green.fine',
-  warning: 'pencil.fine',
+  warning: 'orange.fine',
   note: 'pencil.fine'
 } satisfies Record<AlertTone, PenName>
 
@@ -51,16 +51,26 @@ export const alertRecipe = defineRecipe<AlertParams>({
     const rtl = ctx.dir === 'rtl'
     const X = (x: number): number => (rtl ? w - x : x)
     const wide = w > 360
+    const warningOpts = tone === 'warning' ? { color: 'hi-deep' as const } : undefined
     ink.layer('rest', () => {
       ink.poly('under', body, 'slip', 0.94)
       if (tone === 'warning') {
         ink.part('fill', () =>
-          bandFill(ink, body, 'hi', { alpha: calm ? 0.4 : 0.6, passes: 1, ends: 'flag' })
+          wash(ink, body, 'hi-deep', {
+            alpha: calm ? 0.09 : 0.12,
+            inset: 0,
+            shift: 0,
+            wobble: calm ? 0.2 : 0.4,
+            material: 'wash'
+          })
         )
       }
       if (calm) {
-        if (tone !== 'default' && tone !== 'warning') {
-          line(ink, X(6.5), 4, X(6.5), h - 4, { pen: HAIR[tone], opts: { alpha: 0.9 } })
+        if (tone !== 'default') {
+          line(ink, X(6.5), 4, X(6.5), h - 4, {
+            pen: HAIR[tone],
+            opts: { alpha: 0.9, ...warningOpts }
+          })
         }
       } else if (tone === 'destructive') {
         wash(ink, body, 'red', { alpha: 0.04 })
@@ -102,12 +112,12 @@ export const alertRecipe = defineRecipe<AlertParams>({
           return off
         })
       }
-      if (calm) box(ink, 0, 0, w, h, { pen: HAIR[tone], corner: r })
+      if (calm) box(ink, 0, 0, w, h, { pen: HAIR[tone], corner: r, opts: warningOpts })
       else
         box(ink, 0, 0, w, h, {
           pen: PEN[tone],
           corner: r,
-          opts: wide ? { simple: true } : undefined
+          opts: wide ? { ...warningOpts, simple: true } : warningOpts
         })
     })
   }

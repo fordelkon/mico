@@ -130,7 +130,7 @@ const presentLayers = (parts: Partial<Record<InkLayerName, string>>): InkLayerNa
 
 export function frameKey<P extends InkParamValue>(recipe: Recipe<P>, req: FrameRequest<P>): string {
   const b = bucketBox(req.box.w, req.box.h)
-  const tier = req.density === 'calm' ? 'lo' : req.tier
+  const tier = req.tier
   return [
     `${recipe.id}@${recipe.rev}`,
     `${b.w}x${b.h}`,

@@ -59,6 +59,7 @@ function ContextProbe() {
       data-wobble={String(knobs.wobble)}
       data-scope-theme={scope['data-theme'] ?? ''}
       data-scope-motion={scope['data-motion'] ?? ''}
+      data-scope-tier={scope['data-ink-tier'] ?? ''}
     />
   )
 }
@@ -120,6 +121,7 @@ describe('InkProvider, InkDefs, and React ink runtime', () => {
     expect(probe).toHaveAttribute('data-seed', 'fixed-seed')
     expect(probe).toHaveAttribute('data-scope-theme', 'warm')
     expect(probe).toHaveAttribute('data-scope-motion', 'reduced')
+    expect(probe).toHaveAttribute('data-scope-tier', '')
 
     const defsSvgs = document.querySelectorAll('svg[data-ll-defs]')
     expect(defsSvgs).toHaveLength(1)
@@ -144,11 +146,13 @@ describe('InkProvider, InkDefs, and React ink runtime', () => {
     expect(screen.getByTestId('probe')).toHaveAttribute('data-dir', 'rtl')
 
     rerender(
-      <InkProvider density="comfortable" defs={false}>
+      <InkProvider density="comfortable" tier="hi" defs={false}>
         <ContextProbe />
       </InkProvider>
     )
     expect(screen.getByTestId('probe')).toHaveAttribute('data-density-val', 'comfortable')
+    expect(screen.getByTestId('probe')).toHaveAttribute('data-scope-tier', 'hi')
+    expect(document.querySelector('[data-ll-scope]')).toHaveAttribute('data-ink-tier', 'hi')
     expect(document.querySelectorAll('svg[data-ll-defs]')).toHaveLength(0)
   })
 
