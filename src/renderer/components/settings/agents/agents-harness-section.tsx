@@ -115,7 +115,7 @@ function CodingHarnessSection({
         />
       </SettingsRow>
       <SettingsRow
-        help="Include git status, project layout, and tooling at the start of each turn."
+        help="Share the initial project layout and package scripts. Blocked paths are excluded."
         htmlFor={snapshotId}
         title="Include workspace summary"
       >

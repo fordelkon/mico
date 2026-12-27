@@ -13,11 +13,13 @@ const MAX_CACHED_RUNNERS = 8
 
 type HarnessRunnerKey = {
   harness: AgentSettings['harness']
+  deniedReadPaths: readonly string[]
   maxMinutes: number
   maxSteps: number
 }
 
 interface HarnessExtensionCacheOptions {
+  deniedReadPaths?: readonly string[]
   resolveSpecCriticProvider: (
     modelEntryId: string | null,
     sessionId: string
@@ -45,7 +47,11 @@ class HarnessExtensionCache {
       harness.specCritic.enabled
     if (!anyEnabled) return undefined
 
-    const keyPayload: HarnessRunnerKey = { harness, maxMinutes, maxSteps }
+    const deniedReadPaths = [
+      ...(this.options.deniedReadPaths ?? []),
+      ...settings.sandbox.deniedReadPaths
+    ]
+    const keyPayload: HarnessRunnerKey = { harness, maxMinutes, maxSteps, deniedReadPaths }
     const key = createHash('sha256').update(JSON.stringify(keyPayload)).digest('hex')
     const existing = this.runners.get(key)
     if (existing) {
@@ -58,7 +64,10 @@ class HarnessExtensionCache {
     const rs = harness.reasoningSandwich
     const sc = harness.specCritic
     const frontierOptions: FrontierHarnessExtensionOptions = {
-      localContext: harness.localContextSnapshot ? {} : false,
+      // A host Git subprocess cannot enforce the active turn's sandbox policy.
+      localContext: harness.localContextSnapshot
+        ? { includeGitStatus: false, deniedReadPaths }
+        : false,
       editFeedback: harness.editFeedback ? {} : false,
       verificationGate: vg.enabled
         ? {

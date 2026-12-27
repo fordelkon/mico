@@ -1,8 +1,15 @@
 import { execFile } from 'node:child_process'
-import { access, readdir, readFile, stat } from 'node:fs/promises'
-import { extname, join, relative } from 'node:path'
+import { lstat, readdir, readFile, stat } from 'node:fs/promises'
+import { extname, join, relative, resolve } from 'node:path'
 import { defineExtension, type Extension } from '../types'
+import { redactSecrets } from '../../governance/sandbox/secret-redactor'
+import { resolveDefaultDeniedHostReadPaths } from '../../tools/operations/sandbox'
+import {
+  isTier0ProtectedRelativePath,
+  prepareWorkspaceReadDenials
+} from '../../workspace/fs/path-policy'
 import { extractExportOutline, OUTLINE_EXTENSIONS } from '../../workspace/outline'
+import { buildHardenedGitEnv, HARDENED_GIT_FLAGS } from '../../workspace/snapshot'
 import { resolveSessionKey } from './session-key'
 import * as z from 'zod'
 
@@ -35,7 +42,9 @@ export interface LocalContextSnapshotOptions {
   readonly maxChars?: number
   readonly maxDepth?: number
   readonly maxEntries?: number
+  /** Opt in only for trusted repositories. Host Git does not run in the turn sandbox. */
   readonly includeGitStatus?: boolean
+  readonly deniedReadPaths?: readonly string[]
   readonly includeSymbolOutlines?: boolean
 }
 
@@ -74,7 +83,8 @@ async function collectTreeEntriesBfs(
   rootDir: string,
   maxDepth: number,
   maxEntries: number,
-  includeSymbolOutlines: boolean
+  includeSymbolOutlines: boolean,
+  excludes: (path: string) => boolean
 ): Promise<WorkspaceTreeEntry[]> {
   const treeEntries: WorkspaceTreeEntry[] = []
   const queue: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 1 }]
@@ -95,6 +105,7 @@ async function collectTreeEntriesBfs(
       if (IGNORED_SNAPSHOT_DIRS.has(entry.name)) continue
       const fullPath = join(current.dir, entry.name)
       const relPath = relative(rootDir, fullPath).replaceAll('\\', '/')
+      if (excludes(fullPath) || isTier0ProtectedRelativePath(relPath)) continue
       if (entry.isDirectory()) {
         treeEntries.push({ baseLabel: `${relPath}/`, symbols: [] })
         if (current.depth < maxDepth) {
@@ -165,7 +176,9 @@ function allocateOutlineSuffixes(
 
 async function readPackageScripts(cwd: string): Promise<string[]> {
   try {
-    const raw = await readFile(join(cwd, 'package.json'), 'utf8')
+    const manifest = join(cwd, 'package.json')
+    if (!(await lstat(manifest)).isFile()) return []
+    const raw = await readFile(manifest, 'utf8')
     const parsed = PackageScriptsSchema.safeParse(JSON.parse(raw))
     if (!parsed.success || !parsed.data.scripts) return []
     return Object.entries(parsed.data.scripts)
@@ -177,22 +190,49 @@ async function readPackageScripts(cwd: string): Promise<string[]> {
 }
 
 async function readCompactGitStatus(cwd: string): Promise<string[]> {
+  const gitDir = join(cwd, '.git')
   try {
-    await access(join(cwd, '.git'))
+    if (!(await lstat(gitDir)).isDirectory()) return []
   } catch {
     return []
   }
   return new Promise((resolvePromise) => {
     execFile(
       'git',
-      ['status', '--short'],
-      { cwd, timeout: 1_000, maxBuffer: 64 * 1024, encoding: 'utf8', windowsHide: true },
+      [
+        ...HARDENED_GIT_FLAGS,
+        '-C',
+        cwd,
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--no-renames',
+        '--ignore-submodules=all'
+      ],
+      {
+        env: buildHardenedGitEnv(gitDir, cwd),
+        timeout: 1_000,
+        maxBuffer: 64 * 1024,
+        encoding: 'utf8',
+        windowsHide: true
+      },
       (error, stdout) => {
         if (error || !stdout.trim()) {
           resolvePromise([])
           return
         }
-        resolvePromise(stdout.trimEnd().split(/\r?\n/).slice(0, 20))
+        // With rename detection off, each NUL-delimited record has exactly one raw path.
+        resolvePromise(
+          stdout
+            .split('\0')
+            .filter(
+              (line) =>
+                line.length > 3 &&
+                !/\p{Cc}/u.test(line) &&
+                !isTier0ProtectedRelativePath(line.slice(3))
+            )
+            .slice(0, 20)
+        )
       }
     )
   })
@@ -207,9 +247,25 @@ async function buildWorkspaceSnapshot(
   const maxEntries = options.maxEntries ?? 60
   const includeSymbolOutlines = options.includeSymbolOutlines ?? true
 
-  const treeEntries = await collectTreeEntriesBfs(cwd, maxDepth, maxEntries, includeSymbolOutlines)
-  const scripts = await readPackageScripts(cwd)
-  const gitStatus = options.includeGitStatus !== false ? await readCompactGitStatus(cwd) : []
+  const denied = options.deniedReadPaths ?? []
+  const policy = await prepareWorkspaceReadDenials(cwd, [
+    ...resolveDefaultDeniedHostReadPaths(),
+    ...denied
+  ]).catch(() => null)
+  if (!policy) return null
+  const treeEntries = await collectTreeEntriesBfs(
+    cwd,
+    maxDepth,
+    maxEntries,
+    includeSymbolOutlines,
+    policy.excludes
+  )
+  const scripts = policy.excludes(join(cwd, 'package.json')) ? [] : await readPackageScripts(cwd)
+  // Git inspects the whole worktree before we can filter its output.
+  const gitStatus =
+    options.includeGitStatus && denied.length === 0 && policy.relativePaths.length === 0
+      ? await readCompactGitStatus(resolve(cwd))
+      : []
 
   if (treeEntries.length === 0 && scripts.length === 0 && gitStatus.length === 0) {
     return null
@@ -238,7 +294,7 @@ async function buildWorkspaceSnapshot(
   const baseLength = buildSections().join('\n\n').length
   const outlineBudget = Math.max(0, maxChars - baseLength)
   const outlineSuffixes = allocateOutlineSuffixes(treeEntries, outlineBudget)
-  const combined = buildSections(outlineSuffixes).join('\n\n')
+  const combined = redactSecrets(buildSections(outlineSuffixes).join('\n\n')).text
 
   if (combined.length <= maxChars) return combined
   return `${combined.slice(0, Math.max(0, maxChars - 16)).trimEnd()}\n[...truncated]`

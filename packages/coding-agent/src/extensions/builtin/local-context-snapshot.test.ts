@@ -2,8 +2,44 @@ import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { createLocalContextSnapshotExtension } from './index'
 import { createTestAgentSession } from '../../__tests__/session-test-helper'
+import { buildHardenedGitEnv, runGit } from '../../workspace/snapshot'
+import { createExtensionRunner } from '../runner'
 
 describe('local-context-snapshot', () => {
+  it('user opens a repository when Git status is optional, then only an explicit unrestricted snapshot includes safe paths', async () => {
+    const harness = await createTestAgentSession({
+      files: { 'src/demo.ts': 'export const publicValue = 1', '.env.local': 'secret' }
+    })
+    try {
+      const { cwd } = harness
+      await runGit('git', ['init', '--quiet'], { cwd, env: buildHardenedGitEnv() })
+      const snapshot = async (includeGitStatus?: boolean, deniedReadPaths?: string[]) => {
+        const runner = await createExtensionRunner([
+          createLocalContextSnapshotExtension({ includeGitStatus, deniedReadPaths })
+        ])
+        await runner.runBeforeTurn({ sessionId: 'one', promptText: 'Inspect', cwd })
+        const result = await runner.runBeforeModelStep({
+          sessionId: 'one',
+          step: 1,
+          messages: [],
+          toolsAllowed: true
+        })
+        return JSON.stringify(result.messages)
+      }
+      const normal = await snapshot()
+      expect(normal).toContain('src/demo.ts')
+      expect(normal).not.toContain('git status --short')
+      const trusted = await snapshot(true)
+      expect(trusted).toContain('git status --short')
+      expect(trusted).not.toContain('.env.local')
+      const restricted = await snapshot(true, ['src'])
+      expect(restricted).not.toContain('git status --short')
+      expect(restricted).not.toContain('src/demo.ts')
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
   it('user enables LocalContextSnapshot when starting a turn, then an immutable user-role workspace snapshot stays out of system prompt', async () => {
     const testHarness = await createTestAgentSession({
       files: {

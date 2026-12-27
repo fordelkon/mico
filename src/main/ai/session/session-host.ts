@@ -445,6 +445,7 @@ class SessionHost {
     const permissions = new ToolApprovals({ durableStore: runtime.durableApprovals })
     const harnessCache = agentSettings
       ? new HarnessExtensionCache({
+          deniedReadPaths: buildDeniedReadPaths(userDataDir, []),
           resolveSpecCriticProvider: (modelEntryId, sessionId) => {
             if (modelEntryId) {
               try {
