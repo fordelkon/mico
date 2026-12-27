@@ -24,12 +24,13 @@ import {
   CircleAlertIcon,
   ClockIcon,
   GitBranchIcon,
+  MessagesSquareIcon,
   ShieldAlertIcon
 } from 'lucide-react'
 import * as React from 'react'
 import { Markdown } from '../../../markdown/markdown'
 import { formatElapsedDuration, formatSubagentSteps } from '../../subagent-steps'
-import { currentTools } from '../../subagent-tools'
+import { currentTools, pendingParentQuestion } from '../../subagent-tools'
 import {
   type DecodedSubagentEntry,
   decodeSubagentTrace,
@@ -130,6 +131,9 @@ function CardStatusIcon({
   }
   if (state === 'waiting_approval') {
     return <ShieldAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+  }
+  if (state === 'waiting_parent') {
+    return <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   }
   if (state === 'waiting_merge') {
     return <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
@@ -262,6 +266,19 @@ function AgentActivity({ run }: { run: SubagentRunRecord }): React.JSX.Element |
   ) : null
 }
 
+function AgentQuestion({ run }: { run: SubagentRunRecord }): React.JSX.Element | null {
+  const detail = useSubagentDetail(run.sessionId, run.runId)
+  const question = pendingParentQuestion(detail?.events)
+  return question ? (
+    <p
+      role="status"
+      className="mt-1 line-clamp-4 whitespace-pre-wrap text-text-primary wrap-anywhere"
+    >
+      {question.message}
+    </p>
+  ) : null
+}
+
 function SubagentReport({
   headline,
   summary
@@ -303,11 +320,12 @@ function SubagentReport({
 
 function SubagentCardRow({
   entry,
+  toolName,
   sessionId,
   activityState,
   failedOperation,
   onOpenAgent
-}: Pick<SubagentCardProps, 'sessionId' | 'activityState' | 'onOpenAgent'> & {
+}: Pick<SubagentCardProps, 'toolName' | 'sessionId' | 'activityState' | 'onOpenAgent'> & {
   entry: DecodedSubagentEntry
   failedOperation?: SubagentCardToolName
 }): React.JSX.Element {
@@ -326,6 +344,7 @@ function SubagentCardRow({
     runId ||
     'Subagent'
   const state = run?.state ?? entry.state
+  const waitingForReply = state === 'waiting_parent' && toolName === 'SpawnAgent'
   const active = state ? isRunActive(state) : entry.status === 'running_in_background'
   const statusInfo = formatCardState(state, entry.status, activityState)
   // A resumed run can outlive the saved tool result. Avoid replaying a previous attempt's error.
@@ -382,7 +401,7 @@ function SubagentCardRow({
             variant="ghost"
             onClick={() => onOpenAgent(runId)}
           >
-            <span>Inspect</span>
+            <span>{waitingForReply ? 'Reply' : 'Inspect'}</span>
             <ArrowUpRightIcon aria-hidden="true" className="size-3" />
           </Button>
         ) : null}
@@ -400,6 +419,7 @@ function SubagentCardRow({
           </>
         )}
         {metaParts.length > 0 && <span className="tabular-nums"> · {metaParts.join(' · ')}</span>}
+        {waitingForReply && run && <AgentQuestion run={run} />}
         {active && entry.messages && (
           <div className="mt-1 space-y-1 text-text-secondary">
             <span className="text-[11px] font-medium text-text-tertiary">
@@ -497,6 +517,7 @@ const SubagentCard = React.memo(function SubagentCard({
           {entries.map((entry, index) => (
             <SubagentCardRow
               key={entry.runId ?? entry.workerId ?? index}
+              toolName={toolName}
               entry={entry}
               sessionId={sessionId}
               activityState={activityState}

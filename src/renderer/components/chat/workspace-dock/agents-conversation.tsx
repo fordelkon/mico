@@ -7,7 +7,8 @@ import type { SubagentDetailEntry } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import * as React from 'react'
 import { TranscriptSkeleton } from '../chat-status-rows'
-import { currentTools, toolMilestone } from '../subagent-tools'
+import { readString } from '../conversation/tools/json-decode'
+import { currentTools, isParentQuestion, toolMilestone } from '../subagent-tools'
 
 const ChatMessageList = React.lazy(async () => {
   const module = await import('../conversation/chat-message-list')
@@ -20,7 +21,7 @@ type AgentMessage = MicoUIMessage & { label?: string }
 // the source of public messages, including sends still awaiting a checkpoint.
 function agentExchanges(events: readonly SubagentEventRecord[]) {
   const messages = new Map<string, AgentMessage>()
-  const byTool = new Map<string, string>()
+  const byTool = new Map<string, string[]>()
   const byText = new Map<string, string[]>()
   const milestones: SubagentEventRecord[] = []
   let legacyCall: string | undefined
@@ -36,18 +37,24 @@ function agentExchanges(events: readonly SubagentEventRecord[]) {
       milestones.push(event)
       continue
     }
-    if (incoming) {
-      const ids = byText.get(event.message) ?? []
+    const index = incoming ? byText : byTool
+    const key = incoming ? event.message : (event.toolCallId ?? legacyCall)
+    if (key) {
+      const ids = index.get(key) ?? []
       ids.push(event.id)
-      byText.set(event.message, ids)
-    } else {
-      const callId = event.toolCallId ?? legacyCall
-      if (callId) byTool.set(callId, event.id)
+      index.set(key, ids)
     }
+    const label = incoming
+      ? readString(event.payload?.replyTo, { min: 1 })
+        ? 'Reply'
+        : 'Instruction'
+      : isParentQuestion(event)
+        ? 'Question for parent'
+        : 'To parent'
     messages.set(event.id, {
       id: event.id,
       role: incoming ? 'user' : 'assistant',
-      label: incoming ? 'Instruction' : 'To parent',
+      label,
       metadata: { completionState: 'complete' },
       parts: [{ type: 'text', text: event.message }]
     })
@@ -77,21 +84,33 @@ function AgentsConversation({
       { id: run.runId, role: 'user', parts: [{ type: 'text', text: run.task }] }
     ]
     const pending = new Map(exchanges.messages)
-    const sentCounts = new Map<string, number>()
+    // Text and tool call IDs can both repeat across worker steps.
+    const consume = (ids?: readonly string[]) => {
+      const id = ids?.find((candidate) => pending.has(candidate))
+      if (!id) return
+      const message = pending.get(id)
+      pending.delete(id)
+      return message
+    }
     for (const [index, part] of (transcript ?? []).entries()) {
       const id = `${run.runId}-reply-${messages.length}`
       if (part.kind === 'instruction') {
-        const occurrence = sentCounts.get(part.text) ?? 0
-        const eventId = exchanges.byText.get(part.text)?.[occurrence]
-        sentCounts.set(part.text, occurrence + 1)
-        if (eventId) pending.delete(eventId)
-        messages.push({
-          id: eventId ?? id,
-          role: 'user',
-          label: 'Instruction',
-          parts: [{ type: 'text', text: part.text }]
-        })
+        const sent = consume(exchanges.byText.get(part.text))
+        messages.push(
+          sent ?? {
+            id,
+            role: 'user',
+            label: 'Instruction',
+            parts: [{ type: 'text', text: part.text }]
+          }
+        )
       } else {
+        const update =
+          part.kind === 'tool' && part.toolCallId && consume(exchanges.byTool.get(part.toolCallId))
+        if (update) {
+          messages.push(update)
+          continue
+        }
         const previous = messages.at(-1)
         const block =
           part.kind === 'tool'
@@ -110,13 +129,6 @@ function AgentsConversation({
             metadata: { completionState: 'complete' },
             parts: [block]
           })
-        }
-        const updateId =
-          part.kind === 'tool' && part.toolCallId && exchanges.byTool.get(part.toolCallId)
-        const update = updateId && pending.get(updateId)
-        if (update) {
-          messages.push(update)
-          pending.delete(update.id)
         }
       }
     }
@@ -151,9 +163,16 @@ function AgentsConversation({
     transcript
   ])
 
+  // While waiting, the question itself is the last message and can be copied.
+  const streaming = active && run.state !== 'waiting_parent'
   const tools = React.useMemo(
-    () => (active && events ? currentTools(run.runId, run.budget.stepsUsed, events) : []),
-    [active, events, run.runId, run.budget.stepsUsed]
+    () =>
+      streaming && events
+        ? currentTools(run.runId, run.budget.stepsUsed, events).filter(
+            (tool) => tool.toolName !== 'MessageParent' || tool.state === 'output-error'
+          )
+        : [],
+    [streaming, events, run.runId, run.budget.stepsUsed]
   )
   const deltas = detail?.deltas
   const text = [deltas?.text, deltas?.output].join('')
@@ -177,12 +196,12 @@ function AgentsConversation({
           : 'Working'
   const tail = history.at(-1)
   const extendTail =
-    active &&
+    streaming &&
     live.parts.length > 0 &&
     tail?.role === 'assistant' &&
     tail.parts.at(-1)?.type !== 'text'
 
-  const messages = !active
+  const messages = !streaming
     ? history
     : extendTail
       ? [...history.slice(0, -1), { ...tail, parts: [...tail.parts, ...live.parts] }]
@@ -195,7 +214,7 @@ function AgentsConversation({
       >
         <ChatMessageList
           conversationId={run.sessionId}
-          isResponding={active}
+          isResponding={streaming}
           messages={messages}
           pendingLabel={pendingLabel}
           scrollToEndRef={scrollToEndRef}

@@ -280,6 +280,133 @@ describe('AgentsTab', () => {
     expect(screen.getByText('Inspect module for newer')).toBeVisible()
   })
 
+  it('user replies when an agent asks a question, then the answer targets that question once', async () => {
+    const user = userEvent.setup()
+    let run = createRun({ runId: 'blocked', state: 'waiting_parent' })
+    const { runId, sessionId, workerId, role } = run
+    const question = createEvent({
+      id: 'ask-1',
+      runId,
+      kind: 'progress',
+      toolCallId: 'ask-tool',
+      message: 'Which baseline?',
+      payload: { source: 'MessageParent', waitForReply: true }
+    })
+    const reply = createEvent({
+      id: 'answer-1',
+      runId,
+      kind: 'message_sent',
+      message: 'Use stable.',
+      payload: { replyTo: question.id }
+    })
+    const steer = vi.fn<AgentsAPI['steer']>().mockImplementation(async () => {
+      run = { ...run, state: 'running', updatedAt: 3000 }
+      applySubagentEvent({ type: 'subagent.event', sessionId, event: reply })
+      return { runId, workerId, role, delivery: 'steered', state: run.state, run }
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({
+          run,
+          hasHistory: true,
+          events: run.state === 'waiting_parent' ? [question] : [question, reply],
+          transcript:
+            run.state === 'waiting_parent'
+              ? []
+              : [
+                  { kind: 'tool', text: 'MessageParent', toolCallId: 'ask-tool' },
+                  { kind: 'instruction', text: 'Use stable.' },
+                  { kind: 'text', text: 'Checked.' }
+                ]
+        }),
+        steer
+      }
+    })
+    render(
+      <>
+        <SubagentsStatusBar
+          conversationId={sessionId}
+          onOpenAgent={(id) => selectSubagent(sessionId, id)}
+          onOpenAgentsTab={vi.fn<() => void>()}
+        />
+        <AgentsTab sessionId={sessionId} dockWidth={420} />
+      </>
+    )
+    const open = await screen.findByRole('button', { name: '1 agent waiting for reply' })
+    await user.click(open)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(await chat.findByText('Which baseline?')).toBeVisible()
+    const input = screen.getByRole('textbox', { name: 'Reply to agent' })
+    await user.type(input, 'Use stable.{Enter}')
+    expect(steer).toHaveBeenCalledWith({
+      sessionId,
+      runId,
+      message: 'Use stable.',
+      replyTo: 'ask-1'
+    })
+    expect(await chat.findByText('Use stable.')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: '1 agent waiting for reply' })
+    ).not.toBeInTheDocument()
+    run = { ...run, state: 'completed', updatedAt: 4000 }
+    act(() => applySubagentEvent({ type: 'subagent.upsert', sessionId, run }))
+    await chat.findByText('Checked.')
+    expect(chat.getAllByText('Use stable.')).toHaveLength(1)
+    expect(chat.getByText('Reply')).toBeVisible()
+    expect(chat.getByText('Question for parent')).toBeVisible()
+  })
+
+  it('user drafts a reply when the parent answers first, then the next question starts empty', async () => {
+    const user = userEvent.setup()
+    const run = createRun({ runId: 'changing', state: 'waiting_parent' })
+    const { runId, sessionId } = run
+    const question = createEvent({
+      id: 'first',
+      runId,
+      kind: 'progress',
+      message: 'Which build?',
+      payload: { source: 'MessageParent', waitForReply: true }
+    })
+    const steer = vi.fn<AgentsAPI['steer']>()
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, hasHistory: true, events: [question] }),
+        steer
+      }
+    })
+    render(<AgentsTab sessionId={sessionId} dockWidth={680} />)
+    await screen.findByText('Which build?')
+    const input = screen.getByRole('textbox', { name: 'Reply to agent' })
+    await user.type(input, 'Debug')
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: createEvent({
+          id: 'answer',
+          runId,
+          kind: 'message_sent',
+          message: 'Release',
+          payload: { replyTo: question.id }
+        })
+      })
+    )
+    expect(input).toBeDisabled()
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: { ...question, id: 'next', message: 'Which target?' }
+      })
+    )
+    expect(input).toBeEnabled()
+    expect(input).toHaveValue('')
+    await user.type(input, '{Enter}')
+    expect(steer).not.toHaveBeenCalled()
+  })
+
   it('user reopens a worker when a transcript exists, then chat formatting and thought controls replay without duplicating the report', async () => {
     const user = userEvent.setup()
     const run = createRun({ runId: 'replay', state: 'completed', summary: '**Ready**' })
@@ -330,7 +457,8 @@ describe('AgentsTab', () => {
         runId,
         kind: 'tool_call',
         toolName: 'MessageParent',
-        toolCallId: 'report-2',
+        // Providers may reuse a call ID across steps in the same conversation.
+        toolCallId: 'report-1',
         payload: { phase: 'start', step: 2 }
       }),
       createEvent({ id: 'legacy-update', runId, kind: 'progress', message: 'Which base?' }),
@@ -349,7 +477,7 @@ describe('AgentsTab', () => {
               : [
                   { kind: 'tool', toolCallId: 'report-1', text: 'MessageParent' },
                   { kind: 'instruction', text: 'Use main.' },
-                  { kind: 'tool', toolCallId: 'report-2', text: 'MessageParent' },
+                  { kind: 'tool', toolCallId: 'report-1', text: 'MessageParent' },
                   { kind: 'instruction', text: 'Use main.' },
                   { kind: 'text', text: 'Finished.' }
                 ]

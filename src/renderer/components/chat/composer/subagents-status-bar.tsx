@@ -5,6 +5,7 @@ import {
   ArrowUpRightIcon,
   ClockIcon,
   GitBranchIcon,
+  MessagesSquareIcon,
   ShieldAlertIcon
 } from 'lucide-react'
 import type * as React from 'react'
@@ -25,6 +26,7 @@ function SubagentsStatusBar({
   const hasVisibleStatus =
     Boolean(conversationId) &&
     (summary.waitingApprovalCount > 0 ||
+      summary.waitingParentCount > 0 ||
       activeCount > 0 ||
       summary.queuedCount > 0 ||
       summary.mergeConflictCount > 0 ||
@@ -70,6 +72,23 @@ function SubagentsStatusBar({
             </span>
           </Button>
         ) : null}
+
+        {summary.waitingParentCount > 0 && (
+          <Button
+            className="h-6 gap-1.5 rounded-full px-2 text-xs font-medium text-warning hover:bg-warning-surface/65"
+            ink={false}
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={() => openTarget(summary.firstWaitingParentRunId)}
+          >
+            <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="tabular-nums">
+              {summary.waitingParentCount} {summary.waitingParentCount === 1 ? 'agent' : 'agents'}{' '}
+              waiting for reply
+            </span>
+          </Button>
+        )}
 
         {activeCount > 0 ? (
           <Button

@@ -35,6 +35,7 @@ import { isComposerImeKey, isComposerSendKey } from '../composer/composer-keydow
 import { ComposerSurface } from '../composer/composer-surface'
 import { useChatComposerDraft } from '../composer/draft/composer-drafts'
 import { formatElapsedDuration, formatSubagentSteps } from '../subagent-steps'
+import { pendingParentQuestion } from '../subagent-tools'
 import { AgentsApprovalStrip } from './agents-approval-strip'
 import { agentExchanges, AgentsConversation } from './agents-conversation'
 import { AgentsWorktreeDiff } from './agents-worktree-diff'
@@ -133,7 +134,11 @@ interface AgentsInspectorPaneProps {
   readonly onSelectRun: (runId: string) => void
   readonly onSelectSibling: (direction: -1 | 1) => void
   readonly onSubTabChange: (tab: AgentsInspectorSubTab) => void
-  readonly onMessage: (message: string, mode: 'steer' | 'resume') => Promise<boolean>
+  readonly onMessage: (
+    message: string,
+    mode: 'steer' | 'resume',
+    replyTo?: string
+  ) => Promise<boolean>
   readonly onRefresh: () => void
   readonly onWrapUp: () => Promise<void>
   readonly onAbort: () => Promise<void>
@@ -173,8 +178,10 @@ function AgentsInspectorPane({
   onDiscardWorktree
 }: AgentsInspectorPaneProps): React.JSX.Element {
   const { sendKey } = useReadingPreferences()
+  const waiting = run?.state === 'waiting_parent'
+  const replyTo = waiting ? pendingParentQuestion(detail?.events)?.id : undefined
   const [{ text: composerText }, draft] = useChatComposerDraft(
-    `agent:${JSON.stringify([sessionId, run?.runId])}`
+    `agent:${JSON.stringify([sessionId, run?.runId, replyTo])}`
   )
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
@@ -219,7 +226,8 @@ function AgentsInspectorPane({
   const resumeUnavailableReason =
     !active && detail?.hasHistory ? detail.resumeUnavailableReason : undefined
   const canResume = !active && Boolean(detail?.hasHistory) && !resumeUnavailableReason
-  const composerDisabled = actionBusy || sendingMessage || isWrappingUp || (!active && !canResume)
+  const composerDisabled =
+    actionBusy || sendingMessage || isWrappingUp || (!active && !canResume) || (waiting && !replyTo)
 
   const deltas = detail?.deltas
   const liveTerminalText = [deltas?.stdout, deltas?.stderr].filter(Boolean).join('\n')
@@ -234,7 +242,7 @@ function AgentsInspectorPane({
     const trimmed = composerText.trim()
     if (!trimmed || composerDisabled) return
     const acknowledge = draft.captureAcknowledge()
-    const ok = await onMessage(trimmed, active ? 'steer' : 'resume')
+    const ok = await onMessage(trimmed, active ? 'steer' : 'resume', replyTo)
     if (ok) {
       acknowledge()
       scrollToEndRef.current?.()
@@ -641,20 +649,26 @@ function AgentsInspectorPane({
         <ComposerSurface textareaRef={textareaRef}>
           <Textarea
             ref={textareaRef}
-            aria-label={active ? 'Steer agent' : 'Resume agent with follow-up'}
+            aria-label={
+              waiting ? 'Reply to agent' : active ? 'Steer agent' : 'Resume agent with follow-up'
+            }
             className="min-h-10 max-h-[min(30vh,20rem)] min-w-0 resize-none border-0 px-2 py-2 text-[length:var(--chat-reply-size,0.9375rem)] leading-6 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
             disabled={composerDisabled}
             ink={false}
             placeholder={
-              active
-                ? 'Message this agent…'
-                : canResume
-                  ? 'Send a follow-up…'
-                  : resumeUnavailableReason
-                    ? 'Resume unavailable'
-                    : detail?.loading
-                      ? 'Loading agent history…'
-                      : 'History is unavailable for resuming this agent.'
+              waiting
+                ? replyTo
+                  ? 'Reply to this agent…'
+                  : 'Waiting for the question…'
+                : active
+                  ? 'Message this agent…'
+                  : canResume
+                    ? 'Send a follow-up…'
+                    : resumeUnavailableReason
+                      ? 'Resume unavailable'
+                      : detail?.loading
+                        ? 'Loading agent history…'
+                        : 'History is unavailable for resuming this agent.'
             }
             rows={1}
             value={composerText}
@@ -672,14 +686,14 @@ function AgentsInspectorPane({
             disabled={composerDisabled || !composerText.trim()}
             size="sm"
             type="submit"
-            variant={active ? 'secondary' : 'default'}
+            variant={active && !waiting ? 'secondary' : 'default'}
           >
-            {active ? (
+            {active && !waiting ? (
               <SignpostIcon aria-hidden="true" className="size-3.5" />
             ) : (
               <ArrowUpIcon aria-hidden="true" className="size-3.5" />
             )}
-            <span>{active ? 'Steer' : 'Resume'}</span>
+            <span>{waiting ? 'Reply' : active ? 'Steer' : 'Resume'}</span>
           </Button>
         </ComposerSurface>
       </form>

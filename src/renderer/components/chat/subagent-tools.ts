@@ -2,6 +2,30 @@ import type { SubagentEventRecord } from '@mico/protocol'
 import type { ToolActivityPart } from './conversation/agent-activity'
 import { readInt } from './conversation/tools/json-decode'
 
+function isParentQuestion(event: SubagentEventRecord): boolean {
+  return (
+    event.kind === 'progress' &&
+    event.payload?.source === 'MessageParent' &&
+    event.payload.waitForReply === true
+  )
+}
+
+// Replies can race a newer question. Only the matching event ID closes it.
+function pendingParentQuestion(events: readonly SubagentEventRecord[] | undefined) {
+  if (!events) return
+  const latest = events.findLast(
+    (event) =>
+      isParentQuestion(event) ||
+      event.kind === 'completed' ||
+      event.kind === 'failed' ||
+      event.kind === 'aborted'
+  )
+  if (!latest?.message || !isParentQuestion(latest)) return
+  if (events.some((event) => event.kind === 'message_sent' && event.payload?.replyTo === latest.id))
+    return
+  return latest
+}
+
 function toolMilestone(
   toolCallId: string,
   toolName: string,
@@ -52,4 +76,4 @@ function currentTools(
   return [...tools.values()]
 }
 
-export { currentTools, toolMilestone }
+export { currentTools, isParentQuestion, pendingParentQuestion, toolMilestone }

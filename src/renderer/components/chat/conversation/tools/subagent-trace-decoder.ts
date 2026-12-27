@@ -203,7 +203,9 @@ function readWorkerMessages(value: JsonValue | undefined): Map<string, Set<strin
   const byRun = new Map<string, Set<string>>()
   if (!isJsonArray(value)) return byRun
   for (const item of value) {
-    if (!isJsonObject(item)) continue
+    // The live assignment card owns actionable questions. A stored wait snapshot
+    // would duplicate them and keep showing old questions after a reply.
+    if (!isJsonObject(item) || item.waitForReply === true) continue
     const runId = readString(item.runId, { trim: true, min: 1 })
     const message = readString(item.message, { trim: true, min: 1 })
     if (!runId || !message) continue

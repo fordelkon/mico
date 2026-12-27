@@ -464,15 +464,17 @@ function useAgentsTab({
   }, [effectiveSelectedRunId, sessionId])
 
   const handleMessage = React.useCallback(
-    async (message: string, mode: 'steer' | 'resume'): Promise<boolean> => {
+    async (message: string, mode: 'steer' | 'resume', replyTo?: string): Promise<boolean> => {
       if (!sessionId || !effectiveSelectedRunId) return false
       const trimmed = message.trim()
       if (!trimmed) return false
       setPendingMessages((current) => new Set(current).add(effectiveSelectedRunId))
       setActionFeedback(null)
       try {
-        const send = mode === 'steer' ? steerSubagent : resumeSubagent
-        const result = await send(sessionId, effectiveSelectedRunId, trimmed)
+        const result =
+          mode === 'steer'
+            ? await steerSubagent(sessionId, effectiveSelectedRunId, trimmed, replyTo)
+            : await resumeSubagent(sessionId, effectiveSelectedRunId, trimmed)
         const state = result.run?.state ?? result.state
         if (result.error || state === 'failed' || state === 'timeout' || state === 'aborted') {
           setActionFeedback((current) =>
@@ -492,7 +494,12 @@ function useAgentsTab({
         setActionFeedback({
           runId: effectiveSelectedRunId,
           tone: 'success',
-          message: result.delivery === 'resumed' ? 'Agent resumed.' : 'Steering message delivered.'
+          message:
+            result.delivery === 'resumed'
+              ? 'Agent resumed.'
+              : replyTo
+                ? 'Reply delivered.'
+                : 'Steering message delivered.'
         })
         return true
       } catch (cause) {
@@ -501,7 +508,11 @@ function useAgentsTab({
           tone: 'error',
           message: getActionErrorMessage(
             cause instanceof Error ? cause : null,
-            mode === 'steer' ? 'Could not steer this agent.' : 'Could not resume this agent.'
+            replyTo
+              ? 'Could not reply to this agent.'
+              : mode === 'steer'
+                ? 'Could not steer this agent.'
+                : 'Could not resume this agent.'
           )
         })
         return false

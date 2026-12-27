@@ -49,6 +49,102 @@ describe('Subagent card', () => {
     resetSubagentStoreForTests()
   })
 
+  it('user reviews a waiting worker when questions change, then sees only the unanswered one', async () => {
+    const user = userEvent.setup()
+    const open = vi.fn<(runId: string) => void>()
+    const run = { ...timedOutRun, state: 'waiting_parent' } satisfies SubagentRunRecord
+    const { runId, sessionId, workerId, role } = run
+    const question = (id: string, message: string) => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: {
+          id,
+          runId,
+          sessionId,
+          workerId,
+          role,
+          message,
+          timestamp: run.updatedAt,
+          kind: 'progress',
+          payload: { source: 'MessageParent', waitForReply: true }
+        }
+      })
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+    question('first', 'Which branch?')
+    render(
+      <ToolTrace
+        sessionId={sessionId}
+        onOpenAgent={open}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn',
+          toolName: 'SpawnAgent',
+          state: 'output-available',
+          input: { task: run.task },
+          output: { runs: [{ runId, state: 'running' }] }
+        }}
+      />
+    )
+    expect(screen.getByText('Waiting for reply')).toBeVisible()
+    expect(screen.getByText('Which branch?')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Reply' }))
+    expect(open).toHaveBeenCalledWith(runId)
+    render(
+      <ToolTrace
+        sessionId={sessionId}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'wait',
+          toolName: 'WaitAgents',
+          state: 'output-available',
+          input: { runIds: [runId] },
+          output: {
+            pending: [{ runId, state: 'waiting_parent' }],
+            messages: [{ runId, messageId: 'first', message: 'Which branch?', waitForReply: true }]
+          }
+        }}
+      />
+    )
+    expect(screen.getAllByText('Which branch?')).toHaveLength(1)
+    act(() => {
+      question('second', 'Which file?')
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: {
+          id: 'late',
+          runId,
+          sessionId,
+          workerId,
+          role,
+          timestamp: run.updatedAt,
+          kind: 'message_sent',
+          message: 'Use main.',
+          payload: { replyTo: 'first' }
+        }
+      })
+    })
+    expect(screen.queryByText('Which branch?')).not.toBeInTheDocument()
+    expect(screen.getByText('Which file?')).toBeVisible()
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId,
+        run: {
+          ...run,
+          state: 'completed',
+          updatedAt: run.updatedAt + 1,
+          error: undefined,
+          summary: 'Done'
+        }
+      })
+    })
+    expect(screen.queryByText('Which file?')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument()
+  })
+
   it('user sends a follow-up when the turn limit is reached, then sees only the failed message and its target', async () => {
     const user = userEvent.setup()
     const inspect = vi.fn<(runId: string) => void>()

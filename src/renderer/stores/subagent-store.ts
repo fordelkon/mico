@@ -1040,14 +1040,15 @@ function reconcileMessageReceipt(
 async function steerSubagent(
   sessionId: string,
   runId: string,
-  message: string
+  message: string,
+  replyTo?: string
 ): Promise<AgentsSteerResponse> {
   const steerApi = getDesktopApi()?.agents?.steer
   if (!steerApi) {
     throw new Error('Subagent steering is unavailable.')
   }
   const previous = getSubagentRun(sessionId, runId)
-  const response = await steerApi({ sessionId, runId, message })
+  const response = await steerApi({ sessionId, runId, message, ...(replyTo && { replyTo }) })
   return reconcileMessageReceipt(sessionId, previous, response)
 }
 

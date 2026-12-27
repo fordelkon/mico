@@ -5,6 +5,95 @@ import { resizeToMinimum, selectTheme } from '../utils/appearance'
 import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 import { openProjectConversation, selectWorkspace } from '../utils/workspace'
 
+test('user replies when a worker asks for direction, then the answer reaches that worker once', async ({
+  app,
+  provider
+}, testInfo) => {
+  const page = app.window
+  await selectWorkspace(app)
+  const question = 'Which release should I compare?'
+  const answer = 'Use the stable release.'
+  provider.enqueue({
+    type: 'tool',
+    name: 'SpawnAgent',
+    id: 'release-review',
+    input: {
+      task: 'Review compatibility',
+      role: 'explorer',
+      background: false,
+      maxSteps: 24,
+      timeoutMs: 480_000
+    }
+  })
+  provider.enqueue(
+    {
+      type: 'tool',
+      name: 'MessageParent',
+      id: 'ask-release',
+      input: { message: question, waitForReply: true }
+    },
+    'MessageParent'
+  )
+  const parent = provider.enqueue(
+    { type: 'text', text: 'Checking compatibility.', hold: true },
+    'SpawnAgent'
+  )
+  const worker = provider.enqueue(
+    { type: 'text', text: 'Compatible with stable.' },
+    'MessageParent'
+  )
+  provider.enqueue({ type: 'text', text: 'Review complete.' }, 'SpawnAgent')
+  await composer(page).fill('Delegate the compatibility check.')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  const card = page.getByRole('region', { name: 'Spawn agent subagent activity' })
+  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' })
+  const conversation = inspector.getByRole('region', { name: 'Agent conversation' })
+  await expect(card.getByText(question)).toBeVisible()
+  await parent.received
+  try {
+    await expect(card.getByText('Waiting for reply')).toBeVisible()
+    await expect(page.getByRole('button', { name: '1 agent waiting for reply' })).toBeVisible()
+    await card.getByRole('button', { name: 'Reply' }).press('Enter')
+    await expect(conversation.getByText(question)).toBeVisible()
+    const input = inspector.getByRole('textbox', { name: 'Reply to agent' })
+    await input.fill(answer)
+    await page.screenshot({ path: testInfo.outputPath('agent-question.png'), scale: 'css' })
+    await input.press('Enter')
+    await expect(card.getByText('Completed', { exact: true })).toBeVisible()
+    const request = await worker.received
+    expect(
+      request.messages.filter(({ role, content }) => role === 'user' && content === answer)
+    ).toHaveLength(1)
+    await expect(card.getByText(question)).toBeHidden()
+    await expect(conversation.getByText(answer)).toHaveCount(1)
+    await expect(conversation.getByText('Compatible with stable.')).toBeVisible()
+    await inspector.getByRole('button', { name: 'Main chat' }).click()
+  } finally {
+    parent.finish()
+  }
+  await waitForReply(page, assistantMessages(page).last())
+  await expect(assistantMessages(page).last()).toContainText('Review complete.')
+
+  await app.relaunch()
+  await openProjectConversation(app.window)
+  await expect(assistantMessages(app.window).last()).toContainText(
+    'Checking compatibility. Review complete.',
+    { useInnerText: true }
+  )
+  await selectTheme(app.window, 'Dark')
+  await resizeToMinimum(app)
+  const saved = app.window.getByRole('region', { name: 'Spawn agent subagent activity' })
+  await saved.getByRole('button', { name: 'Inspect' }).click()
+  const replay = app.window.getByRole('region', { name: 'Agent conversation' })
+  await expect(replay.getByTestId('answer-content')).toHaveText([
+    'Review compatibility',
+    question,
+    answer,
+    'Compatible with stable.'
+  ])
+  await app.window.screenshot({ path: testInfo.outputPath('agent-reply-dark.png'), scale: 'css' })
+})
+
 test('user reopens a delegated report when it exceeds the inline limit, then the saved text remains readable', async ({
   app,
   provider

@@ -124,6 +124,8 @@ With **Chat → Available tools** set to **Read-only** or **No tools**, **Agents
 
 Worker chat uses the main message list and composer surface. **Instruction** and **To parent** mark the two directions of the exchange. Each worker retains its own draft in memory. On desktop, select **Expand agent chat** to use the main area and **Restore side-by-side chat** to return to both panes. Use **Parent** to inspect the assigning worker or **Main chat** to return to the root conversation.
 
+**Waiting for reply** identifies a worker that needs a decision. Select **Reply** on the assignment card or open the waiting worker from the status bar. The composer binds the answer to that question. If the parent already replied, a stale answer cannot start another assignment. This exchange does not grant tool approval.
+
 The header prioritizes active panels and workers needing attention when space is tight. Delegation cards group counts by state and show each worker's current tool and active time when available. **Report** expands a Markdown summary in place. **Inspect** opens the worker's **Chat** with instructions, tool activity and replies. A live **Thinking** indicator carries no reasoning text. The transcript can show reasoning summaries after the provider finishes a block and private content is filtered out.
 
 Workers use the desktop network retry settings for transient model errors before output begins. If the agent list fails to load, retry from the panel. **Resume** starts work in the background. After restarting the app, send a message in the main chat with delegation enabled to reconnect the coordinator before resuming a saved worker.
