@@ -182,6 +182,9 @@ function buildWorkerSandboxPolicy(
     networkPolicy: posture.networkPolicy,
     denyNetwork: posture.networkPolicy === 'deny',
     allowlistDomains: windows ? undefined : posture.allowlistDomains,
+    mxcReadGitMetadata: sandbox.mxcReadGitMetadata,
+    mxcToolRoots: sandbox.mxcToolRoots,
+    macToolBins: sandbox.macToolBins,
     deniedReadPaths: [...deniedReadPaths]
   }
   const patchTransaction = {
@@ -375,6 +378,9 @@ function createAgentPolicy(
     sandboxMode: sandboxPosture.mode,
     networkPolicy: sandboxPosture.networkPolicy,
     allowlistDomains: sandboxPosture.allowlistDomains,
+    mxcReadGitMetadata: sandbox.mxcReadGitMetadata,
+    mxcToolRoots: sandbox.mxcToolRoots,
+    macToolBins: sandbox.macToolBins,
     failClosed: sandboxPosture.failClosed,
     denyNetwork: sandboxPosture.networkPolicy === 'deny',
     deniedReadPaths,

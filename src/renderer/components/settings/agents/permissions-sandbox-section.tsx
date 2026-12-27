@@ -15,6 +15,8 @@ import {
 } from '../settings-controls'
 import { SettingsRow } from '../settings-row'
 import { SettingsAdvancedDisclosure, SettingsHelpTip, SettingsSectionCard } from '../settings-shell'
+import { MxcGitAccess, MxcToolFolders } from './permissions-mxc-settings'
+import { DetectedToolchains } from './permissions-toolchains'
 import type { PolicyPatch } from './policy-page'
 
 const SANDBOX_MODE_OPTIONS: readonly SegmentedOption<'auto' | 'none'>[] = [
@@ -167,6 +169,9 @@ function ExecutionSandboxSection({
   }
 
   const sandboxAdvancedCount =
+    (sandbox.macToolBins?.length ? 1 : 0) +
+    (sandboxEnabled && showMxc && sandbox.mxcToolRoots?.length ? 1 : 0) +
+    (usesMxc && sandbox.mxcReadGitMetadata ? 1 : 0) +
     (sandboxEnabled && sandbox.deniedReadPaths.length > 0 ? 1 : 0) +
     (bashTimeoutSeconds !== defaultBashTimeout ? 1 : 0)
 
@@ -345,7 +350,13 @@ function ExecutionSandboxSection({
         onReset={() => {
           onPathErrorChange(undefined)
           void patch((current) => ({
-            sandbox: { ...current.sandbox, deniedReadPaths: [] },
+            sandbox: {
+              ...current.sandbox,
+              deniedReadPaths: [],
+              mxcToolRoots: [],
+              macToolBins: [],
+              mxcReadGitMetadata: false
+            },
             bashTimeoutSeconds: defaultBashTimeout
           }))
         }}
@@ -353,6 +364,30 @@ function ExecutionSandboxSection({
         resetLabel="Reset sandbox advanced"
         title="Advanced"
       >
+        {usesMxc || (sandboxEnabled && detectedSandbox === 'seatbelt') ? (
+          <DetectedToolchains
+            key={JSON.stringify([
+              usesMxc,
+              sandbox.mxcToolRoots,
+              sandbox.macToolBins,
+              sandbox.deniedReadPaths
+            ])}
+            windows={usesMxc}
+            preferred={(usesMxc ? sandbox.mxcToolRoots : sandbox.macToolBins) ?? []}
+            saving={saving}
+            patch={patch}
+          />
+        ) : null}
+        {sandboxEnabled && showMxc ? (
+          <MxcToolFolders roots={sandbox.mxcToolRoots ?? []} saving={saving} patch={patch} />
+        ) : null}
+        {usesMxc ? (
+          <MxcGitAccess
+            enabled={sandbox.mxcReadGitMetadata === true}
+            saving={saving}
+            patch={patch}
+          />
+        ) : null}
         {sandboxEnabled ? (
           <div className="space-y-2.5 px-4">
             <div className="flex items-center gap-1.5">

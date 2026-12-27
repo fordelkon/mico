@@ -111,12 +111,56 @@ const deniedReadPathsField = z
 
 const allowedDomainsField = z.array(z.string().trim().min(1).max(253)).max(64)
 
+const mxcToolRoot = z
+  .string()
+  .max(512)
+  .refine((path) => !/[\p{Cc}";<>|?*]/u.test(path), 'Enter a valid Windows installation folder.')
+  .transform((path) => path.trim().replaceAll('/', '\\').replace(/\\+$/, ''))
+  .refine(
+    (path) =>
+      /^[a-z]:\\/i.test(path) &&
+      path
+        .slice(3)
+        .split('\\')
+        .every((part) => part && !/:|[. ]$/.test(part)) &&
+      !/\\bin$/i.test(path),
+    'Enter an absolute installation folder such as D:\\Rust\\.rustup, without the bin suffix.'
+  )
+
+const MxcToolRootsSchema = z
+  .array(mxcToolRoot)
+  .max(12, 'You can add up to 12 tool folders.')
+  .refine(
+    (paths) => new Set(paths.map((path) => path.toLowerCase())).size === paths.length,
+    'This tool folder is already listed.'
+  )
+
+const macToolBins = z
+  .array(
+    z
+      .string()
+      .max(1024)
+      .refine(
+        (path) =>
+          path.startsWith('/') &&
+          !/[:\p{Cc}]/u.test(path) &&
+          path
+            .slice(1)
+            .split('/')
+            .every((part) => part && part !== '.' && part !== '..')
+      )
+  )
+  .max(12)
+
 const SandboxSettingsSchema = z.strictObject({
   mode: BashSandboxModeSchema.default('auto'),
   failClosed: z.boolean().default(false),
   denyNetwork: z.boolean().default(false),
   networkPolicy: SandboxNetworkPolicySchema.default('deny'),
   allowedDomains: allowedDomainsField.default([]),
+  mxcReadGitMetadata: z.boolean().optional(),
+  mxcToolRoots: MxcToolRootsSchema.optional(),
+  macToolBins: macToolBins.optional(),
   deniedReadPaths: deniedReadPathsField.default([])
 })
 
@@ -126,6 +170,9 @@ const SandboxSettingsPatchSchema = z.strictObject({
   denyNetwork: z.boolean().optional(),
   networkPolicy: SandboxNetworkPolicySchema.optional(),
   allowedDomains: allowedDomainsField.optional(),
+  mxcReadGitMetadata: z.boolean().optional(),
+  mxcToolRoots: MxcToolRootsSchema.optional(),
+  macToolBins: macToolBins.optional(),
   deniedReadPaths: deniedReadPathsField.optional()
 })
 
@@ -377,6 +424,7 @@ export {
   McpPolicySettingsPatchSchema,
   McpPolicySettingsSchema,
   matchesHook,
+  MxcToolRootsSchema,
   PromptPresetSchema,
   ReasoningSandwichSettingsPatchSchema,
   ReasoningSandwichSettingsSchema,

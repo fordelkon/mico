@@ -204,6 +204,104 @@ describe('Settings alignment UI', () => {
     expect(block).toBeEnabled()
   })
 
+  it.each(['mxc', 'seatbelt'] as const)(
+    'user selects another Node version when %s is active, then that installation is preferred',
+    async (backend) => {
+      const user = userEvent.setup()
+      const { preferences, getState } = createPreferencesFake()
+      const windows = backend === 'mxc'
+      const roots = windows
+        ? ['D:\\NVM\\v26.0.0', 'D:\\NVM\\v24.0.0']
+        : ['/opt/node/v26', '/opt/node/v24']
+      const folder = roots[1] + (windows ? '' : '/bin')
+      stubWindowApi({
+        preferences,
+        systemSettings: {
+          manage: async ({ action }) => {
+            if (action === 'toolchains') {
+              return {
+                kind: 'toolchains',
+                installations: roots.map((root) => ({
+                  name: 'node',
+                  root,
+                  bin: windows ? root : root + '/bin'
+                }))
+              }
+            }
+            return {
+              kind: 'about',
+              version: '1',
+              platform: windows ? 'win32' : 'darwin',
+              electron: '1',
+              chrome: '1',
+              node: '1',
+              bashSandbox: backend
+            }
+          }
+        },
+        windowControls: { platform: windows ? 'win32' : 'darwin' }
+      })
+      render(<PermissionsSettings />)
+      await user.click(await screen.findByRole('button', { name: /Advanced/ }))
+      await user.click(await screen.findByRole('button', { name: 'Show other installations' }))
+      expect(getState().agents.sandbox.mxcToolRoots).toBeUndefined()
+      await user.click(screen.getByRole('button', { name: 'Prefer ' + folder }))
+      const sandbox = getState().agents.sandbox
+      expect(windows ? sandbox.mxcToolRoots : sandbox.macToolBins).toEqual([folder])
+      expect(sandbox.mxcReadGitMetadata).toBeUndefined()
+    }
+  )
+
+  it('user adds a tool folder when MXC is active, then read access requires confirmation and can be revoked', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({
+      preferences,
+      systemSettings: windowsDiagnostics('mxc'),
+      windowControls: { platform: 'win32' }
+    })
+    render(<PermissionsSettings />)
+    await user.click(await screen.findByRole('button', { name: /Advanced/ }))
+    const input = screen.getByLabelText('Windows tool folders')
+    const add = screen.getByRole('button', { name: 'Allow read access' })
+    const root = 'D:\\Rust\\.rustup'
+    await user.type(input, root + '{Enter}')
+    expect(getState().agents.sandbox.mxcToolRoots).toBeUndefined()
+    await user.click(add)
+    expect(getState().agents.sandbox.mxcToolRoots).toEqual([root])
+    await user.type(input, root.toLowerCase())
+    await user.click(add)
+    expect(screen.getByText('This tool folder is already listed.')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Remove tool folder ' + root }))
+    expect(getState().agents.sandbox.mxcToolRoots).toEqual([])
+    await user.click(add)
+    await user.click(screen.getByRole('button', { name: 'Reset sandbox advanced' }))
+    expect(getState().agents.sandbox.mxcToolRoots).toEqual([])
+  })
+
+  it('user enables Git reads when MXC is active, then the credential warning requires explicit consent', async () => {
+    const user = userEvent.setup()
+    const { preferences, getState } = createPreferencesFake()
+    stubWindowApi({
+      preferences,
+      systemSettings: windowsDiagnostics('mxc'),
+      windowControls: { platform: 'win32' }
+    })
+    render(<PermissionsSettings />)
+    await user.click(await screen.findByRole('button', { name: /Advanced/ }))
+    const access = await screen.findByRole('switch', { name: 'Read Git metadata' })
+    expect(access).not.toBeChecked()
+    await user.click(access)
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/may contain credentials/)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(getState().agents.sandbox.mxcReadGitMetadata).toBeUndefined()
+    await user.click(access)
+    await user.click(screen.getByRole('button', { name: 'Allow Git reads' }))
+    expect(getState().agents.sandbox.mxcReadGitMetadata).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(getState().agents.sandbox.mxcReadGitMetadata).toBe(false)
+  })
+
   it('user opens Permissions when Automatic detects MXC, then network controls show the effective offline policy', async () => {
     const { preferences, getState } = createPreferencesFake({
       agents: AgentSettingsSchema.parse({ sandbox: { networkPolicy: 'allowlist-proxy' } })

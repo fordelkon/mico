@@ -327,7 +327,7 @@ const settingsDeepHits = [
     page: 'permissions',
     anchor: 'settings-permissions-sandbox',
     keywords:
-      'execution sandbox mode seatbelt bubblewrap bwrap Windows Microsoft MXC fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
+      'execution sandbox mode seatbelt bubblewrap bwrap Windows Microsoft MXC macOS detected tools installations versions PATH Homebrew NVM uv pyenv tool folders Rust rustup cargo read Git metadata history Go Node Python .NET CMake PowerShell JDK fail closed network access allowlist allowed domains proxy unrestricted blocked read paths default shell timeout'
   },
 
   // More — AI

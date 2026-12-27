@@ -149,6 +149,9 @@ function isAtDefaults(value: AgentSettings): boolean {
     sandbox.denyNetwork === DEFAULT_SANDBOX.denyNetwork &&
     sandbox.networkPolicy === DEFAULT_SANDBOX.networkPolicy &&
     sandbox.allowedDomains.length === 0 &&
+    !sandbox.mxcToolRoots?.length &&
+    !sandbox.macToolBins?.length &&
+    !sandbox.mxcReadGitMetadata &&
     sandbox.deniedReadPaths.length === 0 &&
     bashTimeoutSeconds === DEFAULT_BASH_TIMEOUT
   )
@@ -417,7 +420,7 @@ function PermissionsSettings(): React.JSX.Element {
                   help="Request can run read-only commands and sandboxed checks. Other scripts need approval or a saved grant."
                   htmlFor={autoAllowId}
                   title="Skip prompts for routine checks"
-                  tooltip="Applies to commands like git status, diff, log, ls, and rg without redirections or chained writes. Hooks and Block rules still take precedence."
+                  tooltip="Includes git status, git diff, ls and rg. Version checks like node -v also require an active sandbox with restricted networking. Approval does not change which folders the sandbox can read."
                 >
                   <Toggle
                     aria-label="Skip prompts for routine checks"
@@ -573,7 +576,12 @@ function PermissionsSettings(): React.JSX.Element {
                         stage1Model: undefined
                       }
                     },
-                    sandbox: DEFAULT_SANDBOX,
+                    sandbox: {
+                      ...DEFAULT_SANDBOX,
+                      mxcToolRoots: [],
+                      macToolBins: [],
+                      mxcReadGitMetadata: false
+                    },
                     bashTimeoutSeconds: DEFAULT_BASH_TIMEOUT
                   })
                 }}

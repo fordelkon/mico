@@ -80,6 +80,7 @@ async function createMainServices(): Promise<MainServices> {
   const sessionDatabase = new SessionDatabase({ getUserDataPath })
   const catalogDatabase = new CatalogDatabase({ getUserDataPath })
   const systemSettings = new SystemSettings(sessionDatabase, {
+    getSandboxSettings: () => preferences.get().agents.sandbox,
     getUserDataDir: getUserDataPath,
     countSessions: () => servicesRef?.sessionHost.sessions.countSessions() ?? 0
   })

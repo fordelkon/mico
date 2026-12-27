@@ -5,7 +5,8 @@ import { networkProviders } from '@main/ai/models'
 import { readUsage } from '@main/ai/session'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import { resolveActiveBashSandbox } from '@mico/coding-agent'
+import { discoverLocalToolchains, resolveActiveBashSandbox } from '@mico/coding-agent'
+import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import {
   DEFAULT_TIMEOUTS,
   type NetworkPreferences,
@@ -23,6 +24,7 @@ import {
 } from 'electron'
 
 type SystemSettingsOptions = {
+  getSandboxSettings?: () => AgentSettings['sandbox']
   countSessions?: () => number
   getUserDataDir?: () => string
   getTempDir?: () => string
@@ -97,6 +99,15 @@ class SystemSettings {
   ): Promise<SystemSettingsResult> {
     const directory = this.userDataDir()
     switch (request.action) {
+      case 'toolchains': {
+        const settings = this.options.getSandboxSettings?.()
+        const installations = await discoverLocalToolchains({
+          mxcToolRoots: settings?.mxcToolRoots,
+          macToolBins: settings?.macToolBins,
+          deniedReadPaths: [directory, ...(settings?.deniedReadPaths ?? [])]
+        })
+        return { kind: 'toolchains', installations }
+      }
       case 'network':
         return { kind: 'network', settings: this.network?.value ?? DEFAULT_TIMEOUTS }
       case 'save-network':

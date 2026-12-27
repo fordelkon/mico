@@ -47,6 +47,7 @@ const SystemSettingsRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('network') }),
   z.strictObject({ action: z.literal('save-network'), settings: NetworkSettingsSchema }),
   z.strictObject({ action: z.literal('about') }),
+  z.strictObject({ action: z.literal('toolchains') }),
   z.strictObject({ action: z.literal('usage'), period }),
   z.strictObject({ action: z.literal('export-usage'), period }),
   z.strictObject({ action: z.literal('storage') }),
@@ -55,6 +56,10 @@ const SystemSettingsRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('export-sessions') })
 ])
 const SystemSettingsResultSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('toolchains'),
+    installations: z.array(z.strictObject({ name: z.string(), root: z.string(), bin: z.string() }))
+  }),
   z.strictObject({ kind: z.literal('network'), settings: NetworkSettingsSchema }),
   z.strictObject({
     kind: z.literal('about'),

@@ -21,6 +21,20 @@ const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> 
 })
 
 describe('createAgentPolicy', () => {
+  it('user removes an MXC tool folder when a worker awaits verification, then the old grant cannot run', async () => {
+    const root = 'D:\\Rust\\.rustup'
+    const current = AgentSettingsSchema.parse({
+      sandbox: { mode: 'mxc', mxcToolRoots: [root], mxcReadGitMetadata: true }
+    })
+    const policy = buildWorkerSandboxPolicy(current, [], () => current)
+    current.sandbox.mxcToolRoots = []
+    expect(policy.worktreeBash.mxcToolRoots).toEqual([root])
+    expect(policy.worktreeBash.mxcReadGitMetadata).toBe(true)
+    await expect(
+      policy.patchTransaction.runVerifyCommand('cargo --version', process.cwd(), 1_000)
+    ).rejects.toThrow(/sandbox settings changed/i)
+  })
+
   it('user allows long assignments when scheduling a report, then short reads still fit', () => {
     const settings = AgentSettingsSchema.parse({ research: { steps: 64, timeout: 1_800 } })
     expect(reportWorkers(settings, 5, 180_000).enabled).toBe(false)

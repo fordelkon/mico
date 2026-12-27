@@ -81,7 +81,20 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 工作区能否写入取决于隔离模式。MXC 禁止访问项目根目录下的受保护项和配置的拒绝路径，只授予有限的 Windows 与工具安装目录读取权限。[原生测试](../../packages/coding-agent/src/tools/operations/mxc.test.ts)在支持的系统上验证文件访问、回环、输出流、超时和取消。探测通过不能保证特定命令一定能启动。路径策略无法覆盖硬链接文件的所有别名。
 
-[工具发现](../../packages/coding-agent/src/tools/operations/mxc-tools.ts)为选定的可执行文件目录配套只读安装目录。它检查 Git、Node（含 NVM）、Go、.NET、CMake、PowerShell 7、Python（含 uv）的常见安装位置，以及内置 ripgrep、稳定版 MSVC Rust 和配套的 Visual Studio、Windows SDK 链接库。在沙箱中运行 `cargo --version` 或 `python --version` 可确认命令是否可用。沙箱内找不到命令无法证明宿主机未安装。沙箱使用临时主目录和 Cargo 目录，不导入宿主凭据、包缓存或任意宿主 PATH 项。离线构建需要能在沙箱内访问依赖。
+**Settings → Permissions → Command sandbox → Advanced → Detected tools** 列出每种工具的首选安装目录。展开 **Show other installations** 可查看其他版本。扫描只检查目录和文件，不会执行候选程序。切换目录会影响所有工作区之后启动的命令，工作区限制仍然生效。**Rescan** 重新检查磁盘上的安装。修改宿主环境变量后请重启 Mico。
+
+审批模式与工具发现各自独立。在网络受限的内核沙箱中，Auto、Turbo 和开启常规检查的 Request 可自动批准精确的版本查询，如 `git --version`、`go version`、`node -v`、`python3 --version`、`rustc -V` 和 `cargo --version`。额外参数、重定向、路径和未知命令不会通过这条规则。显式阻止、强制审批和 Plan 限制继续生效。审批不会增加文件权限。
+
+[macOS 工具发现](../../packages/coding-agent/src/tools/operations/macos-tools.ts)保留已有的自定义 PATH 顺序。Finder 只提供系统目录时，优先使用发现的工具安装。检查位置包括 Homebrew、NVM（按数字匹配默认版本）、fnm、Volta、pyenv、uv、Cargo 和 rustup。**Prefer** 把已检测到的整个 bin 目录提前，可能影响该目录下的其他工具。扫描不运行登录脚本，执行时排除指向工作区的工具目录。Seatbelt 禁止写入 Git 元数据，关闭 Git 可选锁和交互式凭据提示。
+
+[Windows 工具发现](../../packages/coding-agent/src/tools/operations/mxc-tools.ts)会检查受支持的安装布局和 PATH 提示，包括 NVM、uv、Rust 的 `RUSTUP_TOOLCHAIN` 和多个 MSVC 工具链。**Allow and prefer** 将目录移到优先列表首位。MXC 为每个工具选择一个安装，其他候选版本不会因列出而获得挂载权限。通过 `node --version` 或 `python --version` 验证实际版本。运行工作区内程序时请使用显式路径，如 `.\build.cmd`。临时主目录和 Cargo 目录隔离宿主凭据和包缓存。离线构建需要能在沙箱内访问依赖。
+
+在 **Settings → Permissions → Command sandbox → Advanced → Windows tool folders** 中，最多可添加 12 个可信的本地安装目录。MXC 按列表顺序优先检查这些目录，再检查宿主环境提示和默认位置。所有工作区里的沙箱命令都能只读访问匹配的安装目录。请填写专用安装目录，避免选择含有私人文件的父目录。已阻止的路径和重定向的安装不会获得授权。
+
+- Rust 支持 `RUSTUP_HOME`、手动指定的 rustup 主目录（如 `D:\Rust\.rustup`）或具体 MSVC 工具链根目录。主目录按本机架构查找 stable。沙箱检查 Cargo、rustc 和标准库，不导入 `.cargo\bin` 代理。用 `rustc --print sysroot` 检查实际选择。自定义链接环境可以添加含有 `bin\Hostx64\x64\link.exe` 的 MSVC 版本目录（ARM64 使用 `Hostarm64\arm64`）和含有 `Lib` 的 Windows SDK 根目录。
+- 其他工具填写安装根目录，如包含 `cmd\git.exe` 的 Git 目录或包含 `bin\java.exe` 的 JDK 目录。MXC 也会检查 `GOROOT`、`JAVA_HOME`、`DOTNET_ROOT`、`VCToolsInstallDir` 和 `WindowsSdkDir`。环境变量仅用于发现工具。修改宿主环境后请重新启动 Mico。
+
+**Read Git metadata** 默认关闭。确认开启后，所有工作区的 MXC 命令都能读取工作区根目录下普通 `.git` 目录中的配置和历史，可能包含凭据和旧版文件内容。可使用 `git status` 和 `git diff`，仍禁止写入元数据。显式拒读规则继续生效。不会跟随链接工作树的指针或目录联接，也不会在空工作区创建仓库。
 
 解析失败时，`unavailableBackend` 记录原始请求，`engine` 保持为 `none`。重建本地执行器时会保留这一差别，直接 Bash 和 `RunCode` 内嵌调用遵循相同规则。显式关闭后端或选择 `full-access` 仍会关闭隔离。
 

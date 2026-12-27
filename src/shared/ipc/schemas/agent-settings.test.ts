@@ -17,6 +17,40 @@ import { AgentSettingsPatchSchema } from './preferences'
 import { SystemSettingsResultSchema } from './system-settings'
 
 describe('AgentSettingsSchema safe defaults', () => {
+  it('user saves Mac tool preferences when changing versions, then only absolute PATH entries are valid', () => {
+    const macToolBins = ['/opt/homebrew/bin', '/Users/alex/.nvm/versions/node/v24.0.0/bin']
+    expect(SandboxSettingsPatchSchema.parse({ macToolBins }).macToolBins).toEqual(macToolBins)
+    for (const path of ['bin', '/', '/usr/../bin', '/usr/bin:/tmp/bin', '/bin\n']) {
+      expect(SandboxSettingsPatchSchema.safeParse({ macToolBins: [path] }).success).toBe(false)
+    }
+  })
+  it('user saves MXC folders when tools are on another drive, then only distinct local installation roots are accepted', () => {
+    const root = 'D:\\Rust\\.rustup'
+    for (const schema of [SandboxSettingsSchema, SandboxSettingsPatchSchema]) {
+      expect(schema.parse({ mxcToolRoots: ['D:/Rust/.rustup/'] }).mxcToolRoots).toEqual([root])
+      expect(schema.parse({ mxcToolRoots: [] }).mxcToolRoots).toEqual([])
+      const invalid = [
+        'D:\\',
+        'D:Rust',
+        '\\\\server\\Tools',
+        'D:\\Rust\\..\\User',
+        'D:\\Rust\\bin',
+        'D:\\Rust;C:\\Tools',
+        'D:\\Rust"',
+        'D:\\Rust\n',
+        'D:\\Rust\\.',
+        'D:\\Rust:config'
+      ]
+      for (const path of invalid) {
+        expect(schema.safeParse({ mxcToolRoots: [path] }).success).toBe(false)
+      }
+      expect(schema.safeParse({ mxcToolRoots: [root, 'd:/rust/.rustup/'] }).success).toBe(false)
+      const roots = Array.from({ length: 12 }, (_, i) => 'D:\\Tool' + i)
+      expect(schema.parse({ mxcToolRoots: roots }).mxcToolRoots).toEqual(roots)
+      expect(schema.safeParse({ mxcToolRoots: [...roots, root] }).success).toBe(false)
+    }
+  })
+
   it('user loads earlier worker settings when upgrading, then both caps stay off until explicitly enabled', () => {
     const legacy = { tasks: 3, steps: 5, timeout: 120 }
     const { research } = AgentSettingsSchema.parse({ research: legacy })

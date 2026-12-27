@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionDatabase } from '@main/data/sessions/database'
+import { SandboxSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { DEFAULT_TIMEOUTS } from '@shared/ipc/schemas/system-settings'
 import type { BrowserWindow, SaveDialogOptions, SaveDialogReturnValue } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +58,26 @@ describe('SystemSettings', () => {
 
     return { database, openPath, settings, showSaveDialog, tempDir, userDataDir }
   }
+
+  it.runIf(process.platform === 'win32')(
+    'user scans tools when a custom path is blocked, then the inventory honors the current settings',
+    async () => {
+      const folder = await mkdtemp(join(tmpdir(), 'mico-scan-'))
+      tempDirs.push(folder)
+      await writeFile(join(folder, 'python.exe'), 'discovery does not execute this file')
+      const sandbox = SandboxSettingsSchema.parse({ mxcToolRoots: [folder] })
+      const { settings } = await createFixture({ getSandboxSettings: () => sandbox })
+      const { window } = createFakeWindow()
+      const scan = () => settings.manage({ action: 'toolchains' }, window)
+      const match = { name: 'python', root: folder, bin: folder }
+      expect(await scan()).toMatchObject({
+        kind: 'toolchains',
+        installations: expect.arrayContaining([match])
+      })
+      sandbox.deniedReadPaths.push(folder)
+      expect(await scan()).toMatchObject({ installations: expect.not.arrayContaining([match]) })
+    }
+  )
 
   it('user inspects storage metrics when countSessions is injected, then the injected counter supplies session totals alongside disk sizes', async () => {
     const countSessions = vi.fn<() => number>(() => 17)
