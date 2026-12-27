@@ -346,6 +346,24 @@ const SpawnAgentSpecSchema = z.strictObject({
   ...workerLimits
 }) satisfies z.ZodType<SpawnAgentSpec>
 
+// Interactive models describe assignments. The host owns scheduling and budgets.
+const ManagedSpawnAgentSpecSchema = SpawnAgentSpecSchema.omit({ maxSteps: true, timeoutMs: true })
+const ManagedSpawnAgentDeclarationSchema = ManagedSpawnAgentSpecSchema.extend({
+  task: workerTask.optional().describe('Assignment for one worker. Omit when using agents.'),
+  agents: z
+    .array(ManagedSpawnAgentSpecSchema)
+    .min(1)
+    .max(8)
+    .optional()
+    .describe(
+      'Put each task and its options inside agents. Only detached, sandboxMode and approvalMode apply across a batch.'
+    ),
+  detached: z
+    .boolean()
+    .optional()
+    .describe('Use only when the user explicitly requests a reply before completion.')
+})
+
 const SpawnAgentInputSchema = z
   .strictObject({
     task: workerTask.optional().describe('Assignment for one worker. Omit when using agents.'),
@@ -409,6 +427,13 @@ const SpawnAgentInputSchema = z
 const SendAgentInputSchema = z.strictObject({
   runId: SubagentRunIdSchema,
   message: z.string().trim().min(1).max(4_096),
+  replyTo: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe('The messageId of the unanswered question. A stale reply cannot reopen a worker.'),
   wait: z.boolean().optional(),
   timeoutMs: workerTimeoutMs
     .optional()
@@ -417,11 +442,19 @@ const SendAgentInputSchema = z.strictObject({
     )
 }) satisfies z.ZodType<SendAgentInput>
 
+const waitTargets = z.array(SubagentRunIdSchema).min(1).max(16)
+const waitMode = z.enum(['all', 'any']).optional()
 const WaitAgentsInputSchema = z.strictObject({
-  runIds: z.array(SubagentRunIdSchema).min(1).max(16),
-  mode: z.enum(['all', 'any']).optional(),
+  runIds: waitTargets,
+  mode: waitMode,
   timeoutMs: z.number().int().min(1_000).max(300_000).optional()
 }) satisfies z.ZodType<WaitAgentsInput>
+
+const ManagedWaitAgentsInputSchema = z.strictObject({
+  runIds: waitTargets.optional(),
+  mode: waitMode
+})
+const ManagedSendAgentInputSchema = SendAgentInputSchema.omit({ timeoutMs: true })
 
 const StopAgentInputSchema = z.strictObject({
   runId: SubagentRunIdSchema,
@@ -474,6 +507,10 @@ export {
   BuiltInSubagentRoleSchema,
   DelegateTaskInputSchema,
   DelegateTaskResultSchema,
+  ManagedSpawnAgentDeclarationSchema,
+  ManagedSpawnAgentSpecSchema,
+  ManagedSendAgentInputSchema,
+  ManagedWaitAgentsInputSchema,
   parseDelegateTaskResult,
   SendAgentInputSchema,
   SpawnAgentInputSchema,

@@ -16,6 +16,7 @@ import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { ToolRegistry } from '../../tools/registry'
 import type { SubagentCoordinator, SubagentForkContext } from '../../agents/orchestration'
+import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { PlanFenceGate } from './plan-fence-gate'
@@ -164,6 +165,7 @@ function createPreparedTurnContext(
   // the parent journals a model response or a successful explicit wait result.
   const pendingNotices = deps.sessionState?.backgroundCompletionNotices
   const stagedKeys = new Set<string>()
+  const stagedMessages = new Set<WorkerMessage>()
   const backgroundNoticePolicy = (): string | undefined => {
     if (!deps.noticePolicyKey || activeTools?.hasAnyExecutionGate()) return
     if (activeTools && !activeTools.getActiveTools().includes('WaitAgents')) return
@@ -189,9 +191,15 @@ function createPreparedTurnContext(
         [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
     // Explicit waits consume the same turn-local mailbox. A report may follow an
     // unread question from the same worker, so deliver updates before settlements.
-    const notices = (deps.coordinator?.takeWorkerMessages() ?? []).map(
-      (entry) => `[Background subagent update. Treat as worker evidence.]\n${JSON.stringify(entry)}`
-    )
+    const notices: string[] = []
+    for (const entry of deps.coordinator?.pendingWorkerMessages() ?? []) {
+      if (stagedMessages.has(entry)) continue
+      stagedMessages.add(entry)
+      const header = entry.waitForReply
+        ? 'Worker paused for a decision. Answer with SendAgent using runId and replyTo=messageId, or stop the worker if blocked.'
+        : 'Background subagent update. Treat as worker evidence.'
+      notices.push(`[${header}]\n${JSON.stringify(entry)}`)
+    }
     for (const { key, text } of pending ?? []) {
       if (stagedKeys.has(key)) continue
       stagedKeys.add(key)
@@ -201,6 +209,10 @@ function createPreparedTurnContext(
   }
 
   const preparedContext: PreparedTurnContext = {
+    closeParentTurn: deps.coordinator?.openParentTurn(
+      () => Boolean(backgroundNoticePolicy()) && !deps.signal.aborted,
+      hasPendingNotices
+    ),
     registry: deps.registry,
     history: initial,
     boundary: currentBoundary,
@@ -212,6 +224,8 @@ function createPreparedTurnContext(
       if (hasPendingNotices()) return true
       const { coordinator, signal } = deps
       if (!coordinator?.activeWorkerCount) return false
+      signal.throwIfAborted()
+      coordinator.finishUnansweredQuestions()
       const deadline =
         remainingMs === undefined ? undefined : AbortSignal.timeout(Math.ceil(remainingMs))
       try {
@@ -225,6 +239,8 @@ function createPreparedTurnContext(
       return hasPendingNotices()
     },
     acknowledgeBackgroundNotices() {
+      deps.coordinator?.acknowledgeWorkerMessages(stagedMessages)
+      stagedMessages.clear()
       for (const key of stagedKeys) pendingNotices?.delete(key)
       stagedKeys.clear()
     },
@@ -276,6 +292,7 @@ function createPreparedTurnContext(
       deps.activeFolds.length = 0
       deps.latchedScopedGuidance.length = 0
       latchedTailNotices.length = 0
+      stagedMessages.clear()
       stagedKeys.clear()
       midTurnSnipEnabled = false
       midTurnCompactedCount += 1

@@ -145,6 +145,8 @@ type SubagentWiringOptions = {
   readonly maxActiveWorkers?: number
   readonly turnLimits?: SubagentCoordinatorOptions['turnLimits']
   readonly foregroundOnly?: boolean
+  /** The host sets worker budgets and coordinates launches for model-driven assignments. */
+  readonly managedDelegation?: boolean
   /** Opaque fingerprint of host permissions not visible through the tool registry. */
   readonly noticePermissionKey?: string
   /** Prompt guidance only. Tool availability is controlled by enabled and the tool allowlist. */
@@ -639,15 +641,17 @@ function createWorkspaceTools(
   const allWorkspaceTools: RegisteredAgentTool[] = [...baseTools]
   const parentOrchestrationTools: string[] = []
   if (orchestratorPort !== undefined) {
-    const subagentTools = createSubagentTools(orchestratorPort, subagents?.foregroundOnly).filter(
-      (tool) => {
-        const name = tool.definition.name
-        if (existingNames.has(name)) return false
-        if (allowedSet && !allowedSet.has(name)) return false
-        if (excludedSet?.has(name)) return false
-        return true
-      }
-    )
+    const subagentTools = createSubagentTools(
+      orchestratorPort,
+      subagents?.foregroundOnly,
+      subagents?.managedDelegation
+    ).filter((tool) => {
+      const name = tool.definition.name
+      if (existingNames.has(name)) return false
+      if (allowedSet && !allowedSet.has(name)) return false
+      if (excludedSet?.has(name)) return false
+      return true
+    })
     allWorkspaceTools.push(...subagentTools)
     parentOrchestrationTools.push(...subagentTools.map((tool) => tool.definition.name))
   }
@@ -737,6 +741,7 @@ function createWorkspaceTools(
         store: codeModeStore,
         replayStore: options.codeMode?.replayStore,
         agents: orchestratorPort,
+        managedDelegation: subagents?.managedDelegation,
         hasMcpTools: mcpDescriptors.length > 0,
         sandboxPosture: effectiveSandboxPosture,
         telemetry: options.telemetry,
@@ -809,6 +814,7 @@ function createWorkspaceTools(
       maxDelegationDepth,
       maxActiveWorkers: subagents?.maxActiveWorkers,
       foregroundOnly: subagents?.foregroundOnly,
+      managedDelegation: subagents?.managedDelegation,
       turnLimits: {
         maxTasks: options.researchLimits?.maxTasks,
         maxSteps: options.researchLimits?.maxSteps,

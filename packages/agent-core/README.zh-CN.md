@@ -21,7 +21,7 @@
 
 ## 暂停、用量与嵌套调用
 
-工具请求可通过 `pauseTimer(reason)` 暂停计时，等待审批结束后调用返回的恢复函数。重叠暂停只计算一次，最外层边界发出 `loop_paused` 和 `loop_resumed`。步骤上下文分别报告扣除暂停的 `elapsedMs`、`pausedMs`、累计 `totalUsage` 和按顶层工具结果数累计的 `toolCallsCount`。
+工具请求可通过 `pauseTimer(reason)` 暂停计时，等待审批结束后调用返回的恢复函数。`onAfterStep` 的第三个参数提供相同的暂停能力，适用于保存检查点后等待决定。重叠暂停只计算一次，最外层边界发出 `loop_paused` 和 `loop_resumed`。步骤上下文分别报告扣除暂停的 `elapsedMs`、`pausedMs`、累计 `totalUsage` 和按顶层工具结果数累计的 `toolCallsCount`。
 
 `ToolExecution.structuredContent` 可向调用方提供结构化 JSON。嵌套调用通过 `parentToolCallId` 和 `nestedCall` 更新进度，阶段包括 `start`、`delta`、`paused_approval` 和 `end`。嵌套事件不会增加模型步数。
 

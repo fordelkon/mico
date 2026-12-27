@@ -89,7 +89,12 @@ interface SubagentSendResult {
 interface SubagentWaitResult {
   /** The parent received user steering while waiting. Its workers keep running. */
   readonly interrupted?: boolean
-  readonly messages?: readonly { readonly runId: string; readonly message: string }[]
+  readonly messages?: readonly {
+    readonly runId: string
+    readonly message: string
+    readonly messageId?: string
+    readonly waitForReply?: boolean
+  }[]
   readonly completed: readonly SubagentRunRecord[]
   readonly pending: readonly SubagentRunRecord[]
   readonly timedOut: boolean

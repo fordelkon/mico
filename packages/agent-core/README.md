@@ -21,7 +21,7 @@ This package runs the model loop and bounded text generation against a [ChatProv
 
 ## Pauses, usage and nested calls
 
-A tool can call `pauseTimer(reason)` and invoke the returned resume function when an approval wait ends. Overlapping waits count once. The outer boundaries emit `loop_paused` and `loop_resumed`. Step contexts separate active `elapsedMs` from `pausedMs` and report cumulative `totalUsage` and `toolCallsCount`. The latter counts top-level tool results.
+A tool can call `pauseTimer(reason)` and invoke the returned resume function when an approval wait ends. The third argument to `onAfterStep` offers the same pause control for a decision after a checkpoint. Overlapping waits count once. The outer boundaries emit `loop_paused` and `loop_resumed`. Step contexts separate active `elapsedMs` from `pausedMs` and report cumulative `totalUsage` and `toolCallsCount`. The latter counts top-level tool results.
 
 `ToolExecution.structuredContent` can carry JSON to callers. Deltas can attribute nested progress to a `parentToolCallId` with `nestedCall` phases `start`, `delta`, `paused_approval` and `end`. Nested events do not consume additional model steps.
 

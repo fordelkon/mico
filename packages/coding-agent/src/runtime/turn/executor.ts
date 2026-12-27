@@ -304,6 +304,7 @@ class TurnExecutor {
     const { emit } = turn
     let extensionRunner: ExtensionRunner | undefined
     let detachSubagentStream: (() => void) | undefined
+    let closeParentTurn: (() => void) | undefined
     try {
       await Promise.all(previous)
       this.assertCanAccept(turn)
@@ -329,6 +330,7 @@ class TurnExecutor {
         assertCanAccept: () => this.assertCanAccept(turn)
       })
       detachSubagentStream = detachStream
+      closeParentTurn = context.closeParentTurn
       const coordinator = this.getSessionState?.(request.sessionId)?.subagentCoordinator
       if (coordinator) {
         turn.onSteeringChange = (pending) => coordinator.setParentSteeringPending(pending)
@@ -716,7 +718,10 @@ class TurnExecutor {
             ? policy.maxDurationMs -
               Math.max(0, (afterContext.elapsedMs ?? 0) - getApprovalWaitMs())
             : undefined
-          if (await context.awaitBackgroundNotices(remaining)) return { action: 'continue' }
+          if (await context.awaitBackgroundNotices(remaining)) {
+            turn.assembler.continueAfterWorkerUpdate()
+            return { action: 'continue' }
+          }
         }
         if (!effectiveValidateResponse || step.toolResults.length > 0) {
           return afterDecision
@@ -800,6 +805,7 @@ class TurnExecutor {
         if (turn.controller.signal.aborted) await turn.settleCancellation()
       } finally {
         turn.onSteeringChange?.(false)
+        closeParentTurn?.()
         detachSubagentStream?.()
         if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
         this.activeTurnProviders.delete(request.sessionId)

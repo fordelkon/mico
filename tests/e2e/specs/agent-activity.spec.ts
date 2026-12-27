@@ -55,31 +55,38 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
       ]
     }
   })
-  // Hold one worker so the other can finish before the parent resumes.
-  const report = provider.enqueue({
-    type: 'text',
-    text: `Session loading starts in sessions.ts.\n${'long-path/'.repeat(90)}index.ts`,
-    hold: true
-  })
-  provider.enqueue({ type: 'error', status: 401 })
-  provider.enqueue({
-    type: 'tool',
-    name: 'RecordTaskProgress',
-    id: 'handoff',
-    input: {
-      goal: 'Review session restoration',
-      completed: ['Located the session entry point'],
-      next: ['Review restart tests'],
-      blockers: ['One research request failed']
-    }
-  })
+  // Hold one worker and the parent's independent work while its sibling fails.
+  const report = provider.enqueue(
+    {
+      type: 'text',
+      text: `Session loading starts in sessions.ts.\n${'long-path/'.repeat(90)}index.ts`,
+      hold: true
+    },
+    'MessageParent'
+  )
+  provider.enqueue({ type: 'error', status: 401 }, 'MessageParent')
+  const handoffRequest = provider.enqueue(
+    {
+      type: 'tool',
+      name: 'RecordTaskProgress',
+      id: 'handoff',
+      holdArguments: true,
+      input: {
+        goal: 'Review session restoration',
+        completed: ['Located the session entry point'],
+        next: ['Review restart tests'],
+        blockers: ['One research request failed']
+      }
+    },
+    'SpawnAgent'
+  )
   provider.enqueue({ type: 'text', text: 'Saved the findings for the next review.' })
   await composer(page).fill('Review session restoration and record a handoff.')
   await page.getByRole('button', { name: 'Send message' }).click()
   const tasks = page.getByRole('region', { name: 'Spawn agent subagent activity', exact: true })
   try {
     await report.received
-    await expect.poll(() => provider.requests.length).toBe(3)
+    await expect.poll(() => provider.requests.length).toBe(4)
     await expect(tasks.getByText('Explorer', { exact: true })).toHaveCount(2)
     await expect(tasks.getByText('Running', { exact: true }).first()).toBeVisible()
     await expect(tasks.getByText('Failed', { exact: true })).toBeVisible()
@@ -88,6 +95,11 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
     await expect(progress).toContainText('1 failed')
   } finally {
     report.finish()
+  }
+  try {
+    await expect(tasks.getByText('Completed', { exact: true })).toBeVisible()
+  } finally {
+    handoffRequest.finishArguments()
   }
   await waitForReply(page, assistantMessages(page).last())
   await expect(tasks).toContainText('Session loading starts in sessions.ts.')

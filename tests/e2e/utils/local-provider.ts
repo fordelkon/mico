@@ -68,6 +68,7 @@ function finish(response: ServerResponse): void {
 export async function startLocalProvider() {
   const queue: Array<{
     reply: Reply
+    forTool?: string
     received: (request: ProviderRequest) => void
     closed: () => void
     response?: ServerResponse
@@ -98,7 +99,12 @@ export async function startLocalProvider() {
         return
       }
       requests = [...requests, body]
-      const entry = queue.shift()
+      // Parallel parent and worker calls can arrive in either order. Match the
+      // advertised tool set when specified and keep FIFO for ordinary scripts.
+      const index = queue.findIndex(
+        ({ forTool }) => !forTool || body.tools?.some((tool) => tool.function.name === forTool)
+      )
+      const entry = index < 0 ? undefined : queue.splice(index, 1)[0]
       if (!entry) throw new Error('The application made an unscripted chat request.')
       entry.response = response
       response.on('close', entry.closed)
@@ -160,11 +166,12 @@ export async function startLocalProvider() {
     get requests(): readonly ProviderRequest[] {
       return requests
     },
-    enqueue(reply: Reply) {
+    enqueue(reply: Reply, forTool?: string) {
       const received = Promise.withResolvers<ProviderRequest>()
       const closed = Promise.withResolvers<void>()
       const entry: (typeof queue)[number] = {
         reply,
+        forTool,
         received: received.resolve,
         closed: closed.resolve
       }

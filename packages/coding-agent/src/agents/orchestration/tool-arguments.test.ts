@@ -4,17 +4,18 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkspaceTools } from '../../runtime/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { WorktreePool } from '../isolation/worktree-pool'
+import type { SubagentCoordinator } from './coordinator'
 import { InMemorySubagentRunStore } from './memory-store'
 
 afterEach(removeTemporaryPaths)
 
-async function createRegistry() {
+async function createRegistry(managedDelegation = false) {
   const cwd = await createTemporaryWorkspace('mico-agent-arguments-')
   const store = new InMemorySubagentRunStore()
   const provider = createFauxChatProvider({
     responses: [fauxResponse('First report'), fauxResponse('Second report')]
   })
-  const registry = createWorkspaceTools(cwd, { subagents: { provider, store } })
+  const registry = createWorkspaceTools(cwd, { subagents: { provider, store, managedDelegation } })
   const { signal } = new AbortController()
   function call(toolName: string, input: JsonObject) {
     return registry.execute({ toolName, input, toolCallId: toolName }, signal)
@@ -23,6 +24,120 @@ async function createRegistry() {
 }
 
 describe('Subagent tool arguments', () => {
+  it('user disables limits when the model caps two coders, then neither cap applies', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-managed-coders-')
+    const poolRootDir = await createTemporaryWorkspace('mico-managed-pool-')
+    const worktreePool = new WorktreePool({ mainCwd, poolRootDir })
+    const store = new InMemorySubagentRunStore()
+    let coordinator: SubagentCoordinator | undefined
+    const registry = createWorkspaceTools(mainCwd, {
+      requestApproval: async () => true,
+      subagents: {
+        managedDelegation: true,
+        turnLimits: { unlimitedCoderSteps: true, unlimitedWorkerTime: true },
+        provider: createFauxChatProvider({
+          responses: [fauxResponse('First'), fauxResponse('Second')]
+        }),
+        onCoordinatorCreated: (value) => {
+          coordinator = value
+        },
+        store,
+        worktreePool
+      }
+    })
+    const assignments = [
+      {
+        role: 'coder',
+        task: 'Implement Lomuto',
+        ownedPaths: ['src/sorts/lomuto.rs'],
+        maxSteps: 28,
+        timeoutMs: 540_000
+      },
+      {
+        role: 'coder',
+        task: 'Implement DNF',
+        ownedPaths: ['src/sorts/three_way.rs'],
+        maxSteps: 24,
+        timeoutMs: 480_000
+      }
+    ]
+    try {
+      const result = await registry.execute(
+        {
+          toolCallId: 'sorts',
+          toolName: 'SpawnAgent',
+          input: {
+            background: false,
+            sandboxMode: 'workspace-write',
+            approvalMode: 'auto',
+            agents: assignments
+          }
+        },
+        new AbortController().signal
+      )
+      expect(result.result.isError).toBe(false)
+      expect(store.listRuns().map((run) => run.budget)).toMatchObject([
+        { maxSteps: 0, timeoutMs: 0 },
+        { maxSteps: 0, timeoutMs: 0 }
+      ])
+      const launch = registry.definitions.find(({ name }) => name === 'SpawnAgent')
+      expect(launch?.inputSchema).toMatchObject({
+        properties: { detached: { type: 'boolean' }, agents: { type: 'array' } }
+      })
+      expect(JSON.stringify(launch?.inputSchema)).not.toMatch(/maxSteps|timeoutMs|background/)
+    } finally {
+      await coordinator?.drain()
+      await worktreePool.cleanupAll()
+    }
+  })
+
+  it('user sets limits when Code Mode sends old arguments, then settings apply', async () => {
+    const cwd = await createTemporaryWorkspace('mico-managed-code-')
+    const store = new InMemorySubagentRunStore()
+    const registry = createWorkspaceTools(cwd, {
+      codeMode: { loadout: 'code-only' },
+      subagents: {
+        managedDelegation: true,
+        store,
+        turnLimits: { maxSteps: 5, timeoutMs: 30_000 },
+        provider: createFauxChatProvider({
+          responses: [fauxResponse('First'), fauxResponse('Second')]
+        })
+      }
+    })
+    const result = await registry.execute(
+      {
+        toolCallId: 'program',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const limits = { maxSteps: '2', timeoutMs: '5000' }
+            await agents.spawn({ task: 'Inspect', ...limits })
+            await agents.spawn({ agents: JSON.stringify([{ task: 'Verify', ...limits }]), ...limits })
+            return (await api()).split('declare namespace agents {')[1].split('function send(')[0]
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.result.isError).toBe(false)
+    expect(store.listRuns()).toMatchObject([
+      { task: 'Inspect', budget: { maxSteps: 5, timeoutMs: 30_000 } },
+      { task: 'Verify', budget: { maxSteps: 5, timeoutMs: 30_000 } }
+    ])
+    expect(result.result.output).toContain('detached')
+    expect(result.result.output).not.toMatch(/maxSteps|timeoutMs|background|runInBackground/)
+  })
+
+  it('user asks for an early reply when delegating, then work can finish later', async () => {
+    const { call, store } = await createRegistry(true)
+    const launched = await call('SpawnAgent', { task: 'Inspect', detached: true })
+    expect(launched.trace.details).toMatchObject({ status: 'running_in_background' })
+    const [{ runId }] = store.listRuns()
+    const report = await call('WaitAgents', { runIds: [runId] })
+    expect(report.trace.details).toMatchObject({ completed: [{ runId, summary: 'First report' }] })
+  })
+
   it('user delegates when the model quotes a batch, then its limits and report survive', async () => {
     const { registry, store, call } = await createRegistry()
     const premise = { kind: 'checked', source: 'index.ts', claim: 'The method is public.' }
@@ -52,6 +167,7 @@ describe('Subagent tool arguments', () => {
     const registry = createWorkspaceTools(mainCwd, {
       subagents: {
         provider: createFauxChatProvider({ responses: [] }),
+        managedDelegation: true,
         worktreePool: new WorktreePool({ mainCwd, poolRootDir })
       }
     })
@@ -62,7 +178,7 @@ describe('Subagent tool arguments', () => {
         input: {
           agents: JSON.stringify([
             { task: 'Review' },
-            { task: 'Edit', role: 'coder', ownedPaths: '["src/a.ts"]' }
+            { task: 'Edit', role: 'coder', maxSteps: '2', ownedPaths: '["src/a.ts"]' }
           ])
         }
       },
@@ -87,6 +203,7 @@ describe('Subagent tool arguments', () => {
     const resumed = await call('SendAgent', {
       runId,
       message: 'Review',
+      replyTo: null,
       wait: 'true',
       timeoutMs: '5000'
     })

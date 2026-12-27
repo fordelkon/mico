@@ -101,7 +101,7 @@ import {
   type SubagentForkContext,
   type SubagentRunOutcome
 } from './types'
-import { WorkerUpdates } from './worker-updates'
+import { WorkerMailbox, type WorkerMessage } from './worker-mailbox'
 import { runWritableSubagent } from './writable-runner'
 import { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'
 
@@ -317,7 +317,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   readonly #eventSink?: SubagentEventSink
   readonly #treeState: SharedOrchestrationTreeState
   // The tree spans multiple turns. Live updates belong only to the originating coordinator.
-  readonly #workerUpdates = new WorkerUpdates()
+  readonly #workerUpdates = new WorkerMailbox()
   readonly #turnBudget: SubagentTurnBudget
   readonly #currentDepth: number
   readonly #effectiveMaxDepth: number
@@ -603,13 +603,17 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
 
+    const managed = this.#workerUpdates.interactive && context?.receiveMessages === true
     const runInBackground =
-      !this.#options.foregroundOnly && (input.background === true || input.runInBackground === true)
+      !this.#options.foregroundOnly &&
+      (input.background === true ||
+        input.runInBackground === true ||
+        (managed && (specs.length > 1 || specs[0]?.contextMode === 'fork')))
     const promoteOnMessage =
       !this.#options.foregroundOnly &&
       context?.receiveMessages === true &&
-      input.background === undefined &&
-      input.runInBackground === undefined
+      !runInBackground &&
+      (managed || (input.background === undefined && input.runInBackground === undefined))
     const promoteAfterMs = this.#options.foregroundOnly
       ? undefined
       : (input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs)
@@ -685,7 +689,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     // child needs the parent, including updates sent while siblings registered.
     const awaitBatch = async () => {
       const unsubscribe = promoteOnMessage
-        ? this.#workerUpdates.subscribe(new Set(launched.map(({ handle }) => handle.runId)), () => {
+        ? this.watchParentInput(new Set(launched.map(({ handle }) => handle.runId)), () => {
             if (context?.signal?.aborted) return
             for (const { handle } of launched) handle.promoteToBackground()
           })
@@ -737,6 +741,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const liveHandle = this.getOwnedLiveHandle(runId)
+    if (input.replyTo !== undefined && !liveHandle?.acceptingSteering) {
+      throw new ToolValidationError('This worker is no longer waiting for an answer.')
+    }
     if (liveHandle?.acceptingSteering === false) {
       await this.finishBeforeResume(liveHandle, context?.signal)
     } else if (liveHandle) {
@@ -745,17 +752,24 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         message,
         createdAt: this.#now()
       }
-      const saving = this.#runStore.enqueueSteering({
-        id: steeringItem.id,
-        runId,
-        message: steeringItem.message,
-        createdAt: steeringItem.createdAt
-      })
-      if (saving) await saving
-      liveHandle.enqueueSteering(steeringItem)
+      const reply = this.#workerUpdates.claim(runId, input.replyTo)
+      try {
+        const saving = this.#runStore.enqueueSteering({
+          id: steeringItem.id,
+          runId,
+          message: steeringItem.message,
+          createdAt: steeringItem.createdAt
+        })
+        if (saving) await saving
+        liveHandle.enqueueSteering(steeringItem)
+        reply?.commit()
+      } catch (error) {
+        reply?.cancel()
+        throw error
+      }
 
       const record = liveHandle.getRecord()
-      this.appendAndEmitEvent({
+      const event: SubagentEventRecord = {
         id: `evt_${randomUUID().slice(0, 12)}`,
         runId,
         sessionId: this.#options.sessionId,
@@ -765,13 +779,16 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         state: record.state,
         message: redactSecrets(message).text.slice(0, 4_096),
         timestamp: this.#now()
-      })
+      }
+      if (reply?.messageId) event.payload = { replyTo: reply.messageId }
+      this.appendAndEmitEvent(event)
 
       if (input.wait === true) {
         const outcome = await this.awaitHandleWithTimeout(
           liveHandle,
           input.timeoutMs,
-          context?.signal
+          context?.signal,
+          this.#workerUpdates.interactive
         )
         if (outcome) {
           return this.outcomeToSendResult(outcome, 'steered')
@@ -916,7 +933,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       markFirstStepSettled: () => {}
     }
 
-    const runInBackground = !this.#options.foregroundOnly && input.wait === false
+    const managed = this.#workerUpdates.interactive && context?.receiveMessages === true
+    const runInBackground =
+      !this.#options.foregroundOnly && (input.wait === false || (managed && input.wait !== true))
     if (isWritable && this.#options.worktreePool?.isDeciding(existingRun.workerId)) {
       throw new ToolValidationError(
         'A worktree decision is in progress. Wait before resuming this worker.'
@@ -967,6 +986,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       existingRecord: existingRun,
       staggerSlot: noopStagger,
       runInBackground,
+      promoteOnMessage: managed,
       detached: !runInBackground && input.timeoutMs !== undefined,
       parentToolCallId: context?.parentToolCallId,
       parentSignal: context?.signal
@@ -990,7 +1010,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const outcome = await this.awaitHandleWithTimeout(
       launched.handle,
       this.#options.foregroundOnly ? undefined : input.timeoutMs,
-      context?.signal
+      context?.signal,
+      managed
     )
     if (outcome) {
       return this.outcomeToSendResult(outcome, 'resumed')
@@ -1014,12 +1035,55 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     else this.#parentSteering = undefined
   }
 
-  takeWorkerMessages(): { runId: string; message: string }[] {
+  private watchParentInput(runIds: ReadonlySet<string>, wake: () => void): () => void {
+    const interactive = this.#workerUpdates.interactive
+    const unsubscribe = this.#workerUpdates.subscribe(runIds, wake, interactive)
+    if (!interactive) return unsubscribe
+    const steering = (this.#parentSteering ??= new AbortController()).signal
+    if (steering.aborted) wake()
+    else steering.addEventListener('abort', wake, { once: true })
+    return () => {
+      unsubscribe()
+      steering.removeEventListener('abort', wake)
+    }
+  }
+
+  openParentTurn(canReply: () => boolean, hasReport: () => boolean): () => void {
+    if (this.#options.managedDelegation) this.#workerUpdates.open(canReply, hasReport)
+    return () =>
+      this.#workerUpdates.close((id) => {
+        this.getOwnedLiveHandle(id)?.abortController.abort(
+          new Error('Parent turn ended before answering.')
+        )
+      })
+  }
+
+  pendingWorkerMessages(): WorkerMessage[] {
+    return this.#workerUpdates.pending()
+  }
+
+  acknowledgeWorkerMessages(messages: Iterable<WorkerMessage>): void {
+    this.#workerUpdates.acknowledge(messages)
+  }
+
+  takeWorkerMessages(): WorkerMessage[] {
     return this.#workerUpdates.take()
   }
 
   hasWorkerMessages(): boolean {
     return this.#workerUpdates.hasMessages
+  }
+
+  finishUnansweredQuestions(): void {
+    // A final answer after reading an unresolved question ends the dialogue.
+    // Collect partial evidence instead of waiting on each other.
+    if (!this.#workerUpdates.hasMessages && !this.#parentSteering?.signal.aborted) {
+      for (const id of this.#workerUpdates.unanswered) {
+        this.getOwnedLiveHandle(id)?.requestWrapUp(
+          'Parent could not resolve the question. Report the blocker and completed work.'
+        )
+      }
+    }
   }
 
   /** Wait without consuming messages or taking ownership of earlier turns' workers. */
@@ -1032,11 +1096,15 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
   async wait(input: WaitAgentsInput, context?: AgentCallContext): Promise<SubagentWaitResult> {
     context?.signal?.throwIfAborted()
-    const uniqueIds = new Set(input.runIds.map((id) => id.trim()).filter(Boolean))
-    if (uniqueIds.size === 0) {
+    const automatic =
+      this.#options.managedDelegation && context?.receiveMessages && !input.runIds.length
+    const uniqueIds = automatic
+      ? this.#workerUpdates.targets()
+      : new Set(input.runIds.map((id) => id.trim()).filter(Boolean))
+    if (!automatic && uniqueIds.size === 0) {
       throw new ToolValidationError('WaitAgents requires at least one non-empty runId.')
     }
-    const mode = input.mode ?? 'all'
+    const mode = input.mode ?? (automatic ? 'any' : 'all')
 
     const collectSnapshot = async (
       watch?: Promise<SubagentRunOutcome>[]
@@ -1071,7 +1139,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         ? { ...snapshot, timedOut: false, messages }
         : { ...snapshot, timedOut }
     }
-    if (activePromises.length === 0 || (mode === 'any' && initial.completed.length > 0)) {
+    if (
+      activePromises.length === 0 ||
+      (mode === 'any' && initial.completed.length > 0) ||
+      (automatic && this.#workerUpdates.hasReport)
+    ) {
       return result(initial, false)
     }
 
@@ -1096,7 +1168,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const onSteering = (): void => update.resolve('steering')
     steering?.addEventListener('abort', onSteering, { once: true })
     const unsubscribe = context?.receiveMessages
-      ? this.#workerUpdates.subscribe(uniqueIds, () => update.resolve('message'))
+      ? this.#workerUpdates.subscribe(uniqueIds, () => update.resolve('message'), true)
       : undefined
 
     let interrupted: boolean
@@ -1769,20 +1841,35 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       controls.includes('SendAgent')
         ? this.#workerUpdates
         : undefined
-    const messageParent = updates?.tool(params.runId, (message, toolCallId) => {
-      this.appendAndEmitEvent({
-        id: `evt_${randomUUID().slice(0, 12)}`,
-        runId: params.runId,
-        sessionId: this.#options.sessionId,
-        workerId: params.workerId,
-        role: params.profile.id,
-        kind: 'progress',
-        payload: { source: 'MessageParent' },
-        toolCallId,
-        message,
-        timestamp: this.#now()
-      })
-    })
+    const messageParent = updates?.tool(
+      params.runId,
+      (message, toolCallId, id, waitForReply) => {
+        this.appendAndEmitEvent({
+          id,
+          runId: params.runId,
+          sessionId: this.#options.sessionId,
+          workerId: params.workerId,
+          role: params.profile.id,
+          kind: 'progress',
+          payload: waitForReply
+            ? { source: 'MessageParent', waitForReply }
+            : { source: 'MessageParent' },
+          toolCallId,
+          message,
+          timestamp: this.#now()
+        })
+      },
+      !params.detached && this.#workerUpdates.interactive
+    )
+
+    const pendingReply = (signal: AbortSignal) => {
+      if (!updates) return
+      if (budgetGuard.hasRequestedExternalWrapUp()) {
+        updates.release(params.runId)
+        return
+      }
+      return updates.reply(params.runId, signal)
+    }
 
     const initialTaint = this.#options.getInitialTaint?.()
     let workerTaint: IfcTaintFlags = {
@@ -1856,7 +1943,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         },
         this.#turnBudget
       )
-      return createSubagentTools(nestedCoordinator)
+      return createSubagentTools(
+        nestedCoordinator,
+        this.#options.foregroundOnly,
+        this.#options.managedDelegation
+      )
     }
 
     let steeringClosed = false
@@ -2110,6 +2201,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
                 signal: workerAbortController.signal,
                 timeoutController,
                 steeringQueue,
+                pendingReply,
                 telemetry: workerTelemetry,
                 textGeneration: this.#textGeneration,
                 maxAttempts: this.#options.maxAttempts,
@@ -2187,6 +2279,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             signal: workerAbortController.signal,
             timeoutController,
             steeringQueue,
+            pendingReply,
             telemetry: workerTelemetry,
             textGeneration: this.#textGeneration,
             maxAttempts: this.#options.maxAttempts,
@@ -2272,6 +2365,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       },
       requestWrapUp: (reason) => {
         budgetGuard.requestExternalWrapUp(reason)
+        this.#workerUpdates.release(params.runId)
         steeringQueue.push({
           id: `wrap_${randomUUID().slice(0, 12)}`,
           message: budgetGuard.buildWrapUpPrompt('stop_wrap_up'),
@@ -2349,9 +2443,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   private async awaitHandleWithTimeout(
     handle: LiveSubagentHandle,
     timeoutMs: number | undefined,
-    signal: AbortSignal | undefined
+    signal: AbortSignal | undefined,
+    interruptOnMessage = false
   ): Promise<SubagentRunOutcome | undefined> {
-    if (timeoutMs === undefined && !signal) {
+    if (timeoutMs === undefined && !signal && !interruptOnMessage) {
       return handle.promise
     }
     signal?.throwIfAborted()
@@ -2359,6 +2454,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const cancelled = Promise.withResolvers<undefined>()
     const onAbort = (): void => cancelled.resolve(undefined)
     signal?.addEventListener('abort', onAbort, { once: true })
+    const unsubscribe = interruptOnMessage
+      ? this.watchParentInput(new Set([handle.runId]), onAbort)
+      : undefined
 
     try {
       const racers: Array<Promise<SubagentRunOutcome | undefined>> = [
@@ -2372,6 +2470,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       signal?.throwIfAborted()
       return winner
     } finally {
+      unsubscribe?.()
       signal?.removeEventListener('abort', onAbort)
       if (!timerController.signal.aborted) {
         timerController.abort(new Error('Handle wait complete'))

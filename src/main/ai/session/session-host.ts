@@ -900,6 +900,7 @@ class SessionHost {
       action: 'steer',
       sessionId: input.sessionId,
       runId: input.runId,
+      replyTo: input.replyTo,
       message: input.message,
       wait: input.wait,
       timeoutMs: input.timeoutMs

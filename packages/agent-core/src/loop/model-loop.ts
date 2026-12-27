@@ -145,7 +145,8 @@ interface ModelLoopInput {
   ) => Promise<ChatProviderMessage[] | void> | ChatProviderMessage[] | void
   onAfterStep?: (
     step: AgentStep,
-    context: AfterStepContext
+    context: AfterStepContext,
+    pauseTimer: (reason: string) => () => void
   ) => Promise<AfterStepDecision | void> | AfterStepDecision | void
   onStepLimit?: (
     context: StepLimitContext
@@ -508,7 +509,8 @@ async function runModelLoop({
           getPausedMs(afterNow),
           totalUsage,
           toolCallsCount
-        )
+        ),
+        pauseTimer
       )
       signal.throwIfAborted()
       lastStep = step

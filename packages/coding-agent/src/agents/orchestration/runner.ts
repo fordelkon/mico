@@ -128,6 +128,7 @@ interface SubagentRunnerInput {
   readonly signal: AbortSignal
   readonly timeoutController: AbortController
   readonly steeringQueue: SteeringMessageItem[]
+  readonly pendingReply?: (signal: AbortSignal) => Promise<void> | undefined
   readonly telemetry?: TelemetryContext
   readonly textGeneration?: TextGeneration
   readonly maxAttempts?: number
@@ -567,6 +568,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           if (!pauseResumeFromLoopEvent) {
             pauseResumeFromLoopEvent = input.budgetGuard.pauseClock()
           }
+          if (event.reason === 'parent_reply') return
           void pushProgress('waiting_approval')
           persistEvent('approval_requested', {
             state: 'waiting_approval',
@@ -577,6 +579,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         if (event.type === 'loop_resumed') {
           pauseResumeFromLoopEvent?.()
           pauseResumeFromLoopEvent = undefined
+          if (event.reason === 'parent_reply') return
           const resumedState: SubagentRunState = input.budgetGuard.hasStartedWrapUp()
             ? 'wrapping_up'
             : 'running'
@@ -631,7 +634,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           rawReport = stepText
         }
       },
-      async onAfterStep(step, context) {
+      async onAfterStep(step, context, pauseTimer) {
         activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
         // onStep has paired the assistant call with its results. Persist both before another request.
         await pushProgress(currentState, { checkpoint: step.toolResults.length > 0 })
@@ -654,6 +657,22 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
               disableTools: true,
               continuationPrompt: prompt
             }
+          }
+          // Checkpoint first. A reply wakes the normal steering path, so it enters
+          // history only once even if it arrived while the checkpoint was saving.
+          const reply = input.pendingReply?.(loopSignal)
+          if (reply) {
+            const resume = pauseTimer('parent_reply')
+            try {
+              await pushProgress('waiting_parent')
+              await reply
+              loopSignal.throwIfAborted()
+            } finally {
+              resume()
+            }
+            await pushProgress(
+              input.budgetGuard.hasRequestedExternalWrapUp() ? 'wrapping_up' : 'running'
+            )
           }
           return undefined
         }

@@ -84,7 +84,7 @@ const AgentsStopResponseSchema = z.strictObject({
   worktreeDiscarded: z.boolean().optional()
 })
 
-const AgentsResumeRequestSchema = AgentsSteerRequestSchema
+const AgentsResumeRequestSchema = AgentsSteerRequestSchema.omit({ replyTo: true })
 
 const AgentsWorktreeDiffRequestSchema = z.strictObject({
   sessionId: SessionIdSchema,

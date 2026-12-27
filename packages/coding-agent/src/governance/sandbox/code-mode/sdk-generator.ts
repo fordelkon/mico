@@ -1,5 +1,8 @@
 import type { JsonObject } from '@mico/ai-providers'
 import {
+  ManagedSpawnAgentSpecSchema,
+  ManagedSendAgentInputSchema,
+  ManagedWaitAgentsInputSchema,
   McpCallResultSchema,
   SendAgentInputSchema,
   SpawnAgentSpecSchema,
@@ -89,34 +92,46 @@ function agentInput(schema: z.ZodType): string {
 
 // The protocol owns task fields. The bridge adds the legacy background alias and
 // represents the single-task/batch refinement that JSON Schema cannot express here.
-const AGENT_DECLARATIONS = {
-  get spawn() {
-    return [
-      `  type SpawnTask = ${agentInput(SpawnAgentSpecSchema)};`,
-      '  type SpawnBatch = Pick<SpawnTask, "sandboxMode" | "approvalMode" | "maxSteps" | "timeoutMs"> & { agents: SpawnTask[]; task?: never };',
-      '  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch) & { background?: boolean; runInBackground?: boolean; detached?: boolean };',
-      '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>;'
-    ].join('\n')
-  },
-  get send() {
-    return `  function send(input: ${agentInput(SendAgentInputSchema)}): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;`
-  },
-  get wait() {
-    return [
-      '  type WaitResult = { runId: string; workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };',
-      `  function wait(input: ${agentInput(WaitAgentsInputSchema)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; messages?: Array<{ runId: string; message: string }>; interrupted?: boolean; timedOut: boolean }>;`
-    ].join('\n')
-  },
-  get stop() {
-    return `  function stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;`
-  },
-  list: '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;'
-} satisfies Record<CodeModeAgentOp, string>
+function spawnDeclaration(managed: boolean) {
+  const taskSchema = managed ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema
+  const permissions = '"sandboxMode" | "approvalMode"'
+  const shared = managed ? permissions : permissions + ' | "maxSteps" | "timeoutMs"'
+  const modes = managed ? '' : 'background?: boolean; runInBackground?: boolean; '
+  return [
+    `  type SpawnTask = ${agentInput(taskSchema)};`,
+    `  type SpawnBatch = Pick<SpawnTask, ${shared}> & { agents: SpawnTask[]; task?: never };`,
+    `  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch) & { ${modes}detached?: boolean };`,
+    '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>;'
+  ].join('\n')
+}
+
+function agentDeclaration(op: CodeModeAgentOp, managed: boolean): string {
+  const declarations = {
+    get spawn() {
+      return spawnDeclaration(managed)
+    },
+    get send() {
+      return `  function send(input: ${agentInput(managed ? ManagedSendAgentInputSchema : SendAgentInputSchema)}): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;`
+    },
+    get wait() {
+      return [
+        '  type WaitResult = { runId: string; workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };',
+        `  function wait(input: ${agentInput(managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; messages?: Array<{ runId: string; message: string; messageId?: string; waitForReply?: boolean }>; interrupted?: boolean; timedOut: boolean }>;`
+      ].join('\n')
+    },
+    get stop() {
+      return `  function stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;`
+    },
+    list: '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;'
+  } satisfies Record<CodeModeAgentOp, string>
+  return declarations[op]
+}
 const STORE_OPS: readonly CodeModeStoreOp[] = ['get', 'set', 'delete', 'keys']
 const DISCOVERY_OPS: readonly CodeModeDiscoverOp[] = ['api', 'searchTools', 'describe']
 
 type GenerateCodeModeSdkOptions = {
   readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
+  readonly managedDelegation?: boolean
   readonly includeStore?: boolean
   readonly includeDiscovery?: boolean
   readonly maxDepth?: number
@@ -415,13 +430,16 @@ function generateCodeModeSdk(
   return {
     manifest,
     get dts() {
-      declarations ??= renderSdkDeclarations(manifest)
+      declarations ??= renderSdkDeclarations(manifest, options.managedDelegation ?? false)
       return declarations
     }
   }
 }
 
-function renderSdkDeclarations(manifest: CodeModeSdkBindingManifest): string {
+function renderSdkDeclarations(
+  manifest: CodeModeSdkBindingManifest,
+  managedDelegation: boolean
+): string {
   const sections: string[] = [
     'type JsonPrimitive = string | number | boolean | null;',
     'type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };'
@@ -433,7 +451,7 @@ function renderSdkDeclarations(manifest: CodeModeSdkBindingManifest): string {
     sections.push(
       [
         'declare namespace agents {',
-        ...manifest.agents.map((op) => AGENT_DECLARATIONS[op]),
+        ...manifest.agents.map((op) => agentDeclaration(op, managedDelegation)),
         '}'
       ].join('\n')
     )

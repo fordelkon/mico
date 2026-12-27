@@ -11,6 +11,18 @@ const trace = (output: string) => ({
   finishedAt: 2
 })
 describe('TurnDisplayAssembler', () => {
+  it('user sees a reply when a worker wakes the parent, then the report starts a paragraph', () => {
+    const assembler = new TurnDisplayAssembler(1000)
+    const chunk = (delta: string, id = 'report') =>
+      assembler.observeChunk({ type: 'text-delta', id, delta })
+    chunk('Checking.', 'progress')
+    assembler.continueAfterWorkerUpdate()
+    expect(chunk('Review')).toMatchObject({ delta: '\n\nReview' })
+    chunk(' complete.')
+    expect(assembler.buildMessage('complete')?.parts).toEqual([
+      { type: 'text', text: 'Checking.\n\nReview complete.' }
+    ])
+  })
   it('user sees reused stream IDs when a tool separates replies, then the saved text stays in execution order', () => {
     const assembler = new TurnDisplayAssembler(1000)
     assembler.observeChunk({ type: 'text-delta', id: 'text', delta: 'Before' })

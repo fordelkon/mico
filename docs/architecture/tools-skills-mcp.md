@@ -135,7 +135,7 @@ The [orchestration tools](../../packages/coding-agent/src/agents/orchestration/t
 
 Interactive desktop sessions allow eight active workers. Finishing a task releases its slot. The optional [turn budget](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) counts starts and resumes across batches, nested workers and Code Mode. Steering a live worker costs no start. New work stops when reported tokens or consecutive failures reach a configured limit. The [runner](../../packages/coding-agent/src/agents/orchestration/runner.ts) saves each complete tool exchange before the next model request.
 
-In **Settings → Agents**, **Automatic delegation** defaults to on for new chats without a saved preference. An existing off setting stays off. By default, interactive workers finish when the work is verified. Explicit assignment limits and token budgets still apply. Longer runs can use more tokens. Resuming starts a new assignment under the current policy. Cumulative usage includes earlier attempts and the final tool-free report.
+In **Settings → Agents**, **Automatic delegation** defaults to on for new chats without a saved preference. An existing off setting stays off. By default, interactive workers finish when the work is verified. The host applies the user’s worker settings and token budgets. Longer runs can use more tokens. Resuming starts a new assignment under the current policy. Cumulative usage includes earlier attempts and the final tool-free report.
 
 **Worker limits** has separate switches for starts per turn, Coder counts, read-only counts and active time. All four default to off. Upgrading preserves customized reader step limits and time limits. Switching a limit off keeps its saved value. When enabled, starts and resumes share a limit of 1–500 per turn. Both count switches use the saved step limit (24 by default, maximum 64) and each role's tool call cap. Coder allows 64 calls. Built-in readers allow at most 12 steps (Planner 10). Active time starts at 600 seconds, adjustable up to 1,800, with a 300-second ceiling for built-in readers. Approvals pause the clock. Automatic reports keep separate bounds of two workers, five steps and 120 seconds.
 
@@ -143,19 +143,19 @@ The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `ready
 
 | Tool | Observable outcome |
 | --- | --- |
-| `SpawnAgent` | Starts one worker or a batch. A live message can return the batch early with background run IDs. |
-| `SendAgent` | Steers a live worker or resumes a settled worker using saved history. |
-| `WaitAgents` | Waits for any or all requested runs. A live update or user correction can return control early. |
-| `MessageParent` | A worker shares a finding or blocker with its parent and continues working. |
+| `SpawnAgent` | Registers one worker or a batch. Interactive batches return run IDs so the parent can continue working. |
+| `SendAgent` | Delivers an instruction or answers a question using `replyTo`. A new assignment can resume a settled worker from saved history. |
+| `WaitAgents` | In desktop chat, `{}` waits for the next event from the current turn. A question can interrupt a wait for a different sibling. |
+| `MessageParent` | Shares progress or asks for a decision with `waitForReply: true`. |
 | `StopAgent` | Requests tool-free wrap-up or aborts execution. |
 
-Use `task` for one worker or `agents` for a batch. Put each role, title, task and any owned paths on its assignment. Only `background`, `detached`, `sandboxMode`, `approvalMode`, `maxSteps` and `timeoutMs` apply across a batch. The model tool adapter accepts quoted JSON arrays and simple string forms of step limits, timeouts, `background`, `detached` and `wait` before normal validation and authorization.
+Use `task` for one worker or `agents` for a batch. Put each role, title, task and any owned paths on its assignment. In interactive desktop chat, `detached`, `sandboxMode` and `approvalMode` can apply across a batch. Both direct tools and Code Mode omit model-controlled scheduling and budget fields. Mico ignores step and time caps from older model requests. The programmatic coordinator still accepts explicit limits and foreground or background selection.
 
 If some registrations fail, `runs` contains the registered workers in request order. Each `launchErrors` entry identifies an unstarted assignment by its zero-based index in `agents`. Retry only those assignments. For pending workers, pass their `runId` values to `WaitAgents`. A rejected batch or a batch with no successful registrations still returns a tool error.
 
-Direct workers can use `MessageParent` if their profile allows it, their parent has both wait and send controls and no exit review hook applies. A default foreground batch switches to background execution on the first message. Explicit foreground assignments and foreground forks that reuse cached tool declarations keep their original behavior. Set `background: true` for live coordination with a fork. Add `detached: true` only when the user requests an early return.
+Direct workers can use `MessageParent` if their profile allows it, the parent has wait and send controls and no exit review hook applies. Automatic delivery requires direct access to `WaitAgents` without an execution gate. Eligible workers can ask a question and pause at a completed tool exchange. The worker keeps its slot and context. Its active clock pauses until an instruction, wrap-up or cancellation. A detached worker cannot block on the parent.
 
-Each worker can queue four unread updates of up to 1,024 characters each. The parent receives each update with its run ID at the next model step or in `WaitAgents`, whichever reads it first. Unread updates survive worker settlement within the assigning turn. Automatic delivery requires direct access to `WaitAgents` without an execution gate. Nested coordinators can control only their direct children.
+The [turn mailbox](../../packages/coding-agent/src/agents/orchestration/worker-mailbox.ts) holds up to four unread updates of 1,024 characters per worker. A model step acknowledges the updates it received when its response is recorded. A direct wait can also collect them. An unanswered question stays visible to waits even after delivery. Answer with `SendAgent` using the same `runId` and the question’s `messageId` as `replyTo`. Late or duplicate answers with that ID cannot resume work. Nested coordinators control only their own children.
 
 After asynchronous review, the coordinator checks cancellation, the turn allowance and the shared slot limit again. It reserves the batch together. An ID collision releases the partial reservation. If one worker fails to register, only that worker gets its allowance back. Shutdown stops admission and waits for the workers still registering before draining the live handles.
 

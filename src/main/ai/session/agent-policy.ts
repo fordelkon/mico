@@ -312,6 +312,7 @@ function buildSubagentPolicy(
       .digest('hex'),
     maxDelegationDepth: context.maxDelegationDepth ?? DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH,
     maxActiveWorkers: DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
+    managedDelegation: true,
     delegationMode: settings.delegateTask ? 'auto' : 'explicit',
     turnLimits: {
       ...workerLimits(research),

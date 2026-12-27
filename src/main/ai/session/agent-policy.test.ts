@@ -344,6 +344,7 @@ describe('createAgentPolicy', () => {
       cwd: process.cwd()
     })
     expect(policy.subagents?.delegationMode).toBe('auto')
+    expect(policy.subagents?.managedDelegation).toBe(true)
     expect(policy.subagents?.turnLimits).toMatchObject({
       unlimitedCoderSteps: true,
       unlimitedReaderSteps: true,
@@ -358,6 +359,7 @@ describe('createAgentPolicy', () => {
     })
     const policy = createAgentPolicy(settings, 'proj-1', { cwd: process.cwd() })
     expect(policy.subagents?.delegationMode).toBe('explicit')
+    expect(policy.subagents?.managedDelegation).toBe(true)
     expect(policy.subagents?.turnLimits).toMatchObject({
       unlimitedCoderSteps: false,
       maxTasks: undefined,

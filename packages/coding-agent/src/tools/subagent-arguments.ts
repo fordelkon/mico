@@ -56,11 +56,31 @@ const spawnOptions = [
   'premises'
 ]
 
-function prepareSpawnArguments(raw: JsonObject): JsonObject {
-  const result = prepareFields(raw, [...spawnOptions, 'task', 'agents', 'background', 'detached'])
+function prepareSpawnArguments(raw: JsonObject, managedDelegation = false): JsonObject {
+  // Older turns may replay fields from a cached tool declaration. Discard only
+  // host-owned limits, retaining all scope, permission and validation fields.
+  const prepareAssignment = (input: JsonObject, fields = spawnOptions) => {
+    const result = prepareFields(input, fields)
+    if (managedDelegation) {
+      delete result.maxSteps
+      delete result.timeoutMs
+    }
+    return result
+  }
+  const result = prepareAssignment(raw, [
+    ...spawnOptions,
+    'task',
+    'agents',
+    'background',
+    'detached'
+  ])
+  if (managedDelegation) {
+    if (result.background === false) delete result.background
+    if (result.detached === true && result.background === undefined) result.background = true
+  }
   if (Array.isArray(result.agents)) {
     result.agents = result.agents.map((spec) =>
-      isJsonObject(spec) ? prepareFields(spec, spawnOptions) : spec
+      isJsonObject(spec) ? prepareAssignment(spec) : spec
     )
   }
   return result
@@ -71,7 +91,7 @@ function prepareWaitArguments(raw: JsonObject): JsonObject {
 }
 
 function prepareSendArguments(raw: JsonObject): JsonObject {
-  return prepareFields(raw, ['wait', 'timeoutMs'])
+  return prepareFields(raw, ['replyTo', 'wait', 'timeoutMs'])
 }
 
 function prepareStopArguments(raw: JsonObject): JsonObject {

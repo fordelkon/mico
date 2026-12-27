@@ -282,6 +282,8 @@ interface SubagentCoordinatorOptions {
     readonly maxConsecutiveFailures?: number
   }
   readonly foregroundOnly?: boolean
+  /** The host controls the schedule and limits for interactive model assignments. */
+  readonly managedDelegation?: boolean
   readonly callerCanDelegate?: SubagentDelegationCapability
   readonly projectInstructions?: string
   readonly cacheRetention?: CacheRetention

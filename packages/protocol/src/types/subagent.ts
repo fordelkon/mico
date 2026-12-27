@@ -314,6 +314,8 @@ type SpawnAgentInput = {
 type SendAgentInput = {
   runId: string
   message: string
+  /** Bind an answer to a specific outstanding worker question. */
+  replyTo?: string
   wait?: boolean
   timeoutMs?: number
 }

@@ -66,8 +66,7 @@ const RESEARCH_LIMITS: readonly LimitSpec<ResearchLimitKey>[] = [
   {
     key: 'steps',
     label: 'Steps per worker',
-    tooltip:
-      'Role and assignment limits can be lower. A final report may use one extra step without tools.',
+    tooltip: 'Role limits can be lower. A final report may use one extra step without tools.',
     min: 2,
     max: MAX_SUBAGENT_STEPS,
     step: 1,

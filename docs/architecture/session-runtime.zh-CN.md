@@ -99,9 +99,9 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 排查 CI 时，可以让 explorer 定位失败断言，同时让 verifier 核对证据。[角色配置](../../packages/protocol/src/types/subagent.ts)定义工具与预算。[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)限制委派深度与共用并发数。桌面策略默认最多两层、八个活跃子代理。子代理只能收窄继承的权限。分叉可以复用已结算的父级前缀，模型路由不同、前缀不可用或缓存已冷却时改用隔离上下文。
 
-- `SpawnAgent` 启动前台或后台任务。`SendAgent` 向运行中的任务发出纠正，或根据已保存的历史恢复符合条件的已结算任务。
-- 子代理用 `MessageParent` 报告阻碍时，默认前台批次可提前返回，主代理可用 `SendAgent` 和 `wait: false` 回复。`WaitAgents` 与模型下一步自动投递共用未读消息。省略 `timeoutMs` 即可等待事件。等待超时不会缩短任务的执行预算。
-- 主代理准备结束时会等待本回合分派的后台子代理。每次收到新消息或报告，主代理都可在剩余预算内继续处理。用户纠正或取消可打断等待。用户明确要求先回复、让任务在后台继续时，使用 `background: true, detached: true`。已经结束的会话会等到下一回合再处理。
+- 桌面交互回合启用自动投递时，`SpawnAgent` 在并行批次注册后返回运行 ID。单个子代理可在发消息时交还控制权。`SendAgent` 可向运行中的任务发送指令，或从已保存的历史恢复任务。
+- 调用 `WaitAgents` 并传入 `{}` 即可等待本回合的下一条事件。`MessageParent` 可报告进度。设置 `waitForReply: true` 时，子代理先保存工具交互，再暂停等待父代理或用户回答。回复时把问题 ID 作为 `replyTo` 可拒绝过期答复。
+- 主代理收尾时会等待本回合关联的子代理，在剩余预算内继续处理新报告。如果主代理读到问题后未回答就结束，它会要求该子代理提交部分报告。取消主回合会停止等待答复的子代理。用户明确要求先返回时可用 `detached: true`。报告不会重启已经结束的父回合。
 - `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
 
 [桌面策略](../../src/main/ai/session/agent-policy.ts)仅在工作区与沙箱支持时提供可写角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)需要非空的 `ownedPaths`、独占文件租约和独立工作树。手动合并模式下，任务可能停留在 `waiting_merge`。应用或丢弃修改前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。

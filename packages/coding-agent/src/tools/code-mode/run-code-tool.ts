@@ -133,6 +133,7 @@ type RunCodeToolOptions = {
   readonly store?: CodeModeStorePort
   readonly replayStore?: CodeModeReplayStorePort
   readonly agents?: AgentOrchestrationPort
+  readonly managedDelegation?: boolean
   readonly hasMcpTools?: boolean
   readonly sandboxPosture?: SandboxPosture
   readonly telemetry?: TelemetryContext
@@ -537,6 +538,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       }
       const sdk = generateCodeModeSdk(descriptors, {
         includeAgents: agentOps,
+        managedDelegation: options.managedDelegation,
         includeStore: options.store !== undefined,
         includeDiscovery: true
       })

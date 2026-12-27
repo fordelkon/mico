@@ -146,7 +146,7 @@ function ResearchLimitsDisclosure({
       <SettingsRow
         title="Limit Coder steps and tool calls"
         htmlFor={coderStepsId}
-        help="Cap Coder at the selected step count and 64 tool calls. Token budgets and explicit assignment limits always apply."
+        help="Cap Coder at the selected step count and 64 tool calls. Token budgets always apply."
       >
         <Toggle
           aria-label="Limit Coder steps and tool calls"

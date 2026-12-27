@@ -30,6 +30,7 @@ class TurnDisplayAssembler {
   readonly #toolPositions = new Map<string, string>()
   #toolCount = 0
   #segment = 0
+  #workerContinuation?: 'start' | 'streaming'
 
   constructor(maxLength: number) {
     this.#maxLength = maxLength
@@ -56,9 +57,18 @@ class TurnDisplayAssembler {
 
   observeChunk(chunk: UIMessageChunk): UIMessageChunk | null {
     if (chunk.type === 'text-delta') {
-      const visible = this.#appendText(chunk.delta)
+      const separate = this.#workerContinuation === 'start'
+      const visible = this.#appendText(separate && chunk.delta ? '\n\n' + chunk.delta : chunk.delta)
       if (!visible) return null
-      this.#appendPart('text', chunk.id, visible)
+      // A provider may start a fresh text ID after a worker report. Keep the
+      // paragraph break inside one saved part because IPC trims each part.
+      const tail = this.#sequence?.value
+      if (this.#workerContinuation && tail?.type === 'text') {
+        this.#workerContinuation = 'streaming'
+        this.#segments.set(tail.key, { value: visible, previous: this.#segments.get(tail.key) })
+      } else {
+        this.#appendPart('text', chunk.id, visible)
+      }
       return { ...chunk, delta: visible }
     }
     if (chunk.type === 'reasoning-start') {
@@ -71,13 +81,19 @@ class TurnDisplayAssembler {
     return chunk
   }
 
+  continueAfterWorkerUpdate(): void {
+    if (this.#sequence?.value.type === 'text') this.#workerContinuation = 'start'
+  }
+
   recordSteering(id: string): void {
+    this.#workerContinuation = undefined
     // A provider may reuse its text chunk IDs across the two model calls.
     this.#segment++
     this.#sequence = { value: { type: 'steering', key: id }, previous: this.#sequence }
   }
 
   #observeTool(toolCallId: string): void {
+    this.#workerContinuation = undefined
     this.#segment++
     const key = `${++this.#toolCount}:${toolCallId}`
     this.#toolPositions.set(toolCallId, key)
@@ -131,6 +147,7 @@ class TurnDisplayAssembler {
   }
 
   #appendPart(type: 'text' | 'reasoning', id: string, text: string): void {
+    this.#workerContinuation = undefined
     const key = `${this.#segment}:${type}:${id}`
     const previous = this.#segments.get(key)
     if (!previous) this.#sequence = { value: { type, key }, previous: this.#sequence }

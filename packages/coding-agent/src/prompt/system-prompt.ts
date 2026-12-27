@@ -34,6 +34,7 @@ type SystemPromptCodeModeContext = {
   readonly hasAgents?: boolean
   readonly codeModeAgentTools?: readonly string[]
   readonly delegationMode?: 'auto' | 'explicit'
+  readonly managedDelegation?: boolean
   readonly foregroundOnly?: boolean
   readonly workerLimit?: number
   readonly workerRoles?: readonly string[]
@@ -234,7 +235,7 @@ function delegationGuidance(
       (!context.workerRoles || context.workerRoles.includes('coder'))
     ) {
       lines.push(
-        'For independent implementation tasks use coder workers with disjoint ownedPaths and isolated worktrees. Omit maxSteps unless the assignment needs an explicit cap. Keep shared interfaces with one owner. Inspect worktree status and verify the integrated result. A worktree ready for review already contains the edits. Do not resume a worker just to copy them back.'
+        'Use coder workers with disjoint ownedPaths and isolated worktrees. Give each worker the outcome, interface constraints and acceptance checks. Use workspace-relative paths. Keep shared interfaces with one owner. Let workers choose implementation steps. Inspect worktree status and verify the integrated result. A worktree ready for review already contains the edits.'
       )
     } else if (canEdit) {
       lines.push(
@@ -243,6 +244,10 @@ function delegationGuidance(
     }
     if (context?.foregroundOnly || !names.has('WaitAgents')) {
       lines.push('Use foreground workers only.')
+    } else if (context?.managedDelegation) {
+      lines.push(
+        'Mico schedules workers and manages their budgets. Give a short assignment without prescribing a duration or step count. Continue independent work as results arrive. Use detached:true only for an explicit request to return early.'
+      )
     } else {
       lines.push(
         'Use background:true for parallel work and continue your own part. A batch may return early on a worker message. Use detached:true with background:true only if the user wants an early return. Omit step and time limits unless requested.'
@@ -251,11 +256,13 @@ function delegationGuidance(
   }
   if (names.has('WaitAgents'))
     lines.push(
-      `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'} using runIds from runs[].runId. Omit timeoutMs to wait for events without polling. Check messages and user corrections before waiting again on pending IDs. Timeouts leave workers running.`
+      context?.managedDelegation && !bridge
+        ? 'When blocked, call WaitAgents with {} for the next event. Check worker questions, user corrections and results before waiting again. Do not poll.'
+        : `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'} using runIds from runs[].runId. Omit timeoutMs to wait for events without polling. Check messages and user corrections before waiting again on pending IDs. Timeouts leave workers running.`
     )
   if (names.has('SendAgent'))
     lines.push(
-      `Resolve blockers and relay relevant findings to affected workers with ${bridge ? 'agents.send' : 'SendAgent'} using runId, message and wait:false. Sending to a settled worker starts another assignment with saved history. Resume only for specific unfinished work.`
+      `Relay decisions to affected workers with ${bridge ? 'agents.send' : 'SendAgent'} using runId, message and wait:false. For waitForReply questions, set replyTo to the messageId and answer before waiting or finishing. Never invent user approval. Sending without replyTo to a settled worker starts another assignment with saved history. Resume only for specific unfinished work.`
     )
   if (names.has('StopAgent'))
     lines.push(`Use ${bridge ? 'agents.stop' : 'StopAgent'} to abort or request wrap-up.`)

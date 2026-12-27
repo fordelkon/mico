@@ -49,6 +49,7 @@ type SubagentControlRequest =
       readonly sessionId: string
       readonly runId: string
       readonly message: string
+      readonly replyTo?: string
       readonly wait?: boolean
       readonly timeoutMs?: number
     }
@@ -264,6 +265,7 @@ class CodingAgent {
         const result = await coordinator.send({
           runId: request.runId,
           message: request.message,
+          replyTo: request.replyTo,
           wait: request.wait ?? false,
           timeoutMs: request.timeoutMs
         })
