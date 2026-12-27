@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -128,10 +128,12 @@ describe('Markdown', () => {
     expect(queryCodeBlock()).toHaveTextContent('$$x$$')
   })
 
-  it('user sees block math render when the formula closes, then the expression appears', () => {
+  it('user sees block math render when the formula closes, then the expression appears', async () => {
     const { container } = render(<Markdown isStreaming={false} text="$$E = mc^2$$" />)
 
-    expect(container.querySelector('.katex')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(container.querySelector('.katex')).toBeInTheDocument()
+    })
   })
 
   it('user sees an unclosed block formula as source when streaming, then it stays literal', () => {
@@ -141,12 +143,14 @@ describe('Markdown', () => {
     expect(container).toHaveTextContent('$$E = mc^2')
   })
 
-  it('user sees currency stay literal when single-dollar math is qualified, then only real math renders', () => {
+  it('user sees currency stay literal when single-dollar math is qualified, then only real math renders', async () => {
     const { container } = render(
       <Markdown isStreaming={false} text="$x^2$ costs $5 and uses $HOME" />
     )
 
-    expect(container.querySelectorAll('.katex')).toHaveLength(1)
+    await waitFor(() => {
+      expect(container.querySelectorAll('.katex')).toHaveLength(1)
+    })
     expect(container).toHaveTextContent('$5')
     expect(container).toHaveTextContent('$HOME')
   })
@@ -209,7 +213,7 @@ describe('Markdown', () => {
     expect(queryCodeBlock()).toHaveAttribute('data-state', 'complete')
   })
 
-  it('user reads streaming display math with underscores when unclosed, then italics do not corrupt it before KaTeX renders', () => {
+  it('user reads streaming display math with underscores when unclosed, then italics do not corrupt it before KaTeX renders', async () => {
     const { container, rerender } = render(
       <Markdown isStreaming text={'Intro\n\n$$a_1 + b_2 * c_3'} />
     )
@@ -221,7 +225,9 @@ describe('Markdown', () => {
     rerender(<Markdown isStreaming={false} text={'Intro\n\n$$a_1 + b_2 * c_3$$'} />)
 
     expect(container.querySelector('.mico-math-draft')).toBeNull()
-    expect(container.querySelector('.katex')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(container.querySelector('.katex')).toBeInTheDocument()
+    })
   })
 
   it('user watches a streamed code block complete when the closing fence arrives, then tokens persist seamlessly', async () => {

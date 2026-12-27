@@ -4,8 +4,10 @@ import { CheckIcon, CircleAlertIcon, CopyIcon, WrapTextIcon } from 'lucide-react
 import * as React from 'react'
 import type { ThemedToken } from 'shiki/core'
 
-import { useReadingPreferences } from '../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../settings/appearances/reading-preferences'
 import { useStreamingCodeHighlight } from './use-streaming-code-highlight'
+
+const CODE_LINE_CHUNK_SIZE = 50
 
 type ChatCodeBlockProps = {
   bodyAriaLabel?: string
@@ -32,6 +34,21 @@ function tokensMatchLine(tokens: ThemedToken[] | undefined, code: string): boole
     offset += token.content.length
   }
   return offset === code.length
+}
+
+/**
+ * O(1) prefix check paired with per-line `tokensMatchLine` verification so
+ * streaming large code blocks avoids O(N) full-string `startsWith` scans on every tick.
+ */
+function isLikelyPrefix(full: string, prefix: string): boolean {
+  if (full === prefix) return true
+  const prefixLength = prefix.length
+  if (prefixLength === 0 || prefixLength > full.length) return false
+  if (prefixLength <= 128) return full.startsWith(prefix)
+  return (
+    full.startsWith(prefix.slice(0, 64), 0) &&
+    full.startsWith(prefix.slice(prefixLength - 64), prefixLength - 64)
+  )
 }
 
 const CodeLine = React.memo(function CodeLine({
@@ -95,6 +112,68 @@ const CodeRow = React.memo(function CodeRow({
   )
 })
 
+type CodeLineChunkProps = {
+  endIndex: number
+  lines: readonly string[]
+  rowClassName: string
+  showLineNumbers: boolean
+  startIndex: number
+  tokenLines?: readonly (ThemedToken[] | undefined)[]
+  wrapLines: boolean
+}
+
+function areCodeLineChunkPropsEqual(
+  previous: CodeLineChunkProps,
+  next: CodeLineChunkProps
+): boolean {
+  if (
+    previous.startIndex !== next.startIndex ||
+    previous.endIndex !== next.endIndex ||
+    previous.rowClassName !== next.rowClassName ||
+    previous.showLineNumbers !== next.showLineNumbers ||
+    previous.wrapLines !== next.wrapLines
+  ) {
+    return false
+  }
+  if (previous.lines !== next.lines) {
+    for (let index = previous.startIndex; index < previous.endIndex; index += 1) {
+      if (previous.lines[index] !== next.lines[index]) return false
+    }
+  }
+  if (previous.tokenLines !== next.tokenLines) {
+    for (let index = previous.startIndex; index < previous.endIndex; index += 1) {
+      if (previous.tokenLines?.[index] !== next.tokenLines?.[index]) return false
+    }
+  }
+  return true
+}
+
+const CodeLineChunk = React.memo(function CodeLineChunk({
+  endIndex,
+  lines,
+  rowClassName,
+  showLineNumbers,
+  startIndex,
+  tokenLines,
+  wrapLines
+}: CodeLineChunkProps): React.JSX.Element {
+  const rows: React.JSX.Element[] = []
+  for (let index = startIndex; index < endIndex; index += 1) {
+    rows.push(
+      <CodeRow
+        key={index}
+        code={lines[index]}
+        lineNumber={index + 1}
+        rowClassName={rowClassName}
+        showLineNumbers={showLineNumbers}
+        tokens={tokenLines?.[index]}
+        wrapLines={wrapLines}
+      />
+    )
+  }
+  return <>{rows}</>
+}, areCodeLineChunkPropsEqual)
+
 const ChatCodeBlock = React.memo(function ChatCodeBlock({
   bodyAriaLabel,
   bodyAriaLive,
@@ -110,9 +189,11 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   outputLabel,
   showLineNumbers: allowLineNumbers = true
 }: ChatCodeBlockProps): React.JSX.Element {
+  const containerRef = React.useRef<HTMLDivElement | null>(null)
   const copyTimerRef = React.useRef<number | undefined>(undefined)
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle')
-  const { lineNumbers, wrap } = useReadingPreferences()
+  const lineNumbers = useReadingPreference('lineNumbers')
+  const wrap = useReadingPreference('wrap')
   const showLineNumbers = allowLineNumbers && lineNumbers
   const [wrapOverride, setWrapOverride] = React.useState<boolean>()
   const wrapLines = wrapOverride ?? wrap
@@ -121,16 +202,18 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code,
     isStreaming,
-    language: normalizedLanguage
+    language: normalizedLanguage,
+    viewportRef: containerRef
   })
   const activeTokenLines = React.useMemo(
     () =>
-      !isFallback && source.language === normalizedLanguage && code.startsWith(source.code)
+      !isFallback && source.language === normalizedLanguage && isLikelyPrefix(code, source.code)
         ? tokenLines
         : undefined,
     [code, isFallback, normalizedLanguage, source.code, source.language, tokenLines]
   )
   const lines = React.useMemo(() => code.split('\n'), [code])
+  const chunkCount = Math.ceil(lines.length / CODE_LINE_CHUNK_SIZE)
   const codeRef = React.useRef(code)
   const codeGridClassName = showLineNumbers
     ? wrapLines
@@ -172,6 +255,24 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
     [wrap]
   )
 
+  const chunks: React.JSX.Element[] = []
+  for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
+    const startIndex = chunkIndex * CODE_LINE_CHUNK_SIZE
+    const endIndex = Math.min(startIndex + CODE_LINE_CHUNK_SIZE, lines.length)
+    chunks.push(
+      <CodeLineChunk
+        key={startIndex}
+        endIndex={endIndex}
+        lines={lines}
+        rowClassName={rowClassName}
+        showLineNumbers={showLineNumbers}
+        startIndex={startIndex}
+        tokenLines={activeTokenLines ?? undefined}
+        wrapLines={wrapLines}
+      />
+    )
+  }
+
   const preElement = (
     <pre
       className={cn(
@@ -179,19 +280,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
         wrapLines ? 'min-w-0' : 'min-w-max'
       )}
     >
-      <code className={codeGridClassName}>
-        {lines.map((line, index) => (
-          <CodeRow
-            key={index}
-            code={line}
-            lineNumber={index + 1}
-            rowClassName={rowClassName}
-            showLineNumbers={showLineNumbers}
-            tokens={activeTokenLines?.[index]}
-            wrapLines={wrapLines}
-          />
-        ))}
-      </code>
+      <code className={codeGridClassName}>{chunks}</code>
     </pre>
   )
 
@@ -205,6 +294,7 @@ const ChatCodeBlock = React.memo(function ChatCodeBlock({
       data-slot="code-block"
       data-state={isStreaming ? 'streaming' : 'complete'}
       data-testid="code-block"
+      ref={containerRef}
     >
       <div
         className={cn(

@@ -1,6 +1,7 @@
 import { createHighlighterCore, type HighlighterCore, type ThemedToken } from 'shiki/core'
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import { bundledLanguages } from 'shiki/langs'
+import { compactAndCoalesceLines } from './streaming-code-token-lines'
 
 const themeLoaders = {
   'catppuccin-latte': () => import('@shikijs/themes/catppuccin-latte'),
@@ -42,12 +43,26 @@ const languageLoadsByHighlighter = new WeakMap<HighlighterCore, Map<string, Prom
 const loadedLanguagesByHighlighter = new WeakMap<HighlighterCore, Set<string>>()
 const staticHighlightCache = new Map<string, ThemedToken[][]>()
 
+function fnv1a64(input: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x050c5d1f
+  for (let index = 0; index < input.length; index += 1) {
+    const ch = input.charCodeAt(index)
+    h1 = Math.imul(h1 ^ (ch & 0xff), 0x01000193)
+    h1 = Math.imul(h1 ^ (ch >>> 8), 0x01000193)
+    h2 = Math.imul(h2 ^ ch ^ index, 0x85ebca6b)
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
 function getThemesKey(themes: CodeHighlightThemes): string {
   return `${themes.light}\u0000${themes.dark}`
 }
 
 function getStaticCacheKey(code: string, language: string, themes: CodeHighlightThemes): string {
-  return `${getThemesKey(themes)}\u0000${language}\u0000${code}`
+  const head = code.length <= 32 ? code : code.slice(0, 32)
+  const tail = code.length <= 32 ? '' : code.slice(-32)
+  return `${getThemesKey(themes)}\u0000${language}\u0000${code.length}\u0000${fnv1a64(code)}\u0000${head}\u0000${tail}`
 }
 
 function getCachedStaticTokens(
@@ -188,7 +203,9 @@ function tokenizeCode(
   const cached = getCachedStaticTokens(code, language, themes)
   if (cached) return cached
 
-  const lines = highlighter.codeToTokens(code, { lang: language, themes }).tokens
+  const lines = compactAndCoalesceLines(
+    highlighter.codeToTokens(code, { lang: language, themes }).tokens
+  )
   setCachedStaticTokens(code, language, themes, lines)
   return lines
 }
@@ -254,6 +271,7 @@ export {
   cacheStaticTokens,
   DEFAULT_THEMES,
   ensureLanguageLoaded,
+  getCachedStaticTokens,
   getPooledHighlighter,
   highlightCodeStatic,
   highlightCodeSync,

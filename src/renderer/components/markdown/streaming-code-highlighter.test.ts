@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   createStreamingCodeHighlighter,
+  getCachedStaticTokens,
   highlightCodeStatic,
   highlightCodeSync
 } from './streaming-code-highlighter'
+import { DEFAULT_THEMES } from './streaming-code-highlighter-pool'
 
 describe('streaming code highlighter pool and static fast-path', () => {
   it('user highlights settled code blocks when the shared highlighter warms, then repeated static blocks resolve synchronously', async () => {
@@ -73,5 +75,20 @@ describe('streaming code highlighter pool and static fast-path', () => {
       language: 'ts'
     })
     expect(cached).toBe(settledResult.lines)
+    expect(getCachedStaticTokens(finalCode, 'ts', DEFAULT_THEMES)).toBe(settledResult.lines)
+  })
+
+  it('user highlights code with repeated style runs when tokenizing, then adjacent identical styles coalesce without losing text', async () => {
+    const code = 'const sum = alpha + beta + gamma // trailing comment words'
+    const result = await highlightCodeStatic({
+      code,
+      language: 'ts'
+    })
+    expect(result.isFallback).toBe(false)
+    const line = result.lines[0] ?? []
+    expect(line.map((token) => token.content).join('')).toBe(code)
+    for (let index = 1; index < line.length; index += 1) {
+      expect(line[index].htmlStyle).not.toEqual(line[index - 1].htmlStyle)
+    }
   })
 })

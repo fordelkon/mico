@@ -1,4 +1,4 @@
-import katex from 'katex'
+type KatexModule = typeof import('katex').default
 
 const TOKEN_PREFIX = '\uE000MICO_MATH:'
 const TOKEN_SUFFIX = '\uE001'
@@ -34,10 +34,36 @@ const DISPLAY_ENVIRONMENTS = new Set([
 ])
 const mathRenderCache = new Map<string, string>()
 
+let loadedKatex: KatexModule | null = null
+let katexLoadPromise: Promise<KatexModule> | null = null
+
+function loadMarkdownMathRenderer(): Promise<KatexModule> {
+  if (loadedKatex) return Promise.resolve(loadedKatex)
+  if (!katexLoadPromise) {
+    katexLoadPromise = Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+      .then(([katexModule]) => {
+        loadedKatex = katexModule.default
+        return loadedKatex
+      })
+      .catch((error) => {
+        katexLoadPromise = null
+        throw error
+      })
+  }
+  return katexLoadPromise
+}
+
+function isMarkdownMathRendererLoaded(): boolean {
+  return loadedKatex !== null
+}
+
 type MarkdownMathParserCache = {
   isStreaming: boolean
   source: string
   result: string
+  checkpointSourceOffset: number
+  checkpointResult: string
+  checkpointHasMath: boolean
 }
 
 type PrepareMarkdownMathOptions = {
@@ -51,7 +77,14 @@ type MarkdownMath = {
 }
 
 function createMarkdownMathParserCache(): MarkdownMathParserCache {
-  return { isStreaming: false, source: '', result: '' }
+  return {
+    isStreaming: false,
+    source: '',
+    result: '',
+    checkpointSourceOffset: 0,
+    checkpointResult: '',
+    checkpointHasMath: false
+  }
 }
 
 function encodeFormula(formula: string): string {
@@ -181,7 +214,7 @@ function decodeMarkdownMath(token: string): MarkdownMath | null {
   return parseMathToken(token)
 }
 
-function renderMarkdownMath(formula: string, display: boolean): string {
+function renderMarkdownMath(formula: string, display: boolean): string | null {
   const cacheKey = `${display ? 'block' : 'inline'}:${formula}`
   const cached = mathRenderCache.get(cacheKey)
   if (cached !== undefined) {
@@ -190,7 +223,9 @@ function renderMarkdownMath(formula: string, display: boolean): string {
     return cached
   }
 
-  const rendered = katex.renderToString(formula, {
+  if (!loadedKatex) return null
+
+  const rendered = loadedKatex.renderToString(formula, {
     displayMode: display,
     output: 'htmlAndMathml',
     strict: 'warn',
@@ -214,10 +249,34 @@ function prepareMarkdownMath(
   const isStreaming = options?.isStreaming ?? false
   if (source === cache.source && isStreaming === cache.isStreaming) return cache.result
 
+  if (!source.includes('$') && !source.includes('\\')) {
+    cache.isStreaming = isStreaming
+    cache.source = source
+    cache.result = source
+    cache.checkpointSourceOffset = 0
+    cache.checkpointResult = ''
+    cache.checkpointHasMath = false
+    return source
+  }
+
+  const canResume =
+    cache.checkpointSourceOffset > 0 &&
+    cache.source.length >= cache.checkpointSourceOffset &&
+    source.length >= cache.source.length &&
+    source.startsWith(cache.source)
+
+  const resumeOffset = canResume ? cache.checkpointSourceOffset : 0
+  const resumeHasMath = canResume ? cache.checkpointHasMath : false
+  const resumeResult = canResume ? cache.checkpointResult : ''
+
   const chunks: string[] = []
-  let plainStart = 0
-  let cursor = 0
+  let plainStart = resumeOffset
+  let cursor = resumeOffset
   let fenceMarker: string | null = null
+  let hasUnclosedMathOpener = false
+  let lastSafeOffset = resumeOffset
+  let lastSafeChunkCount = 0
+  let lastSafePlainStart = resumeOffset
 
   const emitMath = (formula: string, display: boolean, nextCursor: number): void => {
     if (cursor > plainStart) chunks.push(source.slice(plainStart, cursor))
@@ -266,6 +325,8 @@ function prepareMarkdownMath(
           emitMath(formula, false, close + 2)
           continue
         }
+      } else {
+        hasUnclosedMathOpener = true
       }
     }
 
@@ -283,6 +344,9 @@ function prepareMarkdownMath(
           emitDraftMath(source.slice(cursor), source.length)
           break
         }
+        hasUnclosedMathOpener = true
+      } else {
+        hasUnclosedMathOpener = true
       }
     }
 
@@ -297,6 +361,8 @@ function prepareMarkdownMath(
       } else if (isStreaming && !hasLaterFence(source, cursor + 2)) {
         emitDraftMath(source.slice(cursor), source.length)
         break
+      } else {
+        hasUnclosedMathOpener = true
       }
     }
 
@@ -315,6 +381,7 @@ function prepareMarkdownMath(
           emitDraftMath(source.slice(cursor), source.length)
           break
         }
+        hasUnclosedMathOpener = true
       }
     }
 
@@ -329,26 +396,58 @@ function prepareMarkdownMath(
       }
     }
 
+    if (!hasUnclosedMathOpener && source[cursor] === '\n' && source[cursor + 1] === '\n') {
+      lastSafeOffset = cursor + 2
+      lastSafeChunkCount = chunks.length
+      lastSafePlainStart = plainStart
+      cursor += 2
+      continue
+    }
+
     cursor += 1
+  }
+
+  let nextCheckpointResult = resumeResult
+  let nextCheckpointHasMath = resumeHasMath
+  if (lastSafeOffset > resumeOffset) {
+    if (lastSafeChunkCount === 0 && !resumeHasMath) {
+      nextCheckpointHasMath = false
+      nextCheckpointResult = ''
+    } else {
+      const prefixBase = resumeHasMath ? resumeResult : source.slice(0, resumeOffset)
+      const safeSuffixChunks =
+        lastSafeChunkCount > 0 ? chunks.slice(0, lastSafeChunkCount).join('') : ''
+      const safePlainTail =
+        lastSafeOffset > lastSafePlainStart ? source.slice(lastSafePlainStart, lastSafeOffset) : ''
+      nextCheckpointResult = `${prefixBase}${safeSuffixChunks}${safePlainTail}`
+      nextCheckpointHasMath = true
+    }
   }
 
   let result: string
   if (chunks.length === 0) {
-    result = source
+    result = resumeHasMath ? `${resumeResult}${source.slice(resumeOffset)}` : source
   } else {
     if (plainStart < source.length) chunks.push(source.slice(plainStart))
-    result = chunks.join('')
+    const prefixBase = resumeHasMath ? resumeResult : source.slice(0, resumeOffset)
+    result = prefixBase ? `${prefixBase}${chunks.join('')}` : chunks.join('')
   }
 
   cache.isStreaming = isStreaming
   cache.source = source
   cache.result = result
+  cache.checkpointSourceOffset = lastSafeOffset
+  cache.checkpointResult = nextCheckpointResult
+  cache.checkpointHasMath = nextCheckpointHasMath
   return result
 }
 
 export {
   createMarkdownMathParserCache,
   decodeMarkdownMath,
+  isMarkdownMathRendererLoaded,
+  loadMarkdownMathRenderer,
+  MATH_LINK_HREF,
   type MarkdownMath,
   type MarkdownMathParserCache,
   type PrepareMarkdownMathOptions,

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createMarkdownMathParserCache,
   decodeMarkdownMath,
+  loadMarkdownMathRenderer,
   prepareMarkdownMath,
   renderMarkdownMath
 } from './markdown-math-parser'
@@ -13,7 +14,8 @@ afterEach(() => {
 })
 
 describe('renderMarkdownMath', () => {
-  it('user repeats formulas when the cache fills, then recent renders are reused and stale ones are recomputed', () => {
+  it('user repeats formulas when the cache fills, then recent renders are reused and stale ones are recomputed', async () => {
+    await loadMarkdownMathRenderer()
     // Observe calls to the real renderer: equal HTML alone cannot prove work was avoided.
     const renderToString = vi.spyOn(katex, 'renderToString')
 
@@ -93,5 +95,32 @@ describe('prepareMarkdownMath', () => {
     expect(bracketMatches.map((match) => decodeMarkdownMath(match[1]))).toEqual([
       { display: true, draft: true, formula: '\\[\\sum_{i=1}^n x_i * y_i' }
     ])
+  })
+
+  it('user streams plain and multi-paragraph math text when chunks append, then fast-path and incremental prefix caching match full scans', () => {
+    const cache = createMarkdownMathParserCache()
+    const plain = 'No formulas or backslashes here.'
+    expect(prepareMarkdownMath(plain, cache, { isStreaming: true })).toBe(plain)
+
+    const chunks = [
+      'First paragraph with $a^2 + b^2$.\n\nSecond paragraph ',
+      'with $$E = mc^2',
+      '$$\n\nThird paragraph with \\(x_1 + x_2\\).'
+    ]
+    let accumulated = ''
+    for (const chunk of chunks) {
+      accumulated += chunk
+      const incremental = prepareMarkdownMath(accumulated, cache, { isStreaming: true })
+      const fresh = prepareMarkdownMath(accumulated, createMarkdownMathParserCache(), {
+        isStreaming: true
+      })
+      expect(incremental).toBe(fresh)
+    }
+
+    const settledIncremental = prepareMarkdownMath(accumulated, cache, { isStreaming: false })
+    const settledFresh = prepareMarkdownMath(accumulated, createMarkdownMathParserCache(), {
+      isStreaming: false
+    })
+    expect(settledIncremental).toBe(settledFresh)
   })
 })

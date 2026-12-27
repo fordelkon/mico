@@ -1,24 +1,31 @@
 import { cjk } from '@streamdown/cjk'
 import * as React from 'react'
 import {
-  Block,
   type BlockProps,
   type Components,
+  defaultComponents,
   defaultRehypePlugins,
   type ExtraProps,
-  parseMarkdownIntoBlocks,
-  Streamdown
-} from 'streamdown'
+  Streamdown,
+  useIsCodeFenceIncomplete
+} from 'streamdown/core'
 
-import 'katex/dist/katex.min.css'
 import 'streamdown/styles.css'
 import './markdown.css'
 
 import { ChatCodeBlock } from './chat-code-block'
-import { followFootnote, scopeFootnotes } from './markdown-footnotes'
+import {
+  followFootnote,
+  scopeFootnoteHref,
+  scopeFootnoteId,
+  scopeFootnoteTargetId
+} from './markdown-footnotes'
 import {
   createMarkdownMathParserCache,
   decodeMarkdownMath,
+  isMarkdownMathRendererLoaded,
+  loadMarkdownMathRenderer,
+  MATH_LINK_HREF,
   prepareMarkdownMath,
   renderMarkdownMath
 } from './markdown-math-parser'
@@ -30,51 +37,67 @@ type MarkdownProps = {
 
 type MarkdownCodeProps = React.ComponentPropsWithoutRef<'code'> &
   ExtraProps & {
-    'data-mico-fence-end'?: number | string
+    'data-mico-fence-at-tail'?: string
   }
+type MarkdownAnchorProps = React.ComponentPropsWithoutRef<'a'> & ExtraProps
+type MarkdownSectionProps = React.ComponentPropsWithoutRef<'section'> &
+  ExtraProps & {
+    'data-footnotes'?: string
+  }
+type MarkdownHeading2Props = React.ComponentPropsWithoutRef<'h2'> & ExtraProps
+type MarkdownListItemProps = React.ComponentPropsWithoutRef<'li'> & ExtraProps
 type MarkdownElement = NonNullable<ExtraProps['node']>
+type FenceSourceFile = {
+  value?: string | Uint8Array
+}
 
 const FencedCodeContext = React.createContext(false)
-const OpenFenceEnd = React.createContext<number | null>(null)
+const FootnoteScopeContext = React.createContext('')
+const InFootnotesContext = React.createContext(false)
 const REMEND_OPTIONS = { katex: false }
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/
-const FENCE_CLOSE_TRAIL_RE = /^[ \t\r]*$/
-const REFERENCE_DEF_RE = /^ {0,3}\[[^\]]+\]:/
 
-const MarkdownBlock = React.memo(function MarkdownBlock(props: BlockProps): React.JSX.Element {
-  // Reference definitions keep several Markdown nodes in one parser block.
-  // Only the code node reaching its unfinished tail can still receive text.
-  const end = props.isIncomplete ? props.content.trimEnd().length : null
-  return (
-    <OpenFenceEnd.Provider value={end}>
-      <Block {...props} />
-    </OpenFenceEnd.Provider>
-  )
-})
+const DefaultSection = defaultComponents.section
+const DefaultH2 = defaultComponents.h2
+const DefaultLi = defaultComponents.li
 
 function textFromChildren(children: React.ReactNode): string {
   return React.Children.toArray(children).map(String).join('')
+}
+
+function preventAuxClick(event: React.MouseEvent<HTMLAnchorElement>): void {
+  event.preventDefault()
 }
 
 const plugins = {
   cjk
 }
 
-// rehype-harden 1.1.12 rebuilds AST elements without `position`. Record the
-// fenced code node's end offset after sanitization so streaming detection can
-// still tell which fence reaches the block's open tail.
+// rehype-harden rebuilds AST elements without `position`. Record whether a
+// fenced code node reaches the block's trailing end so streaming detection can
+// tell which fence is still open when multiple fences share one block.
 function preserveFenceEnd() {
-  function visit(parent: Pick<MarkdownElement, 'children'>, inPre: boolean): void {
+  function visit(
+    parent: Pick<MarkdownElement, 'children'>,
+    inPre: boolean,
+    blockEnd: number | null
+  ): void {
     for (const node of parent.children) {
       if (node.type !== 'element') continue
       if (inPre && node.tagName === 'code') {
         const offset = node.position?.end.offset
-        if (offset !== undefined) node.properties.dataMicoFenceEnd = offset
+        if (offset !== undefined && blockEnd !== null && offset >= blockEnd) {
+          node.properties.dataMicoFenceAtTail = 'true'
+        }
       }
-      visit(node, node.tagName === 'pre')
+      visit(node, node.tagName === 'pre', blockEnd)
     }
   }
-  return (root: Pick<MarkdownElement, 'children'>): void => visit(root, false)
+  return (root: Pick<MarkdownElement, 'children'>, file?: FenceSourceFile): void => {
+    const value = file?.value
+    const blockEnd =
+      value !== undefined && !(value instanceof Uint8Array) ? value.trimEnd().length : null
+    visit(root, false, blockEnd)
+  }
 }
 
 const FENCE_REHYPE_PLUGINS: NonNullable<BlockProps['rehypePlugins']> = [
@@ -84,17 +107,46 @@ const FENCE_REHYPE_PLUGINS: NonNullable<BlockProps['rehypePlugins']> = [
   defaultRehypePlugins.harden
 ]
 
+const MarkdownMath = React.memo(function MarkdownMath({
+  display,
+  formula
+}: {
+  display: boolean
+  formula: string
+}): React.JSX.Element {
+  const [, setReady] = React.useState(isMarkdownMathRendererLoaded)
+  const html = renderMarkdownMath(formula, display)
+
+  React.useEffect(() => {
+    if (html !== null) return
+    let active = true
+    void loadMarkdownMathRenderer()
+      .then(() => {
+        if (active) setReady(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [html])
+
+  const className = display ? 'mico-math mico-math--display' : 'mico-math'
+  if (html === null) {
+    return <span className={className}>{formula}</span>
+  }
+  return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />
+})
+
 function MarkdownCode({
   children,
   className,
-  'data-mico-fence-end': fenceEnd,
-  node,
+  'data-mico-fence-at-tail': fenceAtTail,
+  node: _node,
   ...props
 }: MarkdownCodeProps): React.JSX.Element {
   const isFencedCode = React.useContext(FencedCodeContext)
-  const end = React.useContext(OpenFenceEnd)
-  const endOffset = fenceEnd !== undefined ? Number(fenceEnd) : node?.position?.end.offset
-  const isStreaming = end !== null && endOffset !== undefined && endOffset >= end
+  const blockIncomplete = useIsCodeFenceIncomplete()
+  const isStreaming = blockIncomplete && fenceAtTail === 'true'
 
   if (!isFencedCode) {
     return (
@@ -115,82 +167,125 @@ function MarkdownCode({
   )
 }
 
-const components: Partial<Components> = {
-  pre: ({ children }) => <FencedCodeContext.Provider value>{children}</FencedCodeContext.Provider>,
-  a: ({ children, node, ...props }) => {
-    if (
-      props.href?.startsWith('#') &&
-      (node?.properties.dataFootnoteRef !== undefined ||
-        node?.properties.dataFootnoteBackref !== undefined)
-    ) {
+function MarkdownPre({
+  children
+}: React.ComponentPropsWithoutRef<'pre'> & ExtraProps): React.JSX.Element {
+  return <FencedCodeContext.Provider value>{children}</FencedCodeContext.Provider>
+}
+
+function MarkdownSection({ id, node, ...props }: MarkdownSectionProps): React.JSX.Element {
+  const scope = React.useContext(FootnoteScopeContext)
+  const inFootnotes = React.useContext(InFootnotesContext)
+  const isFootnotes =
+    node?.properties.dataFootnotes !== undefined || props['data-footnotes'] !== undefined
+  const scopedId = inFootnotes && scope && id ? scopeFootnoteId(scope, id) : id
+  const rendered = DefaultSection ? (
+    <DefaultSection {...props} id={scopedId} node={node} />
+  ) : (
+    <section {...props} id={scopedId} />
+  )
+  if (!isFootnotes) return rendered
+  return <InFootnotesContext.Provider value>{rendered}</InFootnotesContext.Provider>
+}
+
+function MarkdownH2({ id, node, ...props }: MarkdownHeading2Props): React.JSX.Element {
+  const scope = React.useContext(FootnoteScopeContext)
+  const inFootnotes = React.useContext(InFootnotesContext)
+  const scopedId = inFootnotes && scope && id ? scopeFootnoteId(scope, id) : id
+  return DefaultH2 ? (
+    <DefaultH2 {...props} id={scopedId} node={node} />
+  ) : (
+    <h2 {...props} id={scopedId} />
+  )
+}
+
+function MarkdownLi({ id, node, tabIndex, ...props }: MarkdownListItemProps): React.JSX.Element {
+  const scope = React.useContext(FootnoteScopeContext)
+  const inFootnotes = React.useContext(InFootnotesContext)
+  const isScopedFootnoteItem = Boolean(inFootnotes && scope && id)
+  const scopedId = isScopedFootnoteItem && id ? scopeFootnoteId(scope, id) : id
+  const scopedTabIndex = isScopedFootnoteItem ? (tabIndex ?? -1) : tabIndex
+  return DefaultLi ? (
+    <DefaultLi {...props} id={scopedId} node={node} tabIndex={scopedTabIndex} />
+  ) : (
+    <li {...props} id={scopedId} tabIndex={scopedTabIndex} />
+  )
+}
+
+function MarkdownLink({
+  'aria-describedby': ariaDescribedBy,
+  children,
+  href,
+  id,
+  node,
+  target,
+  ...props
+}: MarkdownAnchorProps): React.JSX.Element {
+  const scope = React.useContext(FootnoteScopeContext)
+  const inFootnotes = React.useContext(InFootnotesContext)
+
+  if (href === MATH_LINK_HREF) {
+    const math = decodeMarkdownMath(textFromChildren(children))
+    if (math) {
+      if (math.draft) {
+        return <span className="mico-math-draft">{math.formula}</span>
+      }
+      return <MarkdownMath display={math.display} formula={math.formula} />
+    }
+  }
+
+  const isFootnoteRef = node?.properties.dataFootnoteRef !== undefined
+  const isFootnoteBackref = node?.properties.dataFootnoteBackref !== undefined
+  const scopedId = (isFootnoteRef || inFootnotes) && scope && id ? scopeFootnoteId(scope, id) : id
+
+  if (isFootnoteRef || isFootnoteBackref) {
+    const isFragment = Boolean(href?.startsWith('#'))
+    const scopedHref = href && scope && isFragment ? scopeFootnoteHref(scope, href) : href
+    const scopedDescribedBy =
+      isFootnoteRef && scope ? scopeFootnoteTargetId(scope, 'footnote-label') : ariaDescribedBy
+
+    if (isFragment) {
       return (
-        <a {...props} onClick={followFootnote} onAuxClick={(event) => event.preventDefault()}>
+        <a
+          {...props}
+          aria-describedby={scopedDescribedBy}
+          href={scopedHref}
+          id={scopedId}
+          onAuxClick={preventAuxClick}
+          onClick={followFootnote}
+        >
           {children}
         </a>
       )
     }
-    const math = decodeMarkdownMath(textFromChildren(children))
-    if (!math) return <a {...props}>{children}</a>
-    if (math.draft) {
-      return <span className="mico-math-draft">{math.formula}</span>
-    }
 
     return (
-      <span
-        className={math.display ? 'mico-math mico-math--display' : 'mico-math'}
-        dangerouslySetInnerHTML={{ __html: renderMarkdownMath(math.formula, math.display) }}
-      />
+      <a
+        {...props}
+        aria-describedby={scopedDescribedBy}
+        href={scopedHref}
+        id={scopedId}
+        target={target}
+      >
+        {children}
+      </a>
     )
-  },
-  code: MarkdownCode
-}
-
-function hasReferenceDefinition(source: string): boolean {
-  if (!source.includes(']:')) return false
-
-  let fenceChar = ''
-  let fenceLength = 0
-  let lineStart = 0
-
-  while (lineStart <= source.length) {
-    const lineEnd = source.indexOf('\n', lineStart)
-    const end = lineEnd === -1 ? source.length : lineEnd
-    const line = source.slice(lineStart, end)
-
-    if (fenceChar) {
-      let indent = 0
-      while (indent < 3 && line[indent] === ' ') indent += 1
-      let count = 0
-      while (line[indent + count] === fenceChar) count += 1
-      if (count >= fenceLength && FENCE_CLOSE_TRAIL_RE.test(line.slice(indent + count))) {
-        fenceChar = ''
-        fenceLength = 0
-      }
-    } else {
-      const fenceMatch = FENCE_OPEN_RE.exec(line)
-      if (fenceMatch) {
-        const marker = fenceMatch[1]
-        const info = line.slice(fenceMatch[0].length)
-        if (marker[0] === '~' || !info.includes('`')) {
-          fenceChar = marker[0]
-          fenceLength = marker.length
-        }
-      } else if (REFERENCE_DEF_RE.test(line)) {
-        return true
-      }
-    }
-
-    if (lineEnd === -1) break
-    lineStart = lineEnd + 1
   }
 
-  return false
+  return (
+    <a {...props} aria-describedby={ariaDescribedBy} href={href} id={scopedId} target={target}>
+      {children}
+    </a>
+  )
 }
 
-// Reference definitions can resolve links in earlier paragraphs. In that case
-// the Markdown parser needs the full document, including after streaming ends.
-function splitMarkdown(source: string): string[] {
-  return hasReferenceDefinition(source) ? [source] : parseMarkdownIntoBlocks(source)
+const components: Partial<Components> = {
+  pre: MarkdownPre,
+  section: MarkdownSection,
+  h2: MarkdownH2,
+  li: MarkdownLi,
+  a: MarkdownLink,
+  code: MarkdownCode
 }
 
 const Markdown = React.memo(function Markdown({
@@ -204,30 +299,24 @@ const Markdown = React.memo(function Markdown({
   )
   const [startedLive] = React.useState(isStreaming)
   const scope = React.useId()
-  // Keep scopeFootnotes stably mounted so adding `[^1]` mid-stream never flips
-  // rehypePlugins identity and remounts preceding blocks.
-  const rehypePlugins = React.useMemo<NonNullable<BlockProps['rehypePlugins']>>(
-    () => [...FENCE_REHYPE_PLUGINS, [scopeFootnotes, scope]],
-    [scope]
-  )
 
   return (
     <div className="mico-markdown" data-streaming={isStreaming ? 'true' : 'false'}>
-      {/* Per-word animation retains a wrapper for every streamed word and can exhaust renderer memory. */}
-      <Streamdown
-        BlockComponent={MarkdownBlock}
-        caret="circle"
-        components={components}
-        isAnimating={isStreaming}
-        mode={startedLive || isStreaming ? 'streaming' : 'static'}
-        parseIncompleteMarkdown={isStreaming}
-        parseMarkdownIntoBlocksFn={splitMarkdown}
-        plugins={plugins}
-        rehypePlugins={rehypePlugins}
-        remend={REMEND_OPTIONS}
-      >
-        {source}
-      </Streamdown>
+      <FootnoteScopeContext.Provider value={scope}>
+        {/* Per-word animation retains a wrapper for every streamed word and can exhaust renderer memory. */}
+        <Streamdown
+          caret="circle"
+          components={components}
+          isAnimating={isStreaming}
+          mode={startedLive || isStreaming ? 'streaming' : 'static'}
+          parseIncompleteMarkdown={isStreaming}
+          plugins={plugins}
+          rehypePlugins={FENCE_REHYPE_PLUGINS}
+          remend={REMEND_OPTIONS}
+        >
+          {source}
+        </Streamdown>
+      </FootnoteScopeContext.Provider>
     </div>
   )
 })

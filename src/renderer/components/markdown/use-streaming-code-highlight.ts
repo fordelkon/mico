@@ -17,6 +17,8 @@ type StreamingCodeHighlightOptions = {
   code: string
   isStreaming: boolean
   language?: string
+  /** Optional container ref used to defer settled syntax highlighting until near viewport. */
+  viewportRef?: React.RefObject<HTMLElement | null>
 }
 
 type StreamingCodeHighlightState = {
@@ -38,10 +40,98 @@ type StreamingCodeHighlightSession = {
   themesKey: string
 }
 
+type StaticHighlightTask = {
+  cancelled: boolean
+  run: () => void
+}
+
 const PLAIN_TEXT_LANGUAGES = new Set(['plaintext', 'text', 'txt'])
+const MAX_STATIC_HIGHLIGHTS_PER_FRAME = 2
+const STATIC_HIGHLIGHT_FRAME_BUDGET_MS = 6
+const VIEWPORT_HIGHLIGHT_ROOT_MARGIN = '400px 0px'
 
 let loadedHighlightRuntime: LoadedHighlightRuntime | null = null
 let highlightRuntimePromise: Promise<LoadedHighlightRuntime> | null = null
+
+const pendingStaticTasks: StaticHighlightTask[] = []
+let staticQueueFrameId: number | null = null
+
+const viewportCallbacks = new WeakMap<Element, () => void>()
+let sharedViewportObserver: IntersectionObserver | null = null
+
+function getSharedViewportObserver(): IntersectionObserver | null {
+  if (sharedViewportObserver) return sharedViewportObserver
+  const ObserverCtor = globalThis.IntersectionObserver
+  if (!ObserverCtor) return null
+  sharedViewportObserver = new ObserverCtor(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const callback = viewportCallbacks.get(entry.target)
+        viewportCallbacks.delete(entry.target)
+        sharedViewportObserver?.unobserve(entry.target)
+        callback?.()
+      }
+    },
+    { rootMargin: VIEWPORT_HIGHLIGHT_ROOT_MARGIN, threshold: 0 }
+  )
+  return sharedViewportObserver
+}
+
+function observeNearViewport(element: HTMLElement, onEnter: () => void): () => void {
+  const observer = getSharedViewportObserver()
+  if (!observer) {
+    onEnter()
+    return () => undefined
+  }
+  viewportCallbacks.set(element, onEnter)
+  observer.observe(element)
+  return () => {
+    viewportCallbacks.delete(element)
+    observer.unobserve(element)
+  }
+}
+
+function flushStaticHighlightQueue(): void {
+  staticQueueFrameId = null
+  let executed = 0
+  const startedAt = performance.now()
+
+  while (pendingStaticTasks.length > 0 && executed < MAX_STATIC_HIGHLIGHTS_PER_FRAME) {
+    const task = pendingStaticTasks.shift()
+    if (!task || task.cancelled) continue
+    task.run()
+    executed += 1
+    if (performance.now() - startedAt >= STATIC_HIGHLIGHT_FRAME_BUDGET_MS) break
+  }
+
+  while (pendingStaticTasks.length > 0 && pendingStaticTasks[0]?.cancelled) {
+    pendingStaticTasks.shift()
+  }
+
+  if (pendingStaticTasks.length > 0) {
+    scheduleStaticHighlightFlush()
+  }
+}
+
+function scheduleStaticHighlightFlush(): void {
+  if (staticQueueFrameId !== null) return
+  if (globalThis.requestAnimationFrame) {
+    staticQueueFrameId = globalThis.requestAnimationFrame(flushStaticHighlightQueue)
+  } else {
+    staticQueueFrameId = 1
+    queueMicrotask(flushStaticHighlightQueue)
+  }
+}
+
+function enqueueStaticHighlight(run: () => void): () => void {
+  const task: StaticHighlightTask = { cancelled: false, run }
+  pendingStaticTasks.push(task)
+  scheduleStaticHighlightFlush()
+  return () => {
+    task.cancelled = true
+  }
+}
 
 function getLoadedHighlightRuntime(): LoadedHighlightRuntime | null {
   return loadedHighlightRuntime
@@ -91,7 +181,8 @@ function isSupportedLanguage(
 function useStreamingCodeHighlight({
   code,
   isStreaming,
-  language
+  language,
+  viewportRef
 }: StreamingCodeHighlightOptions): StreamingCodeHighlightState {
   const { theme } = useAppearance()
   const themes = theme.shikiThemes
@@ -99,6 +190,9 @@ function useStreamingCodeHighlight({
   const [state, setState] = React.useState<InternalHighlightState>(() =>
     rawCodeState(code, themesKey, language)
   )
+  const shouldGateViewport =
+    viewportRef !== undefined && !isStreaming && Boolean(globalThis.IntersectionObserver)
+  const [hasEnteredViewport, setHasEnteredViewport] = React.useState(() => !shouldGateViewport)
   const generationRef = React.useRef(0)
   const sessionRef = React.useRef<StreamingCodeHighlightSession | null>(null)
   const highlightableLanguage =
@@ -113,18 +207,29 @@ function useStreamingCodeHighlight({
     state.themesKey === themesKey &&
     state.tokenLines !== null
 
-  const syncTokenLines = React.useMemo(() => {
+  // O(1) exact cache hit lookup only — never run uncached Shiki tokenization during React render.
+  const cachedTokenLines = React.useMemo(() => {
     if (isStreaming || hasExactState || !canHighlight || !highlightableLanguage) return null
     const runtime = getLoadedHighlightRuntime()
     if (!runtime || !isSupportedLanguage(runtime.bundledLanguages, highlightableLanguage)) {
       return null
     }
-    return runtime.highlighter.highlightCodeSync({
-      code,
-      language: highlightableLanguage,
-      themes
-    })
+    return runtime.highlighter.getCachedStaticTokens(code, highlightableLanguage, themes)
   }, [canHighlight, code, hasExactState, highlightableLanguage, isStreaming, themes])
+
+  const isNearViewport = hasEnteredViewport || !shouldGateViewport
+
+  React.useEffect(() => {
+    if (!shouldGateViewport || hasEnteredViewport || !canHighlight || cachedTokenLines !== null) {
+      return
+    }
+    const element = viewportRef?.current
+    if (!element) {
+      setHasEnteredViewport(true)
+      return
+    }
+    return observeNearViewport(element, () => setHasEnteredViewport(true))
+  }, [cachedTokenLines, canHighlight, hasEnteredViewport, shouldGateViewport, viewportRef])
 
   const getExactTokenLines = React.useEffectEvent((): ThemedToken[][] | null =>
     hasExactState ? state.tokenLines : null
@@ -210,7 +315,7 @@ function useStreamingCodeHighlight({
           return
         }
 
-        if (syncTokenLines !== null) {
+        if (cachedTokenLines !== null) {
           generationRef.current += 1
           clearSession()
           return
@@ -247,14 +352,18 @@ function useStreamingCodeHighlight({
 
         clearSession()
 
+        if (!isNearViewport) return
+
         const generation = ++generationRef.current
-        void runtime.highlighter
-          .highlightCodeStatic({ code, language: highlightableLanguage, themes })
-          .then((highlight) => {
-            if (generation !== generationRef.current) return
-            publishHighlight(highlight)
-          })
-        return
+        return enqueueStaticHighlight(() => {
+          if (generation !== generationRef.current) return
+          void runtime.highlighter
+            .highlightCodeStatic({ code, language: highlightableLanguage, themes })
+            .then((highlight) => {
+              if (generation !== generationRef.current) return
+              publishHighlight(highlight)
+            })
+        })
       }
 
       const stableCode = runtime.highlighter.splitStableCode(code, isStreaming).stable
@@ -284,7 +393,10 @@ function useStreamingCodeHighlight({
       return
     }
 
+    if (!isStreaming && !isNearViewport) return
+
     const generation = ++generationRef.current
+    let cancelQueued: (() => void) | undefined
     void loadHighlightRuntime()
       .then((loaded) => {
         if (generation !== generationRef.current) return
@@ -298,12 +410,25 @@ function useStreamingCodeHighlight({
           clearSession()
           if (hasExactState) return
 
-          void loaded.highlighter
-            .highlightCodeStatic({ code, language: highlightableLanguage, themes })
-            .then((highlight) => {
-              if (generation !== generationRef.current) return
-              publishHighlight(highlight)
-            })
+          const existingCached = loaded.highlighter.getCachedStaticTokens(
+            code,
+            highlightableLanguage,
+            themes
+          )
+          if (existingCached) {
+            publishHighlight({ isFallback: false, lines: existingCached, rawTail: '' })
+            return
+          }
+
+          cancelQueued = enqueueStaticHighlight(() => {
+            if (generation !== generationRef.current) return
+            void loaded.highlighter
+              .highlightCodeStatic({ code, language: highlightableLanguage, themes })
+              .then((highlight) => {
+                if (generation !== generationRef.current) return
+                publishHighlight(highlight)
+              })
+          })
           return
         }
 
@@ -311,13 +436,18 @@ function useStreamingCodeHighlight({
         startStreamingSession(loaded, generation, stableCode)
       })
       .catch(() => undefined)
+
+    return () => {
+      cancelQueued?.()
+    }
   }, [
+    cachedTokenLines,
     canHighlight,
     code,
     hasExactState,
     highlightableLanguage,
+    isNearViewport,
     isStreaming,
-    syncTokenLines,
     themes,
     themesKey
   ])
@@ -332,11 +462,11 @@ function useStreamingCodeHighlight({
     []
   )
 
-  if (syncTokenLines !== null) {
+  if (cachedTokenLines !== null) {
     return {
       isFallback: false,
       source: { code, language },
-      tokenLines: syncTokenLines
+      tokenLines: cachedTokenLines
     }
   }
 

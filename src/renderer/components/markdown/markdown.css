@@ -40,7 +40,7 @@
 }
 
 .mico-markdown[data-streaming="true"] > div > :last-child,
-.mico-markdown[data-streaming="true"] > div > :last-child * {
+.mico-markdown[data-streaming="true"] > div > :last-child :is(p, li, blockquote, h1, h2, h3, h4) {
   text-wrap: wrap;
   hyphens: none;
 }
@@ -110,6 +110,7 @@
 }
 
 .mico-markdown [data-slot="code-block"] {
+  contain: content;
   margin-block: 1.125rem;
 }
 
@@ -120,6 +121,7 @@
    - `[data-streamdown="table-fullscreen"]`: modal dialog portaled to document.body */
 .mico-markdown [data-streamdown="table-wrapper"] {
   position: relative;
+  contain: layout style;
   min-width: 0;
   max-width: 100%;
   margin-block: 1.125rem;
@@ -1001,6 +1003,7 @@
 
 .mico-math--display {
   display: block;
+  contain: layout style;
   margin-block: 1rem;
   padding-block: 0.2em;
   overflow-x: auto;

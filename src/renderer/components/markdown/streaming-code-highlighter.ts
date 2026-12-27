@@ -5,6 +5,7 @@ import {
   cacheStaticTokens,
   DEFAULT_THEMES,
   ensureLanguageLoaded,
+  getCachedStaticTokens,
   getPooledHighlighter,
   highlightCodeStatic,
   highlightCodeSync,
@@ -13,6 +14,7 @@ import {
 } from './streaming-code-highlighter-pool'
 import {
   applyStreamingToken,
+  compactAndCoalesceLines,
   getTokenLines,
   type HighlightSession,
   isAppendOnly,
@@ -178,7 +180,9 @@ class StreamingCodeHighlighterSession implements StreamingCodeHighlighter {
           return this.rawFallback(code)
         }
         const lines = this.ownsHighlighter
-          ? highlighter.codeToTokens(code, { lang: language, themes: this.themes }).tokens
+          ? compactAndCoalesceLines(
+              highlighter.codeToTokens(code, { lang: language, themes: this.themes }).tokens
+            )
           : tokenizeCode(highlighter, code, language, this.themes)
         const result: StreamingCodeHighlight = {
           isFallback: false,
@@ -352,6 +356,7 @@ export {
   type CodeHighlightThemes,
   cacheStaticTokens,
   createStreamingCodeHighlighter,
+  getCachedStaticTokens,
   highlightCodeStatic,
   highlightCodeSync,
   type StreamingCodeHighlight,

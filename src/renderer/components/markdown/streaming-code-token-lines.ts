@@ -31,6 +31,57 @@ type HighlightSession = {
   failure: unknown
 }
 
+function areHtmlStylesEqual(
+  left: Record<string, string> | undefined,
+  right: Record<string, string> | undefined
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  let leftCount = 0
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue
+    leftCount += 1
+    if (right[key] !== left[key]) return false
+  }
+  let rightCount = 0
+  for (const key in right) {
+    if (Object.hasOwn(right, key)) rightCount += 1
+  }
+  return leftCount === rightCount
+}
+
+function pushCompactToken(
+  line: ThemedToken[],
+  content: string,
+  offset: number,
+  htmlStyle: Record<string, string> | undefined
+): void {
+  const previous = line.at(-1)
+  if (previous && areHtmlStylesEqual(previous.htmlStyle, htmlStyle)) {
+    previous.content += content
+    return
+  }
+  line.push(htmlStyle ? { content, offset, htmlStyle } : { content, offset })
+}
+
+/**
+ * Strips unused Shiki metadata fields and merges adjacent tokens with identical
+ * `htmlStyle` (light/dark colors & font styles) to cut code DOM nodes and cache RAM.
+ */
+function compactAndCoalesceLine(line: readonly ThemedToken[]): ThemedToken[] {
+  if (line.length === 0) return []
+  const result: ThemedToken[] = []
+  for (const token of line) {
+    if (!token.content) continue
+    pushCompactToken(result, token.content, token.offset, token.htmlStyle)
+  }
+  return result
+}
+
+function compactAndCoalesceLines(lines: readonly (readonly ThemedToken[])[]): ThemedToken[][] {
+  return lines.map(compactAndCoalesceLine)
+}
+
 function splitStableCode(code: string, _isStreaming: boolean): StableCode {
   // Feed the current tail into Shiki's recall-capable stream so it can update
   // tokens as a line grows instead of leaving the tail as permanently raw text.
@@ -86,9 +137,15 @@ function appendTokenToLines(
   content = token.content
 ): void {
   const parts = content.split('\n')
+  let offset = token.offset
 
-  for (const [index, part] of parts.entries()) {
-    if (part) lines.at(-1)?.push({ ...token, content: part })
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]
+    if (part) {
+      const targetLine = lines.at(-1)
+      if (targetLine) pushCompactToken(targetLine, part, offset, token.htmlStyle)
+    }
+    offset += part.length + 1
     if (index < parts.length - 1) lines.push([])
   }
 }
@@ -147,4 +204,11 @@ function getTokenLines(session: HighlightSession): ThemedToken[][] {
   return session.lineCache.lines
 }
 
-export { applyStreamingToken, getTokenLines, type HighlightSession, isAppendOnly, splitStableCode }
+export {
+  applyStreamingToken,
+  compactAndCoalesceLines,
+  getTokenLines,
+  type HighlightSession,
+  isAppendOnly,
+  splitStableCode
+}
