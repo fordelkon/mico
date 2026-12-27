@@ -17,6 +17,7 @@ import {
   isBwrapAvailable
 } from './bwrap'
 import { isMxcAvailable, runMxc } from './mxc'
+import { utf8CmdArgs } from './cmd'
 import { scrubbedParentEnv, waitForChildProcess } from './process'
 import { canonicalizePath, isValidTcpPort, resolveEffectiveNetworkPolicy } from './sandbox'
 import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
@@ -54,7 +55,7 @@ const DEFAULT_POST_EXIT_PIPE_IDLE_MS = 100
  * (Git Bash is the usual installation), then fall back to cmd; Unix uses the user's
  * shell in non-login mode (`-c`) so shell startup profiles cannot re-export scrubbed secrets.
  */
-function getShellConfig(): ShellConfig {
+function getShellConfig(): ShellConfig & { cmd?: boolean } {
   if (process.platform !== 'win32')
     return { executable: process.env.SHELL ?? '/bin/sh', arguments: ['-c'] }
 
@@ -64,7 +65,7 @@ function getShellConfig(): ShellConfig {
   const gitBash = gitBashPaths.find(existsSync)
   if (gitBash) return { executable: gitBash, arguments: ['-c'] }
 
-  return { executable: process.env.ComSpec ?? 'cmd.exe', arguments: ['/d', '/s', '/c'] }
+  return { executable: process.env.ComSpec ?? 'cmd.exe', arguments: utf8CmdArgs(), cmd: true }
 }
 
 function resolveActiveBashSandbox(
@@ -231,7 +232,11 @@ function createLocalBashOperations(
           : baseEnv
 
       let spawnExecutable = shell.executable
-      let spawnArgs: string[] = [...shell.arguments, command]
+      let spawnArgs = shell.cmd ? shell.arguments : [...shell.arguments, command]
+      if (shell.cmd) {
+        env.ComSpec = shell.executable
+        env.MICO_CMD = command
+      }
       let bwrapCleanup: (() => void) | undefined
 
       try {
@@ -270,6 +275,7 @@ function createLocalBashOperations(
           cwd,
           env,
           detached: process.platform !== 'win32',
+          windowsVerbatimArguments: shell.cmd,
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true
         })

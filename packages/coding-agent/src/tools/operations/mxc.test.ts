@@ -47,6 +47,20 @@ describe('Microsoft MXC', () => {
   })
 
   describe.runIf(isMxcAvailable())('native ProcessContainer', () => {
+    it('user prints Unicode when MXC runs cmd, then both output streams preserve the text', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-unicode-')
+      const out = capture()
+      const result = await createLocalBashOperations({ sandbox: 'mxc' }).exec(
+        'echo "中文 & 输出!" & echo 中文错误 1>&2 & exit /b 7',
+        cwd,
+        out.options
+      )
+      expect(out.output()).not.toContain('\uFFFD')
+      expect(out.output()).toContain('"中文 & 输出!"')
+      expect(out.output()).toContain('中文错误')
+      expect(result.exitCode).toBe(7)
+    })
+
     it('user runs tools when MXC is active, then children find rg and writable scratch', async () => {
       const cwd = await createTemporaryWorkspace('mico-mxc-tools-')
       await writeFile(

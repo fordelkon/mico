@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
+import { utf8CmdArgs } from './cmd'
 import { resolveMxcTools } from './mxc-tools'
 import {
   isTier0ProtectedFileName,
@@ -108,12 +109,13 @@ async function workspaceRequest(
     workingDirectory: root,
     // MXC redirects TEMP to a per-container path that may not exist yet.
     // Create it inside the sandbox before compilers and linkers need it.
-    command: `"${shell}" /d /s /c "if not exist "%TEMP%" md "%TEMP%" & ${command}"`,
+    command: `"${shell}" ${utf8CmdArgs('if not exist "!TEMP!" md "!TEMP!" & ').join(' ')}`,
     timeoutMs,
     environment: {
       SystemRoot: windows,
       WINDIR: windows,
       ComSpec: shell,
+      MICO_CMD: command,
       HOME: scratch,
       USERPROFILE: scratch,
       APPDATA: scratch,

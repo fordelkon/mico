@@ -544,6 +544,34 @@ describe('bash tool', () => {
     return { child, stdout, stderr }
   }
 
+  it.runIf(process.platform === 'win32')(
+    'user runs cmd when Git Bash is absent, then Unicode survives redirection',
+    async () => {
+      const cwd = await createTemporaryWorkspace('mico-cmd-')
+      vi.stubEnv('ProgramFiles', cwd)
+      vi.stubEnv('ProgramFiles(x86)', undefined)
+      let stdout = ''
+      let stderr = ''
+      const result = await createLocalBashOperations({ sandbox: 'none' }).exec(
+        'echo 中文输出 & echo 中文错误 1>&2',
+        cwd,
+        {
+          timeoutMs: 5000,
+          signal: new AbortController().signal,
+          onStdout: (text) => {
+            stdout += text
+          },
+          onStderr: (text) => {
+            stderr += text
+          }
+        }
+      )
+      expect(stdout.trim()).toBe('中文输出')
+      expect(stderr.trim()).toBe('中文错误')
+      expect(result.exitCode).toBe(0)
+    }
+  )
+
   it.each(process.platform === 'win32' ? ['Git Bash', 'cmd'] : ['sh'])(
     'user runs a command when %s is available, then shell flags and environment isolation apply',
     async (shell) => {
@@ -594,7 +622,8 @@ describe('bash tool', () => {
       })
 
       const executable = shell === 'Git Bash' ? gitBash : shell === 'cmd' ? 'cmd.exe' : '/bin/sh'
-      const args = shell === 'cmd' ? ['/d', '/s', '/c', 'echo hi'] : ['-c', 'echo hi']
+      const cmdArgs = ['/d', '/v:on', '/s', '/c', expect.stringContaining('!MICO_CMD!')]
+      const args = shell === 'cmd' ? cmdArgs : ['-c', 'echo hi']
       expect(captured.map(({ command, args }) => [command, ...args])).toEqual([
         [executable, ...args],
         [executable, ...args]
