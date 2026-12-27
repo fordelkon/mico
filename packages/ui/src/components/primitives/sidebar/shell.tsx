@@ -14,22 +14,39 @@ import { cn } from '@mico/ui/lib/utils'
 import { PanelLeftIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { SIDEBAR_WIDTH_MOBILE, SidebarCollapsibleContext, useSidebar } from './context'
+import {
+  SIDEBAR_WIDTH_MOBILE,
+  SidebarCollapsibleContext,
+  useSidebarActions,
+  useSidebarResize,
+  useSidebarState
+} from './context'
+
+const SIDEBAR_RESIZE_HANDLE_CLASS =
+  'absolute inset-y-0 right-0 z-20 w-4 translate-x-1/2 cursor-col-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+
+const SIDEBAR_CONTENT_CLASS =
+  'no-scrollbar flex min-h-0 flex-1 flex-col gap-0 overflow-auto [contain:layout_style] group-data-[collapsible=icon]:overflow-hidden'
 
 function SidebarResizeHandle({ className, ...props }: React.ComponentProps<'div'>) {
-  const { isMobile, resize, state, setOpen } = useSidebar()
+  const { isMobile, state } = useSidebarState()
+  const { setOpen } = useSidebarActions()
+  const resize = useSidebarResize()
   const collapsible = React.useContext(SidebarCollapsibleContext)
-  const dragRef = React.useRef<{ pointerId: number; startWidth: number; startX: number } | null>(
-    null
-  )
+  const dragRef = React.useRef<{
+    currentWidth: number
+    pointerId: number
+    startWidth: number
+    startX: number
+  } | null>(null)
 
   if (!resize || isMobile || state === 'collapsed') {
     return null
   }
 
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>, committedWidth: number): void => {
     dragRef.current = null
-    resize.setIsResizing(false)
+    resize.endDrag(committedWidth)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
@@ -39,12 +56,13 @@ function SidebarResizeHandle({ className, ...props }: React.ComponentProps<'div'
     if (event.button !== 0 || dragRef.current) return
     event.preventDefault()
     dragRef.current = {
+      currentWidth: resize.width,
       pointerId: event.pointerId,
       startWidth: resize.width,
       startX: event.clientX
     }
     event.currentTarget.setPointerCapture(event.pointerId)
-    resize.setIsResizing(true)
+    resize.beginDrag()
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -60,12 +78,17 @@ function SidebarResizeHandle({ className, ...props }: React.ComponentProps<'div'
       resize.collapseThreshold !== undefined &&
       nextWidth < resize.collapseThreshold
     ) {
-      endDrag(event)
+      finishDrag(event, drag.currentWidth)
       setOpen(false)
       return
     }
 
-    resize.setWidth(Math.min(Math.max(nextWidth, resize.minWidth), resize.maxWidth))
+    const clampedWidth = Math.min(Math.max(nextWidth, resize.minWidth), resize.maxWidth)
+    if (clampedWidth !== drag.currentWidth) {
+      drag.currentWidth = clampedWidth
+      event.currentTarget.setAttribute('aria-valuenow', String(clampedWidth))
+      resize.previewDragWidth(clampedWidth)
+    }
   }
 
   const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -74,7 +97,7 @@ function SidebarResizeHandle({ className, ...props }: React.ComponentProps<'div'
       return
     }
 
-    endDrag(event)
+    finishDrag(event, drag.currentWidth)
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -94,10 +117,9 @@ function SidebarResizeHandle({ className, ...props }: React.ComponentProps<'div'
       aria-valuemax={resize.maxWidth}
       aria-valuemin={resize.minWidth}
       aria-valuenow={resize.width}
-      className={cn(
-        'absolute inset-y-0 right-0 z-20 w-4 translate-x-1/2 cursor-col-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
-        className
-      )}
+      className={
+        className ? cn(SIDEBAR_RESIZE_HANDLE_CLASS, className) : SIDEBAR_RESIZE_HANDLE_CLASS
+      }
       onKeyDown={handleKeyDown}
       onLostPointerCapture={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
@@ -124,7 +146,8 @@ function Sidebar({
   variant?: 'sidebar' | 'floating' | 'inset'
   collapsible?: 'offcanvas' | 'icon' | 'none'
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const { isMobile, state, openMobile } = useSidebarState()
+  const { setOpenMobile } = useSidebarActions()
 
   if (collapsible === 'none') {
     return (
@@ -217,7 +240,7 @@ function Sidebar({
 }
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar } = useSidebarActions()
 
   return (
     <Button
@@ -239,7 +262,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar } = useSidebarActions()
 
   return (
     <button
@@ -325,10 +348,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="sidebar-content"
       data-sidebar="content"
-      className={cn(
-        'no-scrollbar flex min-h-0 flex-1 flex-col gap-0 overflow-auto group-data-[collapsible=icon]:overflow-hidden',
-        className
-      )}
+      className={className ? cn(SIDEBAR_CONTENT_CLASS, className) : SIDEBAR_CONTENT_CLASS}
       {...props}
     />
   )

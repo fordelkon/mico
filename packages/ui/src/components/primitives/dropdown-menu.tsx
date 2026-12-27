@@ -23,7 +23,19 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
-function DropdownMenuContent({
+// Menu chrome is not selectable text. Radix disables body pointer
+// events while a menu closes, so a rapid second click on the trigger
+// lands outside the content and Chromium extends the selection into
+// it (for example, highlighting a group label) unless it opts out.
+const DROPDOWN_CONTENT_CLASS =
+  'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-[max(8rem,var(--radix-dropdown-menu-trigger-width))] max-w-[calc(100vw-2rem)] origin-(--radix-dropdown-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none'
+
+type DropdownMenuContentProps = React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  ink?: boolean
+  seed?: string | number
+}
+
+function DropdownMenuContentBody({
   onCloseAutoFocus,
   className,
   align = 'start',
@@ -33,10 +45,7 @@ function DropdownMenuContent({
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
-  ink?: boolean
-  seed?: string | number
-}) {
+}: DropdownMenuContentProps) {
   const scope = useInkScope()
   const { hostRef, hostProps, node } = useInk({
     recipe: popoverRecipe,
@@ -49,33 +58,32 @@ function DropdownMenuContent({
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
 
   return (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content
-        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
-        data-slot="dropdown-menu-content"
-        sideOffset={sideOffset}
-        align={align}
-        ref={mergedRef}
-        {...scope}
-        {...hostProps}
-        className={cn(
-          // Menu chrome is not selectable text. Radix disables body pointer
-          // events while a menu closes, so a rapid second click on the trigger
-          // lands outside the content and Chromium extends the selection into
-          // it (for example, highlighting a group label) unless it opts out.
-          'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-[max(8rem,var(--radix-dropdown-menu-trigger-width))] max-w-[calc(100vw-2rem)] origin-(--radix-dropdown-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none',
-          className
-        )}
-        {...props}
+    <DropdownMenuPrimitive.Content
+      onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
+      data-slot="dropdown-menu-content"
+      sideOffset={sideOffset}
+      align={align}
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
+      className={className ? cn(DROPDOWN_CONTENT_CLASS, className) : DROPDOWN_CONTENT_CLASS}
+      {...props}
+    >
+      {node}
+      <div
+        data-slot="dropdown-menu-viewport"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
-        {node}
-        <div
-          data-slot="dropdown-menu-viewport"
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-        >
-          {children}
-        </div>
-      </DropdownMenuPrimitive.Content>
+        {children}
+      </div>
+    </DropdownMenuPrimitive.Content>
+  )
+}
+
+function DropdownMenuContent(props: DropdownMenuContentProps) {
+  return (
+    <DropdownMenuPrimitive.Portal forceMount={props.forceMount}>
+      <DropdownMenuContentBody {...props} />
     </DropdownMenuPrimitive.Portal>
   )
 }
@@ -251,17 +259,22 @@ function DropdownMenuSubTrigger({
   )
 }
 
-function DropdownMenuSubContent({
+const DROPDOWN_SUB_CONTENT_CLASS =
+  'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col min-w-24 origin-(--radix-dropdown-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none'
+
+type DropdownMenuSubContentProps = React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
+  ink?: boolean
+  seed?: string | number
+}
+
+function DropdownMenuSubContentBody({
   className,
   ink = true,
   seed,
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
-  ink?: boolean
-  seed?: string | number
-}) {
+}: DropdownMenuSubContentProps) {
   const scope = useInkScope()
   const { hostRef, hostProps, node } = useInk({
     recipe: popoverRecipe,
@@ -279,10 +292,7 @@ function DropdownMenuSubContent({
       ref={mergedRef}
       {...scope}
       {...hostProps}
-      className={cn(
-        'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col min-w-24 origin-(--radix-dropdown-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none',
-        className
-      )}
+      className={className ? cn(DROPDOWN_SUB_CONTENT_CLASS, className) : DROPDOWN_SUB_CONTENT_CLASS}
       {...props}
     >
       {node}
@@ -293,6 +303,14 @@ function DropdownMenuSubContent({
         {children}
       </div>
     </DropdownMenuPrimitive.SubContent>
+  )
+}
+
+function DropdownMenuSubContent(props: DropdownMenuSubContentProps) {
+  return (
+    <DropdownMenuPrimitive.Portal forceMount={props.forceMount}>
+      <DropdownMenuSubContentBody {...props} />
+    </DropdownMenuPrimitive.Portal>
   )
 }
 

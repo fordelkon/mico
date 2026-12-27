@@ -12,7 +12,15 @@ function PopoverTrigger({ ...props }: React.ComponentProps<typeof PopoverPrimiti
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
 }
 
-function PopoverContent({
+const POPOVER_CONTENT_CLASS =
+  'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex w-72 origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-xl bg-popover p-2.5 text-sm text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out outline-hidden data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none'
+
+type PopoverContentProps = React.ComponentProps<typeof PopoverPrimitive.Content> & {
+  ink?: boolean
+  seed?: string | number
+}
+
+function PopoverContentBody({
   onCloseAutoFocus,
   className,
   align = 'center',
@@ -22,10 +30,7 @@ function PopoverContent({
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content> & {
-  ink?: boolean
-  seed?: string | number
-}) {
+}: PopoverContentProps) {
   const scope = useInkScope()
   const { hostRef, hostProps, node } = useInk({
     recipe: popoverRecipe,
@@ -38,24 +43,27 @@ function PopoverContent({
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
 
   return (
-    <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content
-        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
-        data-slot="popover-content"
-        align={align}
-        sideOffset={sideOffset}
-        ref={mergedRef}
-        {...scope}
-        {...hostProps}
-        className={cn(
-          'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex w-72 origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-xl bg-popover p-2.5 text-sm text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out outline-hidden data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none',
-          className
-        )}
-        {...props}
-      >
-        {node}
-        {children}
-      </PopoverPrimitive.Content>
+    <PopoverPrimitive.Content
+      onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
+      data-slot="popover-content"
+      align={align}
+      sideOffset={sideOffset}
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
+      className={className ? cn(POPOVER_CONTENT_CLASS, className) : POPOVER_CONTENT_CLASS}
+      {...props}
+    >
+      {node}
+      {children}
+    </PopoverPrimitive.Content>
+  )
+}
+
+function PopoverContent(props: PopoverContentProps) {
+  return (
+    <PopoverPrimitive.Portal forceMount={props.forceMount}>
+      <PopoverContentBody {...props} />
     </PopoverPrimitive.Portal>
   )
 }

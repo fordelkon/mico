@@ -40,7 +40,7 @@ function Toggle({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute left-px size-4 translate-x-0 rounded-full bg-text-tertiary shadow-hairline transition-transform duration-160 ease-ui-out will-change-transform group-data-[state=checked]/toggle:translate-x-3 group-data-[state=checked]/toggle:bg-primary-foreground motion-reduce:transition-none motion-reduce:will-change-auto forced-colors:bg-[ButtonText] forced-colors:group-data-[state=checked]/toggle:bg-[HighlightText]"
+        className="pointer-events-none absolute left-px size-4 translate-x-0 rounded-full bg-text-tertiary shadow-hairline transition-transform duration-160 ease-ui-out group-data-[state=checked]/toggle:translate-x-3 group-data-[state=checked]/toggle:bg-primary-foreground motion-reduce:transition-none forced-colors:bg-[ButtonText] forced-colors:group-data-[state=checked]/toggle:bg-[HighlightText]"
         data-slot="toggle-thumb"
       />
     </Button>

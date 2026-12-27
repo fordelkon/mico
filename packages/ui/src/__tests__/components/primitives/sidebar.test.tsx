@@ -272,4 +272,54 @@ describe('Sidebar', () => {
     })
     expect(screen.getByRole('tooltip')).toHaveTextContent('Home')
   })
+
+  it('user drags the resize handle when resizing the sidebar, then DOM width updates without rerendering sidebar consumers until release', () => {
+    const stateRenders = vi.fn<() => void>()
+    const triggerRenders = vi.fn<() => void>()
+
+    function StateProbe() {
+      const { state } = useSidebar()
+      stateRenders()
+      return <output aria-label="Sidebar state">{state}</output>
+    }
+
+    function RenderCountingTrigger() {
+      triggerRenders()
+      return <SidebarTrigger />
+    }
+
+    renderResizable(
+      <>
+        <Sidebar>
+          <SidebarResizeHandle />
+        </Sidebar>
+        <RenderCountingTrigger />
+        <StateProbe />
+      </>,
+      { defaultWidth: 240, maxWidth: 320, minWidth: 180 }
+    )
+
+    const wrapper = document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')
+    const resizeHandle = screen.getByRole('separator', { name: 'Resize Sidebar' })
+    stateRenders.mockClear()
+    triggerRenders.mockClear()
+
+    fireEvent.pointerDown(resizeHandle, { clientX: 240, pointerId: 7 })
+    fireEvent.pointerMove(resizeHandle, { clientX: 270, pointerId: 7 })
+    fireEvent.pointerMove(resizeHandle, { clientX: 300, pointerId: 7 })
+    fireEvent.pointerMove(resizeHandle, { clientX: 340, pointerId: 7 })
+
+    expect(stateRenders).not.toHaveBeenCalled()
+    expect(triggerRenders).not.toHaveBeenCalled()
+    expect(wrapper).toHaveAttribute('data-resizing', 'true')
+    expect(wrapper).toHaveAttribute('data-resize-edge', 'max')
+    expect(wrapper?.style.getPropertyValue('--sidebar-width')).toBe('320px')
+    expect(resizeHandle).toHaveAttribute('aria-valuenow', '320')
+
+    fireEvent.pointerUp(resizeHandle, { pointerId: 7 })
+
+    expect(wrapper).not.toHaveAttribute('data-resizing')
+    expect(wrapper?.style.getPropertyValue('--sidebar-width')).toBe('320px')
+    expect(resizeHandle).toHaveAttribute('aria-valuenow', '320')
+  })
 })

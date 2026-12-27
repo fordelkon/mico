@@ -1,9 +1,15 @@
 export {
+  type SidebarActionsContextProps,
   type SidebarContextProps,
   SidebarProvider,
   type SidebarResizeConfig,
+  type SidebarStateContextProps,
   useOptionalSidebar,
-  useSidebar
+  useOptionalSidebarActions,
+  useOptionalSidebarState,
+  useSidebar,
+  useSidebarActions,
+  useSidebarState
 } from './context'
 export {
   SidebarGroup,

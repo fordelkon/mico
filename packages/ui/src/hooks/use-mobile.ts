@@ -1,18 +1,54 @@
 import * as React from 'react'
 
-const MOBILE_BREAKPOINT = 768
+const MOBILE_QUERY = '(max-width: 767px)'
 
-export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState(() => window.innerWidth < MOBILE_BREAKPOINT)
+let cachedMql: MediaQueryList | null = null
+let cachedMatchMedia: Window['matchMedia'] | null = null
+const listeners = new Set<() => void>()
 
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
+function emit(): void {
+  for (const listener of listeners) listener()
+}
+
+function getMediaQueryList(): MediaQueryList | null {
+  if (!('window' in globalThis) || !window.matchMedia) return null
+  if (!cachedMql || cachedMatchMedia !== window.matchMedia) {
+    if (cachedMql && listeners.size > 0) {
+      cachedMql.removeEventListener('change', emit)
     }
-    mql.addEventListener('change', onChange)
-    return () => mql.removeEventListener('change', onChange)
-  }, [])
+    cachedMatchMedia = window.matchMedia
+    cachedMql = window.matchMedia(MOBILE_QUERY)
+    if (listeners.size > 0) {
+      cachedMql.addEventListener('change', emit)
+    }
+  }
+  return cachedMql
+}
 
-  return isMobile
+function subscribe(listener: () => void): () => void {
+  const mql = getMediaQueryList()
+  if (!mql) return () => undefined
+  const wasEmpty = listeners.size === 0
+  listeners.add(listener)
+  if (wasEmpty) {
+    mql.addEventListener('change', emit)
+  }
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) {
+      mql.removeEventListener('change', emit)
+    }
+  }
+}
+
+function getSnapshot(): boolean {
+  return getMediaQueryList()?.matches ?? false
+}
+
+function getServerSnapshot(): boolean {
+  return false
+}
+
+export function useIsMobile(): boolean {
+  return React.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }

@@ -16,6 +16,7 @@ import { clamp, type Rng, smooth } from './rng'
 import type { BBox, PenName, PenSpec, Pt, RibbonLayer, StrokeOpts, StrokeResult } from './types'
 
 const wrap = (a: number): number => (a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a)
+const ZERO_NOISE = (): number => 0
 
 class Sink {
   bb: BBox = [Infinity, Infinity, -Infinity, -Infinity]
@@ -135,7 +136,14 @@ function clampInner(g: Geo, lo: Float64Array, ro: Float64Array): void {
   }
 }
 
-function prepare(pts: Pt[], P: PenSpec, rng: Rng, o: StrokeOpts, cfg: TierCfg): Geo {
+function prepare(
+  pts: Pt[],
+  P: PenSpec,
+  rng: Rng,
+  o: StrokeOpts,
+  cfg: TierCfg,
+  needLineNoise = true
+): Geo {
   let raw = 0
   for (let i = 1; i < pts.length; i++) {
     raw += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
@@ -153,14 +161,23 @@ function prepare(pts: Pt[], P: PenSpec, rng: Rng, o: StrokeOpts, cfg: TierCfg): 
   const nLow = noise1(rn, L, P.wob.wl)
   const nMid = noise1(rn, L, P.wob.wl * 0.3)
   const nTr = noise1(rn, L, 4.5)
-  const nW9 = noise1(rn, L, 9)
-  const nP40 = noise1(rn, L, 40)
-  const nDry = noise1(rn, L, 26)
-  const nFlow = noise1(rn, L, 18)
-  const r2 = rng.fork('noise2')
-  const nDens = noise1(r2, L, 55)
-  const nTooth = noise1(r2, L, P.dryWl)
-  const nGap = noise1(r2, L, 9)
+  let nW9: (s: number) => number = ZERO_NOISE
+  let nP40: (s: number) => number = ZERO_NOISE
+  let nDry: (s: number) => number = ZERO_NOISE
+  let nFlow: (s: number) => number = ZERO_NOISE
+  let nDens: (s: number) => number = ZERO_NOISE
+  let nTooth: (s: number) => number = ZERO_NOISE
+  let nGap: (s: number) => number = ZERO_NOISE
+  if (needLineNoise) {
+    nW9 = noise1(rn, L, 9)
+    nP40 = noise1(rn, L, 40)
+    nDry = noise1(rn, L, 26)
+    nFlow = noise1(rn, L, 18)
+    const r2 = rng.fork('noise2')
+    nDens = noise1(r2, L, 55)
+    nTooth = noise1(r2, L, P.dryWl)
+    nGap = noise1(r2, L, 9)
+  }
   const wob = o.raw ? 0 : (o.wobble ?? 1)
   if (wob > 0 && N > 2) {
     const amp = P.wob.amp * wob * clamp(L / 120, 0.2, 1.4)
@@ -334,20 +351,20 @@ function lineStroke(
       i = j
     }
   }
+  const tmpL = new Float64Array(N)
+  const tmpR = new Float64Array(N)
   const mkLane = (
     fnL: (i: number) => number,
     fnR: (i: number) => number = fnL,
     pieces: Array<[number, number]> = [[0, N - 1]]
   ): string => {
-    const l = new Float64Array(N)
-    const r = new Float64Array(N)
     for (let i = 0; i < N; i++) {
-      l[i] = fnL(i)
-      r[i] = fnR(i)
+      tmpL[i] = fnL(i)
+      tmpR[i] = fnR(i)
     }
-    clampInner(g, l, r)
+    clampInner(g, tmpL, tmpR)
     let d = ''
-    for (const [a, b] of pieces) d += sink.poly(ribbon(g, l, r, a, b, true, true))
+    for (const [a, b] of pieces) d += sink.poly(ribbon(g, tmpL, tmpR, a, b, true, true))
     return d
   }
   const color: PaintKey = o.color ?? P.color
@@ -511,7 +528,7 @@ function markerStroke(
   cfg: TierCfg,
   lo: boolean
 ): StrokeResult {
-  const g = prepare(pts, P, rng, { ...o, start: o.start ?? 'pool' }, cfg)
+  const g = prepare(pts, P, rng, { ...o, start: o.start ?? 'pool' }, cfg, false)
   const { X, Y, S, L, N } = g
   const sink = new Sink(cfg)
   const W = P.W * (o.width ?? 1)
@@ -552,15 +569,15 @@ function markerStroke(
     roArr[i] = b
   }
   const layers: RibbonLayer[] = []
+  const tmpL = new Float64Array(N)
+  const tmpR = new Float64Array(N)
   const lane = (l2: (i: number) => number, r2: (i: number) => number): string => {
-    const a = new Float64Array(N)
-    const b = new Float64Array(N)
     for (let i = 0; i < N; i++) {
-      a[i] = l2(i)
-      b[i] = r2(i)
+      tmpL[i] = l2(i)
+      tmpR[i] = r2(i)
     }
-    clampInner(g, a, b)
-    return sink.poly(ribbon(g, a, b, 0, N - 1, false, false))
+    clampInner(g, tmpL, tmpR)
+    return sink.poly(ribbon(g, tmpL, tmpR, 0, N - 1, false, false))
   }
   layers.push({
     k: 'halo',

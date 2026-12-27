@@ -37,7 +37,18 @@ function AlertDialogOverlay({
   )
 }
 
-function AlertDialogContent({
+const ALERT_DIALOG_CONTENT_BASE_CLASS =
+  'group/alert-dialog-content fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-popover-foreground shadow-dialog ring-1 ring-border-subtle ease-ui-out outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-130 motion-reduce:animate-none'
+
+const ALERT_DIALOG_CONTENT_INK_CLASS = `${ALERT_DIALOG_CONTENT_BASE_CLASS} ll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper`
+
+type AlertDialogContentProps = React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  size?: 'default' | 'sm'
+  ink?: boolean
+  seed?: string | number
+}
+
+function AlertDialogContentBody({
   onCloseAutoFocus,
   className,
   size = 'default',
@@ -46,11 +57,7 @@ function AlertDialogContent({
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
-  size?: 'default' | 'sm'
-  ink?: boolean
-  seed?: string | number
-}) {
+}: AlertDialogContentProps) {
   const scope = useInkScope()
   const { enabled: inkEnabled } = useInkContext()
   const useInkSurface = ink && inkEnabled
@@ -63,28 +70,30 @@ function AlertDialogContent({
     enabled: ink
   })
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+  const baseClass = useInkSurface ? ALERT_DIALOG_CONTENT_INK_CLASS : ALERT_DIALOG_CONTENT_BASE_CLASS
 
   return (
-    <AlertDialogPortal>
+    <AlertDialogPrimitive.Content
+      onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
+      data-slot="alert-dialog-content"
+      data-size={size}
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
+      className={className ? cn(baseClass, className) : baseClass}
+      {...props}
+    >
+      {node}
+      {children}
+    </AlertDialogPrimitive.Content>
+  )
+}
+
+function AlertDialogContent(props: AlertDialogContentProps) {
+  return (
+    <AlertDialogPortal forceMount={props.forceMount}>
       <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
-        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
-        data-slot="alert-dialog-content"
-        data-size={size}
-        ref={mergedRef}
-        {...scope}
-        {...hostProps}
-        className={cn(
-          'group/alert-dialog-content fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-popover-foreground shadow-dialog ring-1 ring-border-subtle ease-ui-out outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-130 motion-reduce:animate-none',
-          useInkSurface &&
-            'll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper',
-          className
-        )}
-        {...props}
-      >
-        {node}
-        {children}
-      </AlertDialogPrimitive.Content>
+      <AlertDialogContentBody {...props} />
     </AlertDialogPortal>
   )
 }

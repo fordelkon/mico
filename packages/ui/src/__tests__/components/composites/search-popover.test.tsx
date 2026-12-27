@@ -129,4 +129,26 @@ describe('SearchPopover', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Empty')
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument()
   })
+
+  it('user keeps SearchPopover closed when parent renders, then the children render prop does not run until opened', async () => {
+    const user = userEvent.setup()
+    const renderChildren = vi.fn<() => React.ReactNode>(() => <p>Loaded options</p>)
+
+    render(
+      <SearchPopover
+        searchLabel="Search options"
+        searchPlaceholder="Search options"
+        trigger={<Button>Choose option</Button>}
+      >
+        {renderChildren}
+      </SearchPopover>
+    )
+
+    expect(renderChildren).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Choose option' }))
+
+    expect(renderChildren).toHaveBeenCalled()
+    expect(screen.getByText('Loaded options')).toBeVisible()
+  })
 })

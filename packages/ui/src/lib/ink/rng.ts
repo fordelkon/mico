@@ -22,7 +22,7 @@ function avalanche(h: number): number {
 }
 
 function isNumericSeed(value: string | number): value is number {
-  return Object.prototype.toString.call(value) === '[object Number]'
+  return value.constructor === Number
 }
 
 export function hashSeed(s: string | number): number {

@@ -40,22 +40,28 @@ function DialogOverlay({
   )
 }
 
-function DialogContent({
+const DIALOG_CONTENT_BASE_CLASS =
+  'group/dialog-content fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-sm text-popover-foreground shadow-dialog ring-1 ring-border-subtle ease-ui-out outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-130 motion-reduce:animate-none'
+
+const DIALOG_CONTENT_INK_CLASS = `${DIALOG_CONTENT_BASE_CLASS} ll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper`
+
+type DialogContentProps = React.ComponentProps<typeof DialogPrimitive.Content> & {
+  overlayClassName?: string
+  showCloseButton?: boolean
+  ink?: boolean
+  seed?: string | number
+}
+
+function DialogContentBody({
   onCloseAutoFocus,
   className,
-  overlayClassName,
   children,
   showCloseButton = true,
   ink = true,
   seed,
   ref,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  overlayClassName?: string
-  showCloseButton?: boolean
-  ink?: boolean
-  seed?: string | number
-}) {
+}: Omit<DialogContentProps, 'overlayClassName'>) {
   const scope = useInkScope()
   const { enabled: inkEnabled } = useInkContext()
   const useInkSurface = ink && inkEnabled
@@ -68,35 +74,37 @@ function DialogContent({
     enabled: ink
   })
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+  const baseClass = useInkSurface ? DIALOG_CONTENT_INK_CLASS : DIALOG_CONTENT_BASE_CLASS
 
   return (
-    <DialogPortal>
+    <DialogPrimitive.Content
+      onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
+      data-slot="dialog-content"
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
+      className={className ? cn(baseClass, className) : baseClass}
+      {...props}
+    >
+      {node}
+      {children}
+      {showCloseButton && (
+        <DialogPrimitive.Close data-slot="dialog-close" asChild>
+          <Button variant="ghost" ink={false} className="absolute top-2 right-2" size="icon-sm">
+            <XIcon />
+            <span className="sr-only">Close</span>
+          </Button>
+        </DialogPrimitive.Close>
+      )}
+    </DialogPrimitive.Content>
+  )
+}
+
+function DialogContent({ overlayClassName, ...props }: DialogContentProps) {
+  return (
+    <DialogPortal forceMount={props.forceMount}>
       <DialogOverlay className={overlayClassName} />
-      <DialogPrimitive.Content
-        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
-        data-slot="dialog-content"
-        ref={mergedRef}
-        {...scope}
-        {...hostProps}
-        className={cn(
-          'group/dialog-content fixed top-1/2 left-1/2 z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl bg-popover [--dialog-p:1rem] p-(--dialog-p) text-sm text-popover-foreground shadow-dialog ring-1 ring-border-subtle ease-ui-out outline-none sm:max-w-sm data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:ring-0 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-130 motion-reduce:animate-none',
-          useInkSurface &&
-            'll-paper [--ll-sheet-radius:1rem] [--ll-sheet-shadow:none] data-ink-ready:shadow-ll-paper',
-          className
-        )}
-        {...props}
-      >
-        {node}
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button variant="ghost" ink={false} className="absolute top-2 right-2" size="icon-sm">
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </Button>
-          </DialogPrimitive.Close>
-        )}
-      </DialogPrimitive.Content>
+      <DialogContentBody {...props} />
     </DialogPortal>
   )
 }

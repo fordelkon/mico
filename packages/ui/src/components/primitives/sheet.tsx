@@ -40,7 +40,19 @@ function SheetOverlay({
   )
 }
 
-function SheetContent({
+const SHEET_CONTENT_BASE_CLASS =
+  'group/sheet-content fixed z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-dialog ease-drawer data-ink-ready:border-transparent data-ink-ready:bg-transparent data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:duration-240 data-[side=bottom]:data-open:slide-in-from-bottom data-[side=left]:data-open:slide-in-from-left data-[side=right]:data-open:slide-in-from-right data-[side=top]:data-open:slide-in-from-top data-closed:animate-out data-closed:fade-out-0 data-closed:duration-180 data-[side=bottom]:data-closed:slide-out-to-bottom data-[side=left]:data-closed:slide-out-to-left data-[side=right]:data-closed:slide-out-to-right data-[side=top]:data-closed:slide-out-to-top motion-reduce:animate-none'
+
+const SHEET_CONTENT_INK_CLASS = `${SHEET_CONTENT_BASE_CLASS} ll-paper [--ll-sheet-radius:0px]`
+
+type SheetContentProps = React.ComponentProps<typeof SheetPrimitive.Content> & {
+  side?: 'top' | 'right' | 'bottom' | 'left'
+  showCloseButton?: boolean
+  ink?: boolean
+  seed?: string | number
+}
+
+function SheetContentBody({
   onCloseAutoFocus,
   className,
   children,
@@ -50,12 +62,7 @@ function SheetContent({
   seed,
   ref,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  side?: 'top' | 'right' | 'bottom' | 'left'
-  showCloseButton?: boolean
-  ink?: boolean
-  seed?: string | number
-}) {
+}: SheetContentProps) {
   const scope = useInkScope()
   const { enabled: inkEnabled } = useInkContext()
   const useInkSurface = ink && inkEnabled
@@ -68,35 +75,38 @@ function SheetContent({
     enabled: ink
   })
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+  const baseClass = useInkSurface ? SHEET_CONTENT_INK_CLASS : SHEET_CONTENT_BASE_CLASS
 
   return (
-    <SheetPortal>
+    <SheetPrimitive.Content
+      onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
+      data-slot="sheet-content"
+      data-side={side}
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
+      className={className ? cn(baseClass, className) : baseClass}
+      {...props}
+    >
+      {node}
+      {children}
+      {showCloseButton && (
+        <SheetPrimitive.Close data-slot="sheet-close" asChild>
+          <Button variant="ghost" ink={false} className="absolute top-3 right-3" size="icon-sm">
+            <XIcon />
+            <span className="sr-only">Close</span>
+          </Button>
+        </SheetPrimitive.Close>
+      )}
+    </SheetPrimitive.Content>
+  )
+}
+
+function SheetContent(props: SheetContentProps) {
+  return (
+    <SheetPortal forceMount={props.forceMount}>
       <SheetOverlay />
-      <SheetPrimitive.Content
-        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
-        data-slot="sheet-content"
-        data-side={side}
-        ref={mergedRef}
-        {...scope}
-        {...hostProps}
-        className={cn(
-          'group/sheet-content fixed z-50 isolate [app-region:no-drag] [-webkit-app-region:no-drag] flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-dialog ease-drawer data-ink-ready:border-transparent data-ink-ready:bg-transparent data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:duration-240 data-[side=bottom]:data-open:slide-in-from-bottom data-[side=left]:data-open:slide-in-from-left data-[side=right]:data-open:slide-in-from-right data-[side=top]:data-open:slide-in-from-top data-closed:animate-out data-closed:fade-out-0 data-closed:duration-180 data-[side=bottom]:data-closed:slide-out-to-bottom data-[side=left]:data-closed:slide-out-to-left data-[side=right]:data-closed:slide-out-to-right data-[side=top]:data-closed:slide-out-to-top motion-reduce:animate-none',
-          useInkSurface && 'll-paper [--ll-sheet-radius:0px]',
-          className
-        )}
-        {...props}
-      >
-        {node}
-        {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close data-slot="sheet-close" asChild>
-            <Button variant="ghost" ink={false} className="absolute top-3 right-3" size="icon-sm">
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </Button>
-          </SheetPrimitive.Close>
-        )}
-      </SheetPrimitive.Content>
+      <SheetContentBody {...props} />
     </SheetPortal>
   )
 }

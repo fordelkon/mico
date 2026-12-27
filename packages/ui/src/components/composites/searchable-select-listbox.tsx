@@ -3,10 +3,17 @@ import {
   type SearchPopoverProps
 } from '@mico/ui/components/composites/search-popover'
 import { Button } from '@mico/ui/components/primitives/button'
-import { useGlidingHighlight } from '@mico/ui/hooks/use-gliding-highlight'
+import {
+  type GlidingHighlightItemProps,
+  type HighlightKey,
+  useGlidingHighlight
+} from '@mico/ui/hooks/use-gliding-highlight'
 import { cn } from '@mico/ui/lib/utils'
 import { CheckIcon } from 'lucide-react'
 import * as React from 'react'
+
+const LISTBOX_OPTION_BASE_CLASS =
+  'relative z-10 h-auto min-h-8 w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left font-sans text-[13px] font-normal text-text-primary hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0 active:scale-100 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-[Highlight] forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-selected:border-[Highlight]'
 
 function getEnabledOptions(container: HTMLElement): HTMLButtonElement[] {
   const options: HTMLButtonElement[] = []
@@ -41,6 +48,89 @@ type SearchableListboxProps<T> = {
   onSelect: (item: T) => void
   close: () => void
 }
+
+type SearchableListboxOptionsProps<T> = Pick<
+  SearchableListboxProps<T>,
+  | 'items'
+  | 'getItemKey'
+  | 'getItemText'
+  | 'getItemLabel'
+  | 'renderItem'
+  | 'selectedKey'
+  | 'disabled'
+  | 'isItemDisabled'
+  | 'closeOnSelect'
+  | 'optionClassName'
+  | 'onSelect'
+  | 'close'
+> & {
+  getItemProps: (key: HighlightKey) => GlidingHighlightItemProps<HTMLButtonElement>
+}
+
+function SearchableListboxOptionsImpl<T>({
+  items,
+  getItemKey,
+  getItemText,
+  getItemLabel,
+  renderItem,
+  selectedKey,
+  disabled = false,
+  isItemDisabled,
+  closeOnSelect = true,
+  optionClassName,
+  onSelect,
+  close,
+  getItemProps
+}: SearchableListboxOptionsProps<T>): React.JSX.Element {
+  const buttonClassName = optionClassName
+    ? cn(LISTBOX_OPTION_BASE_CLASS, optionClassName)
+    : LISTBOX_OPTION_BASE_CLASS
+
+  return (
+    <>
+      {items.map((item) => {
+        const key = getItemKey(item)
+        const selected = selectedKey !== undefined && key === selectedKey
+        const itemDisabled = disabled || Boolean(isItemDisabled?.(item))
+        return (
+          <Button
+            aria-selected={selectedKey !== undefined ? selected : undefined}
+            {...getItemProps(key)}
+            className={buttonClassName}
+            disabled={itemDisabled}
+            ink={false}
+            key={key}
+            onClick={() => {
+              onSelect(item)
+              if (closeOnSelect) close()
+            }}
+            role="option"
+            type="button"
+            variant="ghost"
+          >
+            {renderItem ? (
+              renderItem(item, { selected })
+            ) : (
+              <>
+                <span className="min-w-0 truncate">
+                  {getItemLabel ? getItemLabel(item) : getItemText(item)}
+                </span>
+                {selected ? (
+                  <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-secondary" />
+                ) : null}
+              </>
+            )}
+          </Button>
+        )
+      })}
+    </>
+  )
+}
+
+// SAFETY: React.memo preserves SearchableListboxOptionsImpl's generic props signature at runtime.
+const SearchableListboxOptions = React.memo(
+  SearchableListboxOptionsImpl
+) as typeof SearchableListboxOptionsImpl
 
 /** A keyboard-navigable listbox with a gliding hover/focus highlight pill. */
 function SearchableListbox<T>({
@@ -140,47 +230,21 @@ function SearchableListbox<T>({
             {...highlightProps}
             className={cn(highlightProps.className, 'inset-x-1 rounded-sm bg-accent')}
           />
-          {items.map((item) => {
-            const key = getItemKey(item)
-            const selected = selectedKey !== undefined && key === selectedKey
-            const itemDisabled = disabled || Boolean(isItemDisabled?.(item))
-            return (
-              <Button
-                aria-selected={selectedKey !== undefined ? selected : undefined}
-                {...getItemProps(key)}
-                className={cn(
-                  'relative z-10 h-auto min-h-8 w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left font-sans text-[13px] font-normal text-text-primary hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0 active:scale-100 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-[Highlight] forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-selected:border-[Highlight]',
-                  optionClassName
-                )}
-                disabled={itemDisabled}
-                ink={false}
-                key={key}
-                onClick={() => {
-                  onSelect(item)
-                  if (closeOnSelect) close()
-                }}
-                role="option"
-                type="button"
-                variant="ghost"
-              >
-                {renderItem ? (
-                  renderItem(item, { selected })
-                ) : (
-                  <>
-                    <span className="min-w-0 truncate">
-                      {getItemLabel ? getItemLabel(item) : getItemText(item)}
-                    </span>
-                    {selected ? (
-                      <CheckIcon
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 text-text-secondary"
-                      />
-                    ) : null}
-                  </>
-                )}
-              </Button>
-            )
-          })}
+          <SearchableListboxOptions
+            close={close}
+            closeOnSelect={closeOnSelect}
+            disabled={disabled}
+            getItemKey={getItemKey}
+            getItemLabel={getItemLabel}
+            getItemProps={getItemProps}
+            getItemText={getItemText}
+            isItemDisabled={isItemDisabled}
+            items={items}
+            onSelect={onSelect}
+            optionClassName={optionClassName}
+            renderItem={renderItem}
+            selectedKey={selectedKey}
+          />
         </>
       )}
     </div>

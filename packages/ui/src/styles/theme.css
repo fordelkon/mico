@@ -185,6 +185,7 @@
   --border: var(--border-default);
   --input: var(--border-default);
   --ring: var(--ll-focus);
+  --ring-outline: color-mix(in oklab, var(--ring) 50%, transparent);
   --sidebar: var(--surface-sidebar);
   --sidebar-foreground: var(--text-secondary);
   --sidebar-primary: var(--text-primary);
@@ -307,7 +308,8 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+    outline-color: var(--ring-outline);
   }
   body {
     @apply bg-background text-foreground;

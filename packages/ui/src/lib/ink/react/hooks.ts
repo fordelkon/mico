@@ -10,6 +10,7 @@ import {
   INK_LAYER_ORDER,
   type InkLayerName,
   type InkParamValue,
+  knobsKey,
   type Recipe,
   stableStringify
 } from '../recipes/runtime'
@@ -98,16 +99,16 @@ export function useMergedRef<T>(
 
 let sharedObserver: ResizeObserver | null = null
 let sharedObserverCtor: (new (callback: ResizeObserverCallback) => ResizeObserver) | null = null
-const watchers = new WeakMap<Element, Set<() => void>>()
+const watchers = new WeakMap<Element, Set<(entry: ResizeObserverEntry) => void>>()
 
-function observe(el: Element, cb: () => void): () => void {
+function observe(el: Element, cb: (entry: ResizeObserverEntry) => void): () => void {
   if (!('ResizeObserver' in globalThis) || globalThis.ResizeObserver === undefined) {
     return () => undefined
   }
   if (!sharedObserver || sharedObserverCtor !== globalThis.ResizeObserver) {
     sharedObserverCtor = globalThis.ResizeObserver
     sharedObserver = new sharedObserverCtor((entries) => {
-      for (const e of entries) watchers.get(e.target)?.forEach((f) => f())
+      for (const e of entries) watchers.get(e.target)?.forEach((f) => f(e))
     })
   }
   const activeObserver = sharedObserver
@@ -145,21 +146,39 @@ export function useInkBox(
 ): UseInkBoxResult {
   const enabled = o.enabled !== false
   const [measured, setMeasured] = React.useState<Box | null>(null)
+  const sizeW = o.size?.[0]
+  const sizeH = o.size?.[1]
   const explicit = React.useMemo<Box | null>(
-    () => (o.size && o.size[0] > 0 && o.size[1] > 0 ? bucketBox(o.size[0], o.size[1]) : null),
-    [o.size]
+    () =>
+      sizeW !== undefined && sizeH !== undefined && sizeW > 0 && sizeH > 0
+        ? bucketBox(sizeW, sizeH)
+        : null,
+    [sizeW, sizeH]
   )
   const ref = React.useCallback(
     (el: Element | null) => {
       if (!enabled || !el) return
-      const update = () => {
-        const [w, h] = readSize(el)
+      let lastW = 0
+      let lastH = 0
+      const commit = (w: number, h: number) => {
         if (!(w > 0 && h > 0)) return
         const b = bucketBox(w, h)
+        if (b.w === lastW && b.h === lastH) return
+        lastW = b.w
+        lastH = b.h
         setMeasured((prev) => (prev && prev.w === b.w && prev.h === b.h ? prev : b))
       }
-      update()
-      return observe(el, update)
+      const [initialW, initialH] = readSize(el)
+      commit(initialW, initialH)
+      return observe(el, (entry) => {
+        const bbs = entry.borderBoxSize?.[0]
+        if (bbs && bbs.inlineSize > 0 && bbs.blockSize > 0) {
+          commit(bbs.inlineSize, bbs.blockSize)
+          return
+        }
+        const [w, h] = readSize(el)
+        commit(w, h)
+      })
     },
     [enabled]
   )
@@ -182,9 +201,17 @@ export interface UseInkOptions<P extends InkParamValue> {
 export interface InkHostProps {
   'data-ink-host'?: ''
   'data-ink-ready'?: ''
+  'data-ink-focus-ring'?: ''
 }
 
 const NO_HOST_PROPS: InkHostProps = {}
+const HOST_ONLY_PROPS: InkHostProps = { 'data-ink-host': '' }
+const HOST_READY_PROPS: InkHostProps = { 'data-ink-host': '', 'data-ink-ready': '' }
+const HOST_READY_FOCUS_PROPS: InkHostProps = {
+  'data-ink-host': '',
+  'data-ink-ready': '',
+  'data-ink-focus-ring': ''
+}
 
 export interface UseInkCore {
   hostRef: React.RefCallback<HTMLElement>
@@ -235,12 +262,31 @@ export function useInkCore<P extends InkParamValue>(o: UseInkOptions<P>): UseInk
   const [lazyOn, setLazyOn] = React.useState<readonly InkLayerName[]>(EMPTY)
   const [seen, setSeen] = React.useState<{ dir: Dir; under: Dir } | null>(null)
   const dir = seen && (!ctx.hasProvider || seen.under === ctx.dir) ? seen.dir : ctx.dir
+  const hydratedRef = React.useRef<Set<InkLayerName>>(new Set())
 
-  const want = React.useCallback(
-    (layer: InkLayerName) => setLazyOn((cur) => (cur.includes(layer) ? cur : [...cur, layer])),
-    []
-  )
+  const want = React.useCallback((layer: InkLayerName) => {
+    hydratedRef.current.add(layer)
+    setLazyOn((cur) => (cur.includes(layer) ? cur : [...cur, layer]))
+  }, [])
+
   const lazyDecl = recipe.lazy
+  const eagerRaw: readonly InkLayerName[] =
+    o.layers === 'all' || (o.layers === undefined && tier === 'hi')
+      ? lazyDecl
+      : o.layers === 'lazy' || o.layers === undefined
+        ? EMPTY
+        : o.layers
+  const eagerKey = eagerRaw.length === 0 ? '' : eagerRaw.join(',')
+  const eager = React.useMemo<readonly InkLayerName[]>(
+    () => (eagerKey ? eagerRaw : EMPTY),
+    // eagerKey uniquely encodes the eager layer names across fresh array literals.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [eagerKey]
+  )
+
+  React.useLayoutEffect(() => {
+    if (enabled && !ctx.hasProvider) ensureInkDefs()
+  }, [enabled, ctx.hasProvider])
 
   const hostRef = React.useCallback(
     (el: HTMLElement | null) => {
@@ -249,9 +295,32 @@ export function useInkCore<P extends InkParamValue>(o: UseInkOptions<P>): UseInk
       const cleanups: Array<() => void> = []
       if (stopBox instanceof Function) cleanups.push(stopBox)
       const d = detectDir(el)
-      if (d) setSeen({ dir: d, under: ctx.dir })
+      if (d && d !== ctx.dir) {
+        setSeen((prev) =>
+          prev && prev.dir === d && prev.under === ctx.dir ? prev : { dir: d, under: ctx.dir }
+        )
+      }
       for (const layer of lazyDecl) {
-        for (const type of triggersFor(layer)) {
+        if (eager.includes(layer) || hydratedRef.current.has(layer)) continue
+        if (
+          layer === 'focus' &&
+          el.contains(el.ownerDocument.activeElement) &&
+          focusVisible(el.ownerDocument.activeElement)
+        ) {
+          want('focus')
+          continue
+        }
+        const types = triggersFor(layer)
+        if (types.length === 0) continue
+        let detached = false
+        const layerCleanups: Array<() => void> = []
+        const detachLayer = () => {
+          if (detached) return
+          detached = true
+          for (const c of layerCleanups) c()
+          layerCleanups.length = 0
+        }
+        for (const type of types) {
           const on = (e: Event) => {
             if (layer === 'focus' && !focusVisible(e.target)) return
             if (
@@ -262,38 +331,29 @@ export function useInkCore<P extends InkParamValue>(o: UseInkOptions<P>): UseInk
             ) {
               return
             }
+            detachLayer()
             want(layer)
           }
           el.addEventListener(type, on, { passive: true })
-          cleanups.push(() => el.removeEventListener(type, on))
+          layerCleanups.push(() => el.removeEventListener(type, on))
         }
+        cleanups.push(detachLayer)
       }
-      if (
-        lazyDecl.includes('focus') &&
-        el.contains(el.ownerDocument.activeElement) &&
-        focusVisible(el.ownerDocument.activeElement)
-      ) {
-        want('focus')
-      }
-      if (!ctx.hasProvider) ensureInkDefs()
       return () => {
         for (const c of cleanups) c()
       }
     },
-    [enabled, boxRef, lazyDecl, want, ctx.hasProvider, ctx.dir]
+    [enabled, boxRef, lazyDecl, eager, want, ctx.dir]
   )
 
-  const eager: readonly InkLayerName[] =
-    o.layers === 'all' || (o.layers === undefined && tier === 'hi')
-      ? lazyDecl
-      : o.layers === 'lazy' || o.layers === undefined
-        ? EMPTY
-        : o.layers
   const lazyList = React.useMemo<readonly InkLayerName[]>(() => {
-    const active = new Set<InkLayerName>([...eager, ...lazyOn])
-    return active.size === 0 ? EMPTY : INK_LAYER_ORDER.filter((l) => active.has(l))
+    if (eager.length === 0 && lazyOn.length === 0) return EMPTY
+    const active = new Set<InkLayerName>(eager)
+    for (const l of lazyOn) active.add(l)
+    return INK_LAYER_ORDER.filter((l) => active.has(l))
   }, [eager, lazyOn])
-  const paramsKey = stableStringify(o.params)
+  const paramsKey = enabled && box ? stableStringify(o.params) : ''
+  const ctxKnobsKey = knobsKey(ctx.knobs)
   const frame = React.useMemo(
     () =>
       enabled && box
@@ -310,16 +370,18 @@ export function useInkCore<P extends InkParamValue>(o: UseInkOptions<P>): UseInk
             lazy: lazyList.length ? lazyList : undefined
           })
         : null,
-    // o.params is serialized into paramsKey for deterministic memoization across fresh object literals.
+    // o.params and ctx.knobs are keyed by paramsKey and ctxKnobsKey for deterministic memoization.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [enabled, recipe, box, seed, tier, ctx.density, dir, ctx.knobs, o.pad, paramsKey, lazyList]
+    [enabled, recipe, box, seed, tier, ctx.density, dir, ctxKnobsKey, o.pad, paramsKey, lazyList]
   )
   const still = o.still ?? (tier !== 'hi' || ctx.motion === 'reduced')
   const hostProps: InkHostProps = !enabled
     ? NO_HOST_PROPS
     : frame
-      ? { 'data-ink-host': '', 'data-ink-ready': '' }
-      : { 'data-ink-host': '' }
+      ? frame.layers.includes('focus')
+        ? HOST_READY_FOCUS_PROPS
+        : HOST_READY_PROPS
+      : HOST_ONLY_PROPS
   return { hostRef, hostProps, frame, box, seed, still }
 }
 

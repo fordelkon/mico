@@ -44,6 +44,22 @@ const badgeVariants = cva(
 type BadgeVariantName = NonNullable<VariantProps<typeof badgeVariants>['variant']>
 type BadgeSizeName = NonNullable<VariantProps<typeof badgeVariants>['size']>
 
+const badgeBaseClassCache = new Map<string, string>()
+
+function getBadgeBaseClass(
+  variant: BadgeVariantName,
+  size: BadgeSizeName,
+  counted: boolean
+): string {
+  const key = `${variant}|${size}|${counted ? '1' : '0'}`
+  let cached = badgeBaseClassCache.get(key)
+  if (cached === undefined) {
+    cached = cn(badgeVariants({ variant, size }), counted && 'll-num min-w-6 px-1.5')
+    badgeBaseClassCache.set(key, cached)
+  }
+  return cached
+}
+
 const RECIPE_VARIANT = {
   default: 'default',
   secondary: 'secondary',
@@ -110,6 +126,7 @@ function Badge({
   const mergedRef = useMergedRef<HTMLElement>(hostRef, ref)
 
   if (asChild) {
+    const baseClass = getBadgeBaseClass(v, s, false)
     return (
       <Slot.Root
         data-slot="badge"
@@ -118,7 +135,7 @@ function Badge({
         ref={mergedRef}
         {...hostProps}
         {...props}
-        className={cn(badgeVariants({ variant: v, size: s }), className)}
+        className={className ? cn(baseClass, className) : baseClass}
       >
         <Slot.Slottable>{children}</Slot.Slottable>
         {node}
@@ -128,6 +145,7 @@ function Badge({
 
   const shown =
     children ?? (count === undefined ? undefined : count > max ? `${max}+` : String(count))
+  const baseClass = getBadgeBaseClass(v, s, count !== undefined)
 
   return (
     <span
@@ -137,11 +155,7 @@ function Badge({
       ref={mergedRef}
       {...hostProps}
       {...props}
-      className={cn(
-        badgeVariants({ variant: v, size: s }),
-        count !== undefined && 'll-num min-w-6 px-1.5',
-        className
-      )}
+      className={className ? cn(baseClass, className) : baseClass}
     >
       {node}
       {tallied ? (

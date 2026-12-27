@@ -173,4 +173,50 @@ describe('useListReorderAnimation', () => {
     await user.click(screen.getByRole('button', { name: 'Reverse' }))
     expect(animateSpy).not.toHaveBeenCalled()
   })
+
+  it('user triggers an unrelated rerender when an animation is running, then cached item refs do not cancel the active animation', async () => {
+    const user = userEvent.setup()
+    let positions = new Map([
+      ['a', 0],
+      ['b', 40]
+    ])
+    const created: FakeAnimation[] = []
+
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const id = this.dataset.itemId ?? ''
+      return new DOMRect(0, positions.get(id) ?? 0, 120, 32)
+    })
+
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value: vi.fn<Element['animate']>(() => {
+        const animation = new FakeAnimation()
+        created.push(animation)
+        return animation
+      }),
+      writable: true
+    })
+
+    const { rerender } = render(
+      <ReorderHarness
+        initialOrder={['a', 'b']}
+        onOrderChange={() => {
+          positions = new Map([
+            ['a', 40],
+            ['b', 0]
+          ])
+        }}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Reverse' }))
+    expect(created).toHaveLength(2)
+
+    rerender(<ReorderHarness initialOrder={['a', 'b']} />)
+
+    expect(created[0]?.cancel).not.toHaveBeenCalled()
+    expect(created[1]?.cancel).not.toHaveBeenCalled()
+  })
 })

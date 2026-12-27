@@ -8,7 +8,6 @@ import {
   type InkLayerName,
   type InkParamValue,
   knobsKey,
-  orderLayers,
   type RawFrame,
   type Recipe,
   runCounter,
@@ -128,14 +127,16 @@ const sum = (parts: Partial<Record<InkLayerName, string>>): number => {
 const presentLayers = (parts: Partial<Record<InkLayerName, string>>): InkLayerName[] =>
   INK_LAYER_ORDER.filter((k) => parts[k] !== undefined && parts[k] !== '')
 
-export function frameKey<P extends InkParamValue>(recipe: Recipe<P>, req: FrameRequest<P>): string {
-  const b = bucketBox(req.box.w, req.box.h)
-  const tier = req.tier
+function frameKeyForBox<P extends InkParamValue>(
+  recipe: Recipe<P>,
+  req: FrameRequest<P>,
+  box: Box
+): string {
   return [
     `${recipe.id}@${recipe.rev}`,
-    `${b.w}x${b.h}`,
+    `${box.w}x${box.h}`,
     req.seed,
-    tier,
+    req.tier,
     req.density,
     req.dir,
     req.pad ?? '',
@@ -144,9 +145,13 @@ export function frameKey<P extends InkParamValue>(recipe: Recipe<P>, req: FrameR
   ].join('|')
 }
 
+export function frameKey<P extends InkParamValue>(recipe: Recipe<P>, req: FrameRequest<P>): string {
+  return frameKeyForBox(recipe, req, bucketBox(req.box.w, req.box.h))
+}
+
 export function inkFrame<P extends InkParamValue>(recipe: Recipe<P>, req: FrameRequest<P>): Frame {
-  const key = frameKey(recipe, req)
   const box = bucketBox(req.box.w, req.box.h)
+  const key = frameKeyForBox(recipe, req, box)
   const want = (req.lazy ?? []).filter((l) => recipe.lazy.includes(l))
   const run = (lazy: readonly InkLayerName[], lazyOnly: boolean): RawFrame =>
     runRecipe(recipe, { ...req, box, lazy, lazyOnly })
@@ -164,7 +169,7 @@ export function inkFrame<P extends InkParamValue>(recipe: Recipe<P>, req: FrameR
     }
     for (const l of want) lazy[l] ??= ''
     entry = {
-      raw: { ...raw, parts, layers: orderLayers(presentLayers(parts)) },
+      raw: { ...raw, parts, layers: presentLayers(parts) },
       lazy,
       chars: sum(parts) + sum(lazy)
     }
@@ -181,7 +186,7 @@ export function inkFrame<P extends InkParamValue>(recipe: Recipe<P>, req: FrameR
   return {
     key,
     parts,
-    layers: orderLayers(presentLayers(parts)),
+    layers: presentLayers(parts),
     pad: entry.raw.pad,
     w: box.w,
     h: box.h,

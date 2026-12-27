@@ -1,6 +1,8 @@
 import { cn } from '@mico/ui/lib/utils'
 import * as React from 'react'
 
+const ICON_SWAP_CLASS = 'group/icon-swap relative inline-grid size-5'
+
 type IconSwapProps = Omit<React.ComponentProps<'span'>, 'aria-hidden' | 'children'> & {
   /** Icon visible when `state` is `from`. */
   from: React.ReactNode
@@ -15,7 +17,7 @@ function IconSwap({ className, from, state, to, ...props }: IconSwapProps): Reac
   return (
     <span
       aria-hidden="true"
-      className={cn('group/icon-swap relative inline-grid size-5', className)}
+      className={className ? cn(ICON_SWAP_CLASS, className) : ICON_SWAP_CLASS}
       data-slot="icon-swap"
       data-state={state}
       {...props}

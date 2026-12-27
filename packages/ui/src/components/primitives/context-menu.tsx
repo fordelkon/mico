@@ -40,7 +40,16 @@ function ContextMenuRadioGroup({
   return <ContextMenuPrimitive.RadioGroup data-slot="context-menu-radio-group" {...props} />
 }
 
-function ContextMenuContent({
+const CONTEXT_MENU_CONTENT_CLASS =
+  'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none'
+
+type ContextMenuContentProps = React.ComponentProps<typeof ContextMenuPrimitive.Content> & {
+  side?: 'top' | 'right' | 'bottom' | 'left'
+  ink?: boolean
+  seed?: string | number
+}
+
+function ContextMenuContentBody({
   onCloseAutoFocus,
   className,
   ink = true,
@@ -48,11 +57,7 @@ function ContextMenuContent({
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Content> & {
-  side?: 'top' | 'right' | 'bottom' | 'left'
-  ink?: boolean
-  seed?: string | number
-}) {
+}: ContextMenuContentProps) {
   const scope = useInkScope()
   const { hostRef, hostProps, node } = useInk({
     recipe: popoverRecipe,
@@ -65,27 +70,30 @@ function ContextMenuContent({
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
 
   return (
-    <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content
-        onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
-        data-slot="context-menu-content"
-        ref={mergedRef}
-        {...scope}
-        {...hostProps}
-        className={cn(
-          'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none',
-          className
-        )}
-        {...props}
+    <ContextMenuPrimitive.Content
+      onCloseAutoFocus={onOverlayCloseAutoFocus(onCloseAutoFocus)}
+      data-slot="context-menu-content"
+      ref={mergedRef}
+      {...scope}
+      {...hostProps}
+      className={className ? cn(CONTEXT_MENU_CONTENT_CLASS, className) : CONTEXT_MENU_CONTENT_CLASS}
+      {...props}
+    >
+      {node}
+      <div
+        data-slot="context-menu-viewport"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
-        {node}
-        <div
-          data-slot="context-menu-viewport"
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-        >
-          {children}
-        </div>
-      </ContextMenuPrimitive.Content>
+        {children}
+      </div>
+    </ContextMenuPrimitive.Content>
+  )
+}
+
+function ContextMenuContent(props: ContextMenuContentProps) {
+  return (
+    <ContextMenuPrimitive.Portal forceMount={props.forceMount}>
+      <ContextMenuContentBody {...props} />
     </ContextMenuPrimitive.Portal>
   )
 }
@@ -137,17 +145,22 @@ function ContextMenuSubTrigger({
   )
 }
 
-function ContextMenuSubContent({
+const CONTEXT_MENU_SUB_CONTENT_CLASS =
+  'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col min-w-32 origin-(--radix-context-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none'
+
+type ContextMenuSubContentProps = React.ComponentProps<typeof ContextMenuPrimitive.SubContent> & {
+  ink?: boolean
+  seed?: string | number
+}
+
+function ContextMenuSubContentBody({
   className,
   ink = true,
   seed,
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.SubContent> & {
-  ink?: boolean
-  seed?: string | number
-}) {
+}: ContextMenuSubContentProps) {
   const scope = useInkScope()
   const { hostRef, hostProps, node } = useInk({
     recipe: popoverRecipe,
@@ -165,10 +178,9 @@ function ContextMenuSubContent({
       ref={mergedRef}
       {...scope}
       {...hostProps}
-      className={cn(
-        'relative isolate z-50 [app-region:no-drag] [-webkit-app-region:no-drag] flex select-none flex-col min-w-32 origin-(--radix-context-menu-content-transform-origin) rounded-xl bg-popover p-1 text-popover-foreground shadow-popover ring-1 ring-border-subtle ease-ui-out data-ink-ready:border-transparent data-ink-ready:bg-transparent data-ink-ready:shadow-ll-lift data-ink-ready:ring-0 data-[side=bottom]:slide-in-from-top-1.5 data-[side=bottom]:slide-out-to-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=left]:slide-out-to-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=right]:slide-out-to-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 data-[side=top]:slide-out-to-bottom-1.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-160 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-110 motion-reduce:animate-none',
-        className
-      )}
+      className={
+        className ? cn(CONTEXT_MENU_SUB_CONTENT_CLASS, className) : CONTEXT_MENU_SUB_CONTENT_CLASS
+      }
       {...props}
     >
       {node}
@@ -179,6 +191,14 @@ function ContextMenuSubContent({
         {children}
       </div>
     </ContextMenuPrimitive.SubContent>
+  )
+}
+
+function ContextMenuSubContent(props: ContextMenuSubContentProps) {
+  return (
+    <ContextMenuPrimitive.Portal forceMount={props.forceMount}>
+      <ContextMenuSubContentBody {...props} />
+    </ContextMenuPrimitive.Portal>
   )
 }
 

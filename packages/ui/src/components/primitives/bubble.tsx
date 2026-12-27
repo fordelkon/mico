@@ -23,14 +23,14 @@ const BubbleContext = React.createContext<BubbleState>({
   ink: true
 })
 
+const BUBBLE_GROUP_CLASS =
+  'flex min-w-0 flex-col gap-2 [&>[data-slot=bubble]:not(:last-child)_[data-part=tail]]:hidden'
+
 function BubbleGroup({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="bubble-group"
-      className={cn(
-        'flex min-w-0 flex-col gap-2 [&>[data-slot=bubble]:not(:last-child)_[data-part=tail]]:hidden',
-        className
-      )}
+      className={className ? cn(BUBBLE_GROUP_CLASS, className) : BUBBLE_GROUP_CLASS}
       {...props}
     />
   )
@@ -63,6 +63,11 @@ const bubbleVariants = cva(
   }
 )
 
+const BUBBLE_CONTENT_BASE =
+  'relative isolate w-fit max-w-full min-w-0 rounded-xl border border-transparent px-3 py-2 text-sm leading-relaxed wrap-break-word group-data-[align=end]/bubble:self-end data-ink-ready:overflow-visible data-ink-ready:border-transparent [button]:text-left [button,a]:transition-colors [button,a]:outline-none [button,a]:focus-visible:border-ring [button,a]:focus-visible:ring-3 [button,a]:focus-visible:ring-ring/50 [button,a]:data-ink-ready:focus-visible:border-transparent [button,a]:data-ink-ready:focus-visible:ring-0'
+const BUBBLE_CONTENT_GHOST_CLASS = `${BUBBLE_CONTENT_BASE} overflow-visible`
+const BUBBLE_CONTENT_DEFAULT_CLASS = `${BUBBLE_CONTENT_BASE} overflow-hidden`
+
 function Bubble({
   variant = 'default',
   align = 'start',
@@ -82,6 +87,7 @@ function Bubble({
     () => ({ variant: v, align, ink: resolvedInk, seed }),
     [v, align, resolvedInk, seed]
   )
+  const baseClass = bubbleVariants({ variant: v })
 
   return (
     <BubbleContext.Provider value={state}>
@@ -89,7 +95,7 @@ function Bubble({
         data-slot="bubble"
         data-variant={v}
         data-align={align}
-        className={cn(bubbleVariants({ variant: v }), className)}
+        className={className ? cn(baseClass, className) : baseClass}
         {...props}
       />
     </BubbleContext.Provider>
@@ -120,20 +126,16 @@ function BubbleContent({
     still: true,
     enabled: resolvedInk
   })
-  const divRef = useMergedRef<HTMLDivElement>(hostRef, ref)
-  // SAFETY: Radix Slot attaches the forwarded ref to the child HTMLElement when asChild is enabled.
-  const slotRef = useMergedRef<HTMLElement>(hostRef, ref as React.Ref<HTMLElement> | undefined)
-  const sharedClassName = cn(
-    'relative isolate w-fit max-w-full min-w-0 rounded-xl border border-transparent px-3 py-2 text-sm leading-relaxed wrap-break-word group-data-[align=end]/bubble:self-end data-ink-ready:overflow-visible data-ink-ready:border-transparent [button]:text-left [button,a]:transition-colors [button,a]:outline-none [button,a]:focus-visible:border-ring [button,a]:focus-visible:ring-3 [button,a]:focus-visible:ring-ring/50 [button,a]:data-ink-ready:focus-visible:border-transparent [button,a]:data-ink-ready:focus-visible:ring-0',
-    variant === 'ghost' ? 'overflow-visible' : 'overflow-hidden',
-    className
-  )
+  // SAFETY: HTMLDivElement and Radix Slot children both extend HTMLElement.
+  const mergedRef = useMergedRef<HTMLElement>(hostRef, ref as React.Ref<HTMLElement> | undefined)
+  const baseClass = variant === 'ghost' ? BUBBLE_CONTENT_GHOST_CLASS : BUBBLE_CONTENT_DEFAULT_CLASS
+  const sharedClassName = className ? cn(baseClass, className) : baseClass
 
   if (asChild) {
     return (
       <Slot.Root
         data-slot="bubble-content"
-        ref={slotRef}
+        ref={mergedRef}
         {...hostProps}
         className={sharedClassName}
         {...props}
@@ -147,7 +149,7 @@ function BubbleContent({
   return (
     <div
       data-slot="bubble-content"
-      ref={divRef}
+      ref={mergedRef}
       {...hostProps}
       className={sharedClassName}
       {...props}
@@ -202,6 +204,7 @@ function BubbleReactions({
     enabled: ink
   })
   const mergedRef = useMergedRef<HTMLDivElement>(hostRef, ref)
+  const baseClass = bubbleReactionsVariants({ side, align })
 
   return (
     <div
@@ -210,7 +213,7 @@ function BubbleReactions({
       data-side={side}
       ref={mergedRef}
       {...hostProps}
-      className={cn(bubbleReactionsVariants({ side, align }), className)}
+      className={className ? cn(baseClass, className) : baseClass}
       {...props}
     >
       {node}

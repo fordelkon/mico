@@ -2,7 +2,17 @@ import * as React from 'react'
 
 import type { Frame } from './cache'
 
-export function InkSvg({
+const INK_SVG_STYLE: React.CSSProperties = {
+  position: 'absolute',
+  pointerEvents: 'none',
+  inset: 0,
+  width: '100%',
+  height: '100%',
+  overflow: 'visible',
+  zIndex: -1
+}
+
+export const InkSvg = React.memo(function InkSvg({
   kind,
   frame,
   still,
@@ -17,21 +27,14 @@ export function InkSvg({
     <svg
       ref={ref}
       data-ink={kind}
+      data-layers={frame ? frame.layers.join(' ') : undefined}
       data-still={still ? '' : undefined}
       aria-hidden="true"
       focusable="false"
       className="pointer-events-none absolute"
       viewBox={frame ? `0 0 ${frame.w} ${frame.h}` : undefined}
       preserveAspectRatio="none"
-      style={{
-        position: 'absolute',
-        pointerEvents: 'none',
-        inset: 0,
-        width: '100%',
-        height: '100%',
-        overflow: 'visible',
-        zIndex: -1
-      }}
+      style={INK_SVG_STYLE}
     >
       {frame?.layers.map((name) => (
         <g
@@ -43,4 +46,4 @@ export function InkSvg({
       ))}
     </svg>
   )
-}
+})

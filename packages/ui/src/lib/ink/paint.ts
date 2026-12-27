@@ -107,21 +107,34 @@ export function paint(key: PaintKey): string {
 
 export type Q = 10 | 20 | 100
 
+function buildFracTable(q: Q): readonly string[] {
+  const digits = q === 10 ? 1 : 2
+  const scale = 10 ** digits / q
+  const out: string[] = ['']
+  for (let frac = 1; frac < q; frac++) {
+    out.push(
+      `.${String(frac * scale)
+        .padStart(digits, '0')
+        .replace(/0+$/, '')}`
+    )
+  }
+  return out
+}
+
+const FRAC_10 = buildFracTable(10)
+const FRAC_20 = buildFracTable(20)
+const FRAC_100 = buildFracTable(100)
+
 export function fmtUnits(k: number, q: Q): string {
   if (k === 0) return '0'
   const neg = k < 0
   const a = neg ? -k : k
   const whole = Math.floor(a / q)
   const frac = a - whole * q
-  let s = whole === 0 ? '' : String(whole)
-  if (frac !== 0) {
-    const digits = q === 10 ? 1 : 2
-    const f = String(frac * (10 ** digits / q))
-      .padStart(digits, '0')
-      .replace(/0+$/, '')
-    s += `.${f}`
-  }
-  return neg ? `-${s}` : s
+  const table = q === 20 ? FRAC_20 : q === 10 ? FRAC_10 : FRAC_100
+  const f = table[frac]
+  if (whole === 0) return neg ? `-${f}` : f
+  return neg ? `-${whole}${f}` : `${whole}${f}`
 }
 
 export function n(v: number, q: Q = 20): string {

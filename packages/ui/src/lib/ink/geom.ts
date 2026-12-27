@@ -195,6 +195,7 @@ export function simplifyClosed(pts: Pt[], tol: number): Pt[] {
   }
   const keep = new Uint8Array(m)
   keep[0] = keep[far] = 1
+  const tol2 = tol * tol
   const rec = (a: number, b: number): void => {
     const len = (b - a + m) % m
     if (len < 2) return
@@ -205,18 +206,24 @@ export function simplifyClosed(pts: Pt[], tol: number): Pt[] {
     const dx = bx - ax
     const dy = by - ay
     const l2 = dx * dx + dy * dy || 1e-9
-    let md = -1
+    let md2 = -1
     let mi = -1
     for (let k = 1; k < len; k++) {
       const i = (a + k) % m
-      const t = Math.max(0, Math.min(1, ((pts[i][0] - ax) * dx + (pts[i][1] - ay) * dy) / l2))
-      const d = Math.hypot(pts[i][0] - (ax + t * dx), pts[i][1] - (ay + t * dy))
-      if (d > md) {
-        md = d
+      const px = pts[i][0]
+      const py = pts[i][1]
+      let t = ((px - ax) * dx + (py - ay) * dy) / l2
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
+      const ex = px - (ax + t * dx)
+      const ey = py - (ay + t * dy)
+      const d2 = ex * ex + ey * ey
+      if (d2 > md2) {
+        md2 = d2
         mi = i
       }
     }
-    if (md > tol) {
+    if (md2 > tol2) {
       keep[mi] = 1
       rec(a, mi)
       rec(mi, b)
@@ -236,7 +243,8 @@ export class PathWriter {
   private py = 0
   private sx = 0
   private sy = 0
-  private lastNum = ''
+  private hasNum = false
+  private lastHasDot = false
   private readonly q: Q
 
   constructor(q: Q) {
@@ -249,19 +257,21 @@ export class PathWriter {
 
   private num(k: number): void {
     const s = fmtUnits(k, this.q)
-    if (this.lastNum) {
+    if (this.hasNum) {
       const c = s.charCodeAt(0)
-      if (!(c === 45 || (c === 46 && this.lastNum.includes('.')))) this.d += ' '
+      if (!(c === 45 || (c === 46 && this.lastHasDot))) this.d += ' '
     }
     this.d += s
-    this.lastNum = s
+    this.hasNum = true
+    this.lastHasDot = k % this.q !== 0
   }
 
   private letter(c: string): void {
     if (this.cmd !== c) {
       this.d += c
       this.cmd = c
-      this.lastNum = ''
+      this.hasNum = false
+      this.lastHasDot = false
     }
   }
 
@@ -270,7 +280,8 @@ export class PathWriter {
     const Y = this.u(y)
     this.d += 'M'
     this.cmd = 'M'
-    this.lastNum = ''
+    this.hasNum = false
+    this.lastHasDot = false
     this.num(X)
     this.num(Y)
     this.px = this.sx = X
@@ -307,7 +318,8 @@ export class PathWriter {
   Z(): this {
     this.d += 'z'
     this.cmd = 'z'
-    this.lastNum = ''
+    this.hasNum = false
+    this.lastHasDot = false
     this.px = this.sx
     this.py = this.sy
     return this

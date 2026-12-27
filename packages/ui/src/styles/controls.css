@@ -37,7 +37,7 @@
   }
 
   .ui-segmented__thumb[data-animate="true"] {
-    will-change: transform, width, height;
+    will-change: transform;
     transition:
       transform 180ms var(--ll-ease-out),
       width 180ms var(--ll-ease-out),

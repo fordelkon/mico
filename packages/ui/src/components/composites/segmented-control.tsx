@@ -34,13 +34,30 @@ function SegmentedControl<T extends string>({
   className
 }: SegmentedControlProps<T>): React.JSX.Element {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
-  const buttonRefs = React.useRef(new Map<string, HTMLButtonElement>())
+  const [buttonMap] = React.useState(() => new Map<string, HTMLButtonElement>())
+  const valueRef = React.useRef<T>(value)
   const hasMeasuredRef = React.useRef(false)
   const [thumb, setThumb] = React.useState<{ rect: ThumbRect; animate: boolean } | null>(null)
 
+  const optionsKey = options.map((option) => option.value).join('\0')
+
+  const optionRefs = React.useMemo(() => {
+    const map = new Map<string, (node: HTMLButtonElement | null) => void>()
+    for (const option of options) {
+      const optionValue = option.value
+      map.set(optionValue, (node: HTMLButtonElement | null) => {
+        if (node) buttonMap.set(optionValue, node)
+        else buttonMap.delete(optionValue)
+      })
+    }
+    return map
+    // optionsKey uniquely captures the current option values for stable ref callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buttonMap, optionsKey])
+
   const measureThumb = React.useCallback(
     (allowAnimation: boolean): void => {
-      const activeButton = buttonRefs.current.get(value)
+      const activeButton = buttonMap.get(valueRef.current)
       if (!activeButton) {
         setThumb(null)
         return
@@ -73,14 +90,13 @@ function SegmentedControl<T extends string>({
         return { rect: nextRect, animate }
       })
     },
-    [value]
+    [buttonMap]
   )
 
-  const optionsKey = options.map((option) => option.value).join('\0')
-
   React.useLayoutEffect(() => {
+    valueRef.current = value
     measureThumb(true)
-  }, [measureThumb, optionsKey])
+  }, [value, measureThumb, optionsKey])
 
   React.useEffect(() => {
     const ResizeObserverClass = window.ResizeObserver
@@ -89,11 +105,11 @@ function SegmentedControl<T extends string>({
 
     const observer = new ResizeObserverClass(() => measureThumb(false))
     observer.observe(container)
-    for (const button of buttonRefs.current.values()) {
+    for (const button of buttonMap.values()) {
       observer.observe(button)
     }
     return () => observer.disconnect()
-  }, [measureThumb, optionsKey])
+  }, [buttonMap, measureThumb, optionsKey])
 
   const hasThumb = thumb !== null
 
@@ -141,10 +157,7 @@ function SegmentedControl<T extends string>({
             onClick={() => {
               if (!selected) onValueChange(option.value)
             }}
-            ref={(node) => {
-              if (node) buttonRefs.current.set(option.value, node)
-              else buttonRefs.current.delete(option.value)
-            }}
+            ref={optionRefs.get(option.value)}
             size="xs"
             type="button"
             variant="ghost"

@@ -181,6 +181,8 @@ describe('InkProvider, InkDefs, and React ink runtime', () => {
 
     const svg = button.querySelector('svg[data-ink="button"]')
     expect(svg).not.toBeNull()
+    expect(svg).toHaveAttribute('data-layers', expect.stringContaining('rest'))
+    expect(button).not.toHaveAttribute('data-ink-focus-ring')
     expect(svg?.querySelector('g[data-layer="rest"]')).not.toBeNull()
     expect(svg?.querySelector('g[data-layer="pressed"]')).toBeNull()
 
@@ -189,10 +191,13 @@ describe('InkProvider, InkDefs, and React ink runtime', () => {
 
     fireEvent.keyDown(button, { key: 'Enter' })
     expect(svg?.querySelector('g[data-layer="pressed"]')).not.toBeNull()
+    expect(svg).toHaveAttribute('data-layers', expect.stringContaining('pressed'))
 
     await user.tab()
     expect(button).toHaveFocus()
     expect(svg?.querySelector('g[data-layer="focus"]')).not.toBeNull()
+    expect(svg).toHaveAttribute('data-layers', expect.stringContaining('focus'))
+    expect(button).toHaveAttribute('data-ink-focus-ring', '')
   })
 
   it('user resizes a measured ink host when layout changes, then useInk updates the bucketed box and SVG viewBox', () => {

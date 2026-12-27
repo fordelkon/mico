@@ -44,6 +44,27 @@ function readKnobs(el: Element): Knobs {
 const sameKnobs = (a: Knobs, b: Knobs) =>
   a.wobble === b.wobble && a.misreg === b.misreg && a.bleed === b.bleed && a.width === b.width
 
+function parseDensity(raw: string | null | undefined): Density {
+  return raw === 'compact' || raw === 'comfortable' ? raw : 'calm'
+}
+
+function readInitialCssKnobs(): Knobs {
+  if (!('document' in globalThis) || !('getComputedStyle' in globalThis)) {
+    return DEFAULT_KNOBS
+  }
+  return readKnobs(document.documentElement)
+}
+
+function readInitialDensity(): Density {
+  if (!('document' in globalThis)) return 'calm'
+  return parseDensity(document.documentElement.getAttribute('data-density'))
+}
+
+function readInitialDir(): Dir {
+  if (!('document' in globalThis)) return 'ltr'
+  return document.documentElement.getAttribute('dir') === 'rtl' ? 'rtl' : 'ltr'
+}
+
 const ATTRS = ['data-theme', 'data-density', 'data-motion', 'data-ink-tier', 'dir']
 
 export function InkProvider({
@@ -57,9 +78,9 @@ export function InkProvider({
   defs = true,
   children
 }: InkProviderProps) {
-  const [css, setCss] = React.useState<Knobs>(DEFAULT_KNOBS)
-  const [inheritedDensity, setInheritedDensity] = React.useState<Density>('calm')
-  const [inheritedDir, setInheritedDir] = React.useState<Dir>('ltr')
+  const [css, setCss] = React.useState<Knobs>(readInitialCssKnobs)
+  const [inheritedDensity, setInheritedDensity] = React.useState<Density>(readInitialDensity)
+  const [inheritedDir, setInheritedDir] = React.useState<Dir>(readInitialDir)
 
   const scopeRef = React.useCallback(
     (el: HTMLDivElement | null) => {
@@ -68,11 +89,13 @@ export function InkProvider({
         const k = readKnobs(el)
         setCss((prev) => (sameKnobs(prev, k) ? prev : k))
         const d = el.parentElement?.closest('[data-density]')?.getAttribute('data-density')
-        setInheritedDensity(d === 'compact' || d === 'comfortable' ? d : 'calm')
+        const nextDensity = parseDensity(d)
+        setInheritedDensity((prev) => (prev === nextDensity ? prev : nextDensity))
         const r =
           el.parentElement?.closest('[dir]')?.getAttribute('dir') ??
           el.ownerDocument.documentElement.getAttribute('dir')
-        setInheritedDir(r === 'rtl' ? 'rtl' : 'ltr')
+        const nextDir: Dir = r === 'rtl' ? 'rtl' : 'ltr'
+        setInheritedDir((prev) => (prev === nextDir ? prev : nextDir))
       }
       read()
       if (!('MutationObserver' in globalThis) || globalThis.MutationObserver === undefined) return
@@ -98,11 +121,22 @@ export function InkProvider({
     return { ...outerScope, ...own }
   }, [outerScope, densityProp, tier, motion, theme])
   const knobsPropKey = knobsProp ? stableStringify(knobsProp) : ''
-  const knobs = React.useMemo(
+  const resolved = React.useMemo(
     () => resolveKnobs(knobsProp ? { ...css, ...knobsProp } : css, density),
     // knobsProp is serialized into knobsPropKey for deterministic memoization across object literals.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [css, density, knobsPropKey]
+  )
+  // Value-stabilize resolved knobs by primitive fields so identical effective knobs
+  // (e.g. calm density ignoring CSS wobble/width changes) never cascade context updates.
+  const knobs = React.useMemo<Knobs>(
+    () => ({
+      wobble: resolved.wobble,
+      misreg: resolved.misreg,
+      bleed: resolved.bleed,
+      width: resolved.width
+    }),
+    [resolved.wobble, resolved.misreg, resolved.bleed, resolved.width]
   )
   const value = React.useMemo<InkContextValue>(
     () => ({ enabled, tier, density, dir, motion, knobs, hasProvider: true, scope }),

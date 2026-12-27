@@ -205,11 +205,11 @@ export function runRecipe<P extends InkParamValue>(
 }
 
 function isNumberValue(v: InkParamValue): v is number {
-  return Object.prototype.toString.call(v) === '[object Number]'
+  return v !== null && v !== undefined && v.constructor === Number
 }
 
 function isStringValue(v: InkParamValue): v is string {
-  return Object.prototype.toString.call(v) === '[object String]'
+  return v !== null && v !== undefined && v.constructor === String
 }
 
 export function stableStringify(v: InkParamValue): string {

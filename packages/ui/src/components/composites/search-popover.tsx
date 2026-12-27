@@ -100,7 +100,7 @@ function SearchPopover({
             ) : null}
           </div>
         </div>
-        {children({ close: () => handleOpenChange(false), query })}
+        {isOpen ? children({ close: () => handleOpenChange(false), query }) : null}
       </PopoverContent>
     </Popover>
   )

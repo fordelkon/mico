@@ -1,4 +1,4 @@
-import { buttonRecipe, useInk, useInkContext, useMergedRef } from '@mico/ui/lib/ink'
+import { buttonRecipe, useInk, useMergedRef } from '@mico/ui/lib/ink'
 import { cn } from '@mico/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Slot } from 'radix-ui'
@@ -40,6 +40,23 @@ const buttonVariants = cva(
   }
 )
 
+type ButtonVariantName = NonNullable<VariantProps<typeof buttonVariants>['variant']>
+type ButtonSizeName = NonNullable<VariantProps<typeof buttonVariants>['size']>
+
+const buttonBaseClassCache = new Map<string, string>()
+
+function getButtonBaseClass(variant: ButtonVariantName, size: ButtonSizeName): string {
+  const key = `${variant}|${size}`
+  let cached = buttonBaseClassCache.get(key)
+  if (cached === undefined) {
+    cached = cn(buttonVariants({ variant, size }))
+    buttonBaseClassCache.set(key, cached)
+  }
+  return cached
+}
+
+const ROUNDED_FULL_RE = /(?:^|\s)rounded-full(?:\s|$)/
+
 function Button({
   className,
   variant = 'default',
@@ -57,11 +74,9 @@ function Button({
     ink?: boolean
     seed?: string | number
   }) {
-  const v = variant ?? 'default'
-  const s = size ?? 'default'
-  const { enabled: inkEnabled } = useInkContext()
-  const inkActive = ink && inkEnabled
-  const pill = Boolean(className?.split(/\s+/).includes('rounded-full'))
+  const v: ButtonVariantName = variant ?? 'default'
+  const s: ButtonSizeName = size ?? 'default'
+  const pill = ink && Boolean(className && ROUNDED_FULL_RE.test(className))
   const forced = 'data-focus-visible' in props || 'data-pressed' in props
   const { hostRef, hostProps, node } = useInk({
     recipe: buttonRecipe,
@@ -71,10 +86,11 @@ function Button({
     layers: forced ? 'all' : undefined,
     enabled: ink
   })
-  const buttonRef = useMergedRef<HTMLButtonElement>(hostRef, ref)
-  // SAFETY: Radix Slot attaches the forwarded ref to the child HTMLElement when asChild is enabled.
-  const slotRef = useMergedRef<HTMLElement>(hostRef, ref as React.Ref<HTMLElement> | undefined)
-  const sharedClassName = cn(buttonVariants({ variant: v, size: s, className }))
+  const inkActive = hostProps['data-ink-host'] !== undefined
+  // SAFETY: HTMLButtonElement and Radix Slot children both extend HTMLElement.
+  const mergedRef = useMergedRef<HTMLElement>(hostRef, ref as React.Ref<HTMLElement> | undefined)
+  const baseClass = getButtonBaseClass(v, s)
+  const sharedClassName = className ? cn(baseClass, className) : baseClass
 
   if (asChild) {
     return (
@@ -83,7 +99,7 @@ function Button({
         data-variant={v}
         data-size={s}
         data-ink-sink={inkActive ? 'self' : undefined}
-        ref={slotRef}
+        ref={mergedRef}
         className={sharedClassName}
         {...hostProps}
         {...props}
@@ -100,7 +116,7 @@ function Button({
       data-variant={v}
       data-size={s}
       data-ink-sink={inkActive ? 'self' : undefined}
-      ref={buttonRef}
+      ref={mergedRef}
       disabled={disabled}
       className={sharedClassName}
       {...hostProps}

@@ -9,35 +9,43 @@ type UseListReorderAnimationResult = {
   itemRef: (id: string) => (element: HTMLElement | null) => void
 }
 
-const prefersReducedMotion = (element?: HTMLElement | null): boolean =>
+const isGlobalReducedMotion = (): boolean =>
   (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
-  document.documentElement.dataset.motion === 'reduced' ||
-  Boolean(element?.closest('[data-motion="reduced"]'))
+  document.documentElement.dataset.motion === 'reduced'
 
 function useListReorderAnimation(orderKey: string): UseListReorderAnimationResult {
   const elements = React.useRef(new Map<string, HTMLElement>())
+  const refCallbacks = React.useRef(new Map<string, (element: HTMLElement | null) => void>())
   const previousRects = React.useRef<Map<string, DOMRect> | null>(null)
   const animations = React.useRef(new Map<string, Animation>())
 
   const capture = React.useCallback((): void => {
+    if (isGlobalReducedMotion()) {
+      previousRects.current = null
+      return
+    }
     previousRects.current = new Map(
       [...elements.current].map(([id, element]) => [id, element.getBoundingClientRect()])
     )
   }, [])
 
-  const itemRef = React.useCallback(
-    (id: string) =>
-      (element: HTMLElement | null): void => {
+  const itemRef = React.useCallback((id: string) => {
+    let cb = refCallbacks.current.get(id)
+    if (!cb) {
+      cb = (element: HTMLElement | null): void => {
         if (element) {
           elements.current.set(id, element)
         } else {
           elements.current.delete(id)
+          refCallbacks.current.delete(id)
           animations.current.get(id)?.cancel()
           animations.current.delete(id)
         }
-      },
-    []
-  )
+      }
+      refCallbacks.current.set(id, cb)
+    }
+    return cb
+  }, [])
 
   React.useLayoutEffect(() => {
     const previous = previousRects.current
@@ -48,11 +56,15 @@ function useListReorderAnimation(orderKey: string): UseListReorderAnimationResul
     for (const animation of animations.current.values()) animation.cancel()
     animations.current.clear()
 
-    if (prefersReducedMotion()) return
+    if (isGlobalReducedMotion()) return
+
+    const ordered = [...elements.current.entries()].sort(([, a], [, b]) =>
+      a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+    )
 
     const moves: { element: HTMLElement; id: string; offset: number }[] = []
-    for (const [id, element] of elements.current) {
-      if (prefersReducedMotion(element)) continue
+    for (const [id, element] of ordered) {
+      if (element.closest('[data-motion="reduced"]')) continue
 
       const previousRect = previous.get(id)
       if (!previousRect || !element.animate) continue

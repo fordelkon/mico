@@ -4,7 +4,13 @@ import { GRAINS } from '../builder'
 import type { GrainMaskKind } from '../textures'
 import { defsMarkup, isInkDefsOwner, registerInkDefsInstance, subscribeInkDefs } from './defs-store'
 
-export function InkDefs({ kinds = GRAINS }: { kinds?: readonly GrainMaskKind[] }) {
+const INK_DEFS_STYLE: React.CSSProperties = { position: 'absolute' }
+
+export const InkDefs = React.memo(function InkDefs({
+  kinds = GRAINS
+}: {
+  kinds?: readonly GrainMaskKind[]
+}) {
   const [token] = React.useState<symbol>(() => Symbol('ink-defs'))
   const html = React.useMemo(() => defsMarkup(kinds), [kinds])
 
@@ -22,11 +28,11 @@ export function InkDefs({ kinds = GRAINS }: { kinds?: readonly GrainMaskKind[] }
       data-ll-defs=""
       width={0}
       height={0}
-      style={{ position: 'absolute' }}
+      style={INK_DEFS_STYLE}
       aria-hidden="true"
       focusable="false"
     >
       <defs dangerouslySetInnerHTML={{ __html: html }} />
     </svg>
   )
-}
+})

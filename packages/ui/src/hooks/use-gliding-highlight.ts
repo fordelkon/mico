@@ -39,6 +39,7 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
   const itemRefs = React.useRef(new Map<HighlightKey, T>())
   const itemProps = React.useRef(new Map<HighlightKey, GlidingHighlightItemProps<T>>())
   const activeKeyRef = React.useRef<HighlightKey | null>(null)
+  const measuredKeyRef = React.useRef<HighlightKey | null>(null)
   const engagedRef = React.useRef(false)
   const lastPointerTypeRef = React.useRef<string | null>(null)
   const observerRef = React.useRef<ResizeObserver | null>(null)
@@ -128,17 +129,22 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
   React.useLayoutEffect(() => {
     activeKeyRef.current = activeKey
     if (activeKey === null) {
+      measuredKeyRef.current = null
       syncObserved([])
       return
     }
 
     const item = itemRefs.current.get(activeKey)
     if (!item) {
+      measuredKeyRef.current = null
       syncObserved([])
       return
     }
 
-    measure()
+    if (measuredKeyRef.current !== activeKey) {
+      measure()
+      measuredKeyRef.current = activeKey
+    }
     const targets: Element[] = [item]
     if (item.offsetParent) targets.push(item.offsetParent)
     syncObserved(targets)
@@ -157,6 +163,7 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
 
   const clearHighlight = React.useCallback((): void => {
     engagedRef.current = false
+    measuredKeyRef.current = null
     lastPointerTypeRef.current = null
     setEngaged(false)
     setInstant(true)
@@ -165,6 +172,7 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
   const handleContainerBlur = React.useCallback<React.FocusEventHandler<HTMLElement>>((event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) {
       engagedRef.current = false
+      measuredKeyRef.current = null
       lastPointerTypeRef.current = null
       setEngaged(false)
       setInstant(true)
@@ -195,6 +203,7 @@ function useGlidingHighlight<T extends HTMLElement>(): UseGlidingHighlightResult
     const nextBox = { height: item.offsetHeight, top: item.offsetTop }
 
     activeKeyRef.current = key
+    measuredKeyRef.current = key
     engagedRef.current = true
     setReducedMotion(reduced)
     setInstant(shouldBeInstant)
