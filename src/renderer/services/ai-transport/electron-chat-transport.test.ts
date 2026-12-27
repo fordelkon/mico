@@ -1,5 +1,11 @@
 import type { ThinkingSelection } from '@mico/protocol'
-import { getCodeModeRun, resetCodeModeStoreForTests } from '@renderer/stores'
+import {
+  flushToolOutputNotifications,
+  getCodeModeRun,
+  getToolLiveOutput,
+  resetCodeModeStoreForTests,
+  resetToolOutputStoreForTests
+} from '@renderer/stores'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
@@ -39,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetCodeModeStoreForTests()
+  resetToolOutputStoreForTests()
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -558,5 +565,97 @@ describe('ElectronChatTransport', () => {
 
     await expect(reader.read()).rejects.toThrow('Unable to start chat. Please try again.')
     expect(api.unsubscribeCount).toBe(1)
+  })
+
+  it('user streams data-tool-output-delta chunks when a command runs, then output routes to tool-output-store and clears on settlement', async () => {
+    const { api, transport } = createTransport()
+    const reader = (await transport.sendMessages(sendOptions)).getReader()
+
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'bash-1', toolName: 'Bash', stream: 'stdout', delta: 'hello ' }
+      }
+    })
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'bash-1', toolName: 'Bash', stream: 'stdout', delta: 'world\n' }
+      }
+    })
+    flushToolOutputNotifications()
+
+    expect(getToolLiveOutput('bash-1')).toMatchObject({
+      stdout: 'hello world\n',
+      lastStream: 'stdout',
+      chunks: [{ stream: 'stdout', text: 'hello world\n' }]
+    })
+
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'tool-output-available', toolCallId: 'bash-1', output: 'hello world\n' }
+    })
+    expect(getToolLiveOutput('bash-1')).toBeUndefined()
+
+    api.emit({ type: 'finish', requestId })
+    // data-tool-output-delta did not enter the AI SDK stream; only tool-output-available did.
+    await expect(reader.read()).resolves.toEqual({
+      done: false,
+      value: { type: 'tool-output-available', toolCallId: 'bash-1', output: 'hello world\n' }
+    })
+    await expect(reader.read()).resolves.toEqual({ done: true, value: undefined })
+  })
+
+  it('user streams reasoning deltas and retries when a turn runs, then reasoning coalesces and streaming status emits once per attempt', async () => {
+    vi.useFakeTimers()
+    const api = new FakeChatAPI()
+    const statuses: unknown[] = []
+    const transport = new ElectronChatTransport(api, {
+      sessionId: 'conversation-1',
+      getThinkingEffort: () => 'high',
+      onStatusChange: (status) => statuses.push(status)
+    })
+    const reader = (await transport.sendMessages(sendOptions)).getReader()
+
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'reasoning-delta', id: 'r-1', delta: 'Think ' }
+    })
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'reasoning-delta', id: 'r-1', delta: 'hard' }
+    })
+    await vi.advanceTimersByTimeAsync(16)
+    await expect(reader.read()).resolves.toEqual({
+      done: false,
+      value: { type: 'reasoning-delta', id: 'r-1', delta: 'Think hard' }
+    })
+
+    api.emit({ type: 'retry', requestId, attempt: 2, maxAttempts: 3, retryDelayMs: 500 })
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'text-delta', id: 't-1', delta: 'Answer' }
+    })
+    api.emit({ type: 'finish', requestId })
+    await reader.read()
+    await reader.read()
+
+    expect(statuses).toHaveLength(3)
+    expect(statuses[0]).toEqual({ type: 'streaming' })
+    expect(statuses[1]).toEqual({
+      type: 'retrying',
+      attempt: 2,
+      maxAttempts: 3,
+      retryDelayMs: 500
+    })
+    expect(statuses[2]).toBe(statuses[0])
   })
 })

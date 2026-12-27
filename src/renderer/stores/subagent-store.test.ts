@@ -8,6 +8,7 @@ import {
   abortSubagent,
   applySubagentEvent,
   discardSubagentWorktree,
+  flushSubagentDeltaNotifications,
   getSelectedSubagentId,
   getSessionBubbledApprovals,
   getSubagentDetail,
@@ -30,6 +31,10 @@ import {
   useSubagentByToolCall,
   useSubagentDetail,
   useSubagentEventSync,
+  useSubagentEvents,
+  useSubagentRunsByIds,
+  useSubagentsByToolCall,
+  useSubagentThinking,
   wrapUpSubagent
 } from './subagent-store'
 
@@ -668,5 +673,101 @@ describe('subagent-store', () => {
     expect(approvalIdsHook.result.current.has('bg-session')).toBe(false)
     expect(getSelectedSubagentId('bg-session')).toBeNull()
     expect(selectedHook.result.current).toBeNull()
+  })
+
+  it('user updates one subagent when sibling tool calls and granular subscribers exist, then unrelated hooks avoid rerendering', () => {
+    const runA = createRun({ runId: 'run-a', parentToolCallId: 'tc-a' })
+    const runB = createRun({ runId: 'run-b', parentToolCallId: 'tc-b' })
+    const runC = createRun({ runId: 'run-c', parentToolCallId: 'tc-c' })
+
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run: runA })
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run: runB })
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run: runC })
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEventRecord({
+          id: 'ev-think',
+          runId: 'run-a',
+          kind: 'progress',
+          payload: { phase: 'thinking', step: 1 }
+        })
+      })
+    })
+
+    let tcBRenders = 0
+    let eventsRenders = 0
+    let thinkingRenders = 0
+    let runsByIdsRenders = 0
+
+    const tcBHook = renderHook(() => {
+      tcBRenders += 1
+      return useSubagentsByToolCall('session-1', 'tc-b')
+    })
+    const eventsHook = renderHook(() => {
+      eventsRenders += 1
+      return useSubagentEvents('session-1', 'run-a')
+    })
+    const thinkingHook = renderHook(() => {
+      thinkingRenders += 1
+      return useSubagentThinking('session-1', 'run-a')
+    })
+    const runsByIdsHook = renderHook(() => {
+      runsByIdsRenders += 1
+      return useSubagentRunsByIds('session-1', ['run-a', 'run-b'])
+    })
+
+    const prevTcBRuns = tcBHook.result.current
+    const prevRunsMap = runsByIdsHook.result.current
+    expect(thinkingHook.result.current).toBe(true)
+    expect(prevRunsMap.size).toBe(2)
+
+    // Updating run-c must NOT rerender tc-b or runsByIds(['run-a', 'run-b']).
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: { ...runC, updatedAt: 3_000 }
+      })
+    })
+    expect(tcBHook.result.current).toBe(prevTcBRuns)
+    expect(tcBRenders).toBe(1)
+    expect(runsByIdsHook.result.current).toBe(prevRunsMap)
+    expect(runsByIdsRenders).toBe(1)
+
+    // First delta flips thinking true -> false, but never notifies useSubagentEvents.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'run-a',
+        stream: 'text',
+        step: 1,
+        delta: 'Part 1',
+        timestamp: 2_500
+      })
+      flushSubagentDeltaNotifications()
+    })
+    expect(thinkingHook.result.current).toBe(false)
+    expect(thinkingRenders).toBe(2)
+    expect(eventsRenders).toBe(1)
+
+    // Subsequent deltas keep thinking=false and do not rerender thinking or events hooks.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'run-a',
+        stream: 'text',
+        step: 1,
+        delta: ' Part 2',
+        timestamp: 2_600
+      })
+      flushSubagentDeltaNotifications()
+    })
+    expect(thinkingRenders).toBe(2)
+    expect(eventsRenders).toBe(1)
+    expect(eventsHook.result.current).toHaveLength(1)
   })
 })

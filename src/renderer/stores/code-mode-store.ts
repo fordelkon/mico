@@ -38,17 +38,75 @@ type CodeModeRunState = {
   readonly updatedAt: number
 }
 
-const runsByToolCallId = new Map<string, CodeModeRunState>()
-const listenersByToolCallId = new Map<string, Set<() => void>>()
+type CodeModeRunSummary = Omit<CodeModeRunState, 'consoleLines'> & {
+  readonly hasConsoleOutput: boolean
+}
 
-function emitToolCall(toolCallId: string): void {
-  const listeners = listenersByToolCallId.get(toolCallId)
+const runsByToolCallId = new Map<string, CodeModeRunState>()
+const summariesByToolCallId = new Map<string, CodeModeRunSummary>()
+const listenersByToolCallId = new Map<string, Set<() => void>>()
+const summaryListenersByToolCallId = new Map<string, Set<() => void>>()
+const pendingConsoleNotifyIds = new Set<string>()
+let consoleNotifyFrameId: number | null = null
+
+function emitKeyed(map: Map<string, Set<() => void>>, toolCallId: string): void {
+  const listeners = map.get(toolCallId)
   if (!listeners) return
   for (const listener of Array.from(listeners)) {
     if (listeners.has(listener)) {
       listener()
     }
   }
+}
+
+function emitToolCall(toolCallId: string): void {
+  emitKeyed(listenersByToolCallId, toolCallId)
+}
+
+function emitToolCallSummary(toolCallId: string): void {
+  emitKeyed(summaryListenersByToolCallId, toolCallId)
+}
+
+function flushCodeModeConsoleNotifications(): void {
+  if (consoleNotifyFrameId !== null) {
+    globalThis.cancelAnimationFrame?.(consoleNotifyFrameId)
+    consoleNotifyFrameId = null
+  }
+  if (pendingConsoleNotifyIds.size === 0) return
+  const ids = Array.from(pendingConsoleNotifyIds)
+  pendingConsoleNotifyIds.clear()
+  for (const toolCallId of ids) {
+    emitToolCall(toolCallId)
+  }
+}
+
+function scheduleConsoleNotify(toolCallId: string): void {
+  const scheduleFrame = globalThis.requestAnimationFrame
+  if (!scheduleFrame) {
+    emitToolCall(toolCallId)
+    return
+  }
+  pendingConsoleNotifyIds.add(toolCallId)
+  if (consoleNotifyFrameId === null) {
+    consoleNotifyFrameId = scheduleFrame(() => {
+      consoleNotifyFrameId = null
+      flushCodeModeConsoleNotifications()
+    })
+  }
+}
+
+function toRunSummary(state: CodeModeRunState): CodeModeRunSummary {
+  return Object.freeze({
+    toolCallId: state.toolCallId,
+    status: state.status,
+    epochs: state.epochs,
+    innerCalls: state.innerCalls,
+    metrics: state.metrics,
+    error: state.error,
+    pausedApproval: state.pausedApproval,
+    updatedAt: state.updatedAt,
+    hasConsoleOutput: state.consoleLines.length > 0
+  })
 }
 
 function setRunLru(toolCallId: string, next: CodeModeRunState): string | undefined {
@@ -60,6 +118,8 @@ function setRunLru(toolCallId: string, next: CodeModeRunState): string | undefin
     const oldestKey = runsByToolCallId.keys().next().value
     if (oldestKey !== undefined && oldestKey !== toolCallId) {
       runsByToolCallId.delete(oldestKey)
+      summariesByToolCallId.delete(oldestKey)
+      pendingConsoleNotifyIds.delete(oldestKey)
       evictedId = oldestKey
     }
   }
@@ -81,7 +141,23 @@ function upsertInnerCall(
   calls: readonly CodeModeInnerCallRecord[],
   incoming: CodeModeInnerCallRecord
 ): readonly CodeModeInnerCallRecord[] {
-  const index = calls.findIndex((item) => item.seq === incoming.seq)
+  // O(1) monotonic fast-path append when sequence numbers arrive strictly increasing.
+  if (calls.length === 0 || incoming.seq > calls[calls.length - 1].seq) {
+    const next = [...calls, incoming]
+    return next.length > MAX_INNER_CALLS_PER_RUN
+      ? next.slice(next.length - MAX_INNER_CALLS_PER_RUN)
+      : next
+  }
+
+  let index = -1
+  for (let i = calls.length - 1; i >= 0; i -= 1) {
+    if (calls[i].seq === incoming.seq) {
+      index = i
+      break
+    }
+    if (calls[i].seq < incoming.seq) break
+  }
+
   if (index >= 0) {
     const previous = calls[index]
     const replay = incoming.replayed || incoming.status === 'replayed'
@@ -232,9 +308,28 @@ function applyCodeModeEvent(event: CodeModeExecutionEvent): void {
   const previous = runsByToolCallId.get(event.toolCallId)
   const next = reduceCodeModeEvent(previous, event)
   const evictedId = setRunLru(event.toolCallId, next)
-  emitToolCall(event.toolCallId)
+
+  const summaryChanged =
+    previous === undefined ||
+    event.type !== 'console' ||
+    next.epochs !== previous.epochs ||
+    (previous.consoleLines.length === 0 && next.consoleLines.length > 0)
+
+  if (summaryChanged) {
+    summariesByToolCallId.set(event.toolCallId, toRunSummary(next))
+    emitToolCallSummary(event.toolCallId)
+  }
+
+  if (event.type === 'console') {
+    scheduleConsoleNotify(event.toolCallId)
+  } else {
+    pendingConsoleNotifyIds.delete(event.toolCallId)
+    emitToolCall(event.toolCallId)
+  }
+
   if (evictedId) {
     emitToolCall(evictedId)
+    emitToolCallSummary(evictedId)
   }
 }
 
@@ -243,15 +338,23 @@ function getCodeModeRun(toolCallId: string | null | undefined): CodeModeRunState
   return runsByToolCallId.get(toolCallId)
 }
 
-function subscribeCodeModeRun(
+function getCodeModeRunSummary(
+  toolCallId: string | null | undefined
+): CodeModeRunSummary | undefined {
+  if (!toolCallId) return undefined
+  return summariesByToolCallId.get(toolCallId)
+}
+
+function subscribeKeyed(
+  map: Map<string, Set<() => void>>,
   toolCallId: string | null | undefined,
   listener: () => void
 ): () => void {
   if (!toolCallId) return () => undefined
-  let listeners = listenersByToolCallId.get(toolCallId)
+  let listeners = map.get(toolCallId)
   if (!listeners) {
     listeners = new Set()
-    listenersByToolCallId.set(toolCallId, listeners)
+    map.set(toolCallId, listeners)
   }
   listeners.add(listener)
 
@@ -259,14 +362,28 @@ function subscribeCodeModeRun(
   return () => {
     if (!active) return
     active = false
-    const current = listenersByToolCallId.get(toolCallId)
+    const current = map.get(toolCallId)
     if (current) {
       current.delete(listener)
       if (current.size === 0) {
-        listenersByToolCallId.delete(toolCallId)
+        map.delete(toolCallId)
       }
     }
   }
+}
+
+function subscribeCodeModeRun(
+  toolCallId: string | null | undefined,
+  listener: () => void
+): () => void {
+  return subscribeKeyed(listenersByToolCallId, toolCallId, listener)
+}
+
+function subscribeCodeModeRunSummary(
+  toolCallId: string | null | undefined,
+  listener: () => void
+): () => void {
+  return subscribeKeyed(summaryListenersByToolCallId, toolCallId, listener)
 }
 
 function useCodeModeRun(toolCallId: string | null | undefined): CodeModeRunState | undefined {
@@ -278,12 +395,40 @@ function useCodeModeRun(toolCallId: string | null | undefined): CodeModeRunState
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
+/** Subscribes to Code Mode lifecycle and inner-call state without re-rendering on console line churn. */
+function useCodeModeRunSummary(
+  toolCallId: string | null | undefined
+): CodeModeRunSummary | undefined {
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeCodeModeRunSummary(toolCallId, listener),
+    [toolCallId]
+  )
+  const getSnapshot = React.useCallback(() => getCodeModeRunSummary(toolCallId), [toolCallId])
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
 /** Test-only seam to clear live Code Mode state across Vitest cases without `vi.mock`. */
 function resetCodeModeStoreForTests(): void {
-  const affectedIds = new Set<string>([...runsByToolCallId.keys(), ...listenersByToolCallId.keys()])
+  if (consoleNotifyFrameId !== null) {
+    globalThis.cancelAnimationFrame?.(consoleNotifyFrameId)
+    consoleNotifyFrameId = null
+  }
+  pendingConsoleNotifyIds.clear()
+  const affectedRunIds = new Set<string>([
+    ...runsByToolCallId.keys(),
+    ...listenersByToolCallId.keys()
+  ])
+  const affectedSummaryIds = new Set<string>([
+    ...summariesByToolCallId.keys(),
+    ...summaryListenersByToolCallId.keys()
+  ])
   runsByToolCallId.clear()
-  for (const toolCallId of affectedIds) {
+  summariesByToolCallId.clear()
+  for (const toolCallId of affectedRunIds) {
     emitToolCall(toolCallId)
+  }
+  for (const toolCallId of affectedSummaryIds) {
+    emitToolCallSummary(toolCallId)
   }
 }
 
@@ -292,9 +437,14 @@ export {
   type CodeModeApprovalPause,
   type CodeModeConsoleLine,
   type CodeModeRunState,
+  type CodeModeRunSummary,
+  flushCodeModeConsoleNotifications,
   getCodeModeRun,
+  getCodeModeRunSummary,
   MAX_CODE_MODE_RUNS,
   resetCodeModeStoreForTests,
   subscribeCodeModeRun,
-  useCodeModeRun
+  subscribeCodeModeRunSummary,
+  useCodeModeRun,
+  useCodeModeRunSummary
 }

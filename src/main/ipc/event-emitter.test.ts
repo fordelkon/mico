@@ -464,6 +464,76 @@ describe('createCoalescedTurnEventSender', () => {
     highCap.flush()
     expect(sent).toEqual([huge, consoleFrame])
   })
+
+  it('user streams tool output deltas when a command runs, then matching chunks coalesce and flush on settlement', () => {
+    const { sender } = createFakeSender()
+    const sent: TurnStreamEvent[] = []
+    const coalescer = createCoalescedTurnEventSender(sender, (item) => sent.push(item), {
+      sessionId: 'session-1'
+    })
+
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stdout', delta: 'line 1\n' }
+      }
+    })
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stdout', delta: 'line 2\n' }
+      }
+    })
+    expect(sent).toEqual([])
+
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stderr', delta: 'warn\n' }
+      }
+    })
+    expect(sent).toEqual([
+      {
+        type: 'chunk',
+        requestId: 'req-1',
+        chunk: {
+          type: 'data-tool-output-delta',
+          data: {
+            toolCallId: 'tc-1',
+            toolName: 'Bash',
+            stream: 'stdout',
+            delta: 'line 1\nline 2\n'
+          }
+        }
+      }
+    ])
+
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: { type: 'tool-output-available', toolCallId: 'tc-1', output: 'done' }
+    })
+    expect(sent).toHaveLength(3)
+    expect(sent[1]).toEqual({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stderr', delta: 'warn\n' }
+      }
+    })
+    expect(sent[2]).toEqual({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: { type: 'tool-output-available', toolCallId: 'tc-1', output: 'done' }
+    })
+  })
 })
 
 describe('createCoalescedSubagentEventSender', () => {
@@ -559,13 +629,11 @@ describe('createCoalescedSubagentEventSender', () => {
   })
 
   it.each([
-    { field: 'session', change: { sessionId: 'session-2' } },
-    { field: 'run', change: { subagentRunId: 'srun-2' } },
     { field: 'worker', change: { workerId: 'worker-2' } },
     { field: 'stream', change: { stream: 'reasoning' } },
     { field: 'step', change: { step: 2 } }
   ] as const)(
-    'user receives a subagent delta when the $field changes, then the prior frame flushes first',
+    'user receives a subagent delta when the $field changes within the same run, then the prior frame flushes first',
     ({ change }) => {
       const { sender } = createFakeSender()
       const sent: SubagentIpcEvent[] = []
@@ -588,6 +656,98 @@ describe('createCoalescedSubagentEventSender', () => {
       expect(sent).toEqual([first, next])
     }
   )
+
+  it('user runs concurrent subagents across runs or sessions when deltas interleave, then each run coalesces independently', () => {
+    const { sender } = createFakeSender()
+    const sent: SubagentIpcEvent[] = []
+    const coalescer = createCoalescedSubagentEventSender(sender, (event) => sent.push(event))
+
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      stream: 'text',
+      step: 1,
+      delta: 'A1 ',
+      timestamp: 100
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-2',
+      workerId: 'worker-2',
+      stream: 'text',
+      step: 1,
+      delta: 'B1 ',
+      timestamp: 101
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-2',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-3',
+      stream: 'text',
+      step: 1,
+      delta: 'C1',
+      timestamp: 102
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      stream: 'text',
+      step: 1,
+      delta: 'A2',
+      timestamp: 103
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-2',
+      workerId: 'worker-2',
+      stream: 'text',
+      step: 1,
+      delta: 'B2',
+      timestamp: 104
+    })
+
+    expect(sent).toEqual([])
+    vi.advanceTimersByTime(DEFAULT_SUBAGENT_COALESCE_WINDOW_MS)
+    expect(sent).toEqual([
+      {
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'srun-1',
+        workerId: 'worker-1',
+        stream: 'text',
+        step: 1,
+        delta: 'A1 A2',
+        timestamp: 103
+      },
+      {
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'srun-2',
+        workerId: 'worker-2',
+        stream: 'text',
+        step: 1,
+        delta: 'B1 B2',
+        timestamp: 104
+      },
+      {
+        type: 'subagent.delta',
+        sessionId: 'session-2',
+        subagentRunId: 'srun-1',
+        workerId: 'worker-3',
+        stream: 'text',
+        step: 1,
+        delta: 'C1',
+        timestamp: 102
+      }
+    ])
+  })
 
   it.each([
     {

@@ -38,7 +38,23 @@ type ChannelSubscription = {
 }
 type ChannelMultiplexer = {
   readonly subscriptions: Set<ChannelSubscription>
+  single: ChannelSubscription | undefined
+  snapshot: readonly ChannelSubscription[]
   readonly handler: (event: IpcRendererEvent, payload: IpcEventPayload<EventChannel>) => void
+}
+
+const EMPTY_SUBSCRIPTION_SNAPSHOT: readonly ChannelSubscription[] = Object.freeze([])
+
+function syncMultiplexerSnapshot(multiplexer: ChannelMultiplexer): void {
+  const { subscriptions } = multiplexer
+  if (subscriptions.size === 1) {
+    multiplexer.single = subscriptions.values().next().value
+    multiplexer.snapshot = EMPTY_SUBSCRIPTION_SNAPSHOT
+  } else {
+    multiplexer.single = undefined
+    multiplexer.snapshot =
+      subscriptions.size === 0 ? EMPTY_SUBSCRIPTION_SNAPSHOT : Array.from(subscriptions)
+  }
 }
 
 function normalizePlatform(platform: NodeJS.Platform): WindowControlsAPI['platform'] {
@@ -78,16 +94,28 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
     let multiplexer = eventChannels.get(channel)
     if (!multiplexer) {
       const subscriptions = new Set<ChannelSubscription>()
-      const handler = (_event: IpcRendererEvent, payload: IpcEventPayload<EventChannel>): void => {
-        for (const entry of Array.from(subscriptions)) {
-          if (subscriptions.has(entry)) {
-            entry.listener(payload)
+      const created: ChannelMultiplexer = {
+        subscriptions,
+        single: undefined,
+        snapshot: EMPTY_SUBSCRIPTION_SNAPSHOT,
+        handler: (_event: IpcRendererEvent, payload: IpcEventPayload<EventChannel>): void => {
+          const sole = created.single
+          if (sole !== undefined) {
+            sole.listener(payload)
+            return
+          }
+          const entries = created.snapshot
+          for (let index = 0; index < entries.length; index += 1) {
+            const currentEntry = entries[index]
+            if (subscriptions.has(currentEntry)) {
+              currentEntry.listener(payload)
+            }
           }
         }
       }
-      multiplexer = { subscriptions, handler }
+      multiplexer = created
       eventChannels.set(channel, multiplexer)
-      transport.on(channel, handler)
+      transport.on(channel, multiplexer.handler)
     }
 
     const entry: ChannelSubscription = {
@@ -95,6 +123,7 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
       listener: listener as MultiplexedListener
     }
     multiplexer.subscriptions.add(entry)
+    syncMultiplexerSnapshot(multiplexer)
 
     let active = true
     return () => {
@@ -104,8 +133,12 @@ function createDesktopApi(transport: PreloadTransport, platform: NodeJS.Platform
       if (!current) return
       current.subscriptions.delete(entry)
       if (current.subscriptions.size === 0) {
+        current.single = undefined
+        current.snapshot = EMPTY_SUBSCRIPTION_SNAPSHOT
         eventChannels.delete(channel)
         transport.removeListener(channel, current.handler)
+      } else {
+        syncMultiplexerSnapshot(current)
       }
     }
   }

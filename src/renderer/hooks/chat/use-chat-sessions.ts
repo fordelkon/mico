@@ -6,6 +6,7 @@ import type {
   SteeringReceipt
 } from '@mico/protocol'
 import { desktopApi } from '@renderer/api'
+import { clearSessionContextMeasurement, setSessionContextMeasurement } from '@renderer/stores'
 import { type Conversation, isActiveChatResponse, type MicoUIMessage } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
@@ -45,12 +46,6 @@ function useChatSessions(): ChatSessionsStore {
     chat: Chat<MicoUIMessage>
     parts: MicoUIMessage['parts']
   } | null>(null)
-  // Latest per-conversation approximate input observation; cleared when a conversation
-  // starts a new request and never persisted as durable user text.
-  const contextEstimatesRef = React.useRef(new Map<string, ContextMeasurement>())
-  const [contextEstimates, setContextEstimates] = React.useState<Map<string, ContextMeasurement>>(
-    () => new Map()
-  )
 
   React.useEffect(() => {
     if (pendingMessage) void pendingMessage.chat.sendMessage({ parts: pendingMessage.parts })
@@ -77,21 +72,14 @@ function useChatSessions(): ChatSessionsStore {
         return next
       })
       clearCompaction(conversationId)
-      if (contextEstimatesRef.current.delete(conversationId)) {
-        setContextEstimates(new Map(contextEstimatesRef.current))
-      }
+      clearSessionContextMeasurement(conversationId)
     },
     [clearCompaction]
   )
 
   const setContextEstimate = React.useCallback(
     (conversationId: string, measurement: ContextMeasurement | null): void => {
-      if (measurement === null) {
-        if (!contextEstimatesRef.current.delete(conversationId)) return
-      } else {
-        contextEstimatesRef.current.set(conversationId, measurement)
-      }
-      setContextEstimates(new Map(contextEstimatesRef.current))
+      setSessionContextMeasurement(conversationId, measurement)
     },
     []
   )
@@ -458,7 +446,6 @@ function useChatSessions(): ChatSessionsStore {
       setRequestConfig,
       updateConversationTitle,
       responseControl,
-      contextEstimates,
       compactions
     }),
     [
@@ -473,7 +460,6 @@ function useChatSessions(): ChatSessionsStore {
       setRequestConfig,
       updateConversationTitle,
       responseControl,
-      contextEstimates,
       compactions
     ]
   )

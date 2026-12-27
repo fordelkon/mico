@@ -1,4 +1,20 @@
 export {
+  type AppearanceStoreSnapshot,
+  applyThemeToDocument,
+  connectAppearanceSync,
+  DEFAULT_PREHEAT_TIMEOUT_MS,
+  defaultTheme,
+  getAppearanceSnapshot,
+  LAST_APPEARANCE_STORAGE_KEY,
+  LAST_THEME_PRESET_STORAGE_KEY,
+  preheatAppearance,
+  resetAppearanceStoreForTests,
+  setAppearancePreference,
+  setThemePreferences,
+  subscribeAppearance,
+  useAppearanceState
+} from './appearance-store'
+export {
   type ApprovalGrantsSnapshot,
   clearSessionModes,
   DEFAULT_SESSION_EXECUTION_MODES,
@@ -17,31 +33,29 @@ export {
   useSessionModes
 } from './approval-grants-store'
 export {
-  type AppearanceStoreSnapshot,
-  applyThemeToDocument,
-  connectAppearanceSync,
-  DEFAULT_PREHEAT_TIMEOUT_MS,
-  defaultTheme,
-  getAppearanceSnapshot,
-  LAST_APPEARANCE_STORAGE_KEY,
-  preheatAppearance,
-  resetAppearanceStoreForTests,
-  setAppearancePreference,
-  setThemePreferences,
-  subscribeAppearance,
-  useAppearanceState
-} from './appearance-store'
-export {
   applyCodeModeEvent,
   type CodeModeApprovalPause,
   type CodeModeConsoleLine,
   type CodeModeRunState,
+  type CodeModeRunSummary,
+  flushCodeModeConsoleNotifications,
   getCodeModeRun,
+  getCodeModeRunSummary,
   MAX_CODE_MODE_RUNS,
   resetCodeModeStoreForTests,
   subscribeCodeModeRun,
-  useCodeModeRun
+  subscribeCodeModeRunSummary,
+  useCodeModeRun,
+  useCodeModeRunSummary
 } from './code-mode-store'
+export {
+  clearSessionContextMeasurement,
+  getSessionContextMeasurement,
+  resetContextMeasurementStoreForTests,
+  setSessionContextMeasurement,
+  subscribeSessionContextMeasurement,
+  useSessionContextMeasurement
+} from './context-measurement-store'
 export {
   enqueueSectionPatch,
   fetchPreferences,
@@ -61,6 +75,7 @@ export {
   type BubbledSubagentApproval,
   discardSubagentWorktree,
   EMPTY_SUBAGENT_SUMMARY,
+  flushSubagentDeltaNotifications,
   getRunTriagePriority,
   getSelectedSubagentId,
   getSessionBubbledApprovals,
@@ -69,8 +84,10 @@ export {
   getSubagentAwaitingApprovalSessionIds,
   getSubagentByToolCall,
   getSubagentDetail,
+  getSubagentEvents,
   getSubagentRun,
   getSubagentsByToolCall,
+  getSubagentThinking,
   hydrateSubagentDetail,
   isRunActive,
   isRunWaitingMerge,
@@ -80,12 +97,12 @@ export {
   mergeSubagentWorktree,
   resetSubagentStoreForTests,
   resumeSubagent,
-  selectSubagent,
-  steerSubagent,
   type SubagentDetailDeltas,
   type SubagentDetailEntry,
   type SubagentSessionSummary,
   type SubagentTreeNode,
+  selectSubagent,
+  steerSubagent,
   syncBubbledSubagentApprovals,
   useSelectedSubagentId,
   useSessionBubbledApprovals,
@@ -95,8 +112,11 @@ export {
   useSubagentByToolCall,
   useSubagentDetail,
   useSubagentEventSync,
+  useSubagentEvents,
   useSubagentRun,
+  useSubagentRunsByIds,
   useSubagentsByToolCall,
+  useSubagentThinking,
   wrapUpSubagent
 } from './subagent-store'
 export {
@@ -117,13 +137,32 @@ export {
   useTerminalSessionStatus
 } from './terminal-store'
 export {
+  appendToolOutputDelta,
+  clearSessionToolOutputs,
+  clearToolOutput,
+  flushToolOutputNotifications,
+  getToolLiveOutput,
+  MAX_TOOL_OUTPUT_CHUNKS,
+  MAX_TOOL_OUTPUT_STREAM_CHARS,
+  MAX_TRACKED_TOOL_OUTPUTS,
+  resetToolOutputStoreForTests,
+  subscribeToolLiveOutput,
+  type ToolLiveOutput,
+  type ToolLiveOutputChunk,
+  type ToolOutputStreamKind,
+  useToolLiveOutput
+} from './tool-output-store'
+export {
   getWorkspaceCatalogSnapshot,
   loadWorkspaces,
   refreshWorkspaces,
   resetWorkspaceStoreForTests,
   setWorkspaceCatalog,
   subscribeWorkspaceCatalog,
+  subscribeWorkspaceProjects,
   useWorkspaceCatalog,
+  useWorkspaceInitialLoading,
+  useWorkspaceProjects,
   type WorkspaceCatalogSnapshot,
   type WorkspaceCatalogStatus
 } from './workspace-store'

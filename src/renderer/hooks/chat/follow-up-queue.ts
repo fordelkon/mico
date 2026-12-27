@@ -1,10 +1,6 @@
 import { desktopApi } from '@renderer/api'
-import {
-  FOLLOW_UP_LIMIT,
-  FOLLOW_UP_TEXT_LIMIT,
-  type FollowUp,
-  type FollowUpRequest
-} from '@shared/ipc/schemas/follow-ups'
+import { FOLLOW_UP_LIMIT, FOLLOW_UP_TEXT_LIMIT } from '@shared/ipc/constants/follow-ups'
+import type { FollowUp, FollowUpRequest } from '@shared/ipc/schemas/follow-ups'
 
 type FollowUpQueueView = {
   items: readonly FollowUp[]

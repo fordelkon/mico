@@ -8,7 +8,8 @@ import {
   refreshWorkspaces,
   resetWorkspaceStoreForTests,
   setWorkspaceCatalog,
-  useWorkspaceCatalog
+  useWorkspaceCatalog,
+  useWorkspaceProjects
 } from './workspace-store'
 
 const alphaProject: WorkspaceProject = {
@@ -121,5 +122,37 @@ describe('workspace-store', () => {
     expect(hook.result.current.status).toBe('loaded')
     expect(hook.result.current.error).toBeUndefined()
     expect(hook.result.current.projects).toEqual([alphaProject])
+  })
+
+  it('user refreshes workspaces when projects are unchanged, then projects reference stays identical and subscribers do not rerender', async () => {
+    const list = vi.fn<WorkspacesAPI['list']>(async () => [{ ...alphaProject }])
+    stubWindowApi({ workspaces: { list } })
+
+    let catalogRenders = 0
+    let projectsRenders = 0
+    const catalogHook = renderHook(() => {
+      catalogRenders += 1
+      return useWorkspaceCatalog()
+    })
+    const projectsHook = renderHook(() => {
+      projectsRenders += 1
+      return useWorkspaceProjects()
+    })
+
+    await waitFor(() => expect(catalogHook.result.current.status).toBe('loaded'))
+    const initialProjectsRef = projectsHook.result.current
+    const initialCatalogRef = catalogHook.result.current
+    const catalogRendersBefore = catalogRenders
+    const projectsRendersBefore = projectsRenders
+
+    await act(async () => {
+      await refreshWorkspaces()
+    })
+
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(projectsHook.result.current).toBe(initialProjectsRef)
+    expect(catalogHook.result.current).toBe(initialCatalogRef)
+    expect(catalogRenders).toBe(catalogRendersBefore)
+    expect(projectsRenders).toBe(projectsRendersBefore)
   })
 })

@@ -470,14 +470,17 @@ function usePreferences<K extends SectionKey>(section: K) {
     [section]
   )
 
-  return {
-    value: slice.value,
-    saving: slice.saving,
-    error: slice.error,
-    patch,
-    update,
-    reload
-  }
+  return React.useMemo(
+    () => ({
+      value: slice.value,
+      saving: slice.saving,
+      error: slice.error,
+      patch,
+      update,
+      reload
+    }),
+    [slice.value, slice.saving, slice.error, patch, update, reload]
+  )
 }
 
 /** Test-only seam to isolate preference store state across Vitest cases without vi.mock. */
@@ -510,10 +513,10 @@ export {
   getPreferenceSectionSnapshot,
   migrateLegacyPreferences,
   resetPreferencesStoreForTests,
-  subscribePreferenceSection,
-  usePreferences,
   type SectionKey,
   type SectionPatchValue,
   type SectionSliceSnapshot,
-  type SectionUpdater
+  type SectionUpdater,
+  subscribePreferenceSection,
+  usePreferences
 }

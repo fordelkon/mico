@@ -10,13 +10,15 @@ import {
   SANDBOX_MODES,
   SANDBOX_NETWORK_POLICIES,
   TOOL_PERMISSION_STATES,
+  type ToolOutputDeltaData,
   type ToolPermissionData
 } from '@mico/protocol'
+
+import { FOLLOW_UP_PREFIX } from '@shared/ipc/constants/follow-ups'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHA256_RE = /^[a-f0-9]{64}$/
 const MAX_JSON_DEPTH = 32
-const FOLLOW_UP_PREFIX = 'follow-up:'
 const SESSION_RULE_KEYS = new Set(['scope', 'value', 'label'])
 const SUGGESTED_GRANT_KEYS = new Set([
   'scope',
@@ -297,4 +299,25 @@ function decodeToolPermissionData<T>(raw: T): ToolPermissionData | undefined {
   return result
 }
 
-export { decodeToolPermissionData, FOLLOW_UP_PREFIX, parseFollowUpId }
+const TOOL_OUTPUT_STREAMS = ['preview', 'stderr', 'stdout'] as const
+
+/** Validates a streamed `data-tool-output-delta` payload into `ToolOutputDeltaData`. */
+function decodeToolOutputDeltaData<T>(raw: T): ToolOutputDeltaData | undefined {
+  const record = decodeJsonValue(raw)
+  if (!isJsonObject(record)) return undefined
+  const toolCallId = readString(record.toolCallId, { min: 1 })
+  const toolName = readString(record.toolName, { min: 1 })
+  const stream = readEnum(record.stream, TOOL_OUTPUT_STREAMS)
+  const delta = readString(record.delta)
+  if (!toolCallId || !toolName || !stream || delta === undefined) return undefined
+  const parentToolCallId =
+    record.parentToolCallId !== undefined
+      ? readString(record.parentToolCallId, { min: 1 })
+      : undefined
+  if (record.parentToolCallId !== undefined && !parentToolCallId) return undefined
+  return parentToolCallId
+    ? { toolCallId, toolName, stream, delta, parentToolCallId }
+    : { toolCallId, toolName, stream, delta }
+}
+
+export { decodeToolOutputDeltaData, decodeToolPermissionData, FOLLOW_UP_PREFIX, parseFollowUpId }

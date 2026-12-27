@@ -1,5 +1,6 @@
 import type { ChatDocumentPart, ChatSkillInvocationPart, ContextMeasurement } from '@mico/protocol'
 import { desktopApi, getDesktopApi, useIpcEvent } from '@renderer/api'
+import { useSessionContextMeasurement } from '@renderer/stores'
 import {
   type ChatResponseState,
   type ChatRetryState,
@@ -8,12 +9,12 @@ import {
   type MicoUIMessage
 } from '@renderer/types/chat'
 import * as React from 'react'
+import { useTurnSteering } from './conversation-transcript'
+import type { FollowUpQueueView } from './follow-up-queue'
+import { type ChatActiveSessionSlice, useActiveSession } from './use-active-session'
 import type { ChatCompactionsStore } from './use-chat-activity'
 import { useChatSessions } from './use-chat-sessions'
-import { useTurnSteering } from './conversation-transcript'
-import { type ChatActiveSessionSlice, useActiveSession } from './use-active-session'
 import { useConversationList } from './use-conversation-list'
-import type { FollowUpQueueView } from './follow-up-queue'
 
 type ChatSendInput = {
   text: string
@@ -54,13 +55,23 @@ type ChatWorkspace = {
   responses: ChatResponseSlice
 }
 
+type ChatWorkspaceOptions = {
+  /**
+   * Subscribe the caller to live `context-measurement` updates. Leaf UI surfaces
+   * (`ChatHeader`, `ContextReport`, `SubscribedWorkspaceDock`, `UsageSettings`)
+   * subscribe directly to `useSessionContextMeasurement`, so the top-level shell
+   * can pass `false` to avoid whole-app re-renders on every LLM step.
+   */
+  readonly subscribeContextMeasurement?: boolean
+}
+
 /**
  * Composes the workspace's slices — conversation list, active session, response
  * control — and owns only the orchestration that spans them: sending a message
  * across session creation, stopping and retrying responses, deleting
  * conversations, and relaying generated titles.
  */
-function useChatWorkspaceState(): ChatWorkspace {
+function useChatWorkspaceState(options?: ChatWorkspaceOptions): ChatWorkspace {
   const sessions = useChatSessions()
   const {
     responses,
@@ -254,9 +265,10 @@ function useChatWorkspaceState(): ChatWorkspace {
     [refreshRecovery, response]
   )
   const followUps = activeSession ? sessions.queues.get(activeSession.conversationId) : undefined
-  const contextMeasurement = activeSession
-    ? sessions.contextEstimates.get(activeSession.conversationId)
-    : undefined
+  const subscribeContextMeasurement = options?.subscribeContextMeasurement ?? true
+  const contextMeasurement = useSessionContextMeasurement(
+    subscribeContextMeasurement ? activeSession?.conversationId : undefined
+  )
   const responseSlice = React.useMemo(
     () => ({
       steering,

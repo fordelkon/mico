@@ -14,7 +14,10 @@ import {
   ProviderLibraryProvider,
   useProviderLibraryActions
 } from './components/providers/provider-library'
-import { useReadingLayout } from './components/settings/appearances/reading-preferences'
+import {
+  useReadingLayoutSync,
+  useReadingPreference
+} from './components/settings/appearances/reading-preferences'
 import {
   type SettingsDeepHit,
   type SettingsPage,
@@ -30,7 +33,13 @@ import { WindowControls } from './components/window-controls/window-controls'
 import { useChatWorkspaceState } from './hooks/chat'
 import { runLegacyStorageMigrations } from './hooks/use-preferences'
 
-const SettingsMain = React.lazy(() => import('./components/settings/settings-main'))
+const loadSettingsMain = () => import('./components/settings/settings-main')
+const SettingsMain = React.lazy(loadSettingsMain)
+
+const ReadingLayoutSync = React.memo(function ReadingLayoutSync(): null {
+  useReadingLayoutSync()
+  return null
+})
 
 const ACTIVE_PAGE_STORAGE_KEY = 'mico:active-page'
 const SETTINGS_PAGE_STORAGE_KEY = 'mico:settings-page'
@@ -86,7 +95,7 @@ type TaskNotification = {
 }
 
 function AppContent(): React.JSX.Element {
-  const workspace = useChatWorkspaceState()
+  const workspace = useChatWorkspaceState({ subscribeContextMeasurement: false })
   const { commitProviderDrafts } = useProviderLibraryActions()
   const [activePage, setActivePage] = React.useState<'chat' | 'settings'>(readPersistedActivePage)
   const [settingsPage, setSettingsPage] = React.useState<SettingsPage>(readPersistedSettingsPage)
@@ -113,6 +122,25 @@ function AppContent(): React.JSX.Element {
 
   React.useEffect(() => {
     void runLegacyStorageMigrations()
+  }, [])
+
+  // Warm the lazy Settings bundle gently on idle so the first settings view
+  // transition does not snapshot the loading skeleton.
+  React.useEffect(() => {
+    const preload = (): void => {
+      void loadSettingsMain().catch(() => undefined)
+    }
+    const scheduleIdle = globalThis.window?.requestIdleCallback
+    if (scheduleIdle) {
+      const idleId = scheduleIdle(preload, { timeout: 2_000 })
+      return () => {
+        globalThis.window?.cancelIdleCallback?.(idleId)
+      }
+    }
+    const timerId = window.setTimeout(preload, 1_500)
+    return () => {
+      window.clearTimeout(timerId)
+    }
   }, [])
 
   const {
@@ -271,6 +299,17 @@ function AppContent(): React.JSX.Element {
     [leaveSettings, selectConversation]
   )
 
+  const handleConfigureProvider = React.useCallback((): void => {
+    handleSelectSettingsPage('providers')
+  }, [handleSelectSettingsPage])
+
+  const handleOpenSession = React.useCallback(
+    (sessionId: string): void => {
+      handleSelectConversation(sessionId)
+    },
+    [handleSelectConversation]
+  )
+
   const handleAnchorConsumed = React.useCallback((): void => {
     setSettingsTarget(null)
   }, [])
@@ -334,16 +373,15 @@ function AppContent(): React.JSX.Element {
               target={settingsTarget}
               onAnchorConsumed={handleAnchorConsumed}
               page={settingsPage}
-              contextMeasurement={workspace.responses.contextMeasurement}
               activeConversationId={activeConversationId}
               initialProjectId={workspace.session.activeProject?.id}
               onNavigatePage={handleSelectSettingsPage}
-              onOpenSession={(sessionId) => handleSelectConversation(sessionId)}
+              onOpenSession={handleOpenSession}
             />
           </React.Suspense>
         ) : (
           <ChatMain
-            onConfigureProvider={() => handleSelectSettingsPage('providers')}
+            onConfigureProvider={handleConfigureProvider}
             loadingTitle={
               pendingConversationId
                 ? workspace.conversations.find((item) => item.id === pendingConversationId)?.title
@@ -407,9 +445,10 @@ function AppContent(): React.JSX.Element {
 }
 
 function App(): React.JSX.Element {
-  const density = useReadingLayout()
+  const density = useReadingPreference('density')
   return (
     <InkProvider tier="lo" density={density}>
+      <ReadingLayoutSync />
       <ProviderLibraryProvider>
         <TooltipProvider delayDuration={500} disableHoverableContent skipDelayDuration={300}>
           <AppContent />

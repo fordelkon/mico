@@ -11,7 +11,7 @@ function isWindowControl(value: string | null): value is WindowControl {
   return value === 'close' || value === 'maximize' || value === 'minimize'
 }
 
-function WindowControls(): React.JSX.Element | null {
+const WindowControls = React.memo(function WindowControls(): React.JSX.Element | null {
   const platform = getDesktopPlatform()
   const isMac = platform === 'darwin'
   const isWindows = platform === 'win32'
@@ -238,6 +238,6 @@ function WindowControls(): React.JSX.Element | null {
       />
     </div>
   )
-}
+})
 
 export { WindowControls }

@@ -15,7 +15,8 @@ import {
   setWorkspaceCatalog,
   updateSessionModes,
   useSessionModes,
-  useWorkspaceCatalog
+  useWorkspaceInitialLoading,
+  useWorkspaceProjects
 } from '@renderer/stores'
 import type { Conversation } from '@renderer/types/chat'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -47,9 +48,8 @@ function useActiveSession(options: {
   const { addConversation } = options
   const { value: desktopPrefs, patch: patchDesktop } = usePreferences('desktop')
   const { value: agentPrefs } = usePreferences('agents')
-  const workspaceCatalog = useWorkspaceCatalog()
-  const projects = React.useMemo(() => [...workspaceCatalog.projects], [workspaceCatalog.projects])
-  const isLoadingProjects = workspaceCatalog.isLoading && workspaceCatalog.status !== 'loaded'
+  const projects = useWorkspaceProjects()
+  const isLoadingProjects = useWorkspaceInitialLoading()
   const thinkingDepth = desktopPrefs?.defaultThinkingDepth ?? 'last'
   const lastThinkingEffort = desktopPrefs?.lastThinkingEffort ?? 'default'
   const defaultSandboxMode: SandboxMode = agentPrefs?.defaultSandboxMode ?? 'workspace-write'
@@ -78,6 +78,14 @@ function useActiveSession(options: {
   const [selection, setSelection] = React.useState<SessionSelection>({ activeSession: null })
   const { activeSession } = selection
   const activeConversationId = activeSession?.conversationId ?? null
+  const activeSessionRef = React.useRef<ActiveChatSession | null>(activeSession)
+  const thinkingDepthRef = React.useRef(thinkingDepth)
+  React.useLayoutEffect(() => {
+    activeSessionRef.current = activeSession
+  }, [activeSession])
+  React.useLayoutEffect(() => {
+    thinkingDepthRef.current = thinkingDepth
+  }, [thinkingDepth])
   const [pendingConversationId, setPendingConversationId] = React.useState<string | null>(null)
   // Also guard callbacks captured before the render that replaces the composer.
   const isCurrentSelection = React.useCallback(
@@ -265,6 +273,10 @@ function useActiveSession(options: {
     (): Promise<void> => loadCapabilities(true),
     [loadCapabilities]
   )
+  const refreshCapabilitiesRef = React.useRef(refreshCapabilities)
+  React.useLayoutEffect(() => {
+    refreshCapabilitiesRef.current = refreshCapabilities
+  }, [refreshCapabilities])
 
   React.useEffect(() => {
     draftDepthOverridden.current = false
@@ -339,12 +351,15 @@ function useActiveSession(options: {
   const startNewChat = React.useCallback(
     (project?: WorkspaceProject): void => {
       draftDepthOverridden.current = false
-      if (thinkingDepth !== 'last') {
-        thinkingEffortRef.current = thinkingDepth
-        setThinkingEffortState(thinkingDepth)
+      const currentThinkingDepth = thinkingDepthRef.current
+      if (currentThinkingDepth !== 'last') {
+        thinkingEffortRef.current = currentThinkingDepth
+        setThinkingEffortState(currentThinkingDepth)
       }
+      const hadActiveSession =
+        activeSessionRef.current !== null || activationRef.current.conversationId !== null
       activationRef.current = { revision: activationRef.current.revision + 1, conversationId: null }
-      if (!activeSession) void refreshCapabilities().catch(() => undefined)
+      if (!hadActiveSession) void refreshCapabilitiesRef.current().catch(() => undefined)
       setPendingConversationId(null)
       setActivationError(null)
       applySelectedModel(null)
@@ -354,7 +369,7 @@ function useActiveSession(options: {
       setSelectedProjectId(project ? project.id : null)
       focusComposer()
     },
-    [activeSession, applySelectedModel, focusComposer, refreshCapabilities, thinkingDepth]
+    [applySelectedModel, focusComposer]
   )
 
   const selectConversation = React.useCallback(
@@ -441,10 +456,10 @@ function useActiveSession(options: {
         })
         .catch(() => {
           if (activationRef.current !== activation) return
+          const currentActiveId = activeSessionRef.current?.conversationId ?? null
           activationRef.current = {
             revision: activation.revision + 1,
-            conversationId:
-              activeConversationId && getSession(activeConversationId) ? activeConversationId : null
+            conversationId: currentActiveId && getSession(currentActiveId) ? currentActiveId : null
           }
           setPendingConversationId(null)
           setActivationError({
@@ -455,7 +470,6 @@ function useActiveSession(options: {
     },
     [
       addConversation,
-      activeConversationId,
       applySelectedModel,
       createSession,
       focusComposer,
@@ -525,7 +539,8 @@ function useActiveSession(options: {
         current?.retryConversationId === targetConversationId ? null : current
       )
       if (activationRef.current.conversationId === targetConversationId) {
-        const previous = activeConversationId !== targetConversationId ? activeConversationId : null
+        const currentActiveId = activeSessionRef.current?.conversationId ?? null
+        const previous = currentActiveId !== targetConversationId ? currentActiveId : null
         activationRef.current = {
           revision: activationRef.current.revision + 1,
           conversationId: previous
@@ -539,7 +554,7 @@ function useActiveSession(options: {
           : current
       )
     },
-    [activeConversationId, applySelectedModel]
+    [applySelectedModel]
   )
 
   const pendingProject = React.useMemo(

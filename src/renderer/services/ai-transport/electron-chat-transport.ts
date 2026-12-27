@@ -7,15 +7,34 @@ import {
   type ToolPermissionData,
   type TurnStartRequest
 } from '@mico/protocol'
-import { applyCodeModeEvent } from '@renderer/stores'
+import {
+  appendToolOutputDelta,
+  applyCodeModeEvent,
+  clearSessionToolOutputs,
+  clearToolOutput
+} from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import type { ChatTransport, UIMessageChunk } from 'ai'
 import {
+  decodeToolOutputDeltaData,
   decodeToolPermissionData,
   FOLLOW_UP_PREFIX,
   parseFollowUpId
 } from './tool-permission-decoder'
+
+type CoalesceableStreamDeltaChunk =
+  | Extract<UIMessageChunk, { type: 'text-delta' }>
+  | Extract<UIMessageChunk, { type: 'reasoning-delta' }>
+
+const STREAMING_STATUS: TurnTransportStatus = Object.freeze({ type: 'streaming' })
+
+function isCoalesceableStreamDelta(chunk: UIMessageChunk): chunk is CoalesceableStreamDeltaChunk {
+  return (
+    (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') &&
+    chunk.providerMetadata === undefined
+  )
+}
 
 function toLatestUserMessage(messages: MicoUIMessage[]): ChatUserMessage {
   const message = messages.findLast(({ role }) => role === 'user')
@@ -143,28 +162,31 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
       cancel: () => stop?.(),
       start: (controller) => {
         let active = true
-        let pendingTextDelta: Extract<UIMessageChunk, { type: 'text-delta' }> | undefined
+        let reportedStreaming = false
+        let pendingDelta: CoalesceableStreamDeltaChunk | undefined
         let flushTimer: ReturnType<typeof setTimeout> | undefined
-        const clearPendingTextDelta = (): void => {
+        const activeToolOutputIds = new Set<string>()
+        const clearPendingDelta = (): void => {
           // A cancelled stream has no consumer, so retaining its batch only prolongs its lifetime.
           if (flushTimer) clearTimeout(flushTimer)
           flushTimer = undefined
-          pendingTextDelta = undefined
+          pendingDelta = undefined
         }
-        const flushPendingTextDelta = (): void => {
+        const flushPendingDelta = (): void => {
           if (flushTimer) clearTimeout(flushTimer)
           flushTimer = undefined
-          if (!active || !pendingTextDelta) return
+          if (!active || !pendingDelta) return
 
-          controller.enqueue(pendingTextDelta)
-          pendingTextDelta = undefined
+          controller.enqueue(pendingDelta)
+          pendingDelta = undefined
         }
-        const enqueueTextDelta = (chunk: Extract<UIMessageChunk, { type: 'text-delta' }>): void => {
+        const enqueueStreamDelta = (chunk: CoalesceableStreamDeltaChunk): void => {
           let remainingDelta = chunk.delta
           while (remainingDelta) {
-            if (pendingTextDelta && pendingTextDelta.id !== chunk.id) flushPendingTextDelta()
+            if (pendingDelta && (pendingDelta.type !== chunk.type || pendingDelta.id !== chunk.id))
+              flushPendingDelta()
 
-            const pendingLength = pendingTextDelta?.delta.length ?? 0
+            const pendingLength = pendingDelta?.delta.length ?? 0
             const deltaLength = Math.min(
               TEXT_DELTA_BATCH_MAX_CHARS - pendingLength,
               remainingDelta.length
@@ -172,24 +194,23 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             const delta = remainingDelta.slice(0, deltaLength)
             remainingDelta = remainingDelta.slice(deltaLength)
 
-            pendingTextDelta = pendingTextDelta
-              ? { ...pendingTextDelta, delta: pendingTextDelta.delta + delta }
+            pendingDelta = pendingDelta
+              ? { ...pendingDelta, delta: pendingDelta.delta + delta }
               : { ...chunk, delta }
 
-            if (pendingTextDelta.delta.length === TEXT_DELTA_BATCH_MAX_CHARS)
-              flushPendingTextDelta()
+            if (pendingDelta.delta.length === TEXT_DELTA_BATCH_MAX_CHARS) flushPendingDelta()
             else if (!flushTimer)
-              flushTimer = setTimeout(flushPendingTextDelta, TEXT_DELTA_BATCH_DELAY_MS)
+              flushTimer = setTimeout(flushPendingDelta, TEXT_DELTA_BATCH_DELAY_MS)
           }
         }
         const enqueueChunk = (chunk: UIMessageChunk): void => {
-          if (chunk.type !== 'text-delta') {
-            flushPendingTextDelta()
+          if (!isCoalesceableStreamDelta(chunk)) {
+            flushPendingDelta()
             controller.enqueue(chunk)
             return
           }
 
-          enqueueTextDelta(chunk)
+          enqueueStreamDelta(chunk)
         }
         const unsubscribe = this.#api.onTurnEvent((event) => {
           if (!active || event.requestId !== requestId) return
@@ -215,7 +236,18 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             return
           }
           if (event.type === 'chunk') {
-            this.#onStatusChange?.({ type: 'streaming' })
+            if (!reportedStreaming) {
+              reportedStreaming = true
+              this.#onStatusChange?.(STREAMING_STATUS)
+            }
+            if (event.chunk.type === 'data-tool-output-delta') {
+              const outputDelta = decodeToolOutputDeltaData(event.chunk.data)
+              if (outputDelta) {
+                activeToolOutputIds.add(outputDelta.toolCallId)
+                appendToolOutputDelta(outputDelta.toolCallId, outputDelta.stream, outputDelta.delta)
+                return
+              }
+            }
             if (event.chunk.type === 'data-tool-permission') {
               const permission = decodeToolPermissionData(event.chunk.data)
               if (permission) this.#onApproval?.({ type: 'permission', data: permission })
@@ -224,6 +256,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
               event.chunk.type === 'tool-output-error' ||
               event.chunk.type === 'tool-output-denied'
             ) {
+              activeToolOutputIds.delete(event.chunk.toolCallId)
+              clearToolOutput(event.chunk.toolCallId)
               this.#onApproval?.({ type: 'tool-settled', toolCallId: event.chunk.toolCallId })
             }
             enqueueChunk(event.chunk)
@@ -231,6 +265,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           }
 
           if (event.type === 'retry') {
+            reportedStreaming = false
             this.#onStatusChange?.({
               type: 'retrying',
               attempt: event.attempt,
@@ -244,8 +279,8 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           // parent subscribed for pending approvals and subsequent tool results.
           if (event.type !== 'finish' && event.type !== 'error' && event.type !== 'cancelled')
             return
-          // Terminal events must not discard the last batched text delta.
-          flushPendingTextDelta()
+          // Terminal events must not discard the last batched delta.
+          flushPendingDelta()
           stop?.()
           switch (event.type) {
             case 'error':
@@ -263,7 +298,7 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
         const abort = (): void => {
           if (!active) return
 
-          clearPendingTextDelta()
+          clearPendingDelta()
           stop?.()
           this.#cancelledRequestId = requestId
           this.#cancellation = this.#api.abortTurn(requestId)
@@ -275,9 +310,13 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           if (!active) return
 
           active = false
+          if (activeToolOutputIds.size > 0) {
+            clearSessionToolOutputs(activeToolOutputIds)
+            activeToolOutputIds.clear()
+          }
           this.#onRequestChange?.(undefined)
           this.#onApproval?.({ type: 'clear' })
-          clearPendingTextDelta()
+          clearPendingDelta()
           options.abortSignal?.removeEventListener('abort', abort)
           unsubscribe()
         }
@@ -322,4 +361,4 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   }
 }
 
-export { ElectronChatTransport, type ApprovalTransportEvent, type TurnTransportStatus }
+export { type ApprovalTransportEvent, ElectronChatTransport, type TurnTransportStatus }

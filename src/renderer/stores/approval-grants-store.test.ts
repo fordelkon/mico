@@ -5,6 +5,7 @@ import type { ApprovalGrantsChangedEvent } from '@shared/ipc/schemas/approvals'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  getApprovalGrantsSnapshot,
   getSessionModes,
   hydrateSessionModes,
   loadApprovalGrants,
@@ -236,5 +237,29 @@ describe('approval-grants-store', () => {
 
     await waitFor(() => expect(result.current.grants).toEqual([refreshedGrant]))
     expect(listGrants).toHaveBeenCalledTimes(2)
+  })
+
+  it('user receives an approval grants changed event when no grants view is subscribed, then store marks stale without IPC query', async () => {
+    let listener: ((event: ApprovalGrantsChangedEvent) => void) | undefined
+    const listGrants = vi.fn<ApprovalsAPI['listGrants']>().mockResolvedValue([makeGrant()])
+    const onGrantsChanged = vi.fn<ApprovalsAPI['onGrantsChanged']>((cb) => {
+      listener = cb
+      return () => {
+        listener = undefined
+      }
+    })
+    stubWindowApi({ approvals: { listGrants, onGrantsChanged } })
+
+    renderHook(() => useApprovalGrantsSync())
+    await loadApprovalGrants()
+    expect(getApprovalGrantsSnapshot().loaded).toBe(true)
+    expect(listGrants).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      listener?.({ reason: 'created', sessionId: 'session-1', projectId: null })
+    })
+
+    expect(listGrants).toHaveBeenCalledTimes(1)
+    expect(getApprovalGrantsSnapshot().loaded).toBe(false)
   })
 })

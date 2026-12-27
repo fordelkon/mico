@@ -104,7 +104,6 @@ type ChatSessionsStore = ChatSessionActions & {
   queues: ReadonlyMap<string, FollowUpQueueView>
   responseControl: ChatResponseControl
   compactions: ChatCompactionsStore
-  contextEstimates: ReadonlyMap<string, ContextMeasurement>
 }
 
 // The public view of a session instance: no SDK object and no lifecycle flags.

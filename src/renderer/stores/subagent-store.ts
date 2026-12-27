@@ -119,6 +119,7 @@ const EMPTY_SUBAGENT_SUMMARY: SubagentSessionSummary = Object.freeze({
 
 const EMPTY_TREE: readonly SubagentTreeNode[] = Object.freeze([])
 const EMPTY_RUNS: readonly SubagentRunRecord[] = Object.freeze([])
+const EMPTY_RUN_MAP: ReadonlyMap<string, SubagentRunRecord> = new Map()
 const EMPTY_EVENTS: readonly SubagentEventRecord[] = Object.freeze([])
 const EMPTY_BUBBLED_APPROVALS: readonly BubbledSubagentApproval[] = Object.freeze([])
 const EMPTY_SESSION_ID_SET: ReadonlySet<string> = new Set<string>()
@@ -128,6 +129,7 @@ const runIdByToolCallId = new Map<string, string>()
 const runIdsByToolCallId = new Map<string, readonly string[]>()
 const runsByToolCallCache = new Map<string, readonly SubagentRunRecord[]>()
 const detailsByRunId = new Map<string, SubagentDetailEntry>()
+const detailEventIdsByRunId = new Map<string, Set<string>>()
 const livePermissionsBySession = new Map<string, readonly ToolPermissionData[]>()
 const bubbledApprovalsBySession = new Map<string, readonly BubbledSubagentApproval[]>()
 const selectedRunIdBySession = new Map<string, string | null>()
@@ -145,9 +147,42 @@ const sessionTreeListeners = new Map<string, Set<() => void>>()
 const toolCallListeners = new Map<string, Set<() => void>>()
 const runListeners = new Map<string, Set<() => void>>()
 const detailListeners = new Map<string, Set<() => void>>()
+const detailEventsListeners = new Map<string, Set<() => void>>()
+const detailThinkingListeners = new Map<string, Set<() => void>>()
 const selectedRunListeners = new Map<string, Set<() => void>>()
 const bubbledApprovalListeners = new Map<string, Set<() => void>>()
 const awaitingApprovalSessionListeners = new Set<() => void>()
+
+const pendingDeltaNotifyRunIds = new Set<string>()
+let deltaNotifyFrameId: number | null = null
+
+function flushSubagentDeltaNotifications(): void {
+  if (deltaNotifyFrameId !== null) {
+    globalThis.cancelAnimationFrame?.(deltaNotifyFrameId)
+    deltaNotifyFrameId = null
+  }
+  if (pendingDeltaNotifyRunIds.size === 0) return
+  const runIds = Array.from(pendingDeltaNotifyRunIds)
+  pendingDeltaNotifyRunIds.clear()
+  for (const runId of runIds) {
+    emitKeyed(detailListeners, runId)
+  }
+}
+
+function scheduleDeltaDetailNotify(runId: string): void {
+  const scheduleFrame = globalThis.requestAnimationFrame
+  if (!scheduleFrame) {
+    emitKeyed(detailListeners, runId)
+    return
+  }
+  pendingDeltaNotifyRunIds.add(runId)
+  if (deltaNotifyFrameId === null) {
+    deltaNotifyFrameId = scheduleFrame(() => {
+      deltaNotifyFrameId = null
+      flushSubagentDeltaNotifications()
+    })
+  }
+}
 
 function toolCallKey(sessionId: string, toolCallId: string): string {
   return `${sessionId}\0${toolCallId}`
@@ -401,29 +436,37 @@ function buildSessionTree(
   return Object.freeze(roots)
 }
 
+function areRunListsEqual(
+  left: readonly SubagentRunRecord[] | undefined,
+  right: readonly SubagentRunRecord[]
+): boolean {
+  if (!left || left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
 function rebuildToolCallIndexForSession(
   sessionId: string,
   previousRuns: ReadonlyMap<string, SubagentRunRecord> | undefined,
   nextRuns: ReadonlyMap<string, SubagentRunRecord> | undefined
 ): ReadonlySet<string> {
   const affectedKeys = new Set<string>()
+  const previousKeys = new Set<string>()
   if (previousRuns) {
     for (const run of previousRuns.values()) {
       if (run.parentToolCallId) {
-        const key = toolCallKey(sessionId, run.parentToolCallId)
-        affectedKeys.add(key)
-        runIdByToolCallId.delete(key)
-        runIdsByToolCallId.delete(key)
-        runsByToolCallCache.delete(key)
+        previousKeys.add(toolCallKey(sessionId, run.parentToolCallId))
       }
     }
   }
+
+  const grouped = new Map<string, SubagentRunRecord[]>()
   if (nextRuns) {
-    const grouped = new Map<string, SubagentRunRecord[]>()
     for (const run of nextRuns.values()) {
       if (!run.parentToolCallId) continue
       const key = toolCallKey(sessionId, run.parentToolCallId)
-      affectedKeys.add(key)
       let bucket = grouped.get(key)
       if (!bucket) {
         bucket = []
@@ -431,14 +474,30 @@ function rebuildToolCallIndexForSession(
       }
       bucket.push(run)
     }
-    for (const [key, list] of grouped.entries()) {
-      list.sort((a, b) => a.createdAt - b.createdAt || a.runId.localeCompare(b.runId))
-      const frozenRuns = Object.freeze([...list])
-      runIdByToolCallId.set(key, frozenRuns[0].runId)
-      runIdsByToolCallId.set(key, Object.freeze(frozenRuns.map((item) => item.runId)))
-      runsByToolCallCache.set(key, frozenRuns)
+  }
+
+  for (const prevKey of previousKeys) {
+    if (!grouped.has(prevKey)) {
+      affectedKeys.add(prevKey)
+      runIdByToolCallId.delete(prevKey)
+      runIdsByToolCallId.delete(prevKey)
+      runsByToolCallCache.delete(prevKey)
     }
   }
+
+  for (const [key, list] of grouped.entries()) {
+    list.sort((a, b) => a.createdAt - b.createdAt || a.runId.localeCompare(b.runId))
+    const existing = runsByToolCallCache.get(key)
+    if (areRunListsEqual(existing, list)) {
+      continue
+    }
+    const frozenRuns = Object.freeze([...list])
+    runIdByToolCallId.set(key, frozenRuns[0].runId)
+    runIdsByToolCallId.set(key, Object.freeze(frozenRuns.map((item) => item.runId)))
+    runsByToolCallCache.set(key, frozenRuns)
+    affectedKeys.add(key)
+  }
+
   return affectedKeys
 }
 
@@ -515,32 +574,17 @@ function rebuildBubbledApprovalsForSession(sessionId: string): void {
   emitKeyed(bubbledApprovalListeners, sessionId)
 }
 
-function areSetsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-  if (left === right) return true
-  if (left.size !== right.size) return false
-  for (const item of left) {
-    if (!right.has(item)) return false
-  }
-  return true
-}
+function updateAwaitingApprovalSession(sessionId: string): void {
+  const hasWaiting =
+    (summaryCacheBySession.get(sessionId)?.waitingApprovalCount ?? 0) > 0 ||
+    (bubbledApprovalsBySession.get(sessionId)?.length ?? 0) > 0
+  const hadWaiting = awaitingApprovalSessionIdsCache.has(sessionId)
+  if (hasWaiting === hadWaiting) return
 
-function recomputeAwaitingApprovalSessions(): void {
-  const next = new Set<string>()
-  for (const [sessionId, approvals] of bubbledApprovalsBySession.entries()) {
-    if (approvals.length > 0) next.add(sessionId)
-  }
-  for (const [sessionId, runs] of runsBySession.entries()) {
-    if (next.has(sessionId)) continue
-    for (const run of runs.values()) {
-      if (run.state === 'waiting_approval') {
-        next.add(sessionId)
-        break
-      }
-    }
-  }
-  const stabilized: ReadonlySet<string> = next.size === 0 ? EMPTY_SESSION_ID_SET : next
-  if (areSetsEqual(awaitingApprovalSessionIdsCache, stabilized)) return
-  awaitingApprovalSessionIdsCache = stabilized
+  const next = new Set(awaitingApprovalSessionIdsCache)
+  if (hasWaiting) next.add(sessionId)
+  else next.delete(sessionId)
+  awaitingApprovalSessionIdsCache = next.size === 0 ? EMPTY_SESSION_ID_SET : next
   for (const listener of Array.from(awaitingApprovalSessionListeners)) {
     if (awaitingApprovalSessionListeners.has(listener)) {
       listener()
@@ -555,7 +599,15 @@ function isRunSelectedAnywhere(runId: string): boolean {
   return false
 }
 
-function setDetailEntryLru(runId: string, entry: SubagentDetailEntry): void {
+function setDetailEntryLru(
+  runId: string,
+  entry: SubagentDetailEntry,
+  options?: { readonly deltaOnly?: boolean }
+): void {
+  const previous = detailsByRunId.get(runId)
+  const eventsChanged = previous?.events !== entry.events
+  const thinkingChanged = Boolean(previous?.thinking) !== Boolean(entry.thinking)
+
   detailsByRunId.delete(runId)
   detailsByRunId.set(runId, entry)
 
@@ -579,12 +631,31 @@ function setDetailEntryLru(runId: string, entry: SubagentDetailEntry): void {
     }
     if (victim === undefined) break
     detailsByRunId.delete(victim)
+    detailEventIdsByRunId.delete(victim)
+    pendingDeltaNotifyRunIds.delete(victim)
     evictedIds.push(victim)
   }
 
-  emitKeyed(detailListeners, runId)
+  if (options?.deltaOnly) {
+    scheduleDeltaDetailNotify(runId)
+    if (thinkingChanged) {
+      emitKeyed(detailThinkingListeners, runId)
+    }
+  } else {
+    pendingDeltaNotifyRunIds.delete(runId)
+    emitKeyed(detailListeners, runId)
+    if (eventsChanged) {
+      emitKeyed(detailEventsListeners, runId)
+    }
+    if (thinkingChanged) {
+      emitKeyed(detailThinkingListeners, runId)
+    }
+  }
+
   for (const evictedId of evictedIds) {
     emitKeyed(detailListeners, evictedId)
+    emitKeyed(detailEventsListeners, evictedId)
+    emitKeyed(detailThinkingListeners, evictedId)
   }
 }
 
@@ -728,7 +799,7 @@ function commitSessionRuns(
   }
 
   rebuildBubbledApprovalsForSession(sessionId)
-  recomputeAwaitingApprovalSessions()
+  updateAwaitingApprovalSession(sessionId)
 
   if (summaryChanged) {
     emitKeyed(sessionSummaryListeners, sessionId)
@@ -761,12 +832,24 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
     }
     case 'subagent.event': {
       const hydrated = detailForRun(event.sessionId, event.event.runId)
-      if (hydrated.events.some((existing) => existing.id === event.event.id)) return
+      let seenIds = detailEventIdsByRunId.get(event.event.runId)
+      if (!seenIds) {
+        seenIds = new Set(hydrated.events.map((existing) => existing.id))
+        detailEventIdsByRunId.set(event.event.runId, seenIds)
+      }
+      if (seenIds.has(event.event.id)) return
       const appended = [...hydrated.events, event.event]
-      const bounded =
-        appended.length > MAX_DETAIL_EVENTS
-          ? appended.slice(appended.length - MAX_DETAIL_EVENTS)
-          : appended
+      let bounded: SubagentEventRecord[]
+      if (appended.length > MAX_DETAIL_EVENTS) {
+        const dropCount = appended.length - MAX_DETAIL_EVENTS
+        for (let index = 0; index < dropCount; index += 1) {
+          seenIds.delete(appended[index].id)
+        }
+        bounded = appended.slice(dropCount)
+      } else {
+        bounded = appended
+      }
+      seenIds.add(event.event.id)
       setDetailEntryLru(
         event.event.runId,
         Object.freeze({
@@ -792,7 +875,8 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
           ...hydrated,
           thinking: false,
           deltas: nextDeltas
-        })
+        }),
+        { deltaOnly: true }
       )
       return
     }
@@ -803,8 +887,12 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         nextMap.delete(event.subagentRunId)
         commitSessionRuns(event.sessionId, nextMap, new Set([event.subagentRunId]))
       }
+      pendingDeltaNotifyRunIds.delete(event.subagentRunId)
+      detailEventIdsByRunId.delete(event.subagentRunId)
       if (detailsByRunId.delete(event.subagentRunId)) {
         emitKeyed(detailListeners, event.subagentRunId)
+        emitKeyed(detailEventsListeners, event.subagentRunId)
+        emitKeyed(detailThinkingListeners, event.subagentRunId)
       }
       if (selectedRunIdBySession.get(event.sessionId) === event.subagentRunId) {
         selectedRunIdBySession.set(event.sessionId, null)
@@ -829,7 +917,7 @@ function syncBubbledSubagentApprovals(
     livePermissionsBySession.set(sessionId, Object.freeze([...filtered]))
   }
   rebuildBubbledApprovalsForSession(sessionId)
-  recomputeAwaitingApprovalSessions()
+  updateAwaitingApprovalSession(sessionId)
 }
 
 /** Subscribes once to main-process `agents.onEvent` push frames (mounted in `App.tsx`). */
@@ -964,6 +1052,7 @@ function hydrateSubagentDetail(
               tail.text === output &&
               response.transcript.length > (latest?.transcript?.length ?? 0)))
         const events = mergeDetailEvents(response.events, latest?.events ?? EMPTY_EVENTS)
+        detailEventIdsByRunId.set(runId, new Set(events.map((event) => event.id)))
         const nextEntry: SubagentDetailEntry = Object.freeze({
           sessionId,
           runId,
@@ -1266,6 +1355,20 @@ function getSubagentDetail(
   return entry
 }
 
+function getSubagentEvents(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): readonly SubagentEventRecord[] {
+  return getSubagentDetail(sessionId, runId)?.events ?? EMPTY_EVENTS
+}
+
+function getSubagentThinking(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): boolean {
+  return Boolean(getSubagentDetail(sessionId, runId)?.thinking)
+}
+
 function getSubagentByToolCall(
   sessionId: string | null | undefined,
   toolCallId: string | null | undefined
@@ -1357,6 +1460,98 @@ function useSubagentDetail(
   return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
+/** Subscribes strictly to milestone events for one run without re-rendering on streaming deltas. */
+function useSubagentEvents(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): readonly SubagentEventRecord[] {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailEventsListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentEvents(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** Subscribes strictly to the thinking flag for one run, ignoring non-flipping streaming deltas. */
+function useSubagentThinking(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): boolean {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailThinkingListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentThinking(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** Subscribes only to the specific `runIds` requested instead of the entire session subagent tree. */
+function useSubagentRunsByIds(
+  sessionId: string | null | undefined,
+  runIds: readonly string[]
+): ReadonlyMap<string, SubagentRunRecord> {
+  const idsKey = sessionId && runIds.length > 0 ? runIds.join('\0') : ''
+  const stableIds = React.useMemo(
+    () => (idsKey ? Array.from(new Set(idsKey.split('\0'))) : []),
+    [idsKey]
+  )
+  const cacheRef = React.useRef<{
+    sessionId: string | null | undefined
+    idsKey: string
+    map: ReadonlyMap<string, SubagentRunRecord>
+  }>({ sessionId: null, idsKey: '', map: EMPTY_RUN_MAP })
+
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      if (!sessionId || stableIds.length === 0) return () => undefined
+      const unsubscribes = stableIds.map((id) =>
+        subscribeKeyed(runListeners, runKey(sessionId, id), listener)
+      )
+      return () => {
+        for (const unsubscribe of unsubscribes) unsubscribe()
+      }
+    },
+    [sessionId, stableIds]
+  )
+
+  const getSnapshot = React.useCallback((): ReadonlyMap<string, SubagentRunRecord> => {
+    if (!sessionId || stableIds.length === 0) return EMPTY_RUN_MAP
+    const cached = cacheRef.current
+    if (cached.sessionId === sessionId && cached.idsKey === idsKey) {
+      let unchanged = true
+      for (const id of stableIds) {
+        const current = getSubagentRun(sessionId, id)
+        const previous = cached.map.get(id) ?? null
+        if (current !== previous) {
+          unchanged = false
+          break
+        }
+      }
+      if (unchanged) return cached.map
+    }
+
+    const next = new Map<string, SubagentRunRecord>()
+    for (const id of stableIds) {
+      const run = getSubagentRun(sessionId, id)
+      if (run) next.set(id, run)
+    }
+    const stabilized = next.size === 0 ? EMPTY_RUN_MAP : next
+    cacheRef.current = { sessionId, idsKey, map: stabilized }
+    return stabilized
+  }, [idsKey, sessionId, stableIds])
+
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
 function useSubagentByToolCall(
   sessionId: string | null | undefined,
   toolCallId: string | null | undefined
@@ -1420,11 +1615,17 @@ function useSubagentAwaitingApprovalSessionIds(): ReadonlySet<string> {
 
 /** Test-only seam to isolate subagent store state across Vitest cases without vi.mock. */
 function resetSubagentStoreForTests(): void {
+  if (deltaNotifyFrameId !== null) {
+    globalThis.cancelAnimationFrame?.(deltaNotifyFrameId)
+    deltaNotifyFrameId = null
+  }
+  pendingDeltaNotifyRunIds.clear()
   runsBySession.clear()
   runIdByToolCallId.clear()
   runIdsByToolCallId.clear()
   runsByToolCallCache.clear()
   detailsByRunId.clear()
+  detailEventIdsByRunId.clear()
   livePermissionsBySession.clear()
   bubbledApprovalsBySession.clear()
   selectedRunIdBySession.clear()
@@ -1439,6 +1640,8 @@ function resetSubagentStoreForTests(): void {
   toolCallListeners.clear()
   runListeners.clear()
   detailListeners.clear()
+  detailEventsListeners.clear()
+  detailThinkingListeners.clear()
   selectedRunListeners.clear()
   bubbledApprovalListeners.clear()
   awaitingApprovalSessionListeners.clear()
@@ -1450,6 +1653,7 @@ export {
   type BubbledSubagentApproval,
   discardSubagentWorktree,
   EMPTY_SUBAGENT_SUMMARY,
+  flushSubagentDeltaNotifications,
   getRunTriagePriority,
   getSelectedSubagentId,
   getSessionBubbledApprovals,
@@ -1458,8 +1662,10 @@ export {
   getSubagentAwaitingApprovalSessionIds,
   getSubagentByToolCall,
   getSubagentDetail,
+  getSubagentEvents,
   getSubagentRun,
   getSubagentsByToolCall,
+  getSubagentThinking,
   hydrateSubagentDetail,
   isRunActive,
   isRunWaitingMerge,
@@ -1469,12 +1675,12 @@ export {
   mergeSubagentWorktree,
   resetSubagentStoreForTests,
   resumeSubagent,
-  selectSubagent,
-  steerSubagent,
   type SubagentDetailDeltas,
   type SubagentDetailEntry,
   type SubagentSessionSummary,
   type SubagentTreeNode,
+  selectSubagent,
+  steerSubagent,
   syncBubbledSubagentApprovals,
   useSelectedSubagentId,
   useSessionBubbledApprovals,
@@ -1484,7 +1690,10 @@ export {
   useSubagentByToolCall,
   useSubagentDetail,
   useSubagentEventSync,
+  useSubagentEvents,
   useSubagentRun,
+  useSubagentRunsByIds,
   useSubagentsByToolCall,
+  useSubagentThinking,
   wrapUpSubagent
 }

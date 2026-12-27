@@ -1,6 +1,11 @@
 import type { ModelReasoningCapabilities } from '@mico/protocol'
 import { usePreferences } from '@renderer/hooks/use-preferences'
-import { resetApprovalGrantsStoreForTests, resetWorkspaceStoreForTests } from '@renderer/stores'
+import {
+  resetApprovalGrantsStoreForTests,
+  resetContextMeasurementStoreForTests,
+  resetToolOutputStoreForTests,
+  resetWorkspaceStoreForTests
+} from '@renderer/stores'
 import { FakeChatAPI } from '@renderer/test/fake-chat-api'
 import { stubWindowApi } from '@renderer/test/window-api'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -181,6 +186,8 @@ function renderWorkspaceState(configure?: (api: FakeWorkspaceChatAPI) => void) {
 beforeEach(() => {
   resetWorkspaceStoreForTests()
   resetApprovalGrantsStoreForTests()
+  resetContextMeasurementStoreForTests()
+  resetToolOutputStoreForTests()
 })
 
 afterEach(() => {
@@ -188,6 +195,8 @@ afterEach(() => {
   vi.useRealTimers()
   resetWorkspaceStoreForTests()
   resetApprovalGrantsStoreForTests()
+  resetContextMeasurementStoreForTests()
+  resetToolOutputStoreForTests()
 })
 
 describe('useChatWorkspaceState', () => {

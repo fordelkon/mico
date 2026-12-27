@@ -416,6 +416,18 @@ function useApprovalGrantsSync(enabled = true): void {
   useIpcEvent(
     getDesktopApi()?.approvals?.onGrantsChanged,
     () => {
+      if (grantListeners.size === 0) {
+        grantsEpoch += 1
+        inFlightGrantLoads.clear()
+        if (grantsSnapshot.loaded || grantsSnapshot.loading) {
+          grantsSnapshot = Object.freeze({
+            ...grantsSnapshot,
+            loading: false,
+            loaded: false
+          })
+        }
+        return
+      }
       void loadApprovalGrants(lastGrantsFilter)
     },
     enabled

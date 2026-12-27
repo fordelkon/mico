@@ -232,7 +232,9 @@ function parseReadingPreferencesStrict(raw: JsonObject): ReadingPreferences | nu
 }
 
 const STORAGE_KEY = 'mico.reading.v1'
+const PERSIST_DEBOUNCE_MS = 150
 const listeners = new Set<() => void>()
+const persistErrorListeners = new Set<(message: string | null) => void>()
 
 function read(): ReadingPreferences {
   try {
@@ -244,6 +246,58 @@ function read(): ReadingPreferences {
 }
 
 let current = read()
+let pendingPersistValue: ReadingPreferences | null = null
+let persistTimer: ReturnType<typeof setTimeout> | undefined
+let lifecycleFlushBound = false
+
+function emitPersistError(message: string | null): void {
+  for (const listener of Array.from(persistErrorListeners)) {
+    if (persistErrorListeners.has(listener)) {
+      listener(message)
+    }
+  }
+}
+
+function flushReadingPreferencesPersistence(): boolean {
+  if (persistTimer !== undefined) {
+    globalThis.clearTimeout(persistTimer)
+    persistTimer = undefined
+  }
+  if (pendingPersistValue === null) return true
+  const toWrite = pendingPersistValue
+  pendingPersistValue = null
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toWrite))
+    return true
+  } catch {
+    emitPersistError('Mico could not save this preference. Check local storage and try again.')
+    return false
+  }
+}
+
+function ensureLifecycleFlushBound(): void {
+  const targetWindow = globalThis.window
+  if (lifecycleFlushBound || !targetWindow?.addEventListener) return
+  lifecycleFlushBound = true
+  const flushOnUnload = (): void => {
+    flushReadingPreferencesPersistence()
+  }
+  targetWindow.addEventListener('pagehide', flushOnUnload)
+  targetWindow.addEventListener('beforeunload', flushOnUnload)
+}
+
+function scheduleReadingPreferencesPersist(next: ReadingPreferences): void {
+  ensureLifecycleFlushBound()
+  pendingPersistValue = next
+  if (persistTimer !== undefined) {
+    globalThis.clearTimeout(persistTimer)
+  }
+  persistTimer = globalThis.setTimeout(() => {
+    persistTimer = undefined
+    flushReadingPreferencesPersistence()
+  }, PERSIST_DEBOUNCE_MS)
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
@@ -251,6 +305,11 @@ function subscribe(listener: () => void): () => void {
 
 function useReadingPreferences(): ReadingPreferences {
   return React.useSyncExternalStore(subscribe, () => current)
+}
+
+function useReadingPreference<K extends keyof ReadingPreferences>(key: K): ReadingPreferences[K] {
+  const getSnapshot = React.useCallback(() => current[key], [key])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
 interface ReadingEditorState {
@@ -262,22 +321,25 @@ interface ReadingEditorState {
 function useReadingEditor(): ReadingEditorState {
   const preferences = useReadingPreferences()
   const [error, setError] = React.useState<string | null>(null)
-  const save = (patch: Partial<ReadingPreferences>): void => {
+  React.useEffect(() => {
+    persistErrorListeners.add(setError)
+    return () => {
+      persistErrorListeners.delete(setError)
+    }
+  }, [])
+  const save = React.useCallback((patch: Partial<ReadingPreferences>): void => {
     const parsed = parseReadingPreferencesStrict({ ...current, ...patch })
     if (!parsed) {
       setError('Invalid display preference value. Check the setting and try again.')
       return
     }
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
-    } catch {
-      setError('Mico could not save this preference. Check local storage and try again.')
-      return
-    }
     setError(null)
     current = parsed
-    for (const listener of listeners) listener()
-  }
+    scheduleReadingPreferencesPersist(parsed)
+    for (const listener of Array.from(listeners)) {
+      if (listeners.has(listener)) listener()
+    }
+  }, [])
   return { preferences, save, error }
 }
 
@@ -321,12 +383,19 @@ function readLegacyReadingHostMigration(): LegacyReadingHostMigration {
 /** Removes migrated host keys from localStorage while preserving current UI typography settings. */
 function stripLegacyReadingHostKeys(): void {
   try {
+    if (persistTimer !== undefined) {
+      globalThis.clearTimeout(persistTimer)
+      persistTimer = undefined
+    }
+    pendingPersistValue = null
     const rawText = window.localStorage.getItem(STORAGE_KEY)
     if (!rawText) return
     const next = parseReadingPreferencesLenient(parseJsonObject(rawText))
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     current = next
-    for (const listener of listeners) listener()
+    for (const listener of Array.from(listeners)) {
+      if (listeners.has(listener)) listener()
+    }
   } catch {
     // Ignore storage write errors; host migration is already durable and idempotent.
   }
@@ -357,13 +426,38 @@ const readingWidthLeadingOffsets = {
 } as const
 const readingLineHeights = { compact: '1.5', normal: '1.65', loose: '1.85' } as const
 
-function useReadingLayout(): ReadingPreferences['density'] {
-  const { interfaceFont, codeFont, replyFont, fontSize, lineHeight, width, density } =
-    useReadingPreferences()
+const LAYOUT_CSS_KEYS = [
+  '--font-family-sans',
+  '--font-family-mono',
+  '--chat-column-max-width',
+  '--chat-prose-measure',
+  '--chat-width-leading-offset',
+  '--chat-reply-size',
+  '--chat-reply-leading',
+  '--chat-reply-font'
+] as const
+
+type LayoutCssKey = (typeof LAYOUT_CSS_KEYS)[number]
+
+/**
+ * Applies reading layout custom properties to `:root`, diffing each key against
+ * the previously applied value so changing one control (such as font size) never
+ * removes or rewrites unchanged font-family variables.
+ */
+function useReadingLayoutSync(): void {
+  const interfaceFont = useReadingPreference('interfaceFont')
+  const codeFont = useReadingPreference('codeFont')
+  const replyFont = useReadingPreference('replyFont')
+  const fontSize = useReadingPreference('fontSize')
+  const lineHeight = useReadingPreference('lineHeight')
+  const width = useReadingPreference('width')
+  const appliedRef = React.useRef<Partial<Record<LayoutCssKey, string>>>({})
+  const appliedReplyFontRef = React.useRef<ReplyFont | undefined>(undefined)
+
   React.useLayoutEffect(() => {
     const root = document.documentElement
     const { style } = root
-    const values = {
+    const nextValues = {
       '--font-family-sans': readingInterfaceFonts[interfaceFont],
       '--font-family-mono': readingCodeFonts[codeFont],
       '--chat-column-max-width': readingWidths[width],
@@ -372,20 +466,45 @@ function useReadingLayout(): ReadingPreferences['density'] {
       '--chat-reply-size': `${fontSize}px`,
       '--chat-reply-leading': readingLineHeights[lineHeight],
       '--chat-reply-font': `var(--font-${replyFont})`
+    } satisfies Record<LayoutCssKey, string>
+    const applied = appliedRef.current
+    for (const name of LAYOUT_CSS_KEYS) {
+      const value = nextValues[name]
+      if (applied[name] !== value) {
+        style.setProperty(name, value)
+        applied[name] = value
+      }
     }
-    for (const [name, value] of Object.entries(values)) style.setProperty(name, value)
-    root.dataset.replyFont = replyFont
-    return () => {
-      for (const name of Object.keys(values)) style.removeProperty(name)
-      delete root.dataset.replyFont
+    if (appliedReplyFontRef.current !== replyFont) {
+      root.dataset.replyFont = replyFont
+      appliedReplyFontRef.current = replyFont
     }
   }, [codeFont, interfaceFont, replyFont, fontSize, lineHeight, width])
-  return density
+
+  React.useLayoutEffect(
+    () => () => {
+      const root = document.documentElement
+      const { style } = root
+      for (const name of LAYOUT_CSS_KEYS) {
+        style.removeProperty(name)
+      }
+      delete root.dataset.replyFont
+      appliedRef.current = {}
+      appliedReplyFontRef.current = undefined
+    },
+    []
+  )
+}
+
+function useReadingLayout(): ReadingPreferences['density'] {
+  useReadingLayoutSync()
+  return useReadingPreference('density')
 }
 
 export {
   defaultChat,
   defaultReading,
+  flushReadingPreferencesPersistence,
   type ReadingPreferences,
   readingCodeFonts,
   readingInterfaceFonts,
@@ -397,5 +516,7 @@ export {
   stripLegacyReadingHostKeys,
   useReadingEditor,
   useReadingLayout,
+  useReadingLayoutSync,
+  useReadingPreference,
   useReadingPreferences
 }
