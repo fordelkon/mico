@@ -3,7 +3,7 @@ import { isMacPlatform } from '@renderer/api'
 import { ArrowUpIcon, ListPlusIcon, SignpostIcon, SquareIcon } from 'lucide-react'
 import * as React from 'react'
 
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import type { LocalCommandDraft } from './composer-commands'
 import { EnsureComposerTooltipProvider } from './composer-tooltip-context'
 
@@ -103,7 +103,7 @@ function ActionButtonWithTooltip({
   )
 }
 
-function ComposerActionGroup({
+const ComposerActionGroup = React.memo(function ComposerActionGroup({
   mode,
   isSending,
   isComposing,
@@ -121,7 +121,8 @@ function ComposerActionGroup({
   onStop
 }: ComposerActionGroupProps): React.JSX.Element {
   const isMac = isMacPlatform()
-  const { followUp, sendKey } = useReadingPreferences()
+  const followUp = useReadingPreference('followUp')
+  const sendKey = useReadingPreference('sendKey')
   const modifiedShortcut = 'Control+Enter Meta+Enter'
   const modifier = <Kbd ink={false}>{isMac ? '⌘' : 'Ctrl'}</Kbd>
   const followUpKeys = (
@@ -297,6 +298,6 @@ function ComposerActionGroup({
       </ActionButtonWithTooltip>
     </EnsureComposerTooltipProvider>
   )
-}
+})
 
 export { ComposerActionGroup }

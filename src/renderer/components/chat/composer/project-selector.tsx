@@ -43,7 +43,7 @@ function compactParentDir(rootPath: string): string {
   return segments[segments.length - 2] ?? rootPath
 }
 
-function ProjectSelector({
+const ProjectSelector = React.memo(function ProjectSelector({
   canAddProject,
   disabled = false,
   appearance = 'ghost',
@@ -276,6 +276,6 @@ function ProjectSelector({
       </Tooltip>
     </EnsureComposerTooltipProvider>
   )
-}
+})
 
 export { ProjectSelector }

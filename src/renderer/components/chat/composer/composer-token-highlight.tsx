@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import type { ComposerToken } from './draft/composer-draft-types'
 
 type Props = {
@@ -46,6 +46,7 @@ type SyncedMirrorBox = {
   mirror: HTMLDivElement | null
   width: number | null
   height: number | null
+  styleHeight: string | null
   scrollTop: number | null
   scrollLeft: number | null
 }
@@ -53,6 +54,13 @@ type SyncedMirrorBox = {
 type SyncedTypographyCache = {
   mirror: HTMLDivElement | null
   values: Map<string, string>
+  paddingX: number
+  paddingY: number
+}
+
+function parseCssPx(value: string): number {
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
 function syncMirrorScroll(
@@ -71,27 +79,35 @@ function syncMirrorScroll(
   }
 }
 
+function applyMirrorDimensions(
+  mirror: HTMLDivElement,
+  lastBox: SyncedMirrorBox,
+  width: number,
+  height: number
+): void {
+  if (width !== lastBox.width) {
+    mirror.style.width = `${width}px`
+    lastBox.width = width
+  }
+  if (height !== lastBox.height) {
+    mirror.style.height = `${height}px`
+    lastBox.height = height
+  }
+}
+
 function syncMirrorBox(
   textarea: HTMLTextAreaElement,
   mirror: HTMLDivElement,
   lastBox: SyncedMirrorBox
 ): void {
-  const { clientWidth, clientHeight } = textarea
-  if (clientWidth !== lastBox.width) {
-    mirror.style.width = `${clientWidth}px`
-    lastBox.width = clientWidth
-  }
-  if (clientHeight !== lastBox.height) {
-    mirror.style.height = `${clientHeight}px`
-    lastBox.height = clientHeight
-  }
+  applyMirrorDimensions(mirror, lastBox, textarea.clientWidth, textarea.clientHeight)
+  lastBox.styleHeight = textarea.style.height
   syncMirrorScroll(textarea, mirror, lastBox)
 }
 
-function syncMirrorTypographyAndBox(
+function syncMirrorTypography(
   textarea: HTMLTextAreaElement,
   mirror: HTMLDivElement,
-  lastBox: SyncedMirrorBox,
   lastTypography: SyncedTypographyCache
 ): void {
   const style = window.getComputedStyle(textarea)
@@ -105,7 +121,12 @@ function syncMirrorTypographyAndBox(
       cachedValues.set(property, value)
     }
   }
-  syncMirrorBox(textarea, mirror, lastBox)
+  lastTypography.paddingX =
+    parseCssPx(cachedValues.get('padding-left') ?? '') +
+    parseCssPx(cachedValues.get('padding-right') ?? '')
+  lastTypography.paddingY =
+    parseCssPx(cachedValues.get('padding-top') ?? '') +
+    parseCssPx(cachedValues.get('padding-bottom') ?? '')
 }
 
 /**
@@ -121,19 +142,24 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
   tokens,
   textarea
 }: Props): React.JSX.Element | null {
-  const { fontSize, interfaceFont } = useReadingPreferences()
+  const fontSize = useReadingPreference('fontSize')
+  const interfaceFont = useReadingPreference('interfaceFont')
+  const density = useReadingPreference('density')
   const mirrorRef = React.useRef<HTMLDivElement>(null)
   const lastBoxRef = React.useRef<SyncedMirrorBox>({
     textarea: null,
     mirror: null,
     width: null,
     height: null,
+    styleHeight: null,
     scrollTop: null,
     scrollLeft: null
   })
   const lastTypographyRef = React.useRef<SyncedTypographyCache>({
     mirror: null,
-    values: new Map()
+    values: new Map(),
+    paddingX: 0,
+    paddingY: 0
   })
 
   React.useLayoutEffect(() => {
@@ -146,6 +172,7 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
       lastBox.mirror = mirror
       lastBox.width = null
       lastBox.height = null
+      lastBox.styleHeight = null
       lastBox.scrollTop = null
       lastBox.scrollLeft = null
     }
@@ -154,16 +181,32 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
     if (lastTypography.mirror !== mirror) {
       lastTypography.mirror = mirror
       lastTypography.values.clear()
+      lastTypography.paddingX = 0
+      lastTypography.paddingY = 0
     }
 
-    const syncTypographyAndBox = (): void => {
-      syncMirrorTypographyAndBox(textarea, mirror, lastBox, lastTypography)
+    syncMirrorTypography(textarea, mirror, lastTypography)
+    syncMirrorBox(textarea, mirror, lastBox)
+
+    const syncBoxFromResize = (entries: ResizeObserverEntry[]): void => {
+      const entry = entries[entries.length - 1]
+      if (entry && (entry.contentRect.width > 0 || entry.contentRect.height > 0)) {
+        applyMirrorDimensions(
+          mirror,
+          lastBox,
+          entry.contentRect.width + lastTypography.paddingX,
+          entry.contentRect.height + lastTypography.paddingY
+        )
+        lastBox.styleHeight = textarea.style.height
+        syncMirrorScroll(textarea, mirror, lastBox)
+        return
+      }
+      syncMirrorBox(textarea, mirror, lastBox)
     }
     const syncScroll = (): void => {
       syncMirrorScroll(textarea, mirror, lastBox)
     }
-    syncTypographyAndBox()
-    const observer = new ResizeObserver(syncTypographyAndBox)
+    const observer = new ResizeObserver(syncBoxFromResize)
     observer.observe(textarea)
     textarea.addEventListener('scroll', syncScroll)
     return () => {
@@ -173,23 +216,31 @@ const ComposerTokenHighlight = React.memo(function ComposerTokenHighlight({
   }, [textarea])
 
   // Re-sync after root reading-preference layout effects commit updated CSS
-  // variables so mirror metrics never drift when font preferences change.
+  // variables so mirror metrics never drift when font or density preferences change.
   React.useEffect(() => {
     const mirror = mirrorRef.current
     if (!textarea || !mirror) return
-    syncMirrorTypographyAndBox(textarea, mirror, lastBoxRef.current, lastTypographyRef.current)
-  }, [textarea, fontSize, interfaceFont])
+    syncMirrorTypography(textarea, mirror, lastTypographyRef.current)
+    syncMirrorBox(textarea, mirror, lastBoxRef.current)
+  }, [textarea, fontSize, interfaceFont, density])
 
   React.useLayoutEffect(() => {
     const mirror = mirrorRef.current
     if (!textarea || !mirror) return
     const lastBox = lastBoxRef.current
-    const { clientHeight } = textarea
-    if (clientHeight !== lastBox.height) {
-      mirror.style.height = `${clientHeight}px`
-      lastBox.height = clientHeight
+    const styleHeight = textarea.style.height
+    const heightChanged = styleHeight !== lastBox.styleHeight
+    if (heightChanged) {
+      lastBox.styleHeight = styleHeight
+      const { clientHeight } = textarea
+      if (clientHeight !== lastBox.height) {
+        mirror.style.height = `${clientHeight}px`
+        lastBox.height = clientHeight
+      }
     }
-    syncMirrorScroll(textarea, mirror, lastBox)
+    if (heightChanged || (lastBox.scrollTop ?? 0) > 0 || (lastBox.scrollLeft ?? 0) > 0) {
+      syncMirrorScroll(textarea, mirror, lastBox)
+    }
   }, [draft, textarea])
 
   const segments: Array<React.ReactNode> = []

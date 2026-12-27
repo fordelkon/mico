@@ -118,16 +118,19 @@ function reconcilePasteTokens(
 }
 
 function pasteTokenIssue(value: string, tokens: readonly ComposerPasteToken[]): string | null {
+  if (tokens.length === 0 && !value.includes('[Pasted text #')) return null
   if (tokens.some((token) => token.state === 'damaged')) {
     return 'Pasted text was edited. Its original content is kept. Restore it, undo the edit, or remove it before sending.'
   }
-  const labels = value.match(PASTE_TOKEN_LABEL_PATTERN) ?? []
-  if (
-    labels.some(
-      (label) => !tokens.some((token) => token.state === 'active' && token.displayText === label)
-    )
-  ) {
-    return 'Pasted text has no original text in this draft. Delete it and paste the original text again before sending.'
+  if (value.includes('[Pasted text #')) {
+    const labels = value.match(PASTE_TOKEN_LABEL_PATTERN) ?? []
+    if (
+      labels.some(
+        (label) => !tokens.some((token) => token.state === 'active' && token.displayText === label)
+      )
+    ) {
+      return 'Pasted text has no original text in this draft. Delete it and paste the original text again before sending.'
+    }
   }
   if (
     tokens.some(

@@ -9,7 +9,7 @@ import type {
 import { Alert, Button } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { CircleAlertIcon, TriangleAlertIcon } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 import type { ProviderCatalog } from '../../providers/provider-library-model'
 import { ChatModelSelector } from './chat-model-selector'
 import { ComposerActionGroup } from './composer-action-group'
@@ -35,7 +35,7 @@ type ComposerProjectBarProps = {
   onInsertTrigger: (trigger: '/' | '$') => void
 }
 
-function ComposerProjectBar({
+const ComposerProjectBar = React.memo(function ComposerProjectBar({
   canAddProject,
   configurationDisabled,
   hasSkills,
@@ -99,9 +99,9 @@ function ComposerProjectBar({
       </div>
     </div>
   )
-}
+})
 
-function ComposerPasteRepairAlert({
+const ComposerPasteRepairAlert = React.memo(function ComposerPasteRepairAlert({
   issue,
   onRepair
 }: {
@@ -130,9 +130,9 @@ function ComposerPasteRepairAlert({
       </Button>
     </Alert>
   )
-}
+})
 
-function ComposerDraftAlerts({
+const ComposerDraftAlerts = React.memo(function ComposerDraftAlerts({
   hasWaitingDraft,
   isSending,
   activeError,
@@ -175,7 +175,7 @@ function ComposerDraftAlerts({
       ) : null}
     </>
   )
-}
+})
 
 type ComposerFooterToolbarProps = {
   draftKey: string
@@ -213,7 +213,7 @@ type ComposerFooterToolbarProps = {
   onStop: () => void
 }
 
-function ComposerFooterToolbar({
+const ComposerFooterToolbar = React.memo(function ComposerFooterToolbar({
   draftKey,
   mode,
   isSelecting,
@@ -307,6 +307,6 @@ function ComposerFooterToolbar({
       </div>
     </ComposerTooltipGroup>
   )
-}
+})
 
 export { ComposerDraftAlerts, ComposerFooterToolbar, ComposerPasteRepairAlert, ComposerProjectBar }

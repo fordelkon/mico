@@ -12,7 +12,7 @@ import { Alert, Button } from '@mico/ui'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
-import { useReadingPreferences } from '../../settings/appearances/reading-preferences'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import { useSessionResearch } from '../conversation/session-research'
 import { ComposerApprovalContext } from './composer-approval-context'
 import { ComposerAttachmentList } from './composer-attachments'
@@ -85,7 +85,19 @@ type ChatComposerProps = {
   onThinkingEffortChange: (selection: ThinkingSelection) => void
 }
 
-function ChatComposer({
+/**
+ * True only when the draft can match a leading `/` command or `$` skill trigger
+ * in `useComposerSkills`, so caret movements in ordinary text do not commit
+ * React state or re-render the composer.
+ */
+function canMatchCompletionTrigger(text: string): boolean {
+  if (!text) return false
+  if (text.charCodeAt(0) === 36) return true
+  const trimmed = text.trimStart()
+  return trimmed.startsWith('/') && !trimmed.startsWith('/skill:')
+}
+
+const ChatComposer = React.memo(function ChatComposer({
   approval,
   hasActiveApproval: externalHasActiveApproval,
   sandboxMode = 'workspace-write',
@@ -133,9 +145,23 @@ function ChatComposer({
     })
   const [draft, draftActions] = useChatComposerDraft(draftKey)
   // The caret position at the latest edit; the menu opens only while the user
-  // is still editing the leading token.
+  // is still editing the leading token. Keep the latest caret in a ref and only
+  // commit to React state when the text can match a completion trigger.
   const [selection, setSelection] = React.useState({ key: draftKey, caret: draft.text.length })
+  const caretRef = React.useRef({ key: draftKey, caret: draft.text.length })
   const caret = selection.key === draftKey ? selection.caret : draft.text.length
+  const handleSelectionCaretChange = React.useCallback(
+    (nextCaret: number, text?: string): void => {
+      caretRef.current = { key: draftKey, caret: nextCaret }
+      if (text !== undefined && !canMatchCompletionTrigger(text)) return
+      setSelection((prev) =>
+        prev.key === draftKey && prev.caret === nextCaret
+          ? prev
+          : { key: draftKey, caret: nextCaret }
+      )
+    },
+    [draftKey]
+  )
   const skills = useComposerSkills(projectId, draft.text, {
     offerCompactCommand: onCompact !== undefined,
     contextOnly: mode === 'stop',
@@ -190,7 +216,8 @@ function ChatComposer({
     focusKey,
     followUpFocusRef: followUpFocus
   })
-  const { followUp, sendKey } = useReadingPreferences()
+  const followUp = useReadingPreference('followUp')
+  const sendKey = useReadingPreference('sendKey')
   const compositionRef = React.useRef(false)
   // IME composition hides the highlight mirror so the native glyphs and
   // underline stay visible; the keydown guard keeps awaiting confirmation.
@@ -257,6 +284,19 @@ function ChatComposer({
     })
   }
 
+  const submitFollowUpRef = React.useRef(submitFollowUp)
+  React.useLayoutEffect(() => {
+    submitFollowUpRef.current = submitFollowUp
+  })
+
+  const handleQueue = React.useCallback((): void => {
+    submitFollowUpRef.current('queue')
+  }, [])
+
+  const handleSteer = React.useCallback((): void => {
+    submitFollowUpRef.current('steer')
+  }, [])
+
   const [pendingPrompt, setPendingPrompt] = React.useState<{
     item: ComposerMenuItem & {
       kind: 'command'
@@ -284,13 +324,37 @@ function ChatComposer({
     applyCompletionToTextarea(item)
   }
 
+  const selectCompletionRef = React.useRef(selectCompletion)
+  React.useLayoutEffect(() => {
+    selectCompletionRef.current = selectCompletion
+  })
+
+  const handleSelectCompletion = React.useCallback((item: ComposerMenuItem): void => {
+    selectCompletionRef.current(item)
+  }, [])
+
+  const handleInsertTrigger = React.useCallback(
+    (trigger: '/' | '$'): void => {
+      textareaRef.current?.focus()
+      insertTextareaText(trigger)
+    },
+    [textareaRef]
+  )
+
+  const handleRepairPaste = React.useCallback((): void => {
+    draftActions.repair(textareaRef.current)
+  }, [draftActions, textareaRef])
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    const liveCaret =
+      textareaRef.current?.selectionStart ??
+      (caretRef.current.key === draftKey ? caretRef.current.caret : caret)
     handleComposerKeyDown(event, {
       isComposing: compositionRef.current,
       textarea: textareaRef.current,
       draftText: draft.text,
       isSending: draft.isSending,
-      caret,
+      caret: liveCaret,
       mode,
       sendKey,
       followUp,
@@ -346,10 +410,7 @@ function ChatComposer({
           hasDraftText={Boolean(draft.text)}
           hasSkills={hasSkills}
           onAddProject={onAddProject}
-          onInsertTrigger={(trigger) => {
-            textareaRef.current?.focus()
-            insertTextareaText(trigger)
-          }}
+          onInsertTrigger={handleInsertTrigger}
           onProjectSelected={onProjectSelected}
           onProjectsRefresh={onProjectsRefresh}
           projectId={projectId}
@@ -372,7 +433,7 @@ function ChatComposer({
             menuId={skillMenuId}
             side={canAddProject ? 'bottom' : 'top'}
             projectId={projectId}
-            draftText={draft.text}
+            draftText={showCompletions ? draft.text : ''}
             status={skills.status}
             queryMode={skills.queryMode}
             error={skills.error}
@@ -382,7 +443,7 @@ function ChatComposer({
             onDismiss={skills.dismiss}
             onRetry={skills.retry}
             onSelectIndex={skills.selectIndex}
-            onSelectItem={selectCompletion}
+            onSelectItem={handleSelectCompletion}
           />
           <ComposerAttachmentList
             disabled={configurationDisabled}
@@ -390,10 +451,7 @@ function ChatComposer({
             onDocumentsChange={draftActions.setDocuments}
           />
           {projection.canRepairPaste ? (
-            <ComposerPasteRepairAlert
-              issue={projection.pasteIssue}
-              onRepair={() => draftActions.repair(textareaRef.current)}
-            />
+            <ComposerPasteRepairAlert issue={projection.pasteIssue} onRepair={handleRepairPaste} />
           ) : null}
           <ComposerInputField
             attachTextarea={attachTextarea}
@@ -420,9 +478,7 @@ function ChatComposer({
             onObserveDraft={draftActions.observe}
             onPaste={draftActions.paste}
             onResetSkillDismissal={skills.resetDismissal}
-            onSelectionCaretChange={(nextCaret) =>
-              setSelection({ key: draftKey, caret: nextCaret })
-            }
+            onSelectionCaretChange={handleSelectionCaretChange}
           />
           <ComposerDraftAlerts
             activeError={activeError}
@@ -486,9 +542,9 @@ function ChatComposer({
             onDismissSkills={skills.dismiss}
             onDocumentsChange={draftActions.setDocuments}
             onExecutionModesChange={onExecutionModesChange}
-            onQueue={() => submitFollowUp('queue')}
+            onQueue={handleQueue}
             onSelectModel={selectModel}
-            onSteer={() => submitFollowUp('steer')}
+            onSteer={handleSteer}
             onStop={onStop}
             onThinkingEffortChange={onThinkingEffortChange}
             approvalMode={approvalMode}
@@ -517,6 +573,6 @@ function ChatComposer({
       ) : null}
     </form>
   )
-}
+})
 
 export { ChatComposer, type ChatComposerMode }

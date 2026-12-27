@@ -49,38 +49,39 @@ function formatProviderLabel(providerId: ModelProvider): string {
     .join(' ')
 }
 
-function getProviderDetails(
-  library: ProviderCatalog,
-  providerId: ModelProvider
-): Pick<EligibleModel, 'providerIcon' | 'providerLabel'> {
-  const customProvider = library.customProviders.find(({ id }) => id === providerId)
-  if (customProvider)
-    return { providerIcon: customProvider.icon, providerLabel: customProvider.name }
-  return { providerLabel: formatProviderLabel(providerId) }
-}
+const eligibleModelsCache = new WeakMap<ProviderCatalog, EligibleModel[]>()
 
 function getEligibleModels(library: ProviderCatalog | null): EligibleModel[] {
   if (!library) return []
+  const cached = eligibleModelsCache.get(library)
+  if (cached) return cached
 
   const enabledProviderIds = new Set(library.enabledProviderIds)
+  const customProviderById = new Map(
+    library.customProviders.map((provider) => [provider.id, provider])
+  )
 
-  return library.models.flatMap((model) => {
-    if (!model.enabled || !enabledProviderIds.has(model.providerId)) return []
+  const eligible: EligibleModel[] = []
+  for (const model of library.models) {
+    if (!model.enabled || !enabledProviderIds.has(model.providerId)) continue
+    const customProvider = customProviderById.get(model.providerId)
+    eligible.push({
+      ...(customProvider
+        ? { providerIcon: customProvider.icon, providerLabel: customProvider.name }
+        : { providerLabel: formatProviderLabel(model.providerId) }),
+      displayName: model.name,
+      enabled: model.enabled,
+      id: model.id,
+      modelId: model.modelId,
+      provider: model.providerId
+    })
+  }
 
-    return [
-      {
-        ...getProviderDetails(library, model.providerId),
-        displayName: model.name,
-        enabled: model.enabled,
-        id: model.id,
-        modelId: model.modelId,
-        provider: model.providerId
-      }
-    ]
-  })
+  eligibleModelsCache.set(library, eligible)
+  return eligible
 }
 
-function ChatModelSelector({
+const ChatModelSelector = React.memo(function ChatModelSelector({
   disabled = false,
   library,
   onConfigureProvider,
@@ -271,6 +272,6 @@ function ChatModelSelector({
       </Tooltip>
     </EnsureComposerTooltipProvider>
   )
-}
+})
 
 export { ChatModelSelector, getEligibleModels }

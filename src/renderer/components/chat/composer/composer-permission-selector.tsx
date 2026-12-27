@@ -166,7 +166,9 @@ function PermissionMenu({
   )
 }
 
-function ComposerPermissionSelector(props: ComposerPermissionSelectorProps): React.JSX.Element {
+const ComposerPermissionSelector = React.memo(function ComposerPermissionSelector(
+  props: ComposerPermissionSelectorProps
+): React.JSX.Element {
   const { disabled, sandboxMode, approvalMode } = props
   const {
     menuOpen: open,
@@ -233,6 +235,6 @@ function ComposerPermissionSelector(props: ComposerPermissionSelectorProps): Rea
       </DropdownMenu>
     </EnsureComposerTooltipProvider>
   )
-}
+})
 
 export { ComposerPermissionSelector, type ComposerPermissionSelectorProps }

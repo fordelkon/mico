@@ -49,7 +49,7 @@ const shortLabels = {
   max: 'Max'
 } satisfies Record<Exclude<ThinkingSelection, 'default'>, string>
 
-function ThinkingSelector({
+const ThinkingSelector = React.memo(function ThinkingSelector({
   disabled,
   onValueChange,
   reasoningCapabilities,
@@ -148,6 +148,6 @@ function ThinkingSelector({
       </DropdownMenuContent>
     </DropdownMenu>
   )
-}
+})
 
 export { labels as thinkingEffortLabels, ThinkingSelector }

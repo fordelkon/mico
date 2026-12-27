@@ -54,25 +54,17 @@
   border-color: transparent;
 }
 
-.chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path {
-  transition: stroke 150ms var(--ease-ui-out);
-}
-
 @media (hover: hover) and (pointer: fine) {
-  .chat-composer__surface:hover:not([data-input-focused="true"]):not(:has(textarea:focus)) {
+  .chat-composer__surface:hover:not([data-input-focused="true"]) {
     border-color: var(--border-default);
     box-shadow: var(--chat-composer-shadow-hover, var(--chat-composer-shadow));
   }
 
-  .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(
-    :has(textarea:focus)
-  ) {
+  .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]) {
     border-color: transparent;
   }
 
-  .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"]):not(
-      :has(textarea:focus)
-    )
+  .chat-composer__surface[data-ink-ready]:hover:not([data-input-focused="true"])
     > svg[data-ink="card"] {
     --ll-pencil: color-mix(in oklab, var(--ll-ink) 56%, var(--ll-paper));
   }
@@ -80,17 +72,16 @@
 
 /* Gently lift the paper sheet and deepen its graphite outline while writing,
    letting toolbar button focus rings lead cleanly when tabbing footer controls. */
-.chat-composer__surface:is([data-input-focused="true"], :has(textarea:focus)) {
+.chat-composer__surface[data-input-focused="true"] {
   border-color: var(--border-strong);
   box-shadow: var(--chat-composer-shadow-focus, var(--chat-composer-shadow));
 }
 
-.chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :has(textarea:focus)) {
+.chat-composer__surface[data-ink-ready][data-input-focused="true"] {
   border-color: transparent;
 }
 
-.chat-composer__surface[data-ink-ready]:is([data-input-focused="true"], :has(textarea:focus))
-  > svg[data-ink="card"] {
+.chat-composer__surface[data-ink-ready][data-input-focused="true"] > svg[data-ink="card"] {
   --ll-pencil: color-mix(in oklab, var(--ll-ink) 72%, var(--ll-paper));
 }
 
@@ -102,14 +93,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-composer__surface,
-  .chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path {
+  .chat-composer__surface {
     transition: none;
   }
 }
 
-[data-motion="reduced"] .chat-composer__surface,
-[data-motion="reduced"] .chat-composer__surface[data-ink-ready] > svg[data-ink="card"] path {
+[data-motion="reduced"] .chat-composer__surface {
   transition: none;
 }
 

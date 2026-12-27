@@ -28,7 +28,7 @@ type ComposerAttachmentsProps = ComposerAttachmentListProps & {
   onErrorChange?: (error: string | null) => void
 }
 
-function ComposerAttachmentList({
+const ComposerAttachmentList = React.memo(function ComposerAttachmentList({
   disabled = false,
   documents,
   onDocumentsChange
@@ -79,9 +79,9 @@ function ComposerAttachmentList({
       })}
     </AttachmentGroup>
   )
-}
+})
 
-function ComposerAttachments({
+const ComposerAttachments = React.memo(function ComposerAttachments({
   disabled = false,
   documents,
   onDocumentsChange,
@@ -138,6 +138,6 @@ function ComposerAttachments({
       </Tooltip>
     </EnsureComposerTooltipProvider>
   )
-}
+})
 
 export { ComposerAttachmentList, ComposerAttachments }

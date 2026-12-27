@@ -16,7 +16,7 @@ interface SubagentsStatusBarProps {
   readonly onOpenAgentsTab: () => void
 }
 
-function SubagentsStatusBar({
+const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
   conversationId,
   onOpenAgent,
   onOpenAgentsTab
@@ -225,6 +225,6 @@ function SubagentsStatusBar({
       </div>
     </section>
   )
-}
+})
 
 export { SubagentsStatusBar, type SubagentsStatusBarProps }

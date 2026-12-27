@@ -21,7 +21,7 @@ type ComposerInputFieldProps = {
   compositionRef: React.RefObject<boolean>
   onFocusedChange: (focused: boolean) => void
   onComposingChange: (composing: boolean) => void
-  onSelectionCaretChange: (caret: number) => void
+  onSelectionCaretChange: (caret: number, text?: string) => void
   onResetSkillDismissal: () => void
   onDismissSkills: () => void
   onObserveDraft: (text: string) => void
@@ -109,7 +109,7 @@ function ComposerInputField({
         onChange={(event) => {
           onResetSkillDismissal()
           const text = event.target.value
-          onSelectionCaretChange(event.target.selectionStart ?? text.length)
+          onSelectionCaretChange(event.target.selectionStart ?? text.length, text)
           // Observation keeps native undo/redo with the browser; the
           // editor re-locates, retires, or flags tokens from this event.
           onObserveDraft(text)
@@ -128,9 +128,8 @@ function ComposerInputField({
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         onSelect={(event) => {
-          onSelectionCaretChange(
-            event.currentTarget.selectionStart ?? event.currentTarget.value.length
-          )
+          const text = event.currentTarget.value
+          onSelectionCaretChange(event.currentTarget.selectionStart ?? text.length, text)
         }}
       />
     </div>

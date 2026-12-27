@@ -1,7 +1,8 @@
 import { Alert, Button, IconTooltipButton, Kbd, Paper, Separator, Textarea } from '@mico/ui'
 import { isMacPlatform } from '@renderer/api'
 import type { ChatResponseSlice } from '@renderer/hooks/chat'
-import { FOLLOW_UP_TEXT_LIMIT, type FollowUp } from '@shared/ipc/schemas/follow-ups'
+import { FOLLOW_UP_TEXT_LIMIT } from '@shared/ipc/constants/follow-ups'
+import type { FollowUp } from '@shared/ipc/schemas/follow-ups'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -17,7 +18,7 @@ import { readLocalCommand } from './composer-commands'
 
 type Queue = NonNullable<ChatResponseSlice['followUps']>
 
-function FollowUpPanel({
+const FollowUpPanel = React.memo(function FollowUpPanel({
   queue,
   disabled,
   compact = false
@@ -138,7 +139,7 @@ function FollowUpPanel({
       </Paper>
     </section>
   )
-}
+})
 
 function QueueRow({
   item,

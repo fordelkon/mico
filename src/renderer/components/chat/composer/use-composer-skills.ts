@@ -261,12 +261,9 @@ function useComposerSkills(
     [draft, invocableSkills, status]
   )
 
-  const selectIndex = React.useCallback(
-    (index: number): void => {
-      setSelection({ draft, index })
-    },
-    [draft]
-  )
+  const selectIndex = React.useCallback((index: number): void => {
+    setSelection({ draft: draftRef.current, index })
+  }, [])
 
   const moveSelection = React.useCallback(
     (direction: number): void => {

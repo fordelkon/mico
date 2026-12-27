@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 
 // Typing shortcuts apply only on non-interactive background targets. The same
 // boundary lets blank surface clicks focus the input without stealing controls.
@@ -29,10 +30,13 @@ const INTERACTIVE_TARGET_SELECTOR = [
 type TextareaMetrics = {
   textarea: HTMLTextAreaElement | null
   height: number | null
+  minHeight: number | null
   textLength: number
   newlineCount: number
   draftKey: string
+  typographyKey: string
   clientWidth: number
+  observedWidth: number | null
 }
 
 function countNewlines(text: string): number {
@@ -62,6 +66,10 @@ function useComposerTextarea({
   focusKey,
   followUpFocusRef
 }: UseComposerTextareaOptions) {
+  const fontSize = useReadingPreference('fontSize')
+  const interfaceFont = useReadingPreference('interfaceFont')
+  const density = useReadingPreference('density')
+  const typographyKey = `${fontSize}:${interfaceFont}:${density}`
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
   // The mounted textarea element, so effects that render before the textarea
   // sibling (the highlight mirror) can depend on the element itself instead of
@@ -78,10 +86,13 @@ function useComposerTextarea({
   const textareaMetricsRef = React.useRef<TextareaMetrics>({
     textarea: null,
     height: null,
+    minHeight: null,
     textLength: 0,
     newlineCount: 0,
     draftKey,
-    clientWidth: 0
+    typographyKey,
+    clientWidth: 0,
+    observedWidth: null
   })
 
   React.useEffect(() => {
@@ -146,38 +157,62 @@ function useComposerTextarea({
     const metrics = textareaMetricsRef.current
     const textLength = draftText.length
     const newlineCount = countNewlines(draftText)
-    const clientWidth = node.clientWidth
     const previousHeight = metrics.height
+    const typographyChanged = metrics.typographyKey !== typographyKey
+    const isNewNode = metrics.textarea !== node || previousHeight === null
 
-    if (
-      metrics.textarea === node &&
-      previousHeight !== null &&
-      textLength === 0 &&
-      metrics.textLength === 0 &&
-      clientWidth === metrics.clientWidth
-    ) {
+    if (typographyChanged) {
+      metrics.minHeight = null
+      metrics.typographyKey = typographyKey
+    }
+
+    if (!isNewNode && !typographyChanged && textLength === 0 && metrics.textLength === 0) {
       metrics.draftKey = draftKey
       return
     }
 
-    if (
-      metrics.textarea !== node ||
-      previousHeight === null ||
+    const needsShrinkOrRemeasure =
+      isNewNode ||
+      typographyChanged ||
       textLength === 0 ||
       draftKey !== metrics.draftKey ||
       textLength <= metrics.textLength ||
-      newlineCount < metrics.newlineCount ||
-      clientWidth !== metrics.clientWidth
-    ) {
+      newlineCount < metrics.newlineCount
+
+    if (needsShrinkOrRemeasure) {
+      // Skip forced `height = 'auto'; scrollHeight` reflow when deleting/cutting
+      // inside a single-line draft already sitting at its measured minHeight.
+      const canSkipShrink =
+        !isNewNode &&
+        !typographyChanged &&
+        (draftKey === metrics.draftKey || textLength === 0) &&
+        metrics.minHeight !== null &&
+        metrics.minHeight > 0 &&
+        previousHeight <= metrics.minHeight &&
+        newlineCount === 0
+
+      if (canSkipShrink) {
+        metrics.textLength = textLength
+        metrics.newlineCount = newlineCount
+        metrics.draftKey = draftKey
+        return
+      }
+
       node.style.height = 'auto'
       const nextHeight = node.scrollHeight
       node.style.height = `${nextHeight}px`
+      if (isNewNode) {
+        metrics.clientWidth = node.clientWidth
+        metrics.observedWidth = null
+      }
       metrics.textarea = node
       metrics.height = nextHeight
+      if (textLength === 0 && nextHeight > 0) {
+        metrics.minHeight = nextHeight
+      }
       metrics.textLength = textLength
       metrics.newlineCount = newlineCount
       metrics.draftKey = draftKey
-      metrics.clientWidth = clientWidth
       return
     }
 
@@ -188,22 +223,36 @@ function useComposerTextarea({
     }
     metrics.textLength = textLength
     metrics.newlineCount = newlineCount
-  }, [draftText, draftKey])
+  }, [draftText, draftKey, typographyKey])
 
   React.useLayoutEffect(() => {
     const node = textareaRef.current
     if (!node) return
 
-    const observer = new ResizeObserver(() => {
-      const currentWidth = node.clientWidth
+    const observer = new ResizeObserver((entries) => {
       const metrics = textareaMetricsRef.current
-      if (metrics.textarea !== node || currentWidth === metrics.clientWidth) return
+      if (metrics.textarea !== node) return
+      const entry = entries[entries.length - 1]
+      const observedWidth = entry ? entry.contentRect.width : node.clientWidth
 
-      metrics.clientWidth = currentWidth
+      if (metrics.observedWidth === null) {
+        metrics.observedWidth = observedWidth
+        const currentClientWidth = node.clientWidth
+        if (currentClientWidth === metrics.clientWidth) return
+        metrics.clientWidth = currentClientWidth
+      } else if (observedWidth === metrics.observedWidth) {
+        return
+      } else {
+        metrics.observedWidth = observedWidth
+      }
+
       node.style.height = 'auto'
       const nextHeight = node.scrollHeight
       node.style.height = `${nextHeight}px`
       metrics.height = nextHeight
+      if (node.value.length === 0 && nextHeight > 0) {
+        metrics.minHeight = nextHeight
+      }
     })
     observer.observe(node)
     return () => observer.disconnect()
