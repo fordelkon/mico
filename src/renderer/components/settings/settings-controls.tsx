@@ -8,14 +8,15 @@ import {
   type SegmentedOption
 } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
-import type * as React from 'react'
+import * as React from 'react'
 import './settings-controls.css'
 
 const settingsRowListClass =
-  'settings-rows flex flex-col gap-5 py-4 has-[>[data-slot=settings-advanced-footer]:first-child]:pt-0 has-[>[data-slot=settings-advanced-footer]:last-child]:pb-0 has-[>[data-slot=settings-card-alert]:first-child]:pt-0 has-[>[data-slot=settings-card-alert]:last-child]:pb-0 has-[>[data-slot=settings-card-footer]:last-child]:pb-0 [&>[data-slot=settings-advanced-footer]]:border-t [&>[data-slot=settings-advanced-footer]]:border-border-hairline'
+  'settings-rows flex flex-col [&>[data-slot=settings-advanced-footer]]:border-t [&>[data-slot=settings-advanced-footer]]:border-border-hairline'
 const settingsEntityListClass = 'divide-y divide-border-hairline'
 
 interface SettingsRangeSliderProps {
+  id?: string
   'aria-label': string
   'aria-valuetext'?: string
   min: number
@@ -33,6 +34,7 @@ type RangeFillStyle = React.CSSProperties & {
 }
 
 function SettingsRangeSlider({
+  id,
   'aria-label': ariaLabel,
   'aria-valuetext': ariaValueText,
   min,
@@ -56,6 +58,7 @@ function SettingsRangeSlider({
         aria-valuetext={ariaValueText}
         className="settings-range min-w-0"
         disabled={disabled}
+        id={id}
         max={max}
         min={min}
         onChange={(event) => onValueChange(event.currentTarget.valueAsNumber)}
@@ -64,9 +67,13 @@ function SettingsRangeSlider({
         type="range"
         value={value}
       />
-      <span className="min-w-12 shrink-0 text-right text-xs text-text-secondary tabular-nums">
-        {valueLabel}
-      </span>
+      {React.isValidElement(valueLabel) ? (
+        <div className="flex shrink-0 items-center">{valueLabel}</div>
+      ) : (
+        <span className="min-w-12 shrink-0 text-right text-xs text-text-secondary tabular-nums">
+          {valueLabel}
+        </span>
+      )}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppearanceProvider } from '../../appearance-provider'
 import { AppearanceSettings } from './appearance-settings'
+import { readingCodeFonts, stripLegacyReadingHostKeys } from './reading-preferences'
 
 const initialTheme: ThemeState = {
   activeThemePreset: 'mico-default',
@@ -203,5 +204,68 @@ describe('AppearanceSettings', () => {
 
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect(sansButton).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('user updates chat width when customizing layout, then preview readout and collapse state stay synced', async () => {
+    const user = userEvent.setup()
+    renderAppearanceSettings()
+
+    await screen.findByRole('heading', { name: 'Dark theme' })
+    const previewContainer = document.querySelector('.appearance-settings__preview')
+    expect(previewContainer).toHaveAttribute('data-theme-scope', '')
+    expect(previewContainer).toHaveClass('paper-canvas')
+    expect(screen.getByText('48rem · 66ch · 15.5px · Calm')).toBeVisible()
+    expect(screen.getByText('整理工作区名称并处理空值。')).toBeVisible()
+    expect(screen.queryByText(/检查/)).not.toBeInTheDocument()
+
+    const widthGroup = screen.getByRole('group', { name: 'Chat width' })
+    const wideButton = Array.from(widthGroup.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Wide'
+    )
+    if (!wideButton) throw new Error('Expected Wide chat width button')
+    await user.click(wideButton)
+
+    expect(screen.getByText('64rem · 76ch · 15.5px · Calm')).toBeVisible()
+    expect(screen.getByText(/64rem column · 76ch prose\./)).toBeVisible()
+
+    // Reply size label associates with slider via htmlFor/id.
+    await user.click(screen.getByText('Reply size'))
+    expect(screen.getByRole('slider', { name: 'Reply size' })).toHaveFocus()
+
+    // Interface font exposes only System default and Noto Sans SC (no placebo System).
+    await user.click(screen.getByRole('button', { name: 'Interface font' }))
+    expect(screen.getByRole('menuitemradio', { name: 'System default' })).toBeVisible()
+    expect(screen.getByRole('menuitemradio', { name: 'Noto Sans SC' })).toBeVisible()
+    expect(screen.queryByRole('menuitemradio', { name: 'System' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    // Collapsing preview marks the layout so desktop controls reclaim width.
+    await user.click(screen.getByRole('button', { name: 'Hide preview' }))
+    const layout = document.querySelector('.appearance-settings__layout')
+    expect(layout).toHaveAttribute('data-preview-collapsed', 'true')
+
+    // Restore chat width to default to keep shared localStorage clean for subsequent tests.
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+
+    // Code font stacks retain CJK fallbacks across non-JetBrains choices.
+    expect(readingCodeFonts.system).toContain('"PingFang SC"')
+    expect(readingCodeFonts.menlo).toContain('"Noto Sans SC"')
+    expect(readingCodeFonts.consolas).toContain('"Noto Sans SC"')
+  })
+
+  it('user loads Appearance when legacy system font is saved, then it migrates to System default', async () => {
+    window.localStorage.setItem(
+      'mico.reading.v1',
+      JSON.stringify({ interfaceFont: 'system', density: 'calm' })
+    )
+    stripLegacyReadingHostKeys()
+
+    renderAppearanceSettings()
+
+    await screen.findByRole('heading', { name: 'Dark theme' })
+    expect(screen.getByRole('button', { name: 'Interface font' })).toHaveTextContent(
+      'System default'
+    )
+    expect(screen.queryByRole('button', { name: 'Restore defaults' })).not.toBeInTheDocument()
   })
 })

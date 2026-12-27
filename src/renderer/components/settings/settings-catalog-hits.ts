@@ -93,26 +93,102 @@ const settingsDeepHits = [
   // Appearance
   {
     id: 'appearance-theme',
-    title: 'Theme & color presets',
+    title: 'Theme mode (Light, Dark, System)',
     page: 'appearance',
     anchor: 'settings-appearance-theme',
+    keywords: 'theme light dark system appearance mode'
+  },
+  {
+    id: 'appearance-presets',
+    title: 'Color presets',
+    page: 'appearance',
+    anchor: 'settings-appearance-presets',
     keywords:
-      'theme light dark system color scheme preset tokyo night nord catppuccin gruvbox solarized dracula'
+      'color scheme preset tokyo night nord catppuccin mocha latte gruvbox material palenight rose pine solarized vitesse dracula monokai one dark'
   },
   {
     id: 'appearance-typography',
     title: 'Typography, density & chat width',
     page: 'appearance',
     anchor: 'settings-appearance-typography',
-    keywords:
-      'interface font noto sans reply font serif sans reply size line spacing density calm compact comfortable chat width'
+    keywords: 'typography layout reading appearance text'
+  },
+  {
+    id: 'appearance-interface-font',
+    title: 'Interface font',
+    page: 'appearance',
+    anchor: 'settings-appearance-typography',
+    keywords: 'interface font ui font system default noto sans sc'
+  },
+  {
+    id: 'appearance-density',
+    title: 'Interface density',
+    page: 'appearance',
+    anchor: 'settings-appearance-typography',
+    keywords: 'interface density spacing compact calm comfortable'
+  },
+  {
+    id: 'appearance-chat-width',
+    title: 'Chat width',
+    page: 'appearance',
+    anchor: 'settings-appearance-typography',
+    keywords: 'chat width column measure narrow standard wide full'
+  },
+  {
+    id: 'appearance-reply-font',
+    title: 'Reply font',
+    page: 'appearance',
+    anchor: 'settings-appearance-typography',
+    keywords: 'reply font prose font serif sans'
+  },
+  {
+    id: 'appearance-reply-size',
+    title: 'Reply size',
+    page: 'appearance',
+    anchor: 'settings-appearance-typography',
+    keywords: 'reply size font size text size px'
+  },
+  {
+    id: 'appearance-line-spacing',
+    title: 'Line spacing',
+    page: 'appearance',
+    anchor: 'settings-appearance-typography',
+    keywords: 'line spacing line height tight normal relaxed'
   },
   {
     id: 'appearance-code',
     title: 'Code block theme & formatting',
     page: 'appearance',
     anchor: 'settings-appearance-code',
-    keywords: 'code theme syntax shiki code font jetbrains mono menlo consolas line numbers wrap'
+    keywords: 'code blocks formatting syntax'
+  },
+  {
+    id: 'appearance-code-theme',
+    title: 'Code theme',
+    page: 'appearance',
+    anchor: 'settings-appearance-code',
+    keywords: 'code theme syntax palette shiki follow preset github dracula'
+  },
+  {
+    id: 'appearance-code-font',
+    title: 'Code font',
+    page: 'appearance',
+    anchor: 'settings-appearance-code',
+    keywords: 'code font monospace jetbrains mono menlo consolas'
+  },
+  {
+    id: 'appearance-line-numbers',
+    title: 'Line numbers',
+    page: 'appearance',
+    anchor: 'settings-appearance-code',
+    keywords: 'line numbers code gutter'
+  },
+  {
+    id: 'appearance-wrap-lines',
+    title: 'Wrap long lines',
+    page: 'appearance',
+    anchor: 'settings-appearance-code',
+    keywords: 'wrap long lines word wrap code blocks'
   },
 
   // Notifications

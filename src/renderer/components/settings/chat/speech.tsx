@@ -188,12 +188,17 @@ function VoiceSettings({
   const selected = voices.find((voice) => voice.voiceURI === preferences.voice)
   return (
     <>
-      <SettingsRow title="Voice" className="*:last:min-w-0 *:last:max-w-full">
+      <SettingsRow
+        className="*:last:min-w-0 *:last:max-w-full"
+        htmlFor="speech-voice"
+        title="Voice"
+      >
         <RadioSelect
           align="end"
           aria-label="Voice"
           className="max-w-full"
           contentClassName="max-h-64 overflow-y-auto"
+          id="speech-voice"
           ink={false}
           onValueChange={(voice) => save({ voice })}
           options={[
@@ -215,11 +220,16 @@ function VoiceSettings({
         />
       </SettingsRow>
 
-      <SettingsRow title="Reading speed" className="*:last:min-w-0 *:last:max-w-full">
+      <SettingsRow
+        className="*:last:min-w-0 *:last:max-w-full"
+        htmlFor="speech-reading-speed"
+        title="Reading speed"
+      >
         <div className="flex max-w-full flex-wrap items-center gap-3">
           <SettingsRangeSlider
             aria-label="Reading speed"
             aria-valuetext={`${preferences.rate.toFixed(1)} times speed`}
+            id="speech-reading-speed"
             max={2}
             min={0.5}
             onValueChange={(rate) => save({ rate })}

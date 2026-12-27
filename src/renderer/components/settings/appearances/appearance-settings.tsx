@@ -3,9 +3,10 @@ import {
   type Appearance,
   getThemePresets,
   isThemePresetId,
+  resolvePresetPreviewPalette,
   type ThemePreset
 } from '@shared/theme/theme-registry'
-import { Monitor, Moon, Sun } from 'lucide-react'
+import { Check, Monitor, Moon, Sun } from 'lucide-react'
 import * as React from 'react'
 
 import { useAppearance } from '../../appearance-provider'
@@ -77,28 +78,6 @@ function AppearanceModePreview({ mode }: { mode: AppearanceOptionValue }): React
   )
 }
 
-type PresetSheetPalette = {
-  canvas: string
-  accent: string
-  secondary: string
-  ink: string
-}
-
-function getPresetSheetPalette(preset: ThemePreset, appearance: Appearance): PresetSheetPalette {
-  const [
-    s0 = 'var(--surface-primary)',
-    s1 = 'var(--brand)',
-    s2 = 'var(--text-secondary)',
-    s3 = 'var(--text-primary)'
-  ] = preset.swatches
-  if (preset.id === 'mico-default') {
-    return appearance === 'dark'
-      ? { canvas: s2, accent: s0, secondary: s3, ink: s1 }
-      : { canvas: s1, accent: s0, secondary: s3, ink: s2 }
-  }
-  return { canvas: s0, accent: s1, secondary: s2, ink: s3 }
-}
-
 type PresetPreviewStyle = React.CSSProperties & {
   '--preset-canvas': string
   '--preset-accent': string
@@ -113,7 +92,7 @@ function PresetSheetPreview({
   appearance: Appearance
   preset: ThemePreset
 }): React.JSX.Element {
-  const palette = getPresetSheetPalette(preset, appearance)
+  const palette = resolvePresetPreviewPalette(preset, appearance)
   const previewStyle: PresetPreviewStyle = {
     '--preset-canvas': palette.canvas,
     '--preset-accent': palette.accent,
@@ -129,11 +108,6 @@ function PresetSheetPreview({
           <span className="appearance-settings__preset-line appearance-settings__preset-line--primary" />
           <span className="appearance-settings__preset-line appearance-settings__preset-line--secondary" />
         </span>
-      </span>
-      <span className="appearance-settings__swatches">
-        {preset.swatches.map((color, swatchIndex) => (
-          <i key={`${preset.id}-${swatchIndex}`} style={{ backgroundColor: color }} />
-        ))}
       </span>
     </span>
   )
@@ -163,6 +137,7 @@ function ThemePreferenceSection(): React.JSX.Element {
       <RadioGroup
         aria-label="Theme preference"
         className="appearance-settings__theme-cards"
+        data-settings-hit="appearance-theme"
         onKeyDown={(event) => {
           if (radioNavigationKeys.has(event.key)) {
             keyboardNavPendingRef.current = true
@@ -255,6 +230,7 @@ function AppearanceSection({
       <RadioGroup
         aria-label={`${appearance} themes`}
         className="appearance-settings__cards"
+        data-settings-hit="appearance-presets"
         onKeyDown={(event) => {
           if (radioNavigationKeys.has(event.key)) {
             keyboardNavPendingRef.current = true
@@ -288,8 +264,12 @@ function AppearanceSection({
             value={preset.id}
           >
             <PresetSheetPreview appearance={appearance} preset={preset} />
-            <span className="appearance-settings__preset-label w-full min-w-0 truncate px-0.5 text-[13px] font-medium text-text-primary">
-              {preset.label}
+            <span className="appearance-settings__preset-label flex w-full min-w-0 items-center justify-between gap-1.5 px-0.5 text-[13px] font-medium text-text-primary">
+              <span className="truncate">{preset.label}</span>
+              <Check
+                aria-hidden="true"
+                className="appearance-settings__preset-check size-3.5 shrink-0"
+              />
             </span>
           </RadioCardItem>
         ))}
@@ -301,6 +281,7 @@ function AppearanceSection({
 function AppearanceSettings(): React.JSX.Element {
   const { appearance, preference, error } = useAppearance()
   const resolvedAppearance: Appearance = preference === 'system' ? appearance : preference
+  const [previewCollapsed, setPreviewCollapsed] = React.useState(false)
   const [editingOverride, setEditingOverride] = React.useState<{
     base: Appearance
     target: Appearance
@@ -312,14 +293,17 @@ function AppearanceSettings(): React.JSX.Element {
 
   return (
     <SettingsPageShell
-      contentClassName="h-full min-w-0"
+      contentClassName="min-w-0"
       description="Preview themes, text, spacing and code styles."
       maxWidthClassName="max-w-5xl"
       title="Appearance"
     >
       {error ? <SettingsAlert variant="destructive">{error}</SettingsAlert> : null}
       <div className="appearance-settings__workspace">
-        <div className="appearance-settings__layout">
+        <div
+          className="appearance-settings__layout"
+          data-preview-collapsed={previewCollapsed ? 'true' : undefined}
+        >
           <div className="appearance-settings__controls">
             <ThemePreferenceSection />
             <AppearanceSection
@@ -333,7 +317,9 @@ function AppearanceSettings(): React.JSX.Element {
           <aside aria-label="Live appearance preview" className="appearance-settings__preview-pane">
             <ReadingPreview
               activeAppearance={resolvedAppearance}
+              collapsed={previewCollapsed}
               editingAppearance={editingAppearance}
+              onToggleCollapsed={() => setPreviewCollapsed((value) => !value)}
             />
           </aside>
         </div>

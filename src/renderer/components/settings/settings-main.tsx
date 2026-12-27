@@ -178,7 +178,10 @@ function SettingsMain({
   onOpenSession?: (sessionId: string) => void
 }): React.JSX.Element {
   const containerRef = React.useRef<HTMLDivElement>(null)
-  const highlightedElRef = React.useRef<HTMLElement | null>(null)
+  const highlightedRef = React.useRef<{
+    element: HTMLElement
+    attribute: 'data-anchor-highlight' | 'data-row-highlight'
+  } | null>(null)
   const pulseTimerRef = React.useRef<number | undefined>(undefined)
 
   const request = target?.page === page ? target : null
@@ -186,8 +189,10 @@ function SettingsMain({
   React.useLayoutEffect(() => {
     return () => {
       window.clearTimeout(pulseTimerRef.current)
-      highlightedElRef.current?.removeAttribute('data-anchor-highlight')
-      highlightedElRef.current = null
+      if (highlightedRef.current) {
+        highlightedRef.current.element.removeAttribute(highlightedRef.current.attribute)
+        highlightedRef.current = null
+      }
     }
   }, [page])
 
@@ -223,10 +228,12 @@ function SettingsMain({
         return
 
       const match = section.querySelector<HTMLElement>(`[data-settings-hit="${request.id}"]`)
-      const field = match?.matches('input:enabled, textarea:enabled, button:enabled')
+      const field = match?.matches(
+        'input:enabled, textarea:enabled, button:enabled, [role="radio"]:enabled'
+      )
         ? match
         : (match?.querySelector<HTMLElement>(
-            'input:enabled, textarea:enabled, [aria-pressed="true"]:enabled, [role="switch"]:enabled'
+            'input:enabled, textarea:enabled, [aria-pressed="true"]:enabled, [role="switch"]:enabled, [role="radio"][tabindex="0"]:enabled'
           ) ?? match?.querySelector<HTMLElement>('button[aria-haspopup]:enabled'))
       const destination = field ?? section
       if (!field && section.tabIndex < 0 && !section.hasAttribute('tabindex')) section.tabIndex = -1
@@ -234,12 +241,18 @@ function SettingsMain({
       destination.scrollIntoView?.({ behavior: 'instant', block: field ? 'center' : 'start' })
 
       window.clearTimeout(pulseTimerRef.current)
-      highlightedElRef.current?.removeAttribute('data-anchor-highlight')
-      section.setAttribute('data-anchor-highlight', 'true')
-      highlightedElRef.current = section
+      if (highlightedRef.current) {
+        highlightedRef.current.element.removeAttribute(highlightedRef.current.attribute)
+      }
+      const matchedRow = match?.closest<HTMLElement>('.settings-row') ?? null
+      const highlightTarget = matchedRow
+        ? { element: matchedRow, attribute: 'data-row-highlight' as const }
+        : { element: section, attribute: 'data-anchor-highlight' as const }
+      highlightTarget.element.setAttribute(highlightTarget.attribute, 'true')
+      highlightedRef.current = highlightTarget
       pulseTimerRef.current = window.setTimeout(() => {
-        section.removeAttribute('data-anchor-highlight')
-        highlightedElRef.current = null
+        highlightTarget.element.removeAttribute(highlightTarget.attribute)
+        highlightedRef.current = null
       }, ANCHOR_PULSE_DURATION_MS)
       consume()
     }

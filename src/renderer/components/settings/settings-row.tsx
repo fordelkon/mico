@@ -100,10 +100,9 @@ function SettingsRow({
       className={joinClasses(
         'settings-row flex flex-wrap justify-between gap-x-5 gap-y-2 px-4',
         align === 'start' ? 'items-start' : 'items-center',
-        htmlFor &&
-          '-my-1.5 cursor-pointer py-1.5 transition-colors duration-150 ease-ll-out hover:bg-surface-hover/60 has-[:focus-visible]:bg-surface-hover/60 motion-reduce:transition-none',
         className
       )}
+      data-interactive={htmlFor ? 'true' : undefined}
       onClick={handleRowClick}
     >
       <div className="min-w-0 flex-[1_1_14rem] wrap-anywhere">
@@ -131,7 +130,7 @@ function SettingsRow({
       >
         {onReset ? (
           <IconTooltipButton
-            className="size-6 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3"
+            className="size-6 rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-3"
             disabled={resetDisabled}
             icon={<RotateCcwIcon aria-hidden="true" />}
             ink={false}

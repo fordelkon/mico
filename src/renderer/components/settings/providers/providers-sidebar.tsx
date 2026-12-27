@@ -29,6 +29,19 @@ const providerDescriptors: ProviderDescriptor[] = [{ id: 'ollama', label: 'Ollam
 
 const builtInProviderIds = providerDescriptors.map(({ id }) => id)
 
+const COMPACT_RAIL_BREAKPOINT_REM = 46
+
+function isCompactContainerWidth(width: number): boolean {
+  if (width <= 0) return false
+  const rootFontSize = Number.parseFloat(
+    window.getComputedStyle(document.documentElement).fontSize || '16'
+  )
+  const threshold =
+    COMPACT_RAIL_BREAKPOINT_REM *
+    (Number.isFinite(rootFontSize) && rootFontSize > 0 ? rootFontSize : 16)
+  return width < threshold
+}
+
 function ProvidersSidebar({
   activeProviderId,
   customProviders,
@@ -47,9 +60,12 @@ function ProvidersSidebar({
   const [isAddProviderDialogOpen, setIsAddProviderDialogOpen] = React.useState(false)
   const isAddProviderDialogOpenRef = React.useRef(false)
   const [isExpanded, setIsExpanded] = React.useState(false)
+  const [isCompactRail, setIsCompactRail] = React.useState(false)
   const [query, setQuery] = React.useState('')
   const railRef = React.useRef<HTMLElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
+  const searchTriggerRef = React.useRef<HTMLButtonElement>(null)
+  const shouldRestoreSearchFocusRef = React.useRef(false)
   const { containerProps, getItemProps, highlightProps } = useGlidingHighlight<HTMLButtonElement>()
   const allDescriptors = React.useMemo<ProviderDescriptor[]>(
     () => [
@@ -75,6 +91,20 @@ function ProvidersSidebar({
     ({ id }) => id
   )
 
+  React.useLayoutEffect(() => {
+    const container = railRef.current?.parentElement
+    if (!container) return
+    const sync = (): void => {
+      setIsCompactRail(isCompactContainerWidth(container.clientWidth))
+    }
+    sync()
+    const Observer = globalThis.ResizeObserver
+    if (!Observer) return
+    const observer = new Observer(sync)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [])
+
   const collapseIfEmpty = (): void => {
     if (query.trim().length > 0) return
     setIsExpanded(false)
@@ -98,17 +128,24 @@ function ProvidersSidebar({
     setIsAddProviderDialogOpen(open)
   }
   React.useEffect(() => {
-    if (isExpanded) searchInputRef.current?.focus()
+    if (isExpanded) {
+      searchInputRef.current?.focus()
+    } else if (shouldRestoreSearchFocusRef.current) {
+      shouldRestoreSearchFocusRef.current = false
+      searchTriggerRef.current?.focus()
+    }
   }, [isExpanded])
+
+  const showRailTooltips = isCompactRail && !isExpanded
 
   return (
     <EnsureTooltipProvider>
       <aside
-        className="providers-sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-border-hairline bg-surface-well transition-[width] duration-200 ease-out motion-reduce:transition-none"
+        className="providers-sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-border-hairline bg-surface-well transition-[width] duration-200 ease-ll-out motion-reduce:transition-none"
+        data-searching={isExpanded}
         onBlurCapture={collapseWhenFocusLeavesRail}
         onMouseLeave={collapseWhenPointerLeavesRail}
         ref={railRef}
-        data-searching={isExpanded}
       >
         <nav aria-label="Providers" className="flex min-h-0 flex-1 flex-col">
           <div className="flex h-13 shrink-0 items-center border-b border-border-hairline px-2.5">
@@ -131,6 +168,7 @@ function ProvidersSidebar({
                       if (query) {
                         setQuery('')
                       } else {
+                        shouldRestoreSearchFocusRef.current = true
                         setIsExpanded(false)
                       }
                     }
@@ -160,17 +198,23 @@ function ProvidersSidebar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Search providers"
-                    className="providers-sidebar__search mx-auto size-8 rounded-lg text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                    className="providers-sidebar__search h-8 w-full justify-start gap-2.5 overflow-hidden rounded-lg px-2.5 text-text-secondary transition-[background-color,color,transform] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     ink={false}
                     onClick={() => setIsExpanded(true)}
-                    size="icon"
+                    ref={searchTriggerRef}
                     variant="ghost"
                   >
-                    <Search aria-hidden="true" className="size-4" />
-                    <span className="providers-sidebar__label text-[13px]">Search providers</span>
+                    <span className="flex size-6 shrink-0 items-center justify-center">
+                      <Search aria-hidden="true" className="size-4" />
+                    </span>
+                    <span className="providers-sidebar__label truncate text-[13px]">
+                      Search providers
+                    </span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="right">Search providers</TooltipContent>
+                {showRailTooltips ? (
+                  <TooltipContent side="right">Search providers</TooltipContent>
+                ) : null}
               </Tooltip>
             )}
           </div>
@@ -194,8 +238,9 @@ function ProvidersSidebar({
                     <Button
                       {...highlightItemProps}
                       aria-current={isActive ? 'page' : undefined}
+                      aria-description={isEnabled ? 'Enabled' : undefined}
                       aria-label={provider.label}
-                      className="providers-sidebar__item relative z-10 h-10 w-full justify-start rounded-lg px-2.5 font-medium text-text-secondary transition-[background-color,color,box-shadow,transform] duration-150 ease-out hover:bg-transparent hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 data-[active=true]:bg-sidebar-row-active data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) data-[active=true]:hover:bg-sidebar-row-active dark:data-[active=true]:bg-surface-primary/85 dark:data-[active=true]:ring-1 dark:data-[active=true]:ring-inset dark:data-[active=true]:ring-border-subtle/80 dark:data-[active=true]:hover:bg-surface-primary/85"
+                      className="providers-sidebar__item relative z-10 h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 font-medium text-text-secondary transition-[background-color,color,box-shadow,transform] duration-150 ease-ll-out hover:bg-transparent hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 data-[active=true]:bg-surface-primary data-[active=true]:text-text-primary data-[active=true]:shadow-(--sidebar-row-active-shadow) data-[active=true]:hover:bg-surface-primary"
                       data-active={isActive}
                       ink={false}
                       onClick={() => onSelect(provider.id)}
@@ -205,7 +250,7 @@ function ProvidersSidebar({
                       }}
                       variant="ghost"
                     >
-                      <span className="relative shrink-0">
+                      <span className="relative flex size-6 shrink-0 items-center justify-center">
                         <ProviderIcon customIcon={provider.customIcon} providerId={provider.id} />
                         {!isExpanded ? (
                           <span
@@ -217,13 +262,13 @@ function ProvidersSidebar({
                           </span>
                         ) : null}
                       </span>
-                      <span className="providers-sidebar__label ml-1 truncate text-[13px]">
+                      <span className="providers-sidebar__label truncate text-[13px]">
                         {provider.label}
                       </span>
                       {isEnabled ? (
                         <span
                           aria-hidden="true"
-                          className="providers-sidebar__label ml-auto size-1.5 shrink-0 rounded-full bg-success"
+                          className="providers-sidebar__label ml-auto size-1.5 shrink-0 rounded-full bg-success forced-colors:border forced-colors:border-[ButtonText] forced-colors:bg-[Highlight]"
                         />
                       ) : null}
                     </Button>
@@ -232,7 +277,7 @@ function ProvidersSidebar({
                   return (
                     <Tooltip key={provider.id}>
                       <TooltipTrigger asChild>{providerButton}</TooltipTrigger>
-                      {!isExpanded ? (
+                      {showRailTooltips ? (
                         <TooltipContent side="right">{provider.label}</TooltipContent>
                       ) : null}
                     </Tooltip>
@@ -252,20 +297,20 @@ function ProvidersSidebar({
               <TooltipTrigger asChild>
                 <Button
                   aria-label="Add provider"
-                  className="h-10 w-full justify-start gap-0 overflow-hidden rounded-lg px-2.5 text-text-secondary transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  className="h-10 w-full justify-start gap-2.5 overflow-hidden rounded-lg px-2.5 text-text-secondary transition-[background-color,color,transform] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                   ink={false}
                   variant="ghost"
                 >
                   <span className="flex size-6 shrink-0 items-center justify-center">
                     <PlusIcon aria-hidden="true" className="size-4" />
                   </span>
-                  <span className="providers-sidebar__label ml-2.5 text-[13px] whitespace-nowrap">
+                  <span className="providers-sidebar__label truncate text-[13px] whitespace-nowrap">
                     Add provider
                   </span>
                 </Button>
               </TooltipTrigger>
             </CustomProviderDialog>
-            {!isExpanded && !isAddProviderDialogOpen ? (
+            {showRailTooltips && !isAddProviderDialogOpen ? (
               <TooltipContent side="right">Add provider</TooltipContent>
             ) : null}
           </Tooltip>

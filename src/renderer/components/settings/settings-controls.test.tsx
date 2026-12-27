@@ -4,8 +4,15 @@ import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { SettingsRangeSlider } from './settings-controls'
 import { SettingsRow } from './settings-row'
-import { SettingsAdvancedDisclosure, SettingsAlert, SettingsCardAlert } from './settings-shell'
+import {
+  SettingsAdvancedDisclosure,
+  SettingsAlert,
+  SettingsCardAlert,
+  SettingsDetails,
+  SettingsPageShell
+} from './settings-shell'
 
 describe('SettingsRow', () => {
   it('user clicks row whitespace, label, switch, or help tip when toggling a setting, then only valid clicks toggle once', async () => {
@@ -161,5 +168,52 @@ describe('SettingsAdvancedDisclosure and SettingsCardAlert', () => {
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledOnce()
+  })
+
+  it('user clicks slider row when valueLabel is an input, then label focuses slider and layout stays valid', async () => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn<(value: number) => void>()
+
+    render(
+      <SettingsRow htmlFor="demo-range-slider" title="Reply size">
+        <SettingsRangeSlider
+          aria-label="Reply size"
+          id="demo-range-slider"
+          max={22}
+          min={13}
+          onValueChange={onValueChange}
+          step={0.5}
+          value={15.5}
+          valueLabel={<input aria-label="Exact size" defaultValue="15.5" type="number" />}
+        />
+      </SettingsRow>
+    )
+
+    const exactInput = screen.getByRole('spinbutton', { name: 'Exact size' })
+    expect(exactInput.parentElement?.tagName).toBe('DIV')
+
+    await user.click(screen.getByText('Reply size'))
+    expect(screen.getByRole('slider', { name: 'Reply size' })).toHaveFocus()
+  })
+
+  it('user opens shell and details when viewing wide settings, then header width var and disclosure work', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <SettingsPageShell maxWidthClassName="max-w-5xl" title="Appearance">
+        <SettingsDetails summary="2 lint" title="Routing & diagnostics">
+          <div>Diagnostic details</div>
+        </SettingsDetails>
+      </SettingsPageShell>
+    )
+
+    const header = container.querySelector('header.workspace-header-safe')
+    expect(header).toHaveStyle('--settings-shell-half-max: 32rem')
+    expect(header?.querySelector('[data-settings-shell-inner]')).not.toBeNull()
+
+    const trigger = screen.getByRole('button', { name: /Routing & diagnostics/ })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await user.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Diagnostic details')).toBeVisible()
   })
 })

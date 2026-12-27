@@ -1093,4 +1093,64 @@ describe('SettingsMain', () => {
       scrollIntoView.mockRestore()
     }
   })
+
+  it('user jumps to a preset or row hit when searching Appearance, then that control receives focus and highlights', async () => {
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+
+    try {
+      const presetHit = searchSettings('tokyo night').deepHits.find(
+        (hit) => hit.id === 'appearance-presets'
+      )
+      expect(presetHit).toBeDefined()
+
+      const { rerender } = render(<SettingsMain page="appearance" target={presetHit} />)
+
+      await screen.findByRole('heading', { level: 1, name: 'Appearance' })
+      await waitFor(() => {
+        const presetsSection = document.querySelector(
+          '[data-settings-anchor="settings-appearance-presets"]'
+        )
+        expect(presetsSection).toHaveAttribute('data-anchor-highlight', 'true')
+        const focused = document.activeElement
+        expect(focused).toHaveAttribute('role', 'radio')
+        expect(presetsSection?.contains(focused)).toBe(true)
+      })
+
+      const widthHit = searchSettings('chat width').deepHits.find(
+        (hit) => hit.id === 'appearance-chat-width'
+      )
+      expect(widthHit).toBeDefined()
+
+      rerender(<SettingsMain page="appearance" target={widthHit} />)
+
+      await waitFor(() => {
+        const widthGroup = screen.getByRole('group', { name: 'Chat width' })
+        const activeButton = widthGroup.querySelector<HTMLElement>('[aria-pressed="true"]')
+        expect(activeButton).not.toBeNull()
+        expect(activeButton).toHaveFocus()
+        expect(widthGroup.closest('.settings-row')).toHaveAttribute('data-row-highlight', 'true')
+      })
+    } finally {
+      scrollIntoView.mockRestore()
+    }
+  })
+
+  it('user presses Escape when provider search is empty, then focus returns to Search and enabled state stays announced', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    const ollamaButton = await screen.findByRole('button', { name: 'Ollama' })
+    expect(ollamaButton).toHaveAttribute('aria-description', 'Enabled')
+
+    await user.click(screen.getByRole('button', { name: 'Search providers' }))
+    const searchBox = screen.getByRole('searchbox', { name: 'Search providers' })
+    expect(searchBox).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('searchbox', { name: 'Search providers' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Search providers' })).toHaveFocus()
+  })
 })

@@ -1,217 +1,91 @@
-/* Extend row targets halfway into the shared gap while keeping mixed content spaced. */
+/* Density-responsive row rhythm (comfortable > calm > compact) with flush hover bands. */
+.settings-rows {
+  --settings-row-py: 0.875rem;
+  gap: calc(var(--settings-row-py) * 2);
+  padding-block: var(--settings-row-py);
+}
+
+[data-density="calm"] .settings-rows {
+  --settings-row-py: 0.75rem;
+}
+
+[data-density="compact"] .settings-rows {
+  --settings-row-py: 0.625rem;
+}
+
+[data-density="comfortable"] .settings-rows {
+  --settings-row-py: 0.875rem;
+}
+
+.settings-rows:has(
+  > :is([data-slot="settings-advanced-footer"], [data-slot="settings-card-alert"]):first-child
+) {
+  padding-block-start: 0;
+}
+
+.settings-rows:has(
+  > :is(
+      [data-slot="settings-advanced-footer"],
+      [data-slot="settings-card-alert"],
+      [data-slot="settings-card-footer"]
+    ):last-child
+) {
+  padding-block-end: 0;
+}
+
+/* Extend row targets flush to card edges and dividers while keeping mixed content spaced. */
 .settings-rows > .settings-row {
-  margin-block: -0.625rem;
-  padding-block: 0.625rem;
+  margin-block: calc(var(--settings-row-py) * -1);
+  padding-block: var(--settings-row-py);
 }
 
 .settings-rows > .settings-row + .settings-row {
   border-block-start: 1px solid var(--border-hairline);
 }
 
+.settings-rows
+  > .settings-row
+  + :is(
+    [data-slot="settings-advanced-footer"],
+    [data-slot="settings-card-alert"],
+    [data-slot="settings-card-footer"]
+  ) {
+  margin-block-start: calc(var(--settings-row-py) * -1);
+}
+
+.settings-rows > [data-slot="settings-card-alert"]:has(+ .settings-row) {
+  margin-block-end: calc(var(--settings-row-py) * -1);
+}
+
+.settings-row {
+  transition: background-color 150ms var(--ll-ease-out);
+}
+
+.settings-row[data-interactive="true"] {
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-row[data-interactive="true"]:hover {
+    background-color: color-mix(in oklab, var(--surface-hover) 60%, transparent);
+  }
+}
+
+.settings-row[data-interactive="true"]:has(:focus-visible) {
+  background-color: color-mix(in oklab, var(--surface-hover) 60%, transparent);
+}
+
 .settings-row:has(:disabled):not(:has(:enabled)) {
   cursor: default;
-  background: transparent;
+  background-color: transparent;
 }
 
-/* Settings-specific range slider and legacy native numeric stepper styles (used by model-dialog.tsx).
-   Shared SegmentedControl and NumberField/NumberInput styles live in @mico/ui/styles/controls.css. */
-
-.settings-number {
-  display: inline-flex;
-  height: 2rem;
-  min-width: 0;
-  max-width: 100%;
-  flex-shrink: 0;
-  align-items: stretch;
-  overflow: hidden;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-hairline);
-  transition:
-    border-color 150ms var(--ll-ease-out),
-    box-shadow 150ms var(--ll-ease-out),
-    background-color 150ms var(--ll-ease-out);
+.settings-row[data-row-highlight="true"] {
+  background-color: var(--brand-surface);
 }
 
-.dark .settings-number {
-  background: color-mix(in srgb, var(--surface-primary) 72%, var(--surface-tertiary));
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .settings-number:not([data-disabled="true"]):not([data-invalid="true"]):not(:focus-within):hover {
-    border-color: var(--border-strong);
-  }
-}
-
-.settings-number:has(.settings-number__input:focus-visible) {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 26%, transparent);
-}
-
-.settings-number[data-invalid="true"] {
-  border-color: var(--destructive);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 20%, transparent);
-}
-
-.dark .settings-number[data-invalid="true"] {
-  border-color: color-mix(in srgb, var(--destructive) 75%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 36%, transparent);
-}
-
-.settings-number[data-disabled="true"] {
-  cursor: not-allowed;
-  background: var(--surface-well);
-  opacity: 0.55;
-  box-shadow: none;
-}
-
-.settings-number__step {
-  display: inline-flex;
-  width: 1.75rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: color-mix(in srgb, var(--surface-well) 68%, transparent);
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-  outline: none;
-  transition:
-    background-color 140ms var(--ll-ease-out),
-    color 140ms var(--ll-ease-out),
-    opacity 140ms var(--ll-ease-out);
-}
-
-.settings-number__step--dec {
-  border-right: 1px solid var(--border-hairline);
-}
-
-.settings-number__step--inc {
-  border-left: 1px solid var(--border-hairline);
-}
-
-.settings-number__step svg {
-  width: 0.75rem;
-  height: 0.75rem;
-  transition: transform 120ms var(--ll-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .settings-number__step:not(:disabled):hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-}
-
-.settings-number__step:not(:disabled):active {
-  background: var(--surface-active);
-  color: var(--text-primary);
-}
-
-.settings-number__step:not(:disabled):active svg {
-  transform: scale(0.84);
-}
-
-.settings-number__step:disabled {
-  cursor: not-allowed;
-  opacity: 0.34;
-}
-
-.settings-number__field {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0 0.5rem;
-  cursor: text;
-}
-
-.settings-number[data-disabled="true"] .settings-number__field {
-  cursor: not-allowed;
-}
-
-.settings-number__input {
-  width: 100%;
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: var(--text-primary);
-  font-size: var(--type-caption, 0.75rem);
-  font-weight: 500;
-  line-height: 1.25;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  outline: none;
-}
-
-.settings-number__input::placeholder {
-  color: var(--text-tertiary);
-  font-weight: 400;
-}
-
-.settings-number__input:disabled {
-  cursor: not-allowed;
-}
-
-.settings-number__unit {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-  font-size: var(--type-micro, 0.6875rem);
-  font-weight: 400;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.settings-number__clear {
-  display: inline-flex;
-  width: 1.125rem;
-  height: 1.125rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  outline: none;
-  transition:
-    background-color 140ms var(--ll-ease-out),
-    color 140ms var(--ll-ease-out),
-    transform 120ms var(--ll-ease-out);
-}
-
-.settings-number__clear svg {
-  width: 0.6875rem;
-  height: 0.6875rem;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .settings-number__clear:not(:disabled):hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-}
-
-.settings-number__clear:not(:disabled):active {
-  background: var(--surface-active);
-  transform: scale(0.9);
-}
-
-.settings-number__clear:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -1px;
-}
-
-/* Strip native spin arrows on standalone numeric dialog fields (e.g. model limits). */
+/* Strip native spin arrows on standalone numeric dialog fields (e.g. model limits).
+   Shared SegmentedControl and NumberField/NumberInput (.ui-number*) styles live in @mico/ui/styles/controls.css. */
 .settings-number-bare::-webkit-inner-spin-button,
 .settings-number-bare::-webkit-outer-spin-button {
   -webkit-appearance: none;
@@ -290,19 +164,42 @@
     0 0 0 4px var(--ring);
 }
 
+@media (forced-colors: active) {
+  .settings-range::-webkit-slider-runnable-track {
+    border: 1px solid ButtonBorder;
+    background: Canvas;
+  }
+
+  .settings-range::-webkit-slider-thumb {
+    border-color: ButtonText;
+    background: ButtonFace;
+  }
+
+  .settings-range:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .settings-number,
-  .settings-number__step,
-  .settings-number__step svg,
-  .settings-number__clear,
+  .settings-row,
   .settings-range::-webkit-slider-thumb {
     transition: none;
   }
 
-  .settings-number__step:not(:disabled):active svg,
-  .settings-number__clear:not(:disabled):active,
   .settings-range:not(:disabled):hover::-webkit-slider-thumb,
   .settings-range:not(:disabled):active::-webkit-slider-thumb {
     transform: none;
   }
+}
+
+[data-motion="reduced"] .settings-row,
+[data-motion="reduced"] .settings-range::-webkit-slider-thumb {
+  transition: none;
+}
+
+[data-motion="reduced"] .settings-range:not(:disabled):hover::-webkit-slider-thumb,
+[data-motion="reduced"] .settings-range:not(:disabled):active::-webkit-slider-thumb {
+  transform: none;
 }

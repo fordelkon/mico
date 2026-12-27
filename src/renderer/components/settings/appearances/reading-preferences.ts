@@ -3,7 +3,7 @@ import type { LegacyPreferencesMigration } from '@shared/ipc/schemas/preferences
 import * as React from 'react'
 import './reading-preferences.css'
 
-const INTERFACE_FONTS = ['default', 'system', 'noto'] as const
+const INTERFACE_FONTS = ['default', 'noto'] as const
 const CODE_FONTS = ['jetbrains', 'system', 'menlo', 'consolas'] as const
 const REPLY_FONTS = ['serif', 'sans'] as const
 const LINE_HEIGHTS = ['compact', 'normal', 'loose'] as const
@@ -138,11 +138,16 @@ function parseJsonObject(rawText: string): JsonObject | null {
   }
 }
 
+function parseInterfaceFontLenient(value: JsonValue | undefined): InterfaceFont {
+  // Legacy 'system' mapped to the exact same system stack as 'default'.
+  if (value === 'system') return 'default'
+  return parseEnumValue(value, INTERFACE_FONTS) ?? defaultReading.interfaceFont
+}
+
 function parseReadingPreferencesLenient(raw: JsonObject | null): ReadingPreferences {
   if (!raw) return { ...defaultPreferences }
   return {
-    interfaceFont:
-      parseEnumValue(raw.interfaceFont, INTERFACE_FONTS) ?? defaultReading.interfaceFont,
+    interfaceFont: parseInterfaceFontLenient(raw.interfaceFont),
     codeFont: parseEnumValue(raw.codeFont, CODE_FONTS) ?? defaultReading.codeFont,
     replyFont: parseEnumValue(raw.replyFont, REPLY_FONTS) ?? defaultReading.replyFont,
     fontSize: parseFontSize(raw.fontSize) ?? defaultReading.fontSize,
@@ -329,15 +334,13 @@ function stripLegacyReadingHostKeys(): void {
 
 const readingInterfaceFonts = {
   default: '',
-  system:
-    '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
   noto: '"Noto Sans SC", system-ui, sans-serif'
 } as const
 const readingCodeFonts = {
   jetbrains: '',
-  system: 'ui-monospace, monospace',
-  menlo: 'Menlo, ui-monospace, monospace',
-  consolas: 'Consolas, ui-monospace, monospace'
+  system: 'ui-monospace, "PingFang SC", "Noto Sans SC", monospace',
+  menlo: 'Menlo, ui-monospace, "PingFang SC", "Noto Sans SC", monospace',
+  consolas: 'Consolas, ui-monospace, "PingFang SC", "Noto Sans SC", monospace'
 } as const
 const readingWidths = { narrow: '38rem', standard: '48rem', wide: '64rem', full: '100%' } as const
 const readingProseMeasures = {

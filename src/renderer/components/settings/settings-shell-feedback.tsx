@@ -64,7 +64,7 @@ function SettingsHelpTip({
         <TooltipTrigger asChild>
           <button
             className={joinClasses(
-              'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
+              'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-secondary transition-[transform,scale,background-color,color] duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:scale-[0.97] active:bg-surface-active focus-visible:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:active:scale-100',
               className
             )}
             type="button"
@@ -136,6 +136,14 @@ type SettingsPageSkeletonProps = {
   className?: string
 }
 
+type SettingsSkeletonHeaderStyle = React.CSSProperties & {
+  '--settings-shell-half-max': string
+}
+
+const SKELETON_HEADER_STYLE: SettingsSkeletonHeaderStyle = {
+  '--settings-shell-half-max': '24rem'
+}
+
 function SettingsPageSkeleton({
   label = 'Loading settings',
   sections = 2,
@@ -154,12 +162,13 @@ function SettingsPageSkeleton({
       <header
         aria-hidden="true"
         className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4"
+        style={SKELETON_HEADER_STYLE}
       >
-        <div className="mx-auto flex w-full max-w-3xl items-center">
+        <div className="mx-auto flex w-full max-w-3xl items-center" data-settings-shell-inner="">
           <Skeleton className="h-6 w-36 rounded-md" />
         </div>
       </header>
-      <Separator className="opacity-50" variant="pencil" />
+      <Separator variant="pencil" />
       <div aria-hidden="true" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
           {Array.from({ length: sections }, (_, index) => (
@@ -234,11 +243,11 @@ const cardAlertToneClasses = {
   default:
     'bg-surface-well text-text-secondary [&>[data-slot=card-alert-icon]]:text-text-secondary',
   destructive:
-    'bg-danger-surface/65 text-destructive [&>[data-slot=card-alert-icon]]:text-destructive',
+    'bg-danger-surface text-destructive [&>[data-slot=card-alert-icon]]:text-destructive',
   info: 'bg-surface-well text-text-secondary [&>[data-slot=card-alert-icon]]:text-ll-ink-you',
   note: 'bg-surface-well text-text-secondary [&>[data-slot=card-alert-icon]]:text-text-secondary',
-  success: 'bg-success-surface/65 text-success [&>[data-slot=card-alert-icon]]:text-success',
-  warning: 'bg-warning-surface/65 text-warning [&>[data-slot=card-alert-icon]]:text-warning'
+  success: 'bg-success-surface text-success [&>[data-slot=card-alert-icon]]:text-success',
+  warning: 'bg-warning-surface text-warning [&>[data-slot=card-alert-icon]]:text-warning'
 } as const satisfies Record<SettingsAlertVariant, string>
 
 type SettingsCardAlertProps = SettingsAlertProps & {

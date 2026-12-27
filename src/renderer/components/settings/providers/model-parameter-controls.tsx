@@ -50,13 +50,13 @@ function NumericStepperField({
 
   return (
     <div
-      className="settings-number w-full"
+      className="ui-number w-full"
       data-disabled={disabled ? 'true' : undefined}
-      data-slot="settings-number"
+      data-slot="ui-number"
     >
       <button
         aria-label={`Decrease ${actionNoun}`}
-        className="settings-number__step settings-number__step--dec"
+        className="ui-number__step ui-number__step--dec"
         disabled={decDisabled}
         onClick={() => adjust(-step)}
         tabIndex={-1}
@@ -64,11 +64,11 @@ function NumericStepperField({
       >
         <MinusIcon aria-hidden="true" strokeWidth={2} />
       </button>
-      <div className="settings-number__field">
+      <div className="ui-number__field">
         {trimmed && !disabled ? (
           <button
             aria-label={`Clear ${actionNoun}`}
-            className="settings-number__clear"
+            className="ui-number__clear"
             onClick={() => onChange('')}
             title={`Reset ${label} to Auto`}
             type="button"
@@ -77,7 +77,7 @@ function NumericStepperField({
           </button>
         ) : null}
         <input
-          className="settings-number__input settings-number-bare"
+          className="ui-number__input settings-number-bare"
           disabled={disabled}
           id={id}
           max={max}
@@ -87,11 +87,11 @@ function NumericStepperField({
           type="number"
           value={value}
         />
-        {unit && trimmed ? <span className="settings-number__unit">{unit}</span> : null}
+        {unit && trimmed ? <span className="ui-number__unit">{unit}</span> : null}
       </div>
       <button
         aria-label={`Increase ${actionNoun}`}
-        className="settings-number__step settings-number__step--inc"
+        className="ui-number__step ui-number__step--inc"
         disabled={incDisabled}
         onClick={() => adjust(step)}
         tabIndex={-1}

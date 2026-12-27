@@ -40,6 +40,28 @@ type SettingsPageShellProps = {
   children: React.ReactNode
 }
 
+type SettingsHeaderStyle = React.CSSProperties & {
+  '--settings-shell-half-max': string
+}
+
+function resolveShellHalfMax(maxWidthClassName: string): string {
+  for (const token of maxWidthClassName.split(/\s+/)) {
+    switch (token) {
+      case 'max-w-2xl':
+        return '21rem'
+      case 'max-w-3xl':
+        return '24rem'
+      case 'max-w-4xl':
+        return '28rem'
+      case 'max-w-5xl':
+        return '32rem'
+      case 'max-w-6xl':
+        return '36rem'
+    }
+  }
+  return '24rem'
+}
+
 function SettingsPageShell({
   title,
   description,
@@ -49,14 +71,23 @@ function SettingsPageShell({
   contentClassName,
   children
 }: SettingsPageShellProps): React.JSX.Element {
+  const headerStyle: SettingsHeaderStyle | undefined =
+    layout === 'scroll'
+      ? { '--settings-shell-half-max': resolveShellHalfMax(maxWidthClassName) }
+      : undefined
+
   return (
     <div className="paper-canvas flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4">
+      <header
+        className="workspace-header-safe shrink-0 px-6 py-3 sm:px-8 sm:py-4"
+        style={headerStyle}
+      >
         <div
           className={joinClasses(
             'flex flex-wrap items-center justify-between gap-x-6 gap-y-2',
             layout === 'scroll' && joinClasses('mx-auto w-full', maxWidthClassName)
           )}
+          data-settings-shell-inner={layout === 'scroll' ? '' : undefined}
         >
           <div className="min-w-0 flex-[1_1_16rem] wrap-anywhere">
             <h1 className="font-serif text-[1.375rem] leading-tight font-semibold tracking-heading text-text-primary">
@@ -73,7 +104,7 @@ function SettingsPageShell({
           ) : null}
         </div>
       </header>
-      <Separator className="opacity-50" variant="pencil" />
+      <Separator variant="pencil" />
       {layout === 'split' ? (
         <div
           className={joinClasses('flex min-h-0 flex-1 flex-col overflow-hidden', contentClassName)}
@@ -144,9 +175,9 @@ function SettingsSectionCard({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabel ? undefined : resolvedHeadingId}
       className={joinClasses(
-        'group/anchor flex flex-col gap-3 rounded-xl transition-shadow duration-300 ease-ll-out motion-reduce:transition-none',
+        'group/anchor flex flex-col gap-3 rounded-xl transition-shadow duration-300 ease-ll-out focus:outline-none motion-reduce:transition-none',
         surface === 'plain' &&
-          'data-[anchor-highlight=true]:ring-2 data-[anchor-highlight=true]:ring-brand/60 data-[anchor-highlight=true]:ring-offset-4 data-[anchor-highlight=true]:ring-offset-background',
+          'data-[anchor-highlight=true]:ring-2 data-[anchor-highlight=true]:ring-brand/60 data-[anchor-highlight=true]:ring-offset-6 data-[anchor-highlight=true]:ring-offset-background',
         className
       )}
       data-settings-anchor={anchorId}
@@ -221,19 +252,28 @@ function SettingsDetails({
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <details className="group/details min-w-0">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-1.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
-        <ChevronRightIcon
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-open/details:rotate-90 group-hover/details:text-text-secondary motion-reduce:transition-none"
-        />
-        {title}
-        {summary ? (
-          <span className="ml-auto truncate text-xs font-normal text-text-tertiary">{summary}</span>
-        ) : null}
-      </summary>
-      <div className="pt-2">{children}</div>
-    </details>
+    <Collapsible className="group/details min-w-0">
+      <CollapsibleTrigger asChild>
+        <button
+          className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-[13px] font-medium text-text-secondary transition-colors duration-150 ease-ll-out hover:bg-surface-hover hover:text-text-primary active:bg-surface-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+          type="button"
+        >
+          <ChevronRightIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-180 ease-ll-out group-data-[state=open]/details:rotate-90 group-hover/details:text-text-secondary motion-reduce:transition-none"
+          />
+          <span>{title}</span>
+          {summary ? (
+            <span className="ml-auto truncate text-xs font-normal text-text-tertiary tabular-nums">
+              {summary}
+            </span>
+          ) : null}
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2" ink={false}>
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

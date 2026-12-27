@@ -39,7 +39,7 @@ function CodeThemeMenu({
         <Button
           aria-label={id || labelledBy ? undefined : `${appearance} code theme`}
           aria-labelledby={labelledBy}
-          className="group/code-theme h-9 min-w-36 justify-between rounded-lg border-border-subtle bg-surface-primary px-2.5 text-[13px] hover:bg-surface-hover"
+          className="group/code-theme min-w-36 justify-between"
           id={id}
           ink={false}
           type="button"
@@ -48,7 +48,7 @@ function CodeThemeMenu({
           <span className="truncate">{getCodeThemeLabel(value)}</span>
           <ChevronDownIcon
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-ll-out group-data-[state=open]/code-theme:rotate-180 motion-reduce:transition-none"
+            className="shrink-0 transition-transform duration-150 ease-ui-out group-data-[state=open]/code-theme:rotate-180 motion-reduce:transition-none"
           />
         </Button>
       }
