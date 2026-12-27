@@ -11,6 +11,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { Workspaces } from './index'
+import { probeGitWorkspace } from './inspector/git-runner'
 import {
   getWorkspaceGitChanges,
   getWorkspaceGitFileDiff,
@@ -237,6 +238,29 @@ describe('workspace-inspector', () => {
       isBinary: false,
       redactedSecretsCount: 0
     })
+  })
+
+  it('user opens Changes when Git metadata is invalid, then the failure is distinct from a non-repository and hides raw paths', async () => {
+    const root = await createTempDir()
+    await writeFile(join(root, '.git'), 'invalid metadata')
+    await writeFile(join(root, 'draft.txt'), 'draft')
+    for (const request of [
+      () => getWorkspaceGitChanges(root),
+      () => getWorkspaceGitFileDiff(root, 'draft.txt')
+    ]) {
+      await expect(request()).rejects.toThrow(
+        /^Git could not inspect this workspace\. Check the repository and retry\.$/
+      )
+    }
+  })
+
+  it('user opens several diffs when a probe is pending, then only concurrent requests share the result', async () => {
+    const root = await createTempDir()
+    const first = probeGitWorkspace(root)
+    expect(probeGitWorkspace(root)).toBe(first)
+    expect(await first).toBeNull()
+    await initGitRepo(root)
+    expect(await probeGitWorkspace(root)).toEqual({ prefix: '', branch: null, hasHead: false })
   })
 
   it('user inspects a git repo when files change across states, then status and unified diffs match', async () => {

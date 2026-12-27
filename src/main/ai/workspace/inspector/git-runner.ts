@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { gitFailure } from './git-errors'
 
 const GIT_TIMEOUT_MS = 5_000
 const MAX_GIT_EXEC_BUFFER_BYTES = 4 * 1024 * 1024
@@ -51,9 +52,15 @@ export function execGit(args: readonly string[], realRoot: string): Promise<stri
         windowsHide: true,
         encoding: 'utf8'
       },
-      (error, stdout) => {
-        if (error) rejectPromise(error)
-        else resolvePromise(stdout)
+      (error, stdout, stderr) => {
+        if (!error) return resolvePromise(stdout)
+        if (args[0] === 'rev-parse' && !error.killed) {
+          // --verify --quiet exits 1 for an unborn HEAD after writing the other fields.
+          if (error.code === 1 && !stderr.trim()) return resolvePromise(stdout + '\n')
+          if (error.code === 128 && /^fatal: not a git repository \(or any /i.test(stderr))
+            return resolvePromise('')
+        }
+        rejectPromise(gitFailure(error.code, stderr, error.killed))
       }
     )
   })
@@ -78,12 +85,13 @@ export function spawnGitBounded(
     let collectedBytes = 0
     let truncated = false
     let settled = false
+    let stderr = ''
 
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
       child.kill('SIGKILL')
-      rejectPromise(new Error(`Git command timed out after ${GIT_TIMEOUT_MS}ms.`))
+      rejectPromise(gitFailure('ETIMEDOUT', ''))
     }, GIT_TIMEOUT_MS)
 
     const finish = (error: Error | null, result?: BoundedGitResult): void => {
@@ -111,19 +119,20 @@ export function spawnGitBounded(
       collectedBytes += chunk.length
     })
 
-    child.stderr.on('data', () => {
-      // Drain stderr so git never stalls on a full pipe.
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.subarray(0, 4096 - stderr.length).toString('utf8')
     })
 
-    child.on('error', (error) => {
+    child.on('error', (error: NodeJS.ErrnoException) => {
       if (truncated) {
         finish(null, { buffer: Buffer.concat(chunks), truncated: true, exitCode: null })
       } else {
-        finish(error)
+        finish(gitFailure(error.code, stderr))
       }
     })
 
     child.on('close', (code) => {
+      if (!truncated && code !== 0) return finish(gitFailure(code, stderr))
       finish(null, {
         buffer: chunks.length === 1 ? chunks[0] : Buffer.concat(chunks),
         truncated,
@@ -133,20 +142,37 @@ export function spawnGitBounded(
   })
 }
 
-export async function isInsideGitWorkTree(realRoot: string): Promise<boolean> {
-  try {
-    const stdout = await execGit(['rev-parse', '--is-inside-work-tree'], realRoot)
-    return stdout.trim() === 'true'
-  } catch {
-    return false
-  }
-}
+type GitWorkspace = { prefix: string; branch: string | null; hasHead: boolean }
+const pendingProbes = new Map<string, Promise<GitWorkspace | null>>()
 
-export async function hasGitHead(realRoot: string): Promise<boolean> {
-  try {
-    await execGit(['rev-parse', '--verify', '--quiet', 'HEAD'], realRoot)
-    return true
-  } catch {
-    return false
-  }
+// Share only concurrent lookups. A refresh must see a new branch or a new repository.
+export function probeGitWorkspace(realRoot: string): Promise<GitWorkspace | null> {
+  const pending = pendingProbes.get(realRoot)
+  if (pending) return pending
+  const probe = execGit(
+    [
+      'rev-parse',
+      '--is-inside-work-tree',
+      '--show-prefix',
+      '--abbrev-ref',
+      '--verify',
+      '--quiet',
+      'HEAD'
+    ],
+    realRoot
+  )
+    .then((stdout) => {
+      if (!stdout || stdout.startsWith('false\n')) return null
+      const fields = stdout.replace(/\n$/, '').split('\n')
+      if (fields.shift() !== 'true' || fields.length < 2) throw gitFailure(undefined, '')
+      const head = fields.pop()
+      return {
+        prefix: fields.join('\n'),
+        branch: head && head !== 'HEAD' ? head : null,
+        hasHead: Boolean(head)
+      }
+    })
+    .finally(() => pendingProbes.delete(realRoot))
+  pendingProbes.set(realRoot, probe)
+  return probe
 }

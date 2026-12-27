@@ -10,6 +10,7 @@ type GitChangesState =
   | {
       readonly projectId: string
       readonly status: 'ready'
+      readonly requestId: number
       readonly data: WorkspaceGitChanges
       readonly isRefreshing: boolean
     }
@@ -20,12 +21,15 @@ type InFlightGitChanges = {
   readonly promise: Promise<WorkspaceGitChanges>
 }
 
+type CachedDiff = GitDiffEntryState & { readonly stats?: DiffLineCounts }
+
 type ScopedPathSet = {
   readonly projectId: string | null
   readonly paths: ReadonlySet<string>
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+const MAX_PARALLEL_DIFFS = 4
 const IDLE_GIT_STATE: GitChangesState = { projectId: null, status: 'idle' }
 
 function useGitChanges({
@@ -43,16 +47,16 @@ function useGitChanges({
     projectId: null,
     paths: new Set()
   })
-  const [gitDiffCache, setGitDiffCache] = React.useState<ReadonlyMap<string, GitDiffEntryState>>(
+  const [gitDiffCache, setGitDiffCache] = React.useState<ReadonlyMap<string, CachedDiff>>(
     () => new Map()
   )
-  const [diffRetryNonce, setDiffRetryNonce] = React.useState(0)
+  const [diffRevision, wakeDiffQueue] = React.useReducer((value: number) => value + 1, 0)
 
   const gitRequestIdRef = React.useRef(0)
   const inFlightGitRef = React.useRef<InFlightGitChanges | null>(null)
   const prevRespondingRef = React.useRef(isResponding)
   const startedDiffKeysRef = React.useRef<Set<string>>(new Set())
-  const activeDiffEpochRef = React.useRef('')
+  const runningDiffsRef = React.useRef(0)
   const isMountedRef = React.useRef(true)
 
   const activeGitState: GitChangesState =
@@ -74,11 +78,6 @@ function useGitChanges({
       isMountedRef.current = false
     }
   }, [])
-
-  React.useEffect(() => {
-    activeDiffEpochRef.current = diffEpoch
-    startedDiffKeysRef.current.clear()
-  }, [diffEpoch])
 
   React.useEffect(() => {
     const wasResponding = prevRespondingRef.current
@@ -134,7 +133,9 @@ function useGitChanges({
     void requestPromise.then(
       (result) => {
         if (cancelled || requestId !== gitRequestIdRef.current) return
-        setGitState({ projectId, status: 'ready', data: result, isRefreshing: false })
+        startedDiffKeysRef.current.clear()
+        setGitDiffCache(new Map())
+        setGitState({ projectId, requestId, status: 'ready', data: result, isRefreshing: false })
       },
       (error) => {
         if (cancelled || requestId !== gitRequestIdRef.current) return
@@ -152,61 +153,59 @@ function useGitChanges({
   }, [active, gitRefreshNonce, projectId])
 
   React.useEffect(() => {
-    if (!active || !projectId || expandedGitPaths.size === 0) return
+    if (
+      !active ||
+      !projectId ||
+      expandedGitPaths.size === 0 ||
+      activeGitState.status !== 'ready' ||
+      activeGitState.requestId !== gitRequestIdRef.current
+    )
+      return
 
     const gitFileDiffApi = getDesktopApi()?.workspaces?.gitFileDiff
-    const epochAtStart = diffEpoch
+    const requestId = activeGitState.requestId
 
-    for (const filePath of expandedGitPaths) {
-      const cacheKey = `${epochAtStart}:${filePath}`
+    // Rebuild pending work from visible paths. Refreshes and collapsed rows must
+    // not enqueue obsolete files, and already running requests still occupy slots.
+    for (const { path } of activeGitState.data.files) {
+      if (runningDiffsRef.current >= MAX_PARALLEL_DIFFS) break
+      if (!expandedGitPaths.has(path)) continue
+      const cacheKey = `${diffEpoch}:${path}`
       if (startedDiffKeysRef.current.has(cacheKey)) continue
       startedDiffKeysRef.current.add(cacheKey)
+      runningDiffsRef.current++
 
+      const finish = (entry: GitDiffEntryState) => {
+        runningDiffsRef.current--
+        if (!isMountedRef.current) return
+        if (requestId === gitRequestIdRef.current) {
+          const cached =
+            entry.status === 'ready' && !entry.data.isBinary
+              ? { ...entry, stats: countDiffTextStats(entry.data.diff) }
+              : entry
+          setGitDiffCache((prev) => new Map(prev).set(cacheKey, cached))
+        }
+        wakeDiffQueue()
+      }
       if (!gitFileDiffApi) {
-        queueMicrotask(() => {
-          if (!isMountedRef.current || activeDiffEpochRef.current !== epochAtStart) return
-          setGitDiffCache((prev) => {
-            const next = new Map(prev)
-            next.set(cacheKey, { status: 'error', message: 'Git diff preview is unavailable.' })
-            return next
-          })
-        })
+        queueMicrotask(() =>
+          finish({ status: 'error', message: 'Git diff preview is unavailable.' })
+        )
         continue
       }
-
-      queueMicrotask(() => {
-        if (!isMountedRef.current || activeDiffEpochRef.current !== epochAtStart) return
-        setGitDiffCache((prev) => {
-          const next = new Map(prev)
-          next.set(cacheKey, { status: 'loading' })
-          return next
-        })
-      })
-
-      void gitFileDiffApi({ projectId, relativePath: filePath }).then(
-        (diff) => {
-          if (!isMountedRef.current || activeDiffEpochRef.current !== epochAtStart) return
-          setGitDiffCache((prev) => {
-            const next = new Map(prev)
-            next.set(cacheKey, { status: 'ready', data: diff })
-            return next
+      void gitFileDiffApi({ projectId, relativePath: path }).then(
+        (data) => finish({ status: 'ready', data }),
+        (error) =>
+          finish({
+            status: 'error',
+            message:
+              error instanceof Error && error.message.trim()
+                ? error.message
+                : 'Could not load file diff.'
           })
-        },
-        (error) => {
-          if (!isMountedRef.current || activeDiffEpochRef.current !== epochAtStart) return
-          const message =
-            error instanceof Error && error.message.trim()
-              ? error.message
-              : 'Could not load file diff.'
-          setGitDiffCache((prev) => {
-            const next = new Map(prev)
-            next.set(cacheKey, { status: 'error', message })
-            return next
-          })
-        }
       )
     }
-  }, [active, diffEpoch, diffRetryNonce, expandedGitPaths, projectId])
+  }, [active, activeGitState, diffEpoch, diffRevision, expandedGitPaths, projectId])
 
   const handleToggleGitFile = React.useCallback(
     (path: string): void => {
@@ -230,8 +229,10 @@ function useGitChanges({
 
   const handleRetryGitDiff = React.useCallback(
     (filePath: string): void => {
-      startedDiffKeysRef.current.delete(`${diffEpoch}:${filePath}`)
-      setDiffRetryNonce((prev) => prev + 1)
+      const key = `${diffEpoch}:${filePath}`
+      startedDiffKeysRef.current.delete(key)
+      setGitDiffCache((prev) => new Map(prev).set(key, { status: 'loading' }))
+      wakeDiffQueue()
     },
     [diffEpoch]
   )
@@ -256,9 +257,7 @@ function useGitChanges({
     const map = new Map<string, DiffLineCounts>()
     for (const file of gitFiles) {
       const entry = gitDiffCache.get(`${diffEpoch}:${file.path}`)
-      if (entry?.status === 'ready' && !entry.data.isBinary) {
-        map.set(file.path, countDiffTextStats(entry.data.diff))
-      }
+      if (entry?.stats) map.set(file.path, entry.stats)
     }
     return map
   }, [diffEpoch, gitDiffCache, gitFiles])

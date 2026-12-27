@@ -3,7 +3,7 @@ import { redactSecrets } from '@mico/coding-agent'
 import type { WorkspaceGitFileDiff } from '@shared/ipc/schemas/workspace-inspector'
 
 import { readWorkspaceFilePreview } from './file-tree'
-import { execGit, hasGitHead, isInsideGitWorkTree, spawnGitBounded } from './git-runner'
+import { execGit, probeGitWorkspace, spawnGitBounded } from './git-runner'
 import { decodeUtf8Clean, resolveContainedPath } from './path-containment'
 
 export const MAX_DIFF_BYTES = 128 * 1024
@@ -54,16 +54,11 @@ function formatSyntheticUntrackedDiff(
 }
 
 async function isFileUntracked(realRoot: string, relativePath: string): Promise<boolean> {
-  try {
-    const statusStdout = await execGit(
-      ['status', '--porcelain=v1', '-z', '-uall', '--', relativePath],
-      realRoot
-    )
-    const tokens = statusStdout.split('\0')
-    return tokens.some((record) => record.startsWith('?? '))
-  } catch {
-    return false
-  }
+  const statusStdout = await execGit(
+    ['status', '--porcelain=v1', '-z', '-uall', '--', relativePath],
+    realRoot
+  )
+  return statusStdout.split('\0').some((record) => record.startsWith('?? '))
 }
 
 /**
@@ -73,8 +68,21 @@ export async function getWorkspaceGitFileDiff(
   rootPath: string,
   relativePath: string
 ): Promise<WorkspaceGitFileDiff> {
+  try {
+    return await readGitDiff(rootPath, relativePath)
+  } catch (error) {
+    // Native filesystem failures include absolute paths, unlike our validation errors.
+    if (error instanceof Error && 'code' in error) {
+      throw new Error('Cannot read the changed file. Check the file location and permissions.')
+    }
+    throw error
+  }
+}
+
+async function readGitDiff(rootPath: string, relativePath: string): Promise<WorkspaceGitFileDiff> {
   const contained = await resolveContainedPath(rootPath, relativePath, { allowMissing: true })
-  if (!(await isInsideGitWorkTree(contained.realRoot))) {
+  const workspace = await probeGitWorkspace(contained.realRoot)
+  if (!workspace) {
     return {
       path: contained.relativePath,
       diff: '',
@@ -87,7 +95,7 @@ export async function getWorkspaceGitFileDiff(
   let diffBuffer: Buffer
   let truncated: boolean
 
-  if (await hasGitHead(contained.realRoot)) {
+  if (workspace.hasHead) {
     const headDiff = await spawnGitBounded(
       ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--', contained.relativePath],
       contained.realRoot,

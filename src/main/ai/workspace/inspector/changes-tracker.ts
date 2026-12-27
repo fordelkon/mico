@@ -6,7 +6,7 @@ import type {
   WorkspaceGitFileStatus
 } from '@shared/ipc/schemas/workspace-inspector'
 
-import { execGit, isInsideGitWorkTree } from './git-runner'
+import { execGit, probeGitWorkspace } from './git-runner'
 
 export const MAX_GIT_CHANGES = 200
 
@@ -54,20 +54,19 @@ function classifyGitStatus(x: string, y: string): ClassifiedGitStatus {
  * Inspects git branch and working tree status for `rootPath` using hardened read-only git flags.
  */
 export async function getWorkspaceGitChanges(rootPath: string): Promise<WorkspaceGitChangesResult> {
-  const realRoot = await realpath(rootPath)
-  if (!(await isInsideGitWorkTree(realRoot))) {
+  const realRoot = await realpath(rootPath).catch(() => {
+    throw new Error('Cannot open this workspace. Check the folder location and permissions.')
+  })
+  const workspace = await probeGitWorkspace(realRoot)
+  if (!workspace) {
     return { isGitRepo: false, branch: null, files: [], truncated: false }
   }
 
-  const [prefixResult, branchResult, statusStdout] = await Promise.all([
-    execGit(['rev-parse', '--show-prefix'], realRoot).catch(() => ''),
-    execGit(['rev-parse', '--abbrev-ref', 'HEAD'], realRoot).catch(() => ''),
-    execGit(['status', '--porcelain=v1', '-z', '-uall', '--', '.'], realRoot)
-  ])
-
-  const prefix = prefixResult.replace(/[\r\n]+$/, '')
-  const trimmedBranch = branchResult.trim()
-  const branch = trimmedBranch.length === 0 || trimmedBranch === 'HEAD' ? null : trimmedBranch
+  const { prefix, branch } = workspace
+  const statusStdout = await execGit(
+    ['status', '--porcelain=v1', '-z', '-uall', '--', '.'],
+    realRoot
+  )
 
   const tokens = statusStdout.split('\0')
   const files: WorkspaceGitChange[] = []

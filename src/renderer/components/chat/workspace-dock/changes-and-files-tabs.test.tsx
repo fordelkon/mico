@@ -453,6 +453,52 @@ describe('ChangesTab', () => {
     expect(secondToggle).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('user expands all Git diffs when many files changed, then work is bounded and a refresh drops stale requests', async () => {
+    const user = userEvent.setup()
+    const files: WorkspaceGitChanges['files'] = Array.from({ length: 12 }, (_, index) => ({
+      path: 'file' + index + '.ts',
+      status: 'modified',
+      staged: false,
+      unstaged: true
+    }))
+    const result = { projectId: 'proj-1', isGitRepo: true, branch: 'main', files, truncated: false }
+    const gitChanges = vi
+      .fn<NonNullable<WorkspacesApiStub['gitChanges']>>()
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce({ ...result, files: [files[11]] })
+    const requests: DeferredPromise<WorkspaceGitFileDiff>[] = []
+    const gitFileDiff = vi.fn<NonNullable<WorkspacesApiStub['gitFileDiff']>>(() => {
+      const request = createDeferred<WorkspaceGitFileDiff>()
+      requests.push(request)
+      return request.promise
+    })
+    const complete = async (index: number) => {
+      await act(async () => {
+        requests[index].resolve({
+          path: gitFileDiff.mock.calls[index][0].relativePath,
+          diff: '',
+          truncated: false,
+          isBinary: false,
+          redactedSecretsCount: 0
+        })
+      })
+    }
+    installWorkspacesApi({ gitChanges, gitFileDiff })
+    render(<ChangesTab messages={[]} projectId="proj-1" />)
+    await user.click(screen.getByRole('tab', { name: /^Git/ }))
+    await user.click(await screen.findByRole('button', { name: 'Expand all diffs' }))
+    expect(requests).toHaveLength(4)
+    await complete(0)
+    expect(requests).toHaveLength(5)
+    await user.click(screen.getByRole('button', { name: 'Refresh git changes' }))
+    await waitFor(() => expect(screen.queryByText('file0.ts')).not.toBeInTheDocument())
+    expect(requests).toHaveLength(5)
+    await complete(1)
+    expect(gitFileDiff).toHaveBeenLastCalledWith({ projectId: 'proj-1', relativePath: 'file11.ts' })
+    for (let index = 2; index < 6; index++) await complete(index)
+    expect(requests).toHaveLength(6)
+  })
+
   it('user opens git tab when workspace is unbound non-git or fails, then empty states and retry work', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<ChangesTab messages={[]} projectId={null} />)
