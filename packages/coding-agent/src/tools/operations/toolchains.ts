@@ -1,5 +1,5 @@
 import { discoverMacTools } from './macos-tools'
-import { contains, resolveMxcTools } from './mxc-tools'
+import { resolveMxcTools } from './mxc-tools'
 import { resolveDefaultDeniedHostReadPaths, resolveDeniedReadTargets } from './sandbox'
 import type { LocalBashOperationsOptions } from './types'
 
@@ -16,8 +16,7 @@ export async function discoverLocalToolchains(
     return tools.installations
   }
   if (process.platform === 'darwin') {
-    const tools = await discoverMacTools(process.env, undefined, options.macToolBins)
-    return tools.filter(({ bin }) => !denied.some((path) => contains(path, bin)))
+    return discoverMacTools(process.env, undefined, options.macToolBins, denied)
   }
   return []
 }

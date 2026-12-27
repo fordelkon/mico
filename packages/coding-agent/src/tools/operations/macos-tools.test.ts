@@ -1,4 +1,4 @@
-import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
@@ -14,6 +14,22 @@ async function install(root: string, binary: string) {
 }
 
 describe('macOS tool discovery', () => {
+  it('user updates a tool between commands when the inventory is warm, then permissions and executables are checked again', async () => {
+    const home = await realpath(await createTemporaryWorkspace('mico-mac-warm-'))
+    const cwd = join(home, 'work')
+    const version = join(home, '.nvm/versions/node/v24.0.0')
+    const bin = await install(version, 'node')
+    const env = { HOME: home, PATH: '' }
+    const path = async (denied: string[]) =>
+      (await macToolPath(env, cwd, [bin], denied)).split(delimiter)
+    expect(await path([])).toContain(bin)
+    expect(await path([version])).not.toContain(bin)
+    expect(await path([join(bin, 'node')])).not.toContain(bin)
+    expect((await macToolPath(env, version, [bin])).split(delimiter)).not.toContain(bin)
+    await unlink(join(bin, 'node'))
+    expect(await path([])).not.toContain(bin)
+  })
+
   it('user has several Node versions when the desktop has a minimal PATH, then the NVM default wins by numeric version', async () => {
     const home = await realpath(await createTemporaryWorkspace('mico-mac-node-'))
     const nvm = join(home, 'Custom NVM')

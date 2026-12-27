@@ -20,7 +20,13 @@ import { isMxcAvailable, runMxc } from './mxc'
 import { utf8CmdArgs } from './cmd'
 import { macToolPath } from './macos-tools'
 import { scrubbedParentEnv, waitForChildProcess } from './process'
-import { canonicalizePath, isValidTcpPort, resolveEffectiveNetworkPolicy } from './sandbox'
+import {
+  canonicalizePath,
+  isValidTcpPort,
+  resolveDefaultDeniedHostReadPaths,
+  resolveDeniedReadTargets,
+  resolveEffectiveNetworkPolicy
+} from './sandbox'
 import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
 import type {
   ActiveBashSandbox,
@@ -244,7 +250,16 @@ function createLocalBashOperations(
 
       try {
         if (process.platform === 'darwin') {
-          env.PATH = await macToolPath(baseEnv, canonicalCwd, options.macToolBins)
+          const denied = [...(options.deniedReadPaths ?? [])]
+          if (activeSandbox === 'seatbelt' && options.denyHostCredentialReads !== false) {
+            denied.push(...resolveDefaultDeniedHostReadPaths())
+          }
+          env.PATH = await macToolPath(
+            baseEnv,
+            canonicalCwd,
+            options.macToolBins,
+            resolveDeniedReadTargets(denied, canonicalCwd)
+          )
           if (signal.aborted) throw new Error('Command aborted')
         }
         if (activeSandbox === 'seatbelt') {

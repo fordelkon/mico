@@ -1,4 +1,4 @@
-import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
@@ -49,6 +49,14 @@ describe('MXC tool discovery', () => {
     const pinned = await resolveMxcTools([], host, [newer])
     expect(pinned.paths).toContain(newer)
     expect(pinned.readonlyPaths).not.toContain(active)
+    await unlink(link)
+    await symlink(newer, link, 'junction')
+    const switched = await resolveMxcTools([hidden], host)
+    expect(switched.paths).toContain(newer)
+    expect(switched.readonlyPaths).not.toContain(active)
+    await unlink(join(newer, 'node.exe'))
+    const removed = await resolveMxcTools([hidden, active], host, [newer])
+    expect(removed.installations.filter((tool) => tool.name === 'node')).toEqual([])
   })
 
   it('user installs multiple compilers when using uv and rustup, then discovery honors active versions and skips proxies', async () => {

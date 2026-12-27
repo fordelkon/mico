@@ -1,7 +1,8 @@
 import { constants } from 'node:fs'
-import { access, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { toolCandidates } from './toolchain-candidates'
 
 type MacTool = { name: string; root: string; bin: string }
 
@@ -20,13 +21,13 @@ const tools = {
   uv: ['uv'],
   bun: ['bun']
 }
+const binaries = new Set(Object.values(tools).flat())
 
 function absolute(path: string | undefined): path is string {
   return Boolean(path && isAbsolute(path) && !path.includes(delimiter) && !/[\0\r\n]/.test(path))
 }
 
-function outsideWorkspace(path: string, cwd: string | undefined): boolean {
-  if (!cwd) return true
+function outside(path: string, cwd: string): boolean {
   const rel = relative(cwd, path)
   return isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)
 }
@@ -41,8 +42,10 @@ async function nvmDefault(path: string): Promise<string | undefined> {
 
 async function scanMacTools(
   env: NodeJS.ProcessEnv,
-  cwd?: string,
-  preferredBins: readonly string[] = []
+  cwd: string | undefined,
+  preferredBins: readonly string[] = [],
+  denied: readonly string[] = [],
+  refresh = false
 ) {
   const home = absolute(env.HOME) ? env.HOME : homedir()
   const nvm = absolute(env.NVM_DIR) ? env.NVM_DIR : join(home, '.nvm')
@@ -52,19 +55,20 @@ async function scanMacTools(
     : join(home, '.local/share/uv/python')
   const pyenv = absolute(env.PYENV_ROOT) ? env.PYENV_ROOT : join(home, '.pyenv')
   const workspace = cwd ? await realpath(cwd).catch(() => cwd) : undefined
+  const excluded = workspace ? [...denied, workspace] : denied
+  const allowed = (path: string) => excluded.every((root) => outside(path, root))
 
   async function eligible(path: string) {
-    if (!absolute(path) || !outsideWorkspace(path, workspace)) return false
+    if (!absolute(path) || !allowed(path)) return false
     const resolved = await realpath(path).catch(() => undefined)
-    return resolved !== undefined && outsideWorkspace(resolved, workspace)
+    return resolved !== undefined && allowed(resolved)
   }
 
   async function versions(root: string, pattern: RegExp, preferred?: string) {
     if (!(await eligible(root))) return []
-    const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-    const names = entries
-      .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
-      .map((entry) => entry.name)
+    const entries = await toolCandidates(root, refresh)
+    if (!entries) return []
+    const names = entries.filter((name) => pattern.test(name))
     const matches = (name: string) =>
       Boolean(preferred && (name === preferred || name.startsWith(preferred + '.')))
     names.sort(
@@ -117,22 +121,24 @@ async function scanMacTools(
     ...inherited
   ])
 
-  // No global PATH edits or persistent cache. Recheck links for each workspace and command.
+  // If a directory is searchable but cannot be listed, probe each known file.
   const found = await Promise.all(
     [...candidates].map(async (bin) => {
       if (!(await eligible(bin))) return undefined
-      if (!(await stat(bin).catch(() => undefined))?.isDirectory()) return undefined
-      let pointsIntoWorkspace = false
+      const names = await toolCandidates(bin, refresh, binaries)
+      if (!names && !(await stat(bin).catch(() => undefined))?.isDirectory()) return undefined
+      let restricted = false
       const matches = await Promise.all(
         Object.entries(tools).map(async ([name, files]) => {
           if (bin === '/usr/bin' && (name === 'java' || name === 'python')) return undefined
           let installed = false
           for (const file of files) {
+            if (names && !names.includes(file)) continue
             const binary = join(bin, file)
             try {
               await access(binary, constants.X_OK)
               if (!(await stat(binary)).isFile()) continue
-              if (!(await eligible(binary))) pointsIntoWorkspace = true
+              if (!(await eligible(binary))) restricted = true
               else installed = true
             } catch {
               // An absent or non-executable file is not a candidate.
@@ -141,7 +147,7 @@ async function scanMacTools(
           return installed ? { name, root: dirname(bin), bin } : undefined
         })
       )
-      if (pointsIntoWorkspace) return undefined
+      if (restricted) return undefined
       const entries = matches.filter((tool) => tool !== undefined)
       return inherited.has(bin) || entries.length ? { bin, entries } : undefined
     })
@@ -159,16 +165,19 @@ async function scanMacTools(
 export async function discoverMacTools(
   env: NodeJS.ProcessEnv,
   cwd?: string,
-  preferredBins?: readonly string[]
+  preferredBins?: readonly string[],
+  denied?: readonly string[]
 ): Promise<MacTool[]> {
-  return (await scanMacTools(env, cwd, preferredBins)).installations
+  return (await scanMacTools(env, cwd, preferredBins, denied, true)).installations
 }
 
 export async function macToolPath(
   env: NodeJS.ProcessEnv,
   cwd: string,
-  preferredBins?: readonly string[]
+  preferredBins?: readonly string[],
+  denied?: readonly string[]
 ): Promise<string> {
-  const { bins } = await scanMacTools(env, cwd, preferredBins)
-  return bins.join(delimiter) || '/usr/bin:/bin'
+  const { bins } = await scanMacTools(env, cwd, preferredBins, denied)
+  // Empty PATH components resolve against cwd. Never restore excluded system bins.
+  return bins.join(delimiter) || '/dev/null'
 }

@@ -1,7 +1,8 @@
-import { readdir, realpath, stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { rgPath } from '@vscode/ripgrep'
+import { toolCandidates } from './toolchain-candidates'
 
 export function contains(parent: string, path: string): boolean {
   const rel = relative(parent, path)
@@ -29,19 +30,6 @@ async function installed(path: string): Promise<boolean> {
   )
 }
 
-async function versions(roots: string[], subpath: string, pattern: RegExp): Promise<string[]> {
-  const result: string[] = []
-  for (const root of roots) {
-    const parent = join(root, subpath)
-    if (!(await canonical(parent))) continue
-    const entries = await readdir(parent, { withFileTypes: true }).catch(() => [])
-    const names = entries.filter((item) => item.isDirectory() && pattern.test(item.name))
-    names.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }))
-    for (const entry of names.slice(0, 24)) result.push(join(parent, entry.name))
-  }
-  return result
-}
-
 const nvmVersion = /^v\d+\.\d+\.\d+$/
 const uvVersion = /^cpython-\d+\.\d+\.\d+-windows-[\w-]+$/
 const rustChannel = /(?:stable|beta|nightly|\d+\.\d+(?:\.\d+)?)(?:-\d{4}-\d{2}-\d{2})?/
@@ -67,8 +55,7 @@ async function nodeRoots(host: NodeJS.ProcessEnv, execPath: string, path: string
     const node = await realpath(execPath).catch(() => undefined)
     if (node) roots.push(dirname(node))
   }
-  if (localPath(nvm)) roots.push(...(await versions([nvm], '', nvmVersion)))
-  return roots
+  return { roots, nvm }
 }
 
 type Installation = { name: string; root: string; bin: string }
@@ -99,6 +86,20 @@ export async function resolveMxcTools(
     return allowed(root) && !blocked(binary) && (await installed(binary))
   }
 
+  async function versions(roots: string[], subpath: string, pattern: RegExp) {
+    const result: string[] = []
+    for (const root of roots) {
+      const parent = join(root, subpath)
+      if (blocked(parent) || !(await canonical(parent))) continue
+      const entries = await toolCandidates(parent, enumerate)
+      if (!entries) continue
+      const names = entries.filter((name) => pattern.test(name))
+      names.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+      for (const name of names.slice(0, 24)) result.push(join(parent, name))
+    }
+    return result
+  }
+
   function mount(root: string, executable: string) {
     readonlyPaths.add(root)
     paths.add(dirname(join(root, executable)))
@@ -122,86 +123,102 @@ export async function resolveMxcTools(
       .filter((root) => pattern.test(basename(root)))
       .slice(0, 16)
 
-  async function select(
+  // A configured or active installation usually makes the version tree irrelevant.
+  async function discover(
     name: string,
     executable: string,
     candidates: (string | undefined)[],
     variable?: string,
+    fallback?: () => Promise<string[]>,
     validate?: (root: string) => Promise<boolean>
   ) {
     const seen = new Set<string>()
-    let selected: string | undefined
-    const limit = installations.length + (enumerate ? 12 : 1)
-    for (const candidate of candidates) {
-      if (!localPath(candidate)) continue
-      const root = resolve(candidate)
-      const key = root.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      if (!(await available(root, executable)) || (validate && !(await validate(root)))) continue
-      installations.push({ name, root, bin: dirname(join(root, executable)) })
-      if (!selected) {
-        selected = root
-        mount(root, executable)
-        if (variable) env[variable] = root
+    const matches: Installation[] = []
+    const limit = enumerate ? 12 : 1
+    async function check(roots: (string | undefined)[]) {
+      for (const candidate of roots) {
+        if (!localPath(candidate)) continue
+        const root = resolve(candidate)
+        const key = root.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        if (!(await available(root, executable)) || (validate && !(await validate(root)))) continue
+        matches.push({ name, root, bin: dirname(join(root, executable)) })
+        if (matches.length >= limit) break
       }
-      if (installations.length >= limit) break
     }
-    return selected
+    await check(candidates)
+    if (fallback && matches.length < limit) await check(await fallback())
+    return { matches, executable, variable }
   }
 
-  await select('node', 'node.exe', [
-    ...configured,
-    ...(await nodeRoots(host, execPath, path)),
-    ...standard('nodejs')
-  ])
-  await select('git', 'cmd/git.exe', [
-    ...configured,
-    ...fromPath(/^(?:Portable)?Git$/i, /^(?:cmd|bin)$/i),
-    ...standard('Git')
-  ])
-  await select(
-    'go',
-    'bin/go.exe',
-    [...configured, host.GOROOT, ...fromPath(/^go(?:\d+[\d.]*)?$/i, /^bin$/i), ...standard('Go')],
-    'GOROOT'
-  )
-  await select(
-    'dotnet',
-    'dotnet.exe',
-    [...configured, host.DOTNET_ROOT, ...fromPath(/^dotnet$/i), ...standard('dotnet')],
-    'DOTNET_ROOT'
-  )
-  await select(
-    'java',
-    'bin/java.exe',
-    [
-      ...configured,
-      host.JAVA_HOME,
-      ...fromPath(jdkVersion, /^bin$/i),
-      ...(await versions(programs, 'Java', jdkVersion)),
-      ...(await versions(programs, 'Eclipse Adoptium', jdkVersion))
-    ],
-    'JAVA_HOME'
-  )
-  await select('cmake', 'bin/cmake.exe', [
-    ...configured,
-    ...fromPath(/^cmake$/i, /^bin$/i),
-    ...standard('CMake')
-  ])
-  await select('pwsh', 'pwsh.exe', [...configured, ...standard('PowerShell/7')])
+  function select({ matches, executable, variable }: Awaited<ReturnType<typeof discover>>) {
+    installations.push(...matches)
+    const root = matches[0]?.root
+    if (root) {
+      mount(root, executable)
+      if (variable) env[variable] = root
+    }
+    return root
+  }
 
+  const node = await nodeRoots(host, execPath, path)
+  const nvm = node.nvm
   const uv = [
     host.UV_PYTHON_INSTALL_DIR,
     localPath(host.APPDATA) ? join(host.APPDATA, 'uv/python') : undefined
   ].filter(localPath)
-  await select('python', 'python.exe', [
-    ...configured,
-    ...fromPath(/^Python\d{2,3}$/i),
-    ...fromPath(uvVersion),
-    ...(await versions(uv, '', uvVersion)),
-    ...(await versions(programs, 'Python', /^Python\d+$/i))
+  // Probe independent tools concurrently, then apply grants in fixed PATH order.
+  const results = await Promise.all([
+    discover('node', 'node.exe', [...configured, ...node.roots], undefined, async () => [
+      ...(localPath(nvm) ? await versions([nvm], '', nvmVersion) : []),
+      ...standard('nodejs')
+    ]),
+    discover('git', 'cmd/git.exe', [
+      ...configured,
+      ...fromPath(/^(?:Portable)?Git$/i, /^(?:cmd|bin)$/i),
+      ...standard('Git')
+    ]),
+    discover(
+      'go',
+      'bin/go.exe',
+      [...configured, host.GOROOT, ...fromPath(/^go(?:\d+[\d.]*)?$/i, /^bin$/i), ...standard('Go')],
+      'GOROOT'
+    ),
+    discover(
+      'dotnet',
+      'dotnet.exe',
+      [...configured, host.DOTNET_ROOT, ...fromPath(/^dotnet$/i), ...standard('dotnet')],
+      'DOTNET_ROOT'
+    ),
+    discover(
+      'java',
+      'bin/java.exe',
+      [...configured, host.JAVA_HOME, ...fromPath(jdkVersion, /^bin$/i)],
+      'JAVA_HOME',
+      async () => [
+        ...(await versions(programs, 'Java', jdkVersion)),
+        ...(await versions(programs, 'Eclipse Adoptium', jdkVersion))
+      ]
+    ),
+    discover('cmake', 'bin/cmake.exe', [
+      ...configured,
+      ...fromPath(/^cmake$/i, /^bin$/i),
+      ...standard('CMake')
+    ]),
+    discover('pwsh', 'pwsh.exe', [...configured, ...standard('PowerShell/7')]),
+    discover(
+      'python',
+      'python.exe',
+      [...configured, ...fromPath(/^Python\d{2,3}$/i), ...fromPath(uvVersion)],
+      undefined,
+      async () => [
+        ...(await versions(uv, '', uvVersion)),
+        ...(await versions(programs, 'Python', /^Python\d+$/i))
+      ]
+    )
   ])
+  for (const result of results) select(result)
   const rg = rgPath.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
   if (await available(dirname(rg), 'rg.exe')) mount(dirname(rg), 'rg.exe')
 
@@ -221,15 +238,17 @@ export async function resolveMxcTools(
     }
   }
   rustRoots.push(...fromPath(managedRust, /^bin$/i), ...homes.map(stable))
-  rustRoots.push(...(await versions([...configured, ...homes], 'toolchains', managedRust)))
-  const rust = await select(
-    'rust',
-    'bin/cargo.exe',
-    rustRoots,
-    undefined,
-    async (root) =>
-      (await available(root, 'bin/rustc.exe')) &&
-      (await canonical(join(root, 'lib/rustlib', target, 'lib')))
+  const rust = select(
+    await discover(
+      'rust',
+      'bin/cargo.exe',
+      rustRoots,
+      undefined,
+      () => versions([...configured, ...homes], 'toolchains', managedRust),
+      async (root) =>
+        (await available(root, 'bin/rustc.exe')) &&
+        (await canonical(join(root, 'lib/rustlib', target, 'lib')))
+    )
   )
   if (rust) {
     // A Rust build needs the native linker, CRT and Windows import libraries.
