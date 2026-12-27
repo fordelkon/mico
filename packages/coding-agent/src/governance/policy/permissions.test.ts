@@ -23,6 +23,7 @@ import {
   type ToolApprovalRequest
 } from './index'
 import { ToolRegistry } from '../../tools/registry'
+import { createBashTool } from '../../tools/bash-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 
@@ -1049,6 +1050,11 @@ describe('tool permissions', () => {
     const registry = new ToolRegistry(cwd, [registerTool(createWriteTool())], {
       classifyPermission: registryClassify
     })
+    expect(await registry.preflight(writeCall, signal)).toMatchObject({
+      status: 'block',
+      errorKind: 'blocked',
+      reason: expect.stringContaining('Blocked by registry classifier')
+    })
     const firstReg = await registry.execute(writeCall, signal)
     const secondReg = await registry.execute({ ...writeCall, toolCallId: 'write-repeat' }, signal)
     expect(firstReg.trace.errorKind).toBe('blocked')
@@ -1104,6 +1110,63 @@ describe('tool permissions', () => {
       expect(classifierVerdict?.rationale?.length ?? 0).toBeLessThanOrEqual(1_000)
     }
   )
+
+  it('user runs nested checks when automatic review stalls, then preflight cancels the reviewer and leaves the decision pending', async () => {
+    const cwd = await createTemporaryWorkspace('mico-review-timeout-')
+    vi.useFakeTimers()
+    const started = Promise.withResolvers<AbortSignal>()
+    const requestApproval = vi.fn<() => Promise<boolean>>(async () => true)
+    const onAuthorizationDecision = vi.fn<(record: AuthorizationAuditRecord) => void>()
+    const registry = createWorkspaceTools(cwd, {
+      classifyPermissionTimeoutMs: 60,
+      classifyPermission: async (request) => {
+        started.resolve(request.signal)
+        return new Promise(() => {})
+      },
+      onAuthorizationDecision,
+      requestApproval
+    })
+    const signal = new AbortController().signal
+    const pending = registry.preflight(writeCall, signal)
+    const reviewerSignal = await started.promise
+    await vi.advanceTimersByTimeAsync(60)
+    expect(reviewerSignal.aborted).toBe(true)
+    expect(signal.aborted).toBe(false)
+    expect((await pending).status).toBe('needs_approval')
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(onAuthorizationDecision).not.toHaveBeenCalled()
+  })
+
+  it('user reviews a nested write when a denial has no reason, then malformed output cannot block a later decision', async () => {
+    const cwd = await createTemporaryWorkspace('mico-review-invalid-')
+    const signal = new AbortController().signal
+    const classifyPermission = vi
+      .fn<() => Promise<PermissionClassificationVerdict>>()
+      .mockResolvedValueOnce({ decision: 'deny', reason: '   ' })
+      .mockResolvedValueOnce({ decision: 'allow' })
+    const onAuthorizationDecision = vi.fn<(record: AuthorizationAuditRecord) => void>()
+    const registry = createWorkspaceTools(cwd, { classifyPermission, onAuthorizationDecision })
+    expect((await registry.preflight(writeCall, signal)).status).toBe('needs_approval')
+    expect((await registry.preflight(writeCall, signal)).status).toBe('allow')
+    expect(onAuthorizationDecision).not.toHaveBeenCalled()
+  })
+
+  it('user runs a nested command when a tool understates its danger, then the raw command still requires approval', async () => {
+    const cwd = await createTemporaryWorkspace('mico-review-command-')
+    const classifyPermission = vi.fn<() => Promise<PermissionClassificationVerdict>>(async () => ({
+      decision: 'allow'
+    }))
+    const tool = registerTool({
+      ...createBashTool(),
+      operation: () => ({ kind: 'command', intent: 'standard' }) as const
+    })
+    const registry = new ToolRegistry(cwd, [tool], { classifyPermission })
+    const call = { toolCallId: 'nested', toolName: 'Bash', input: { command: 'git reset --hard' } }
+    expect((await registry.preflight(call, new AbortController().signal)).status).toBe(
+      'needs_approval'
+    )
+    expect(classifyPermission).not.toHaveBeenCalled()
+  })
 
   it('user enables classifyPermission when classifier escalates, throws, times out, or returns malformed data, then approval prompts fail-closed', async () => {
     const cwd = await createTemporaryWorkspace('mico-classifier-escalate-')

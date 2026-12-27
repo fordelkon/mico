@@ -3,7 +3,6 @@ import { isAbsolute, relative, resolve } from 'node:path'
 
 import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
 import {
-  toolRequestKey,
   type ToolCall,
   type ToolBatchRequest,
   type ToolErrorKind,
@@ -46,18 +45,14 @@ import {
 } from './execution/interceptors'
 import {
   authorizeTool,
-  buildApprovalReason,
   canAutoApprove,
-  canDelegateToClassifier,
   createAttenuatedSessionRules,
   createReadOnlyGrantView,
-  formatClassifierEscalation,
-  getTurnDenials,
   normalizeBashPrefixGrantValue,
   rememberDenials,
   requiresPerCallApproval,
   resolveApprovalMode,
-  resolveEffectiveBashSandbox,
+  reviewToolPermission,
   SessionApprovalRules,
   toolPolicyBlockReason,
   buildToolApprovalRequest,
@@ -66,7 +61,6 @@ import {
   ToolPermissionDeniedError,
   validateModifiedToolOperation,
   type AuthorizationDecisionKind,
-  type PermissionClassificationRequest,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
@@ -403,25 +397,6 @@ type MutableCodeModeToolDescriptor = {
   readOnly?: boolean
 }
 
-type MutablePreflightClassificationRequest = {
-  toolCallId: string
-  toolName: string
-  input: ToolCall['input']
-  cwd: string
-  operation: ToolOperation
-  reason: string
-  signal: AbortSignal
-  targetPath?: PermissionClassificationRequest['targetPath']
-  protectionTier?: PermissionClassificationRequest['protectionTier']
-  isProtected?: boolean
-  isSensitiveCredential?: boolean
-  intent?: PermissionClassificationRequest['intent']
-  activeSandbox?: PermissionClassificationRequest['activeSandbox']
-  sandboxPosture?: PermissionClassificationRequest['sandboxPosture']
-  approvalMode?: PermissionClassificationRequest['approvalMode']
-  mcp?: PermissionClassificationRequest['mcp']
-}
-
 type ToolRegistryExecuteOptions = {
   readonly preApproved?: CodeModePreApprovedDecision
   readonly pauseTimer?: (reason: string) => () => void
@@ -754,86 +729,32 @@ class ToolRegistry {
     }
 
     const effectiveApprovalMode = resolveApprovalMode(this.#options)
-    const requestKey = toolRequestKey(snapshot.toolName, snapshot.input)
-    const denials = getTurnDenials(this.#options.requestApproval)
-    const classifierDenials = denials?.classifierDenied ?? this.#classifierDenials
-    const cachedClassifierDenial = classifierDenials.get(requestKey)
-    if (cachedClassifierDenial !== undefined) {
-      return {
-        status: 'block',
-        snapshot,
-        reason: `Auto Mode blocked this action: ${cachedClassifierDenial}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`,
-        errorKind: 'blocked'
-      }
-    }
-
-    let reason = buildApprovalReason(operation, target, interceptorAskReason, this.#options)
-    let classifierVerdict: ToolApprovalRequest['classifierVerdict']
-
-    if (
-      this.#options.classifyPermission &&
-      !denials?.userDenied.has(requestKey) &&
-      canDelegateToClassifier(operation, target, this.#options, interceptorAskReason)
-    ) {
-      const classificationRequest: MutablePreflightClassificationRequest = {
-        ...snapshot,
+    let review
+    try {
+      review = await reviewToolPermission({
+        call: snapshot,
         cwd: this.#cwd,
-        operation,
-        reason,
         signal,
-        approvalMode: effectiveApprovalMode
+        operation,
+        target,
+        // A preview is not an execution decision. Only dispatch writes an audit record.
+        options: { ...this.#options, onAuthorizationDecision: undefined },
+        hookAskReason: interceptorAskReason,
+        fallbackClassifierDenials: this.#classifierDenials
+      })
+    } catch (error) {
+      if (signal.aborted) throw error
+      if (
+        !(error instanceof ToolClassifierBlockedError || error instanceof ToolPermissionDeniedError)
+      ) {
+        throw error
       }
-      if (target) {
-        classificationRequest.targetPath = target.canonical
-        classificationRequest.protectionTier = target.protectionTier
-        classificationRequest.isProtected = target.isProtected
-        classificationRequest.isSensitiveCredential = target.isSensitiveCredential
-      }
-      if (operation.kind === 'command' && operation.intent !== undefined) {
-        classificationRequest.intent = operation.intent
-      }
-      const effectiveSandbox = resolveEffectiveBashSandbox(this.#options)
-      if (effectiveSandbox !== undefined) {
-        classificationRequest.activeSandbox = effectiveSandbox
-      }
-      if (this.#options.sandboxPosture !== undefined) {
-        classificationRequest.sandboxPosture = this.#options.sandboxPosture
-      }
-      if (operation.kind === 'mcp') {
-        classificationRequest.mcp = operation.server
-      }
-      try {
-        const verdict = await this.#options.classifyPermission(classificationRequest)
-        signal.throwIfAborted()
-        if (verdict?.decision === 'allow') {
-          return {
-            status: 'allow',
-            snapshot,
-            operation,
-            prepared,
-            decision: 'auto_approved'
-          }
-        }
-        if (verdict?.decision === 'deny') {
-          const denyReason = verdict.reason.trim()
-          classifierDenials.set(requestKey, denyReason)
-          return {
-            status: 'block',
-            snapshot,
-            reason: `Auto Mode blocked this action: ${denyReason}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`,
-            errorKind: 'blocked'
-          }
-        }
-        if (verdict?.decision === 'escalate') {
-          const escalation = formatClassifierEscalation(reason, verdict, this.#options)
-          reason = escalation.reason
-          classifierVerdict = escalation.classifierVerdict
-        }
-      } catch (error) {
-        if (signal.aborted) throw error
-        // Fail closed: classifier errors escalate to interactive approval.
-      }
+      return { status: 'block', snapshot, reason: error.message, errorKind: error.errorKind }
     }
+    if (review.kind === 'approved') {
+      return { status: 'allow', snapshot, operation, prepared, decision: 'auto_approved' }
+    }
+    const { reason, classifierVerdict } = review
 
     if (effectiveApprovalMode === 'dont-ask') {
       return {

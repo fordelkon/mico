@@ -1,11 +1,10 @@
 export { canonicalizeJson, computeToolInputSha256, isApprovalGranted } from './approval-format'
 export * from './auto-classifier'
-export { formatClassifierEscalation } from './classifier-gate'
 export {
   authorizeTool,
   buildToolApprovalRequest,
   getMcpSchemaDigest,
-  getTurnDenials,
+  reviewToolPermission,
   rememberDenials,
   toolPolicyBlockReason,
   validateModifiedToolOperation

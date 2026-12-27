@@ -50,11 +50,11 @@ type ClassifierGateInput = {
   readonly target: WorkspacePath | undefined
   readonly options: ToolPermissionOptions
   readonly baseReason: string
-  readonly argsSha256: string
+  readonly argsSha256?: string
   readonly requestKey: string
   readonly classifierDenialCache: Map<string, string> | undefined
   readonly alreadyUserDeniedThisTurn: boolean
-  readonly hookAskReason: string | undefined
+  readonly hookAskReason?: string
 }
 
 type ClassifierGateOutcome =
@@ -321,4 +321,4 @@ async function evaluatePermissionClassifier(
   return { kind: 'proceed', reason: baseReason }
 }
 
-export { evaluatePermissionClassifier, formatClassifierEscalation }
+export { evaluatePermissionClassifier }

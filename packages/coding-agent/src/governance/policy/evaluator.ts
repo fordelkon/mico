@@ -360,6 +360,27 @@ function toolPolicyBlockReason(
   return toolName === 'Bash' ? workspaceBashBlockReason(options.sandboxPosture) : undefined
 }
 
+/** Apply the same reviewer, deadline and turn denials in RunCode and direct dispatch. */
+function reviewToolPermission(
+  input: Pick<ApprovalRequestInput, 'call' | 'cwd' | 'operation' | 'target' | 'options'> & {
+    signal: AbortSignal
+    hookAskReason?: string
+    fallbackClassifierDenials?: Map<string, string>
+    argsSha256?: string
+  }
+) {
+  const { call, operation, target, options, hookAskReason } = input
+  const denials = getTurnDenials(options.requestApproval)
+  const requestKey = toolRequestKey(call.toolName, call.input)
+  return evaluatePermissionClassifier({
+    ...input,
+    baseReason: buildApprovalReason(operation, target, hookAskReason, options),
+    requestKey,
+    classifierDenialCache: denials?.classifierDenied ?? input.fallbackClassifierDenials,
+    alreadyUserDeniedThisTurn: denials?.userDenied.has(requestKey) ?? false
+  })
+}
+
 async function authorizeTool(
   call: ToolCall,
   cwd: string,
@@ -446,24 +467,15 @@ async function authorizeTool(
     }
   }
 
-  const baseReason = buildApprovalReason(operation, target, hookAskReason, options)
-  const approverCache = getTurnDenials(options.requestApproval)
-  const classifierDenialCache = approverCache?.classifierDenied ?? fallbackClassifierDenials
-  const requestKey = toolRequestKey(call.toolName, call.input)
-  const alreadyUserDeniedThisTurn = approverCache?.userDenied.has(requestKey) ?? false
-
-  const classifierOutcome = await evaluatePermissionClassifier({
+  const classifierOutcome = await reviewToolPermission({
     call,
     cwd,
     signal,
     operation,
     target,
     options,
-    baseReason,
     argsSha256,
-    requestKey,
-    classifierDenialCache,
-    alreadyUserDeniedThisTurn,
+    fallbackClassifierDenials,
     hookAskReason
   })
   if (classifierOutcome.kind === 'approved') {
@@ -637,7 +649,7 @@ export {
   authorizeTool,
   buildToolApprovalRequest,
   getMcpSchemaDigest,
-  getTurnDenials,
+  reviewToolPermission,
   rememberDenials,
   toolPolicyBlockReason,
   validateModifiedToolOperation
