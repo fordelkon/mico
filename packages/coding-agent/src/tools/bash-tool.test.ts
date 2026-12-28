@@ -776,15 +776,25 @@ describe('bash tool', () => {
     }
   )
 
+  function createPostExitOperations(child: ChildProcess) {
+    // macOS discovers tools asynchronously before spawn. Emit events only after the child exists.
+    const spawned = Promise.withResolvers<void>()
+    const ops = createLocalBashOperations({
+      postExitPipeIdleMs: 100,
+      spawnProcess: () => {
+        spawned.resolve()
+        return child
+      }
+    })
+    return { ops, spawned: spawned.promise }
+  }
+
   it('user has a background child holding stdout open when shell exits, then idle grace preserves output without hanging', async () => {
     const cwd = await createTemporaryWorkspace('mico-bash-post-exit-')
     vi.useFakeTimers()
 
     const { child, stdout } = createFakeChildProcess()
-    const ops = createLocalBashOperations({
-      postExitPipeIdleMs: 100,
-      spawnProcess: () => child
-    })
+    const { ops, spawned } = createPostExitOperations(child)
 
     let capturedOut = ''
     const pending = ops.exec('echo done &', cwd, {
@@ -796,6 +806,7 @@ describe('bash tool', () => {
       onStderr: () => {}
     })
 
+    await spawned
     stdout.write('part-1\n')
     Object.defineProperty(child, 'exitCode', { value: 0, configurable: true })
     child.emit('exit', 0, null)
@@ -816,10 +827,7 @@ describe('bash tool', () => {
     vi.useFakeTimers()
 
     const { child, stdout } = createFakeChildProcess({ exitCode: 0 })
-    const ops = createLocalBashOperations({
-      postExitPipeIdleMs: 100,
-      spawnProcess: () => child
-    })
+    const { ops, spawned } = createPostExitOperations(child)
 
     const capturedErr: string[] = []
     const pending = ops.exec('noisy-bg &', cwd, {
@@ -829,6 +837,7 @@ describe('bash tool', () => {
       onStderr: (text) => capturedErr.push(text)
     })
 
+    await spawned
     child.emit('exit', 0, null)
     await vi.advanceTimersByTimeAsync(60)
     stdout.write('still-streaming\n')
