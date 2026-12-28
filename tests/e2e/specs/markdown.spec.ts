@@ -1,5 +1,5 @@
 import { expect, test } from '../fixtures/local-provider.fixture'
-import { assistantMessages, sendUserMessage } from '../utils/chat'
+import { assistantMessages, composer, sendUserMessage, waitForReply } from '../utils/chat'
 
 test('user follows repeated footnotes and reads wrapped lists when replies render, then navigation returns and lines align', async ({
   app,
@@ -14,8 +14,15 @@ test('user follows repeated footnotes and reads wrapped lists when replies rende
     ].join('\n\n')
   provider.enqueue({ type: 'text', text: note('January') })
   await sendUserMessage(page, 'January report')
-  provider.enqueue({ type: 'text', text: note('February') })
-  await sendUserMessage(page, 'February report')
+  // Keep the second reply streaming until its footnotes render, even on fast machines.
+  const response = provider.enqueue({ type: 'text', text: note('February'), hold: true })
+  await composer(page).fill('February report')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  const footnoteReply = assistantMessages(page).nth(1)
+  const refs = footnoteReply.locator('a[data-footnote-ref]')
+  await expect(refs).toHaveCount(2)
+  response.finish()
+  await waitForReply(page, footnoteReply)
   const originalUrl = page.url()
   // Intercept only the OS launch boundary so regressions cannot open a browser.
   const externalLinks = await app.electronApp.evaluateHandle(({ shell }) => {
@@ -26,8 +33,7 @@ test('user follows repeated footnotes and reads wrapped lists when replies rende
     return opened
   })
 
-  const footnoteReply = assistantMessages(page).last()
-  const ref = footnoteReply.locator('a[data-footnote-ref]').nth(1)
+  const ref = refs.nth(1)
   const target = footnoteReply
     .locator('[data-footnotes] li')
     .filter({ hasText: 'Details for February.' })

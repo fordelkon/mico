@@ -56,6 +56,14 @@ const FootnoteScopeContext = React.createContext('')
 const InFootnotesContext = React.createContext(false)
 const REMEND_OPTIONS = { katex: false }
 
+// Streamdown's block splitter only recognizes ASCII footnote labels. Keep
+// definitions with their references and retain incremental parsing elsewhere.
+const FOOTNOTE_DEFINITION = /^ {0,3}\[\^[^\]\r\n]+\]:/m
+
+function singleMarkdownBlock(source: string): string[] {
+  return [source]
+}
+
 const DefaultSection = defaultComponents.section
 const DefaultH2 = defaultComponents.h2
 const DefaultLi = defaultComponents.li
@@ -298,6 +306,8 @@ const Markdown = React.memo(function Markdown({
     [cache, isStreaming, text]
   )
   const [startedLive] = React.useState(isStreaming)
+  const streamingMode = startedLive || isStreaming
+  const hasFootnotes = streamingMode && source.includes('[^') && FOOTNOTE_DEFINITION.test(source)
   const scope = React.useId()
 
   return (
@@ -308,8 +318,9 @@ const Markdown = React.memo(function Markdown({
           caret="circle"
           components={components}
           isAnimating={isStreaming}
-          mode={startedLive || isStreaming ? 'streaming' : 'static'}
+          mode={streamingMode ? 'streaming' : 'static'}
           parseIncompleteMarkdown={isStreaming}
+          parseMarkdownIntoBlocksFn={hasFootnotes ? singleMarkdownBlock : undefined}
           plugins={plugins}
           rehypePlugins={FENCE_REHYPE_PLUGINS}
           remend={REMEND_OPTIONS}
