@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { SessionTaskGraphStore } from '@main/ai/session'
 import { ArtifactHandleStore, CasBlobStore, computeArtifactHandle } from '../cas-blob-store'
 import { SessionDatabase } from './database'
 import { type SessionMigrationId, sessionMigrations } from './migrations'
@@ -30,7 +31,8 @@ const EXPECTED_MIGRATIONS = [
   '0009_code_mode_store_and_replay',
   '0010_turbo_approval',
   '0011_subagent_notices',
-  '0012_subagent_parent_wait'
+  '0012_subagent_parent_wait',
+  '0013_subagent_workspace_and_task_nodes'
 ] as const satisfies readonly SessionMigrationId[]
 
 // The two 0005 migrations also shipped independently.
@@ -102,6 +104,306 @@ const EXPECTED_SCHEMA_TABLES = [
 ] as const
 
 describe('Session migrations', () => {
+  it('user upgrades a 0012 database when shared workspace and task orchestration arrive, then legacy rows survive and constraints hold', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-v13-upgrade-'))
+    paths.push(directory)
+
+    const preUpgrade = new Database(join(directory, 'sessions.db'))
+    let initialHistoryDigest: string
+    try {
+      createLegacySchema(preUpgrade, '0012_subagent_parent_wait')
+      preUpgrade.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at)
+          VALUES ('session-v12', 'Pre-0013', 1, 1, 1);
+        INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+          VALUES ('turn-v12', 'session-v12', 'main', 1, 1, 1);
+        INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+          VALUES ('run-v12', 'session-v12', 'main', 'turn-v12', 1, 'req-v12', 'completed', 1);
+        INSERT INTO working_task_nodes (
+          session_id, branch_id, node_id, graph_revision, title, status,
+          scope_files_json, acceptance_check, evidence_receipt_id, attempt_count, notes,
+          created_tx, updated_tx, created_at, updated_at
+        ) VALUES
+          ('session-v12', 'main', 'n1', 1, 'Inspect schema', 'verified', '["src/a.ts"]', 'pnpm test', 'rcpt-1', 1, 'Done', 1, 1, 10, 10),
+          ('session-v12', 'main', 'n2', 1, 'Implement fix', 'pending', '["src/b.ts"]', 'pnpm test', NULL, 0, NULL, 1, 1, 10, 10);
+        INSERT INTO working_task_edges (session_id, branch_id, node_id, depends_on_node_id)
+          VALUES ('session-v12', 'main', 'n2', 'n1');
+      `)
+      const preBlobs = new CasBlobStore(preUpgrade)
+      initialHistoryDigest = preBlobs.putText('{"messages":[{"role":"user","parts":[]}]}', {
+        encoding: 'json',
+        txId: 1,
+        now: 10
+      }).digest
+      preUpgrade
+        .prepare(
+          `INSERT INTO subagent_runs (
+             id, session_id, branch_id, parent_run_id, worker_id, role, task, state,
+             context_mode, isolation_mode, max_steps, max_tool_calls, max_input_tokens,
+             timeout_ms, history_blob_digest, created_tx, updated_tx, created_at, updated_at
+           ) VALUES
+             ('sr-ro', 'session-v12', 'main', 'run-v12', 'w-ro', 'explorer', 'Read', 'completed',
+              'isolated', 'shared-readonly', 8, 24, 48000, 120000, NULL, 1, 1, 10, 10),
+             ('sr-wt', 'session-v12', 'main', 'run-v12', 'w-wt', 'coder', 'Edit', 'completed',
+              'isolated', 'worktree', 8, 24, 48000, 120000, ?, 1, 1, 10, 10)`
+        )
+        .run(initialHistoryDigest)
+      preUpgrade.exec(`
+        INSERT INTO subagent_events (id, subagent_run_id, session_id, seq, kind, state, created_at)
+          VALUES ('se-v12', 'sr-wt', 'session-v12', 1, 'completed', 'completed', 11);
+        INSERT INTO subagent_notices (settlement_key, subagent_run_id, policy_key, notice, created_tx)
+          VALUES ('notice-v12', 'sr-wt', 'policy', 'Worker finished', 1);
+      `)
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+    const db = upgraded.connection
+
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // Existing subagent rows, events, and notices survive intact.
+    expect(
+      db.prepare('SELECT id, isolation_mode, task_node_id FROM subagent_runs ORDER BY id').all()
+    ).toEqual([
+      { id: 'sr-ro', isolation_mode: 'shared-readonly', task_node_id: null },
+      { id: 'sr-wt', isolation_mode: 'worktree', task_node_id: null }
+    ])
+    expect(db.prepare('SELECT id FROM subagent_events').pluck().all()).toEqual(['se-v12'])
+    expect(db.prepare('SELECT notice FROM subagent_notices').pluck().all()).toEqual([
+      'Worker finished'
+    ])
+
+    // subagent_runs now supports shared-workspace + task_node_id and rejects invalid isolation_mode.
+    db.prepare(
+      `INSERT INTO subagent_runs (
+         id, session_id, branch_id, parent_run_id, worker_id, role, task_node_id, task, state,
+         context_mode, isolation_mode, max_steps, max_tool_calls, max_input_tokens,
+         timeout_ms, created_tx, updated_tx, created_at, updated_at
+       ) VALUES (
+         'sr-ws', 'session-v12', 'main', 'run-v12', 'w-ws', 'coder', 'n2', 'Patch file', 'running',
+         'isolated', 'shared-workspace', 8, 24, 48000, 120000, 2, 2, 20, 20
+       )`
+    ).run()
+    expect(
+      db.prepare("SELECT isolation_mode, task_node_id FROM subagent_runs WHERE id = 'sr-ws'").get()
+    ).toEqual({ isolation_mode: 'shared-workspace', task_node_id: 'n2' })
+    expect(() =>
+      db.exec("UPDATE subagent_runs SET isolation_mode = 'invalid' WHERE id = 'sr-ws'")
+    ).toThrow(/CHECK/i)
+
+    // Real SessionTaskGraphStore preserves existing nodes/edges and persists new orchestration columns.
+    const taskGraph = new SessionTaskGraphStore({ database: upgraded, now: () => 30 })
+    const initialGraph = taskGraph.read('session-v12', 'main')
+    expect(initialGraph.graphRevision).toBe(1)
+    expect(initialGraph.nodes.map((node) => ({ id: node.nodeId, deps: node.dependsOn }))).toEqual([
+      { id: 'n1', deps: [] },
+      { id: 'n2', deps: ['n1'] }
+    ])
+
+    const updatedGraph = taskGraph.update('session-v12', 'main', {
+      expectedGraphRevision: 1,
+      upsertNodes: [
+        {
+          nodeId: 'n2',
+          title: 'Implement fix',
+          status: 'in_progress',
+          dependsOn: ['n1'],
+          role: 'coder',
+          assignedRunId: 'sr-ws',
+          isolationMode: 'shared-workspace',
+          scopeFiles: ['src/b.ts'],
+          acceptanceCheck: 'pnpm test'
+        }
+      ]
+    })
+    expect(updatedGraph.ok).toBe(true)
+
+    const clonedGraph = taskGraph.cloneBranch('session-v12', 'main', 'branch-v13')
+    expect(clonedGraph.nodes).toEqual([
+      expect.objectContaining({ nodeId: 'n1', status: 'verified', dependsOn: [] }),
+      expect.objectContaining({
+        nodeId: 'n2',
+        status: 'in_progress',
+        dependsOn: ['n1'],
+        role: 'coder',
+        assignedRunId: 'sr-ws',
+        isolationMode: 'shared-workspace'
+      })
+    ])
+
+    // working_task_nodes enforces the isolation_mode CHECK constraint.
+    expect(() =>
+      db.exec(
+        "UPDATE working_task_nodes SET isolation_mode = 'invalid' WHERE session_id = 'session-v12' AND node_id = 'n2'"
+      )
+    ).toThrow(/CHECK/i)
+
+    // subagent_runs CAS blob triggers remain intact on UPDATE and CASCADE DELETE.
+    const blobs = new CasBlobStore(db)
+    const nextHistory = blobs.putText('{"messages":[{"role":"assistant","parts":[]}]}', {
+      encoding: 'json',
+      txId: 3,
+      now: 35
+    })
+    db.prepare("UPDATE subagent_runs SET history_blob_digest = ? WHERE id = 'sr-wt'").run(
+      nextHistory.digest
+    )
+    expect(blobs.stat(initialHistoryDigest)?.refCount).toBe(0)
+    expect(blobs.stat(nextHistory.digest)?.refCount).toBe(1)
+
+    db.prepare("DELETE FROM sessions WHERE id = 'session-v12'").run()
+    expect(blobs.stat(nextHistory.digest)?.refCount).toBe(0)
+    expect(blobs.pruneUnreferenced()).toBe(2)
+    expect(db.prepare('SELECT COUNT(*) FROM blobs').pluck().get()).toBe(0)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
+  it.each([
+    ['1c20d23a', false],
+    ['17128b36', true]
+  ] as const)(
+    'user upgrades an intermediate 0012 database from %s when 0013 applies, then existing rows survive without duplicate column errors',
+    async (_commit, hasTaskColumns) => {
+      const directory = await mkdtemp(join(tmpdir(), 'mico-v13-intermediate-'))
+      paths.push(directory)
+
+      const intermediate = new Database(join(directory, 'sessions.db'))
+      try {
+        createLegacySchema(intermediate, '0012_subagent_parent_wait')
+        // Simulate a database initialized on commit 1c20d23a or 17128b36..ef66c71f before 0013 existed.
+        intermediate.exec(`
+          ALTER TABLE subagent_runs RENAME COLUMN isolation_mode TO previous_isolation_mode;
+          ALTER TABLE subagent_runs ADD COLUMN isolation_mode TEXT NOT NULL DEFAULT 'shared-readonly'
+            CHECK(isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree'));
+          ALTER TABLE subagent_runs DROP COLUMN previous_isolation_mode;
+          INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at)
+            VALUES ('session-mid', 'Intermediate', 1, 1, 1);
+        `)
+        if (hasTaskColumns) {
+          intermediate.exec(`
+            ALTER TABLE subagent_runs ADD COLUMN task_node_id TEXT;
+            ALTER TABLE working_task_nodes ADD COLUMN role TEXT;
+            ALTER TABLE working_task_nodes ADD COLUMN assigned_run_id TEXT;
+            ALTER TABLE working_task_nodes ADD COLUMN isolation_mode TEXT
+              CHECK(isolation_mode IS NULL OR isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree'));
+
+            INSERT INTO working_task_nodes (
+              session_id, branch_id, node_id, graph_revision, title, status,
+              scope_files_json, role, assigned_run_id, isolation_mode,
+              created_tx, updated_tx, created_at, updated_at
+            ) VALUES (
+              'session-mid', 'main', 'node-mid', 1, 'Already wired', 'in_progress',
+              '["src/x.ts"]', 'coder', 'sr-mid', 'shared-workspace',
+              1, 1, 10, 10
+            );
+            INSERT INTO subagent_runs (
+              id, session_id, branch_id, worker_id, role, task_node_id, task, state,
+              context_mode, isolation_mode, max_steps, max_tool_calls, max_input_tokens,
+              timeout_ms, created_tx, updated_tx, created_at, updated_at
+            ) VALUES (
+              'sr-mid', 'session-mid', 'main', 'w-mid', 'coder', 'node-mid', 'Edit', 'running',
+              'isolated', 'shared-workspace', 8, 24, 48000, 120000, 1, 1, 10, 10
+            );
+          `)
+        } else {
+          intermediate.exec(`
+            INSERT INTO working_task_nodes (
+              session_id, branch_id, node_id, graph_revision, title, status,
+              scope_files_json, created_tx, updated_tx, created_at, updated_at
+            ) VALUES (
+              'session-mid', 'main', 'node-mid', 1, 'Pre task columns', 'pending',
+              '["src/x.ts"]', 1, 1, 10, 10
+            );
+            INSERT INTO subagent_runs (
+              id, session_id, branch_id, worker_id, role, task, state,
+              context_mode, isolation_mode, max_steps, max_tool_calls, max_input_tokens,
+              timeout_ms, created_tx, updated_tx, created_at, updated_at
+            ) VALUES (
+              'sr-mid', 'session-mid', 'main', 'w-mid', 'coder', 'Edit', 'running',
+              'isolated', 'shared-workspace', 8, 24, 48000, 120000, 1, 1, 10, 10
+            );
+          `)
+        }
+        intermediate.exec(`
+          INSERT INTO subagent_events (id, subagent_run_id, session_id, seq, kind, state, created_at)
+            VALUES ('se-mid', 'sr-mid', 'session-mid', 1, 'spawned', 'running', 10);
+          INSERT INTO subagent_notices (settlement_key, subagent_run_id, policy_key, notice, created_tx)
+            VALUES ('notice-mid', 'sr-mid', 'policy', 'In flight', 1);
+        `)
+      } finally {
+        intermediate.close()
+      }
+
+      const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+      databases.push(upgraded)
+      await upgraded.initialize()
+      const db = upgraded.connection
+
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+      expect(
+        db
+          .prepare("SELECT isolation_mode, task_node_id FROM subagent_runs WHERE id = 'sr-mid'")
+          .get()
+      ).toEqual({
+        isolation_mode: 'shared-workspace',
+        task_node_id: hasTaskColumns ? 'node-mid' : null
+      })
+
+      const taskGraph = new SessionTaskGraphStore({ database: upgraded })
+      expect(taskGraph.read('session-mid', 'main').nodes).toEqual([
+        hasTaskColumns
+          ? {
+              nodeId: 'node-mid',
+              title: 'Already wired',
+              status: 'in_progress',
+              dependsOn: [],
+              scopeFiles: ['src/x.ts'],
+              role: 'coder',
+              assignedRunId: 'sr-mid',
+              isolationMode: 'shared-workspace',
+              attemptCount: 0
+            }
+          : {
+              nodeId: 'node-mid',
+              title: 'Pre task columns',
+              status: 'pending',
+              dependsOn: [],
+              scopeFiles: ['src/x.ts'],
+              attemptCount: 0
+            }
+      ])
+      expect(db.prepare('SELECT id FROM subagent_events').pluck().all()).toEqual(['se-mid'])
+      expect(db.prepare('SELECT notice FROM subagent_notices').pluck().all()).toEqual(['In flight'])
+      expect(() =>
+        db.exec("UPDATE subagent_runs SET isolation_mode = 'invalid' WHERE id = 'sr-mid'")
+      ).toThrow(/CHECK/i)
+      expect(() =>
+        db.exec(
+          "UPDATE working_task_nodes SET isolation_mode = 'invalid' WHERE node_id = 'node-mid'"
+        )
+      ).toThrow(/CHECK/i)
+
+      // Reopening after upgrade is idempotent and preserves the recorded 0013 ledger entry.
+      const recorded = db
+        .prepare<[], { id: string; applied_at: number }>(
+          'SELECT id, applied_at FROM session_schema_migrations ORDER BY id'
+        )
+        .all()
+      expect(recorded.map(({ id }) => id)).toEqual(EXPECTED_MIGRATIONS)
+      upgraded.close()
+      await upgraded.initialize()
+      expect(
+        upgraded.connection
+          .prepare('SELECT id, applied_at FROM session_schema_migrations ORDER BY id')
+          .all()
+      ).toEqual(recorded)
+    }
+  )
+
   it('user upgrades when a worker has events and a notice, then both survive the new wait state', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mico-worker-wait-'))
     paths.push(directory)

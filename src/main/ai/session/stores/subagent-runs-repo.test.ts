@@ -1,7 +1,11 @@
+import { join } from 'node:path'
+
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'
+import { sessionMigrations } from '@main/data/sessions/migrations'
 import type { SubagentEventRecord, SubagentRunRecord } from '@mico/protocol'
 import { SubagentEventRecordSchema, SubagentRunRecordSchema } from '@mico/protocol/schemas'
+import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
@@ -824,6 +828,67 @@ describe('SubagentRunsRepo', () => {
     expect(SubagentRunRecordSchema.parse(reloaded)).toMatchObject({
       runId: 'srun-dag-node',
       taskNodeId: 'node-impl-1'
+    })
+  })
+
+  it('user dispatches a shared-workspace task worker when upgrading from 0012, then run record and history persist cleanly', async () => {
+    const dir = await createTemporaryWorkspace('mico-subagent-upgrade-0012-')
+    const preUpgrade = new Database(join(dir, 'sessions.db'))
+    try {
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      const mark = preUpgrade.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)')
+      const end = sessionMigrations.findIndex(({ id }) => id === '0012_subagent_parent_wait')
+      for (const migration of sessionMigrations.slice(0, end + 1)) {
+        preUpgrade.exec(migration.sql)
+        migration.afterSql?.(preUpgrade)
+        mark.run(migration.id)
+      }
+      preUpgrade.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at)
+          VALUES ('session-1', 'Pre-0013 Session', 1000, 1000, 1000);
+        INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+          VALUES ('turn-run-parent-1', 'session-1', 'main', 1, 1, 1000);
+        INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at)
+          VALUES ('run-parent-1', 'session-1', 'main', 'turn-run-parent-1', 1, 'req-run-parent-1', 'running', 1000);
+        INSERT INTO subagent_runs (
+          id, session_id, branch_id, parent_run_id, worker_id, role, task, state,
+          context_mode, isolation_mode, max_steps, max_tool_calls, max_input_tokens,
+          timeout_ms, created_tx, updated_tx, created_at, updated_at
+        ) VALUES (
+          'srun-legacy', 'session-1', 'main', 'run-parent-1', 'worker-legacy', 'coder',
+          'Legacy worktree task', 'completed', 'isolated', 'worktree',
+          8, 24, 48000, 120000, 1, 1, 1000, 1000
+        );
+      `)
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgradedDb = await openSessionDatabase(dir)
+    const { repo } = createRepoFixture(upgradedDb)
+    const newRun = buildRunRecord({
+      runId: 'srun-post-upgrade',
+      workerId: 'worker-shared-1',
+      role: 'coder',
+      taskNodeId: 'task-node-1',
+      isolationMode: 'shared-workspace',
+      worktree: undefined
+    })
+    const history = buildHistorySnapshot({
+      runId: 'srun-post-upgrade',
+      workerId: 'worker-shared-1'
+    })
+
+    repo.createRun(newRun, history)
+
+    expect(SubagentRunRecordSchema.parse(repo.getRun('srun-post-upgrade'))).toEqual(newRun)
+    expect(repo.loadWorkerHistory('srun-post-upgrade')).toEqual(history)
+    expect(repo.getRun('srun-legacy')).toMatchObject({
+      runId: 'srun-legacy',
+      isolationMode: 'worktree'
     })
   })
 })

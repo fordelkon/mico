@@ -1,3 +1,5 @@
+import type Database from 'better-sqlite3'
+
 import type { SqliteMigration } from '../sqlite-database'
 
 type SessionMigrationId =
@@ -14,9 +16,32 @@ type SessionMigrationId =
   | '0010_turbo_approval'
   | '0011_subagent_notices'
   | '0012_subagent_parent_wait'
+  | '0013_subagent_workspace_and_task_nodes'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
+}
+
+type ColumnDefinition = {
+  readonly name: string
+  readonly definition: string
+}
+
+function addColumnsIfMissing(
+  sqlite: Database.Database,
+  table: 'subagent_runs' | 'working_task_nodes',
+  columns: readonly ColumnDefinition[]
+): void {
+  const existing = new Set(
+    sqlite
+      .prepare<[], { name: string }>(`PRAGMA table_info(${table})`)
+      .all()
+      .map((row) => row.name)
+  )
+  for (const { name, definition } of columns) {
+    if (existing.has(name)) continue
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition};`)
+  }
 }
 
 const sessionMigrations: readonly SessionMigration[] = [
@@ -703,9 +728,6 @@ const sessionMigrations: readonly SessionMigration[] = [
           'superseded'
         )),
         scope_files_json TEXT NOT NULL DEFAULT '[]',
-        role TEXT,
-        assigned_run_id TEXT,
-        isolation_mode TEXT CHECK(isolation_mode IS NULL OR isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree')),
         acceptance_check TEXT,
         evidence_receipt_id TEXT,
         attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -1120,7 +1142,6 @@ const sessionMigrations: readonly SessionMigration[] = [
         worker_id TEXT NOT NULL,
         role TEXT NOT NULL,
         role_name TEXT,
-        task_node_id TEXT,
         task TEXT NOT NULL,
         premises_json TEXT,
         state TEXT NOT NULL CHECK(state IN (
@@ -1149,7 +1170,7 @@ const sessionMigrations: readonly SessionMigration[] = [
             'fork_disabled'
           )),
         isolation_mode TEXT NOT NULL DEFAULT 'shared-readonly'
-          CHECK(isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree')),
+          CHECK(isolation_mode IN ('shared-readonly', 'worktree')),
         sandbox_mode TEXT NOT NULL DEFAULT 'read-only'
           CHECK(sandbox_mode IN ('read-only', 'workspace-write', 'full-access')),
         approval_mode TEXT NOT NULL DEFAULT 'ask'
@@ -1419,6 +1440,31 @@ const sessionMigrations: readonly SessionMigration[] = [
       UPDATE subagent_events SET state = previous_state WHERE previous_state IS NOT NULL;
       ALTER TABLE subagent_events DROP COLUMN previous_state;
     `
+  },
+  {
+    id: '0013_subagent_workspace_and_task_nodes',
+    // Replace isolation_mode in place to preserve child rows, notices, and CAS triggers,
+    // and add task orchestration columns conditionally for databases created on intermediate commits.
+    sql: `
+      ALTER TABLE subagent_runs RENAME COLUMN isolation_mode TO previous_isolation_mode;
+      ALTER TABLE subagent_runs ADD COLUMN isolation_mode TEXT NOT NULL DEFAULT 'shared-readonly'
+        CHECK(isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree'));
+      UPDATE subagent_runs SET isolation_mode = previous_isolation_mode
+        WHERE previous_isolation_mode <> 'shared-readonly';
+      ALTER TABLE subagent_runs DROP COLUMN previous_isolation_mode;
+    `,
+    afterSql(sqlite) {
+      addColumnsIfMissing(sqlite, 'subagent_runs', [{ name: 'task_node_id', definition: 'TEXT' }])
+      addColumnsIfMissing(sqlite, 'working_task_nodes', [
+        { name: 'role', definition: 'TEXT' },
+        { name: 'assigned_run_id', definition: 'TEXT' },
+        {
+          name: 'isolation_mode',
+          definition:
+            "TEXT CHECK(isolation_mode IS NULL OR isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree'))"
+        }
+      ])
+    }
   }
 ]
 
