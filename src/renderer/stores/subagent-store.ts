@@ -1,8 +1,10 @@
 import {
   isActiveSubagentState as isRunActive,
+  type JsonValue,
   type SubagentEventRecord,
   type SubagentRunRecord,
-  type ToolPermissionData
+  type ToolPermissionData,
+  toolLabel
 } from '@mico/protocol'
 import { getDesktopApi, useIpcEvent } from '@renderer/api'
 import type {
@@ -26,6 +28,47 @@ import * as React from 'react'
 const MAX_HYDRATED_DETAILS = 24
 const MAX_DETAIL_EVENTS = 500
 const MAX_DELTA_STREAM_CHARS = 128 * 1024
+const MAX_TOOL_DELTA_STREAM_CHARS = 32 * 1024
+const MAX_LIVE_TOOL_OUTPUT_ENTRIES = 16
+const MAX_RECENT_TOOLS = 6
+const MAX_TAIL_PREVIEW_CHARS = 140
+const MAX_LIVE_HEADLINE_CHARS = 120
+
+const LIVE_TOOL_VERBS: Readonly<Record<string, string>> = Object.freeze({
+  Read: 'Reading',
+  ReadSkillResource: 'Reading',
+  LoadSkill: 'Loading skill',
+  Glob: 'Searching',
+  Grep: 'Searching',
+  SearchMcpTools: 'Searching',
+  Edit: 'Editing',
+  Write: 'Writing',
+  Bash: 'Running',
+  RunCode: 'Running code',
+  RunCodeProgram: 'Running code',
+  CallMcpTool: 'Calling',
+  SpawnAgent: 'Spawning',
+  WaitAgents: 'Waiting on',
+  SendAgent: 'Messaging',
+  StopAgent: 'Stopping'
+})
+
+const LIFECYCLE_PROGRESS_PHASES = new Set<string>([
+  'verifying_merge',
+  'retrying',
+  'compacting',
+  'preparing_worktree',
+  'stagger_wait',
+  'writing',
+  'thinking'
+])
+
+type SubagentToolLiveOutput = {
+  readonly preview: string
+  readonly stdout: string
+  readonly stderr: string
+  readonly lastStream?: 'stdout' | 'stderr' | 'preview'
+}
 
 type SubagentDetailDeltas = {
   readonly text: string
@@ -33,7 +76,47 @@ type SubagentDetailDeltas = {
   readonly output: string
   readonly stdout: string
   readonly stderr: string
+  readonly preview: string
+  readonly byToolCallId: Readonly<Record<string, SubagentToolLiveOutput>>
   readonly lastStep: number
+  readonly updatedAt: number
+}
+
+type SubagentLivePhase =
+  | 'queued'
+  | 'stagger_wait'
+  | 'preparing_worktree'
+  | 'thinking'
+  | 'tool'
+  | 'writing'
+  | 'compacting'
+  | 'retrying'
+  | 'verifying_merge'
+  | 'wrapping_up'
+  | 'waiting_approval'
+  | 'waiting_parent'
+  | 'idle'
+
+type SubagentRecentToolItem = {
+  readonly toolCallId: string
+  readonly toolName: string
+  readonly target?: string
+  readonly summary?: string
+  readonly errorLine?: string
+  readonly state: 'running' | 'completed' | 'failed'
+  readonly startedAt: number
+  readonly durationMs?: number
+}
+
+type SubagentLiveActivity = {
+  readonly phase: SubagentLivePhase
+  readonly headline: string | null
+  readonly tailPreview: string | null
+  readonly recentTools: readonly SubagentRecentToolItem[]
+  readonly activeToolCount: number
+  readonly retryAttempt?: number
+  readonly retryMaxAttempts?: number
+  readonly retryDelayMs?: number
   readonly updatedAt: number
 }
 
@@ -44,6 +127,9 @@ type SubagentDetailEntry = {
   readonly events: readonly SubagentEventRecord[]
   readonly transcript?: readonly SubagentTranscriptPart[]
   readonly deltas: SubagentDetailDeltas
+  readonly liveActivity: SubagentLiveActivity
+  readonly hydratedStepsUsed?: number
+  readonly settledDeltasFallback?: string
   readonly thinking?: boolean
   readonly hasHistory: boolean
   readonly resumeUnavailableReason?: string
@@ -89,13 +175,28 @@ type SubagentTreeNode = {
   readonly effectivePriority: number
 }
 
+const EMPTY_TOOL_LIVE_OUTPUTS: Readonly<Record<string, SubagentToolLiveOutput>> = Object.freeze({})
+
 const EMPTY_DELTAS: SubagentDetailDeltas = Object.freeze({
   text: '',
   reasoning: '',
   output: '',
   stdout: '',
   stderr: '',
+  preview: '',
+  byToolCallId: EMPTY_TOOL_LIVE_OUTPUTS,
   lastStep: 0,
+  updatedAt: 0
+})
+
+const EMPTY_RECENT_TOOLS: readonly SubagentRecentToolItem[] = Object.freeze([])
+
+const EMPTY_SUBAGENT_LIVE_ACTIVITY: SubagentLiveActivity = Object.freeze({
+  phase: 'idle',
+  headline: null,
+  tailPreview: null,
+  recentTools: EMPTY_RECENT_TOOLS,
+  activeToolCount: 0,
   updatedAt: 0
 })
 
@@ -136,6 +237,8 @@ const selectedRunIdBySession = new Map<string, string | null>()
 
 const summaryCacheBySession = new Map<string, SubagentSessionSummary>()
 const treeCacheBySession = new Map<string, readonly SubagentTreeNode[]>()
+const activeRunsCacheBySession = new Map<string, readonly SubagentRunRecord[]>()
+const fallbackLiveActivityByRun = new WeakMap<SubagentRunRecord, SubagentLiveActivity>()
 let awaitingApprovalSessionIdsCache: ReadonlySet<string> = EMPTY_SESSION_ID_SET
 
 const inFlightListBySession = new Map<string, Promise<readonly SubagentRunRecord[]>>()
@@ -149,11 +252,13 @@ const runListeners = new Map<string, Set<() => void>>()
 const detailListeners = new Map<string, Set<() => void>>()
 const detailEventsListeners = new Map<string, Set<() => void>>()
 const detailThinkingListeners = new Map<string, Set<() => void>>()
+const detailActivityListeners = new Map<string, Set<() => void>>()
 const selectedRunListeners = new Map<string, Set<() => void>>()
 const bubbledApprovalListeners = new Map<string, Set<() => void>>()
 const awaitingApprovalSessionListeners = new Set<() => void>()
 
 const pendingDeltaNotifyRunIds = new Set<string>()
+const pendingActivityNotifyRunIds = new Set<string>()
 let deltaNotifyFrameId: number | null = null
 
 function flushSubagentDeltaNotifications(): void {
@@ -161,21 +266,32 @@ function flushSubagentDeltaNotifications(): void {
     globalThis.cancelAnimationFrame?.(deltaNotifyFrameId)
     deltaNotifyFrameId = null
   }
-  if (pendingDeltaNotifyRunIds.size === 0) return
-  const runIds = Array.from(pendingDeltaNotifyRunIds)
+  if (pendingDeltaNotifyRunIds.size === 0 && pendingActivityNotifyRunIds.size === 0) return
+  const detailRunIds = Array.from(pendingDeltaNotifyRunIds)
+  const activityRunIds = Array.from(pendingActivityNotifyRunIds)
   pendingDeltaNotifyRunIds.clear()
-  for (const runId of runIds) {
+  pendingActivityNotifyRunIds.clear()
+  for (const runId of detailRunIds) {
     emitKeyed(detailListeners, runId)
+  }
+  for (const runId of activityRunIds) {
+    emitKeyed(detailActivityListeners, runId)
   }
 }
 
-function scheduleDeltaDetailNotify(runId: string): void {
+function scheduleDeltaDetailNotify(runId: string, notifyActivity = false): void {
   const scheduleFrame = globalThis.requestAnimationFrame
   if (!scheduleFrame) {
     emitKeyed(detailListeners, runId)
+    if (notifyActivity) {
+      emitKeyed(detailActivityListeners, runId)
+    }
     return
   }
   pendingDeltaNotifyRunIds.add(runId)
+  if (notifyActivity) {
+    pendingActivityNotifyRunIds.add(runId)
+  }
   if (deltaNotifyFrameId === null) {
     deltaNotifyFrameId = scheduleFrame(() => {
       deltaNotifyFrameId = null
@@ -599,6 +715,604 @@ function isRunSelectedAnywhere(runId: string): boolean {
   return false
 }
 
+function stripAnsiSequences(text: string): string {
+  if (!text.includes('\x1b') && !text.includes('\x9b')) return text
+  const chunks: string[] = []
+  let plainStart = 0
+  let index = 0
+  while (index < text.length) {
+    const code = text.charCodeAt(index)
+    if (code !== 27 && code !== 155) {
+      index += 1
+      continue
+    }
+    if (index > plainStart) chunks.push(text.slice(plainStart, index))
+    if (code === 155) {
+      index += 1
+      while (index < text.length) {
+        const ch = text.charCodeAt(index)
+        index += 1
+        if (ch >= 0x40 && ch <= 0x7e) break
+      }
+    } else {
+      const marker = text.charAt(index + 1)
+      if (marker === '[') {
+        index += 2
+        while (index < text.length) {
+          const ch = text.charCodeAt(index)
+          index += 1
+          if (ch >= 0x40 && ch <= 0x7e) break
+        }
+      } else if (']PX^_'.includes(marker)) {
+        index += 2
+        while (index < text.length) {
+          const ch = text.charCodeAt(index)
+          if (ch === 7) {
+            index += 1
+            break
+          }
+          if (ch === 27 && text.charAt(index + 1) === '\\') {
+            index += 2
+            break
+          }
+          index += 1
+        }
+      } else if (marker === '(' || marker === ')') {
+        index = Math.min(text.length, index + 3)
+      } else {
+        index = Math.min(text.length, index + 2)
+      }
+    }
+    plainStart = index
+  }
+  if (plainStart === 0) return text
+  if (plainStart < text.length) chunks.push(text.slice(plainStart))
+  return chunks.join('')
+}
+
+function truncateCleanText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  if (maxChars <= 1) return text.slice(0, maxChars)
+  let cut = maxChars - 1
+  const lastCode = text.charCodeAt(cut - 1)
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    cut -= 1
+  }
+  return `${text.slice(0, cut).trimEnd()}…`
+}
+
+function extractTailPreview(text: string): string | null {
+  if (!text) return null
+  const stripped = stripAnsiSequences(text)
+  const lines = stripped.split(/\r?\n/)
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const cleaned = lines[index].replace(/\s+/g, ' ').trim()
+    if (cleaned) {
+      return truncateCleanText(cleaned, MAX_TAIL_PREVIEW_CHARS)
+    }
+  }
+  return null
+}
+
+function stripLeadingPrefix(target: string, prefix: string): string {
+  if (!prefix) return target
+  if (target === prefix) return ''
+  if (target.length > prefix.length && target.startsWith(prefix)) {
+    const boundary = target.charAt(prefix.length)
+    if (boundary === ' ' || boundary === ':' || boundary === '(') {
+      return target
+        .slice(prefix.length)
+        .replace(/^[:\s]+/, '')
+        .trim()
+    }
+  }
+  return target
+}
+
+/** Formats an active-tense live tool action string (e.g. `Reading src/app.ts`, `Running pnpm test`). */
+function formatLiveToolAction(toolName: string, target?: string): string {
+  const label = toolLabel(toolName)
+  const verb = LIVE_TOOL_VERBS[toolName] ?? `Using ${label}`
+  const rawTarget = target?.replace(/\s+/g, ' ').trim()
+  if (!rawTarget) return truncateCleanText(verb, MAX_LIVE_HEADLINE_CHARS)
+  let cleanedTarget = stripLeadingPrefix(rawTarget, toolName)
+  if (cleanedTarget === rawTarget && label !== toolName) {
+    cleanedTarget = stripLeadingPrefix(rawTarget, label)
+  }
+  if (!cleanedTarget) return truncateCleanText(verb, MAX_LIVE_HEADLINE_CHARS)
+  return truncateCleanText(`${verb} ${cleanedTarget}`, MAX_LIVE_HEADLINE_CHARS)
+}
+
+function isJsonStringValue(value: JsonValue | undefined): value is string {
+  return Object.prototype.toString.call(value) === '[object String]'
+}
+
+function isJsonNumberValue(value: JsonValue | undefined): value is number {
+  return Object.prototype.toString.call(value) === '[object Number]'
+}
+
+function readPayloadString(value: JsonValue | undefined): string | undefined {
+  if (!isJsonStringValue(value)) return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function readPayloadInt(value: JsonValue | undefined, min = 0): number | undefined {
+  if (!isJsonNumberValue(value) || !Number.isInteger(value) || value < min) return undefined
+  return value
+}
+
+function extractToolLiveTailPreview(liveOutput: SubagentToolLiveOutput | undefined): string | null {
+  if (!liveOutput) return null
+  if (liveOutput.lastStream) {
+    const fromLast = extractTailPreview(liveOutput[liveOutput.lastStream])
+    if (fromLast) return fromLast
+  }
+  return (
+    extractTailPreview(liveOutput.stderr) ??
+    extractTailPreview(liveOutput.stdout) ??
+    extractTailPreview(liveOutput.preview)
+  )
+}
+
+function combineLiveText(deltas: SubagentDetailDeltas): string {
+  if (deltas.text && deltas.output) return `${deltas.text}\n${deltas.output}`
+  return deltas.text || deltas.output
+}
+
+function areRecentToolsEqual(
+  left: readonly SubagentRecentToolItem[],
+  right: readonly SubagentRecentToolItem[]
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]
+    const b = right[index]
+    if (
+      a.toolCallId !== b.toolCallId ||
+      a.toolName !== b.toolName ||
+      a.target !== b.target ||
+      a.summary !== b.summary ||
+      a.errorLine !== b.errorLine ||
+      a.state !== b.state ||
+      a.startedAt !== b.startedAt ||
+      a.durationMs !== b.durationMs
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function areLiveActivitiesEqual(left: SubagentLiveActivity, right: SubagentLiveActivity): boolean {
+  if (left === right) return true
+  return (
+    left.phase === right.phase &&
+    left.headline === right.headline &&
+    left.tailPreview === right.tailPreview &&
+    left.activeToolCount === right.activeToolCount &&
+    left.retryAttempt === right.retryAttempt &&
+    left.retryMaxAttempts === right.retryMaxAttempts &&
+    left.retryDelayMs === right.retryDelayMs &&
+    areRecentToolsEqual(left.recentTools, right.recentTools)
+  )
+}
+
+type MutableRecentToolItem = {
+  toolCallId: string
+  toolName: string
+  target?: string
+  summary?: string
+  errorLine?: string
+  state: 'running' | 'completed' | 'failed'
+  startedAt: number
+  durationMs?: number
+}
+
+function freezeRecentTools(
+  items: readonly MutableRecentToolItem[]
+): readonly SubagentRecentToolItem[] {
+  if (items.length === 0) return EMPTY_RECENT_TOOLS
+  return Object.freeze(
+    items.map((item) => {
+      const frozen: MutableRecentToolItem = {
+        toolCallId: item.toolCallId,
+        toolName: item.toolName,
+        state: item.state,
+        startedAt: item.startedAt
+      }
+      if (item.target !== undefined) frozen.target = item.target
+      if (item.summary !== undefined) frozen.summary = item.summary
+      if (item.errorLine !== undefined) frozen.errorLine = item.errorLine
+      if (item.durationMs !== undefined) frozen.durationMs = item.durationMs
+      return Object.freeze(frozen)
+    })
+  )
+}
+
+type AttemptToolsSnapshot = {
+  readonly items: readonly MutableRecentToolItem[]
+  readonly activeTools: readonly MutableRecentToolItem[]
+}
+
+function collectAttemptTools(events: readonly SubagentEventRecord[]): AttemptToolsSnapshot {
+  const items: MutableRecentToolItem[] = []
+  const activeByCallId = new Map<string, MutableRecentToolItem>()
+
+  for (const event of events) {
+    if (event.kind !== 'tool_call') continue
+    const { toolCallId, toolName, payload } = event
+    if (!toolCallId || !toolName) continue
+    const phase = payload?.phase
+    if (phase === 'start') {
+      const target = readPayloadString(payload?.target)
+      const existing = activeByCallId.get(toolCallId)
+      if (existing) {
+        existing.toolName = toolName
+        if (target !== undefined) existing.target = target
+        existing.startedAt = event.timestamp
+      } else {
+        const next: MutableRecentToolItem = {
+          toolCallId,
+          toolName,
+          state: 'running',
+          startedAt: event.timestamp
+        }
+        if (target !== undefined) next.target = target
+        items.push(next)
+        activeByCallId.set(toolCallId, next)
+      }
+    } else if (phase === 'end') {
+      const endState: 'completed' | 'failed' = payload?.isError === true ? 'failed' : 'completed'
+      const target = readPayloadString(payload?.target)
+      const summary = readPayloadString(payload?.summary)
+      const errorLine = readPayloadString(payload?.errorLine)
+      const durationMs = readPayloadInt(payload?.durationMs, 0)
+      const existing = activeByCallId.get(toolCallId)
+      if (existing) {
+        existing.state = endState
+        if (target !== undefined) existing.target = target
+        if (summary !== undefined) existing.summary = summary
+        if (errorLine !== undefined) existing.errorLine = errorLine
+        if (durationMs !== undefined) existing.durationMs = durationMs
+        activeByCallId.delete(toolCallId)
+      } else {
+        const next: MutableRecentToolItem = {
+          toolCallId,
+          toolName,
+          state: endState,
+          startedAt: event.timestamp
+        }
+        if (target !== undefined) next.target = target
+        if (summary !== undefined) next.summary = summary
+        if (errorLine !== undefined) next.errorLine = errorLine
+        if (durationMs !== undefined) next.durationMs = durationMs
+        items.push(next)
+      }
+    }
+  }
+
+  const activeTools = items.filter((item) => item.state === 'running')
+  return { items, activeTools }
+}
+
+function isLifecycleProgressPhase(phase: JsonValue | undefined): boolean {
+  const parsed = readPayloadString(phase)
+  return parsed !== undefined && LIFECYCLE_PROGRESS_PHASES.has(parsed)
+}
+
+function computeSubagentLiveActivity(
+  run: SubagentRunRecord | null,
+  events: readonly SubagentEventRecord[],
+  deltas: SubagentDetailDeltas,
+  thinking: boolean
+): SubagentLiveActivity {
+  if (!run && events.length === 0 && deltas.updatedAt === 0 && !thinking) {
+    return EMPTY_SUBAGENT_LIVE_ACTIVITY
+  }
+
+  const latestEventTs = events.at(-1)?.timestamp ?? 0
+  const updatedAt = Math.max(run?.updatedAt ?? 0, deltas.updatedAt, latestEventTs)
+
+  // 1. Terminal runs remain idle while keeping up to 6 settled tools from the last attempt.
+  if (run && !isRunActive(run.state)) {
+    const lastRunningIdx = events.findLastIndex(
+      (event) => event.kind === 'state_changed' && event.state === 'running'
+    )
+    const lastAttemptEvents = lastRunningIdx >= 0 ? events.slice(lastRunningIdx + 1) : events
+    const { items } = collectAttemptTools(lastAttemptEvents)
+    const settled = items.filter((item) => item.state !== 'running').slice(-MAX_RECENT_TOOLS)
+    return Object.freeze({
+      phase: 'idle',
+      headline: null,
+      tailPreview: null,
+      recentTools: freezeRecentTools(settled),
+      activeToolCount: 0,
+      updatedAt
+    })
+  }
+
+  const activeBoundaryIdx = events.findLastIndex(
+    (event) =>
+      (event.kind === 'state_changed' && event.state === 'running') ||
+      event.kind === 'completed' ||
+      event.kind === 'aborted' ||
+      event.kind === 'failed'
+  )
+  const attemptEvents = activeBoundaryIdx >= 0 ? events.slice(activeBoundaryIdx + 1) : events
+  const { items, activeTools } = collectAttemptTools(attemptEvents)
+  const recentTools = freezeRecentTools(items.slice(-MAX_RECENT_TOOLS))
+  const activeToolCount = activeTools.length
+
+  // 2. Waiting for tool approval.
+  if (run?.state === 'waiting_approval') {
+    return Object.freeze({
+      phase: 'waiting_approval',
+      headline: 'Waiting for tool approval',
+      tailPreview: null,
+      recentTools,
+      activeToolCount,
+      updatedAt
+    })
+  }
+
+  // 3. Waiting for parent reply.
+  if (run?.state === 'waiting_parent') {
+    return Object.freeze({
+      phase: 'waiting_parent',
+      headline: 'Waiting for your reply',
+      tailPreview: null,
+      recentTools,
+      activeToolCount,
+      updatedAt
+    })
+  }
+
+  // 4. Active tools in current attempt.
+  if (activeTools.length > 0) {
+    const primary = activeTools[0]
+    const action = formatLiveToolAction(primary.toolName, primary.target)
+    const headline = activeTools.length > 1 ? `${action} +${activeTools.length - 1}` : action
+    let tailPreview = extractToolLiveTailPreview(deltas.byToolCallId[primary.toolCallId])
+    if (!tailPreview && activeTools.length > 1) {
+      for (let index = activeTools.length - 1; index >= 1; index -= 1) {
+        const candidate = extractToolLiveTailPreview(
+          deltas.byToolCallId[activeTools[index].toolCallId]
+        )
+        if (candidate) {
+          tailPreview = candidate
+          break
+        }
+      }
+    }
+    return Object.freeze({
+      phase: 'tool',
+      headline,
+      tailPreview,
+      recentTools,
+      activeToolCount,
+      updatedAt
+    })
+  }
+
+  const liveText = combineLiveText(deltas)
+  const hasLiveText = liveText.trim().length > 0
+  const hasLiveReasoning = deltas.reasoning.trim().length > 0
+  const lastPhaseOrToolEvent = attemptEvents.findLast(
+    (event) =>
+      event.kind === 'tool_call' ||
+      (event.kind === 'progress' && isLifecycleProgressPhase(event.payload?.phase))
+  )
+
+  // 5. Latest active lifecycle progress event (when not superseded by newer live deltas).
+  if (lastPhaseOrToolEvent?.kind === 'progress') {
+    const phase = lastPhaseOrToolEvent.payload?.phase
+    const supersededByLiveDelta =
+      phase !== 'verifying_merge' &&
+      phase !== 'writing' &&
+      (hasLiveText || hasLiveReasoning) &&
+      deltas.updatedAt > lastPhaseOrToolEvent.timestamp
+
+    if (!supersededByLiveDelta) {
+      if (phase === 'verifying_merge') {
+        const command = readPayloadString(lastPhaseOrToolEvent.payload?.command)
+        return Object.freeze({
+          phase: 'verifying_merge',
+          headline: command
+            ? truncateCleanText(`Verifying ${command}`, MAX_LIVE_HEADLINE_CHARS)
+            : 'Reviewing worktree changes',
+          tailPreview: null,
+          recentTools,
+          activeToolCount: 0,
+          updatedAt
+        })
+      }
+      if (phase === 'retrying') {
+        const retryAttempt = readPayloadInt(lastPhaseOrToolEvent.payload?.attempt, 1)
+        const retryMaxAttempts = readPayloadInt(lastPhaseOrToolEvent.payload?.maxAttempts, 1)
+        const retryDelayMs = readPayloadInt(lastPhaseOrToolEvent.payload?.retryDelayMs, 0)
+        const headline =
+          retryAttempt !== undefined && retryMaxAttempts !== undefined
+            ? `Retrying (${retryAttempt}/${retryMaxAttempts})`
+            : 'Retrying model request'
+        return Object.freeze({
+          phase: 'retrying',
+          headline,
+          tailPreview: null,
+          recentTools,
+          activeToolCount: 0,
+          ...(retryAttempt !== undefined ? { retryAttempt } : undefined),
+          ...(retryMaxAttempts !== undefined ? { retryMaxAttempts } : undefined),
+          ...(retryDelayMs !== undefined ? { retryDelayMs } : undefined),
+          updatedAt
+        })
+      }
+      if (phase === 'compacting') {
+        return Object.freeze({
+          phase: 'compacting',
+          headline: 'Compacting context',
+          tailPreview: null,
+          recentTools,
+          activeToolCount: 0,
+          updatedAt
+        })
+      }
+      if (phase === 'preparing_worktree') {
+        return Object.freeze({
+          phase: 'preparing_worktree',
+          headline: 'Preparing isolated worktree',
+          tailPreview: null,
+          recentTools,
+          activeToolCount: 0,
+          updatedAt
+        })
+      }
+      if (phase === 'stagger_wait') {
+        return Object.freeze({
+          phase: 'stagger_wait',
+          headline: 'Waiting for shared cache warmup',
+          tailPreview: null,
+          recentTools,
+          activeToolCount: 0,
+          updatedAt
+        })
+      }
+      if (phase === 'writing') {
+        return Object.freeze({
+          phase: 'writing',
+          headline: 'Drafting report',
+          tailPreview:
+            hasLiveText && deltas.updatedAt >= lastPhaseOrToolEvent.timestamp
+              ? extractTailPreview(liveText)
+              : null,
+          recentTools,
+          activeToolCount: 0,
+          updatedAt
+        })
+      }
+    }
+  }
+
+  // 6. Wrapping up state.
+  if (run?.state === 'wrapping_up') {
+    const lastWrapUpEvent = attemptEvents.findLast(
+      (event) => event.kind === 'state_changed' && event.state === 'wrapping_up'
+    )
+    const hasFreshWrapUpText =
+      hasLiveText && (!lastWrapUpEvent || deltas.updatedAt >= lastWrapUpEvent.timestamp)
+    return Object.freeze({
+      phase: 'wrapping_up',
+      headline: hasFreshWrapUpText ? 'Writing final report' : 'Wrapping up',
+      tailPreview: hasFreshWrapUpText ? extractTailPreview(liveText) : null,
+      recentTools,
+      activeToolCount: 0,
+      updatedAt
+    })
+  }
+
+  // 7. Streaming live text (not superseded by a newer thinking or tool_call event).
+  const isStalePreToolText =
+    lastPhaseOrToolEvent?.kind === 'tool_call' && deltas.updatedAt <= lastPhaseOrToolEvent.timestamp
+  if (hasLiveText && !thinking && !isStalePreToolText) {
+    return Object.freeze({
+      phase: 'writing',
+      headline: 'Writing response',
+      tailPreview: extractTailPreview(liveText),
+      recentTools,
+      activeToolCount: 0,
+      updatedAt
+    })
+  }
+
+  // 8. Explicit thinking state or active reasoning stream.
+  if (thinking || (hasLiveReasoning && !isStalePreToolText)) {
+    return Object.freeze({
+      phase: 'thinking',
+      headline: 'Thinking',
+      tailPreview: null,
+      recentTools,
+      activeToolCount: 0,
+      updatedAt
+    })
+  }
+
+  // 9. Queued state or calm sticky fallback after a tool ends before the next model step.
+  if (run?.state === 'queued') {
+    return Object.freeze({
+      phase: 'queued',
+      headline: 'Queued',
+      tailPreview: null,
+      recentTools,
+      activeToolCount: 0,
+      updatedAt
+    })
+  }
+
+  if (recentTools.length > 0) {
+    const lastTool = recentTools[recentTools.length - 1]
+    const label = toolLabel(lastTool.toolName)
+    const headline =
+      lastTool.state === 'failed'
+        ? truncateCleanText(
+            lastTool.target ? `${label} failed · ${lastTool.target}` : `${label} failed`,
+            MAX_LIVE_HEADLINE_CHARS
+          )
+        : truncateCleanText(
+            lastTool.target ? `Completed ${label} ${lastTool.target}` : `Completed ${label}`,
+            MAX_LIVE_HEADLINE_CHARS
+          )
+    const tailPreview =
+      lastTool.state === 'failed'
+        ? extractTailPreview(lastTool.errorLine ?? '')
+        : extractTailPreview(lastTool.summary ?? '')
+    return Object.freeze({
+      phase: 'thinking',
+      headline,
+      tailPreview,
+      recentTools,
+      activeToolCount: 0,
+      updatedAt
+    })
+  }
+
+  return Object.freeze({
+    phase: 'idle',
+    headline: null,
+    tailPreview: null,
+    recentTools,
+    activeToolCount: 0,
+    updatedAt
+  })
+}
+
+function getFallbackLiveActivity(run: SubagentRunRecord | null): SubagentLiveActivity {
+  if (!run) return EMPTY_SUBAGENT_LIVE_ACTIVITY
+  const cached = fallbackLiveActivityByRun.get(run)
+  if (cached) return cached
+  const computed = computeSubagentLiveActivity(run, EMPTY_EVENTS, EMPTY_DELTAS, false)
+  fallbackLiveActivityByRun.set(run, computed)
+  return computed
+}
+
+function computeSessionActiveRuns(
+  runs: ReadonlyMap<string, SubagentRunRecord> | undefined
+): readonly SubagentRunRecord[] {
+  if (!runs || runs.size === 0) return EMPTY_RUNS
+  const active: SubagentRunRecord[] = []
+  for (const run of runs.values()) {
+    if (getRunTriagePriority(run) < 5) {
+      active.push(run)
+    }
+  }
+  if (active.length === 0) return EMPTY_RUNS
+  active.sort(
+    (left, right) =>
+      getRunTriagePriority(left) - getRunTriagePriority(right) || compareRecency(left, right)
+  )
+  return Object.freeze(active)
+}
+
 function setDetailEntryLru(
   runId: string,
   entry: SubagentDetailEntry,
@@ -607,11 +1321,18 @@ function setDetailEntryLru(
   const previous = detailsByRunId.get(runId)
   const eventsChanged = previous?.events !== entry.events
   const thinkingChanged = Boolean(previous?.thinking) !== Boolean(entry.thinking)
+  const prevActivity =
+    previous?.liveActivity ?? getFallbackLiveActivity(getSubagentRun(entry.sessionId, runId))
+  const activityChanged = !areLiveActivitiesEqual(prevActivity, entry.liveActivity)
+  const stabilizedEntry =
+    !activityChanged && prevActivity !== entry.liveActivity
+      ? Object.freeze({ ...entry, liveActivity: prevActivity })
+      : entry
 
   detailsByRunId.delete(runId)
-  detailsByRunId.set(runId, entry)
+  detailsByRunId.set(runId, stabilizedEntry)
 
-  const evictedIds: string[] = []
+  const evictedEntries: Array<[string, SubagentDetailEntry | undefined]> = []
   while (detailsByRunId.size > MAX_HYDRATED_DETAILS) {
     let victim: string | undefined
     for (const candidate of detailsByRunId.keys()) {
@@ -630,18 +1351,21 @@ function setDetailEntryLru(
       }
     }
     if (victim === undefined) break
+    const evictedEntry = detailsByRunId.get(victim)
     detailsByRunId.delete(victim)
     detailEventIdsByRunId.delete(victim)
     pendingDeltaNotifyRunIds.delete(victim)
-    evictedIds.push(victim)
+    pendingActivityNotifyRunIds.delete(victim)
+    evictedEntries.push([victim, evictedEntry])
   }
 
   if (options?.deltaOnly) {
-    scheduleDeltaDetailNotify(runId)
+    scheduleDeltaDetailNotify(runId, activityChanged)
     if (thinkingChanged) {
       emitKeyed(detailThinkingListeners, runId)
     }
   } else {
+    const hadPendingActivity = pendingActivityNotifyRunIds.delete(runId)
     pendingDeltaNotifyRunIds.delete(runId)
     emitKeyed(detailListeners, runId)
     if (eventsChanged) {
@@ -650,40 +1374,85 @@ function setDetailEntryLru(
     if (thinkingChanged) {
       emitKeyed(detailThinkingListeners, runId)
     }
+    if (activityChanged || hadPendingActivity) {
+      emitKeyed(detailActivityListeners, runId)
+    }
   }
 
-  for (const evictedId of evictedIds) {
+  for (const [evictedId, evictedEntry] of evictedEntries) {
     emitKeyed(detailListeners, evictedId)
     emitKeyed(detailEventsListeners, evictedId)
     emitKeyed(detailThinkingListeners, evictedId)
+    if (evictedEntry) {
+      const fallback = getFallbackLiveActivity(getSubagentRun(evictedEntry.sessionId, evictedId))
+      if (!areLiveActivitiesEqual(evictedEntry.liveActivity, fallback)) {
+        emitKeyed(detailActivityListeners, evictedId)
+      }
+    }
   }
 }
 
-function appendBoundedText(base: string, chunk: string): string {
+function appendBoundedText(base: string, chunk: string, maxChars = MAX_DELTA_STREAM_CHARS): string {
   if (!chunk) return base
   const combined = base + chunk
-  if (combined.length <= MAX_DELTA_STREAM_CHARS) return combined
-  return combined.slice(combined.length - MAX_DELTA_STREAM_CHARS)
+  if (combined.length <= maxChars) return combined
+  return combined.slice(combined.length - maxChars)
+}
+
+function appendToolLiveOutput(
+  current: Readonly<Record<string, SubagentToolLiveOutput>>,
+  toolCallId: string,
+  stream: 'stdout' | 'stderr' | 'preview',
+  delta: string
+): Readonly<Record<string, SubagentToolLiveOutput>> {
+  const existing = current[toolCallId]
+  const nextEntry: SubagentToolLiveOutput = Object.freeze({
+    preview:
+      stream === 'preview'
+        ? appendBoundedText(existing?.preview ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
+        : (existing?.preview ?? ''),
+    stdout:
+      stream === 'stdout'
+        ? appendBoundedText(existing?.stdout ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
+        : (existing?.stdout ?? ''),
+    stderr:
+      stream === 'stderr'
+        ? appendBoundedText(existing?.stderr ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
+        : (existing?.stderr ?? ''),
+    lastStream: stream
+  })
+
+  const keys = Object.keys(current).filter((key) => key !== toolCallId)
+  const overflow = keys.length + 1 - MAX_LIVE_TOOL_OUTPUT_ENTRIES
+  const keptKeys = overflow > 0 ? keys.slice(overflow) : keys
+  const nextMap: Record<string, SubagentToolLiveOutput> = {}
+  for (const key of keptKeys) {
+    nextMap[key] = current[key]
+  }
+  nextMap[toolCallId] = nextEntry
+  return Object.freeze(nextMap)
 }
 
 // Keep incoming activity in the same bounded cache even before the inspector opens.
 function detailForRun(sessionId: string, runId: string): SubagentDetailEntry {
-  return (
-    getSubagentDetail(sessionId, runId) ?? {
-      sessionId,
-      runId,
-      run: getSubagentRun(sessionId, runId),
-      events: EMPTY_EVENTS,
-      deltas: EMPTY_DELTAS,
-      hasHistory: false,
-      loading: false,
-      loaded: false,
-      error: null,
-      worktreeDiff: null,
-      worktreeDiffLoading: false,
-      worktreeDiffError: null
-    }
-  )
+  const existing = getSubagentDetail(sessionId, runId)
+  if (existing) return existing
+  const run = getSubagentRun(sessionId, runId)
+  return {
+    sessionId,
+    runId,
+    run,
+    events: EMPTY_EVENTS,
+    deltas: EMPTY_DELTAS,
+    liveActivity: getFallbackLiveActivity(run),
+    hasHistory: false,
+    loading: false,
+    loaded: false,
+    error: null,
+    worktreeDiff: null,
+    worktreeDiffLoading: false,
+    worktreeDiffError: null
+  }
 }
 
 function mergeDetailEvents(
@@ -707,7 +1476,8 @@ function isThinking(
     (event) =>
       event.kind === 'tool_call' ||
       event.kind === 'state_changed' ||
-      (event.kind === 'progress' && event.payload?.step !== undefined)
+      (event.kind === 'progress' &&
+        (event.payload?.step !== undefined || isLifecycleProgressPhase(event.payload?.phase)))
   )
   return last?.payload?.phase === 'thinking' && last.timestamp > deltas.updatedAt
 }
@@ -717,10 +1487,16 @@ function applyDeltaToDeltas(
   stream: SubagentDeltaStream,
   delta: string,
   step: number,
-  timestamp: number
+  timestamp: number,
+  toolCallId?: string
 ): SubagentDetailDeltas {
   const nextStep = Math.max(current.lastStep, step)
   const nextUpdatedAt = Math.max(current.updatedAt, timestamp)
+  const trimmedToolCallId = toolCallId?.trim()
+  const nextByToolCallId =
+    trimmedToolCallId && (stream === 'stdout' || stream === 'stderr' || stream === 'preview')
+      ? appendToolLiveOutput(current.byToolCallId, trimmedToolCallId, stream, delta)
+      : current.byToolCallId
   return Object.freeze({
     text: stream === 'text' ? appendBoundedText(current.text, delta) : current.text,
     reasoning:
@@ -728,6 +1504,8 @@ function applyDeltaToDeltas(
     output: stream === 'output' ? appendBoundedText(current.output, delta) : current.output,
     stdout: stream === 'stdout' ? appendBoundedText(current.stdout, delta) : current.stdout,
     stderr: stream === 'stderr' ? appendBoundedText(current.stderr, delta) : current.stderr,
+    preview: stream === 'preview' ? appendBoundedText(current.preview, delta) : current.preview,
+    byToolCallId: nextByToolCallId,
     lastStep: nextStep,
     updatedAt: nextUpdatedAt
   })
@@ -755,13 +1533,34 @@ function syncRunDetail(
   if (invalidate) invalidateWorktreeRequests(run.runId)
   const detail = getSubagentDetail(sessionId, run.runId)
   if (!detail) return
+  const nextDeltas = active ? detail.deltas : EMPTY_DELTAS
+  const nextThinking = Boolean(
+    (run.state === 'running' || run.state === 'wrapping_up') && detail.thinking
+  )
+  const nextHydratedStepsUsed =
+    detail.hydratedStepsUsed !== undefined && run.budget.stepsUsed < detail.hydratedStepsUsed
+      ? undefined
+      : detail.hydratedStepsUsed
+  let nextSettledDeltasFallback = detail.settledDeltasFallback
+  if (!active) {
+    const priorLiveText = (detail.deltas.text + detail.deltas.output).trim()
+    if (priorLiveText) {
+      nextSettledDeltasFallback = priorLiveText
+    }
+  } else {
+    nextSettledDeltasFallback = undefined
+  }
+  const nextLiveActivity = computeSubagentLiveActivity(run, detail.events, nextDeltas, nextThinking)
   setDetailEntryLru(
     run.runId,
     Object.freeze({
       ...detail,
       run,
-      thinking: (run.state === 'running' || run.state === 'wrapping_up') && detail.thinking,
-      deltas: active ? detail.deltas : EMPTY_DELTAS,
+      thinking: nextThinking,
+      deltas: nextDeltas,
+      hydratedStepsUsed: nextHydratedStepsUsed,
+      settledDeltasFallback: nextSettledDeltasFallback,
+      liveActivity: nextLiveActivity,
       worktreeDiff: invalidate ? null : detail.worktreeDiff,
       worktreeDiffLoading: !invalidate && detail.worktreeDiffLoading,
       worktreeDiffError: invalidate ? null : detail.worktreeDiffError
@@ -798,6 +1597,14 @@ function commitSessionRuns(
     treeCacheBySession.set(sessionId, buildSessionTree(nextMap))
   }
 
+  const nextActiveRuns = computeSessionActiveRuns(nextMap)
+  const prevActiveRuns = activeRunsCacheBySession.get(sessionId) ?? EMPTY_RUNS
+  if (nextActiveRuns.length === 0) {
+    activeRunsCacheBySession.delete(sessionId)
+  } else if (!areRunListsEqual(prevActiveRuns, nextActiveRuns)) {
+    activeRunsCacheBySession.set(sessionId, nextActiveRuns)
+  }
+
   rebuildBubbledApprovalsForSession(sessionId)
   updateAwaitingApprovalSession(sessionId)
 
@@ -809,9 +1616,27 @@ function commitSessionRuns(
     emitKeyed(toolCallListeners, key)
   }
   for (const runId of changedRunIds) {
+    const previousRun = previousMap?.get(runId)
     const run = nextMap.get(runId)
-    if (run) syncRunDetail(sessionId, run, previousMap?.get(runId))
-    else invalidateWorktreeRequests(runId)
+    if (run) {
+      const hadDetail = Boolean(getSubagentDetail(sessionId, runId))
+      syncRunDetail(sessionId, run, previousRun)
+      if (!hadDetail) {
+        const prevActivity = getFallbackLiveActivity(previousRun ?? null)
+        const nextActivity = getFallbackLiveActivity(run)
+        if (!areLiveActivitiesEqual(prevActivity, nextActivity)) {
+          emitKeyed(detailActivityListeners, runId)
+        }
+      }
+    } else {
+      invalidateWorktreeRequests(runId)
+      if (!getSubagentDetail(sessionId, runId)) {
+        const prevActivity = getFallbackLiveActivity(previousRun ?? null)
+        if (!areLiveActivitiesEqual(prevActivity, EMPTY_SUBAGENT_LIVE_ACTIVITY)) {
+          emitKeyed(detailActivityListeners, runId)
+        }
+      }
+    }
     emitKeyed(runListeners, runKey(sessionId, runId))
   }
 }
@@ -850,12 +1675,20 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         bounded = appended
       }
       seenIds.add(event.event.id)
+      const nextEvents = Object.freeze(bounded)
+      const nextThinking = isThinking(hydrated.run, nextEvents, hydrated.deltas)
       setDetailEntryLru(
         event.event.runId,
         Object.freeze({
           ...hydrated,
-          thinking: isThinking(hydrated.run, bounded, hydrated.deltas),
-          events: Object.freeze(bounded)
+          thinking: nextThinking,
+          events: nextEvents,
+          liveActivity: computeSubagentLiveActivity(
+            hydrated.run,
+            nextEvents,
+            hydrated.deltas,
+            nextThinking
+          )
         })
       )
       return
@@ -867,14 +1700,21 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         event.stream,
         event.delta,
         event.step,
-        event.timestamp
+        event.timestamp,
+        event.toolCallId
       )
       setDetailEntryLru(
         event.subagentRunId,
         Object.freeze({
           ...hydrated,
           thinking: false,
-          deltas: nextDeltas
+          deltas: nextDeltas,
+          liveActivity: computeSubagentLiveActivity(
+            hydrated.run,
+            hydrated.events,
+            nextDeltas,
+            false
+          )
         }),
         { deltaOnly: true }
       )
@@ -888,11 +1728,19 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         commitSessionRuns(event.sessionId, nextMap, new Set([event.subagentRunId]))
       }
       pendingDeltaNotifyRunIds.delete(event.subagentRunId)
+      pendingActivityNotifyRunIds.delete(event.subagentRunId)
       detailEventIdsByRunId.delete(event.subagentRunId)
+      const removedDetail = detailsByRunId.get(event.subagentRunId)
       if (detailsByRunId.delete(event.subagentRunId)) {
         emitKeyed(detailListeners, event.subagentRunId)
         emitKeyed(detailEventsListeners, event.subagentRunId)
         emitKeyed(detailThinkingListeners, event.subagentRunId)
+        if (
+          removedDetail &&
+          !areLiveActivitiesEqual(removedDetail.liveActivity, EMPTY_SUBAGENT_LIVE_ACTIVITY)
+        ) {
+          emitKeyed(detailActivityListeners, event.subagentRunId)
+        }
       }
       if (selectedRunIdBySession.get(event.sessionId) === event.subagentRunId) {
         selectedRunIdBySession.set(event.sessionId, null)
@@ -1053,14 +1901,19 @@ function hydrateSubagentDetail(
               response.transcript.length > (latest?.transcript?.length ?? 0)))
         const events = mergeDetailEvents(response.events, latest?.events ?? EMPTY_EVENTS)
         detailEventIdsByRunId.set(runId, new Set(events.map((event) => event.id)))
+        const nextDeltas = replayed ? EMPTY_DELTAS : deltas
+        const nextThinking = isThinking(run, events, deltas)
         const nextEntry: SubagentDetailEntry = Object.freeze({
           sessionId,
           runId,
           run,
           events,
-          thinking: isThinking(run, events, deltas),
+          thinking: nextThinking,
           transcript: response.transcript,
-          deltas: replayed ? EMPTY_DELTAS : deltas,
+          deltas: nextDeltas,
+          liveActivity: computeSubagentLiveActivity(run, events, nextDeltas, nextThinking),
+          hydratedStepsUsed: response.run.budget.stepsUsed,
+          settledDeltasFallback: undefined,
           hasHistory: response.hasHistory,
           resumeUnavailableReason: response.resumeUnavailableReason,
           loading: false,
@@ -1337,6 +2190,13 @@ function getSessionSubagentTree(sessionId: string | null | undefined): readonly 
   return treeCacheBySession.get(sessionId) ?? EMPTY_TREE
 }
 
+function getSessionActiveSubagents(
+  sessionId: string | null | undefined
+): readonly SubagentRunRecord[] {
+  if (!sessionId) return EMPTY_RUNS
+  return activeRunsCacheBySession.get(sessionId) ?? EMPTY_RUNS
+}
+
 function getSubagentRun(
   sessionId: string | null | undefined,
   runId: string | null | undefined
@@ -1367,6 +2227,16 @@ function getSubagentThinking(
   runId: string | null | undefined
 ): boolean {
   return Boolean(getSubagentDetail(sessionId, runId)?.thinking)
+}
+
+function getSubagentLiveActivity(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentLiveActivity {
+  if (!sessionId || !runId) return EMPTY_SUBAGENT_LIVE_ACTIVITY
+  const detail = getSubagentDetail(sessionId, runId)
+  if (detail) return detail.liveActivity
+  return getFallbackLiveActivity(getSubagentRun(sessionId, runId))
 }
 
 function getSubagentByToolCall(
@@ -1431,6 +2301,19 @@ function useSessionSubagentTree(sessionId: string | null | undefined): readonly 
   return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
+/** Subscribes to cached active and attention-needed runs sorted by triage priority. */
+function useSessionActiveSubagents(
+  sessionId: string | null | undefined
+): readonly SubagentRunRecord[] {
+  const key = sessionId || null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(sessionTreeListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(() => getSessionActiveSubagents(key), [key])
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
 function useSubagentRun(
   sessionId: string | null | undefined,
   runId: string | null | undefined
@@ -1489,6 +2372,23 @@ function useSubagentThinking(
   )
   const getSnapshot = React.useCallback(
     () => getSubagentThinking(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** Subscribes strictly to sticky live activity for one run, ignoring non-material updates. */
+function useSubagentLiveActivity(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentLiveActivity {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailActivityListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentLiveActivity(sessionId, runId),
     [sessionId, runId]
   )
   return React.useSyncExternalStore(subscribe, getSnapshot)
@@ -1620,6 +2520,7 @@ function resetSubagentStoreForTests(): void {
     deltaNotifyFrameId = null
   }
   pendingDeltaNotifyRunIds.clear()
+  pendingActivityNotifyRunIds.clear()
   runsBySession.clear()
   runIdByToolCallId.clear()
   runIdsByToolCallId.clear()
@@ -1631,6 +2532,7 @@ function resetSubagentStoreForTests(): void {
   selectedRunIdBySession.clear()
   summaryCacheBySession.clear()
   treeCacheBySession.clear()
+  activeRunsCacheBySession.clear()
   awaitingApprovalSessionIdsCache = EMPTY_SESSION_ID_SET
   inFlightListBySession.clear()
   inFlightDetailByRunId.clear()
@@ -1642,6 +2544,7 @@ function resetSubagentStoreForTests(): void {
   detailListeners.clear()
   detailEventsListeners.clear()
   detailThinkingListeners.clear()
+  detailActivityListeners.clear()
   selectedRunListeners.clear()
   bubbledApprovalListeners.clear()
   awaitingApprovalSessionListeners.clear()
@@ -1652,10 +2555,13 @@ export {
   applySubagentEvent,
   type BubbledSubagentApproval,
   discardSubagentWorktree,
+  EMPTY_SUBAGENT_LIVE_ACTIVITY,
   EMPTY_SUBAGENT_SUMMARY,
   flushSubagentDeltaNotifications,
+  formatLiveToolAction,
   getRunTriagePriority,
   getSelectedSubagentId,
+  getSessionActiveSubagents,
   getSessionBubbledApprovals,
   getSessionSubagentSummary,
   getSessionSubagentTree,
@@ -1663,6 +2569,7 @@ export {
   getSubagentByToolCall,
   getSubagentDetail,
   getSubagentEvents,
+  getSubagentLiveActivity,
   getSubagentRun,
   getSubagentsByToolCall,
   getSubagentThinking,
@@ -1672,17 +2579,24 @@ export {
   loadSessionSubagents,
   loadSubagentWorktreeDiff,
   MAX_HYDRATED_DETAILS,
+  MAX_LIVE_TOOL_OUTPUT_ENTRIES,
+  MAX_TOOL_DELTA_STREAM_CHARS,
   mergeSubagentWorktree,
   resetSubagentStoreForTests,
   resumeSubagent,
   type SubagentDetailDeltas,
   type SubagentDetailEntry,
+  type SubagentLiveActivity,
+  type SubagentLivePhase,
+  type SubagentRecentToolItem,
   type SubagentSessionSummary,
+  type SubagentToolLiveOutput,
   type SubagentTreeNode,
   selectSubagent,
   steerSubagent,
   syncBubbledSubagentApprovals,
   useSelectedSubagentId,
+  useSessionActiveSubagents,
   useSessionBubbledApprovals,
   useSessionSubagentSummary,
   useSessionSubagentTree,
@@ -1691,6 +2605,7 @@ export {
   useSubagentDetail,
   useSubagentEventSync,
   useSubagentEvents,
+  useSubagentLiveActivity,
   useSubagentRun,
   useSubagentRunsByIds,
   useSubagentsByToolCall,

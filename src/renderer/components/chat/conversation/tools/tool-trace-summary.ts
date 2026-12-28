@@ -34,6 +34,12 @@ type ToolActivityPart = DynamicToolUIPart & {
   permission?: ToolPermissionData
   /** Worker milestones carry no inputs or outputs from which to infer a summary. */
   statusOnly?: true
+  /** Optional redacted single-line target shown for status-only worker milestones. */
+  readonly toolDetail?: string
+  /** Optional redacted compact summary shown for status-only worker milestones. */
+  readonly toolSummary?: string
+  /** Optional execution duration in milliseconds for worker milestones. */
+  readonly durationMs?: number
 }
 type ToolActivityState =
   | 'denied'

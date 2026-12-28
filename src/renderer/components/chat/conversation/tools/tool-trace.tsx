@@ -53,12 +53,26 @@ const ToolTrace = React.memo(function ToolTrace({
   if (part.statusOnly) {
     const status =
       getToolStateWord(activityState) ?? (activityState === 'completed' ? 'Completed' : 'Running')
+    const showDetail = Boolean(part.toolDetail)
+    const showSummary = Boolean(part.toolSummary)
     return (
       <div className="agent-activity__trace text-text-tertiary" data-state={activityState}>
         <div className="agent-activity__trigger">
           <ToolNode state={getToolNodeState(activityState)} toolName={part.toolName} />
           <span className="agent-activity__action">{toolLabel(part.toolName)}</span>
-          <span className="agent-activity__state">{status}</span>
+          {showDetail ? (
+            <span className="agent-activity__summary font-mono" title={part.toolDetail}>
+              {part.toolDetail}
+            </span>
+          ) : null}
+          {showSummary ? (
+            <span className="agent-activity__meta" title={part.toolSummary}>
+              <span className="min-w-0 truncate">{part.toolSummary}</span>
+            </span>
+          ) : null}
+          <span className="agent-activity__state" data-state={activityState}>
+            {status}
+          </span>
         </div>
       </div>
     )

@@ -8,16 +8,21 @@ import {
   abortSubagent,
   applySubagentEvent,
   discardSubagentWorktree,
+  EMPTY_SUBAGENT_LIVE_ACTIVITY,
   flushSubagentDeltaNotifications,
   getSelectedSubagentId,
+  getSessionActiveSubagents,
   getSessionBubbledApprovals,
   getSubagentDetail,
+  getSubagentLiveActivity,
   getSubagentRun,
   hydrateSubagentDetail,
   isRunActive,
   loadSessionSubagents,
   loadSubagentWorktreeDiff,
   MAX_HYDRATED_DETAILS,
+  MAX_LIVE_TOOL_OUTPUT_ENTRIES,
+  MAX_TOOL_DELTA_STREAM_CHARS,
   mergeSubagentWorktree,
   resetSubagentStoreForTests,
   resumeSubagent,
@@ -25,6 +30,7 @@ import {
   steerSubagent,
   syncBubbledSubagentApprovals,
   useSelectedSubagentId,
+  useSessionActiveSubagents,
   useSessionSubagentSummary,
   useSessionSubagentTree,
   useSubagentAwaitingApprovalSessionIds,
@@ -32,6 +38,7 @@ import {
   useSubagentDetail,
   useSubagentEventSync,
   useSubagentEvents,
+  useSubagentLiveActivity,
   useSubagentRunsByIds,
   useSubagentsByToolCall,
   useSubagentThinking,
@@ -769,5 +776,645 @@ describe('subagent-store', () => {
     expect(thinkingRenders).toBe(2)
     expect(eventsRenders).toBe(1)
     expect(eventsHook.result.current).toHaveLength(1)
+  })
+
+  it('user streams per-tool stdout, stderr, and preview deltas when tools execute, then store bounds streams and caps at 16 tool calls', () => {
+    const run = createRun({ runId: 'stream-tools' })
+    const { sessionId, runId } = run
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+
+    // Verify preview stream and per-toolCallId tracking alongside run-level accumulation.
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      toolCallId: 'tc-1',
+      stream: 'stdout',
+      step: 1,
+      delta: 'line 1\n',
+      timestamp: 2_100
+    })
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      toolCallId: 'tc-1',
+      stream: 'stderr',
+      step: 1,
+      delta: 'warn 1\n',
+      timestamp: 2_110
+    })
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      toolCallId: 'tc-1',
+      stream: 'preview',
+      step: 1,
+      delta: 'preview 1',
+      timestamp: 2_120
+    })
+
+    const detail = getSubagentDetail(sessionId, runId)
+    expect(detail?.deltas.stdout).toBe('line 1\n')
+    expect(detail?.deltas.stderr).toBe('warn 1\n')
+    expect(detail?.deltas.preview).toBe('preview 1')
+    expect(detail?.deltas.byToolCallId['tc-1']).toEqual({
+      stdout: 'line 1\n',
+      stderr: 'warn 1\n',
+      preview: 'preview 1',
+      lastStream: 'preview'
+    })
+
+    // Verify 32 KB per-tool stream cap keeps tail content.
+    const oversized = `${'a'.repeat(MAX_TOOL_DELTA_STREAM_CHARS)}TAIL`
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      toolCallId: 'tc-1',
+      stream: 'stdout',
+      step: 1,
+      delta: oversized,
+      timestamp: 2_130
+    })
+    const bounded = getSubagentDetail(sessionId, runId)?.deltas.byToolCallId['tc-1']
+    expect(bounded?.stdout.length).toBe(MAX_TOOL_DELTA_STREAM_CHARS)
+    expect(bounded?.stdout.endsWith('TAIL')).toBe(true)
+    expect(bounded?.lastStream).toBe('stdout')
+
+    // Verify 16-entry map cap retains only the 16 most recent toolCallIds.
+    for (let index = 2; index <= MAX_LIVE_TOOL_OUTPUT_ENTRIES + 4; index += 1) {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId,
+        subagentRunId: runId,
+        toolCallId: `tc-${index}`,
+        stream: 'stdout',
+        step: 1,
+        delta: `out-${index}`,
+        timestamp: 2_200 + index
+      })
+    }
+    const keys = Object.keys(getSubagentDetail(sessionId, runId)?.deltas.byToolCallId ?? {})
+    expect(keys).toHaveLength(MAX_LIVE_TOOL_OUTPUT_ENTRIES)
+    expect(keys).not.toContain('tc-1')
+    expect(keys).not.toContain('tc-4')
+    expect(keys).toContain('tc-5')
+    expect(keys).toContain(`tc-${MAX_LIVE_TOOL_OUTPUT_ENTRIES + 4}`)
+  })
+
+  it('user observes a worker when lifecycle phases advance, then liveActivity follows sticky priority without flickering', () => {
+    const base = createRun({ runId: 'live-1', state: 'queued', updatedAt: 1_000 })
+    const { sessionId, runId } = base
+
+    // Fallback from SubagentRunRecord alone before detail entry exists.
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: base })
+    expect(getSubagentDetail(sessionId, runId)).toBeNull()
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'queued',
+      headline: 'Queued',
+      tailPreview: null,
+      activeToolCount: 0,
+      recentTools: []
+    })
+
+    // Stagger wait and worktree preparation before running loop starts.
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-stagger',
+        runId,
+        kind: 'progress',
+        message: 'Waiting for shared cache warmup',
+        payload: { phase: 'stagger_wait' },
+        timestamp: 1_100
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'stagger_wait',
+      headline: 'Waiting for shared cache warmup'
+    })
+
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-wt',
+        runId,
+        kind: 'progress',
+        message: 'Preparing isolated worktree',
+        payload: { phase: 'preparing_worktree' },
+        timestamp: 1_200
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'preparing_worktree',
+      headline: 'Preparing isolated worktree'
+    })
+
+    // Running loop starts -> thinking -> reasoning stays calm in thinking phase.
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId,
+      run: { ...base, state: 'running', updatedAt: 1_300 }
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-run',
+        runId,
+        kind: 'state_changed',
+        state: 'running',
+        timestamp: 1_300
+      })
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-think',
+        runId,
+        kind: 'progress',
+        payload: { phase: 'thinking', step: 1 },
+        timestamp: 1_310
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'thinking',
+      headline: 'Thinking'
+    })
+
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      stream: 'reasoning',
+      step: 1,
+      delta: 'Checking files...',
+      timestamp: 1_320
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'thinking',
+      headline: 'Thinking'
+    })
+
+    // Concurrent active tools with ANSI-stripped tailPreview.
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-t1-start',
+        runId,
+        kind: 'tool_call',
+        toolCallId: 'tc-bash',
+        toolName: 'Bash',
+        payload: { phase: 'start', step: 1, target: 'pnpm test' },
+        timestamp: 1_400
+      })
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-t2-start',
+        runId,
+        kind: 'tool_call',
+        toolCallId: 'tc-read',
+        toolName: 'Read',
+        payload: { phase: 'start', step: 1, target: 'src/app.ts' },
+        timestamp: 1_410
+      })
+    })
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      toolCallId: 'tc-bash',
+      stream: 'stdout',
+      step: 1,
+      delta: `\x1b[32mPASS\x1b[0m ${'x'.repeat(160)}\n`,
+      timestamp: 1_420
+    })
+    const toolActivity = getSubagentLiveActivity(sessionId, runId)
+    expect(toolActivity.phase).toBe('tool')
+    expect(toolActivity.headline).toBe('Running pnpm test +1')
+    expect(toolActivity.activeToolCount).toBe(2)
+    expect(toolActivity.tailPreview?.startsWith('PASS ')).toBe(true)
+    expect(toolActivity.tailPreview?.length).toBeLessThanOrEqual(140)
+    expect(toolActivity.tailPreview?.includes('\x1b')).toBe(false)
+
+    // waiting_approval and waiting_parent outrank active tools.
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId,
+      run: { ...base, state: 'waiting_approval', updatedAt: 1_450 }
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'waiting_approval',
+      headline: 'Waiting for tool approval'
+    })
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId,
+      run: { ...base, state: 'waiting_parent', updatedAt: 1_460 }
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'waiting_parent',
+      headline: 'Waiting for your reply'
+    })
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId,
+      run: { ...base, state: 'running', updatedAt: 1_470 }
+    })
+
+    // Ending all tools preserves a calm sticky label instead of flickering blank.
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-t1-end',
+        runId,
+        kind: 'tool_call',
+        toolCallId: 'tc-bash',
+        toolName: 'Bash',
+        payload: {
+          phase: 'end',
+          step: 1,
+          isError: false,
+          durationMs: 120,
+          target: 'pnpm test',
+          summary: '12 passed'
+        },
+        timestamp: 1_500
+      })
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-t2-end',
+        runId,
+        kind: 'tool_call',
+        toolCallId: 'tc-read',
+        toolName: 'Read',
+        payload: {
+          phase: 'end',
+          step: 1,
+          isError: false,
+          durationMs: 15,
+          target: 'src/app.ts',
+          summary: '48 lines'
+        },
+        timestamp: 1_510
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'thinking',
+      headline: 'Completed Read src/app.ts',
+      tailPreview: '48 lines',
+      activeToolCount: 0
+    })
+
+    // Compacting -> retrying (with retry metadata) -> hold-for-review writing -> streaming text.
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-compact',
+        runId,
+        kind: 'progress',
+        payload: { phase: 'compacting', step: 2 },
+        timestamp: 1_600
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'compacting',
+      headline: 'Compacting context'
+    })
+
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-retry',
+        runId,
+        kind: 'progress',
+        payload: { phase: 'retrying', attempt: 2, maxAttempts: 3, retryDelayMs: 1_500 },
+        timestamp: 1_650
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'retrying',
+      headline: 'Retrying (2/3)',
+      retryAttempt: 2,
+      retryMaxAttempts: 3,
+      retryDelayMs: 1_500
+    })
+
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      stream: 'text',
+      step: 2,
+      delta: 'Line A\nLine B',
+      timestamp: 1_700
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'writing',
+      headline: 'Writing response',
+      tailPreview: 'Line B'
+    })
+
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-draft',
+        runId,
+        kind: 'progress',
+        payload: { phase: 'writing', step: 2 },
+        timestamp: 1_750
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'writing',
+      headline: 'Drafting report'
+    })
+
+    // Wrapping up -> streaming final report -> verifying_merge -> terminal idle retaining recentTools.
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId,
+      run: { ...base, state: 'wrapping_up', updatedAt: 1_800 }
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-wrap-state',
+        runId,
+        kind: 'state_changed',
+        state: 'wrapping_up',
+        timestamp: 1_800
+      })
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-wrap-think',
+        runId,
+        kind: 'progress',
+        payload: { phase: 'thinking', step: 3 },
+        timestamp: 1_810
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'wrapping_up',
+      headline: 'Wrapping up',
+      tailPreview: null
+    })
+
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId,
+      subagentRunId: runId,
+      stream: 'text',
+      step: 3,
+      delta: 'Summary ready.',
+      timestamp: 1_850
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'wrapping_up',
+      headline: 'Writing final report',
+      tailPreview: 'Summary ready.'
+    })
+
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId,
+      event: createEventRecord({
+        id: 'ev-verify',
+        runId,
+        kind: 'progress',
+        payload: { phase: 'verifying_merge', command: 'pnpm test' },
+        timestamp: 1_900
+      })
+    })
+    expect(getSubagentLiveActivity(sessionId, runId)).toMatchObject({
+      phase: 'verifying_merge',
+      headline: 'Verifying pnpm test'
+    })
+
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId,
+      run: { ...base, state: 'completed', updatedAt: 2_000 }
+    })
+    const settled = getSubagentLiveActivity(sessionId, runId)
+    expect(settled.phase).toBe('idle')
+    expect(settled.headline).toBeNull()
+    expect(settled.tailPreview).toBeNull()
+    expect(settled.activeToolCount).toBe(0)
+    expect(settled.recentTools.map((tool) => tool.toolCallId)).toEqual(['tc-bash', 'tc-read'])
+  })
+
+  it('user subscribes to live activity when deltas stream, then non-material updates skip rerenders and material deltas coalesce', () => {
+    const run = createRun({ runId: 'coalesce-act', state: 'running', updatedAt: 1_000 })
+    const { sessionId, runId } = run
+    let activityRenders = 0
+
+    const hook = renderHook(() => {
+      activityRenders += 1
+      return useSubagentLiveActivity(sessionId, runId)
+    })
+
+    expect(hook.result.current).toBe(EMPTY_SUBAGENT_LIVE_ACTIVITY)
+    expect(activityRenders).toBe(1)
+
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: createEventRecord({
+          id: 't1',
+          runId,
+          kind: 'tool_call',
+          toolCallId: 'call-1',
+          toolName: 'Bash',
+          payload: { phase: 'start', step: 1, target: 'vitest' },
+          timestamp: 1_100
+        })
+      })
+    })
+    expect(hook.result.current.headline).toBe('Running vitest')
+    const rendersAfterToolStart = activityRenders
+
+    // Reasoning delta during an active tool does not change liveActivity -> zero rerenders.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId,
+        subagentRunId: runId,
+        stream: 'reasoning',
+        step: 1,
+        delta: 'still running',
+        timestamp: 1_150
+      })
+      flushSubagentDeltaNotifications()
+    })
+    expect(activityRenders).toBe(rendersAfterToolStart)
+
+    // Material stdout deltas coalesce into a single flush notification.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId,
+        subagentRunId: runId,
+        toolCallId: 'call-1',
+        stream: 'stdout',
+        step: 1,
+        delta: 'step 1\n',
+        timestamp: 1_200
+      })
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId,
+        subagentRunId: runId,
+        toolCallId: 'call-1',
+        stream: 'stdout',
+        step: 1,
+        delta: 'step 2\n',
+        timestamp: 1_210
+      })
+      flushSubagentDeltaNotifications()
+    })
+    expect(hook.result.current.tailPreview).toBe('step 2')
+    expect(activityRenders).toBe(rendersAfterToolStart + 1)
+
+    // Removing the run notifies subscribers and resets back to idle.
+    act(() => {
+      applySubagentEvent({ type: 'subagent.removed', sessionId, subagentRunId: runId })
+    })
+    expect(hook.result.current).toBe(EMPTY_SUBAGENT_LIVE_ACTIVITY)
+  })
+
+  it('user queries active subagents when a session has mixed run states, then active and attention runs return sorted and reference-stable', () => {
+    const hook = renderHook(() => useSessionActiveSubagents('session-1'))
+    expect(hook.result.current).toEqual([])
+
+    const completed = createRun({ runId: 'done', state: 'completed', updatedAt: 9_000 })
+    const failed = createRun({ runId: 'err', state: 'failed', updatedAt: 8_000 })
+    const mergeReady = createRun({
+      runId: 'merge',
+      state: 'waiting_merge',
+      worktree: { state: 'ready_for_merge', mergePolicy: 'manual' },
+      updatedAt: 7_000
+    })
+    const running = createRun({ runId: 'work', state: 'running', updatedAt: 6_000 })
+    const waitingParent = createRun({ runId: 'ask', state: 'waiting_parent', updatedAt: 5_000 })
+    const waitingApproval = createRun({
+      runId: 'appr',
+      state: 'waiting_approval',
+      updatedAt: 4_000
+    })
+
+    act(() => {
+      for (const run of [completed, failed, mergeReady, running, waitingParent, waitingApproval]) {
+        applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+      }
+    })
+
+    expect(hook.result.current.map((run) => run.runId)).toEqual([
+      'appr',
+      'ask',
+      'work',
+      'merge',
+      'err'
+    ])
+    const snapshot = getSessionActiveSubagents('session-1')
+    expect(snapshot).toBe(hook.result.current)
+
+    // Adding another plain completed run keeps the exact same cached active array reference.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-1',
+        run: createRun({ runId: 'done-2', state: 'completed', updatedAt: 10_000 })
+      })
+    })
+    expect(getSessionActiveSubagents('session-1')).toBe(snapshot)
+  })
+
+  it('user settles and hydrates a worker when checkpoints advance, then hydratedStepsUsed and settledDeltasFallback stay accurate', async () => {
+    const running = createRun({
+      runId: 'chk-1',
+      state: 'running',
+      budget: {
+        stepsUsed: 3,
+        maxSteps: 6,
+        toolCallsUsed: 4,
+        maxToolCalls: 16,
+        inputTokensUsed: 1_200,
+        maxInputTokens: 48_000,
+        elapsedMs: 1_500,
+        timeoutMs: 120_000
+      }
+    })
+    const completed = { ...running, state: 'completed' as const, updatedAt: 4_000 }
+    stubWindowApi({
+      agents: {
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run: completed,
+          events: [],
+          hasHistory: true,
+          transcript: [{ kind: 'text', text: 'Hydrated report' }]
+        })
+      }
+    })
+
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: running.sessionId, run: running })
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId: running.sessionId,
+      subagentRunId: running.runId,
+      stream: 'text',
+      step: 3,
+      delta: 'Streamed draft',
+      timestamp: 3_000
+    })
+
+    // Terminal upsert resets deltas to EMPTY_DELTAS while preserving settledDeltasFallback until hydration.
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: running.sessionId, run: completed })
+    expect(getSubagentDetail(running.sessionId, running.runId)?.deltas.text).toBe('')
+    expect(getSubagentDetail(running.sessionId, running.runId)?.settledDeltasFallback).toBe(
+      'Streamed draft'
+    )
+
+    // Hydration records hydratedStepsUsed and clears settledDeltasFallback.
+    await hydrateSubagentDetail(running.sessionId, running.runId, { force: true })
+    expect(getSubagentDetail(running.sessionId, running.runId)?.hydratedStepsUsed).toBe(3)
+    expect(
+      getSubagentDetail(running.sessionId, running.runId)?.settledDeltasFallback
+    ).toBeUndefined()
+
+    // Resuming with lower stepsUsed clears hydratedStepsUsed.
+    applySubagentEvent({
+      type: 'subagent.upsert',
+      sessionId: running.sessionId,
+      run: {
+        ...running,
+        state: 'running',
+        budget: { ...running.budget, stepsUsed: 0 },
+        updatedAt: 5_000
+      }
+    })
+    expect(getSubagentDetail(running.sessionId, running.runId)?.hydratedStepsUsed).toBeUndefined()
   })
 })
