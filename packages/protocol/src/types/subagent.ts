@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_SETTINGS, type AgentResearchDefaults } from './agent-defaults'
+import { type AgentResearchDefaults, DEFAULT_AGENT_SETTINGS } from './agent-defaults'
 import type { ThinkingSelection } from './chat'
 import type { JsonObject, JsonValue } from './json'
 import type { ApprovalMode, SandboxMode } from './permissions'
@@ -69,6 +69,14 @@ const SUBAGENT_EVENT_KINDS = [
   'failed',
   'aborted'
 ] as const
+const SUBAGENT_STREAM_DELTA_KINDS = [
+  'text',
+  'reasoning',
+  'output',
+  'stdout',
+  'stderr',
+  'preview'
+] as const
 const SUBAGENT_PREMISE_KINDS = ['checked', 'memory', 'hypothesis'] as const
 const SUBAGENT_FORK_FALLBACK_REASONS = [
   'heterogeneous_model',
@@ -87,6 +95,7 @@ type SubagentStatus = (typeof SUBAGENT_STATUSES)[number]
 type SubagentRunState = (typeof SUBAGENT_RUN_STATES)[number]
 type SubagentWorktreeState = (typeof SUBAGENT_WORKTREE_STATES)[number]
 type SubagentEventKind = (typeof SUBAGENT_EVENT_KINDS)[number]
+type SubagentStreamDeltaKind = (typeof SUBAGENT_STREAM_DELTA_KINDS)[number]
 type SubagentPremiseKind = (typeof SUBAGENT_PREMISE_KINDS)[number]
 type SubagentForkFallbackReason = (typeof SUBAGENT_FORK_FALLBACK_REASONS)[number]
 
@@ -239,6 +248,8 @@ type SubagentStreamEvent =
       type: 'output_delta'
       runId: string
       workerId: string
+      stream?: SubagentStreamDeltaKind
+      toolCallId?: string
       delta: string
       timestamp: number
     }
@@ -578,6 +589,7 @@ export type {
   SubagentRunRecord,
   SubagentRunState,
   SubagentStatus,
+  SubagentStreamDeltaKind,
   SubagentStreamEvent,
   SubagentUsage,
   SubagentWorktreeDiffStat,
@@ -617,5 +629,6 @@ export {
   SUBAGENT_RUN_STATES,
   SUBAGENT_SPILL_BYTES,
   SUBAGENT_STATUSES,
+  SUBAGENT_STREAM_DELTA_KINDS,
   SUBAGENT_WORKTREE_STATES
 }

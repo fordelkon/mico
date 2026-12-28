@@ -45,6 +45,7 @@ import {
   type SpawnAgentSpec,
   type StopAgentInput,
   type StoredToolTrace,
+  SUBAGENT_STREAM_DELTA_KINDS,
   type SubagentBudgetSnapshot,
   type SubagentControlCommand,
   type SubagentEventRecord,
@@ -52,6 +53,7 @@ import {
   type SubagentPremise,
   type SubagentProfile,
   type SubagentRunRecord,
+  type SubagentStreamDeltaKind,
   type SubagentStreamEvent,
   type SubagentWorktreeDiffStat,
   type SubagentWorktreeInfo,
@@ -118,6 +120,7 @@ import {
   SubagentPremiseSchema,
   SubagentProfileSchema,
   SubagentRunRecordSchema,
+  SubagentStreamDeltaKindSchema,
   SubagentStreamEventSchema,
   SubagentWorktreeDiffStatSchema,
   SubagentWorktreeInfoSchema,
@@ -184,6 +187,56 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
       }
     })
     expect(subagentEvent.type).toBe('subagent.event')
+
+    const toolDeltaEvent = SubagentStreamEventSchema.parse({
+      type: 'output_delta',
+      runId: 'run-1',
+      workerId: 'wrk-1',
+      stream: 'preview',
+      toolCallId: 'tc-42',
+      delta: 'line 1\n',
+      timestamp: 101
+    })
+    expect(toolDeltaEvent).toEqual({
+      type: 'output_delta',
+      runId: 'run-1',
+      workerId: 'wrk-1',
+      stream: 'preview',
+      toolCallId: 'tc-42',
+      delta: 'line 1\n',
+      timestamp: 101
+    })
+    expect(SUBAGENT_STREAM_DELTA_KINDS).toEqual([
+      'text',
+      'reasoning',
+      'output',
+      'stdout',
+      'stderr',
+      'preview'
+    ])
+    for (const stream of SUBAGENT_STREAM_DELTA_KINDS) {
+      expect(SubagentStreamDeltaKindSchema.parse(stream)).toBe(stream)
+    }
+    expect(
+      SubagentStreamEventSchema.safeParse({
+        type: 'output_delta',
+        runId: 'run-1',
+        workerId: 'wrk-1',
+        stream: 'invalid',
+        delta: 'x',
+        timestamp: 101
+      }).success
+    ).toBe(false)
+    expect(
+      SubagentStreamEventSchema.safeParse({
+        type: 'output_delta',
+        runId: 'run-1',
+        workerId: 'wrk-1',
+        toolCallId: '   ',
+        delta: 'x',
+        timestamp: 101
+      }).success
+    ).toBe(false)
 
     const codeModeEvent = AgentHostEventSchema.parse({
       type: 'code_mode.event',
@@ -495,6 +548,20 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
         }
       }
     })
+    const agentsSchema = z
+      .object({
+        properties: z.object({
+          agents: z.object({
+            items: z.object({
+              properties: z.record(z.string(), z.unknown())
+            })
+          })
+        })
+      })
+      .parse(fgReadOnlyJson)
+    const itemPropertyKeys = Object.keys(agentsSchema.properties.agents.items.properties)
+    expect(itemPropertyKeys.indexOf('role')).toBeLessThan(itemPropertyKeys.indexOf('task'))
+    expect(itemPropertyKeys.indexOf('title')).toBeLessThan(itemPropertyKeys.indexOf('task'))
     // Eliminates root-vs-agents duplication and unavailable options (>75% smaller than full input schema).
     expect(fgReadOnlyText.length).toBeLessThan(fullRuntimeText.length * 0.25)
 
@@ -621,6 +688,9 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     expectTypeOf<z.infer<typeof SubagentWorktreeInfoSchema>>().toEqualTypeOf<SubagentWorktreeInfo>()
     expectTypeOf<z.infer<typeof SubagentRunRecordSchema>>().toEqualTypeOf<SubagentRunRecord>()
     expectTypeOf<z.infer<typeof SubagentEventRecordSchema>>().toEqualTypeOf<SubagentEventRecord>()
+    expectTypeOf<
+      z.infer<typeof SubagentStreamDeltaKindSchema>
+    >().toEqualTypeOf<SubagentStreamDeltaKind>()
     expectTypeOf<z.infer<typeof SubagentStreamEventSchema>>().toEqualTypeOf<SubagentStreamEvent>()
     expectTypeOf<
       z.infer<typeof SubagentControlCommandSchema>

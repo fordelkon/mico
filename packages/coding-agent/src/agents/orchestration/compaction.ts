@@ -21,6 +21,7 @@ interface SubagentCompactionInput {
   readonly minRemainingSteps?: number
   readonly consecutiveFailures?: number
   readonly telemetry?: TelemetryContext
+  readonly onStart?: (info: { readonly tokensBefore: number }) => void
 }
 
 type SubagentCompactionResult =
@@ -84,6 +85,8 @@ async function maybeCompactSubagentHistory(
     return { compacted: false, tokensBefore }
   }
 
+  input.onStart?.({ tokensBefore })
+
   try {
     const generated = await generateCompactionSummary({
       textGeneration: input.textGeneration,
@@ -130,9 +133,9 @@ async function maybeCompactSubagentHistory(
 
 export {
   MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES,
+  maybeCompactSubagentHistory,
   SUBAGENT_KEEP_RECENT_RATIO,
   SUBAGENT_MAX_SUMMARY_CHARS,
-  maybeCompactSubagentHistory,
   type SubagentCompactionInput,
   type SubagentCompactionResult
 }

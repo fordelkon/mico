@@ -7,6 +7,7 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 import {
+  type ApprovalMode,
   attenuateApprovalMode,
   attenuateSandboxMode,
   BUILTIN_SUBAGENT_PROFILES,
@@ -16,7 +17,6 @@ import {
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   resolveEffectiveMaxDelegationDepth,
-  type ApprovalMode,
   type SandboxMode,
   type SendAgentInput,
   type SpawnAgentSpec,
@@ -36,6 +36,8 @@ import {
 import { SubagentOwnedPathSchema } from '@mico/protocol/schemas'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import { TurnObservations } from '../../context/observations'
+import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
+import { redactSecrets } from '../../governance/sandbox/secret-redactor'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type {
   AgentCallContext,
@@ -58,17 +60,15 @@ import type {
   SubagentRunStorePort,
   SubagentWorkerHistorySnapshot
 } from '../../ports/subagent-run-store'
-import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
-import { redactSecrets } from '../../governance/sandbox/secret-redactor'
 import {
-  ToolValidationError,
   type RegisteredAgentTool,
-  type ToolOperation
+  type ToolOperation,
+  ToolValidationError
 } from '../../tools/contract'
 import { resolveChildApprovalMode, ToolInterceptorBlockedError } from '../../tools/registry'
 import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'
-import { spillOversizedTextToCas, SubagentBudgetGuard, SubagentTurnBudget } from './budget-guard'
+import { SubagentBudgetGuard, SubagentTurnBudget, spillOversizedTextToCas } from './budget-guard'
 import { createParallelChildDispatcher } from './child-dispatch'
 import {
   computeForkPrefixDigest,
@@ -92,8 +92,8 @@ import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   emptySubagentUsage,
   isSettledSubagentState,
-  mergeTaintSummary,
   type LiveSubagentHandle,
+  mergeTaintSummary,
   type SharedOrchestrationTreeState,
   type SteeringMessageItem,
   type SubagentBudgetConfig,
@@ -102,8 +102,8 @@ import {
   type SubagentRunOutcome
 } from './types'
 import { WorkerMailbox, type WorkerMessage } from './worker-mailbox'
-import { runWritableSubagent } from './writable-runner'
 import { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'
+import { runWritableSubagent } from './writable-runner'
 
 const ORCHESTRATION_TOOL_NAMES = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'] as const
 
@@ -2066,7 +2066,22 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const executeCore = async (): Promise<SubagentRunOutcome> => {
       try {
         // Stagger fork followers behind worker 0's first settled step (or timeout).
-        await params.staggerSlot.waitBeforeStart(workerAbortController.signal)
+        await params.staggerSlot.waitBeforeStart(workerAbortController.signal, {
+          onWaitStart: () => {
+            this.appendAndEmitEvent({
+              id: `evt_${randomUUID().slice(0, 12)}`,
+              runId: params.runId,
+              sessionId: this.#options.sessionId,
+              workerId: params.workerId,
+              role: params.profile.id,
+              kind: 'progress',
+              state: latestRecord.state,
+              message: 'Waiting for shared cache warmup',
+              payload: { phase: 'stagger_wait' },
+              timestamp: this.#now()
+            })
+          }
+        })
         workerAbortController.signal.throwIfAborted()
 
         // A resume bypasses the steering queue. Expose only the original send, before hooks.
@@ -2673,4 +2688,4 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }
 }
 
-export { SubagentCoordinator, buildSettledForkPrefix }
+export { buildSettledForkPrefix, SubagentCoordinator }

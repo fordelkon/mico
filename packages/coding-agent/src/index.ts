@@ -4,6 +4,7 @@ export {
   unsafeKnowledgeReason
 } from '@mico/protocol'
 export {
+  type ApplyWorktreeIncludeOptions,
   applyWorktreeInclude,
   assertWritableWorkerSandboxSupported,
   computeWorkspaceFileHashes,
@@ -14,29 +15,26 @@ export {
   createWorktreeWorkerBashOperations,
   DEFAULT_MAX_DIFF_BYTES,
   detectBulkheadBashHazard,
+  type ExecutePatchTransactionInput,
   executePatchTransaction,
+  type FileLeaseAcquireResult,
+  type FileLeaseConflict,
   FileLeaseConflictError,
+  type FileLeaseInterceptorOptions,
   FileLeaseRegistry,
+  type InspectWorktreeDiffOptions,
   inspectWorktreeDiff,
   isGitMetadataPath,
   isProtectedRelativePath,
   matchesAnyLeasePattern,
   matchesWorktreeInclude,
   normalizeWorkspaceRelativePath,
-  parseWorktreeIncludeLines,
-  resolveWorktreeProtectedPaths,
-  withWorkspaceMergeLock,
-  WORKTREE_INCLUDE_FILENAME,
-  WorktreePool,
-  type ApplyWorktreeIncludeOptions,
-  type ExecutePatchTransactionInput,
-  type FileLeaseAcquireResult,
-  type FileLeaseConflict,
-  type FileLeaseInterceptorOptions,
-  type InspectWorktreeDiffOptions,
   type PatchTransactionFailureStage,
   type PatchTransactionResult,
   type PatchVerifyCommandResult,
+  parseWorktreeIncludeLines,
+  resolveWorktreeProtectedPaths,
+  WORKTREE_INCLUDE_FILENAME,
   type WorktreeAcquireOptions,
   type WorktreeDiffFileEntry,
   type WorktreeDiffFileStatus,
@@ -47,15 +45,19 @@ export {
   type WorktreeLease,
   type WorktreeLeaseLifecycleState,
   type WorktreeMergeOptions,
+  WorktreePool,
   type WorktreePoolOptions,
   type WorktreeProtectedPaths,
   type WorktreePruneReport,
   type WorktreeWorkerBashOperationsOptions,
-  type WritableWorkerSandboxSupportOptions
+  type WritableWorkerSandboxSupportOptions,
+  withWorkspaceMergeLock
 } from './agents/isolation'
 export {
+  type ActiveWorkerSemaphore,
   addSubagentUsage,
   buildSettledForkPrefix,
+  type ChildRegistryBuildRequest,
   createActiveWorkerSemaphore,
   createSendAgentTool,
   createSpawnAgentTool,
@@ -66,21 +68,15 @@ export {
   DEFAULT_MAX_ACTIVE_WORKERS,
   DEFAULT_MAX_DELEGATION_DEPTH,
   DEFAULT_MAX_OUTPUT_TOKENS,
+  type DelayFn,
   discardRetainedWorktree,
   emptySubagentUsage,
+  extractToolTarget,
   InMemorySubagentRunStore,
   isActiveSubagentState,
   isSettledSubagentState,
-  mergeRetainedWorktree,
-  spillOversizedTextToCas,
-  StopAgentToolInputSchema,
-  SubagentBudgetGuard,
-  SubagentCoordinator,
-  truncateUtf16Safe,
-  type ActiveWorkerSemaphore,
-  type ChildRegistryBuildRequest,
-  type DelayFn,
   type LiveSubagentHandle,
+  mergeRetainedWorktree,
   type OrchestratedSubagentProvider,
   type OrchestrationAfterDelegateContext,
   type OrchestrationAfterDelegateDecision,
@@ -89,14 +85,22 @@ export {
   type OrchestrationBeforeDelegateDecision,
   type OrchestrationRootEvidence,
   type SharedOrchestrationTreeState,
+  StopAgentToolInputSchema,
   type SubagentBudgetConfig,
+  SubagentBudgetGuard,
+  SubagentCoordinator,
   type SubagentCoordinatorOptions,
   type SubagentForkContext,
   type SubagentOutputValidator,
   type SubagentPatchOptions,
   type SubagentRunOutcome,
+  sanitizeToolInputPreview,
+  spillOversizedTextToCas,
+  summarizeToolResult,
   type Tier1AuthorizationContext,
-  type Tier1AuthorizationDecision
+  type Tier1AuthorizationDecision,
+  type ToolResultSummary,
+  truncateUtf16Safe
 } from './agents/orchestration'
 export {
   parseEvictionLandmarksSection,
@@ -139,9 +143,9 @@ export {
   type AutoPermissionClassifier,
   type AutoPermissionClassifierOptions,
   buildClassifierSharedPrefix,
+  type ClassifierToolHistoryEntry,
   canAutoApprove,
   canDelegateToClassifier,
-  type ClassifierToolHistoryEntry,
   createAttenuatedSessionRules,
   createAutoPermissionClassifier,
   createPausableBudgetTimer,
@@ -149,14 +153,14 @@ export {
   declassifyOnHumanBoundary,
   type EvaluateTaintSinkGateInput,
   evaluateTaintSinkGate,
-  observeTaintAfterTool,
   type ObserveTaintAfterToolInput,
+  observeTaintAfterTool,
   type PausableBudgetTimer,
   type PausableBudgetTimerOptions,
   type ReadOnlyGrantViewOptions,
-  resolveApprovalMode,
   type RetainedIntentEntry,
   type RetainedIntentKind,
+  resolveApprovalMode,
   type ScopedTaintState,
   SessionApprovalRules,
   suggestApprovalGrant,
@@ -219,11 +223,6 @@ export {
   MemoryVerificationStateSchema
 } from './memory/schema'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
-export {
-  MAX_CODE_MODE_STORE_KEY_BYTES,
-  MAX_CODE_MODE_STORE_KEYS,
-  MAX_CODE_MODE_STORE_TOTAL_BYTES
-} from './ports'
 export type {
   ActiveBashSandbox,
   AgentCallContext,
@@ -281,6 +280,11 @@ export type {
   TurnExecutionPolicy,
   TurnRunHandle
 } from './ports'
+export {
+  MAX_CODE_MODE_STORE_KEY_BYTES,
+  MAX_CODE_MODE_STORE_KEYS,
+  MAX_CODE_MODE_STORE_TOTAL_BYTES
+} from './ports'
 export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
 export {
   parseToolTracePayload,
@@ -296,8 +300,6 @@ export {
 } from './presets'
 export type { PromptPreset } from './prompt/system-prompt'
 export {
-  CompactionFailedError,
-  createAgentHost,
   type AgentHost,
   type AgentHostCommand,
   type AgentHostEvent,
@@ -307,7 +309,9 @@ export {
   type AgentSessionCompactionResult,
   type AgentSessionPromptOptions,
   type AgentSessionTurnResult,
+  CompactionFailedError,
   type CompactionFailureReason,
+  createAgentHost,
   type OpenAgentSessionOptions,
   type WorkspaceCheckpoint
 } from './runtime/agent-host'
@@ -371,8 +375,6 @@ export {
   type McpToolSource,
   presentMcpCallOutput
 } from './tools/mcp-tools'
-export { resolveSandboxPosture } from './tools/operations/bash'
-export { discoverLocalToolchains } from './tools/operations/toolchains'
 export {
   type BashOperations,
   createLocalBashOperations,
@@ -389,6 +391,8 @@ export {
   type WorkspaceOperations,
   type WriteOperations
 } from './tools/operations'
+export { resolveSandboxPosture } from './tools/operations/bash'
+export { discoverLocalToolchains } from './tools/operations/toolchains'
 export { type ToolInterceptors, ToolRegistry } from './tools/registry'
 export {
   RECORD_TASK_PROGRESS,

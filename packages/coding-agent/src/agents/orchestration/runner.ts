@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import {
+  type AgentEvent,
   addProviderUsage,
   emptyAggregatedUsage,
   runModelLoop,
   StepLimitError,
-  TextGeneration,
-  type AgentEvent,
-  type TelemetryContext
+  type TelemetryContext,
+  TextGeneration
 } from '@mico/agent-core'
 import type {
   CacheRetention,
@@ -32,33 +32,54 @@ import type {
 import * as z from 'zod'
 import type { TurnObservations } from '../../context/observations'
 import { prepareTurnInput } from '../../context/provider-input'
+import { redactSecrets } from '../../governance/sandbox/secret-redactor'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type {
   SubagentRunStorePort,
   SubagentWorkerHistorySnapshot
 } from '../../ports/subagent-run-store'
-import type { SubagentBudgetGuard, WrapUpTriggerReason } from './budget-guard'
+import {
+  type SubagentBudgetGuard,
+  truncateUtf16Safe,
+  type WrapUpTriggerReason
+} from './budget-guard'
 import type { ChildDispatcherHandle } from './child-dispatch'
 import { maybeCompactSubagentHistory } from './compaction'
 import {
   findMissingPremiseVerdicts,
   mergePremiseVerdictsFollowUp,
-  stripOptionalJsonFence,
-  type RequiredMemoryPremise
+  type RequiredMemoryPremise,
+  stripOptionalJsonFence
 } from './premise-guard'
+import {
+  extractToolTarget,
+  sanitizeToolInputPreview,
+  summarizeToolResult
+} from './tool-activity-summary'
 import {
   addSubagentUsage,
   DEFAULT_MAX_RETRY_ATTEMPTS,
   DEFAULT_RETRY_DELAY_MS,
   emptySubagentUsage,
-  toSubagentUsage,
   type SteeringMessageItem,
   type SubagentBudgetConfig,
   type SubagentOutputValidator,
-  type SubagentRunOutcome
+  type SubagentRunOutcome,
+  toSubagentUsage
 } from './types'
 
 const JsonValueSchema = z.json()
+const TOOL_UPDATE_FLUSH_INTERVAL_MS = 200
+const TOOL_UPDATE_MAX_BUFFERED_CHARS = 4_096
+
+type ToolUpdateStream = 'preview' | 'stdout' | 'stderr'
+
+interface PendingToolUpdateEntry {
+  readonly toolCallId: string
+  readonly stream: ToolUpdateStream
+  buffer: string
+  timer?: ReturnType<typeof setTimeout>
+}
 
 function tryParseJsonValue(text: string): JsonValue | undefined {
   const unwrapped = stripOptionalJsonFence(text)
@@ -199,11 +220,77 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   let premiseRepairUsed = false
   let firstStepNotified = false
   let lastThinkingStep = 0
+  let lastWritingStep = 0
   let compactionsPerformed = 0
   let consecutiveCompactionFailures = 0
   let activeLoopElapsedMs = 0
   let lastEstimatedInputTokens = 0
   let pauseResumeFromLoopEvent: (() => void) | undefined
+  const pendingToolUpdates = new Map<string, PendingToolUpdateEntry>()
+
+  const flushToolUpdateKey = (key: string): void => {
+    const entry = pendingToolUpdates.get(key)
+    if (!entry) return
+    pendingToolUpdates.delete(key)
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer)
+    }
+    if (!entry.buffer) return
+    const redacted = redactSecrets(entry.buffer).text
+    if (!redacted) return
+    emitSafe(input.eventSink, {
+      type: 'output_delta',
+      runId: input.runId,
+      workerId: input.workerId,
+      stream: entry.stream,
+      toolCallId: entry.toolCallId,
+      delta: redacted,
+      timestamp: now()
+    })
+  }
+
+  const flushToolUpdatesForCall = (toolCallId: string): void => {
+    for (const [key, entry] of pendingToolUpdates.entries()) {
+      if (entry.toolCallId === toolCallId) {
+        flushToolUpdateKey(key)
+      }
+    }
+  }
+
+  const flushAllToolUpdates = (): void => {
+    for (const key of pendingToolUpdates.keys()) {
+      flushToolUpdateKey(key)
+    }
+  }
+
+  const bufferToolUpdate = (toolCallId: string, stream: ToolUpdateStream, delta: string): void => {
+    if (!delta) return
+    const key = `${toolCallId}\0${stream}`
+    let entry = pendingToolUpdates.get(key)
+    if (entry && entry.buffer.length + delta.length > TOOL_UPDATE_MAX_BUFFERED_CHARS) {
+      flushToolUpdateKey(key)
+      entry = undefined
+    }
+    const boundedDelta =
+      delta.length > TOOL_UPDATE_MAX_BUFFERED_CHARS
+        ? truncateUtf16Safe(delta, TOOL_UPDATE_MAX_BUFFERED_CHARS)
+        : delta
+    if (entry) {
+      entry.buffer += boundedDelta
+    } else {
+      entry = { toolCallId, stream, buffer: boundedDelta }
+      pendingToolUpdates.set(key, entry)
+    }
+    if (entry.buffer.length >= TOOL_UPDATE_MAX_BUFFERED_CHARS) {
+      flushToolUpdateKey(key)
+      return
+    }
+    if (entry.timer === undefined) {
+      entry.timer = setTimeout(() => {
+        flushToolUpdateKey(key)
+      }, TOOL_UPDATE_FLUSH_INTERVAL_MS)
+    }
+  }
 
   const notifyFirstStepOnce = (): void => {
     if (firstStepNotified) return
@@ -449,7 +536,13 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           thresholdRatio: input.budget.compactionThresholdRatio,
           minRemainingSteps: input.budget.compactionMinRemainingSteps,
           consecutiveFailures: consecutiveCompactionFailures,
-          telemetry: input.telemetry
+          telemetry: input.telemetry,
+          onStart: () => {
+            persistEvent('progress', {
+              message: 'Compacting context',
+              payload: { phase: 'compacting', step: context.step }
+            })
+          }
         })
         if (compaction.compacted) {
           workingHistory = compaction.messages
@@ -521,11 +614,21 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         }
         if (event.type === 'text_delta') {
           input.budgetGuard.observeStreamDeltaChars(event.delta.length)
-          if (input.holdOutputForReview) return
+          if (input.holdOutputForReview) {
+            if (lastWritingStep !== event.step) {
+              lastWritingStep = event.step
+              persistEvent('progress', {
+                message: 'Drafting report',
+                payload: { phase: 'writing', step: event.step }
+              })
+            }
+            return
+          }
           emitSafe(input.eventSink, {
             type: 'output_delta',
             runId: input.runId,
             workerId: input.workerId,
+            stream: 'text',
             delta: event.delta,
             timestamp: now()
           })
@@ -544,22 +647,57 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return
         }
         if (event.type === 'tool_execution_start') {
+          const target = extractToolTarget(event.call.toolName, event.call.input)
+          const inputPreview = sanitizeToolInputPreview(event.call.toolName, event.call.input)
+          const payload: JsonObject = { phase: 'start', step: event.step }
+          if (target !== undefined) payload.target = target
+          if (inputPreview !== undefined) payload.input = inputPreview
           persistEvent('tool_call', {
             toolCallId: event.call.toolCallId,
             toolName: event.call.toolName,
-            payload: { phase: 'start', step: event.step }
+            payload
           })
           return
         }
+        if (event.type === 'tool_execution_update') {
+          bufferToolUpdate(event.delta.toolCallId, event.delta.stream, event.delta.delta)
+          return
+        }
         if (event.type === 'tool_execution_end') {
+          const { trace, result } = event.execution
+          flushToolUpdatesForCall(trace.toolCallId)
+          const target = extractToolTarget(trace.toolName, trace.input)
+          const { summary, errorLine } = summarizeToolResult(
+            trace.toolName,
+            trace.input,
+            trace.output,
+            result.isError,
+            trace.details
+          )
+          const payload: JsonObject = {
+            phase: 'end',
+            step: event.step,
+            isError: result.isError,
+            durationMs: trace.durationMs ?? 0
+          }
+          if (target !== undefined) payload.target = target
+          if (summary !== undefined) payload.summary = summary
+          if (result.isError && errorLine !== undefined) payload.errorLine = errorLine
           persistEvent('tool_call', {
-            toolCallId: event.execution.trace.toolCallId,
-            toolName: event.execution.trace.toolName,
+            toolCallId: trace.toolCallId,
+            toolName: trace.toolName,
+            payload
+          })
+          return
+        }
+        if (event.type === 'retry') {
+          persistEvent('progress', {
+            message: `Retrying model request (attempt ${event.attempt}/${event.maxAttempts})`,
             payload: {
-              phase: 'end',
-              step: event.step,
-              isError: event.execution.result.isError,
-              durationMs: event.execution.trace.durationMs ?? 0
+              phase: 'retrying',
+              attempt: event.attempt,
+              maxAttempts: event.maxAttempts,
+              retryDelayMs: event.retryDelayMs
             }
           })
           return
@@ -805,6 +943,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       finalReport = rawReport.trim() || terminalError
     }
   } finally {
+    flushAllToolUpdates()
     input.onSteeringClosed()
     pauseResumeFromLoopEvent?.()
     pauseResumeFromLoopEvent = undefined
@@ -840,4 +979,4 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   }
 }
 
-export { createZodOutputValidator, runUnifiedSubagent, tryParseJsonValue, type SubagentRunnerInput }
+export { createZodOutputValidator, runUnifiedSubagent, type SubagentRunnerInput, tryParseJsonValue }

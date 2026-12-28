@@ -1,28 +1,28 @@
 export {
+  type SpilledTextResult,
+  type SpillToCasOptions,
   SubagentBudgetGuard,
+  type SubagentBudgetGuardOptions,
   spillOversizedTextToCas,
   truncateUtf16Safe,
-  type SpillToCasOptions,
-  type SpilledTextResult,
-  type SubagentBudgetGuardOptions,
   type WrapUpTriggerReason
 } from './budget-guard'
 export {
   CHILD_EXTRA_TOOL_HISTORY_BYTES,
   CHILD_READ_HISTORY_BYTES,
-  createParallelChildDispatcher,
+  type ChildDispatcherHandle,
   type ChildDispatchOptions,
-  type ChildDispatcherHandle
+  createParallelChildDispatcher
 } from './child-dispatch'
 export {
   MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES,
+  maybeCompactSubagentHistory,
   SUBAGENT_KEEP_RECENT_RATIO,
   SUBAGENT_MAX_SUMMARY_CHARS,
-  maybeCompactSubagentHistory,
   type SubagentCompactionInput,
   type SubagentCompactionResult
 } from './compaction'
-export { SubagentCoordinator, buildSettledForkPrefix } from './coordinator'
+export { buildSettledForkPrefix, SubagentCoordinator } from './coordinator'
 export {
   computeForkPrefixDigest,
   createForkStaggerPlan,
@@ -38,26 +38,39 @@ export {
   findMissingPremiseVerdicts as findMissingSubagentPremiseVerdicts,
   formatStructuredPremises,
   mergePremiseVerdictsFollowUp,
+  type RequiredMemoryPremise,
   stripOptionalJsonFence,
-  validateSubagentPremises,
-  type RequiredMemoryPremise
+  validateSubagentPremises
 } from './premise-guard'
 export {
   createZodOutputValidator,
   runUnifiedSubagent,
-  tryParseJsonValue,
-  type SubagentRunnerInput
+  type SubagentRunnerInput,
+  tryParseJsonValue
 } from './runner'
 export {
-  StopAgentToolInputSchema,
+  extractToolTarget,
+  MAX_TOOL_INPUT_FIELD_CHARS,
+  MAX_TOOL_SUMMARY_CHARS,
+  MAX_TOOL_TARGET_CHARS,
+  sanitizeToolInputPreview,
+  summarizeToolResult,
+  type ToolResultSummary
+} from './tool-activity-summary'
+export {
   createSendAgentTool,
   createSpawnAgentTool,
   createStopAgentTool,
   createSubagentTools,
   createWaitAgentsTool,
+  StopAgentToolInputSchema,
   subagentSettlementKey
 } from './tools'
 export {
+  type ActiveWorkerSemaphore,
+  addSubagentUsage,
+  type ChildRegistryBuildRequest,
+  createActiveWorkerSemaphore,
   DEFAULT_COMPACTION_MIN_REMAINING_STEPS,
   DEFAULT_COMPACTION_THRESHOLD_RATIO,
   DEFAULT_FORK_STAGGER_MS,
@@ -67,18 +80,13 @@ export {
   DEFAULT_MAX_RETRY_ATTEMPTS,
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_SOFT_WARNING_RATIO,
-  HANDLE_PATTERN,
-  addSubagentUsage,
-  createActiveWorkerSemaphore,
+  type DelayFn,
   emptySubagentUsage,
+  HANDLE_PATTERN,
   isActiveSubagentState,
   isSettledSubagentState,
-  mergeTaintSummary,
-  toSubagentUsage,
-  type ActiveWorkerSemaphore,
-  type ChildRegistryBuildRequest,
-  type DelayFn,
   type LiveSubagentHandle,
+  mergeTaintSummary,
   type OrchestratedSubagentProvider,
   type OrchestrationAfterDelegateContext,
   type OrchestrationAfterDelegateDecision,
@@ -95,7 +103,8 @@ export {
   type SubagentPatchOptions,
   type SubagentRunOutcome,
   type Tier1AuthorizationContext,
-  type Tier1AuthorizationDecision
+  type Tier1AuthorizationDecision,
+  toSubagentUsage
 } from './types'
-export { runWritableSubagent, type RunWritableSubagentInput } from './writable-runner'
 export { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'
+export { type RunWritableSubagentInput, runWritableSubagent } from './writable-runner'

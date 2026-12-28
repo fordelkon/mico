@@ -21,6 +21,7 @@ import {
   SUBAGENT_PREMISE_KINDS,
   SUBAGENT_RUN_STATES,
   SUBAGENT_STATUSES,
+  SUBAGENT_STREAM_DELTA_KINDS,
   SUBAGENT_WORKTREE_STATES,
   type SubagentBudgetSnapshot,
   type SubagentControlCommand,
@@ -81,6 +82,7 @@ const SubagentStatusSchema = z.enum(SUBAGENT_STATUSES)
 const SubagentRunStateSchema = z.enum(SUBAGENT_RUN_STATES)
 const SubagentWorktreeStateSchema = z.enum(SUBAGENT_WORKTREE_STATES)
 const SubagentEventKindSchema = z.enum(SUBAGENT_EVENT_KINDS)
+const SubagentStreamDeltaKindSchema = z.enum(SUBAGENT_STREAM_DELTA_KINDS)
 const SubagentPremiseKindSchema = z.enum(SUBAGENT_PREMISE_KINDS)
 const SubagentForkFallbackReasonSchema = z.enum(SUBAGENT_FORK_FALLBACK_REASONS)
 
@@ -278,6 +280,8 @@ const SubagentStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('output_delta'),
     runId: SubagentRunIdSchema,
     workerId: SubagentWorkerIdSchema,
+    stream: SubagentStreamDeltaKindSchema.optional(),
+    toolCallId: z.string().trim().min(1).max(200).optional(),
     delta: z.string(),
     timestamp: z.number().int().nonnegative()
   })
@@ -369,9 +373,9 @@ function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions 
   const includePremises = options.includePremises === true
 
   let assignmentSchema: z.ZodObject = z.strictObject({
-    task: workerTask,
     role: SubagentRoleIdSchema.optional().describe('Worker role. Defaults to explorer.'),
     title: z.string().trim().min(1).max(160).optional(),
+    task: workerTask,
     contextMode: SubagentContextModeSchema.optional(),
     outputFormat: SubagentOutputFormatSchema.optional()
   })
@@ -615,6 +619,7 @@ export {
   SubagentRunRecordSchema,
   SubagentRunStateSchema,
   SubagentStatusSchema,
+  SubagentStreamDeltaKindSchema,
   SubagentStreamEventSchema,
   SubagentUsageSchema,
   SubagentWorktreeDiffStatSchema,

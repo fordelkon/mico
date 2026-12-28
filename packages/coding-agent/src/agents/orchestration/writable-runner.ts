@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
+import type { JsonObject } from '@mico/ai-providers'
 import type {
   SubagentEventRecord,
   SubagentMergeMode,
@@ -8,10 +9,11 @@ import type {
   SubagentRunState,
   SubagentWorktreeInfo
 } from '@mico/protocol'
+import { redactSecrets } from '../../governance/sandbox/secret-redactor'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
 import { createBashTool } from '../../tools/bash-tool'
-import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
+import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import { composeRegistryInterceptors } from '../../tools/registry'
 import { getPathProtectionTier } from '../../workspace/fs/path-policy'
@@ -90,8 +92,9 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
 
   const emitWorktreeEvent = (
     kind: SubagentEventRecord['kind'],
-    state: SubagentRunState,
-    message: string
+    state: SubagentRunState | undefined,
+    message: string,
+    payload?: JsonObject
   ): void => {
     const event: SubagentEventRecord = {
       id: `evt_${randomUUID().slice(0, 12)}`,
@@ -100,10 +103,11 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       workerId,
       role: profile.id,
       kind,
-      state,
       message,
       timestamp: now()
     }
+    if (state !== undefined) event.state = state
+    if (payload !== undefined) event.payload = payload
     void Promise.resolve(input.runStore.appendEvent(event)).catch(() => {})
     emitSink(input.eventSink, { type: 'event', event })
   }
@@ -142,6 +146,10 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
         throw new Error(leaseResult.reason)
       }
       acquiredLeases = true
+
+      emitWorktreeEvent('progress', undefined, 'Preparing isolated worktree', {
+        phase: 'preparing_worktree'
+      })
 
       worktreeLease = await input.worktreePool.acquire(workerId, {
         keepAliveOnComplete: mergeMode === 'manual',
@@ -202,6 +210,24 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       writableInterceptors,
       toolOverrides
     })
+
+    if (
+      !input.signal.aborted &&
+      runnerOutcome.state !== 'aborted' &&
+      runnerOutcome.state !== 'failed'
+    ) {
+      const redactedCommand = input.verifyCommand
+        ? redactSecrets(input.verifyCommand).text.slice(0, 512)
+        : undefined
+      const verifyPayload: JsonObject = { phase: 'verifying_merge' }
+      if (redactedCommand) verifyPayload.command = redactedCommand
+      emitWorktreeEvent(
+        'progress',
+        undefined,
+        redactedCommand ? 'Running verification' : 'Reviewing worktree changes',
+        verifyPayload
+      )
+    }
 
     // Non-mutating diff summary for worktree metadata and Tier-1 exit authorization.
     const diff = await inspectWorktreeDiff(worktreeLease)
@@ -367,4 +393,4 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
   }
 }
 
-export { runWritableSubagent, type RunWritableSubagentInput }
+export { type RunWritableSubagentInput, runWritableSubagent }

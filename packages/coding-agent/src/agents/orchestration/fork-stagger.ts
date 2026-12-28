@@ -14,7 +14,10 @@ interface ForkStaggerSlot {
   readonly isStaggerLeader: boolean
   readonly isStaggerFollower: boolean
   /** Resolves immediately for leaders/isolated runs; followers await leader's step 1 or timeout. */
-  readonly waitBeforeStart: (signal?: AbortSignal) => Promise<void>
+  readonly waitBeforeStart: (
+    signal?: AbortSignal,
+    callbacks?: { readonly onWaitStart?: () => void }
+  ) => Promise<void>
   /** Invoked by the leader once its first model step settles (or exits early) to release followers. */
   readonly markFirstStepSettled: () => void
 }
@@ -154,21 +157,30 @@ function createForkStaggerPlan(
     else groupsByDigest.set(entry.prefixDigest, [entry.index])
   }
 
-  const leaderResolvers = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
+  const leaderResolvers = new Map<
+    string,
+    {
+      readonly deferred: ReturnType<typeof Promise.withResolvers<void>>
+      settled: boolean
+    }
+  >()
   const leaderIndexByDigest = new Map<string, number>()
   for (const [digest, indices] of groupsByDigest.entries()) {
     if (indices.length >= 2) {
       leaderIndexByDigest.set(digest, indices[0])
-      leaderResolvers.set(digest, Promise.withResolvers<void>())
+      leaderResolvers.set(digest, {
+        deferred: Promise.withResolvers<void>(),
+        settled: false
+      })
     }
   }
 
   return entries.map((entry): ForkStaggerSlot => {
     const digest = entry.effectiveContextMode === 'fork' ? entry.prefixDigest : undefined
     const leaderIndex = digest !== undefined ? leaderIndexByDigest.get(digest) : undefined
-    const resolver = digest !== undefined ? leaderResolvers.get(digest) : undefined
+    const leaderState = digest !== undefined ? leaderResolvers.get(digest) : undefined
 
-    if (leaderIndex === undefined || resolver === undefined) {
+    if (leaderIndex === undefined || leaderState === undefined) {
       return {
         index: entry.index,
         isStaggerLeader: false,
@@ -181,7 +193,6 @@ function createForkStaggerPlan(
     }
 
     if (entry.index === leaderIndex) {
-      let settled = false
       return {
         index: entry.index,
         isStaggerLeader: true,
@@ -190,9 +201,9 @@ function createForkStaggerPlan(
           signal?.throwIfAborted()
         },
         markFirstStepSettled: () => {
-          if (settled) return
-          settled = true
-          resolver.resolve()
+          if (leaderState.settled) return
+          leaderState.settled = true
+          leaderState.deferred.resolve()
         }
       }
     }
@@ -201,8 +212,12 @@ function createForkStaggerPlan(
       index: entry.index,
       isStaggerLeader: false,
       isStaggerFollower: true,
-      waitBeforeStart: (signal) =>
-        waitForLeaderOrDelay(resolver.promise, staggerMs, signal, delayFn),
+      waitBeforeStart: async (signal, callbacks) => {
+        signal?.throwIfAborted()
+        if (leaderState.settled || staggerMs === 0) return
+        callbacks?.onWaitStart?.()
+        await waitForLeaderOrDelay(leaderState.deferred.promise, staggerMs, signal, delayFn)
+      },
       markFirstStepSettled: () => {}
     }
   })
