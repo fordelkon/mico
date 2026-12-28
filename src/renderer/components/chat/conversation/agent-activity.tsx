@@ -1,10 +1,12 @@
 import { getToolPresentation } from '@mico/protocol'
-import { Button, Spinner } from '@mico/ui'
+import { Button } from '@mico/ui'
+import { useSessionSubagentSummary } from '@renderer/stores'
 import type { ReasoningUIPart } from 'ai'
 import { ChevronDownIcon, ListChecksIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { useReadingPreference } from '../../settings/appearances/reading-preferences'
+import { SubagentShimmerText, SubagentWorkingDots } from '../subagent-status-glyph'
 import { CodeModeTrace, isCodeModeTool, useHasExemptCodeModeTool } from './tools/code-mode-trace'
 import { isSubagentCardTool } from './tools/subagent-trace-decoder'
 import { ThinkingTrace } from './tools/thinking-trace'
@@ -82,12 +84,7 @@ function toTimelineSegments(parts: AgentActivityPart[]): TimelineSegment[] {
 function ActivityLiveSpinner(): React.JSX.Element {
   return (
     <span aria-hidden="true" className="agent-activity__node">
-      <Spinner
-        aria-hidden="true"
-        aria-label={undefined}
-        className="size-3.5 text-text-tertiary"
-        role={undefined}
-      />
+      <SubagentWorkingDots className="text-text-tertiary" />
     </span>
   )
 }
@@ -97,7 +94,7 @@ function AgentLoadingIndicator({ label = 'Thinking' }: { label?: string }): Reac
     <section aria-label="Agent activity" className="agent-activity">
       <div className="agent-activity__live-status" role="status">
         <ActivityLiveSpinner />
-        <span>{label}</span>
+        <SubagentShimmerText active>{label}</SubagentShimmerText>
       </div>
     </section>
   )
@@ -162,6 +159,8 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
     : tools.length
       ? null
       : 'Thought'
+  const subagentSummary = useSessionSubagentSummary(isLive && sessionId ? sessionId : null)
+  const activeBackgroundAgents = subagentSummary.runningCount + subagentSummary.wrappingUpCount
   const liveLabel = awaitingApproval
     ? 'Waiting for your approval'
     : active.length > 1
@@ -172,8 +171,13 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
             !parts.length
           ? 'Thinking'
           : 'Working'
+  const workingRowLabel =
+    liveLabel === 'Working' && activeBackgroundAgents > 0
+      ? `Waiting on ${activeBackgroundAgents} background ${activeBackgroundAgents === 1 ? 'agent' : 'agents'}`
+      : 'Working'
+  const effectiveLiveLabel = liveLabel === 'Working' ? workingRowLabel : liveLabel
   const label = [
-    isLive ? liveLabel : summary,
+    isLive ? effectiveLiveLabel : summary,
     denied ? `${denied} ${denied === 1 ? 'tool' : 'tools'} denied` : null,
     failed ? `${failed} ${failed === 1 ? 'tool' : 'tools'} failed` : null,
     incomplete ? `${incomplete} ${incomplete === 1 ? 'tool' : 'tools'} interrupted` : null
@@ -326,7 +330,7 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
           <div className="agent-activity__working-inner">
             <div className="agent-activity__live-status">
               <ActivityLiveSpinner />
-              Working
+              <SubagentShimmerText active={showWorkingRow}>{workingRowLabel}</SubagentShimmerText>
             </div>
           </div>
         </div>

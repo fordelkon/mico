@@ -7,11 +7,11 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Badge,
-  Spinner
+  Badge
 } from '@mico/ui'
 import { ShieldQuestionMarkIcon } from 'lucide-react'
 import * as React from 'react'
+import { SubagentWorkingDots } from '../chat/subagent-status-glyph'
 
 const SPINNER_PHASE_LOCK_DELAY_MS = 500
 const SPINNER_ANIMATION_DURATION_MS = 1000
@@ -80,12 +80,14 @@ function ConversationRowStatus({
   }, [])
 
   return (
-    <Spinner
+    <span
       aria-label={label}
+      className="inline-flex size-3.5 shrink-0 items-center justify-center"
       role="status"
-      className="size-3.5 text-text-tertiary"
       style={animationDelay === null ? undefined : { animationDelay: `${animationDelay}ms` }}
-    />
+    >
+      <SubagentWorkingDots className="text-text-tertiary" seed={label} />
+    </span>
   )
 }
 

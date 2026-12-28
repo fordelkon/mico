@@ -616,6 +616,162 @@
   }
 }
 
+/* Subagent paper-and-ink progress language: 2x4 staggered dot pulse, single-surface
+   compositor shimmer, hairline batch progress bar, and active tree rail. */
+.subagent-dots {
+  display: inline-grid;
+  grid-template-columns: repeat(4, 2px);
+  grid-template-rows: repeat(2, 2px);
+  gap: 1.5px;
+  align-content: center;
+  justify-content: center;
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+}
+
+.subagent-dots__cell {
+  width: 2px;
+  height: 2px;
+  border-radius: 0.5px;
+  background-color: currentColor;
+  opacity: 0.22;
+  will-change: opacity, transform;
+  animation: subagent-dot-pulse 1.9s ease-in-out infinite;
+  animation-delay: calc(var(--subagent-dot-phase, 0ms) + var(--dot-offset, 0ms));
+}
+
+/* Column-first wave staggering across the 2x4 grid */
+.subagent-dots__cell[data-cell="0"] {
+  --dot-offset: 0ms;
+}
+.subagent-dots__cell[data-cell="4"] {
+  --dot-offset: 140ms;
+}
+.subagent-dots__cell[data-cell="1"] {
+  --dot-offset: 280ms;
+}
+.subagent-dots__cell[data-cell="5"] {
+  --dot-offset: 420ms;
+}
+.subagent-dots__cell[data-cell="2"] {
+  --dot-offset: 560ms;
+}
+.subagent-dots__cell[data-cell="6"] {
+  --dot-offset: 700ms;
+}
+.subagent-dots__cell[data-cell="3"] {
+  --dot-offset: 840ms;
+}
+.subagent-dots__cell[data-cell="7"] {
+  --dot-offset: 980ms;
+}
+
+@keyframes subagent-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.85);
+  }
+  45% {
+    opacity: 0.94;
+    transform: scale(1.08);
+  }
+}
+
+/* Compositor-only text shimmer wash (reserved for at most one live status line per view). */
+.subagent-shimmer {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.subagent-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    color-mix(in oklab, var(--chat-canvas, var(--surface-primary)) 72%, transparent) 50%,
+    transparent 100%
+  );
+  will-change: transform;
+  transform: translateX(-110%);
+  animation: subagent-shimmer-sweep 2.2s linear infinite;
+}
+
+@keyframes subagent-shimmer-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(210%);
+  }
+}
+
+.subagent-progress-bar {
+  display: flex;
+  height: 2px;
+  width: 4.5rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--border-hairline);
+  flex: none;
+}
+
+.subagent-progress-bar__segment {
+  height: 100%;
+  transition: width 220ms var(--ease-ui-out);
+}
+
+.subagent-tree-row {
+  position: relative;
+}
+
+.subagent-tree-row[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  top: 0.4375rem;
+  bottom: 0.4375rem;
+  left: 0;
+  width: 2px;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--brand) 68%, transparent);
+  pointer-events: none;
+}
+
+.subagent-tree-row[data-attention="true"]::before {
+  content: "";
+  position: absolute;
+  top: 0.4375rem;
+  bottom: 0.4375rem;
+  left: 0;
+  width: 2px;
+  border-radius: 9999px;
+  background-color: var(--warning);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .subagent-dots__cell {
+    background-color: CanvasText;
+    opacity: 1;
+    animation: none;
+  }
+
+  .subagent-shimmer::after {
+    display: none;
+  }
+
+  .subagent-progress-bar {
+    border: 1px solid CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agent-activity__trigger,
   .agent-activity__fold-chevron,
@@ -625,9 +781,21 @@
   .agent-activity__working-slot,
   .agent-activity__node,
   .workspace-dock-aside,
-  .workspace-dock-sash::after {
+  .workspace-dock-sash::after,
+  .subagent-dots__cell,
+  .subagent-shimmer::after,
+  .subagent-progress-bar__segment {
     animation: none;
     transition: none;
+  }
+
+  .subagent-dots__cell {
+    opacity: 0.72;
+    transform: none;
+  }
+
+  .subagent-shimmer::after {
+    display: none;
   }
 
   .agent-activity[data-live="true"] .agent-activity__item,
@@ -644,9 +812,21 @@
 [data-motion="reduced"] .agent-activity__working-slot,
 [data-motion="reduced"] .agent-activity__node,
 [data-motion="reduced"] .workspace-dock-aside,
-[data-motion="reduced"] .workspace-dock-sash::after {
+[data-motion="reduced"] .workspace-dock-sash::after,
+[data-motion="reduced"] .subagent-dots__cell,
+[data-motion="reduced"] .subagent-shimmer::after,
+[data-motion="reduced"] .subagent-progress-bar__segment {
   animation: none;
   transition: none;
+}
+
+[data-motion="reduced"] .subagent-dots__cell {
+  opacity: 0.72;
+  transform: none;
+}
+
+[data-motion="reduced"] .subagent-shimmer::after {
+  display: none;
 }
 
 [data-motion="reduced"] .agent-activity[data-live="true"] .agent-activity__item,

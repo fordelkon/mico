@@ -1,43 +1,38 @@
 import { type SubagentRunRecord, type SubagentRunState, toolLabel } from '@mico/protocol'
-import {
-  Button,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-  Paper,
-  Spinner
-} from '@mico/ui'
+import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input, Paper } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import {
+  formatLiveToolAction,
   isRunActive,
+  type SubagentLiveActivity,
+  type SubagentRecentToolItem,
+  steerSubagent,
+  useSessionActiveSubagents,
   useSubagentEvents,
+  useSubagentLiveActivity,
   useSubagentRun,
   useSubagentRunsByIds,
-  useSubagentsByToolCall,
-  useSubagentThinking
+  useSubagentsByToolCall
 } from '@renderer/stores'
-import {
-  AlertTriangleIcon,
-  ArrowUpRightIcon,
-  BanIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  CircleAlertIcon,
-  ClockIcon,
-  GitBranchIcon,
-  MessagesSquareIcon,
-  ShieldAlertIcon
-} from 'lucide-react'
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CircleAlertIcon } from 'lucide-react'
 import * as React from 'react'
 import { Markdown } from '../../../markdown/markdown'
+import {
+  SubagentLiveDuration,
+  SubagentStateGlyph,
+  SubagentWorkingDots
+} from '../../subagent-status-glyph'
 import { formatElapsedDuration, formatSubagentSteps } from '../../subagent-steps'
-import { currentTools, pendingParentQuestion } from '../../subagent-tools'
+import { pendingParentQuestion } from '../../subagent-tools'
 import {
   type DecodedSubagentEntry,
   decodeSubagentTrace,
+  mergeSpawnEntriesWithRuns,
   type SubagentCardToolName
 } from './subagent-trace-decoder'
 import type { ToolActivityPart, ToolActivityState } from './tool-trace-summary'
+
+const MAX_RECENT_TOOLS_PREVIEW = 5
 
 function formatCardRole(role: string): string {
   const trimmed = role.trim()
@@ -50,6 +45,11 @@ function formatCardTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M tok`
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k tok`
   return `${Math.round(tokens)} tok`
+}
+
+function formatToolDuration(durationMs: number): string {
+  if (durationMs < 1_000) return `${Math.max(1, Math.round(durationMs))}ms`
+  return formatElapsedDuration(durationMs)
 }
 
 type SubagentCardTone = 'active' | 'warning' | 'success' | 'error' | 'muted'
@@ -117,48 +117,39 @@ function formatCardState(
   if (activityState === 'completed') return { label: 'Completed', tone: 'success' }
   if (activityState === 'incomplete') return { label: 'Interrupted', tone: 'muted' }
   if (activityState === 'awaiting-approval') return { label: 'Waiting approval', tone: 'warning' }
+  if (activityState === 'preparing') return { label: 'Drafting', tone: 'muted' }
   return { label: 'Running', tone: 'active' }
 }
 
-function CardStatusIcon({
-  state,
-  tone
-}: {
-  readonly state?: SubagentRunState
-  readonly tone: SubagentCardTone
-}): React.JSX.Element {
-  if (state === 'queued') {
-    return <ClockIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+function resolveRowLiveHeadline(
+  run: SubagentRunRecord | null,
+  liveActivity: SubagentLiveActivity
+): string | null {
+  if (!run) return null
+  if (run.state === 'queued') {
+    if (liveActivity.phase !== 'preparing_worktree' && liveActivity.phase !== 'stagger_wait') {
+      return null
+    }
+    return liveActivity.headline
   }
-  if (state === 'waiting_approval') {
-    return <ShieldAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+  if (run.state !== 'running' && run.state !== 'wrapping_up') {
+    return null
   }
-  if (state === 'waiting_parent') {
-    return <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+  if (liveActivity.phase === 'tool') {
+    const activeTools = liveActivity.recentTools.filter((tool) => tool.state === 'running')
+    const primary = activeTools[0]
+    if (primary && !primary.target) {
+      const suffix = liveActivity.activeToolCount > 1 ? ` +${liveActivity.activeToolCount - 1}` : ''
+      return `Using ${toolLabel(primary.toolName)}${suffix}`
+    }
   }
-  if (state === 'waiting_merge') {
-    return <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
-  }
-  if (tone === 'active') {
-    return (
-      <Spinner
-        aria-hidden="true"
-        aria-label={undefined}
-        className="size-3.5 shrink-0 text-brand"
-        role={undefined}
-      />
-    )
-  }
-  if (tone === 'success') {
-    return <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-  }
-  if (tone === 'error') {
-    return <CircleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-  }
-  if (tone === 'warning') {
-    return <AlertTriangleIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-  }
-  return <BanIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+  return liveActivity.headline
+}
+
+function willRenderLiveDuration(run: SubagentRunRecord, showQueuedWait: boolean): boolean {
+  if (run.state === 'queued') return showQueuedWait
+  if (run.state === 'running' || run.state === 'wrapping_up') return true
+  return run.budget.elapsedMs > 0
 }
 
 interface SubagentCardProps {
@@ -185,6 +176,10 @@ function SubagentProgress({
   const runs = useSubagentRunsByIds(sessionId, runIds)
   // A wait can return both terminal and still-running workers. Count only this call's targets.
   const counts = new Map<string, { tone: SubagentCardTone; count: number }>()
+  let completedCount = 0
+  let activeCount = 0
+  let warningCount = 0
+  let failedCount = 0
   let stillWaiting = false
   for (const entry of entries) {
     const run = entry.runId ? runs.get(entry.runId) : undefined
@@ -194,11 +189,14 @@ function SubagentProgress({
       stillWaiting = true
     }
     const status = formatCardState(state, entry.status, activityState)
-    const label =
+    const isConflict =
       state === 'waiting_merge' && (run?.worktree?.state ?? entry.worktreeState) === 'conflict'
-        ? 'merge conflict'
-        : status.label.toLowerCase()
+    const label = isConflict ? 'merge conflict' : status.label.toLowerCase()
     counts.set(label, { tone: status.tone, count: (counts.get(label)?.count ?? 0) + 1 })
+    if (status.tone === 'success') completedCount += 1
+    else if (status.tone === 'active') activeCount += 1
+    else if (status.tone === 'warning') warningCount += 1
+    else if (status.tone === 'error') failedCount += 1
   }
   const waitNotice = stillWaiting ? (
     <p className="mb-1 w-full text-[11px] text-warning">
@@ -206,76 +204,240 @@ function SubagentProgress({
     </p>
   ) : null
   if (entries.length === 1) return waitNotice
+  const total = entries.length
   return (
     <div
       aria-label="Batch progress"
-      className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border-hairline pb-2 text-[11px] font-medium tabular-nums"
+      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-hairline pb-2 text-[11px] font-medium tabular-nums"
       role="status"
     >
-      <span className="text-xs text-text-primary">{entries.length} agents</span>
+      <span className="text-xs text-text-primary">{total} agents</span>
       {Array.from(counts, ([label, { tone, count }]) => (
         <span className={toneClasses[tone]} key={label}>
           {count} {label}
         </span>
       ))}
+      <span aria-hidden="true" className="subagent-progress-bar ml-auto">
+        {completedCount > 0 ? (
+          <span
+            className="subagent-progress-bar__segment bg-success/80"
+            style={{ width: `${(completedCount / total) * 100}%` }}
+          />
+        ) : null}
+        {activeCount > 0 ? (
+          <span
+            className="subagent-progress-bar__segment bg-brand/70"
+            style={{ width: `${(activeCount / total) * 100}%` }}
+          />
+        ) : null}
+        {warningCount > 0 ? (
+          <span
+            className="subagent-progress-bar__segment bg-warning/85"
+            style={{ width: `${(warningCount / total) * 100}%` }}
+          />
+        ) : null}
+        {failedCount > 0 ? (
+          <span
+            className="subagent-progress-bar__segment bg-destructive/80"
+            style={{ width: `${(failedCount / total) * 100}%` }}
+          />
+        ) : null}
+      </span>
       {waitNotice}
     </div>
   )
 }
 
-function AgentDuration({ run }: { run: SubagentRunRecord }): React.JSX.Element {
-  const ticking = run.state === 'running' || run.state === 'wrapping_up'
-  const [now, setNow] = React.useState(() => Date.now())
+function AgentQuestionReplyForm({
+  questionId,
+  runId,
+  sessionId
+}: {
+  questionId: string
+  runId: string
+  sessionId: string
+}): React.JSX.Element {
+  const [draft, setDraft] = React.useState('')
+  const [submitting, setSubmitting] = React.useState(false)
+  const [submitError, setSubmitError] = React.useState<string | null>(null)
+  const mountedRef = React.useRef(true)
+
   React.useEffect(() => {
-    if (!ticking) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [ticking])
-  // Checkpoints already exclude time spent waiting for approval.
-  const elapsed = run.budget.elapsedMs + (ticking ? Math.max(0, now - run.updatedAt) : 0)
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    event.stopPropagation()
+    const trimmed = draft.trim()
+    if (!trimmed || submitting) return
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      const response = await steerSubagent(sessionId, runId, trimmed, questionId)
+      if (!mountedRef.current) return
+      if (response.error) {
+        setSubmitError(response.error)
+      } else {
+        setDraft('')
+      }
+    } catch (error) {
+      if (!mountedRef.current) return
+      setSubmitError(error instanceof Error ? error.message : 'Could not send reply.')
+    } finally {
+      if (mountedRef.current) {
+        setSubmitting(false)
+      }
+    }
+  }
+
   return (
-    <span className="tabular-nums" title="Active time">
-      {formatElapsedDuration(elapsed)}
-    </span>
-  )
-}
-
-function AgentActivity({ run }: { run: SubagentRunRecord }): React.JSX.Element | null {
-  const events = useSubagentEvents(run.sessionId, run.runId)
-  const thinking = useSubagentThinking(run.sessionId, run.runId)
-  const tools = React.useMemo(
-    () =>
-      events.length > 0
-        ? currentTools(run.runId, run.budget.stepsUsed, events).filter(
-            (tool) => tool.state === 'input-available'
-          )
-        : [],
-    [events, run.runId, run.budget.stepsUsed]
-  )
-  const activity = tools.length
-    ? `Using ${toolLabel(tools[0].toolName)}${tools.length > 1 ? ` +${tools.length - 1}` : ''}`
-    : thinking
-      ? 'Thinking'
-      : null
-  return activity ? (
     <>
-      {' '}
-      · <span className="text-text-secondary wrap-anywhere">{activity}</span>
+      <form
+        className="mt-1.5 flex items-center gap-1.5"
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={handleSubmit}
+      >
+        <Input
+          aria-label="Quick reply to agent"
+          className="h-7 min-w-0 flex-1 rounded-md border-border-subtle bg-surface-well/60 px-2 text-xs text-text-primary placeholder:text-text-tertiary"
+          disabled={submitting}
+          ink={false}
+          placeholder="Reply directly…"
+          type="text"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            if (submitError) setSubmitError(null)
+          }}
+        />
+        <Button
+          className="h-7 shrink-0 px-2 text-[11px] text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+          disabled={submitting || !draft.trim()}
+          ink={false}
+          size="xs"
+          type="submit"
+          variant="ghost"
+        >
+          {submitting ? 'Sending…' : 'Send'}
+        </Button>
+      </form>
+      {submitError ? (
+        <p className="mt-1 text-[11px] text-destructive" role="alert">
+          {submitError}
+        </p>
+      ) : null}
     </>
-  ) : null
+  )
 }
 
-function AgentQuestion({ run }: { run: SubagentRunRecord }): React.JSX.Element | null {
+function AgentQuestion({
+  run,
+  sessionId
+}: {
+  run: SubagentRunRecord
+  sessionId?: string
+}): React.JSX.Element | null {
   const events = useSubagentEvents(run.sessionId, run.runId)
   const question = React.useMemo(() => pendingParentQuestion(events), [events])
-  return question ? (
-    <p
-      role="status"
-      className="mt-1 line-clamp-4 whitespace-pre-wrap text-text-primary wrap-anywhere"
-    >
-      {question.message}
-    </p>
-  ) : null
+
+  if (!question) return null
+
+  return (
+    <div className="mt-1">
+      <p role="status" className="line-clamp-4 whitespace-pre-wrap text-text-primary wrap-anywhere">
+        {question.message}
+      </p>
+      {sessionId ? (
+        <AgentQuestionReplyForm
+          key={question.id}
+          questionId={question.id}
+          runId={run.runId}
+          sessionId={sessionId}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function SubagentRecentTools({
+  headline,
+  tools
+}: {
+  headline: string
+  tools: readonly SubagentRecentToolItem[]
+}): React.JSX.Element {
+  const recent = React.useMemo(() => tools.slice(-MAX_RECENT_TOOLS_PREVIEW), [tools])
+  return (
+    <Collapsible className="mt-0.5 min-w-0 pl-5">
+      <CollapsibleTrigger
+        aria-label={`Activity · ${recent.length} for ${headline}`}
+        className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-sm py-0.5 text-left text-[11px] text-text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3 shrink-0 transition-transform duration-150 group-data-[state=open]/collapsible:rotate-90 motion-reduce:transition-none"
+        />
+        <span className="shrink-0 font-medium tabular-nums">Activity · {recent.length}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent ink={false}>
+        <ul
+          aria-label={`Recent tool activity for ${headline}`}
+          className="mt-0.5 space-y-1 border-l border-border-hairline pl-2.5 text-[11px]"
+          role="list"
+        >
+          {recent.map((item) => {
+            const action = item.target
+              ? formatLiveToolAction(item.toolName, item.target)
+              : toolLabel(item.toolName)
+            const detail = item.state === 'failed' ? item.errorLine : item.summary
+            return (
+              <li
+                className="flex min-w-0 items-center gap-1.5 leading-4"
+                key={`${item.toolCallId}-${item.startedAt}`}
+              >
+                <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+                  {item.state === 'running' ? (
+                    <SubagentWorkingDots className="text-brand" seed={item.toolCallId} />
+                  ) : item.state === 'failed' ? (
+                    <CircleAlertIcon
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-destructive"
+                    />
+                  ) : (
+                    <CheckIcon aria-hidden="true" className="size-3 shrink-0 text-success" />
+                  )}
+                </span>
+                <span className="min-w-0 shrink truncate font-medium text-text-secondary">
+                  {action}
+                </span>
+                {detail ? (
+                  <span
+                    className={cn(
+                      'min-w-0 flex-1 truncate',
+                      item.state === 'failed' ? 'text-destructive' : 'text-text-tertiary'
+                    )}
+                    title={detail}
+                  >
+                    {detail}
+                  </span>
+                ) : null}
+                {item.durationMs !== undefined && item.durationMs > 0 ? (
+                  <span className="ml-auto shrink-0 tabular-nums text-text-tertiary">
+                    {formatToolDuration(item.durationMs)}
+                  </span>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 function SubagentReport({
@@ -332,6 +494,7 @@ function SubagentCardRow({
   // A rejected operation can name a worker without changing its state or producing a report.
   const target = useSubagentRun(sessionId, runId)
   const run = failedOperation ? null : target
+  const liveActivity = useSubagentLiveActivity(sessionId, run ? run.runId : null)
   const headline =
     target?.title?.trim() ||
     entry.title ||
@@ -343,6 +506,9 @@ function SubagentCardRow({
     runId ||
     'Subagent'
   const state = run?.state ?? entry.state
+  const isDrafting = Boolean(
+    !state && !entry.status && (entry.drafting || activityState === 'preparing')
+  )
   const waitingForReply = state === 'waiting_parent' && toolName === 'SpawnAgent'
   const active = state ? isRunActive(state) : entry.status === 'running_in_background'
   const statusInfo = formatCardState(state, entry.status, activityState)
@@ -370,6 +536,23 @@ function SubagentCardRow({
       : undefined
   ].filter(Boolean)
 
+  const roleLabel = failedOperation
+    ? toolLabel(failedOperation)
+    : !run && entry.roleInferred
+      ? 'Agent'
+      : formatCardRole(run?.role ?? entry.role)
+  const liveHeadline = resolveRowLiveHeadline(run, liveActivity)
+  const showQueuedWait =
+    liveActivity.phase === 'preparing_worktree' || liveActivity.phase === 'stagger_wait'
+  const showDuration = Boolean(run && willRenderLiveDuration(run, showQueuedWait))
+  const tailPreview =
+    active &&
+    liveActivity.tailPreview &&
+    liveActivity.tailPreview !== headline &&
+    liveActivity.tailPreview !== liveHeadline
+      ? liveActivity.tailPreview
+      : null
+
   const rawError = active ? undefined : (run?.error ?? fallback?.error)?.trim()
   const error =
     run?.state === 'timeout'
@@ -380,7 +563,13 @@ function SubagentCardRow({
   return (
     <div className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0" data-run-state={state}>
       <div className="relative flex min-w-0 items-center gap-2">
-        <CardStatusIcon state={state} tone={statusInfo.tone} />
+        <SubagentStateGlyph
+          drafting={isDrafting}
+          phase={liveActivity.phase}
+          seed={runId ?? entry.workerId ?? headline}
+          state={state}
+          tone={statusInfo.tone}
+        />
         <span
           className="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium text-text-primary wrap-anywhere"
           title={headline}
@@ -406,19 +595,30 @@ function SubagentCardRow({
         ) : null}
       </div>
 
-      <div className="min-w-0 pl-5.5 text-xs text-text-tertiary">
-        <span>
-          {failedOperation ? toolLabel(failedOperation) : formatCardRole(run?.role ?? entry.role)}
-        </span>
-        {run?.state === 'running' && <AgentActivity run={run} />}
-        {run && run.state !== 'queued' && (
+      <div className="min-h-[18px] min-w-0 pl-5.5 text-xs leading-[18px] text-text-tertiary">
+        <span>{roleLabel}</span>
+        {liveHeadline ? (
           <>
             {' '}
-            · <AgentDuration run={run} />
+            · <span className="text-text-secondary wrap-anywhere">{liveHeadline}</span>
           </>
-        )}
+        ) : null}
+        {run && showDuration ? (
+          <>
+            {' '}
+            · <SubagentLiveDuration run={run} showQueuedWait={showQueuedWait} />
+          </>
+        ) : null}
         {metaParts.length > 0 && <span className="tabular-nums"> · {metaParts.join(' · ')}</span>}
-        {waitingForReply && run && <AgentQuestion run={run} />}
+        {tailPreview ? (
+          <p
+            className="mt-0.5 truncate font-mono text-[11px] leading-[1.4] text-text-tertiary/90"
+            title={tailPreview}
+          >
+            {tailPreview}
+          </p>
+        ) : null}
+        {waitingForReply && run && <AgentQuestion run={run} sessionId={sessionId} />}
         {active && entry.messages && (
           <div className="mt-1 space-y-1 text-text-secondary">
             <span className="text-[11px] font-medium text-text-tertiary">
@@ -442,6 +642,9 @@ function SubagentCardRow({
           </p>
         )}
       </div>
+      {run && liveActivity.recentTools.length > 0 && (
+        <SubagentRecentTools headline={headline} tools={liveActivity.recentTools} />
+      )}
       {summary && summary !== rawError && summary !== error && (
         <SubagentReport headline={headline} summary={summary} />
       )}
@@ -467,26 +670,61 @@ const SubagentCard = React.memo(function SubagentCard({
           'Permission denied.'
         : undefined
   const rawOutput = !failedOperation && 'output' in part ? part.output : undefined
+  const isStreamingInput = part.state === 'input-streaming'
   const decoded = React.useMemo(
-    () => decodeSubagentTrace(toolName, part.input, rawOutput),
-    [part.input, rawOutput, toolName]
+    () => decodeSubagentTrace(toolName, part.input, rawOutput, { isStreamingInput }),
+    [isStreamingInput, part.input, rawOutput, toolName]
   )
 
   const spawned = useSubagentsByToolCall(
     sessionId,
     toolName === 'SpawnAgent' && !failedOperation ? part.toolCallId : null
   )
+  const watchSessionActiveForWait =
+    toolName === 'WaitAgents' &&
+    !failedOperation &&
+    decoded.entries.length === 0 &&
+    activityState !== 'completed' &&
+    activityState !== 'incomplete'
+  const sessionActiveRuns = useSessionActiveSubagents(watchSessionActiveForWait ? sessionId : null)
+  const isDraftingPlaceholder =
+    toolName === 'SpawnAgent' &&
+    !failedOperation &&
+    Boolean(decoded.isDraftingPlaceholder) &&
+    spawned.length === 0
+
   const entries = React.useMemo((): readonly DecodedSubagentEntry[] => {
+    if (isDraftingPlaceholder) return []
     // Run snapshots can arrive before the batch result, or hydrate one at a time on replay.
-    if (spawned.length > 0 && decoded.targetRunIds.length === 0) {
-      return spawned.map(({ runId, role }) => ({ runId, role }))
+    if (
+      toolName === 'SpawnAgent' &&
+      !failedOperation &&
+      decoded.targetRunIds.length === 0 &&
+      spawned.length > 0
+    ) {
+      return mergeSpawnEntriesWithRuns(decoded.entries, spawned)
     }
     if (decoded.entries.length === 1 && !decoded.entries[0].runId && decoded.primaryRunId) {
       return [{ ...decoded.entries[0], runId: decoded.primaryRunId }]
     }
     if (decoded.entries.length > 0) return decoded.entries
+    if (toolName === 'WaitAgents' && !failedOperation) {
+      const awaited = sessionActiveRuns.filter((run) => isRunActive(run.state))
+      if (awaited.length > 0) {
+        return awaited.map((run) => ({
+          runId: run.runId,
+          workerId: run.workerId,
+          role: run.role,
+          ...(run.title ? { title: run.title } : undefined),
+          task: run.task,
+          state: run.state
+        }))
+      }
+      return [{ role: 'agent', title: 'Waiting for agents' }]
+    }
     return [{ role: 'agent', title: toolLabel(toolName) }]
-  }, [decoded, spawned, toolName])
+  }, [decoded, failedOperation, isDraftingPlaceholder, sessionActiveRuns, spawned, toolName])
+
   return (
     <section
       aria-label={`${toolLabel(toolName)} subagent activity`}
@@ -504,27 +742,39 @@ const SubagentCard = React.memo(function SubagentCard({
         shadow="none"
         stock="slip"
       >
-        {!failedOperation && (entries.length > 1 || decoded.timedOut) && (
-          <SubagentProgress
-            entries={entries}
-            sessionId={sessionId}
-            activityState={activityState}
-            timedOut={decoded.timedOut}
-          />
+        {isDraftingPlaceholder ? (
+          <div className="flex min-w-0 items-center gap-2 py-0.5" data-drafting="true">
+            <SubagentStateGlyph drafting tone="muted" />
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text-secondary">
+              Preparing agent assignments…
+            </span>
+            <span className="shrink-0 text-[11px] font-medium text-text-tertiary">Drafting</span>
+          </div>
+        ) : (
+          <>
+            {!failedOperation && (entries.length > 1 || decoded.timedOut) && (
+              <SubagentProgress
+                entries={entries}
+                sessionId={sessionId}
+                activityState={activityState}
+                timedOut={decoded.timedOut}
+              />
+            )}
+            <div className="divide-y divide-border-hairline/70">
+              {entries.map((entry, index) => (
+                <SubagentCardRow
+                  key={entry.runId ?? entry.workerId ?? index}
+                  toolName={toolName}
+                  entry={entry}
+                  sessionId={sessionId}
+                  activityState={activityState}
+                  failedOperation={failedOperation}
+                  onOpenAgent={onOpenAgent}
+                />
+              ))}
+            </div>
+          </>
         )}
-        <div className="divide-y divide-border-hairline/70">
-          {entries.map((entry, index) => (
-            <SubagentCardRow
-              key={entry.runId ?? entry.workerId ?? index}
-              toolName={toolName}
-              entry={entry}
-              sessionId={sessionId}
-              activityState={activityState}
-              failedOperation={failedOperation}
-              onOpenAgent={onOpenAgent}
-            />
-          ))}
-        </div>
         {failureReason && (
           <p className="mt-1 max-h-24 overflow-auto pl-5.5 whitespace-pre-wrap text-destructive wrap-anywhere">
             {failureReason}

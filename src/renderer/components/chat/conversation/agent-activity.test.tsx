@@ -1,12 +1,15 @@
+import type { SubagentRunRecord } from '@mico/protocol'
+import { applySubagentEvent, resetSubagentStoreForTests } from '@renderer/stores'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AgentActivityTimeline } from './agent-activity'
+import { AgentActivityTimeline, AgentLoadingIndicator } from './agent-activity'
 import { ThinkingTrace } from './tools/thinking-trace'
 import { ToolTrace } from './tools/tool-trace'
 
 afterEach(() => {
   vi.useRealTimers()
+  resetSubagentStoreForTests()
 })
 
 describe('ThinkingTrace', () => {
@@ -1649,5 +1652,92 @@ describe('Tool row status words and failure disclosure', () => {
     expect(within(catalog).getAllByRole('listitem')).toHaveLength(7)
     fireEvent.click(within(catalog).getByRole('button', { name: 'Show less' }))
     expect(within(catalog).getAllByRole('listitem')).toHaveLength(5)
+  })
+
+  it('user watches AgentLoadingIndicator and live activity when background agents run, then calm dots and shimmer appear without spinners', async () => {
+    vi.useFakeTimers()
+    const loadingView = render(<AgentLoadingIndicator label="Thinking" />)
+    expect(loadingView.container.querySelector('svg[data-slot="spinner"]')).toBeNull()
+    expect(
+      loadingView.container.querySelector('[data-slot="subagent-working-dots"]')
+    ).not.toBeNull()
+    expect(loadingView.container.querySelector('[data-shimmer="true"]')).toHaveTextContent(
+      'Thinking'
+    )
+    loadingView.unmount()
+
+    const bgRun: SubagentRunRecord = {
+      runId: 'bg-1',
+      sessionId: 'session-bg',
+      workerId: 'worker-bg-1',
+      role: 'explorer',
+      title: 'Scan routes',
+      task: 'Scan routes',
+      state: 'running',
+      contextMode: 'isolated',
+      isolationMode: 'shared-readonly',
+      sandboxMode: 'read-only',
+      approvalMode: 'ask',
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 6,
+        toolCallsUsed: 1,
+        maxToolCalls: 16,
+        inputTokensUsed: 500,
+        maxInputTokens: 32_000,
+        elapsedMs: 2_000,
+        timeoutMs: 120_000
+      },
+      usage: {
+        inputTokens: 500,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 100,
+        reasoningTokens: 0,
+        totalTokens: 600,
+        stepsWithUsage: 1
+      },
+      createdAt: 1_000,
+      updatedAt: 2_000
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-bg', run: bgRun })
+
+    const { container } = render(
+      <AgentActivityTimeline
+        id="bg-wait"
+        isStreaming
+        parts={[
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'read-done',
+            toolName: 'Read',
+            state: 'output-available',
+            input: { file_path: 'src/index.ts' },
+            output: 'export {}'
+          }
+        ]}
+        sessionId="session-bg"
+      />
+    )
+
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting on 1 background agent')
+    await act(() => vi.advanceTimersByTimeAsync(250))
+    expect(container.querySelector('svg[data-slot="spinner"]')).toBeNull()
+    expect(container.querySelector('[data-shimmer="true"]')).toHaveTextContent(
+      'Waiting on 1 background agent'
+    )
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session-bg',
+        run: { ...bgRun, runId: 'bg-2', workerId: 'worker-bg-2', state: 'wrapping_up' }
+      })
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting on 2 background agents')
+    expect(container.querySelector('[data-shimmer="true"]')).toHaveTextContent(
+      'Waiting on 2 background agents'
+    )
   })
 })

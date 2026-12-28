@@ -1,6 +1,8 @@
 import type { SubagentRunRecord } from '@mico/protocol'
 import { applySubagentEvent, resetSubagentStoreForTests } from '@renderer/stores'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { stubWindowApi } from '@renderer/test/window-api'
+import type { AgentsAPI } from '@shared/ipc/contracts'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToolTrace } from './tool-trace'
@@ -527,5 +529,399 @@ describe('Subagent card', () => {
     expect(screen.getByText('Completed')).toBeVisible()
     expect(screen.getByText('Verified changes')).toBeVisible()
     expect(screen.queryByText('Old failure')).not.toBeInTheDocument()
+  })
+
+  it('user watches SpawnAgent input stream when drafting starts, then sees calm drafting state with no phantom explorer or spinner', () => {
+    const { container, rerender } = render(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-draft',
+          toolName: 'SpawnAgent',
+          state: 'input-streaming',
+          input: {}
+        }}
+      />
+    )
+    expect(screen.getByText('Preparing agent assignments…')).toBeVisible()
+    expect(screen.getByText('Drafting')).toBeVisible()
+    expect(screen.queryByText('Explorer')).not.toBeInTheDocument()
+    expect(screen.queryByText('Running')).not.toBeInTheDocument()
+    expect(container.querySelector('svg[data-slot="spinner"]')).toBeNull()
+
+    rerender(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-draft',
+          toolName: 'SpawnAgent',
+          state: 'input-streaming',
+          input: {
+            agents: [{ role: 'coder', title: 'Update store' }, { title: 'Check layout' }]
+          }
+        }}
+      />
+    )
+    expect(screen.getByText('Update store')).toBeVisible()
+    expect(screen.getByText('Check layout')).toBeVisible()
+    expect(screen.getByText('Coder')).toBeVisible()
+    expect(screen.getByText('Agent')).toBeVisible()
+    expect(screen.queryByText('Explorer')).not.toBeInTheDocument()
+    expect(screen.queryByText('Running')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Drafting')).toHaveLength(2)
+    expect(screen.getByRole('status', { name: 'Batch progress' })).toHaveTextContent('2 drafting')
+
+    // When execution starts and only the first worker has registered, the batch must not shrink to 1.
+    const registeredRun: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'run-registered',
+      parentToolCallId: 'spawn-draft',
+      role: 'coder',
+      title: 'Update store',
+      state: 'running',
+      error: undefined,
+      summary: undefined,
+      updatedAt: Date.now()
+    }
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run: registeredRun })
+    })
+    rerender(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-draft',
+          toolName: 'SpawnAgent',
+          state: 'input-available',
+          input: {
+            agents: [
+              { role: 'coder', title: 'Update store' },
+              { role: 'verifier', title: 'Check layout' }
+            ]
+          }
+        }}
+      />
+    )
+    expect(screen.getByRole('status', { name: 'Batch progress' })).toHaveTextContent('2 agents')
+    expect(screen.getByText('Update store')).toBeVisible()
+    expect(screen.getByText('Check layout')).toBeVisible()
+    expect(container.querySelector('svg[data-slot="spinner"]')).toBeNull()
+    expect(container.querySelector('[data-slot="subagent-working-dots"]')).not.toBeNull()
+  })
+
+  it('user inspects live activity and expands recent steps when a worker runs, then details open without triggering onOpenAgent', async () => {
+    const user = userEvent.setup()
+    const open = vi.fn<(runId: string) => void>()
+    const now = Date.now()
+    const runningRun: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'run-live',
+      role: 'coder',
+      title: 'Refactor parser',
+      state: 'running',
+      budget: { ...timedOutRun.budget, elapsedMs: 12_000, stepsUsed: 1 },
+      error: undefined,
+      summary: undefined,
+      updatedAt: now
+    }
+    const queuedWorktreeRun: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'run-worktree',
+      role: 'verifier',
+      title: 'Run checks',
+      state: 'queued',
+      budget: { ...timedOutRun.budget, elapsedMs: 0, stepsUsed: 0 },
+      error: undefined,
+      summary: undefined,
+      createdAt: now - 4_000,
+      updatedAt: now
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run: runningRun })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run: queuedWorktreeRun })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId: 'session',
+      event: {
+        id: 'ev-worktree',
+        runId: 'run-worktree',
+        sessionId: 'session',
+        workerId: queuedWorktreeRun.workerId,
+        role: queuedWorktreeRun.role,
+        kind: 'progress',
+        payload: { phase: 'preparing_worktree' },
+        timestamp: now
+      }
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId: 'session',
+      event: {
+        id: 'ev-read-start',
+        runId: 'run-live',
+        sessionId: 'session',
+        workerId: runningRun.workerId,
+        role: runningRun.role,
+        kind: 'tool_call',
+        toolCallId: 'tc-read',
+        toolName: 'Read',
+        payload: { phase: 'start', target: 'src/parser.ts' },
+        timestamp: now - 2_000
+      }
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId: 'session',
+      event: {
+        id: 'ev-read-end',
+        runId: 'run-live',
+        sessionId: 'session',
+        workerId: runningRun.workerId,
+        role: runningRun.role,
+        kind: 'tool_call',
+        toolCallId: 'tc-read',
+        toolName: 'Read',
+        payload: {
+          phase: 'end',
+          target: 'src/parser.ts',
+          summary: 'Read 120 lines',
+          durationMs: 420
+        },
+        timestamp: now - 1_500
+      }
+    })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId: 'session',
+      event: {
+        id: 'ev-bash-start',
+        runId: 'run-live',
+        sessionId: 'session',
+        workerId: runningRun.workerId,
+        role: runningRun.role,
+        kind: 'tool_call',
+        toolCallId: 'tc-bash',
+        toolName: 'Bash',
+        payload: { phase: 'start', target: 'pnpm test' },
+        timestamp: now - 1_000
+      }
+    })
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId: 'session',
+      subagentRunId: 'run-live',
+      toolCallId: 'tc-bash',
+      stream: 'stdout',
+      step: 2,
+      delta: 'running parser.test.ts\nPASS 14 tests\n',
+      timestamp: now
+    })
+
+    const { container } = render(
+      <ToolTrace
+        sessionId="session"
+        onOpenAgent={open}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-live',
+          toolName: 'SpawnAgent',
+          state: 'output-available',
+          input: { agents: [{ title: 'Refactor parser' }, { title: 'Run checks' }] },
+          output: {
+            runs: [
+              { runId: 'run-live', state: 'running' },
+              { runId: 'run-worktree', state: 'queued' }
+            ]
+          }
+        }}
+      />
+    )
+
+    expect(container.querySelector('svg[data-slot="spinner"]')).toBeNull()
+    expect(screen.getByText('Running pnpm test')).toBeVisible()
+    expect(screen.getByText('PASS 14 tests')).toBeVisible()
+    expect(screen.getByText('Preparing isolated worktree')).toBeVisible()
+
+    const toggle = screen.getByRole('button', { name: 'Activity · 2 for Refactor parser' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(open).not.toHaveBeenCalled()
+
+    const list = screen.getByRole('list', { name: 'Recent tool activity for Refactor parser' })
+    expect(within(list).getByText('Reading src/parser.ts')).toBeVisible()
+    expect(within(list).getByText('Read 120 lines')).toBeVisible()
+    expect(within(list).getByText('420ms')).toBeVisible()
+    expect(within(list).getByText('Running pnpm test')).toBeVisible()
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(open).not.toHaveBeenCalled()
+
+    // Wrapping up still shows live activity headline and never renders a spinner.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session',
+        event: {
+          id: 'ev-bash-end',
+          runId: 'run-live',
+          sessionId: 'session',
+          workerId: runningRun.workerId,
+          role: runningRun.role,
+          kind: 'tool_call',
+          toolCallId: 'tc-bash',
+          toolName: 'Bash',
+          payload: { phase: 'end', target: 'pnpm test', durationMs: 1_200 },
+          timestamp: now + 200
+        }
+      })
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId: 'session',
+        run: { ...runningRun, state: 'wrapping_up', updatedAt: now + 300 }
+      })
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session',
+        subagentRunId: 'run-live',
+        stream: 'text',
+        step: 3,
+        delta: 'All parser assertions passed cleanly.',
+        timestamp: now + 400
+      })
+    })
+    expect(screen.getByText('Writing final report')).toBeVisible()
+    expect(screen.getByText('All parser assertions passed cleanly.')).toBeVisible()
+    expect(container.querySelector('svg[data-slot="spinner"]')).toBeNull()
+  })
+
+  it('user replies inline when a worker asks a question, then steerSubagent receives the matching replyTo without calling onOpenAgent', async () => {
+    const user = userEvent.setup()
+    const open = vi.fn<(runId: string) => void>()
+    const run: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'run-ask',
+      state: 'waiting_parent',
+      title: 'Confirm migration'
+    }
+    const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
+      runId: run.runId,
+      workerId: run.workerId,
+      role: run.role,
+      delivery: 'steered',
+      state: 'running',
+      run: { ...run, state: 'running', updatedAt: run.updatedAt + 100 }
+    })
+    stubWindowApi({ agents: { steer } })
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: run.sessionId, run })
+    applySubagentEvent({
+      type: 'subagent.event',
+      sessionId: run.sessionId,
+      event: {
+        id: 'q-42',
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workerId: run.workerId,
+        role: run.role,
+        kind: 'progress',
+        message: 'Drop the legacy table too?',
+        payload: { source: 'MessageParent', waitForReply: true },
+        timestamp: run.updatedAt
+      }
+    })
+
+    render(
+      <ToolTrace
+        sessionId={run.sessionId}
+        onOpenAgent={open}
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-ask',
+          toolName: 'SpawnAgent',
+          state: 'output-available',
+          input: { title: 'Confirm migration' },
+          output: { runs: [{ runId: run.runId, state: 'waiting_parent' }] }
+        }}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: 'Quick reply to agent' })
+    await user.type(input, 'Keep it for now{Enter}')
+
+    expect(steer).toHaveBeenCalledWith({
+      sessionId: run.sessionId,
+      runId: run.runId,
+      message: 'Keep it for now',
+      replyTo: 'q-42'
+    })
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('user sees active session workers when WaitAgents({}) runs without runIds, then a graceful fallback shows when empty', () => {
+    const { rerender } = render(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'wait-managed',
+          toolName: 'WaitAgents',
+          state: 'input-available',
+          input: {}
+        }}
+      />
+    )
+    expect(screen.getByText('Waiting for agents')).toBeVisible()
+
+    const activeA: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'wait-a',
+      role: 'explorer',
+      title: 'Inspect API routes',
+      state: 'running',
+      error: undefined,
+      summary: undefined
+    }
+    const activeB: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'wait-b',
+      role: 'verifier',
+      title: 'Check migrations',
+      state: 'waiting_approval',
+      error: undefined,
+      summary: undefined
+    }
+    const doneC: SubagentRunRecord = {
+      ...timedOutRun,
+      runId: 'wait-c',
+      role: 'coder',
+      title: 'Earlier completed run',
+      state: 'completed',
+      error: undefined,
+      summary: 'Done'
+    }
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run: activeA })
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run: activeB })
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session', run: doneC })
+    })
+    rerender(
+      <ToolTrace
+        sessionId="session"
+        part={{
+          type: 'dynamic-tool',
+          toolCallId: 'wait-managed',
+          toolName: 'WaitAgents',
+          state: 'input-available',
+          input: {}
+        }}
+      />
+    )
+    expect(screen.getByText('Inspect API routes')).toBeVisible()
+    expect(screen.getByText('Check migrations')).toBeVisible()
+    expect(screen.queryByText('Earlier completed run')).not.toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Batch progress' })).toHaveTextContent('2 agents')
   })
 })

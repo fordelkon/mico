@@ -1,19 +1,292 @@
-import { Button } from '@mico/ui'
-import { useSessionSubagentSummary } from '@renderer/stores'
+import type { SubagentRunRecord, SubagentRunState } from '@mico/protocol'
+import { Button, Popover, PopoverContent, PopoverTrigger } from '@mico/ui'
+import {
+  abortSubagent,
+  isRunActive,
+  useSessionActiveSubagents,
+  useSessionSubagentSummary,
+  useSubagentLiveActivity
+} from '@renderer/stores'
 import {
   AlertTriangleIcon,
   ArrowUpRightIcon,
   ClockIcon,
   GitBranchIcon,
   MessagesSquareIcon,
-  ShieldAlertIcon
+  ShieldAlertIcon,
+  SquareIcon
 } from 'lucide-react'
 import * as React from 'react'
+import {
+  type SubagentGlyphTone,
+  SubagentLiveDuration,
+  SubagentStateGlyph,
+  SubagentWorkingDots
+} from '../subagent-status-glyph'
 
 interface SubagentsStatusBarProps {
   readonly conversationId: string | undefined
   readonly onOpenAgent: (runId: string) => void
   readonly onOpenAgentsTab: () => void
+}
+
+function formatRoleLabel(role: string): string {
+  const trimmed = role.trim()
+  if (!trimmed) return 'Agent'
+  return trimmed[0].toUpperCase() + trimmed.slice(1)
+}
+
+function toneForRunState(state: SubagentRunState): SubagentGlyphTone {
+  switch (state) {
+    case 'running':
+    case 'wrapping_up':
+      return 'active'
+    case 'waiting_approval':
+    case 'waiting_parent':
+    case 'waiting_merge':
+    case 'partial_budget':
+    case 'timeout':
+      return 'warning'
+    case 'failed':
+      return 'error'
+    case 'completed':
+    case 'merged':
+      return 'success'
+    default:
+      return 'muted'
+  }
+}
+
+function fallbackHeadlineForState(state: SubagentRunState): string {
+  switch (state) {
+    case 'running':
+      return 'Running'
+    case 'wrapping_up':
+      return 'Wrapping up'
+    case 'queued':
+      return 'Queued'
+    case 'waiting_approval':
+      return 'Waiting approval'
+    case 'waiting_parent':
+      return 'Waiting for reply'
+    case 'waiting_merge':
+      return 'Ready to merge'
+    case 'partial_budget':
+      return 'Budget reached'
+    case 'timeout':
+      return 'Timed out'
+    case 'failed':
+      return 'Failed'
+    default:
+      return state
+  }
+}
+
+function ActiveSubagentPopoverRow({
+  conversationId,
+  run,
+  onOpen,
+  onClose
+}: {
+  readonly conversationId: string
+  readonly run: SubagentRunRecord
+  readonly onOpen: (runId: string) => void
+  readonly onClose: () => void
+}): React.JSX.Element {
+  const liveActivity = useSubagentLiveActivity(conversationId, run.runId)
+  const [stopping, setStopping] = React.useState(false)
+  const headline = run.title?.trim() || run.task.trim() || run.workerId || run.runId
+  const roleLabel = formatRoleLabel(run.role)
+  const statusDetail = liveActivity.headline ?? fallbackHeadlineForState(run.state)
+  const showQueuedWait =
+    liveActivity.phase === 'preparing_worktree' || liveActivity.phase === 'stagger_wait'
+  const canStop = isRunActive(run.state)
+
+  const handleOpen = (): void => {
+    onClose()
+    onOpen(run.runId)
+  }
+
+  const handleStop = (): void => {
+    if (stopping || !canStop) return
+    setStopping(true)
+    void abortSubagent(conversationId, run.runId)
+      .catch(() => undefined)
+      .finally(() => setStopping(false))
+  }
+
+  return (
+    <li className="group/row flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-hover/70">
+      <div className="mt-0.5 shrink-0">
+        <SubagentStateGlyph
+          phase={liveActivity.phase}
+          seed={run.runId}
+          state={run.state}
+          tone={toneForRunState(run.state)}
+        />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span className="shrink-0 text-[11px] font-medium text-text-secondary">{roleLabel}</span>
+          <span
+            className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary"
+            title={headline}
+          >
+            {headline}
+          </span>
+        </div>
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-text-tertiary">
+          <span className="min-w-0 flex-1 truncate" title={statusDetail}>
+            {statusDetail}
+          </span>
+          <SubagentLiveDuration
+            className="shrink-0 text-[11px] text-text-tertiary"
+            run={run}
+            showQueuedWait={showQueuedWait}
+          />
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5 self-center">
+        <Button
+          aria-label={`Open ${headline}`}
+          className="h-6 px-1.5 text-[11px] text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+          ink={false}
+          size="xs"
+          title={`Open ${headline}`}
+          type="button"
+          variant="ghost"
+          onClick={handleOpen}
+        >
+          Open
+        </Button>
+        {canStop ? (
+          <Button
+            aria-label={`Stop ${headline}`}
+            className="size-6 p-0 text-text-tertiary hover:bg-destructive/10 hover:text-destructive"
+            disabled={stopping}
+            ink={false}
+            size="xs"
+            title={`Stop ${headline}`}
+            type="button"
+            variant="ghost"
+            onClick={handleStop}
+          >
+            <SquareIcon aria-hidden="true" className="size-2.5 fill-current" />
+          </Button>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
+function ActiveSubagentsPopoverBody({
+  conversationId,
+  onOpenAgent,
+  onOpenAgentsTab,
+  onClose
+}: {
+  readonly conversationId: string
+  readonly onOpenAgent: (runId: string) => void
+  readonly onOpenAgentsTab: () => void
+  readonly onClose: () => void
+}): React.JSX.Element {
+  const runs = useSessionActiveSubagents(conversationId)
+
+  return (
+    <div className="flex min-w-0 flex-col">
+      <div className="flex items-center justify-between border-b border-border-hairline px-3 py-2">
+        <span className="text-[11px] font-medium text-text-secondary">Active agents</span>
+        <span className="text-[11px] tabular-nums text-text-tertiary">{runs.length}</span>
+      </div>
+      <ul
+        aria-label="Active agents"
+        className="max-h-[min(16rem,45vh)] divide-y divide-border-hairline/60 overflow-y-auto px-1 py-1"
+        role="list"
+      >
+        {runs.map((run) => (
+          <ActiveSubagentPopoverRow
+            conversationId={conversationId}
+            key={run.runId}
+            run={run}
+            onClose={onClose}
+            onOpen={onOpenAgent}
+          />
+        ))}
+      </ul>
+      <div className="border-t border-border-hairline p-1">
+        <Button
+          className="h-7 w-full justify-between rounded-md px-2 text-[11px] text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+          ink={false}
+          size="xs"
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            onClose()
+            onOpenAgentsTab()
+          }}
+        >
+          <span>Open Agents panel</span>
+          <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function RunningAgentsPopover({
+  conversationId,
+  activeCount,
+  wrappingUpCount,
+  onOpenAgent,
+  onOpenAgentsTab
+}: {
+  readonly conversationId: string
+  readonly activeCount: number
+  readonly wrappingUpCount: number
+  readonly onOpenAgent: (runId: string) => void
+  readonly onOpenAgentsTab: () => void
+}): React.JSX.Element {
+  const [open, setOpen] = React.useState(false)
+  const closePopover = React.useCallback((): void => setOpen(false), [])
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          className="h-6 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-normal text-text-primary hover:bg-surface-hover"
+          ink={false}
+          size="xs"
+          type="button"
+          variant="ghost"
+        >
+          <SubagentWorkingDots className="text-brand" seed={conversationId} />
+          <span className="tabular-nums">
+            {activeCount} {activeCount === 1 ? 'agent running' : 'agents running'}
+          </span>
+          {wrappingUpCount > 0 ? (
+            <span className="text-[11px] font-normal text-text-tertiary">
+              ({wrappingUpCount} wrapping up)
+            </span>
+          ) : null}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label="Active agents"
+        className="w-80 gap-0 overflow-hidden p-0 text-xs"
+        seed={`subagent-status-popover-${conversationId}`}
+        side="top"
+        sideOffset={8}
+      >
+        <ActiveSubagentsPopoverBody
+          conversationId={conversationId}
+          onClose={closePopover}
+          onOpenAgent={onOpenAgent}
+          onOpenAgentsTab={onOpenAgentsTab}
+        />
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
@@ -23,6 +296,7 @@ const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
 }: SubagentsStatusBarProps): React.JSX.Element | null {
   const summary = useSessionSubagentSummary(conversationId ?? null)
   const activeCount = summary.runningCount + summary.wrappingUpCount
+
   const hasVisibleStatus =
     Boolean(conversationId) &&
     (summary.waitingApprovalCount > 0 ||
@@ -33,7 +307,7 @@ const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
       summary.waitingMergeCount > 0 ||
       summary.failedOrPartialCount > 0)
 
-  if (!hasVisibleStatus) return null
+  if (!hasVisibleStatus || !conversationId) return null
 
   const openTarget = (runId: string | null): void => {
     if (runId) {
@@ -49,27 +323,14 @@ const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
     passiveItems.push({
       key: 'running',
       node: (
-        <Button
-          className="h-6 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-normal text-text-primary hover:bg-surface-hover"
-          ink={false}
-          size="xs"
-          type="button"
-          variant="ghost"
-          onClick={onOpenAgentsTab}
-        >
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 animate-[pulse_2.6s_ease-in-out_infinite] rounded-full bg-brand motion-reduce:animate-none"
-          />
-          <span className="tabular-nums">
-            {activeCount} {activeCount === 1 ? 'agent running' : 'agents running'}
-          </span>
-          {summary.wrappingUpCount > 0 ? (
-            <span className="text-[11px] font-normal text-text-tertiary">
-              ({summary.wrappingUpCount} wrapping up)
-            </span>
-          ) : null}
-        </Button>
+        <RunningAgentsPopover
+          activeCount={activeCount}
+          conversationId={conversationId}
+          key={conversationId}
+          wrappingUpCount={summary.wrappingUpCount}
+          onOpenAgent={onOpenAgent}
+          onOpenAgentsTab={onOpenAgentsTab}
+        />
       )
     })
   }
