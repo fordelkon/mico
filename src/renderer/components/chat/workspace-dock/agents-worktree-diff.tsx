@@ -1,5 +1,5 @@
 import { isActiveSubagentState, type SubagentRunRecord } from '@mico/protocol'
-import { Alert, Badge, Button, IconTooltipButton, Spinner } from '@mico/ui'
+import { Alert, Badge, Button, IconTooltipButton } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
 import type {
   AgentsMergeWorktreeResponse,
@@ -18,6 +18,7 @@ import {
   WrapTextIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { SubagentWorkingDots } from '../subagent-status-glyph'
 import { splitDisplayPath } from './chat-file-activity'
 import { FileTypeIcon } from './file-type-icon'
 import { countUnifiedDiffLines, parseUnifiedDiffLines } from './git-diff-parser'
@@ -307,7 +308,7 @@ const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
 
         {loading && !diff ? (
           <div className="flex items-center justify-center gap-2 px-4 py-8 text-xs text-text-tertiary">
-            <Spinner className="size-3.5" />
+            <SubagentWorkingDots className="text-text-tertiary" seed={run.runId} />
             <span>Loading worktree diff…</span>
           </div>
         ) : error ? (

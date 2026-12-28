@@ -20,7 +20,8 @@ import { ACCESS_LABELS, approvalModeLabel } from '@renderer/lib/permission-modes
 import {
   type BubbledSubagentApproval,
   isRunActive,
-  type SubagentDetailEntry
+  type SubagentDetailEntry,
+  useSubagentLiveActivity
 } from '@renderer/stores'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import type { AgentsMergeWorktreeResponse } from '@shared/ipc/schemas/agents'
@@ -44,6 +45,12 @@ import { useReadingPreference } from '../../settings/appearances/reading-prefere
 import { isComposerImeKey, isComposerSendKey } from '../composer/composer-keydown'
 import { ComposerSurface } from '../composer/composer-surface'
 import { useChatComposerDraft } from '../composer/draft/composer-drafts'
+import { readString } from '../conversation/tools/json-decode'
+import {
+  type SubagentGlyphTone,
+  SubagentLiveDuration,
+  SubagentStateGlyph
+} from '../subagent-status-glyph'
 import { formatElapsedDuration, formatSubagentSteps } from '../subagent-steps'
 import { pendingParentQuestion } from '../subagent-tools'
 import { AgentsApprovalStrip } from './agents-approval-strip'
@@ -57,6 +64,29 @@ import {
   formatRoleLabel,
   formatSubagentStateLabel
 } from './use-agents-tab'
+
+function getInspectorRunTone(state: SubagentRunState): SubagentGlyphTone {
+  switch (state) {
+    case 'running':
+    case 'wrapping_up':
+      return 'active'
+    case 'waiting_approval':
+    case 'waiting_parent':
+    case 'waiting_merge':
+    case 'partial_budget':
+    case 'timeout':
+      return 'warning'
+    case 'failed':
+      return 'error'
+    case 'completed':
+    case 'merged':
+      return 'success'
+    case 'queued':
+    case 'aborted':
+    case 'discarded':
+      return 'muted'
+  }
+}
 
 function getStateBadgeVariant(
   state: SubagentRunState
@@ -305,6 +335,7 @@ function AgentsInspectorPane({
   const draftKey = `agent:${JSON.stringify([sessionId, run?.runId, replyTo])}`
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
   const exchanges = React.useMemo(() => agentExchanges(detail?.events ?? []), [detail?.events])
+  const liveActivity = useSubagentLiveActivity(sessionId, run?.runId)
   const [timelineOpen, setTimelineOpen] = React.useState<boolean>()
   const [artifactState, setArtifactState] = React.useState<ArtifactPreviewState>({
     handle: null,
@@ -349,10 +380,35 @@ function AgentsInspectorPane({
     actionBusy || sendingMessage || isWrappingUp || (!active && !canResume) || (waiting && !replyTo)
 
   const deltas = detail?.deltas
-  const liveTerminalText = [deltas?.stdout, deltas?.stderr].filter(Boolean).join('\n')
+  const hasToolScopedTerminal = Boolean(
+    deltas?.byToolCallId && Object.keys(deltas.byToolCallId).length > 0
+  )
+  const liveTerminalText = hasToolScopedTerminal
+    ? ''
+    : [deltas?.stdout, deltas?.stderr].filter(Boolean).join('\n')
   const events = exchanges.milestones
-  const showTimeline =
-    timelineOpen ?? (!detail?.transcript?.length && !exchanges.messages.size && !deltas?.text)
+  const hasConversationContent = Boolean(
+    detail?.transcript?.length || exchanges.messages.size || deltas?.text
+  )
+  const showTimeline = timelineOpen ?? !hasConversationContent
+  const isSpecialLifecyclePhase =
+    liveActivity.phase === 'retrying' ||
+    liveActivity.phase === 'compacting' ||
+    liveActivity.phase === 'preparing_worktree' ||
+    liveActivity.phase === 'stagger_wait' ||
+    liveActivity.phase === 'verifying_merge'
+  const hasLiveMessageParts = Boolean(
+    deltas?.text || deltas?.output || deltas?.reasoning || liveActivity.activeToolCount > 0
+  )
+  const showHeaderPhasePill =
+    active &&
+    Boolean(liveActivity.headline) &&
+    (activeSubTab === 'changes' || (isSpecialLifecyclePhase && hasLiveMessageParts))
+  const showHeaderDuration =
+    run.state === 'running' ||
+    run.state === 'wrapping_up' ||
+    run.state === 'queued' ||
+    run.budget.elapsedMs > 0
 
   const activeArtifactState =
     artifactState.handle === (run.artifactHandle ?? null) ? artifactState : null
@@ -482,9 +538,28 @@ function AgentsInspectorPane({
             </button>
           </div>
 
-          <Badge ink={false} size="sm" variant={getStateBadgeVariant(run.state)}>
-            {formatSubagentStateLabel(run.state, run.worktree?.state)}
-          </Badge>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <SubagentStateGlyph
+              phase={liveActivity.phase}
+              seed={run.runId}
+              state={run.state}
+              tone={getInspectorRunTone(run.state)}
+            />
+            <Badge ink={false} size="sm" variant={getStateBadgeVariant(run.state)}>
+              {formatSubagentStateLabel(run.state, run.worktree?.state)}
+            </Badge>
+            {showHeaderPhasePill && liveActivity.headline ? (
+              <span
+                className={cn(
+                  'min-w-0 truncate text-[11px]',
+                  liveActivity.phase === 'retrying' ? 'text-warning' : 'text-text-secondary'
+                )}
+                title={liveActivity.headline}
+              >
+                {liveActivity.headline}
+              </span>
+            ) : null}
+          </span>
 
           {active && (
             <div role="group" aria-label="Run controls" className="ml-auto flex items-center gap-1">
@@ -540,14 +615,12 @@ function AgentsInspectorPane({
               </span>
             </>
           )}
-          {run.budget.elapsedMs > 0 ? (
+          {showHeaderDuration ? (
             <>
               <span aria-hidden="true" className="shrink-0">
                 ·
               </span>
-              <span className="shrink-0 tabular-nums">
-                {formatElapsedDuration(run.budget.elapsedMs)}
-              </span>
+              <SubagentLiveDuration className="shrink-0" run={run} showQueuedWait />
             </>
           ) : null}
           {run.delegationDepth > 1 ? (
@@ -762,7 +835,14 @@ function AgentsInspectorPane({
                     setTimelineOpen(event.currentTarget.open)
                 }}
               >
-                <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm font-medium text-text-secondary tabular-nums transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+                <summary
+                  className={cn(
+                    'inline-flex cursor-pointer list-none items-center gap-1 rounded-sm font-medium tabular-nums transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden',
+                    hasConversationContent && !showTimeline
+                      ? 'text-text-tertiary'
+                      : 'text-text-secondary'
+                  )}
+                >
                   <ChevronRightIcon
                     aria-hidden="true"
                     className="size-3 shrink-0 text-text-tertiary transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
@@ -776,35 +856,55 @@ function AgentsInspectorPane({
                   </p>
                 ) : (
                   <ol className="space-y-1.5">
-                    {events.map((event) => (
-                      <li className="flex items-start gap-2 py-1" key={event.id}>
-                        <span className="shrink-0 font-mono text-[10px] text-text-tertiary tabular-nums">
-                          {formatEventTime(event.timestamp)}
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-text-primary">
-                              {formatEventKindLabel(event.kind)}
-                            </span>
-                            {event.toolName ? (
-                              <span className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
-                                {event.toolName}
+                    {events.map((event) => {
+                      const target = readString(event.payload?.target, { trim: true, min: 1 })
+                      const summary = readString(event.payload?.summary, { trim: true, min: 1 })
+                      return (
+                        <li className="flex items-start gap-2 py-1" key={event.id}>
+                          <span className="shrink-0 font-mono text-[10px] text-text-tertiary tabular-nums">
+                            {formatEventTime(event.timestamp)}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-text-primary">
+                                {formatEventKindLabel(event.kind)}
                               </span>
-                            ) : null}
-                            {event.state ? (
-                              <span className="text-[10px] text-text-tertiary">
-                                {formatSubagentStateLabel(event.state)}
-                              </span>
+                              {event.toolName ? (
+                                <span className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                                  {event.toolName}
+                                </span>
+                              ) : null}
+                              {target ? (
+                                <span
+                                  className="max-w-full truncate font-mono text-[10px] text-text-secondary"
+                                  title={target}
+                                >
+                                  {target}
+                                </span>
+                              ) : null}
+                              {summary && summary !== event.message ? (
+                                <span
+                                  className="max-w-full truncate text-[10px] text-text-tertiary"
+                                  title={summary}
+                                >
+                                  {summary}
+                                </span>
+                              ) : null}
+                              {event.state ? (
+                                <span className="text-[10px] text-text-tertiary">
+                                  {formatSubagentStateLabel(event.state)}
+                                </span>
+                              ) : null}
+                            </div>
+                            {event.message ? (
+                              <p className="leading-snug whitespace-pre-wrap wrap-anywhere text-text-secondary">
+                                {event.message}
+                              </p>
                             ) : null}
                           </div>
-                          {event.message ? (
-                            <p className="leading-snug whitespace-pre-wrap wrap-anywhere text-text-secondary">
-                              {event.message}
-                            </p>
-                          ) : null}
-                        </div>
-                      </li>
-                    ))}
+                        </li>
+                      )
+                    })}
                   </ol>
                 )}
               </details>

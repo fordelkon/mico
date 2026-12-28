@@ -1,18 +1,14 @@
-import type { SubagentRunRecord } from '@mico/protocol'
-import { Badge, IconTooltipButton, Spinner } from '@mico/ui'
+import type { SubagentRunState } from '@mico/protocol'
+import { Badge, IconTooltipButton } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
+import { isRunActive, useSubagentLiveActivity } from '@renderer/stores'
+import { GitBranchIcon, RefreshCwIcon } from 'lucide-react'
+import * as React from 'react'
 import {
-  AlertTriangleIcon,
-  BanIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  ClockIcon,
-  GitBranchIcon,
-  MessagesSquareIcon,
-  RefreshCwIcon,
-  ShieldAlertIcon
-} from 'lucide-react'
-import type * as React from 'react'
+  type SubagentGlyphTone,
+  SubagentLiveDuration,
+  SubagentStateGlyph
+} from '../subagent-status-glyph'
 import { formatSubagentSteps } from '../subagent-steps'
 import {
   type AgentsFilterMode,
@@ -23,39 +19,157 @@ import {
   formatWorktreeStateLabel
 } from './use-agents-tab'
 
-function AgentStatusMarker({ run }: { readonly run: SubagentRunRecord }): React.JSX.Element {
-  switch (run.state) {
-    case 'waiting_approval':
-      return <ShieldAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-    case 'waiting_parent':
-      return <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+function getTreeRunTone(state: SubagentRunState): SubagentGlyphTone {
+  switch (state) {
     case 'running':
     case 'wrapping_up':
-      return (
-        <Spinner
-          aria-hidden="true"
-          aria-label={undefined}
-          className="size-3.5 shrink-0 text-brand"
-          role={undefined}
-        />
-      )
-    case 'queued':
-      return <ClockIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+      return 'active'
+    case 'waiting_approval':
+    case 'waiting_parent':
     case 'waiting_merge':
-      return <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
     case 'partial_budget':
     case 'timeout':
-      return <AlertTriangleIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+      return 'warning'
     case 'failed':
-      return <CircleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
+      return 'error'
     case 'completed':
     case 'merged':
-      return <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+      return 'success'
+    case 'queued':
     case 'aborted':
     case 'discarded':
-      return <BanIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+      return 'muted'
   }
 }
+
+interface AgentTreeRowProps {
+  readonly item: FlattenedAgentTreeItem
+  readonly selected: boolean
+  readonly onSelectRun: (runId: string) => void
+  readonly onFocusRun: (runId: string) => void
+}
+
+const AgentTreeRow = React.memo(function AgentTreeRow({
+  item,
+  selected,
+  onSelectRun,
+  onFocusRun
+}: AgentTreeRowProps): React.JSX.Element {
+  const { run, depth } = item
+  const liveActivity = useSubagentLiveActivity(run.sessionId, run.runId)
+  const active = isRunActive(run.state)
+  const attention =
+    run.state === 'waiting_approval' ||
+    run.state === 'waiting_parent' ||
+    run.worktree?.state === 'conflict'
+  const settled =
+    run.state === 'completed' ||
+    run.state === 'merged' ||
+    run.state === 'aborted' ||
+    run.state === 'discarded'
+  const hasWorktree = Boolean(run.worktree && run.worktree.state !== 'none')
+  const headline = run.title?.trim() || run.task.trim() || run.workerId
+  const stateLabel = formatSubagentStateLabel(run.state, run.worktree?.state)
+  const liveHeadline =
+    liveActivity.headline && liveActivity.phase !== 'queued' ? liveActivity.headline : null
+  const showQueuedWait =
+    liveActivity.phase === 'preparing_worktree' || liveActivity.phase === 'stagger_wait'
+
+  return (
+    <li
+      aria-level={depth + 1}
+      aria-selected={selected}
+      className="subagent-tree-row min-w-0"
+      data-active={active ? 'true' : undefined}
+      data-attention={attention ? 'true' : undefined}
+      role="treeitem"
+    >
+      <div className={cn('relative flex min-w-0', depth > 0 && 'pl-3')}>
+        {depth > 0 ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-2.5 w-px bg-border-hairline"
+          />
+        ) : null}
+        <button
+          className={cn(
+            'flex w-full min-w-0 cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 motion-reduce:transition-none',
+            selected
+              ? 'bg-brand-surface/55 text-text-primary'
+              : 'text-text-primary hover:bg-surface-hover/65'
+          )}
+          data-agent-run-id={run.runId}
+          data-agent-state={run.state}
+          type="button"
+          onClick={() => onSelectRun(run.runId)}
+          onFocus={() => onFocusRun(run.runId)}
+        >
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
+            <SubagentStateGlyph
+              phase={liveActivity.phase}
+              seed={run.runId}
+              state={run.state}
+              tone={getTreeRunTone(run.state)}
+            />
+            <Badge
+              className="h-4.5 px-1.5 text-[10px]"
+              ink={false}
+              size="sm"
+              variant={
+                run.state === 'waiting_approval' || run.state === 'waiting_parent'
+                  ? 'warning'
+                  : 'secondary'
+              }
+            >
+              {formatRoleLabel(run.role)}
+            </Badge>
+            <span className="ml-auto shrink-0 text-[10px] text-text-tertiary">{stateLabel}</span>
+          </div>
+
+          <p
+            className={cn(
+              'line-clamp-2 text-[13px] wrap-anywhere',
+              settled ? 'font-normal text-text-secondary' : 'font-medium text-text-primary'
+            )}
+          >
+            {headline}
+          </p>
+
+          {liveHeadline ? (
+            <p
+              className="min-h-4 truncate text-[11px] leading-4 text-text-secondary"
+              title={liveHeadline}
+            >
+              {liveHeadline}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-text-secondary tabular-nums">
+            <span>{formatSubagentSteps(run.budget)}</span>
+            <SubagentLiveDuration run={run} showQueuedWait={showQueuedWait} />
+            {run.usage.totalTokens > 0 && <span>{formatCompactTokens(run.usage.totalTokens)}</span>}
+            {run.worktree?.diffStat?.filesChanged === 0 && <span>No file changes</span>}
+            {hasWorktree && run.worktree ? (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-0.5 font-medium',
+                  run.worktree.state === 'ready_for_merge'
+                    ? 'text-brand'
+                    : run.worktree.state === 'conflict'
+                      ? 'text-destructive'
+                      : 'text-text-secondary'
+                )}
+              >
+                <GitBranchIcon aria-hidden="true" className="size-2.5" />
+                <span>{formatWorktreeStateLabel(run.worktree.state)}</span>
+              </span>
+            ) : null}
+          </div>
+        </button>
+      </div>
+    </li>
+  )
+})
 
 interface AgentsTreePaneProps {
   readonly className?: string
@@ -174,91 +288,15 @@ function AgentsTreePane({
           role="tree"
           onKeyDown={onTreeKeyDown}
         >
-          {visibleItems.map((item) => {
-            const { run, depth } = item
-            const selected = run.runId === selectedRunId
-            const hasWorktree = Boolean(run.worktree && run.worktree.state !== 'none')
-            const headline = run.title?.trim() || run.task.trim() || run.workerId
-            const stateLabel = formatSubagentStateLabel(run.state, run.worktree?.state)
-
-            return (
-              <li
-                aria-level={depth + 1}
-                aria-selected={selected}
-                className="min-w-0"
-                key={run.runId}
-                role="treeitem"
-              >
-                <div className={cn('relative flex min-w-0', depth > 0 && 'pl-3')}>
-                  {depth > 0 ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 left-2.5 w-px bg-border-hairline"
-                    />
-                  ) : null}
-                  <button
-                    className={cn(
-                      'flex w-full min-w-0 cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 motion-reduce:transition-none',
-                      selected
-                        ? 'bg-brand-surface/55 text-text-primary'
-                        : 'hover:bg-surface-hover/65 text-text-primary'
-                    )}
-                    data-agent-run-id={run.runId}
-                    data-agent-state={run.state}
-                    type="button"
-                    onClick={() => onSelectRun(run.runId)}
-                    onFocus={() => onFocusRun(run.runId)}
-                  >
-                    <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
-                      <AgentStatusMarker run={run} />
-                      <Badge
-                        className="h-4.5 px-1.5 text-[10px]"
-                        ink={false}
-                        size="sm"
-                        variant={
-                          run.state === 'waiting_approval' || run.state === 'waiting_parent'
-                            ? 'warning'
-                            : 'secondary'
-                        }
-                      >
-                        {formatRoleLabel(run.role)}
-                      </Badge>
-                      <span className="ml-auto shrink-0 text-[10px] text-text-tertiary">
-                        {stateLabel}
-                      </span>
-                    </div>
-
-                    <p className="line-clamp-2 text-[13px] font-medium text-text-primary wrap-anywhere">
-                      {headline}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-text-secondary tabular-nums">
-                      <span>{formatSubagentSteps(run.budget)}</span>
-                      {run.usage.totalTokens > 0 && (
-                        <span>{formatCompactTokens(run.usage.totalTokens)}</span>
-                      )}
-                      {run.worktree?.diffStat?.filesChanged === 0 && <span>No file changes</span>}
-                      {hasWorktree && run.worktree ? (
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-0.5 font-medium',
-                            run.worktree.state === 'ready_for_merge'
-                              ? 'text-brand'
-                              : run.worktree.state === 'conflict'
-                                ? 'text-destructive'
-                                : 'text-text-secondary'
-                          )}
-                        >
-                          <GitBranchIcon aria-hidden="true" className="size-2.5" />
-                          <span>{formatWorktreeStateLabel(run.worktree.state)}</span>
-                        </span>
-                      ) : null}
-                    </div>
-                  </button>
-                </div>
-              </li>
-            )
-          })}
+          {visibleItems.map((item) => (
+            <AgentTreeRow
+              item={item}
+              key={item.run.runId}
+              selected={item.run.runId === selectedRunId}
+              onFocusRun={onFocusRun}
+              onSelectRun={onSelectRun}
+            />
+          ))}
         </ul>
       )}
     </div>

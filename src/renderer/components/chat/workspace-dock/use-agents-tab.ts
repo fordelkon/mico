@@ -17,9 +17,9 @@ import {
   loadSubagentWorktreeDiff,
   mergeSubagentWorktree,
   resumeSubagent,
+  type SubagentTreeNode,
   selectSubagent,
   steerSubagent,
-  type SubagentTreeNode,
   useSelectedSubagentId,
   useSessionBubbledApprovals,
   useSessionSubagentSummary,
@@ -361,14 +361,52 @@ function useAgentsTab({
     [cyclePool, effectiveSelectedRunId]
   )
 
+  const pendingReturnFocusRef = React.useRef<{
+    readonly sessionId: string
+    readonly runId: string
+  } | null>(null)
+
   const handleSelectRun = React.useCallback(
     (runId: string | null): void => {
       if (!sessionId) return
+      if (runId === null && !isSplitLayout && effectiveSelectedRunId) {
+        pendingReturnFocusRef.current = { sessionId, runId: effectiveSelectedRunId }
+      } else {
+        pendingReturnFocusRef.current = null
+      }
       setActionFeedback(null)
       selectSubagent(sessionId, runId)
     },
-    [sessionId]
+    [effectiveSelectedRunId, isSplitLayout, sessionId]
   )
+
+  // Restore keyboard focus to the previously inspected tree item when returning in narrow Push Mode.
+  React.useEffect(() => {
+    if (isSplitLayout || effectiveSelectedRunId !== null) return
+    const pending = pendingReturnFocusRef.current
+    if (!pending) return
+    pendingReturnFocusRef.current = null
+    if (pending.sessionId !== sessionId) return
+
+    const frameId = window.requestAnimationFrame(() => {
+      const buttons = treeListRef.current?.querySelectorAll<HTMLButtonElement>(
+        'button[data-agent-run-id]'
+      )
+      if (!buttons || buttons.length === 0) return
+      for (const button of buttons) {
+        if (button.dataset.agentRunId === pending.runId) {
+          setFocusedRunId(pending.runId)
+          button.focus()
+          return
+        }
+      }
+      const fallback = buttons[0]
+      const fallbackRunId = fallback.dataset.agentRunId
+      if (fallbackRunId) setFocusedRunId(fallbackRunId)
+      fallback.focus()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [effectiveSelectedRunId, isSplitLayout, sessionId, treeListRef])
 
   const handleSelectSibling = React.useCallback(
     (direction: -1 | 1): void => {

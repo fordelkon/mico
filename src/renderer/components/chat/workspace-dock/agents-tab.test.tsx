@@ -1021,4 +1021,425 @@ describe('AgentsTab', () => {
       decision: 'allow'
     })
   })
+
+  it('user views the agents tree when workers run, then live action, live duration, active rail, and working dots render without spinners', async () => {
+    const runningRun = createRun({
+      runId: 'tree-live',
+      title: 'Inspect workspace',
+      state: 'running',
+      updatedAt: Date.now()
+    })
+    const settledRun = createRun({
+      runId: 'tree-done',
+      title: 'Finished audit',
+      state: 'completed',
+      updatedAt: Date.now() - 5_000
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([runningRun, settledRun]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>(async ({ runId }) => ({
+          run: runId === 'tree-live' ? runningRun : settledRun,
+          events: [],
+          hasHistory: true
+        }))
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+
+    const tree = await screen.findByRole('tree', { name: 'Subagents' })
+    const items = within(tree).getAllByRole('treeitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveAttribute('data-active', 'true')
+    expect(items[1]).not.toHaveAttribute('data-active')
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-read-start',
+          runId: 'tree-live',
+          kind: 'tool_call',
+          toolCallId: 'tc-read-1',
+          toolName: 'Read',
+          message: undefined,
+          payload: { phase: 'start', step: 3, target: 'src/index.ts' }
+        })
+      })
+    })
+
+    expect(await within(items[0]).findByText('Reading src/index.ts')).toBeVisible()
+    expect(within(items[0]).getByTitle('Active time')).toBeVisible()
+    expect(items[0].querySelector('[data-slot="subagent-working-dots"]')).not.toBeNull()
+    expect(tree.querySelectorAll('svg[data-slot="spinner"]')).toHaveLength(0)
+  })
+
+  it('user inspects a worker transcript when persisted tool metadata and legacy bare tools exist, then rich traces expand without bogus 0L', async () => {
+    const user = userEvent.setup()
+    const run = createRun({
+      runId: 'rich-tools',
+      state: 'completed',
+      summary: 'Inspected files.'
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+          run,
+          events: [],
+          hasHistory: true,
+          transcript: [
+            {
+              kind: 'tool',
+              text: 'Bash',
+              toolCallId: 'tc-bash-1',
+              toolInput: { command: 'pnpm test:unit' },
+              toolOutput: 'All 12 unit tests passed.\n',
+              toolDetail: 'pnpm test:unit',
+              toolSummary: 'All 12 unit tests passed.',
+              durationMs: 420
+            },
+            {
+              kind: 'tool',
+              text: 'Read'
+            },
+            {
+              kind: 'text',
+              text: 'Inspected files.'
+            }
+          ]
+        })
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    const bashToggle = await chat.findByRole('button', { name: /pnpm test:unit/ })
+    expect(bashToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(bashToggle)
+    expect(bashToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await chat.findByText(/All 12 unit tests passed\./)).toBeVisible()
+
+    // Legacy bare Read tool renders without bogus 0L line count.
+    expect(chat.getByText('Read')).toBeVisible()
+    expect(chat.queryByText('0L')).not.toBeInTheDocument()
+  })
+
+  it('user watches a worker when a step checkpoint advances early, then tools stay visible and deduplicate', async () => {
+    let run = createRun({
+      runId: 'anti-flicker',
+      state: 'running',
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 6,
+        toolCallsUsed: 1,
+        maxToolCalls: 16,
+        inputTokensUsed: 1_200,
+        maxInputTokens: 48_000,
+        elapsedMs: 2_000,
+        timeoutMs: 120_000
+      }
+    })
+    const secondHydration = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['getRunDetail']>>>()
+    const getRunDetail = vi
+      .fn<AgentsAPI['getRunDetail']>()
+      .mockResolvedValueOnce({
+        run,
+        events: [],
+        transcript: [],
+        hasHistory: true
+      })
+      .mockImplementationOnce(() => secondHydration.promise)
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    await waitFor(() => expect(getRunDetail).toHaveBeenCalledTimes(1))
+
+    // Step 2 tool runs and finishes before the checkpoint upsert.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-step2-start',
+          runId: run.runId,
+          kind: 'tool_call',
+          toolCallId: 'tc-step-2',
+          toolName: 'Bash',
+          message: undefined,
+          payload: {
+            phase: 'start',
+            step: 2,
+            input: { command: 'echo hello' },
+            target: 'echo hello'
+          }
+        })
+      })
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-step2-end',
+          runId: run.runId,
+          kind: 'tool_call',
+          toolCallId: 'tc-step-2',
+          toolName: 'Bash',
+          message: undefined,
+          payload: {
+            phase: 'end',
+            step: 2,
+            input: { command: 'echo hello' },
+            target: 'echo hello',
+            summary: 'hello'
+          }
+        })
+      })
+    })
+    const activity = within(await chat.findByRole('region', { name: 'Agent activity' }))
+    expect(activity.getByText('echo hello')).toBeVisible()
+
+    // Checkpoint advances stepsUsed to 2 while getRunDetail is still in-flight.
+    run = {
+      ...run,
+      budget: { ...run.budget, stepsUsed: 2 },
+      updatedAt: 3_000
+    }
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+    })
+    await waitFor(() => expect(getRunDetail).toHaveBeenCalledTimes(2))
+    // Tool stays visible during the hydration gap instead of flickering away.
+    expect(activity.getByText('echo hello')).toBeVisible()
+
+    // Once getRunDetail returns the persisted transcript part, it deduplicates cleanly.
+    await act(async () => {
+      secondHydration.resolve({
+        run,
+        events: [],
+        transcript: [
+          {
+            kind: 'tool',
+            text: 'Bash',
+            toolCallId: 'tc-step-2',
+            toolInput: { command: 'echo hello' },
+            toolOutput: 'hello\n',
+            toolDetail: 'echo hello',
+            toolSummary: 'hello'
+          }
+        ],
+        hasHistory: true
+      })
+      await secondHydration.promise
+    })
+
+    const hydratedActivity = within(chat.getByTestId('agent-activity-event'))
+    expect(hydratedActivity.getAllByText('echo hello')).toHaveLength(1)
+    expect(chat.getAllByRole('button', { name: /Bash echo hello/ })).toHaveLength(1)
+  })
+
+  it('user watches tool stdout when a worker streams and settles, then output stays inside ToolTrace without flashing blank', async () => {
+    let run = createRun({
+      runId: 'tool-stream',
+      state: 'running',
+      updatedAt: 2_000
+    })
+    const settledHydration = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['getRunDetail']>>>()
+    const getRunDetail = vi
+      .fn<AgentsAPI['getRunDetail']>()
+      .mockResolvedValueOnce({
+        run,
+        events: [],
+        transcript: [],
+        hasHistory: true
+      })
+      .mockImplementationOnce(() => settledHydration.promise)
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail
+      }
+    })
+
+    const { container } = render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    await waitFor(() => expect(getRunDetail).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-bash-start',
+          runId: run.runId,
+          kind: 'tool_call',
+          toolCallId: 'tc-bash-stream',
+          toolName: 'Bash',
+          message: undefined,
+          timestamp: 2_100,
+          payload: { phase: 'start', step: 3, input: { command: 'pnpm test' } }
+        })
+      })
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: run.runId,
+        toolCallId: 'tc-bash-stream',
+        stream: 'stdout',
+        step: 3,
+        delta: 'PASS suite-1\n',
+        timestamp: 2_200
+      })
+    })
+
+    const activity = within(await chat.findByRole('region', { name: 'Agent activity' }))
+    expect(await activity.findByText('PASS suite-1')).toBeVisible()
+    // No orphaned bottom <pre> terminal dump outside ToolTrace when output is tool-scoped.
+    expect(container.querySelectorAll('pre.bg-code-body')).toHaveLength(0)
+
+    // Stream live report text, then settle before final getRunDetail returns.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: run.runId,
+        stream: 'text',
+        step: 3,
+        delta: 'Full streamed findings without flash.',
+        timestamp: 2_300
+      })
+    })
+    expect(await chat.findByText('Full streamed findings without flash.')).toBeVisible()
+
+    run = { ...run, state: 'completed', summary: undefined, updatedAt: 2_500 }
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+    })
+    // Settled deltas fallback stays visible until final transcript hydrates.
+    expect(chat.getByText('Full streamed findings without flash.')).toBeVisible()
+
+    await act(async () => {
+      settledHydration.resolve({
+        run,
+        events: [],
+        transcript: [{ kind: 'text', text: 'Full streamed findings without flash.' }],
+        hasHistory: true
+      })
+      await settledHydration.promise
+    })
+    expect(chat.getAllByText('Full streamed findings without flash.')).toHaveLength(1)
+  })
+
+  it('user watches a worker when preparing worktree, compacting context, and retrying occur, then phase-aware pending labels appear', async () => {
+    let run = createRun({
+      runId: 'phase-labels',
+      state: 'queued',
+      updatedAt: 2_000
+    })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>(async () => ({
+          run,
+          events: [],
+          transcript: [],
+          hasHistory: true
+        }))
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-worktree',
+          runId: run.runId,
+          kind: 'progress',
+          toolName: undefined,
+          message: undefined,
+          timestamp: 2_100,
+          payload: { phase: 'preparing_worktree' }
+        })
+      })
+    })
+    expect(await chat.findByText('Preparing isolated worktree')).toBeVisible()
+
+    run = { ...run, state: 'running', updatedAt: 2_200 }
+    act(() => {
+      applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-compact',
+          runId: run.runId,
+          kind: 'progress',
+          toolName: undefined,
+          message: undefined,
+          timestamp: 2_300,
+          payload: { phase: 'compacting' }
+        })
+      })
+    })
+    expect(await chat.findByText('Compacting context')).toBeVisible()
+
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId: 'session-1',
+        event: createEvent({
+          id: 'ev-retry',
+          runId: run.runId,
+          kind: 'progress',
+          toolName: undefined,
+          message: undefined,
+          timestamp: 2_400,
+          payload: { phase: 'retrying', attempt: 2, maxAttempts: 3, retryDelayMs: 1_500 }
+        })
+      })
+    })
+    expect(await chat.findByText('Retrying (2/3)')).toBeVisible()
+  })
+
+  it('user clicks Back in narrow Push Mode when returning from the inspector, then keyboard focus returns to the previously inspected tree item', async () => {
+    const user = userEvent.setup()
+    const firstRun = createRun({ runId: 'push-1', title: 'First worker', state: 'running' })
+    const secondRun = createRun({ runId: 'push-2', title: 'Second worker', state: 'completed' })
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([firstRun, secondRun]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>(async ({ runId }) => ({
+          run: runId === 'push-1' ? firstRun : secondRun,
+          events: [],
+          hasHistory: true
+        }))
+      }
+    })
+
+    render(<AgentsTab dockWidth={420} sessionId="session-1" />)
+    await user.click(await screen.findByRole('button', { name: /Second worker/ }))
+    await user.click(await screen.findByRole('button', { name: 'Back to agents list' }))
+
+    await waitFor(() => {
+      const returnedButton = screen.getByRole('button', { name: /Second worker/ })
+      expect(returnedButton).toHaveFocus()
+    })
+  })
 })
