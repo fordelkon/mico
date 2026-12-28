@@ -8,7 +8,7 @@ import * as React from 'react'
 import { useReadingPreference } from '../../settings/appearances/reading-preferences'
 import { SubagentShimmerText, SubagentWorkingDots } from '../subagent-status-glyph'
 import { CodeModeTrace, isCodeModeTool, useHasExemptCodeModeTool } from './tools/code-mode-trace'
-import { isSubagentCardTool } from './tools/subagent-trace-decoder'
+import { decodeSubagentTrace, isSubagentCardTool } from './tools/subagent-trace-decoder'
 import { ThinkingTrace } from './tools/thinking-trace'
 import {
   getToolActivityLabel,
@@ -27,16 +27,46 @@ type TimelineSegment =
   | { kind: 'reasoning-group'; parts: ReasoningUIPart[] }
   | { kind: 'single'; part: ToolActivityPart }
 
-const NON_FOLDABLE_TOOL_NAMES = new Set([
+const ALWAYS_NON_FOLDABLE_TOOL_NAMES = new Set([
   'DelegateResearch',
-  'DelegateTask',
-  'SpawnAgent',
-  'SendAgent',
-  'WaitAgents',
-  'StopAgent',
   'RecordTaskProgress',
   'ReadTaskProgress'
 ])
+
+const CLEAN_SETTLED_SUBAGENT_STATES = new Set(['completed', 'merged', 'aborted', 'discarded'])
+
+function isSubagentToolNonFoldable(part: ToolActivityPart, isLive: boolean): boolean {
+  if (!isSubagentCardTool(part.toolName)) return false
+  const rawOutput = 'output' in part ? part.output : undefined
+  const decoded = decodeSubagentTrace(part.toolName, part.input, rawOutput)
+
+  if (part.toolName === 'SendAgent' || part.toolName === 'StopAgent') {
+    return decoded.entries.some((entry) => Boolean(entry.error))
+  }
+
+  if (part.toolName === 'WaitAgents') {
+    if (decoded.timedOut) return true
+    return decoded.entries.some(
+      (entry) =>
+        Boolean(entry.error) ||
+        Boolean(entry.messages && entry.messages.length > 0) ||
+        (entry.state !== undefined && !CLEAN_SETTLED_SUBAGENT_STATES.has(entry.state))
+    )
+  }
+
+  // SpawnAgent / DelegateTask stay directly reachable when live, when any worker
+  // needs attention or failed, or when a user-facing saved report is attached.
+  if (isLive) return true
+  if (decoded.entries.length === 0) return true
+  return decoded.entries.some(
+    (entry) =>
+      Boolean(entry.summary) ||
+      Boolean(entry.error) ||
+      entry.status === 'launch_failed' ||
+      entry.status === 'running_in_background' ||
+      (entry.state !== undefined && !CLEAN_SETTLED_SUBAGENT_STATES.has(entry.state))
+  )
+}
 
 function isSubagentSegment(segment: TimelineSegment): boolean {
   return (
@@ -149,7 +179,10 @@ const AgentActivityTimeline = React.memo(function AgentActivityTimeline({
     else if (state === 'preparing' || state === 'executing' || state === 'streaming-output') {
       active.push(part)
     }
-    if (!hasNonFoldableTool && NON_FOLDABLE_TOOL_NAMES.has(part.toolName)) {
+    if (
+      !hasNonFoldableTool &&
+      (ALWAYS_NON_FOLDABLE_TOOL_NAMES.has(part.toolName) || isSubagentToolNonFoldable(part, isLive))
+    ) {
       hasNonFoldableTool = true
     }
   }

@@ -98,6 +98,12 @@ function ActiveSubagentPopoverRow({
   const headline = run.title?.trim() || run.task.trim() || run.workerId || run.runId
   const roleLabel = formatRoleLabel(run.role)
   const statusDetail = liveActivity.headline ?? fallbackHeadlineForState(run.state)
+  const tailPreview =
+    liveActivity.tailPreview &&
+    liveActivity.tailPreview !== headline &&
+    liveActivity.tailPreview !== statusDetail
+      ? liveActivity.tailPreview
+      : null
   const showQueuedWait =
     liveActivity.phase === 'preparing_worktree' || liveActivity.phase === 'stagger_wait'
   const canStop = isRunActive(run.state)
@@ -145,6 +151,14 @@ function ActiveSubagentPopoverRow({
             showQueuedWait={showQueuedWait}
           />
         </div>
+        {tailPreview ? (
+          <p
+            className="mt-0.5 truncate font-mono text-[11px] leading-[1.35] text-text-tertiary/90"
+            title={tailPreview}
+          >
+            {tailPreview}
+          </p>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-0.5 self-center">
         <Button

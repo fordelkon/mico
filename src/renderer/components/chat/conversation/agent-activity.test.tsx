@@ -1740,4 +1740,119 @@ describe('Tool row status words and failure disclosure', () => {
       'Waiting on 2 background agents'
     )
   })
+
+  it('user revisits a settled multi-step run when SendAgent, StopAgent, and WaitAgents succeed cleanly, then they fold cleanly', () => {
+    render(
+      <AgentActivityTimeline
+        id="fold-clean-subagent-ops"
+        isStreaming={false}
+        parts={[
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'bash-1',
+            toolName: 'Bash',
+            state: 'output-available',
+            input: { command: 'pnpm test' },
+            output: 'ok'
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'send-1',
+            toolName: 'SendAgent',
+            state: 'output-available',
+            input: { runId: 'run-1', message: 'Check edge case' },
+            output: { runId: 'run-1', delivery: 'steered', state: 'running' }
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'wait-1',
+            toolName: 'WaitAgents',
+            state: 'output-available',
+            input: { runIds: ['run-1'] },
+            output: { completed: [{ runId: 'run-1', state: 'completed' }] }
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'stop-1',
+            toolName: 'StopAgent',
+            state: 'output-available',
+            input: { runId: 'run-2' },
+            output: { runId: 'run-2', mode: 'abort', state: 'aborted' }
+          }
+        ]}
+      />
+    )
+
+    const summary = screen.getByRole('button', {
+      name: /Ran 1 command, Sent 1 subagent message, Waited 1 subagent wait, Stopped 1 subagent/
+    })
+    expect(summary).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Messaged')).toBeNull()
+
+    fireEvent.click(summary)
+    expect(summary).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Messaged')).toBeVisible()
+    expect(screen.getByText('Stopped')).toBeVisible()
+  })
+
+  it('user revisits a settled multi-step run when a SpawnAgent report or timed-out wait exists, then it stays unfolded', () => {
+    const commands = ['one', 'two', 'three'].map((command) => ({
+      type: 'dynamic-tool' as const,
+      toolName: 'Bash',
+      toolCallId: command,
+      input: { command },
+      state: 'output-available' as const,
+      output: 'ok'
+    }))
+
+    const { rerender } = render(
+      <AgentActivityTimeline
+        id="unfolded-spawn-report"
+        isStreaming={false}
+        parts={[
+          ...commands,
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'spawn-with-report',
+            toolName: 'SpawnAgent',
+            state: 'output-available',
+            input: { title: 'Audit auth' },
+            output: {
+              runs: [
+                {
+                  runId: 'run-report',
+                  role: 'explorer',
+                  state: 'completed',
+                  summary: 'Auth checks passed.'
+                }
+              ]
+            }
+          }
+        ]}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Report for Audit auth' })).toBeVisible()
+
+    rerender(
+      <AgentActivityTimeline
+        id="unfolded-wait-timeout"
+        isStreaming={false}
+        parts={[
+          ...commands,
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'wait-timed-out',
+            toolName: 'WaitAgents',
+            state: 'output-available',
+            input: { runIds: ['run-pending'] },
+            output: {
+              timedOut: true,
+              pending: [{ runId: 'run-pending', state: 'running' }]
+            }
+          }
+        ]}
+      />
+    )
+    expect(screen.getByText('Wait timed out · 1 still running')).toBeVisible()
+  })
 })

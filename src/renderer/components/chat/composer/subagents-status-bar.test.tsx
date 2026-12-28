@@ -104,6 +104,16 @@ describe('SubagentsStatusBar', () => {
         timestamp: now
       }
     })
+    applySubagentEvent({
+      type: 'subagent.delta',
+      sessionId: 'session-bar',
+      subagentRunId: runningRun.runId,
+      toolCallId: 'tc-1',
+      stream: 'stdout',
+      step: 2,
+      delta: 'checking routes\nUpdated router.ts cleanly\n',
+      timestamp: now + 50
+    })
 
     const { container } = render(
       <SubagentsStatusBar
@@ -123,6 +133,7 @@ describe('SubagentsStatusBar', () => {
     expect(within(list).getByText('Coder')).toBeVisible()
     expect(within(list).getByText('Update router')).toBeVisible()
     expect(within(list).getByText('Editing src/router.ts')).toBeVisible()
+    expect(within(list).getByText('Updated router.ts cleanly')).toBeVisible()
     expect(within(list).getByText(/1m \d+s/)).toBeVisible()
 
     // Open individual worker closes popover and calls onOpenAgent.
