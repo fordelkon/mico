@@ -90,6 +90,83 @@ describe('WorktreePool .worktreeinclude, non-mutating diff, manual merge/discard
     await pool.cleanupAll()
   })
 
+  it('user acquires a non-git worktree when .env and .worktreeinclude exist, then Tier-0 credentials stay excluded while local-cache fixtures copy', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-nongit-env-main-')
+    const outsideDir = await createTemporaryWorkspace('mico-wt-nongit-env-outside-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-nongit-env-pool-')
+
+    await mkdir(join(mainCwd, 'src'), { recursive: true })
+    await mkdir(join(mainCwd, 'local-cache'), { recursive: true })
+    await mkdir(join(mainCwd, '.claude'), { recursive: true })
+    await mkdir(join(mainCwd, 'secret-dir'), { recursive: true })
+
+    await writeFile(join(mainCwd, 'src', 'app.ts'), 'export const value = 1\n')
+    await writeFile(join(mainCwd, 'local-cache', 'fixture.json'), '{"multiplier":3}\n')
+    await writeFile(join(mainCwd, '.env'), 'SECRET_TOKEN=must-never-copy\n')
+    await writeFile(join(mainCwd, '.env.local'), 'LOCAL_SECRET=must-never-copy\n')
+    await writeFile(join(mainCwd, '.env.example'), 'PUBLIC_EXAMPLE=safe\n')
+    await writeFile(join(mainCwd, '.npmrc'), '//registry.npmjs.org/:_authToken=secret\n')
+    await writeFile(join(mainCwd, '.netrc'), 'machine example.com password secret\n')
+    await writeFile(join(mainCwd, '.claude', 'settings.json'), '{"token":"secret"}\n')
+    await writeFile(join(mainCwd, 'secret-dir', 'private.txt'), 'classified\n')
+
+    const outsideSecret = join(outsideDir, 'outside.txt')
+    await writeFile(outsideSecret, 'outside-secret\n')
+    await symlink(outsideSecret, join(mainCwd, 'local-cache', 'escape.json'))
+
+    await writeFile(
+      join(mainCwd, '.worktreeinclude'),
+      ['local-cache/**', '.env', '.env.local', '.npmrc', '.netrc'].join('\n')
+    )
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const lease = await pool.acquire('worker-nongit-env', {
+      ownedPaths: ['src/app.ts']
+    })
+
+    expect(lease.backend).toBe('copy')
+    // Non-secret fixture, safe .env template, and normal source file are copied.
+    expect(await readFile(join(lease.worktreePath, 'local-cache', 'fixture.json'), 'utf8')).toBe(
+      '{"multiplier":3}\n'
+    )
+    expect(await readFile(join(lease.worktreePath, '.env.example'), 'utf8')).toBe(
+      'PUBLIC_EXAMPLE=safe\n'
+    )
+    expect(await readFile(join(lease.worktreePath, 'src', 'app.ts'), 'utf8')).toBe(
+      'export const value = 1\n'
+    )
+
+    // Tier-0 credentials, Tier-0 directories, and external symlinks are never copied into non-git worktrees.
+    expect(await pathExists(join(lease.worktreePath, '.env'))).toBe(false)
+    expect(await pathExists(join(lease.worktreePath, '.env.local'))).toBe(false)
+    expect(await pathExists(join(lease.worktreePath, '.npmrc'))).toBe(false)
+    expect(await pathExists(join(lease.worktreePath, '.netrc'))).toBe(false)
+    expect(await pathExists(join(lease.worktreePath, '.claude', 'settings.json'))).toBe(false)
+    expect(await pathExists(join(lease.worktreePath, 'local-cache', 'escape.json'))).toBe(false)
+    expect(lease.baseFileHashes.has('.env')).toBe(false)
+
+    // Merging an authorized edit back to mainCwd succeeds without deleting mainCwd/.env.
+    await writeFile(join(lease.worktreePath, 'src', 'app.ts'), 'export const value = 3\n')
+    const merged = await pool.merge('worker-nongit-env')
+    expect(merged.committed).toBe(true)
+    expect(await readFile(join(mainCwd, 'src', 'app.ts'), 'utf8')).toBe('export const value = 3\n')
+    expect(await readFile(join(mainCwd, '.env'), 'utf8')).toBe('SECRET_TOKEN=must-never-copy\n')
+
+    // Restricted non-git copy (with deniedReadPaths) also excludes both denied paths and .env.
+    const restrictedLease = await pool.acquire('worker-nongit-restricted', {
+      deniedReadPaths: ['secret-dir']
+    })
+    expect(await pathExists(join(restrictedLease.worktreePath, '.env'))).toBe(false)
+    expect(await pathExists(join(restrictedLease.worktreePath, 'secret-dir', 'private.txt'))).toBe(
+      false
+    )
+    expect(
+      await readFile(join(restrictedLease.worktreePath, 'local-cache', 'fixture.json'), 'utf8')
+    ).toBe('{"multiplier":3}\n')
+
+    await pool.cleanupAll()
+  })
+
   it('user inspects worktree diff and manually merges or discards when manual mode is on, then mainCwd mutates only on merge', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-wt-manual-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-wt-manual-pool-')

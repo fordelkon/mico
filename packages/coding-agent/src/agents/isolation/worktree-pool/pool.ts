@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import {
+  isSensitiveCredentialPath,
+  prepareWorkspaceReadDenials
+} from '../../../workspace/fs/path-policy'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
-import { prepareWorkspaceReadDenials } from '../../../workspace/fs/path-policy'
 import type { FileLeaseRegistry } from '../file-leases'
 import { executePatchTransaction } from '../patch-transaction/transaction'
 import type {
@@ -21,11 +24,11 @@ import {
 import {
   DEFAULT_MAX_ACTIVE_WORKTREES,
   META_FILE_SUFFIX,
-  WorktreeMetadataSchema,
   type WorktreeAcquireOptions,
   type WorktreeLease,
   type WorktreeMergeOptions,
   type WorktreeMetadata,
+  WorktreeMetadataSchema,
   type WorktreePoolOptions,
   type WorktreePruneReport
 } from './types'
@@ -108,11 +111,12 @@ async function syncDirtyFilesIntoWorktree(
 
   for (const relPath of syncPaths) {
     const srcPath = join(repoRoot, relPath)
+    if (isSensitiveCredentialPath(srcPath)) continue
     const destPath = join(worktreeRoot, relPath)
     try {
       const info = await lstat(srcPath)
       if (info.isDirectory()) {
-        await copyWorkspaceTree(srcPath, destPath)
+        await copyWorkspaceTree(srcPath, destPath, { excludeTier0: true })
       } else {
         await copyWorkspaceEntry(srcPath, destPath)
       }
@@ -273,7 +277,8 @@ class WorktreePool {
       }
       await copyWorkspaceTree(this.#mainCwd, worktreeRoot, {
         excludes: restrictions.excludes,
-        includedFiles
+        includedFiles,
+        excludeTier0: true
       })
     } else if (gitInfo !== null) {
       try {
@@ -294,14 +299,14 @@ class WorktreePool {
       } catch {
         // Fall back transparently to an isolated directory copy if git worktree creation fails.
         await rm(worktreeRoot, { recursive: true, force: true }).catch(() => {})
-        await copyWorkspaceTree(this.#mainCwd, worktreeRoot)
+        await copyWorkspaceTree(this.#mainCwd, worktreeRoot, { excludeTier0: true })
         backend = 'copy'
         repoRoot = null
         headSha = null
         worktreePath = worktreeRoot
       }
     } else {
-      await copyWorkspaceTree(this.#mainCwd, worktreeRoot)
+      await copyWorkspaceTree(this.#mainCwd, worktreeRoot, { excludeTier0: true })
     }
 
     const includeResult = await applyWorktreeInclude({

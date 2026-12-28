@@ -348,20 +348,92 @@ const SpawnAgentSpecSchema = z.strictObject({
 
 // Interactive models describe assignments. The host owns scheduling and budgets.
 const ManagedSpawnAgentSpecSchema = SpawnAgentSpecSchema.omit({ maxSteps: true, timeoutMs: true })
-const ManagedSpawnAgentDeclarationSchema = ManagedSpawnAgentSpecSchema.extend({
-  task: workerTask.optional().describe('Assignment for one worker. Omit when using agents.'),
-  agents: z
-    .array(ManagedSpawnAgentSpecSchema)
-    .min(1)
-    .max(8)
-    .optional()
-    .describe(
-      'Put each task and its options inside agents. Only detached, sandboxMode and approvalMode apply across a batch.'
-    ),
-  detached: z
-    .boolean()
-    .optional()
-    .describe('Use only when the user explicitly requests a reply before completion.')
+
+type SpawnAgentDeclarationOptions = {
+  readonly foregroundOnly?: boolean
+  readonly managedDelegation?: boolean
+  readonly writableWorkers?: boolean
+  readonly includePremises?: boolean
+}
+
+/**
+ * Builds a capability-pruned provider declaration schema for `SpawnAgent`.
+ * Advertises a lean `{ agents: [...] }` shape (eliminating root-vs-agents field
+ * duplication and avoiding JSON Schema `$ref`/`$defs`) while keeping server-side
+ * `SpawnAgentInputSchema` backward-compatible with both `{ task, ... }` and `{ agents: [...] }`.
+ */
+function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions = {}): z.ZodObject {
+  const foregroundOnly = options.foregroundOnly === true
+  const managedDelegation = options.managedDelegation === true
+  const writableWorkers = options.writableWorkers === true
+  const includePremises = options.includePremises === true
+
+  let assignmentSchema: z.ZodObject = z.strictObject({
+    task: workerTask,
+    role: SubagentRoleIdSchema.optional().describe('Worker role. Defaults to explorer.'),
+    title: z.string().trim().min(1).max(160).optional(),
+    contextMode: SubagentContextModeSchema.optional(),
+    outputFormat: SubagentOutputFormatSchema.optional()
+  })
+
+  if (includePremises) {
+    assignmentSchema = assignmentSchema.extend({
+      premises: z.array(SubagentPremiseSchema).max(16).optional()
+    })
+  }
+
+  if (writableWorkers) {
+    assignmentSchema = assignmentSchema.extend({
+      ownedPaths: z
+        .array(SubagentOwnedPathSchema)
+        .min(1)
+        .max(MAX_OWNED_PATHS)
+        .optional()
+        .describe('Disjoint workspace-relative paths required for a writable worker.'),
+      verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
+      isolationMode: SubagentIsolationModeSchema.optional(),
+      mergePolicy: SubagentMergeModeSchema.optional()
+    })
+  }
+
+  if (!managedDelegation) {
+    assignmentSchema = assignmentSchema.extend({
+      maxSteps: workerSteps.optional(),
+      timeoutMs: workerTimeoutMs.optional()
+    })
+  }
+
+  let declarationSchema: z.ZodObject = z.strictObject({
+    agents: z.array(assignmentSchema).min(1).max(8).describe('One or more worker assignments.')
+  })
+
+  if (!foregroundOnly) {
+    if (!managedDelegation) {
+      declarationSchema = declarationSchema.extend({
+        background: z.boolean().optional().describe('Run in background and return runIds.')
+      })
+    }
+    declarationSchema = declarationSchema.extend({
+      detached: z
+        .boolean()
+        .optional()
+        .describe('Return before completion only when explicitly requested.')
+    })
+  }
+
+  if (writableWorkers || !foregroundOnly) {
+    declarationSchema = declarationSchema.extend({
+      sandboxMode: SandboxModeSchema.optional(),
+      approvalMode: ApprovalModeSchema.optional()
+    })
+  }
+
+  return declarationSchema
+}
+
+const ManagedSpawnAgentDeclarationSchema = buildSpawnAgentDeclarationSchema({
+  managedDelegation: true,
+  writableWorkers: true
 })
 
 const SpawnAgentInputSchema = z
@@ -455,6 +527,10 @@ const ManagedWaitAgentsInputSchema = z.strictObject({
   mode: waitMode
 })
 const ManagedSendAgentInputSchema = SendAgentInputSchema.omit({ timeoutMs: true })
+const ForegroundSendAgentDeclarationSchema = SendAgentInputSchema.pick({
+  runId: true,
+  message: true
+})
 
 const StopAgentInputSchema = z.strictObject({
   runId: SubagentRunIdSchema,
@@ -505,14 +581,17 @@ function parseDelegateTaskResult(content: string): DelegateTaskResult | undefine
 
 export {
   BuiltInSubagentRoleSchema,
+  buildSpawnAgentDeclarationSchema,
   DelegateTaskInputSchema,
   DelegateTaskResultSchema,
+  ForegroundSendAgentDeclarationSchema,
+  ManagedSendAgentInputSchema,
   ManagedSpawnAgentDeclarationSchema,
   ManagedSpawnAgentSpecSchema,
-  ManagedSendAgentInputSchema,
   ManagedWaitAgentsInputSchema,
   parseDelegateTaskResult,
   SendAgentInputSchema,
+  type SpawnAgentDeclarationOptions,
   SpawnAgentInputSchema,
   SpawnAgentSpecSchema,
   StopAgentInputSchema,

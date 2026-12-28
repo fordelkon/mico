@@ -1,6 +1,7 @@
 import type { JsonObject } from '@mico/ai-providers'
 import {
-  ManagedSpawnAgentDeclarationSchema,
+  buildSpawnAgentDeclarationSchema,
+  ForegroundSendAgentDeclarationSchema,
   ManagedSendAgentInputSchema,
   ManagedWaitAgentsInputSchema,
   SendAgentInputSchema,
@@ -20,9 +21,9 @@ import type {
 import {
   defineAgentTool,
   emitToolOutputDelta,
+  type RegisteredAgentTool,
   registerTool,
-  toProviderInputSchema,
-  type RegisteredAgentTool
+  toProviderInputSchema
 } from '../../tools/contract'
 import {
   prepareSendArguments,
@@ -36,9 +37,14 @@ const StopAgentToolInputSchema = StopAgentInputSchema.extend({
     .enum(['wrap_up', 'abort'])
     .optional()
     .describe(
-      "Stop behavior: 'abort' (default) terminates immediately; 'wrap_up' triggers one final tool-free synthesis turn before settling as partial_budget."
+      "Stop mode: 'abort' (default) stops immediately; 'wrap_up' runs one tool-free synthesis turn."
     )
 })
+
+type SubagentToolDeclarationOptions = {
+  readonly writableWorkers?: boolean
+  readonly includePremises?: boolean
+}
 
 function serializeWorktreeStatus(
   worktree: NonNullable<SubagentSpawnEntryResult['worktree']>
@@ -172,21 +178,26 @@ function serializeStopResult(result: SubagentStopResult): JsonObject {
 function createSpawnAgentTool(
   orchestrator: AgentOrchestrationPort,
   foregroundOnly = false,
-  managedDelegation = false
+  managedDelegation = false,
+  writableWorkers = !foregroundOnly
 ) {
+  const descriptionParts = [
+    foregroundOnly
+      ? 'Run one or a parallel batch of foreground workers via agents: [{ role, task, ... }]. Retry only unstarted indices in launchErrors.'
+      : managedDelegation
+        ? 'Spawn one or a parallel batch of subagents via agents: [{ role, task, ... }]. Track pending runs by runs[].runId and retry only unstarted indices in launchErrors.'
+        : 'Spawn one or a parallel batch of subagents via agents: [{ role, task, ... }]. Set background:true for concurrent runs, track runs[].runId, and retry only unstarted indices in launchErrors.'
+  ]
+  if (writableWorkers) {
+    descriptionParts.push(
+      'Writable coder workers require disjoint ownedPaths, automatically run in isolated worktrees (even in non-git workspaces), apply .worktreeinclude while excluding .env, and auto-merge or roll back on verifyCommand failure.'
+    )
+  }
   return defineAgentTool({
     name: 'SpawnAgent',
-    description: [
-      'Provide exactly one of {"task":"Inspect the parser"} or {"agents":[{"role":"explorer","task":"Trace input"},{"role":"planner","task":"Plan tests"}]}. Use available roles. Give each writable worker disjoint ownedPaths in its own assignment.',
-      foregroundOnly
-        ? 'All workers run in the foreground. Background requests are treated as foreground.'
-        : managedDelegation
-          ? 'Mico schedules workers and applies the user’s limits. Track pending work by runs[].runId. Use detached:true only for an explicit request to return before completion.'
-          : 'Use background:true to work alongside workers. A worker message can return the batch early. Track pending work by runs[].runId. Use detached:true only for an explicit request to return before completion.',
-      'On partial launch, launchErrors identifies unstarted assignments by zero-based index. Retry only those assignments.'
-    ].join(' '),
+    description: descriptionParts.join(' '),
     promptSnippet: foregroundOnly
-      ? 'Run one or more foreground workers and return their reports.'
+      ? 'Run one or a parallel batch of foreground workers.'
       : 'Spawn one or a parallel batch of specialized subagents.',
     inputSchema: SpawnAgentInputSchema,
     prepareArguments: (input) => prepareSpawnArguments(input, managedDelegation),
@@ -221,12 +232,19 @@ function createSpawnAgentTool(
   })
 }
 
-function createSendAgentTool(orchestrator: AgentOrchestrationPort, managed = false) {
+function createSendAgentTool(
+  orchestrator: AgentOrchestrationPort,
+  managed = false,
+  foregroundOnly = false
+) {
   return defineAgentTool({
     name: 'SendAgent',
-    description:
-      'Steer a live subagent or resume a settled subagent with persisted history. To answer a question, set replyTo to its messageId and wait:false to continue without blocking. Changes in a ready_for_merge worktree remain isolated and require manual review. Resume these changes only while the original worktree is available.',
-    promptSnippet: 'Steer a live subagent mid-run or resume a settled subagent with full history.',
+    description: foregroundOnly
+      ? 'Resume a settled subagent by runId with its persisted history.'
+      : 'Steer a live subagent or resume a settled one by runId (set replyTo for worker questions, wait:false to continue without blocking). Ready-for-merge worktrees stay isolated until reviewed.',
+    promptSnippet: foregroundOnly
+      ? 'Resume a settled subagent with persisted history.'
+      : 'Steer a live subagent or resume a settled subagent with persisted history.',
     inputSchema: managed ? ManagedSendAgentInputSchema : SendAgentInputSchema,
     prepareArguments(raw) {
       const input = prepareSendArguments(raw)
@@ -238,7 +256,7 @@ function createSendAgentTool(orchestrator: AgentOrchestrationPort, managed = fal
     async execute(input, context) {
       context.signal.throwIfAborted()
       const result = await orchestrator.send(input, {
-        receiveMessages: true,
+        receiveMessages: !foregroundOnly,
         parentToolCallId: context.toolCallId,
         signal: context.signal
       })
@@ -255,9 +273,9 @@ function createWaitAgentsTool(orchestrator: AgentOrchestrationPort, managed = fa
   return defineAgentTool({
     name: 'WaitAgents',
     description: managed
-      ? 'Wait for the next message or completion in this turn with {}. Optionally select runIds and mode. Answer pending questions before waiting again.'
-      : 'Pass runIds from runs[].runId. Wait for completion or a worker message. Omit timeoutMs to wait on events. Check messages, reply via SendAgent if needed, then wait only on pending IDs. A wait timeout leaves workers running.',
-    promptSnippet: 'Await completion of one or more background subagents.',
+      ? 'Wait for the next worker message or completion (call with {} or filter by runIds/mode). Answer pending questions before waiting again.'
+      : 'Wait for background runs[].runId to complete or message; omit timeoutMs to avoid polling. Timeouts leave workers running.',
+    promptSnippet: 'Await completion of background subagents.',
     inputSchema: managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema,
     prepareArguments(raw) {
       const input = prepareWaitArguments(raw)
@@ -292,7 +310,7 @@ function createStopAgentTool(orchestrator: AgentOrchestrationPort) {
   return defineAgentTool({
     name: 'StopAgent',
     description:
-      "Stop a running subagent immediately (mode: 'abort', default) or gracefully trigger one final tool-free wrap-up synthesis turn (mode: 'wrap_up'), optionally discarding its manual-merge worktree.",
+      "Stop a running subagent immediately (mode:'abort', default) or trigger one tool-free synthesis turn (mode:'wrap_up'), optionally discarding its manual-merge worktree.",
     promptSnippet: 'Stop or gracefully wrap up a running subagent.',
     inputSchema: StopAgentToolInputSchema,
     prepareArguments: prepareStopArguments,
@@ -316,31 +334,51 @@ function createStopAgentTool(orchestrator: AgentOrchestrationPort) {
 function createSubagentTools(
   orchestrator: AgentOrchestrationPort,
   foregroundOnly = false,
-  managedDelegation = false
+  managedDelegation = false,
+  options: SubagentToolDeclarationOptions = {}
 ): RegisteredAgentTool[] {
-  const spawn = registerTool(createSpawnAgentTool(orchestrator, foregroundOnly, managedDelegation))
-  if (managedDelegation) {
-    // Advertise only current fields. Cached requests still go through strict
-    // validation after normalization, including permission and path checks.
-    spawn.definition = {
-      ...spawn.definition,
-      inputSchema: toProviderInputSchema(ManagedSpawnAgentDeclarationSchema)
+  const writableWorkers = options.writableWorkers ?? !foregroundOnly
+  const includePremises = options.includePremises ?? false
+  const spawn = registerTool(
+    createSpawnAgentTool(orchestrator, foregroundOnly, managedDelegation, writableWorkers)
+  )
+  // Advertise a capability-pruned provider schema without root-vs-agents duplication.
+  // Runtime validation still uses SpawnAgentInputSchema after argument normalization,
+  // preserving compatibility with flat `{ task, ... }` calls and cached requests.
+  spawn.definition = {
+    ...spawn.definition,
+    inputSchema: toProviderInputSchema(
+      buildSpawnAgentDeclarationSchema({
+        foregroundOnly,
+        managedDelegation,
+        writableWorkers,
+        includePremises
+      })
+    )
+  }
+  const send = registerTool(createSendAgentTool(orchestrator, managedDelegation, foregroundOnly))
+  if (foregroundOnly) {
+    send.definition = {
+      ...send.definition,
+      inputSchema: toProviderInputSchema(ForegroundSendAgentDeclarationSchema)
     }
+    return [spawn, send]
   }
   return [
     spawn,
-    registerTool(createSendAgentTool(orchestrator, managedDelegation)),
+    send,
     registerTool(createWaitAgentsTool(orchestrator, managedDelegation)),
     registerTool(createStopAgentTool(orchestrator))
   ]
 }
 
 export {
-  StopAgentToolInputSchema,
   createSendAgentTool,
   createSpawnAgentTool,
   createStopAgentTool,
   createSubagentTools,
   createWaitAgentsTool,
+  StopAgentToolInputSchema,
+  type SubagentToolDeclarationOptions,
   subagentSettlementKey
 }

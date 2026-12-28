@@ -1,11 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  providerFinish,
   type ChatProvider,
   type ChatProviderStreamInput,
   type JsonObject,
-  type ProviderStreamPart
+  type ProviderStreamPart,
+  providerFinish
 } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import {
@@ -14,8 +14,8 @@ import {
   type SubagentProfile,
   type SubagentStreamEvent
 } from '@mico/protocol'
-import * as z from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 import { TurnObservations } from '../../context/observations'
 import { createSessionTurnState, ensureSubagentTreeState } from '../../runtime/session-runtime'
 import { createBashTool } from '../../tools/bash-tool'
@@ -1713,6 +1713,88 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const recovered = runStore.recoverInterrupted('sess-tools', 2_000)
     expect(recovered.map((r) => r.runId)).toEqual(['run-crashed'])
     expect(recovered[0]?.state).toBe('aborted')
+  })
+
+  it('user enables foregroundOnly when registering subagent tools, then dead tools and unused fields are pruned', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-pruned-tools-')
+    const { registry } = buildParentRegistry(cwd)
+    const provider = makeProvider(async () =>
+      streamParts(textChunk('Pruned tool response ok.'), finishPart('stop'))
+    )
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'sess-pruned-tools',
+      provider,
+      parentRegistry: registry,
+      foregroundOnly: true
+    })
+
+    const fullTools = createSubagentTools(coordinator, false, false, { writableWorkers: true })
+    const readOnlyFullTools = createSubagentTools(coordinator, false, false, {
+      writableWorkers: false
+    })
+    const foregroundTools = createSubagentTools(coordinator, true, false)
+
+    expect(fullTools.map((tool) => tool.definition.name)).toEqual([
+      'SpawnAgent',
+      'SendAgent',
+      'WaitAgents',
+      'StopAgent'
+    ])
+    expect(foregroundTools.map((tool) => tool.definition.name)).toEqual(['SpawnAgent', 'SendAgent'])
+
+    const fullSerialized = JSON.stringify(fullTools.map((tool) => tool.definition))
+    const readOnlySerialized = JSON.stringify(readOnlyFullTools.map((tool) => tool.definition))
+    const foregroundSerialized = JSON.stringify(foregroundTools.map((tool) => tool.definition))
+
+    // Zero $ref/$defs in any provider schema.
+    for (const serialized of [fullSerialized, readOnlySerialized, foregroundSerialized]) {
+      expect(serialized).not.toContain('$ref')
+      expect(serialized).not.toContain('$defs')
+    }
+
+    // Writable mode advertises worktree/non-git/.worktreeinclude/.env/verifyCommand behavior and writable fields.
+    const fullSpawn = fullTools[0].definition
+    expect(fullSpawn.description).toContain('isolated worktrees')
+    expect(fullSpawn.description).toContain('non-git')
+    expect(fullSpawn.description).toContain('.worktreeinclude')
+    expect(fullSpawn.description).toContain('.env')
+    expect(fullSpawn.description).toContain('verifyCommand')
+    const fullSpawnSchemaText = JSON.stringify(fullSpawn.inputSchema)
+    expect(fullSpawnSchemaText).toContain('"ownedPaths"')
+    expect(fullSpawnSchemaText).toContain('"verifyCommand"')
+    expect(fullSpawnSchemaText).toContain('"isolationMode"')
+    expect(fullSpawnSchemaText).toContain('"mergePolicy"')
+    expect(fullSpawnSchemaText).not.toContain('"premises"')
+
+    // Read-only full mode strips writable fields and writable description prose.
+    const readOnlySpawn = readOnlyFullTools[0].definition
+    expect(readOnlySpawn.description).not.toContain('ownedPaths')
+    expect(JSON.stringify(readOnlySpawn.inputSchema)).not.toMatch(
+      /"(ownedPaths|verifyCommand|isolationMode|mergePolicy|premises)"/
+    )
+
+    // foregroundOnly omits WaitAgents/StopAgent and strips background + writable + premises fields.
+    const fgSpawnSchemaText = JSON.stringify(foregroundTools[0].definition.inputSchema)
+    const fgSendSchemaText = JSON.stringify(foregroundTools[1].definition.inputSchema)
+    expect(fgSpawnSchemaText).not.toMatch(
+      /"(background|detached|ownedPaths|verifyCommand|isolationMode|mergePolicy|premises)"/
+    )
+    expect(fgSendSchemaText).not.toMatch(/"(replyTo|wait|timeoutMs)"/)
+    // Quantitatively verify substantial static prefix reduction (>55% smaller than pruned full mode).
+    expect(foregroundSerialized.length).toBeLessThan(fullSerialized.length * 0.45)
+
+    // Backward-compatibility: flat `{ task }` calls still validate and execute via SpawnAgentInputSchema.
+    const fgRegistry = new ToolRegistry(cwd, foregroundTools)
+    const flatExec = await fgRegistry.execute(
+      {
+        toolCallId: 'call-flat',
+        toolName: 'SpawnAgent',
+        input: { role: 'explorer', task: 'Verify flat input backward compatibility' }
+      },
+      new AbortController().signal
+    )
+    expect(flatExec.result.isError).toBe(false)
+    expect(flatExec.result.output).toContain('Pruned tool response ok.')
   })
 
   it.each([

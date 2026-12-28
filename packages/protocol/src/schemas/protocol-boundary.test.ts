@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import type * as z from 'zod'
+import * as z from 'zod'
 import {
   type AgentHostCommand,
   type AgentHostEvent,
@@ -78,6 +78,7 @@ import {
   AgentHostEventSchema,
   ApprovalGrantRequestSchema,
   ApprovalGrantSchema,
+  buildSpawnAgentDeclarationSchema,
   ChatMessageSchema,
   ChatToolTracePartSchema,
   CodeModeExecutionEventSchema,
@@ -88,6 +89,8 @@ import {
   ContextProjectionSnapshotSchema,
   DelegateTaskInputSchema,
   DelegateTaskResultSchema,
+  ForegroundSendAgentDeclarationSchema,
+  ManagedSpawnAgentDeclarationSchema,
   McpCallInputSchema,
   McpCallResultSchema,
   McpErrorEnvelopeSchema,
@@ -459,6 +462,91 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
       expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(false)
       expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(false)
     }
+  })
+
+  it('user builds capability-pruned SpawnAgent declaration schemas when configuring subagents, then unused fields and $ref/$defs are stripped', () => {
+    const fullRuntimeText = JSON.stringify(z.toJSONSchema(SpawnAgentInputSchema, { io: 'input' }))
+
+    const fgReadOnlySchema = buildSpawnAgentDeclarationSchema({
+      foregroundOnly: true,
+      writableWorkers: false
+    })
+    const fgReadOnlyJson = z.toJSONSchema(fgReadOnlySchema, { io: 'input' })
+    const fgReadOnlyText = JSON.stringify(fgReadOnlyJson)
+    expect(fgReadOnlyText).not.toContain('$ref')
+    expect(fgReadOnlyText).not.toContain('$defs')
+    expect(fgReadOnlyText).not.toMatch(
+      /"(background|detached|isolationMode|mergePolicy|ownedPaths|verifyCommand|premises|sandboxMode|approvalMode)"/
+    )
+    expect(fgReadOnlyJson).toMatchObject({
+      type: 'object',
+      required: ['agents'],
+      properties: {
+        agents: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['task'],
+            properties: {
+              task: { type: 'string' },
+              role: { type: 'string' }
+            }
+          }
+        }
+      }
+    })
+    // Eliminates root-vs-agents duplication and unavailable options (>75% smaller than full input schema).
+    expect(fgReadOnlyText.length).toBeLessThan(fullRuntimeText.length * 0.25)
+
+    const fullWritableSchema = buildSpawnAgentDeclarationSchema({
+      foregroundOnly: false,
+      managedDelegation: false,
+      writableWorkers: true,
+      includePremises: false
+    })
+    const fullWritableText = JSON.stringify(z.toJSONSchema(fullWritableSchema, { io: 'input' }))
+    expect(fullWritableText).not.toContain('$ref')
+    expect(fullWritableText).not.toContain('$defs')
+    for (const field of [
+      'agents',
+      'background',
+      'detached',
+      'ownedPaths',
+      'verifyCommand',
+      'isolationMode',
+      'mergePolicy',
+      'maxSteps',
+      'timeoutMs',
+      'sandboxMode',
+      'approvalMode'
+    ]) {
+      expect(fullWritableText).toContain(`"${field}"`)
+    }
+    expect(fullWritableText).not.toContain('"premises"')
+    expect(fullWritableText.length).toBeLessThan(fullRuntimeText.length * 0.5)
+
+    const withPremisesText = JSON.stringify(
+      z.toJSONSchema(buildSpawnAgentDeclarationSchema({ includePremises: true }), { io: 'input' })
+    )
+    expect(withPremisesText).not.toContain('$ref')
+    expect(withPremisesText).not.toContain('$defs')
+    expect(withPremisesText).toContain('"premises"')
+
+    const managedText = JSON.stringify(
+      z.toJSONSchema(ManagedSpawnAgentDeclarationSchema, { io: 'input' })
+    )
+    expect(managedText).not.toContain('$ref')
+    expect(managedText).not.toContain('$defs')
+    expect(managedText).toContain('"detached"')
+    expect(managedText).toContain('"ownedPaths"')
+    expect(managedText).not.toMatch(/"(maxSteps|timeoutMs|background|premises)"/)
+
+    const fgSendText = JSON.stringify(
+      z.toJSONSchema(ForegroundSendAgentDeclarationSchema, { io: 'input' })
+    )
+    expect(fgSendText).toContain('"runId"')
+    expect(fgSendText).toContain('"message"')
+    expect(fgSendText).not.toMatch(/"(replyTo|wait|timeoutMs)"/)
   })
 
   it('user imports pure types from root and schemas from subpath when compiling, then inferred schema types match exactly', () => {

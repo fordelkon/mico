@@ -11,7 +11,11 @@ import {
   rm,
   symlink
 } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  isSensitiveCredentialPath,
+  isTier0ProtectedRelativePath
+} from '../../../workspace/fs/path-policy'
 import { CHECKPOINT_IGNORED_DIRS } from '../../../workspace/snapshot'
 
 function sanitizeSegment(raw: string): string {
@@ -41,11 +45,34 @@ async function hashEntry(fullPath: string): Promise<string | null> {
   }
 }
 
+function isWorktreeSnapshotExcludedPath(fullPath: string, relPath: string): boolean {
+  if (isSensitiveCredentialPath(fullPath)) return true
+  return Boolean(relPath && !relPath.startsWith('..') && isTier0ProtectedRelativePath(relPath))
+}
+
+function isOutsideCanonicalRoot(canonicalRoot: string, canonicalTarget: string): boolean {
+  const rel = relative(canonicalRoot, canonicalTarget)
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+interface WalkWorkspaceOptions {
+  readonly excludes?: (path: string, relPath: string) => boolean
+  readonly canonicalRootDir?: string
+  readonly blockExternalSymlinks?: boolean
+}
+
+interface CopyWorkspaceTreeFilter {
+  readonly excludes?: (path: string) => boolean
+  readonly includedFiles?: ReadonlySet<string>
+  /** Excludes Tier-0 protected paths, sensitive credentials (.env, .npmrc, .netrc, etc.), and external symlinks. Defaults to true. */
+  readonly excludeTier0?: boolean
+}
+
 async function walkWorkspaceFiles(
   rootDir: string,
   currentDir: string,
   out: string[],
-  excludes?: (path: string) => boolean
+  options?: WalkWorkspaceOptions
 ): Promise<void> {
   let entries
   try {
@@ -54,18 +81,27 @@ async function walkWorkspaceFiles(
     return
   }
   entries.sort((left, right) => left.name.localeCompare(right.name))
+  const excludes = options?.excludes
+  const canonicalRoot = options?.canonicalRootDir ?? rootDir
+  const blockExternalSymlinks = options?.blockExternalSymlinks === true
   for (const entry of entries) {
     if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
     const fullPath = join(currentDir, entry.name)
-    if (excludes?.(fullPath)) continue
-    if (excludes && entry.isSymbolicLink()) {
+    const relPath = relative(rootDir, fullPath).replaceAll('\\', '/')
+    if (excludes?.(fullPath, relPath)) continue
+    if ((excludes || blockExternalSymlinks) && entry.isSymbolicLink()) {
       const canonical = await realpath(fullPath).catch(() => null)
-      if (!canonical || excludes(canonical)) continue
+      if (!canonical) continue
+      if (blockExternalSymlinks && isOutsideCanonicalRoot(canonicalRoot, canonical)) continue
+      if (excludes) {
+        const canonicalRel = relative(canonicalRoot, canonical).replaceAll('\\', '/')
+        if (excludes(canonical, canonicalRel)) continue
+      }
     }
     if (entry.isSymbolicLink() || entry.isFile()) {
-      out.push(relative(rootDir, fullPath).replaceAll('\\', '/'))
+      out.push(relPath)
     } else if (entry.isDirectory()) {
-      await walkWorkspaceFiles(rootDir, fullPath, out, excludes)
+      await walkWorkspaceFiles(rootDir, fullPath, out, options)
     }
   }
 }
@@ -127,11 +163,26 @@ async function copyWorkspaceEntry(src: string, dest: string): Promise<void> {
 async function copyWorkspaceTree(
   srcRoot: string,
   destRoot: string,
-  filter?: { excludes: (path: string) => boolean; includedFiles?: ReadonlySet<string> }
+  filter?: CopyWorkspaceTreeFilter
 ): Promise<void> {
   await mkdir(destRoot, { recursive: true })
+  const excludeTier0 = filter?.excludeTier0 !== false
+  const userExcludes = filter?.excludes
+  const combinedExcludes =
+    excludeTier0 || userExcludes
+      ? (fullPath: string, relPath: string): boolean =>
+          Boolean(
+            userExcludes?.(fullPath) ||
+              (excludeTier0 && isWorktreeSnapshotExcludedPath(fullPath, relPath))
+          )
+      : undefined
+  const canonicalRootDir = await realpath(srcRoot).catch(() => resolve(srcRoot))
   const files: string[] = []
-  await walkWorkspaceFiles(srcRoot, srcRoot, files, filter?.excludes)
+  await walkWorkspaceFiles(srcRoot, srcRoot, files, {
+    excludes: combinedExcludes,
+    canonicalRootDir,
+    blockExternalSymlinks: excludeTier0
+  })
   for (const relPath of files) {
     if (filter?.includedFiles && !filter.includedFiles.has(relPath)) continue
     await copyWorkspaceEntry(join(srcRoot, relPath), join(destRoot, relPath))
@@ -139,10 +190,12 @@ async function copyWorkspaceTree(
 }
 
 export {
+  type CopyWorkspaceTreeFilter,
   computeWorkspaceFileHashes,
   computeWorkspaceTreeHash,
   copyWorkspaceEntry,
   copyWorkspaceTree,
   hasIgnoredSegment,
+  isWorktreeSnapshotExcludedPath,
   sanitizeSegment
 }
