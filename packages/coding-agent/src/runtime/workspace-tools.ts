@@ -1,9 +1,11 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import type { CacheRetention, ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import {
-  canDelegateAtDepth,
+  BUILTIN_SUBAGENT_PROFILES,
   type CodeModeExecutionEvent,
   type CodeModeLoadout,
+  canDelegateAtDepth,
+  hasMutatingSubagentTool,
   type SandboxMode,
   type SandboxNetworkPolicy,
   type SubagentProfile
@@ -15,7 +17,6 @@ import type {
 } from '../agents/isolation/worktree-pool'
 import {
   createSubagentTools,
-  SubagentCoordinator,
   type OrchestratedSubagentProvider,
   type OrchestrationAfterDelegateContext,
   type OrchestrationAfterDelegateDecision,
@@ -23,6 +24,7 @@ import {
   type OrchestrationBeforeDelegateDecision,
   type OrchestrationRootEvidence,
   type SharedOrchestrationTreeState,
+  SubagentCoordinator,
   type SubagentCoordinatorOptions,
   type SubagentForkContext,
   type SubagentPatchOptions,
@@ -34,14 +36,14 @@ import { rememberDenials } from '../governance/policy'
 import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
 import type { SandboxPosture } from '../governance/sandbox'
 import {
-  renderCodeModePromptSummary,
   type CodeModeAgentOp,
   type CodeModeDeterministicConfig,
   type CodeModeExecutionLimits,
   type CodeModePromptSummary,
   type CodeModeReplayLog,
   type CodeModeSandboxExecutor,
-  type CodeModeUnifiedRpcRequest
+  type CodeModeUnifiedRpcRequest,
+  renderCodeModePromptSummary
 } from '../governance/sandbox/code-mode'
 import type { MemoryContext } from '../memory/schema'
 import type { CodeModeReplayStorePort, CodeModeStorePort } from '../ports/code-mode'
@@ -312,6 +314,35 @@ function resolveEffectiveCodeModeLoadout(
   if (codeMode?.enabled === false) return 'off'
   if (codeMode?.enabled === true) return 'hybrid'
   return 'hybrid'
+}
+
+/**
+ * Returns true when at least one configured subagent profile carries mutating tools
+ * and the turn is not restricted to foreground-only or read-only execution.
+ */
+function hasWritableSubagentProfile(
+  subagents: SubagentWiringOptions | undefined,
+  legacyDelegate: WorkspaceDelegateTaskOptions | undefined,
+  sandboxMode: SandboxMode | undefined
+): boolean {
+  if (subagents?.foregroundOnly === true) return false
+  if (sandboxMode === 'read-only') return false
+  const replaceBuiltIn =
+    subagents?.replaceBuiltInProfiles ?? legacyDelegate?.replaceBuiltInProfiles ?? false
+  const profiles = subagents?.profiles ?? legacyDelegate?.profiles
+  if (replaceBuiltIn) {
+    return (profiles ?? []).some((profile) => hasMutatingSubagentTool(profile.allowedTools))
+  }
+  const merged = new Map<string, SubagentProfile>()
+  for (const builtIn of BUILTIN_SUBAGENT_PROFILES) {
+    merged.set(builtIn.id, builtIn)
+  }
+  if (profiles) {
+    for (const custom of profiles) {
+      merged.set(custom.id, custom)
+    }
+  }
+  return [...merged.values()].some((profile) => hasMutatingSubagentTool(profile.allowedTools))
 }
 
 function mapLegacyResearchRolesToProfiles(
@@ -645,14 +676,21 @@ function createWorkspaceTools(
   const allWorkspaceTools: RegisteredAgentTool[] = [...baseTools]
   const parentOrchestrationTools: string[] = []
   if (orchestratorPort !== undefined) {
+    const parentCanMutate = baseTools.some((tool) =>
+      hasMutatingSubagentTool([tool.definition.name])
+    )
     const subagentTools = createSubagentTools(
       orchestratorPort,
       subagents?.foregroundOnly,
       subagents?.managedDelegation,
       {
-        writableWorkers: Boolean(
-          (subagents?.worktreePool ?? legacyDelegate?.worktreePool) && !subagents?.foregroundOnly
-        )
+        writableWorkers:
+          parentCanMutate &&
+          hasWritableSubagentProfile(
+            subagents,
+            legacyDelegate,
+            effectiveSandboxPosture?.mode ?? options.sandboxMode
+          )
       }
     ).filter((tool) => {
       const name = tool.definition.name
@@ -930,4 +968,9 @@ export type {
   WorkspaceDelegateTaskOptions,
   WorkspaceToolOptions
 }
-export { createWorkspaceTools, renderCodeModePromptSummary, resolveEffectiveCodeModeLoadout }
+export {
+  createWorkspaceTools,
+  hasWritableSubagentProfile,
+  renderCodeModePromptSummary,
+  resolveEffectiveCodeModeLoadout
+}

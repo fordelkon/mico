@@ -190,7 +190,7 @@ function createSpawnAgentTool(
   ]
   if (writableWorkers) {
     descriptionParts.push(
-      'Writable coder workers require disjoint ownedPaths, automatically run in isolated worktrees (even in non-git workspaces), apply .worktreeinclude while excluding .env, and auto-merge or roll back on verifyCommand failure.'
+      'Writable coder workers edit the shared local workspace directly by default (no merge step). For concurrent writers, pass disjoint ownedPaths to guard scopes or set isolationMode: "worktree" (with mergePolicy: "manual" or verifyCommand) for isolated worktrees (even in non-git workspaces, applying .worktreeinclude while excluding .env, auto-merging or rolling back on verifyCommand failure).'
     )
   }
   return defineAgentTool({

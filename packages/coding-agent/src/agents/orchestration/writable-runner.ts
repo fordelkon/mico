@@ -17,7 +17,7 @@ import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import { composeRegistryInterceptors } from '../../tools/registry'
 import { getPathProtectionTier } from '../../workspace/fs/path-policy'
-import { createFileLeaseInterceptor, type FileLeaseRegistry } from '../isolation/file-leases'
+import { createFileLeaseInterceptor, FileLeaseRegistry } from '../isolation/file-leases'
 import { runExtractAndSecurityGate } from '../isolation/patch-transaction/security-gate'
 import type { PatchTransactionResult } from '../isolation/patch-transaction/types'
 import {
@@ -42,7 +42,8 @@ interface RunWritableSubagentInput {
   readonly profile: SubagentProfile
   readonly mainCwd: string
   readonly allowedTools: readonly string[]
-  readonly ownedPaths: readonly string[]
+  readonly ownedPaths?: readonly string[]
+  readonly allowOverlappingWorktree?: boolean
   readonly mergeMode: SubagentMergeMode
   readonly verifyCommand?: string
   readonly worktreePool: WorktreePool
@@ -88,7 +89,9 @@ function emitSink(
  */
 async function runWritableSubagent(input: RunWritableSubagentInput): Promise<SubagentRunOutcome> {
   const now = input.now ?? (() => Date.now())
-  const { workerId, runId, sessionId, profile, ownedPaths, mergeMode } = input
+  const { workerId, runId, sessionId, profile, mergeMode } = input
+  const ownedPaths = input.ownedPaths && input.ownedPaths.length > 0 ? input.ownedPaths : undefined
+  const useExclusiveSharedLeases = ownedPaths !== undefined && !input.allowOverlappingWorktree
 
   const emitWorktreeEvent = (
     kind: SubagentEventRecord['kind'],
@@ -113,6 +116,7 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
   }
 
   let acquiredLeases = false
+  let leaseInterceptorRegistry: FileLeaseRegistry | undefined
   let worktreeLease: WorktreeLease | undefined
   let retainWorktreeAndLeases = false
   let preserveWorktreeOnFailure = false
@@ -131,21 +135,41 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
         )
       }
       worktreeLease = existingLease
-      if (input.fileLeases.getLeases(workerId).length === 0) {
+      if (useExclusiveSharedLeases) {
+        if (input.fileLeases.getLeases(workerId).length === 0) {
+          const leaseResult = input.fileLeases.tryAcquire(workerId, ownedPaths)
+          if (!leaseResult.acquired) {
+            throw new Error(leaseResult.reason)
+          }
+          acquiredLeases = true
+        } else {
+          acquiredLeases = true
+        }
+        leaseInterceptorRegistry = input.fileLeases
+      } else if (ownedPaths !== undefined) {
+        const scopedLeases = new FileLeaseRegistry()
+        const leaseResult = scopedLeases.tryAcquire(workerId, ownedPaths)
+        if (!leaseResult.acquired) {
+          throw new Error(leaseResult.reason)
+        }
+        leaseInterceptorRegistry = scopedLeases
+      }
+    } else {
+      if (useExclusiveSharedLeases) {
         const leaseResult = input.fileLeases.tryAcquire(workerId, ownedPaths)
         if (!leaseResult.acquired) {
           throw new Error(leaseResult.reason)
         }
         acquiredLeases = true
-      } else {
-        acquiredLeases = true
+        leaseInterceptorRegistry = input.fileLeases
+      } else if (ownedPaths !== undefined) {
+        const scopedLeases = new FileLeaseRegistry()
+        const leaseResult = scopedLeases.tryAcquire(workerId, ownedPaths)
+        if (!leaseResult.acquired) {
+          throw new Error(leaseResult.reason)
+        }
+        leaseInterceptorRegistry = scopedLeases
       }
-    } else {
-      const leaseResult = input.fileLeases.tryAcquire(workerId, ownedPaths)
-      if (!leaseResult.acquired) {
-        throw new Error(leaseResult.reason)
-      }
-      acquiredLeases = true
 
       emitWorktreeEvent('progress', undefined, 'Preparing isolated worktree', {
         phase: 'preparing_worktree'
@@ -170,7 +194,7 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       state: 'active',
       worktreePath: worktreeLease.worktreePath,
       baseCommit: worktreeLease.headSha ?? undefined,
-      ownedPaths: [...ownedPaths],
+      ownedPaths: ownedPaths ? [...ownedPaths] : undefined,
       mergePolicy: mergeMode
     }
     const progressRecord = await input.runStore.updateWorktreeState(runId, {
@@ -187,10 +211,16 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       `Acquired isolated worktree at ${worktreeLease.worktreePath}.`
     )
 
-    const writableInterceptors = composeRegistryInterceptors(
-      createFileLeaseInterceptor(input.fileLeases, workerId, worktreeLease.worktreePath),
-      createBulkheadGuardInterceptor()
-    )
+    const writableInterceptors = leaseInterceptorRegistry
+      ? composeRegistryInterceptors(
+          createFileLeaseInterceptor(
+            leaseInterceptorRegistry,
+            workerId,
+            worktreeLease.worktreePath
+          ),
+          createBulkheadGuardInterceptor()
+        )
+      : createBulkheadGuardInterceptor()
     if (!writableInterceptors) {
       throw new Error('Failed to compose writable worktree interceptors.')
     }
@@ -278,7 +308,7 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
           workerId,
           role: profile.id,
           tier1Paths: tier1Touched,
-          ownedPaths,
+          ownedPaths: ownedPaths ?? [],
           signal: input.signal
         })
         if (!decision.allowed) {
@@ -296,7 +326,22 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
         }
       }
 
-      if (finalState !== 'failed' && (recoverable || mergeMode === 'manual')) {
+      if (
+        finalState === 'completed' &&
+        diff.diffStat.filesChanged === 0 &&
+        !input.verifyCommand?.trim()
+      ) {
+        finalWorktreeInfo = {
+          ...finalWorktreeInfo,
+          state: 'none',
+          worktreePath: undefined
+        }
+        emitWorktreeEvent(
+          'worktree_updated',
+          'completed',
+          'No file changes detected; released isolated worktree.'
+        )
+      } else if (finalState !== 'failed' && (recoverable || mergeMode === 'manual')) {
         input.signal.throwIfAborted()
         if (!input.worktreePool.markReadyForMerge(workerId)) {
           throw new Error('The isolated worktree is no longer available for review.')

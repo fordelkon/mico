@@ -1145,7 +1145,7 @@ const sessionMigrations: readonly SessionMigration[] = [
             'fork_disabled'
           )),
         isolation_mode TEXT NOT NULL DEFAULT 'shared-readonly'
-          CHECK(isolation_mode IN ('shared-readonly', 'worktree')),
+          CHECK(isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree')),
         sandbox_mode TEXT NOT NULL DEFAULT 'read-only'
           CHECK(sandbox_mode IN ('read-only', 'workspace-write', 'full-access')),
         approval_mode TEXT NOT NULL DEFAULT 'ask'

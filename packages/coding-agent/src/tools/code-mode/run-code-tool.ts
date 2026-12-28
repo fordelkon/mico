@@ -18,10 +18,11 @@ import * as z from 'zod'
 import { previewStructuredJson } from '../../context/smart-crusher'
 import {
   evaluateIfcSinkPolicy,
-  observeIfcTaintUpdate,
-  type IfcTaintFlags
+  type IfcTaintFlags,
+  observeIfcTaintUpdate
 } from '../../governance/policy/ifc-sink-policy'
 import {
+  buildSyntheticSdkDescriptors,
   type CodeModeAgentOp,
   type CodeModeDeterministicConfig,
   type CodeModeExecutionLimits,
@@ -31,7 +32,6 @@ import {
   type CodeModeSandboxExecutor,
   type CodeModeStepApprovalOutcome,
   type CodeModeUnifiedRpcRequest,
-  buildSyntheticSdkDescriptors,
   codeModeToolPath,
   createCodeModeReplayLog,
   DEFAULT_CODE_MODE_TIMEOUT_MS,
@@ -62,16 +62,16 @@ import type {
   NestedToolCallRunner
 } from '../../ports/code-mode'
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
-import { isJsonObject } from '../projection'
-import { prepareSpawnArguments } from '../subagent-arguments'
-import type { ToolRegistry } from '../registry'
 import {
+  type AgentTool,
   defineAgentTool,
-  ToolExecutionFailureError,
-  ToolValidationError,
   type ToolExecutionContext,
-  type AgentTool
+  ToolExecutionFailureError,
+  ToolValidationError
 } from '../contract'
+import { isJsonObject } from '../projection'
+import type { ToolRegistry } from '../registry'
+import { prepareSpawnArguments } from '../subagent-arguments'
 
 const SPILL_HANDLE_PATTERN = /^[a-f0-9]{24}$/
 const JsonValueSchema = z.json()
@@ -637,6 +637,7 @@ function didToolCallMutateWorkspace(toolName: string, args: JsonObject): boolean
       isJsonObject(spec) &&
       (spec.role === 'coder' ||
         spec.isolationMode === 'worktree' ||
+        spec.isolationMode === 'shared-workspace' ||
         (Array.isArray(spec.ownedPaths) && spec.ownedPaths.length > 0))
   )
 }
@@ -1420,10 +1421,10 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
 export {
   createRunCodeTool,
   createStepApprovalBridge,
-  RunCodeOutputSchema,
   type RunCodeApprovalRequest,
   type RunCodeInput,
   type RunCodeOutput,
+  RunCodeOutputSchema,
   type RunCodeSpillResult,
   type RunCodeToolOptions
 }

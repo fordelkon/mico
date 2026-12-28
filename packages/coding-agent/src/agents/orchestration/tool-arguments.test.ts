@@ -229,4 +229,36 @@ describe('Subagent tool arguments', () => {
     expect(result.result.output).toContain(issue)
     expect(store.listRuns()).toHaveLength(0)
   })
+
+  it('user builds workspace tools when worktreePool is omitted, then SpawnAgent advertises writable options only when editable', async () => {
+    const cwd = await createTemporaryWorkspace('mico-writable-decl-')
+    const provider = createFauxChatProvider({ responses: [] })
+
+    const writableNoPool = createWorkspaceTools(cwd, {
+      subagents: { provider }
+    })
+    const writableSchema = JSON.stringify(
+      writableNoPool.definitions.find((tool) => tool.name === 'SpawnAgent')?.inputSchema
+    )
+    expect(writableSchema).toContain('"ownedPaths"')
+    expect(writableSchema).toContain('"isolationMode"')
+    expect(writableSchema).toContain('"mergePolicy"')
+
+    const foregroundOnly = createWorkspaceTools(cwd, {
+      subagents: { provider, foregroundOnly: true }
+    })
+    const foregroundSchema = JSON.stringify(
+      foregroundOnly.definitions.find((tool) => tool.name === 'SpawnAgent')?.inputSchema
+    )
+    expect(foregroundSchema).not.toMatch(/"(ownedPaths|isolationMode|mergePolicy)"/)
+
+    const readOnlyMode = createWorkspaceTools(cwd, {
+      sandboxMode: 'read-only',
+      subagents: { provider }
+    })
+    const readOnlySchema = JSON.stringify(
+      readOnlyMode.definitions.find((tool) => tool.name === 'SpawnAgent')?.inputSchema
+    )
+    expect(readOnlySchema).not.toMatch(/"(ownedPaths|isolationMode|mergePolicy)"/)
+  })
 })

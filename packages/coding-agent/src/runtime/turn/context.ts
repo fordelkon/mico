@@ -1,22 +1,26 @@
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import type { ChatMessage, ChatSkillInvocationPart } from '@mico/protocol'
-import type { LatchedScopedGuidance } from '../session-runtime'
+import type { SubagentForkContext } from '../../agents/orchestration'
 import type { ClassifyHistoryEntryOptions, ContextBuilder } from '../../context/context-builder'
 import { TurnObservations } from '../../context/observations'
-import { prepareTurnInput, type ActiveContextFold } from '../../context/provider-input'
+import { type ActiveContextFold, prepareTurnInput } from '../../context/provider-input'
 import { captureMemoryReference, type TurnMemoryBinding } from '../../memory/reference'
 import type { MemoryQueryOptions } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset, SystemPromptCodeModeContext } from '../../prompt/system-prompt'
 import type { McpTool } from '../../tools/mcp-tools'
-import type { SubagentForkContext } from '../../agents/orchestration'
-import { resolveEffectiveCodeModeLoadout, type WorkspaceToolOptions } from '../workspace-tools'
 import { FileActivity } from '../../workspace/file-activity'
 import {
   prepareWorkspaceSources,
   type WorkspaceDiscovery,
   type WorkspaceSources
 } from '../../workspace/sources'
+import type { LatchedScopedGuidance } from '../session-runtime'
+import {
+  hasWritableSubagentProfile,
+  resolveEffectiveCodeModeLoadout,
+  type WorkspaceToolOptions
+} from '../workspace-tools'
 import { SkillInvocationError } from './failure'
 import { createPlanFenceGate } from './plan-fence-gate'
 import {
@@ -348,9 +352,13 @@ async function captureTurnContext(
     foregroundOnly: toolOptions.subagents?.foregroundOnly,
     workerLimit: toolOptions.subagents?.turnLimits?.maxTasks,
     parentReadOnly: toolOptions.sandboxMode === 'read-only' || toolOptions.approvalMode === 'plan',
-    writableWorkers: Boolean(
-      toolOptions.subagents?.worktreePool && !toolOptions.subagents?.foregroundOnly
-    ),
+    writableWorkers:
+      toolOptions.approvalMode !== 'plan' &&
+      hasWritableSubagentProfile(
+        toolOptions.subagents,
+        toolOptions.delegateTask,
+        toolOptions.sandboxMode
+      ),
     workerRoles: toolOptions.subagents?.replaceBuiltInProfiles
       ? toolOptions.subagents.profiles?.map((role) => role.id)
       : undefined,
@@ -485,5 +493,5 @@ async function captureTurnContext(
   }
 }
 
-export { captureTurnContext, resolveTransformedBoundary }
 export type { CapturedTurnContext, StepPrepareDiagnostics, TurnContextOptions }
+export { captureTurnContext, resolveTransformedBoundary }

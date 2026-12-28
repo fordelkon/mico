@@ -20,12 +20,12 @@ const SUBAGENT_PREVIEW_CHARS = 2_048
 const MAX_OWNED_PATHS = 32
 /** Maximum character length for a writable subagent's patch verification command. */
 const MAX_VERIFY_COMMAND_CHARS = 1_024
-/** Mutating tools requiring isolated worktrees and exclusive ownedPaths leases. */
+/** Mutating tools that enable workspace edits (shared local workspace or isolated worktree). */
 const MUTATING_SUBAGENT_TOOLS: readonly string[] = ['Write', 'Edit', 'Bash']
 
 const BUILTIN_SUBAGENT_ROLES = ['explorer', 'planner', 'verifier', 'adversary', 'coder'] as const
 const SUBAGENT_CONTEXT_MODES = ['fresh', 'isolated', 'fork'] as const
-const SUBAGENT_ISOLATION_MODES = ['shared-readonly', 'worktree'] as const
+const SUBAGENT_ISOLATION_MODES = ['shared-readonly', 'shared-workspace', 'worktree'] as const
 const SUBAGENT_MERGE_MODES = ['auto', 'manual'] as const
 const SUBAGENT_OUTPUT_FORMATS = ['markdown', 'json'] as const
 const SUBAGENT_STATUSES = ['completed', 'failed', 'timeout', 'aborted'] as const
@@ -448,9 +448,9 @@ const DEFAULT_SUBAGENT_PROFILES = {
     id: 'coder',
     name: 'Coder',
     description:
-      'Isolated writable implementation specialist operating inside a dedicated worktree with leased file ownership.',
+      'Writable implementation specialist editing the shared local workspace directly by default, or an isolated worktree when requested.',
     instructions:
-      'Implement the assigned changes cleanly inside your isolated worktree, restricting Write and Edit mutations strictly to your leased ownedPaths. Avoid broad process kills or broad git staging. Run focused verification and report exact modified files and verification evidence.',
+      'Implement the assigned changes cleanly. When editing the shared local workspace directly, respect concurrent sibling edits and any scoped ownedPaths; when running in an isolated worktree, restrict Write and Edit mutations strictly to your leased ownedPaths. Avoid broad process kills or broad git staging. Run focused verification and report exact modified files and verification evidence.',
     allowedTools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'ReadToolResult', 'RunCode'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',

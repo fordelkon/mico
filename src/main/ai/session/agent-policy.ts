@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   assertWritableWorkerSandboxSupported,
-  classifyBashCommandIntent,
   type CodingAgentOptions,
+  classifyBashCommandIntent,
   createLocalBashOperations,
   createPatchVerifyCommandRunner,
   createWorktreeWorkerBashOperations,
@@ -286,19 +286,18 @@ function buildSubagentPolicy(
 
   const trimmedCwd = context.cwd?.trim()
   const hasWorkspaceCwd = Boolean(trimmedCwd)
-  let writableSupported = false
-  if (hasWorkspaceCwd && effectiveSandboxMode !== 'read-only') {
+  const canEditWorkspace = hasWorkspaceCwd && effectiveSandboxMode !== 'read-only'
+  let worktreeSupported = false
+  if (canEditWorkspace) {
     try {
       assertWritableWorkerSandboxSupported({ sandbox: sandbox.mode })
-      writableSupported = true
+      worktreeSupported = true
     } catch {
-      writableSupported = false
+      worktreeSupported = false
     }
   }
 
-  const builtIns = writableSupported
-    ? BUILTIN_SUBAGENT_PROFILES
-    : READONLY_BUILTIN_SUBAGENT_PROFILES
+  const builtIns = canEditWorkspace ? BUILTIN_SUBAGENT_PROFILES : READONLY_BUILTIN_SUBAGENT_PROFILES
   const baseProfiles = builtIns.map((profile) => ({
     ...profile,
     allowedTools: [...profile.allowedTools, 'MessageParent'],
@@ -329,12 +328,17 @@ function buildSubagentPolicy(
     replaceBuiltInProfiles: true
   }
 
-  if (writableSupported && trimmedCwd) {
+  if (trimmedCwd) {
     const workspaceIsolation = context.worktrees?.forWorkspace(trimmedCwd)
     if (workspaceIsolation) {
-      subagents.worktreePool = workspaceIsolation.worktreePool
       subagents.fileLeases = workspaceIsolation.fileLeases
+      if (worktreeSupported) {
+        subagents.worktreePool = workspaceIsolation.worktreePool
+      }
     }
+  }
+
+  if (worktreeSupported && trimmedCwd) {
     const isolation = buildWorkerSandboxPolicy(
       settings,
       deniedReadPaths,

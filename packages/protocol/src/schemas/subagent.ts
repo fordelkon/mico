@@ -165,7 +165,7 @@ const DelegateTaskInputSchema = z.strictObject({
     .max(MAX_OWNED_PATHS)
     .optional()
     .describe(
-      'Workspace-relative file, directory, or glob paths exclusively leased to a writable subagent (required when the profile includes Write, Edit, or Bash).'
+      'Optional workspace-relative file, directory, or glob paths scoping a writable subagent (recommended for concurrent writers to enforce disjoint write scopes; required for isolationMode: "worktree").'
     ),
   verifyCommand: z
     .string()
@@ -324,7 +324,9 @@ const workerOptions = {
   title: z.string().trim().min(1).max(160).optional(),
   premises: z.array(SubagentPremiseSchema).max(16).optional(),
   contextMode: SubagentContextModeSchema.optional(),
-  isolationMode: SubagentIsolationModeSchema.optional(),
+  isolationMode: SubagentIsolationModeSchema.optional().describe(
+    "Workspace isolation mode: 'shared-workspace' (default for single writable workers), 'worktree' for isolated branch/patch review, or 'shared-readonly' for read-only workers."
+  ),
   mergePolicy: SubagentMergeModeSchema.optional(),
   outputFormat: SubagentOutputFormatSchema.optional(),
   ownedPaths: z
@@ -332,7 +334,9 @@ const workerOptions = {
     .min(1)
     .max(MAX_OWNED_PATHS)
     .optional()
-    .describe('Exclusive workspace-relative paths required for a writable worker.'),
+    .describe(
+      'Optional workspace-relative paths scoping a writable worker (recommended for concurrent writers to enforce disjoint write scopes; required for isolationMode: "worktree").'
+    ),
   verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional()
 }
 
@@ -393,9 +397,13 @@ function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions 
         .min(1)
         .max(MAX_OWNED_PATHS)
         .optional()
-        .describe('Disjoint workspace-relative paths required for a writable worker.'),
+        .describe(
+          'Optional workspace-relative write scope (recommended for concurrent writers; required for worktree).'
+        ),
       verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
-      isolationMode: SubagentIsolationModeSchema.optional(),
+      isolationMode: SubagentIsolationModeSchema.optional().describe(
+        "Isolation mode ('shared-workspace' default for writers, 'worktree' for isolated patch review)."
+      ),
       mergePolicy: SubagentMergeModeSchema.optional()
     })
   }

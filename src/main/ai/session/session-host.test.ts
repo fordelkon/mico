@@ -2,10 +2,10 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { computeArtifactHandle } from '@main/data/cas-blob-store'
 import {
-  ProviderError,
-  providerFinish,
   type ChatProviderStreamInput,
-  type ProviderStreamPart
+  ProviderError,
+  type ProviderStreamPart,
+  providerFinish
 } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
@@ -24,8 +24,6 @@ import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { AgentsGetRunDetailResponseSchema } from '@shared/ipc/schemas/agents'
 import { DEFAULT_TIMEOUTS } from '@shared/ipc/schemas/system-settings'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readUsage, SessionHost, type SessionHostOptions, WorktreeManager } from './index'
-import { SqliteSessionStore } from './sqlite-session-store'
 import {
   createModels,
   createSessionStore,
@@ -36,6 +34,8 @@ import {
   runTurn,
   textReply
 } from './__tests__/test-helpers'
+import { readUsage, SessionHost, type SessionHostOptions, WorktreeManager } from './index'
+import { SqliteSessionStore } from './sqlite-session-store'
 
 function createHost(options: SessionHostOptions): SessionHost {
   return new SessionHost({
@@ -2113,6 +2113,7 @@ describe('SessionHost', () => {
 
     const settings = AgentSettingsSchema.parse({
       codeMode: true,
+      defaultSandboxMode: 'read-only',
       sandbox: { mode: 'none' }
     })
     const host = createHost({
@@ -2131,6 +2132,7 @@ describe('SessionHost', () => {
       const events = await runTurn(host.agent, {
         sessionId: session.id,
         requestId: 'defaults-1',
+        sandboxMode: 'read-only',
         userMessage: userMessage('Verify codeMode and SpawnAgent defaults')
       })
       expect(events.at(-1)).toMatchObject({ type: 'finish' })
@@ -2153,6 +2155,101 @@ describe('SessionHost', () => {
             line.startsWith('dt-coder-blocked:true:') && line.includes('Unknown subagent role')
         )
       ).toBe(true)
+    } finally {
+      await host.agent.drain()
+      host.agent.dispose()
+    }
+  })
+
+  it('user spawns a coder when OS sandbox is disabled, then shared-workspace edits land directly and persist', async () => {
+    const cwd = await createTemporaryWorkspace('mico-host-shared-ws-')
+    await writeFile(join(cwd, 'info.txt'), 'before\n', 'utf8')
+    const { database } = await createSessionStore()
+
+    let parentStep = 0
+    let coderStep = 0
+    const models = await createModels(() => ({
+      getModelCapabilities: async () => null,
+      stream: async (input) => {
+        const prompt = JSON.stringify(input.messages)
+        if (prompt.includes('[Subagent Role: Coder (coder)]')) {
+          coderStep += 1
+          if (coderStep === 1) {
+            return (async function* (): AsyncIterable<ProviderStreamPart> {
+              yield {
+                type: 'tool-input-available',
+                toolName: 'Write',
+                toolCallId: 'shared-write-1',
+                input: { file_path: 'info.txt', content: 'after\n' }
+              }
+              yield providerFinish({ reason: 'tool-calls' })
+            })()
+          }
+          return textReply('Updated info.txt directly in shared workspace.')
+        }
+        parentStep += 1
+        if (parentStep === 1) {
+          return (async function* (): AsyncIterable<ProviderStreamPart> {
+            yield {
+              type: 'tool-input-available',
+              toolName: 'SpawnAgent',
+              toolCallId: 'spawn-shared-coder',
+              input: { role: 'coder', task: 'Update info.txt to after.' }
+            }
+            yield providerFinish({ reason: 'tool-calls' })
+          })()
+        }
+        return textReply('Shared-workspace coder finished.')
+      }
+    }))
+
+    const host = createHost({
+      database,
+      models,
+      agentSettings: () =>
+        AgentSettingsSchema.parse({
+          sandbox: { mode: 'none', networkPolicy: 'deny' },
+          research: { enabled: true },
+          harness: { verificationGate: { enabled: false } }
+        })
+    })
+    const session = host.sessions.createSession({
+      title: 'Shared Workspace Coder',
+      defaultProfile: null,
+      projectId: 'proj-shared-ws',
+      cwd
+    })
+
+    try {
+      const events = await runTurn(
+        host.agent,
+        {
+          sessionId: session.id,
+          requestId: 'shared-ws-1',
+          approvalMode: 'ask',
+          userMessage: userMessage('Update info.txt using a coder worker.')
+        },
+        (event) => {
+          if (event.type !== 'chunk' || event.chunk.type !== 'data-tool-permission') return
+          const data = ToolPermissionDataSchema.parse(event.chunk.data)
+          if (data.state !== 'pending') return
+          host.respondToPermission('window', {
+            approvalId: data.approvalId,
+            decision: 'allow'
+          })
+        }
+      )
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      expect(await readFile(join(cwd, 'info.txt'), 'utf8')).toBe('after\n')
+
+      const runs = await host.listSubagentRuns({ sessionId: session.id })
+      expect(runs).toHaveLength(1)
+      expect(runs[0]).toMatchObject({
+        role: 'coder',
+        state: 'completed',
+        isolationMode: 'shared-workspace'
+      })
+      expect(runs[0]?.worktree).toBeUndefined()
     } finally {
       await host.agent.drain()
       host.agent.dispose()

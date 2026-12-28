@@ -307,16 +307,16 @@ describe('createAgentPolicy', () => {
     expect(policy.subagents?.allowFork).toBe(true)
     expect(policy.subagents?.replaceBuiltInProfiles).toBe(true)
     const profileIds = policy.subagents?.profiles?.map((profile) => profile.id) ?? []
-    const expectedIds = (
-      sandboxSupported ? BUILTIN_SUBAGENT_PROFILES : READONLY_BUILTIN_SUBAGENT_PROFILES
-    ).map((profile) => profile.id)
-    const expectedResources = sandboxSupported ? worktrees.forWorkspace(cwd) : undefined
+    const expectedIds = BUILTIN_SUBAGENT_PROFILES.map((profile) => profile.id)
+    const workspaceResources = worktrees.forWorkspace(cwd)
     const usesMxc = resolveActiveBashSandbox('auto') === 'mxc'
 
     expect(profileIds).toEqual(expectedIds)
-    expect(profileIds.includes('coder')).toBe(sandboxSupported)
-    expect(policy.subagents?.worktreePool).toBe(expectedResources?.worktreePool)
-    expect(policy.subagents?.fileLeases).toBe(expectedResources?.fileLeases)
+    expect(profileIds.includes('coder')).toBe(true)
+    expect(policy.subagents?.worktreePool).toBe(
+      sandboxSupported ? workspaceResources.worktreePool : undefined
+    )
+    expect(policy.subagents?.fileLeases).toBe(workspaceResources.fileLeases)
     expect(policy.subagents?.worktreeBash?.sandbox).toBe(
       sandboxSupported ? (usesMxc ? 'mxc' : 'auto') : undefined
     )
@@ -411,22 +411,38 @@ describe('createAgentPolicy', () => {
     })
   })
 
-  it('user disables OS sandbox or omits workspace cwd when resolving turn policy, then writable coder profile is excluded', () => {
+  it('user disables OS sandbox when workspace is writable, then coder stays enabled with fileLeases while worktree isolation is omitted', () => {
     const unsandboxedSettings = AgentSettingsSchema.parse({
       sandbox: { mode: 'none', networkPolicy: 'deny' },
       research: { enabled: true }
     })
     const worktrees = new WorktreeManager()
+    const cwd = process.cwd()
 
     const unsandboxedPolicy = createAgentPolicy(unsandboxedSettings, 'proj-1', {
-      cwd: process.cwd(),
+      cwd,
       worktrees
     })
     expect(unsandboxedPolicy.subagents?.enabled).toBe(true)
     expect(unsandboxedPolicy.subagents?.profiles?.map((profile) => profile.id)).toEqual(
+      BUILTIN_SUBAGENT_PROFILES.map((profile) => profile.id)
+    )
+    expect(unsandboxedPolicy.subagents?.fileLeases).toBe(worktrees.forWorkspace(cwd).fileLeases)
+    expect(unsandboxedPolicy.subagents?.worktreePool).toBeUndefined()
+    expect(unsandboxedPolicy.subagents?.worktreeBash).toBeUndefined()
+    expect(unsandboxedPolicy.subagents?.patchTransaction).toBeUndefined()
+
+    const readOnlySettings = AgentSettingsSchema.parse({
+      defaultSandboxMode: 'read-only',
+      sandbox: { mode: 'auto', networkPolicy: 'deny' },
+      research: { enabled: true }
+    })
+    const readOnlyPolicy = createAgentPolicy(readOnlySettings, 'proj-1', { cwd, worktrees })
+    expect(readOnlyPolicy.subagents?.enabled).toBe(true)
+    expect(readOnlyPolicy.subagents?.profiles?.map((profile) => profile.id)).toEqual(
       READONLY_BUILTIN_SUBAGENT_PROFILES.map((profile) => profile.id)
     )
-    expect(unsandboxedPolicy.subagents?.worktreePool).toBeUndefined()
+    expect(readOnlyPolicy.subagents?.worktreePool).toBeUndefined()
 
     const noCwdSettings = AgentSettingsSchema.parse({
       sandbox: { mode: 'auto', networkPolicy: 'deny' },
@@ -438,6 +454,7 @@ describe('createAgentPolicy', () => {
       READONLY_BUILTIN_SUBAGENT_PROFILES.map((profile) => profile.id)
     )
     expect(noCwdPolicy.subagents?.worktreePool).toBeUndefined()
+    expect(noCwdPolicy.subagents?.fileLeases).toBeUndefined()
   })
 
   it('user disables research or sets read-only tool access when resolving policy, then subagent orchestration turns off', () => {

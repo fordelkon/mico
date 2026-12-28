@@ -23,6 +23,7 @@ import {
   type SubagentContextMode,
   type SubagentEventRecord,
   type SubagentForkFallbackReason,
+  type SubagentIsolationMode,
   type SubagentMergeMode,
   type SubagentOutputFormat,
   type SubagentPremise,
@@ -65,9 +66,22 @@ import {
   type ToolOperation,
   ToolValidationError
 } from '../../tools/contract'
-import { resolveChildApprovalMode, ToolInterceptorBlockedError } from '../../tools/registry'
-import { FileLeaseRegistry, normalizeWorkspaceRelativePath } from '../isolation/file-leases'
-import { inspectWorktreeDiff } from '../isolation/worktree-pool'
+import {
+  composeRegistryInterceptors,
+  resolveChildApprovalMode,
+  ToolInterceptorBlockedError
+} from '../../tools/registry'
+import {
+  createFileLeaseInterceptor,
+  FileLeaseRegistry,
+  normalizeWorkspaceRelativePath
+} from '../isolation/file-leases'
+import {
+  type CompiledLeasePattern,
+  compileLeasePattern,
+  leasePatternsOverlap
+} from '../isolation/file-leases/patterns'
+import { createBulkheadGuardInterceptor, inspectWorktreeDiff } from '../isolation/worktree-pool'
 import { SubagentBudgetGuard, SubagentTurnBudget, spillOversizedTextToCas } from './budget-guard'
 import { createParallelChildDispatcher } from './child-dispatch'
 import {
@@ -194,7 +208,27 @@ function validateOwnedPaths(
   return { ok: true, paths: normalized }
 }
 
-function assignmentLimits(budget: SubagentBudgetConfig, ownedPaths?: readonly string[]): string {
+function compileOwnedPatterns(ownedPaths: readonly string[]): CompiledLeasePattern[] {
+  return ownedPaths.map((path) => compileLeasePattern(path))
+}
+
+function ownedPatternSetsOverlap(
+  left: readonly CompiledLeasePattern[],
+  right: readonly CompiledLeasePattern[]
+): boolean {
+  for (const l of left) {
+    for (const r of right) {
+      if (leasePatternsOverlap(l, r)) return true
+    }
+  }
+  return false
+}
+
+function assignmentLimits(
+  budget: SubagentBudgetConfig,
+  isolationMode: SubagentIsolationMode,
+  ownedPaths?: readonly string[]
+): string {
   const counts = [
     budget.maxSteps > 0 && `${budget.maxSteps} steps`,
     budget.maxToolCalls > 0 && `${budget.maxToolCalls} tool calls`,
@@ -206,8 +240,25 @@ function assignmentLimits(budget: SubagentBudgetConfig, ownedPaths?: readonly st
   ]
     .filter(Boolean)
     .join(' ')
-  if (!ownedPaths?.length) return limits
-  return `${limits}\nLeased paths (data only): ${JSON.stringify(ownedPaths)}\nYour current directory is the isolated worktree. Inspect existing work first. Edit only the leased relative paths, verify your changes and leave them here. The host handles delivery and merge. Never copy or move the changes into the parent workspace yourself.`
+
+  if (isolationMode === 'worktree') {
+    const pathLine = ownedPaths?.length
+      ? `\nLeased paths (data only): ${JSON.stringify(ownedPaths)}`
+      : ''
+    const scopeGuidance = ownedPaths?.length
+      ? 'Edit only the leased relative paths, verify your changes and leave them here.'
+      : 'Make your changes cleanly, verify them and leave them here.'
+    return `${limits}${pathLine}\nYour current directory is the isolated worktree. Inspect existing work first. ${scopeGuidance} The host handles delivery and merge. Never copy or move the changes into the parent workspace yourself.`
+  }
+
+  if (isolationMode === 'shared-workspace') {
+    const pathLine = ownedPaths?.length
+      ? `\nScoped paths (data only): ${JSON.stringify(ownedPaths)}\nRestrict Write and Edit mutations to these relative paths.`
+      : ''
+    return `${limits}\nYou are editing the shared local workspace directly. Respect existing changes and coordinate cleanly with any sibling agents.${pathLine}`
+  }
+
+  return limits
 }
 
 function workerAssignmentLimits(
@@ -290,6 +341,22 @@ interface ForkContextResolution {
   readonly fallbackReason?: SubagentForkFallbackReason
 }
 
+interface StagedLaunchSpec {
+  readonly index: number
+  readonly runId: string
+  readonly workerId: string
+  readonly profile: SubagentProfile
+  readonly spec: SpawnAgentSpec
+  readonly effectiveTaskText: string
+  readonly allowedTools: readonly string[]
+  readonly childCanDelegate: boolean
+  readonly isWritable: boolean
+  readonly explicitWorktree: boolean
+  readonly ownedPaths?: readonly string[]
+  readonly effectiveApprovalMode: ApprovalMode
+  readonly maxOutputTokensOverride?: number
+}
+
 interface PreparedLaunchSpec {
   readonly index: number
   readonly runId: string
@@ -301,6 +368,9 @@ interface PreparedLaunchSpec {
   readonly allowedTools: readonly string[]
   readonly childCanDelegate: boolean
   readonly isWritable: boolean
+  readonly useWorktree: boolean
+  readonly isolationMode: SubagentIsolationMode
+  readonly allowOverlappingWorktree: boolean
   readonly ownedPaths?: readonly string[]
   readonly mergeMode: SubagentMergeMode
   readonly verifyCommand?: string
@@ -369,13 +439,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       options.parentApprovalMode,
       options.dontAsk
     )
-    const parentSandboxMode = attenuateSandboxMode(
+    this.#parentSandboxMode = attenuateSandboxMode(
       options.parentRegistry.sandboxPosture?.mode ?? 'workspace-write',
       options.parentSandboxMode
-    )
-    this.#parentSandboxMode = attenuateSandboxMode(
-      parentSandboxMode,
-      attenuateSandboxMode('workspace-write', options.worktreeBash?.sandboxMode)
     )
     this.#cacheRetention = options.cacheRetention ?? 'short'
     this.#textGeneration = options.textGeneration ?? new TextGeneration()
@@ -439,7 +505,31 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
   }
 
-  private resolveLaunchScope(spec: Pick<SpawnAgentSpec, 'role' | 'ownedPaths' | 'isolationMode'>) {
+  private resolveWorkerSandboxMode(
+    isWritable: boolean,
+    useWorktree: boolean,
+    profile: SubagentProfile,
+    requested?: SandboxMode
+  ): SandboxMode {
+    if (!isWritable) {
+      return attenuateSandboxMode('read-only', requested)
+    }
+    let base = attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode)
+    if (useWorktree) {
+      base = attenuateSandboxMode(
+        base,
+        attenuateSandboxMode('workspace-write', this.#options.worktreeBash?.sandboxMode)
+      )
+    }
+    return attenuateSandboxMode(base, requested)
+  }
+
+  private resolveLaunchScope(
+    spec: Pick<
+      SpawnAgentSpec,
+      'role' | 'ownedPaths' | 'isolationMode' | 'mergePolicy' | 'verifyCommand'
+    >
+  ) {
     const requestedRole = spec.role ?? 'explorer'
     const profile = findProfile(this.#profiles, requestedRole)
     if (!profile) {
@@ -458,26 +548,42 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     const isWritable = hasMutatingSubagentTool(allowedTools) || spec.isolationMode === 'worktree'
+    const explicitWorktree =
+      isWritable &&
+      (spec.isolationMode === 'worktree' ||
+        spec.mergePolicy === 'manual' ||
+        Boolean(spec.verifyCommand?.trim()))
+
     let ownedPaths: readonly string[] | undefined
     if (isWritable) {
-      const ownedCheck = validateOwnedPaths(spec.ownedPaths, profile.id)
-      if (!ownedCheck.ok) {
-        throw new ToolValidationError(ownedCheck.message)
-      }
-      if (!this.#options.worktreePool) {
-        throw new ToolValidationError(
-          `Writable subagent role "${profile.id}" requires isolated worktree execution (configure worktreePool). Refusing to run against shared main workspace.`
-        )
-      }
       const mainCwd = this.#options.parentRegistry.cwd
       if (!mainCwd || mainCwd.startsWith('(')) {
         throw new ToolValidationError(
           `Writable subagent role "${profile.id}" requires a concrete workspace directory.`
         )
       }
-      ownedPaths = ownedCheck.paths
+      if (spec.isolationMode === 'worktree' || spec.ownedPaths !== undefined) {
+        const ownedCheck = validateOwnedPaths(spec.ownedPaths, profile.id)
+        if (!ownedCheck.ok) {
+          throw new ToolValidationError(ownedCheck.message)
+        }
+        ownedPaths = ownedCheck.paths
+      }
+      if (explicitWorktree && !this.#options.worktreePool) {
+        throw new ToolValidationError(
+          `Writable subagent role "${profile.id}" requested isolated worktree execution (configure worktreePool).`
+        )
+      }
     }
-    return { profile, childDepth, allowedTools, childCanDelegate, isWritable, ownedPaths }
+    return {
+      profile,
+      childDepth,
+      allowedTools,
+      childCanDelegate,
+      isWritable,
+      explicitWorktree,
+      ownedPaths
+    }
   }
 
   spawnOperation(input: SpawnAgentRequest): ToolOperation {
@@ -485,10 +591,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const roles = new Set<string>()
     const paths = new Set<string>()
     for (const spec of input.agents ?? [input]) {
-      const { profile, ownedPaths } = this.resolveLaunchScope(spec)
-      if (!ownedPaths) continue
+      const { profile, isWritable, ownedPaths } = this.resolveLaunchScope(spec)
+      if (!isWritable) continue
       roles.add(profile.id)
-      for (const path of ownedPaths) paths.add(path)
+      if (ownedPaths) {
+        for (const path of ownedPaths) paths.add(path)
+      }
     }
     return roles.size === 0
       ? { kind: 'read-only' }
@@ -549,11 +657,19 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const profile = findProfile(this.#profiles, record.role)
     if (!profile) return { kind: 'unknown' }
     const { allowedTools } = this.resolveChildTools(profile, record.delegationDepth)
-    if (record.isolationMode !== 'worktree' && !hasMutatingSubagentTool(allowedTools)) {
+    const isWritable =
+      record.isolationMode === 'worktree' ||
+      record.isolationMode === 'shared-workspace' ||
+      hasMutatingSubagentTool(allowedTools)
+    if (!isWritable) {
       return { kind: 'read-only' }
     }
     const history = live ? undefined : await this.#runStore.loadWorkerHistory(runId)
-    const owned = validateOwnedPaths(history?.ownedPaths ?? record.worktree?.ownedPaths, profile.id)
+    const rawOwned = history?.ownedPaths ?? record.worktree?.ownedPaths
+    if (rawOwned === undefined) {
+      return { kind: 'delegate-writable', role: profile.id, ownedPaths: [] }
+    }
+    const owned = validateOwnedPaths(rawOwned, profile.id)
     if (!owned.ok) return { kind: 'unknown' }
     return { kind: 'delegate-writable', role: profile.id, ownedPaths: owned.paths }
   }
@@ -638,19 +754,20 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       : (input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs)
 
     this.#turnBudget.assertAvailable(specs.length, this.#treeState.semaphore)
-    // Prepare every spec (resolving profiles, tools, fork context, writable preconditions,
-    // and running outbound onBeforeDelegate hooks).
-    const prepared: PreparedLaunchSpec[] = []
+    // Stage every spec (resolving profiles, tools, writable preconditions, and outbound hooks),
+    // then resolve batch-level isolation/conflict auto-upgrade and build final launch prompts.
+    const staged: StagedLaunchSpec[] = []
     for (let i = 0; i < specs.length; i += 1) {
-      const item = await this.prepareLaunchSpec(
+      const item = await this.stageLaunchSpec(
         i,
         specs[i],
         input.maxOutputTokens,
         context?.parentToolCallId,
         context?.signal
       )
-      prepared.push(item)
+      staged.push(item)
     }
+    const prepared = this.finalizePreparedSpecs(staged)
 
     // Build fork stagger plan (when >= 2 fork workers share a parent prefix digest).
     const staggerPlan = createForkStaggerPlan(
@@ -863,15 +980,38 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       )
     }
 
-    const isWritable = hasMutatingSubagentTool(allowedTools)
+    const isWritable =
+      hasMutatingSubagentTool(allowedTools) || existingRun.isolationMode === 'worktree'
+    const useWorktree = isWritable && existingRun.isolationMode === 'worktree'
+    const resumeIsolationMode: SubagentIsolationMode = useWorktree
+      ? 'worktree'
+      : isWritable
+        ? 'shared-workspace'
+        : 'shared-readonly'
+    const mergeMode: SubagentMergeMode =
+      existingRun.worktree?.mergePolicy ?? profile.mergePolicy ?? 'auto'
+
     let ownedPaths = historySnapshot.ownedPaths ?? existingRun.worktree?.ownedPaths
     if (isWritable) {
-      const ownedCheck = validateOwnedPaths(ownedPaths, profile.id)
-      if (!ownedCheck.ok) {
-        throw new ToolValidationError(ownedCheck.message)
+      const mainCwd = this.#options.parentRegistry.cwd
+      if (!mainCwd || mainCwd.startsWith('(')) {
+        throw new ToolValidationError(
+          `Writable subagent role "${profile.id}" requires a concrete workspace directory.`
+        )
       }
-      ownedPaths = ownedCheck.paths
-      if (!this.#options.worktreePool) {
+      if (ownedPaths !== undefined) {
+        const ownedCheck = validateOwnedPaths(ownedPaths, profile.id)
+        if (!ownedCheck.ok) {
+          throw new ToolValidationError(ownedCheck.message)
+        }
+        ownedPaths = ownedCheck.paths
+      } else if (useWorktree && mergeMode !== 'manual') {
+        const ownedCheck = validateOwnedPaths(ownedPaths, profile.id)
+        if (!ownedCheck.ok) {
+          throw new ToolValidationError(ownedCheck.message)
+        }
+      }
+      if (useWorktree && !this.#options.worktreePool) {
         throw new ToolValidationError(
           `Writable subagent role "${profile.id}" requires isolated worktree execution.`
         )
@@ -883,7 +1023,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       existingRun.approvalMode
     )
     const effectiveSandboxMode = attenuateSandboxMode(
-      isWritable ? attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode) : 'read-only',
+      this.resolveWorkerSandboxMode(isWritable, useWorktree, profile),
       existingRun.sandboxMode
     )
 
@@ -931,12 +1071,15 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       ...structuredClone([...historySnapshot.messages]),
       {
         role: 'user',
-        parts: [{ type: 'text', text: `New assignment. ${assignmentLimits(budget, ownedPaths)}` }]
+        parts: [
+          {
+            type: 'text',
+            text: `New assignment. ${assignmentLimits(budget, resumeIsolationMode, ownedPaths)}`
+          }
+        ]
       },
       { role: 'user', parts: [{ type: 'text', text: effectivePrompt }] }
     ]
-    const mergeMode: SubagentMergeMode =
-      existingRun.worktree?.mergePolicy ?? profile.mergePolicy ?? 'auto'
     // Older histories only identify JSON workers when a structured report survived.
     const outputFormat =
       historySnapshot.outputFormat ??
@@ -955,7 +1098,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const managed = this.#workerUpdates.interactive && context?.receiveMessages === true
     const runInBackground =
       !this.#options.foregroundOnly && (input.wait === false || (managed && input.wait !== true))
-    if (isWritable && this.#options.worktreePool?.isDeciding(existingRun.workerId)) {
+    if (useWorktree && this.#options.worktreePool?.isDeciding(existingRun.workerId)) {
       throw new ToolValidationError(
         'A worktree decision is in progress. Wait before resuming this worker.'
       )
@@ -963,12 +1106,17 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const previous = existingRun.worktree
     if (previous?.state === 'ready_for_merge' || previous?.state === 'conflict') {
       const retained = this.#options.worktreePool?.get(existingRun.workerId)
-      if (!isWritable || !retained || retained.worktreePath !== previous.worktreePath) {
+      if (!useWorktree || !retained || retained.worktreePath !== previous.worktreePath) {
         throw new ToolValidationError(
           'Cannot resume without the original writable worktree. Start a new worker and check the current files.'
         )
       }
     }
+    const allowOverlappingWorktree =
+      useWorktree &&
+      mergeMode === 'manual' &&
+      (ownedPaths === undefined ||
+        this.hasOtherActiveLeaseOverlap(existingRun.workerId, ownedPaths))
     const finishLaunch = this.reserveLaunches([runId], context?.signal)
     const launched = await this.executeWorkerRun({
       runId,
@@ -982,6 +1130,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       allowedTools,
       childCanDelegate,
       isWritable,
+      useWorktree,
+      isolationMode: resumeIsolationMode,
+      allowOverlappingWorktree,
       ownedPaths,
       mergeMode,
       verifyCommand: historySnapshot.verifyCommand,
@@ -1417,19 +1568,33 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     return { forkContext: candidate }
   }
 
-  private async prepareLaunchSpec(
+  private hasOtherActiveLeaseOverlap(
+    excludeWorkerId: string,
+    ownedPaths: readonly string[]
+  ): boolean {
+    const candidate = compileOwnedPatterns(ownedPaths)
+    for (const activeWorkerId of this.#treeState.fileLeases.listActiveWorkers()) {
+      if (activeWorkerId === excludeWorkerId) continue
+      const existing = compileOwnedPatterns(this.#treeState.fileLeases.getLeases(activeWorkerId))
+      if (ownedPatternSetsOverlap(candidate, existing)) return true
+    }
+    return false
+  }
+
+  private async stageLaunchSpec(
     index: number,
     spec: SpawnAgentSpec,
     maxOutputTokensOverride: number | undefined,
     parentToolCallId: string | undefined,
     parentSignal: AbortSignal | undefined
-  ): Promise<PreparedLaunchSpec> {
+  ): Promise<StagedLaunchSpec> {
     const {
       profile,
       childDepth,
       allowedTools,
       childCanDelegate,
       isWritable,
+      explicitWorktree,
       ownedPaths: scope
     } = this.resolveLaunchScope(spec)
     let ownedPaths = scope
@@ -1438,9 +1603,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       attenuateApprovalMode(this.#parentApprovalMode, profile.approvalMode),
       spec.approvalMode
     )
-    const roleSandbox = attenuateSandboxMode(this.#parentSandboxMode, profile.sandboxMode)
-    const effectiveSandboxMode = attenuateSandboxMode(
-      isWritable ? roleSandbox : 'read-only',
+    const previewSandboxMode = this.resolveWorkerSandboxMode(
+      isWritable,
+      explicitWorktree,
+      profile,
       spec.sandboxMode
     )
 
@@ -1459,7 +1625,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         delegationDepth: childDepth,
         allowedTools,
         approvalMode: effectiveApprovalMode,
-        sandboxMode: effectiveSandboxMode,
+        sandboxMode: previewSandboxMode,
         isWritable,
         ownedPaths,
         verifyCommand: spec.verifyCommand,
@@ -1471,114 +1637,225 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
 
-    const promptText =
-      spec.premises && spec.premises.length > 0
-        ? `${formatStructuredPremises(spec.premises)}\n\n${effectiveTask}`
-        : effectiveTask
-
-    const outputFormat: SubagentOutputFormat = spec.outputFormat ?? 'markdown'
-    const requiredMemoryPremises = extractRequiredMemoryPremises(effectiveTask, spec.premises)
-    const requirePremiseVerdicts = requiredMemoryPremises.length > 0
-
-    const resolvedProvider = this.#options.resolveProvider?.(profile)
-    const workerProvider = resolvedProvider?.provider ?? this.#options.provider
-    const workerModelKey =
-      resolvedProvider?.modelKey ?? profile.modelKey ?? this.#options.parentModelKey
-    const workerThinkingEffort: ThinkingSelection =
-      resolvedProvider?.thinkingEffort ?? profile.thinkingEffort ?? 'none'
-
-    const requestedContextMode: SubagentContextMode = spec.contextMode ?? profile.contextMode
-    const forkResolution = this.resolveForkContext(requestedContextMode, workerModelKey)
-    let effectiveContextMode: SubagentContextMode = 'isolated'
-    let forkPrefix: ChatProviderMessage[] = []
-    let forkPrefixTokens = 0
-    let forkPrefixDigest: string | undefined
-    let forkTools: readonly ChatProviderTool[] | undefined
-    let forkSessionId: string | undefined
-    let forkInputBudgetTokens: number | undefined
-
-    if (forkResolution.forkContext) {
-      effectiveContextMode = 'fork'
-      forkPrefix = buildSettledForkPrefix(forkResolution.forkContext.messages)
-      forkTools = forkResolution.forkContext.tools
-      forkSessionId = forkResolution.forkContext.sessionId
-      forkInputBudgetTokens = forkResolution.forkContext.inputBudgetTokens
-      // The worker measures its active tool declarations when preparing each request.
-      forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
-      forkPrefixDigest =
-        forkResolution.forkContext.prefixDigest ?? computeForkPrefixDigest(forkPrefix)
-    }
-
-    const budget: SubagentBudgetConfig = {
-      ...workerAssignmentLimits(profile, this.#options.turnLimits, spec),
-      maxInputTokens: profile.maxInputTokens,
-      maxOutputTokens: resolveMaxOutputTokens(profile, this.#options, maxOutputTokensOverride),
-      stepStallTimeoutMs: this.#options.stepStallTimeoutMs
-    }
-    const forked = effectiveContextMode === 'fork'
-    const role = forked ? 'Forked subagent role' : 'Subagent Role'
-    const instructions = [
-      `[${role}: ${profile.name} (${profile.id})]`,
-      profile.instructions,
-      forked &&
-        `Authorized tools for this worker: ${allowedTools.join(', ')}. If MessageParent is offered, you may also send a brief update to the parent. Other calls will be denied.`,
-      buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
-    ]
-      .filter(Boolean)
-      .join('\n')
-    const initialMessages: ChatProviderMessage[] = []
-    if (!forked) {
-      initialMessages.push({ role: 'system', parts: [{ type: 'text', text: instructions }] })
-      if (this.#options.projectInstructions) {
-        initialMessages.push({
-          role: 'user',
-          parts: [{ type: 'text', text: this.#options.projectInstructions }]
-        })
-      }
-    }
-    // Keep path data in the assignment, outside the trusted system message and shared fork prefix.
-    const assignment = [
-      forked && instructions,
-      assignmentLimits(budget, ownedPaths),
-      `Task:\n${promptText}`
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-    initialMessages.push({ role: 'user', parts: [{ type: 'text', text: assignment }] })
-
-    const mergeMode: SubagentMergeMode = spec.mergePolicy ?? profile.mergePolicy ?? 'auto'
-
     return {
       index,
       runId,
       workerId,
       profile,
       spec,
-      promptText,
       effectiveTaskText: effectiveTask,
       allowedTools,
       childCanDelegate,
       isWritable,
+      explicitWorktree,
       ownedPaths,
-      mergeMode,
-      verifyCommand: spec.verifyCommand,
-      outputFormat,
-      effectiveContextMode,
-      forkFallbackReason: forkResolution.fallbackReason,
-      forkPrefix,
-      forkPrefixTokens,
-      forkPrefixDigest,
-      forkTools,
-      forkSessionId,
-      forkInputBudgetTokens,
       effectiveApprovalMode,
-      effectiveSandboxMode,
-      budget,
-      workerProvider,
-      workerModelKey,
-      workerThinkingEffort,
-      initialMessages
+      maxOutputTokensOverride
     }
+  }
+
+  private finalizePreparedSpecs(staged: readonly StagedLaunchSpec[]): PreparedLaunchSpec[] {
+    const activeWritableLive = [...this.#treeState.liveHandles.values()]
+      .map((handle) => handle.getRecord())
+      .filter((rec) => rec.isolationMode !== 'shared-readonly')
+    const activeLeaseWorkers = this.#treeState.fileLeases.listActiveWorkers()
+    const activeLeasePatternsByWorker = new Map<string, readonly CompiledLeasePattern[]>()
+    for (const activeWorkerId of activeLeaseWorkers) {
+      activeLeasePatternsByWorker.set(
+        activeWorkerId,
+        compileOwnedPatterns(this.#treeState.fileLeases.getLeases(activeWorkerId))
+      )
+    }
+    const hasActiveUnscopedWriter = activeWritableLive.some(
+      (rec) =>
+        rec.isolationMode === 'shared-workspace' && !activeLeasePatternsByWorker.has(rec.workerId)
+    )
+    const hasAnyActiveWritable = activeWritableLive.length > 0 || activeLeaseWorkers.length > 0
+
+    const compiledByIndex = new Map<number, readonly CompiledLeasePattern[]>()
+    const writableIndices: number[] = []
+    for (const item of staged) {
+      if (!item.isWritable) continue
+      writableIndices.push(item.index)
+      if (item.ownedPaths && item.ownedPaths.length > 0) {
+        compiledByIndex.set(item.index, compileOwnedPatterns(item.ownedPaths))
+      }
+    }
+    const hasConcurrentWritable = writableIndices.length > 1 || hasAnyActiveWritable
+
+    return staged.map((item): PreparedLaunchSpec => {
+      let useWorktree = false
+      let isolationMode: SubagentIsolationMode = 'shared-readonly'
+      let mergeMode: SubagentMergeMode = item.spec.mergePolicy ?? item.profile.mergePolicy ?? 'auto'
+      let allowOverlappingWorktree = false
+
+      if (item.isWritable) {
+        if (item.explicitWorktree) {
+          useWorktree = true
+          isolationMode = 'worktree'
+        } else {
+          let hasConflict = false
+          if (hasConcurrentWritable) {
+            const myPatterns = compiledByIndex.get(item.index)
+            if (!myPatterns || hasActiveUnscopedWriter) {
+              hasConflict = true
+            } else {
+              for (const existingPatterns of activeLeasePatternsByWorker.values()) {
+                if (ownedPatternSetsOverlap(myPatterns, existingPatterns)) {
+                  hasConflict = true
+                  break
+                }
+              }
+              if (!hasConflict) {
+                for (const otherIdx of writableIndices) {
+                  if (otherIdx === item.index) continue
+                  const otherPatterns = compiledByIndex.get(otherIdx)
+                  if (!otherPatterns || ownedPatternSetsOverlap(myPatterns, otherPatterns)) {
+                    hasConflict = true
+                    break
+                  }
+                }
+              }
+            }
+          }
+
+          if (hasConflict && this.#options.worktreePool !== undefined) {
+            useWorktree = true
+            isolationMode = 'worktree'
+            mergeMode = 'manual'
+            allowOverlappingWorktree = true
+          } else {
+            useWorktree = false
+            isolationMode = 'shared-workspace'
+          }
+        }
+      }
+
+      const effectiveSandboxMode = this.resolveWorkerSandboxMode(
+        item.isWritable,
+        useWorktree,
+        item.profile,
+        item.spec.sandboxMode
+      )
+
+      const promptText =
+        item.spec.premises && item.spec.premises.length > 0
+          ? `${formatStructuredPremises(item.spec.premises)}\n\n${item.effectiveTaskText}`
+          : item.effectiveTaskText
+
+      const outputFormat: SubagentOutputFormat = item.spec.outputFormat ?? 'markdown'
+      const requiredMemoryPremises = extractRequiredMemoryPremises(
+        item.effectiveTaskText,
+        item.spec.premises
+      )
+      const requirePremiseVerdicts = requiredMemoryPremises.length > 0
+
+      const resolvedProvider = this.#options.resolveProvider?.(item.profile)
+      const workerProvider = resolvedProvider?.provider ?? this.#options.provider
+      const workerModelKey =
+        resolvedProvider?.modelKey ?? item.profile.modelKey ?? this.#options.parentModelKey
+      const workerThinkingEffort: ThinkingSelection =
+        resolvedProvider?.thinkingEffort ?? item.profile.thinkingEffort ?? 'none'
+
+      const requestedContextMode: SubagentContextMode =
+        item.spec.contextMode ?? item.profile.contextMode
+      const forkResolution = this.resolveForkContext(requestedContextMode, workerModelKey)
+      let effectiveContextMode: SubagentContextMode = 'isolated'
+      let forkPrefix: ChatProviderMessage[] = []
+      let forkPrefixTokens = 0
+      let forkPrefixDigest: string | undefined
+      let forkTools: readonly ChatProviderTool[] | undefined
+      let forkSessionId: string | undefined
+      let forkInputBudgetTokens: number | undefined
+
+      if (forkResolution.forkContext) {
+        effectiveContextMode = 'fork'
+        forkPrefix = buildSettledForkPrefix(forkResolution.forkContext.messages)
+        forkTools = forkResolution.forkContext.tools
+        forkSessionId = forkResolution.forkContext.sessionId
+        forkInputBudgetTokens = forkResolution.forkContext.inputBudgetTokens
+        // The worker measures its active tool declarations when preparing each request.
+        forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
+        forkPrefixDigest =
+          forkResolution.forkContext.prefixDigest ?? computeForkPrefixDigest(forkPrefix)
+      }
+
+      const budget: SubagentBudgetConfig = {
+        ...workerAssignmentLimits(item.profile, this.#options.turnLimits, item.spec),
+        maxInputTokens: item.profile.maxInputTokens,
+        maxOutputTokens: resolveMaxOutputTokens(
+          item.profile,
+          this.#options,
+          item.maxOutputTokensOverride
+        ),
+        stepStallTimeoutMs: this.#options.stepStallTimeoutMs
+      }
+      const forked = effectiveContextMode === 'fork'
+      const role = forked ? 'Forked subagent role' : 'Subagent Role'
+      const instructions = [
+        `[${role}: ${item.profile.name} (${item.profile.id})]`,
+        item.profile.instructions,
+        forked &&
+          `Authorized tools for this worker: ${item.allowedTools.join(', ')}. If MessageParent is offered, you may also send a brief update to the parent. Other calls will be denied.`,
+        buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
+      ]
+        .filter(Boolean)
+        .join('\n')
+      const initialMessages: ChatProviderMessage[] = []
+      if (!forked) {
+        initialMessages.push({ role: 'system', parts: [{ type: 'text', text: instructions }] })
+        if (this.#options.projectInstructions) {
+          initialMessages.push({
+            role: 'user',
+            parts: [{ type: 'text', text: this.#options.projectInstructions }]
+          })
+        }
+      }
+      // Keep path data in the assignment, outside the trusted system message and shared fork prefix.
+      const assignment = [
+        forked && instructions,
+        assignmentLimits(budget, isolationMode, item.ownedPaths),
+        `Task:\n${promptText}`
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+      initialMessages.push({ role: 'user', parts: [{ type: 'text', text: assignment }] })
+
+      return {
+        index: item.index,
+        runId: item.runId,
+        workerId: item.workerId,
+        profile: item.profile,
+        spec: item.spec,
+        promptText,
+        effectiveTaskText: item.effectiveTaskText,
+        allowedTools: item.allowedTools,
+        childCanDelegate: item.childCanDelegate,
+        isWritable: item.isWritable,
+        useWorktree,
+        isolationMode,
+        allowOverlappingWorktree,
+        ownedPaths: item.ownedPaths,
+        mergeMode,
+        verifyCommand: item.spec.verifyCommand,
+        outputFormat,
+        effectiveContextMode,
+        forkFallbackReason: forkResolution.fallbackReason,
+        forkPrefix,
+        forkPrefixTokens,
+        forkPrefixDigest,
+        forkTools,
+        forkSessionId,
+        forkInputBudgetTokens,
+        effectiveApprovalMode: item.effectiveApprovalMode,
+        effectiveSandboxMode,
+        budget,
+        workerProvider,
+        workerModelKey,
+        workerThinkingEffort,
+        initialMessages
+      }
+    })
   }
 
   private async launchPreparedWorker(
@@ -1594,7 +1871,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
   ) {
     const createdAt = this.#now()
-    const initialWorktree: SubagentWorktreeInfo | undefined = item.isWritable
+    const initialWorktree: SubagentWorktreeInfo | undefined = item.useWorktree
       ? {
           state: 'none',
           ownedPaths: item.ownedPaths ? [...item.ownedPaths] : undefined,
@@ -1616,7 +1893,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       contextMode: item.spec.contextMode ?? item.profile.contextMode,
       effectiveContextMode: item.effectiveContextMode,
       forkFallbackReason: item.forkFallbackReason,
-      isolationMode: item.isWritable ? 'worktree' : 'shared-readonly',
+      isolationMode: item.isolationMode,
       sandboxMode: item.effectiveSandboxMode,
       approvalMode: item.effectiveApprovalMode,
       delegationDepth: this.#currentDepth + 1,
@@ -1679,6 +1956,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       allowedTools: item.allowedTools,
       childCanDelegate: item.childCanDelegate,
       isWritable: item.isWritable,
+      useWorktree: item.useWorktree,
+      isolationMode: item.isolationMode,
+      allowOverlappingWorktree: item.allowOverlappingWorktree,
       ownedPaths: item.ownedPaths,
       mergeMode: item.mergeMode,
       verifyCommand: item.verifyCommand,
@@ -1721,6 +2001,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     readonly allowedTools: readonly string[]
     readonly childCanDelegate: boolean
     readonly isWritable: boolean
+    readonly useWorktree: boolean
+    readonly isolationMode: SubagentIsolationMode
+    readonly allowOverlappingWorktree?: boolean
     readonly ownedPaths?: readonly string[]
     readonly mergeMode: SubagentMergeMode
     readonly verifyCommand?: string
@@ -2148,10 +2431,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         }
 
         let outcome: SubagentRunOutcome
-        if (params.isWritable) {
-          if (!this.#options.worktreePool || !params.ownedPaths) {
+        if (params.useWorktree) {
+          if (!this.#options.worktreePool) {
             throw new Error(
-              `Writable subagent role "${params.profile.id}" requires worktreePool and ownedPaths.`
+              `Writable subagent role "${params.profile.id}" requires worktreePool for isolated worktree execution.`
             )
           }
           outcome = await runWritableSubagent({
@@ -2162,6 +2445,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             mainCwd: this.#options.parentRegistry.cwd,
             allowedTools: params.allowedTools,
             ownedPaths: params.ownedPaths,
+            allowOverlappingWorktree: params.allowOverlappingWorktree,
             mergeMode: params.mergeMode,
             verifyCommand: params.verifyCommand,
             worktreePool: this.#options.worktreePool,
@@ -2279,6 +2563,112 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               })
             }
           })
+        } else if (params.isWritable) {
+          let acquiredSharedLeases = false
+          try {
+            if (params.ownedPaths && params.ownedPaths.length > 0) {
+              const leaseResult = this.#treeState.fileLeases.tryAcquire(
+                params.workerId,
+                params.ownedPaths
+              )
+              if (!leaseResult.acquired) {
+                throw new Error(leaseResult.reason)
+              }
+              acquiredSharedLeases = true
+            }
+            const sharedInterceptors = acquiredSharedLeases
+              ? composeRegistryInterceptors(
+                  createFileLeaseInterceptor(
+                    this.#treeState.fileLeases,
+                    params.workerId,
+                    this.#options.parentRegistry.cwd
+                  ),
+                  createBulkheadGuardInterceptor()
+                )
+              : createBulkheadGuardInterceptor()
+
+            const childDispatcher = createParallelChildDispatcher({
+              runId: params.runId,
+              workerId: params.workerId,
+              profile: params.profile,
+              parentToolCallId: params.parentToolCallId,
+              delegationDepth: params.delegationDepth,
+              parentRegistry: this.#options.parentRegistry,
+              createChildRegistry: this.#options.createChildRegistry,
+              allowedTools: params.allowedTools,
+              approvalMode: params.effectiveApprovalMode,
+              sandboxMode: params.effectiveSandboxMode,
+              cwd: this.#options.parentRegistry.cwd,
+              extraInterceptors: sharedInterceptors,
+              nestedDelegationTools: buildNestedTools(this.#options.parentRegistry.cwd),
+              dontAsk: this.#options.dontAsk,
+              workerObservations,
+              observationRunId,
+              messageParent,
+              parentObservations: this.#options.parentObservations,
+              mcpToolCatalog: this.#options.mcpToolCatalog,
+              resolveMcpToolAnnotations: this.#options.resolveMcpToolAnnotations,
+              getWorkerTaint: () => workerTaint,
+              observeWorkerTaint,
+              pauseBudgetClock: () => budgetGuard.pauseClock(),
+              getRemainingToolCalls: () => budgetGuard.getRemainingToolCalls(),
+              onToolCallsExecuted: (count) => budgetGuard.recordToolCalls(count)
+            })
+
+            outcome = await runUnifiedSubagent({
+              runId: params.runId,
+              sessionId: this.#options.sessionId,
+              workerId: params.workerId,
+              profile: params.profile,
+              delegationDepth: params.delegationDepth,
+              resumed: params.resumed,
+              outputFormat: params.outputFormat,
+              outputValidator: this.#options.outputValidator,
+              requiredMemoryPremises,
+              effectiveContextMode: params.effectiveContextMode,
+              forkFallbackReason: params.forkFallbackReason,
+              forkPrefix: params.forkPrefix,
+              forkPrefixTokens: params.forkPrefixTokens,
+              forkTools: params.forkTools,
+              forkSessionId: params.forkSessionId,
+              forkInputBudgetTokens: params.forkInputBudgetTokens,
+              ownedPaths: params.ownedPaths,
+              verifyCommand: params.verifyCommand,
+              initialMessages: params.initialMessages,
+              priorUsage: params.priorUsage,
+              priorStepsUsed: params.priorStepsUsed,
+              budget: params.budget,
+              budgetGuard,
+              provider: params.workerProvider,
+              thinkingEffort: params.workerThinkingEffort,
+              cacheRetention: this.#cacheRetention,
+              sharedPrefixKey,
+              childDispatcher,
+              workerObservations,
+              onSteeringClosed: closeSteering,
+              holdOutputForReview: Boolean(this.#options.onAfterDelegate),
+              runStore: this.#runStore,
+              eventSink: this.#eventSink,
+              signal: workerAbortController.signal,
+              timeoutController,
+              steeringQueue,
+              pendingReply,
+              telemetry: workerTelemetry,
+              textGeneration: this.#textGeneration,
+              maxAttempts: this.#options.maxAttempts,
+              retryDelayMs: this.#options.retryDelayMs,
+              onFirstStepSettled: () => params.staggerSlot.markFirstStepSettled(),
+              onRecordUpdated: (record) => {
+                latestRecord = record
+              },
+              now: this.#now
+            })
+            outcome = await settleOutcome(outcome)
+          } finally {
+            if (acquiredSharedLeases) {
+              this.#treeState.fileLeases.release(params.workerId)
+            }
+          }
         } else {
           const childDispatcher = createParallelChildDispatcher({
             runId: params.runId,

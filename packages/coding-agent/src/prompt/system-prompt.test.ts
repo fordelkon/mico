@@ -577,7 +577,9 @@ describe('buildSystemPrompt', () => {
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
       codeMode: { writableWorkers: true }
     })
-    expect(writable).toContain('coder for isolated worktree edits')
+    expect(writable).toContain('coder for workspace edits')
+    expect(writable).toContain('shared local workspace directly by default')
+    expect(writable).toContain('isolationMode: "worktree"')
     expect(writable).toContain('never create git worktrees manually in Bash')
     expect(writable).toContain('.worktreeinclude while excluding .env')
 

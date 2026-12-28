@@ -45,6 +45,7 @@ import {
   type SpawnAgentSpec,
   type StopAgentInput,
   type StoredToolTrace,
+  SUBAGENT_ISOLATION_MODES,
   SUBAGENT_STREAM_DELTA_KINDS,
   type SubagentBudgetSnapshot,
   type SubagentControlCommand,
@@ -116,6 +117,7 @@ import {
   SubagentBudgetSnapshotSchema,
   SubagentControlCommandSchema,
   SubagentEventRecordSchema,
+  SubagentIsolationModeSchema,
   SubagentLaunchResultSchema,
   SubagentPremiseSchema,
   SubagentProfileSchema,
@@ -440,6 +442,14 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
       maxSteps: 200,
       timeoutMs: 14_400_000
     }
+    expect(SUBAGENT_ISOLATION_MODES).toEqual(['shared-readonly', 'shared-workspace', 'worktree'])
+    for (const mode of SUBAGENT_ISOLATION_MODES) {
+      expect(SubagentIsolationModeSchema.parse(mode)).toBe(mode)
+    }
+    expect(SubagentIsolationModeSchema.safeParse('invalid-mode').success).toBe(false)
+    expect(
+      SpawnAgentInputSchema.safeParse({ ...assignment, isolationMode: 'shared-workspace' }).success
+    ).toBe(true)
     expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(true)
     expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(true)
     expect(SpawnAgentInputSchema.safeParse({ ...assignment, maxSteps: 201 }).success).toBe(false)

@@ -5,11 +5,11 @@ import { SubagentEventRecordSchema, SubagentRunRecordSchema } from '@mico/protoc
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
-  TEST_PROFILE,
   createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  TEST_PROFILE
 } from '../__tests__/test-helpers'
 import { SessionEventLog } from '../journal/event-log'
 import {
@@ -767,5 +767,36 @@ describe('SubagentRunsRepo', () => {
       .run(digestRow!.history_blob_digest)
 
     expect(() => repo.loadWorkerHistory('srun-tamper')).toThrow(/digest/i)
+  })
+
+  it('user saves a run when isolationMode is shared-workspace, then SQLite persists and reloads it cleanly', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    const { repo } = createRepoFixture(database)
+
+    const sharedRun = buildRunRecord({
+      runId: 'srun-shared-ws',
+      workerId: 'worker-coder-shared',
+      role: 'coder',
+      isolationMode: 'shared-workspace',
+      sandboxMode: 'workspace-write',
+      worktree: undefined
+    })
+
+    repo.createRun(
+      sharedRun,
+      buildHistorySnapshot({ runId: 'srun-shared-ws', workerId: 'worker-coder-shared' })
+    )
+
+    const loaded = repo.getRun('srun-shared-ws')
+    expect(loaded).toBeDefined()
+    expect(SubagentRunRecordSchema.safeParse(loaded).success).toBe(true)
+    expect(loaded).toMatchObject({
+      runId: 'srun-shared-ws',
+      role: 'coder',
+      isolationMode: 'shared-workspace',
+      sandboxMode: 'workspace-write'
+    })
+    expect(loaded?.worktree).toBeUndefined()
   })
 })

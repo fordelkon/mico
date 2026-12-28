@@ -215,6 +215,45 @@ describe('RunCode unified Code Mode tool', () => {
     }
   )
 
+  it('user spawns a custom role when isolationMode is shared-workspace inside RunCode, then mutatedWorkspace is true', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-shared-ws-')
+    const coordinator = createAgentPort()
+    coordinator.spawnOperation = () => ({
+      kind: 'delegate-writable',
+      role: 'custom-editor',
+      ownedPaths: []
+    })
+    coordinator.spawn = async () => ({
+      runs: [
+        {
+          role: 'custom-editor',
+          runId: 'r0',
+          workerId: 'w0',
+          state: 'completed',
+          status: 'settled',
+          delegationDepth: 1
+        }
+      ]
+    })
+    const registry = createWorkspaceTools(cwd, {
+      subagents: { coordinator },
+      requestApproval: async () => true
+    })
+    const result = await registry.execute(
+      {
+        toolName: 'RunCode',
+        toolCallId: 'shared-ws-spawn',
+        input: {
+          code: "return (await agents.spawn({ role: 'custom-editor', task: 'Edit', isolationMode: 'shared-workspace' })).runs.length"
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.result.isError).toBe(false)
+    expect(result.result.output).toBe('1')
+    expect(result.trace.details).toMatchObject({ mutatedWorkspace: true })
+  })
+
   it('user runs RunCode with Bash, store, agents, and spill when invoking TypeScript, then metrics and events emit', async () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-')
     await writeFile(join(cwd, 'data.txt'), 'line-1\nline-2\nline-3\n', 'utf8')

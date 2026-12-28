@@ -223,7 +223,7 @@ function delegationGuidance(
       lines.push(`Available roles are ${context.workerRoles.join(', ')}.`)
     } else if (allowCoder) {
       lines.push(
-        'Use explorer for discovery, planner for decomposition, verifier for checks, adversary for critical review, or coder for isolated worktree edits.'
+        'Use explorer for discovery, planner for decomposition, verifier for checks, adversary for critical review, or coder for workspace edits.'
       )
     } else {
       lines.push(
@@ -241,7 +241,7 @@ function delegationGuidance(
       )
     if (allowCoder) {
       lines.push(
-        'Use coder workers with disjoint ownedPaths (workspace-relative). Mico automatically provisions isolated worktrees (even in non-git workspaces), applies .worktreeinclude while excluding .env, and auto-merges or rolls back on verifyCommand failure; never create git worktrees manually in Bash. Keep shared interfaces with one owner and verify the integrated result.'
+        'Coder workers edit the shared local workspace directly by default (immediate edits, no merge step). For concurrent coder workers, provide disjoint ownedPaths (workspace-relative) to guard scopes, or set isolationMode: "worktree" (with mergePolicy: "manual" or verifyCommand) when isolated patch review is desired; Mico manages isolated worktrees automatically (even in non-git workspaces, applying .worktreeinclude while excluding .env) so never create git worktrees manually in Bash. Keep shared interfaces with one owner and verify the integrated result.'
       )
     } else if (canEdit) {
       lines.push(
@@ -602,8 +602,8 @@ function buildAttributedContextMessages(input: AttributedContextInput): ChatProv
 
 export {
   type AttributedContextInput,
-  buildAttributedContextMessages,
   type BuildSystemPromptOptions,
+  buildAttributedContextMessages,
   buildSystemPrompt,
   buildSystemPromptSections,
   type PromptPreset,

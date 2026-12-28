@@ -1396,6 +1396,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
           await coordinator.spawn({
             role: 'coder',
             task: 'Draft a file',
+            isolationMode: 'worktree',
             ownedPaths: ['draft.txt'],
             mergePolicy,
             maxSteps: state === 'partial_budget' ? 1 : 3,
@@ -1754,8 +1755,9 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       expect(serialized).not.toContain('$defs')
     }
 
-    // Writable mode advertises worktree/non-git/.worktreeinclude/.env/verifyCommand behavior and writable fields.
+    // Writable mode advertises shared-workspace default and opt-in worktree/non-git/.worktreeinclude/.env/verifyCommand behavior.
     const fullSpawn = fullTools[0].definition
+    expect(fullSpawn.description).toContain('shared local workspace directly by default')
     expect(fullSpawn.description).toContain('isolated worktrees')
     expect(fullSpawn.description).toContain('non-git')
     expect(fullSpawn.description).toContain('.worktreeinclude')
@@ -1947,10 +1949,469 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       await vi.advanceTimersByTimeAsync(7_001)
       vi.useRealTimers()
       const { runs } = await pending
-      expect(runs[0].state).toBe('waiting_merge')
+      expect(runs[0].state).toBe('completed')
+      expect(runs[0].worktree?.state).toBe('none')
+      expect(pool.listActive()).toEqual([])
       expect(toolOutputs[0]).toContain('Command timed out after 7000 milliseconds')
     } finally {
       vi.useRealTimers()
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user spawns a single coder when no worktree option is set, then it edits shared-workspace directly and resumes cleanly', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-shared-ws-default-')
+    const poolRootDir = await createTemporaryWorkspace('mico-shared-ws-pool-')
+    await writeFile(join(mainCwd, 'app.ts'), 'export const value = 1\n', 'utf8')
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+
+    const { registry } = buildParentRegistry(mainCwd, true, {
+      approvalMode: 'auto',
+      sandboxPosture: {
+        mode: 'full-access',
+        engine: 'none',
+        failClosed: false,
+        networkPolicy: 'unrestricted',
+        allowlistDomains: [],
+        inWorktree: false
+      }
+    })
+    const seenPrompts: string[] = []
+    let callIdx = 0
+    const provider = makeProvider(async (request) => {
+      callIdx += 1
+      seenPrompts.push(collectTextFromRequest(request))
+      if (callIdx === 1) {
+        return streamParts(
+          toolCallChunk('w1', 'Write', {
+            file_path: 'app.ts',
+            content: 'export const value = 2\n'
+          }),
+          finishPart('tool-calls')
+        )
+      }
+      if (callIdx === 2) {
+        return streamParts(textChunk('Updated app.ts directly.'), finishPart('stop'))
+      }
+      if (callIdx === 3) {
+        return streamParts(
+          toolCallChunk('w2', 'Write', {
+            file_path: 'app.ts',
+            content: 'export const value = 3\n'
+          }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('Resumed direct edit.'), finishPart('stop'))
+    })
+
+    // 1. Works with zero worktreePool configured, preserving full-access sandboxMode.
+    const noPoolCoordinator = new SubagentCoordinator({
+      sessionId: 'shared-ws-no-pool',
+      parentRegistry: registry,
+      provider
+    })
+    expect(noPoolCoordinator.spawnOperation({ role: 'coder', task: 'Edit app.ts' })).toEqual({
+      kind: 'delegate-writable',
+      role: 'coder',
+      ownedPaths: []
+    })
+
+    const [{ runId }] = (await noPoolCoordinator.spawn({ role: 'coder', task: 'Edit app.ts' })).runs
+    const saved = await noPoolCoordinator.runStore.getRun(runId)
+    expect(saved).toMatchObject({
+      state: 'completed',
+      isolationMode: 'shared-workspace',
+      sandboxMode: 'full-access'
+    })
+    expect(saved?.worktree).toBeUndefined()
+    expect(await readFile(join(mainCwd, 'app.ts'), 'utf8')).toBe('export const value = 2\n')
+    expect(seenPrompts[0]).toContain('You are editing the shared local workspace directly.')
+    expect(seenPrompts[0]).not.toContain('Your current directory is the isolated worktree.')
+
+    expect(await noPoolCoordinator.sendOperation(runId)).toEqual({
+      kind: 'delegate-writable',
+      role: 'coder',
+      ownedPaths: []
+    })
+    const resumed = await noPoolCoordinator.send({
+      runId,
+      message: 'Bump value to 3.',
+      wait: true
+    })
+    expect(resumed).toMatchObject({
+      delivery: 'resumed',
+      state: 'completed',
+      summary: 'Resumed direct edit.'
+    })
+    expect(await readFile(join(mainCwd, 'app.ts'), 'utf8')).toBe('export const value = 3\n')
+
+    // 2. Also defaults to shared-workspace with zero worktree overhead even when worktreePool IS present.
+    const acquireSpy = vi.spyOn(pool, 'acquire')
+    const withPoolCoordinator = new SubagentCoordinator({
+      sessionId: 'shared-ws-with-pool',
+      parentRegistry: registry,
+      worktreePool: pool,
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall('Write', { file_path: 'app.ts', content: 'export const value = 4\n' })
+          ]),
+          fauxResponse('Direct edit with pool present.')
+        ]
+      })
+    })
+    try {
+      const [withPoolRun] = (
+        await withPoolCoordinator.spawn({ role: 'coder', task: 'Update app.ts again.' })
+      ).runs
+      expect(withPoolRun.state).toBe('completed')
+      expect((await withPoolCoordinator.runStore.getRun(withPoolRun.runId))?.isolationMode).toBe(
+        'shared-workspace'
+      )
+      expect(acquireSpy).not.toHaveBeenCalled()
+      expect(pool.listActive()).toEqual([])
+      expect(await readFile(join(mainCwd, 'app.ts'), 'utf8')).toBe('export const value = 4\n')
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user scopes shared-workspace coders when disjoint ownedPaths are given, then leases guard edits and release', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-shared-ws-leases-')
+    await writeFile(join(mainCwd, 'a.ts'), 'a=1\n', 'utf8')
+    await writeFile(join(mainCwd, 'b.ts'), 'b=1\n', 'utf8')
+    await writeFile(join(mainCwd, 'other.ts'), 'other=1\n', 'utf8')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const fileLeases = new FileLeaseRegistry()
+
+    const toolResults: string[] = []
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'shared-ws-leases',
+      parentRegistry: registry,
+      fileLeases,
+      provider: makeProvider(async (request) => {
+        const serialized = JSON.stringify(request.messages)
+        const toolMsg = request.messages.find((msg) => msg.role === 'tool')
+        if (toolMsg?.role === 'tool') {
+          for (const part of toolMsg.parts) {
+            toolResults.push(`${part.toolCallId}:${part.isError}:${part.output}`)
+          }
+          return streamParts(textChunk('Finished scoped edit.'), finishPart('stop'))
+        }
+        if (serialized.includes('EDIT_A')) {
+          return streamParts(
+            toolCallChunk('write-a-ok', 'Write', { file_path: 'a.ts', content: 'a=2\n' }),
+            toolCallChunk('write-a-blocked', 'Write', {
+              file_path: 'other.ts',
+              content: 'escaped\n'
+            }),
+            finishPart('tool-calls')
+          )
+        }
+        return streamParts(
+          toolCallChunk('write-b-ok', 'Write', { file_path: 'b.ts', content: 'b=2\n' }),
+          finishPart('tool-calls')
+        )
+      })
+    })
+
+    const batch = await coordinator.spawn({
+      agents: [
+        { role: 'coder', task: 'EDIT_A in a.ts', ownedPaths: ['a.ts'] },
+        { role: 'coder', task: 'EDIT_B in b.ts', ownedPaths: ['b.ts'] }
+      ]
+    })
+    expect(batch.runs.map((r) => r.state)).toEqual(['completed', 'completed'])
+    for (const run of batch.runs) {
+      expect((await coordinator.runStore.getRun(run.runId))?.isolationMode).toBe('shared-workspace')
+    }
+    expect(await readFile(join(mainCwd, 'a.ts'), 'utf8')).toBe('a=2\n')
+    expect(await readFile(join(mainCwd, 'b.ts'), 'utf8')).toBe('b=2\n')
+    expect(await readFile(join(mainCwd, 'other.ts'), 'utf8')).toBe('other=1\n')
+    expect(
+      toolResults.some(
+        (entry) =>
+          entry.startsWith('write-a-blocked:true:') && entry.includes('File lease violation')
+      )
+    ).toBe(true)
+    expect(fileLeases.listActiveWorkers()).toEqual([])
+  })
+
+  it('user requests worktree isolation when spawning a coder, then patch transactions run and missing prerequisites reject', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-explicit-wt-')
+    const poolRootDir = await createTemporaryWorkspace('mico-explicit-wt-pool-')
+    await writeFile(join(mainCwd, 'module.ts'), 'export const n = 1\n', 'utf8')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+
+    const noPoolCoordinator = new SubagentCoordinator({
+      sessionId: 'explicit-wt-no-pool',
+      parentRegistry: registry,
+      provider: createFauxChatProvider({ responses: [] })
+    })
+    await expect(
+      noPoolCoordinator.spawn({
+        role: 'coder',
+        task: 'Edit in worktree',
+        isolationMode: 'worktree',
+        ownedPaths: ['module.ts']
+      })
+    ).rejects.toThrow(/worktreePool/)
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'explicit-wt',
+      parentRegistry: registry,
+      worktreePool: pool,
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall('Write', { file_path: 'module.ts', content: 'export const n = 2\n' })
+          ]),
+          fauxResponse('Patched module.ts in worktree.')
+        ]
+      })
+    })
+    try {
+      await expect(
+        coordinator.spawn({
+          role: 'coder',
+          task: 'Edit without ownedPaths',
+          isolationMode: 'worktree'
+        })
+      ).rejects.toThrow(/requires non-empty ownedPaths/)
+
+      const [run] = (
+        await coordinator.spawn({
+          role: 'coder',
+          task: 'Edit module.ts',
+          isolationMode: 'worktree',
+          ownedPaths: ['module.ts']
+        })
+      ).runs
+      expect(run).toMatchObject({
+        state: 'completed',
+        patchCommitted: true,
+        appliedFiles: ['module.ts'],
+        worktree: { state: 'merged', mergePolicy: 'auto' }
+      })
+      expect((await coordinator.runStore.getRun(run.runId))?.isolationMode).toBe('worktree')
+      expect(await readFile(join(mainCwd, 'module.ts'), 'utf8')).toBe('export const n = 2\n')
+      expect(pool.listActive()).toEqual([])
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user spawns overlapping or unscoped coders when worktreePool exists, then they auto-isolate into manual worktrees', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-auto-isolate-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-auto-isolate-pool-')
+    await writeFile(join(mainCwd, 'shared.ts'), 'export const v = 0\n', 'utf8')
+    await writeFile(join(mainCwd, 'outside.ts'), 'export const out = 0\n', 'utf8')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const fileLeases = new FileLeaseRegistry()
+    const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
+
+    const blockedOutsideResults: string[] = []
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'auto-isolate-batch',
+      parentRegistry: registry,
+      worktreePool: pool,
+      fileLeases,
+      provider: makeProvider(async (request) => {
+        const serialized = JSON.stringify(request.messages)
+        const toolMsg = request.messages.find((msg) => msg.role === 'tool')
+        if (toolMsg?.role === 'tool') {
+          for (const part of toolMsg.parts) {
+            if (part.isError) blockedOutsideResults.push(part.output)
+          }
+          return streamParts(textChunk('Isolated change ready.'), finishPart('stop'))
+        }
+        if (serialized.includes('OVERLAP_1')) {
+          return streamParts(
+            toolCallChunk('ov1', 'Write', {
+              file_path: 'shared.ts',
+              content: 'export const v = 1\n'
+            }),
+            toolCallChunk('ov1-out', 'Write', {
+              file_path: 'outside.ts',
+              content: 'should be blocked\n'
+            }),
+            finishPart('tool-calls')
+          )
+        }
+        if (serialized.includes('OVERLAP_2')) {
+          return streamParts(
+            toolCallChunk('ov2', 'Write', {
+              file_path: 'shared.ts',
+              content: 'export const v = 2\n'
+            }),
+            finishPart('tool-calls')
+          )
+        }
+        if (serialized.includes('OMITTED_1')) {
+          return streamParts(
+            toolCallChunk('om1', 'Write', {
+              file_path: 'shared.ts',
+              content: 'export const v = 10\n'
+            }),
+            finishPart('tool-calls')
+          )
+        }
+        return streamParts(
+          toolCallChunk('om2', 'Write', {
+            file_path: 'shared.ts',
+            content: 'export const v = 20\n'
+          }),
+          finishPart('tool-calls')
+        )
+      })
+    })
+
+    try {
+      // 1. Overlapping ownedPaths in one batch -> both auto-upgrade to manual-merge worktrees and keep scope guards.
+      const overlapping = await coordinator.spawn({
+        agents: [
+          { role: 'coder', task: 'OVERLAP_1', ownedPaths: ['shared.ts'] },
+          { role: 'coder', task: 'OVERLAP_2', ownedPaths: ['shared.ts'] }
+        ]
+      })
+      expect(overlapping.runs.map((r) => r.state)).toEqual(['waiting_merge', 'waiting_merge'])
+      for (const run of overlapping.runs) {
+        expect(await coordinator.runStore.getRun(run.runId)).toMatchObject({
+          isolationMode: 'worktree',
+          worktree: { state: 'ready_for_merge', mergePolicy: 'manual' }
+        })
+      }
+      expect(blockedOutsideResults.some((msg) => msg.includes('File lease violation'))).toBe(true)
+      expect(await readFile(join(mainCwd, 'shared.ts'), 'utf8')).toBe('export const v = 0\n')
+      expect(await readFile(join(mainCwd, 'outside.ts'), 'utf8')).toBe('export const out = 0\n')
+
+      for (const run of overlapping.runs) {
+        await coordinator.discardWorktree(run.runId)
+      }
+
+      // 2. Omitted ownedPaths in a concurrent batch -> both auto-upgrade to manual-merge worktrees.
+      const omitted = await coordinator.spawn({
+        agents: [
+          { role: 'coder', task: 'OMITTED_1' },
+          { role: 'coder', task: 'OMITTED_2' }
+        ]
+      })
+      expect(omitted.runs.map((r) => r.state)).toEqual(['waiting_merge', 'waiting_merge'])
+      for (const run of omitted.runs) {
+        expect(await coordinator.runStore.getRun(run.runId)).toMatchObject({
+          isolationMode: 'worktree',
+          worktree: { state: 'ready_for_merge', mergePolicy: 'manual' }
+        })
+      }
+      expect(await readFile(join(mainCwd, 'shared.ts'), 'utf8')).toBe('export const v = 0\n')
+
+      for (const run of omitted.runs) {
+        await coordinator.discardWorktree(run.runId)
+      }
+
+      // 3. Second writable worker spawned while an unscoped shared-workspace coder is still active auto-isolates.
+      const bgStarted = Promise.withResolvers<void>()
+      const bgRelease = Promise.withResolvers<void>()
+      const concurrentCoordinator = new SubagentCoordinator({
+        sessionId: 'auto-isolate-active-bg',
+        parentRegistry: registry,
+        worktreePool: pool,
+        fileLeases,
+        provider: makeProvider(async (request) => {
+          const text = collectTextFromRequest(request)
+          const hasToolResult = request.messages.some((msg) => msg.role === 'tool')
+          if (text.includes('BG_WRITER')) {
+            bgStarted.resolve()
+            await bgRelease.promise
+            return streamParts(textChunk('Background shared edit done.'), finishPart('stop'))
+          }
+          if (!hasToolResult) {
+            return streamParts(
+              toolCallChunk('fg-w', 'Write', {
+                file_path: 'shared.ts',
+                content: 'export const v = 99\n'
+              }),
+              finishPart('tool-calls')
+            )
+          }
+          return streamParts(textChunk('Second writer isolated.'), finishPart('stop'))
+        })
+      })
+      const [bgRun] = (
+        await concurrentCoordinator.spawn({
+          role: 'coder',
+          task: 'BG_WRITER edit in shared workspace',
+          background: true
+        })
+      ).runs
+      await bgStarted.promise
+      try {
+        expect((await concurrentCoordinator.runStore.getRun(bgRun.runId))?.isolationMode).toBe(
+          'shared-workspace'
+        )
+        const [secondRun] = (
+          await concurrentCoordinator.spawn({
+            role: 'coder',
+            task: 'SECOND_WRITER edit shared.ts',
+            ownedPaths: ['shared.ts']
+          })
+        ).runs
+        expect(secondRun.state).toBe('waiting_merge')
+        expect(await concurrentCoordinator.runStore.getRun(secondRun.runId)).toMatchObject({
+          isolationMode: 'worktree',
+          worktree: { state: 'ready_for_merge', mergePolicy: 'manual' }
+        })
+        await concurrentCoordinator.discardWorktree(secondRun.runId)
+      } finally {
+        bgRelease.resolve()
+        await concurrentCoordinator.wait({ runIds: [bgRun.runId] })
+      }
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user finishes a worktree run when zero files changed, then the untouched worktree and leases auto-clean', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-clean-wt-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-clean-wt-pool-')
+    await writeFile(join(mainCwd, 'readonly.ts'), 'export const ok = true\n', 'utf8')
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    const fileLeases = new FileLeaseRegistry()
+    const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'clean-wt',
+      parentRegistry: registry,
+      worktreePool: pool,
+      fileLeases,
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { file_path: 'readonly.ts' })]),
+          fauxResponse('No edits were required.')
+        ]
+      })
+    })
+    try {
+      const [run] = (
+        await coordinator.spawn({
+          role: 'coder',
+          task: 'Check readonly.ts and edit only if broken.',
+          isolationMode: 'worktree',
+          ownedPaths: ['readonly.ts'],
+          mergePolicy: 'manual'
+        })
+      ).runs
+      expect(run.state).toBe('completed')
+      expect(run.worktree).toMatchObject({
+        state: 'none',
+        diffStat: { filesChanged: 0, paths: [] }
+      })
+      expect(run.worktree?.worktreePath).toBeUndefined()
+      expect(pool.listActive()).toEqual([])
+      expect(fileLeases.listActiveWorkers()).toEqual([])
+    } finally {
       await pool.cleanupAll()
     }
   })
