@@ -2,7 +2,7 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolRegistry } from './registry'
-import { createSaveSkillTool } from './save-skill'
+import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from './save-skill'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 afterEach(removeTemporaryPaths)
@@ -185,5 +185,21 @@ describe('SaveSkill write protections', () => {
     expect(tooLong.result.isError).toBe(true)
     expect(tooLong.result.output).toContain('body-max-lines')
     expect(approvals).toBe(0)
+  })
+
+  it('user inspects SaveSkill calibration text when guidance renders, then SKIP-first contrast anchors and tool description stay aligned', () => {
+    expect(SKILL_EXTRACTION_REMINDER).toContain(
+      'Decide BEFORE writing the final reply: SKIP SaveSkill'
+    )
+    expect(SKILL_EXTRACTION_REMINDER).toContain('CALL SaveSkill once now')
+    expect(SKILL_EXTRACTION_REMINDER.indexOf('SKIP SaveSkill')).toBeLessThan(
+      SKILL_EXTRACTION_REMINDER.indexOf('CALL SaveSkill')
+    )
+    expect(SKILL_EXTRACTION_REMINDER).toContain('never retry after denial')
+
+    const tool = createSaveSkillTool(() => true)
+    expect(tool.definition.description).toContain(
+      'non-routine bug-fix or operational procedure (never for typos, spelling, or formatting edits)'
+    )
   })
 })

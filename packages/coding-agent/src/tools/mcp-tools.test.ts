@@ -1045,4 +1045,225 @@ describe('MCP tools', () => {
     expect(driftedPrompt).toHaveBeenCalledOnce()
     expect(driftedPrompt.mock.calls[0]?.[0].mcp?.schemaDigest).not.toBe(expectedDigest)
   })
+
+  it('user requests exactTools batch or narrow small-catalog query when searching MCP tools, then schemas inline without N+1 loops', async () => {
+    const shopTools: McpTool[] = [
+      {
+        ...entry,
+        name: 'inspect_cart',
+        description: 'Inspect current customer shopping cart contents.',
+        inputSchema: {
+          type: 'object',
+          properties: { customerId: { type: 'string' } },
+          required: ['customerId']
+        }
+      },
+      {
+        ...entry,
+        name: 'clear_stale_items',
+        description: 'Clear stale pre-existing items from a customer shopping cart.',
+        inputSchema: {
+          type: 'object',
+          properties: { customerId: { type: 'string' } },
+          required: ['customerId']
+        }
+      },
+      {
+        ...entry,
+        name: 'add_item',
+        description: 'Add a SKU and quantity to a customer shopping cart.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            customerId: { type: 'string' },
+            sku: { type: 'string' },
+            quantity: { type: 'integer' }
+          },
+          required: ['customerId', 'sku', 'quantity']
+        }
+      },
+      {
+        ...entry,
+        name: 'checkout_order',
+        description: 'Submit the customer shopping cart for checkout.',
+        inputSchema: {
+          type: 'object',
+          properties: { customerId: { type: 'string' } },
+          required: ['customerId']
+        }
+      },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        ...entry,
+        name: `billing_report_${i}`,
+        description: `Export monthly ledger summary report ${i}.`,
+        inputSchema: {
+          type: 'object',
+          properties: { period: { type: 'string' } },
+          required: ['period']
+        }
+      }))
+    ]
+    expect(shouldDeferMcpSchemas(shopTools)).toBe(false)
+    const registry = createWorkspaceTools('/project', { mcpTools: shopTools })
+    const signal = new AbortController().signal
+    const search = async (input: JsonObject) => {
+      const { result } = await registry.execute(
+        { toolName: 'SearchMcpTools', toolCallId: 'batch', input },
+        signal
+      )
+      expect(result.isError).toBe(false)
+      return McpSearchResultsSchema.parse(JSON.parse(result.output))
+    }
+
+    // Narrow small-catalog query (<= 5 matches, <= 4 KiB schemas) inlines full schemas directly.
+    const narrowQuery = await search({ query: 'shopping cart' })
+    expect(narrowQuery.tools.map((t) => t.name).sort()).toEqual([
+      'add_item',
+      'checkout_order',
+      'clear_stale_items',
+      'inspect_cart'
+    ])
+    expect(narrowQuery.schemaDeferred).toBeUndefined()
+    expect(narrowQuery.tools.every((t) => t.schemaDeferred === undefined)).toBe(true)
+    expect(narrowQuery.tools.find((t) => t.name === 'add_item')?.inputSchema).toEqual(
+      shopTools[2].inputSchema
+    )
+
+    // Explicit includeSchema: false still defers even on a narrow small-catalog query.
+    const explicitDefer = await search({ query: 'shopping cart', includeSchema: false })
+    expect(explicitDefer.schemaDeferred).toBe(true)
+    expect(explicitDefer.schemaHint).toContain('exactTools: [...]')
+    expect(explicitDefer.schemaHint).toContain('format: "ts_stub"')
+
+    // Broad browse on small catalog still defers and gives batch-friendly guidance.
+    const browse = await search({})
+    expect(browse.schemaDeferred).toBe(true)
+    expect(browse.schemaHint).toContain('includeSchema: true (up to 5 matches)')
+    expect(browse.schemaHint).toContain('exactTools: [...]')
+
+    // exactTools fetches multiple full schemas in ONE call with case-insensitive deduplication.
+    const batch = await search({
+      exactTools: ['inspect_cart', 'INSPECT_CART', 'add_item', 'checkout_order']
+    })
+    expect(batch.schemaDeferred).toBeUndefined()
+    expect(batch.tools.map((t) => t.name)).toEqual(['inspect_cart', 'add_item', 'checkout_order'])
+    expect(batch.tools[1]?.inputSchema).toEqual(shopTools[2].inputSchema)
+
+    // Partial miss in exactTools returns matched schemas plus unmatchedTerms and fuzzy hints.
+    const partialMiss = await search({
+      exactTools: ['inspect_cart', 'checkot_order']
+    })
+    expect(partialMiss.abstained).toBeUndefined()
+    expect(partialMiss.tools.map((t) => t.name)).toEqual(['inspect_cart'])
+    expect(partialMiss.unmatchedTerms).toEqual(['checkot_order'])
+    expect(partialMiss.disambiguationHints).toContain('checkout_order')
+
+    // Small catalog with schemas > 4 KiB still defers on multi-result queries.
+    const bulkySmall: McpTool[] = Array.from({ length: 3 }, (_, i) => ({
+      ...entry,
+      name: `heavy_cart_${i}`,
+      description: `Heavy shopping cart operation ${i}.`,
+      inputSchema: { type: 'object', description: 'z'.repeat(2_000) }
+    }))
+    expect(shouldDeferMcpSchemas(bulkySmall)).toBe(false)
+    const bulkyRegistry = createWorkspaceTools('/project', { mcpTools: bulkySmall })
+    const bulkyPage = McpSearchResultsSchema.parse(
+      JSON.parse(
+        (
+          await bulkyRegistry.execute(
+            { toolName: 'SearchMcpTools', toolCallId: 'bulky', input: { query: 'heavy cart' } },
+            signal
+          )
+        ).result.output
+      )
+    )
+    expect(bulkyPage.schemaDeferred).toBe(true)
+  })
+
+  it('user misspells exactTool or passes out-of-range offset when searching MCP tools, then structured hints return', async () => {
+    const catalog: McpTool[] = [
+      { ...entry, name: 'refund_invoice', description: 'Refund a customer invoice.' },
+      { ...entry, name: 'list_invoices', description: 'List billing invoices.' },
+      { ...entry, name: 'checkout_order', description: 'Submit cart checkout.' }
+    ]
+    const registry = createWorkspaceTools('/project', { mcpTools: catalog })
+    const signal = new AbortController().signal
+    const search = async (input: JsonObject) =>
+      McpSearchResultsSchema.parse(
+        JSON.parse(
+          (
+            await registry.execute(
+              { toolName: 'SearchMcpTools', toolCallId: 'diag', input },
+              signal
+            )
+          ).result.output
+        )
+      )
+
+    const misspelled = await search({ exactTool: 'refnd_invoice' })
+    expect(misspelled.tools).toEqual([])
+    expect(misspelled.abstained).toBe(true)
+    expect(misspelled.unmatchedTerms).toEqual(['refnd_invoice'])
+    expect(misspelled.disambiguationHints).toContain('refund_invoice')
+
+    const outOfRange = await search({ offset: 10 })
+    expect(outOfRange.tools).toEqual([])
+    expect(outOfRange.schemaDeferred).toBeUndefined()
+    expect(outOfRange.abstained).toBe(true)
+    expect(outOfRange.corpusMissing).toBe(false)
+    expect(outOfRange.disambiguationHints?.[0]).toMatch(/offset 10 is out of range/i)
+
+    const stubOutOfRange = JSON.parse(
+      (
+        await registry.execute(
+          {
+            toolName: 'SearchMcpTools',
+            toolCallId: 'diag-stub',
+            input: { format: 'ts_stub', offset: 10 }
+          },
+          signal
+        )
+      ).result.output
+    )
+    expect(stubOutOfRange).toMatchObject({
+      format: 'ts_stub',
+      toolCount: 0,
+      abstained: true,
+      corpusMissing: false
+    })
+    expect(stubOutOfRange.disambiguationHints?.[0]).toMatch(/offset 10 is out of range/i)
+
+    const unmatchedFacet = await search({ serverName: 'nonexistent-server' })
+    expect(unmatchedFacet.tools).toEqual([])
+    expect(unmatchedFacet.abstained).toBe(true)
+    expect(unmatchedFacet.disambiguationHints?.length).toBeGreaterThan(0)
+  })
+
+  it('user hits 429 rate-limit versus server error when calling CallMcpTool, then rate limits omit partial-effect warnings', async () => {
+    const secret = 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.SecretTokenValue123456'
+    const registry = createWorkspaceTools('/project', {
+      mcpTools: [entry],
+      requestApproval: async () => true
+    })
+    const signal = new AbortController().signal
+
+    entry.call.mockRejectedValueOnce(
+      new Error(`429 Rate limit exceeded; retry after 1s; Authorization: ${secret}`)
+    )
+    const rateLimited = await registry.execute(comment, signal)
+    expect(rateLimited.result.isError).toBe(true)
+    expect(rateLimited.result.output).toContain('MCP call rate-limited (not executed).')
+    expect(rateLimited.result.output).toContain(
+      'Retry the same call after the suggested wait without duplicating prior steps.'
+    )
+    expect(rateLimited.result.output).not.toContain('Check for partial effects before retrying.')
+    expect(rateLimited.result.output).not.toContain('SecretTokenValue123456')
+    expect(rateLimited.result.output).toContain('[REDACTED_SECRET]')
+
+    entry.call.mockRejectedValueOnce(new Error('503 upstream gateway timeout'))
+    const serverErr = await registry.execute(comment, signal)
+    expect(serverErr.result.isError).toBe(true)
+    expect(serverErr.result.output).toContain('MCP call failed.')
+    expect(serverErr.result.output).toContain('Check for partial effects before retrying.')
+  })
 })

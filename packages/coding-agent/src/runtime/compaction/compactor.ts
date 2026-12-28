@@ -140,6 +140,8 @@ function extractPriorVerifiedDeadEnds(
   return extractPriorSectionItems(messages, parseVerifiedDeadEndsSection)
 }
 
+export type CompactionFailureReason = Exclude<CompactionNoticeReason, 'cancelled'>
+
 /**
  * What one manual summary operation ended as. `accepted` carries the durable
  * checkpoint id; `cancelled` and `failed` outcomes are recorded as durable
@@ -148,7 +150,7 @@ function extractPriorVerifiedDeadEnds(
 export type SessionCompactionOutcome =
   | { status: 'accepted'; checkpointEventId: string }
   | { status: 'cancelled' }
-  | { status: 'failed'; message: string }
+  | { status: 'failed'; reason?: CompactionFailureReason; message: string }
 
 export type MidTurnCompactionOutcome =
   | {
@@ -158,7 +160,7 @@ export type MidTurnCompactionOutcome =
       checkpointEventId?: string
     }
   | { status: 'cancelled' }
-  | { status: 'failed'; message: string }
+  | { status: 'failed'; reason?: CompactionFailureReason; message: string }
 
 export interface MidTurnCompactionOptions {
   readonly runId?: string
@@ -276,6 +278,7 @@ class SessionCompactor {
     if (options.trigger === 'auto' && this.isAutoCompactionCircuitOpen(sessionId)) {
       return Promise.resolve({
         status: 'failed',
+        reason: 'rejected',
         message:
           'Automatic compaction is paused after consecutive failures. Use /compact to retry manually.'
       })
@@ -326,6 +329,7 @@ class SessionCompactor {
     if (this.isAutoCompactionCircuitOpen(sessionId)) {
       return Promise.resolve({
         status: 'failed',
+        reason: 'rejected',
         message:
           'Automatic compaction is paused after consecutive failures. Use /compact to retry manually.'
       })
@@ -333,6 +337,7 @@ class SessionCompactor {
     if (this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
       return Promise.resolve({
         status: 'failed',
+        reason: 'rejected',
         message: 'Mid-turn compaction cannot run while tool outcomes remain unknown or unsettled.'
       })
     }
@@ -641,6 +646,7 @@ class SessionCompactor {
       if (this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
         return {
           status: 'failed',
+          reason: 'rejected',
           message: 'Mid-turn compaction cannot run while tool outcomes remain unknown or unsettled.'
         }
       }
@@ -812,7 +818,7 @@ class SessionCompactor {
           this.recordNotice(sessionId, latestCompleted, failure.reason, failure.message)
         }
         this.recordAutoCompactionFailure(sessionId)
-        return { status: 'failed', message: failure.message }
+        return { status: 'failed', reason: failure.reason, message: failure.message }
       }
     } finally {
       this.dependencies.runtime.endCompaction(sessionId)
@@ -928,7 +934,7 @@ class SessionCompactor {
     if (trigger === 'auto') {
       this.recordAutoCompactionFailure(sessionId)
     }
-    return { status: 'failed', message: failure.message }
+    return { status: 'failed', reason: failure.reason, message: failure.message }
   }
 
   private recordAutoCompactionFailure(sessionId: string): void {
@@ -967,7 +973,7 @@ class SessionCompactor {
   }
 }
 
-type CompactionFailure = { reason: CompactionNoticeReason; message: string }
+type CompactionFailure = { reason: CompactionFailureReason; message: string }
 function toCompactionFailure(error: Error): CompactionFailure {
   if (error instanceof CompactionSourceChanged)
     return { reason: 'source_changed', message: error.message }

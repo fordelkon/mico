@@ -16,7 +16,7 @@ import { withFileMutationQueue } from './filesystem/file-mutation-queue'
 import { resolveWorkspacePath } from '../workspace/fs/path-policy'
 
 const SKILL_EXTRACTION_REMINDER =
-  '[Skill extraction] Before the final reply, review the verified work. For a reproducible bug with a non-obvious fix and a passing check, call SaveSkill once now. Describe the trigger and give reusable steps to reproduce, decide, fix and verify. Skip routine or cosmetic edits and workflows already covered by a skill. Omit private details. Never retry after denial. Then answer in the requested format.'
+  '[Skill extraction] Decide BEFORE writing the final reply: SKIP SaveSkill for routine, cosmetic, or single-step edits (typos, spelling, wording, formatting, or tasks already covered by a skill). CALL SaveSkill once now (even when asked for a brief summary) if the verified fix used a reusable multi-step or domain-specific procedure (reproduce with a fixture or test, apply a non-obvious rule or fix, and verify with a check). Omit private paths/secrets; never retry after denial; then give the requested reply.'
 
 const Proposal = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]{0,54}$/),
@@ -45,7 +45,7 @@ function createSaveSkillTool(eligible: () => boolean, options: SaveSkillToolOpti
     defineAgentTool({
       name: 'SaveSkill',
       description:
-        'Only after a skill extraction reminder, propose one verified, non-routine workflow for approval. Creates a manual-only .agents/skills/learned-<name>/SKILL.md in this project. Never include secrets, transcripts or machine-specific paths.',
+        'Only after a skill extraction reminder, propose one verified, non-routine bug-fix or operational procedure (never for typos, spelling, or formatting edits) for approval. Creates a manual-only .agents/skills/learned-<name>/SKILL.md in this project. Never include secrets, transcripts or machine-specific paths.',
       inputSchema: Proposal,
       operation: ({ name }) => ({
         kind: 'file-write',

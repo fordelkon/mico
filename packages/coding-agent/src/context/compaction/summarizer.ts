@@ -19,10 +19,12 @@ import {
   COMPACTION_REQUEST_PREFIX,
   createSessionSummaryInstructions
 } from '../../prompt/summary-instructions'
-import { estimatePreparedContextTokens } from '../context-estimator'
+import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
 import { extractPinnedConstraints } from './constraint-triage'
 import { extractEvictionLandmarks, extractVerifiedDeadEnds } from './history-extractors'
 import {
+  CHECKPOINT_REPLAY_PREFIX,
+  extractCheckpointPayloadText,
   extractFileOperations,
   formatEvictionLandmarksSection,
   formatFileOperationsSection,
@@ -49,6 +51,16 @@ const MAX_SUMMARY_REQUESTS = 64
 const MAX_OVERFLOW_RETRIES = 4
 const MIN_CONVERGENCE_SOURCE_CHARS = 4_000
 const SUMMARY_TRUNCATION_MARKER = '\n\n[Summary truncated to fit budget.]'
+const COLD_RETRY_CORRECTIVE_SUFFIX =
+  'Previous output was empty or invalid. Output ONLY plain bullet-point checkpoint prose; do NOT emit <think>, <analysis>, or tool calls.'
+const COLD_RETRY_SUFFIX_TOKENS = estimateTextTokens(COLD_RETRY_CORRECTIVE_SUFFIX) + 4
+const RETRYABLE_COLD_REJECTIONS = new Set<TextGenerationRejected['reason']>([
+  'empty',
+  'tools',
+  'finish',
+  'incomplete'
+])
+const CHECKPOINT_FACTS_SECTION_RE = /<checkpoint-facts>([\s\S]*?)<\/checkpoint-facts>/g
 
 const BashCommandArgSchema = z.object({ command: z.string().min(1) })
 const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
@@ -119,6 +131,7 @@ interface CompactionSummaryResult {
   summary: string
   fileOps: SerializedFileOperations
   pinnedConstraints: string[]
+  activeFacts?: string[]
   evictionLandmarks?: string[]
   retainedObservationHandles?: string[]
   verifiedDeadEnds?: string[]
@@ -128,11 +141,64 @@ function normalizeTextForMatch(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
+function formatCheckpointFactsSection(facts: readonly string[]): string {
+  if (facts.length === 0) return ''
+  const lines = facts.map((item) => `- ${item}`)
+  return `<checkpoint-facts>\n${lines.join('\n')}\n</checkpoint-facts>`
+}
+
+function stripCheckpointFactsSection(text: string): string {
+  const stripped = text.replace(CHECKPOINT_FACTS_SECTION_RE, '')
+  if (stripped === text) return text
+  return stripped
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function seedPriorCheckpointFacts(
+  messages: readonly ChatProviderMessage[],
+  corrections: IdentifierCorrections
+): void {
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    for (const part of message.parts) {
+      if (part.type !== 'text' || !part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)) {
+        continue
+      }
+      const payload = extractCheckpointPayloadText(part.text)
+      if (!payload) continue
+      for (const match of payload.matchAll(CHECKPOINT_FACTS_SECTION_RE)) {
+        const body = match[1]
+        if (!body) continue
+        for (const rawLine of body.split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (!line) continue
+          corrections.observePriorFact(line)
+        }
+      }
+    }
+  }
+}
+
+function withColdRetryCorrectiveSuffix(request: ChatProviderStreamInput): ChatProviderStreamInput {
+  const messages = request.messages.map((message, index) => {
+    if (index !== request.messages.length - 1 || message.role !== 'user') return message
+    return {
+      ...message,
+      parts: [...message.parts, { type: 'text' as const, text: COLD_RETRY_CORRECTIVE_SUFFIX }]
+    }
+  })
+  return { ...request, messages }
+}
+
 function stripAllStructuralTags(text: string): string {
   return stripEvictionLandmarksSection(
     stripVerifiedDeadEndsSection(
-      stripPinnedConstraintsSection(
-        stripFileOperationsSection(text.replace(/<analysis>[\s\S]*?<\/analysis>/gi, ''))
+      stripCheckpointFactsSection(
+        stripPinnedConstraintsSection(
+          stripFileOperationsSection(text.replace(/<analysis>[\s\S]*?<\/analysis>/gi, ''))
+        )
       )
     )
   )
@@ -432,6 +498,7 @@ function fitNewestSectionItems(
 function assembleBoundedCompactionSummary({
   prose,
   pinnedSection,
+  activeFacts,
   fileOps,
   verifiedDeadEnds,
   evictionLandmarks,
@@ -440,6 +507,7 @@ function assembleBoundedCompactionSummary({
 }: {
   prose: string
   pinnedSection: string
+  activeFacts: readonly string[]
   fileOps: SerializedFileOperations
   verifiedDeadEnds: readonly string[]
   evictionLandmarks: readonly string[]
@@ -448,10 +516,11 @@ function assembleBoundedCompactionSummary({
 }): string {
   // Deterministic priority reservation order:
   // 1. <pinned-constraints>
-  // 2. <read-files> / <modified-files>
-  // 3. <verified-dead-ends>
-  // 4. <eviction-landmarks>
-  // 5. Model-generated summary prose (bounded to remaining characters)
+  // 2. <checkpoint-facts>
+  // 3. <read-files> / <modified-files>
+  // 4. <verified-dead-ends>
+  // 5. <eviction-landmarks>
+  // 6. Model-generated summary prose (bounded to remaining characters)
   const reserved: string[] = []
   let reservedChars = 0
 
@@ -465,6 +534,15 @@ function assembleBoundedCompactionSummary({
   }
 
   appendReserved(pinnedSection)
+
+  const remainingForFacts =
+    reservedChars > 0 ? Math.max(0, maxSummaryChars - reservedChars - 2) : maxSummaryChars
+  const fittedFacts = fitNewestSectionItems(
+    activeFacts,
+    formatCheckpointFactsSection,
+    remainingForFacts
+  )
+  appendReserved(fittedFacts)
 
   const fullFileOpsSection = formatFileOperationsSection(fileOps)
   if (fullFileOpsSection && !appendReserved(fullFileOpsSection)) {
@@ -568,11 +646,13 @@ async function generateCompactionSummary(
   // Constraint pinning (https://arxiv.org/abs/2606.22528) only helps if the
   // complete extracted section survives replay. Refuse before spending a call.
   const corrections = new IdentifierCorrections()
+  seedPriorCheckpointFacts(input.messages, corrections)
   const pinnedConstraints = extractPinnedConstraints(
     input.messages,
     input.priorPinnedConstraints,
     corrections
   )
+  const activeFacts = corrections.activeFacts()
   const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
   if (pinnedSection.length > maxSummaryChars) {
     throw new ProviderInputLimitExceeded(
@@ -607,7 +687,10 @@ async function generateCompactionSummary(
       const raw = await input.textGeneration.generate(buildGenerationRequest(hotRequest))
       const extracted = extractHotCacheSummary(raw)
       if (extracted) {
-        summary = corrections.repair(extracted)
+        const repaired = corrections.repair(extracted)
+        if (stripAllStructuralTags(repaired).trim()) {
+          summary = repaired
+        }
       }
     } catch (error) {
       input.signal.throwIfAborted()
@@ -626,6 +709,8 @@ async function generateCompactionSummary(
     let budget = Math.min(SUMMARY_INPUT_BUDGET_TOKENS, input.modelInputBudget ?? Infinity)
     let overflowRetries = 0
     let lastOverflow: { inputTokens: number; error: ProviderError } | undefined
+    let batchRetried = false
+    let pendingCorrectiveRetry = false
 
     while (plan.hasRemaining(cursor)) {
       input.signal.throwIfAborted()
@@ -635,18 +720,44 @@ async function generateCompactionSummary(
         )
       }
       input.onBeforeBatch?.(requests)
-      const batch = plan.next(cursor, summary, budget, input.signal)
-      const inputTokens = estimatePreparedContextTokens(batch.request.messages).estimatedInputTokens
+      const batchBudget =
+        pendingCorrectiveRetry && budget > COLD_RETRY_SUFFIX_TOKENS
+          ? budget - COLD_RETRY_SUFFIX_TOKENS
+          : budget
+      const batch = plan.next(cursor, summary, batchBudget, input.signal)
+      const effectiveRequest = pendingCorrectiveRetry
+        ? withColdRetryCorrectiveSuffix(batch.request)
+        : batch.request
+      const inputTokens = estimatePreparedContextTokens(
+        effectiveRequest.messages
+      ).estimatedInputTokens
       if (lastOverflow && inputTokens >= lastOverflow.inputTokens) throw lastOverflow.error
       requests += 1
       try {
-        const generated = await input.textGeneration.generate(buildGenerationRequest(batch.request))
-        summary = corrections.repair(generated)
+        const generated = await input.textGeneration.generate(
+          buildGenerationRequest(effectiveRequest)
+        )
+        const repaired = corrections.repair(generated)
+        if (!stripAllStructuralTags(repaired).trim()) {
+          throw new TextGenerationRejected('The model returned an empty summary.', 'empty')
+        }
+        summary = repaired
         // Failed attempts never consume source evidence or advance the cursor.
         cursor = batch.next
         lastOverflow = undefined
+        batchRetried = false
+        pendingCorrectiveRetry = false
       } catch (error) {
         input.signal.throwIfAborted()
+        if (
+          error instanceof TextGenerationRejected &&
+          RETRYABLE_COLD_REJECTIONS.has(error.reason) &&
+          !batchRetried
+        ) {
+          batchRetried = true
+          pendingCorrectiveRetry = true
+          continue
+        }
         if (
           !(error instanceof ProviderError) ||
           error.kind !== 'context_overflow' ||
@@ -688,6 +799,7 @@ async function generateCompactionSummary(
   let finalSummary = assembleBoundedCompactionSummary({
     prose: cleanedSummary,
     pinnedSection,
+    activeFacts,
     fileOps,
     verifiedDeadEnds,
     evictionLandmarks,
@@ -711,6 +823,7 @@ async function generateCompactionSummary(
       finalSummary = assembleBoundedCompactionSummary({
         prose: cleanedSummary,
         pinnedSection,
+        activeFacts,
         fileOps,
         verifiedDeadEnds,
         evictionLandmarks,
@@ -746,6 +859,7 @@ async function generateCompactionSummary(
     summary: finalSummary,
     fileOps,
     pinnedConstraints,
+    activeFacts,
     evictionLandmarks,
     retainedObservationHandles,
     verifiedDeadEnds

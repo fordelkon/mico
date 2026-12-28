@@ -27,14 +27,19 @@ const MAX_OUTPUT_BYTES = 32 * 1024
  */
 const MCP_DEFERRED_TOOL_COUNT_THRESHOLD = 16
 const MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD = 12 * 1024
+const MCP_INLINE_SCHEMA_PAGE_BYTES = 4 * 1024
+const MCP_EXACT_TOOLS_MAX = 8
+const MCP_DISAMBIGUATION_MAX = 3
 // Preserve the page size when expanding a ranked search to full schemas.
 // Keep small related tool sets together for multi-step workflows.
 const MCP_SEARCH_PAGE_SIZE = 5
 const MCP_DEFERRED_SCHEMA_HINT =
-  'Search again with serverId, exactTool and includeSchema: true before calling CallMcpTool.'
+  'Inspect full schemas in one call using includeSchema: true (up to 5 matches), exactTools: [...], or format: "ts_stub" before calling CallMcpTool.'
 const MCP_SPILL_HINT =
   'Full redacted output stored; call ReadToolResult with this handle to inspect omitted sections.'
 const DEFAULT_MCP_L0_MAX_BYTES = 1_536
+const MCP_RATE_LIMIT_RE = /\b429\b|rate[\s_-]*limit|too\s+many\s+requests|retry\s+after/i
+const EMPTY_EXACT_KEYS: ReadonlySet<string> = new Set()
 
 /**
  * Outbound MCP Presenter firewall inline ceiling modeled on `vinkius-labs/mcpfusion`
@@ -98,6 +103,7 @@ const SearchInput = z.strictObject({
   offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().positive().max(100).optional(),
   exactTool: z.string().trim().min(1).max(128).optional(),
+  exactTools: z.array(z.string().trim().min(1).max(128)).min(1).max(MCP_EXACT_TOOLS_MAX).optional(),
   includeSchema: z.boolean().optional(),
   format: z.enum(['json_schema', 'ts_stub']).optional()
 })
@@ -395,7 +401,7 @@ function serializeSearchPage(
 function matchesSearchFacets(
   tool: IndexedMcpTool,
   input: z.infer<typeof SearchInput>,
-  exactKey: string | undefined
+  exactKeys: ReadonlySet<string>
 ): boolean {
   if (input.serverId && input.serverId !== tool.serverId) return false
   if (input.serverName && tool.serverName.toLowerCase() !== input.serverName.toLowerCase()) {
@@ -404,12 +410,101 @@ function matchesSearchFacets(
   if (input.namespace && tool.computedNamespace !== input.namespace.toLowerCase()) {
     return false
   }
-  if (exactKey && tool.name.toLowerCase() !== exactKey) return false
+  if (exactKeys.size > 0 && !exactKeys.has(tool.name.toLowerCase())) return false
   const ann = effectiveAnnotations(tool)
   if (input.readOnly !== undefined && ann.readOnlyHint !== input.readOnly) return false
   if (input.excludeDestructive === true && ann.destructiveHint !== false) return false
   if (input.openWorld !== undefined && ann.openWorldHint !== input.openWorld) return false
   return true
+}
+
+type RequestedExactNames = {
+  readonly names: readonly string[]
+  readonly keys: ReadonlySet<string>
+}
+
+type MutableSearchEnvelopeMeta = {
+  abstained?: boolean
+  corpusMissing?: boolean
+  unmatchedTerms?: string[]
+  disambiguationHints?: string[]
+}
+
+function collectRequestedExactNames(input: z.infer<typeof SearchInput>): RequestedExactNames {
+  const names: string[] = []
+  const keys = new Set<string>()
+  const add = (raw: string | undefined): void => {
+    const trimmed = raw?.trim()
+    if (!trimmed) return
+    const key = trimmed.toLowerCase()
+    if (keys.has(key)) return
+    keys.add(key)
+    names.push(trimmed)
+  }
+  add(input.exactTool)
+  if (input.exactTools) {
+    for (const item of input.exactTools) add(item)
+  }
+  return { names, keys }
+}
+
+function toBm25Document(tool: IndexedMcpTool) {
+  return {
+    item: tool,
+    id: `${tool.serverId}:${tool.name}`,
+    name: tool.name,
+    // Index server name, namespace, title, and top-level parameter names (never schema prose).
+    identifiers: [tool.serverName, tool.namespace, tool.title, ...tool.topLevelParams],
+    description: tool.description
+  }
+}
+
+function suggestFuzzyToolNames(
+  pool: readonly IndexedMcpTool[],
+  missedTerms: readonly string[],
+  maxSuggestions = MCP_DISAMBIGUATION_MAX
+): string[] {
+  if (pool.length === 0 || missedTerms.length === 0) return []
+  const docs = pool.map(toBm25Document)
+  const seen = new Set<string>()
+  const suggestions: string[] = []
+  const collectFrom = (queryText: string): void => {
+    const result = searchHybridBm25(docs, queryText)
+    for (const hit of result.ranked) {
+      const key = hit.item.name.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      suggestions.push(hit.item.name)
+      if (suggestions.length >= maxSuggestions) return
+    }
+  }
+  for (const term of missedTerms) {
+    collectFrom(term)
+    if (suggestions.length >= maxSuggestions) return suggestions
+  }
+  if (missedTerms.length > 1) {
+    collectFrom(missedTerms.join(' '))
+  }
+  return suggestions
+}
+
+function mergeSearchMeta(
+  base: SearchEnvelopeMeta | undefined,
+  patch: SearchEnvelopeMeta
+): SearchEnvelopeMeta {
+  const unmatchedSet = new Set<string>(base?.unmatchedTerms ?? [])
+  for (const term of patch.unmatchedTerms ?? []) unmatchedSet.add(term)
+  const hintSet = new Set<string>(base?.disambiguationHints ?? [])
+  for (const hint of patch.disambiguationHints ?? []) hintSet.add(hint)
+  const merged: MutableSearchEnvelopeMeta = {}
+  const abstained = patch.abstained ?? base?.abstained
+  if (abstained !== undefined) {
+    merged.abstained = abstained
+    merged.corpusMissing = patch.corpusMissing ?? base?.corpusMissing ?? false
+  }
+  if (unmatchedSet.size > 0) merged.unmatchedTerms = [...unmatchedSet]
+  if (hintSet.size > 0) merged.disambiguationHints = [...hintSet]
+  return merged
 }
 
 /** Reserve names against the entire snapshot, including entries hidden by a child profile. */
@@ -473,14 +568,14 @@ function catalogStubPage(
   matches: readonly IndexedMcpTool[],
   allTools: readonly IndexedMcpTool[],
   input: z.infer<typeof SearchInput>,
+  hasExactLookup: boolean,
   meta?: SearchEnvelopeMeta
 ): CatalogStubPageResult {
-  const { query, offset = 0, limit, exactTool } = input
+  const { query, offset = 0, limit } = input
   const normalized = query?.trim()
-  const exactKey = exactTool?.toLowerCase()
   const pageSize =
     limit ??
-    (normalized && !exactKey && matches.length > 1 && shouldDeferMcpSchemas(allTools)
+    (normalized && !hasExactLookup && matches.length > 1 && shouldDeferMcpSchemas(allTools)
       ? MCP_SEARCH_PAGE_SIZE
       : undefined)
   const remaining = matches.slice(offset)
@@ -516,26 +611,18 @@ function catalogPage(
   tools: readonly IndexedMcpTool[],
   input: z.infer<typeof SearchInput>
 ): CatalogPageResult {
-  const { query, offset = 0, limit, exactTool, includeSchema, format } = input
+  const { query, offset = 0, limit, includeSchema, format } = input
   const normalized = query?.trim()
-  const exactKey = exactTool?.toLowerCase()
-  const filtered = tools.filter((tool) => matchesSearchFacets(tool, input, exactKey))
+  const { names: requestedExactNames, keys: exactKeys } = collectRequestedExactNames(input)
+  const hasExactLookup = exactKeys.size > 0
+  const hasExactBatch = Boolean(input.exactTools?.length)
+  const filtered = tools.filter((tool) => matchesSearchFacets(tool, input, exactKeys))
 
   let matches: IndexedMcpTool[]
   let meta: SearchEnvelopeMeta | undefined
 
   if (normalized) {
-    const result = searchHybridBm25(
-      filtered.map((tool) => ({
-        item: tool,
-        id: `${tool.serverId}:${tool.name}`,
-        name: tool.name,
-        // Index server name, namespace, title, and top-level parameter names (never schema prose).
-        identifiers: [tool.serverName, tool.namespace, tool.title, ...tool.topLevelParams],
-        description: tool.description
-      })),
-      normalized
-    )
+    const result = searchHybridBm25(filtered.map(toBm25Document), normalized)
     matches = result.ranked.map((hit) => hit.item)
     if (
       result.abstained ||
@@ -553,25 +640,104 @@ function catalogPage(
     matches = filtered
   }
 
-  if (format === 'ts_stub') {
-    return catalogStubPage(matches, tools, input, meta)
+  if (hasExactLookup) {
+    const matchedNamesLower = new Set(matches.map((tool) => tool.name.toLowerCase()))
+    const missedExactNames = requestedExactNames.filter(
+      (name) => !matchedNamesLower.has(name.toLowerCase())
+    )
+    if (missedExactNames.length > 0) {
+      const facetPool = tools.filter((tool) => matchesSearchFacets(tool, input, EMPTY_EXACT_KEYS))
+      const suggestions = suggestFuzzyToolNames(
+        facetPool.length > 0 ? facetPool : tools,
+        missedExactNames
+      )
+      const fallbackHints =
+        suggestions.length > 0
+          ? suggestions
+          : tools.length === 0
+            ? ['No enabled MCP tools are connected.']
+            : [
+                'No matching MCP tool found; omit exactTool/exactTools or broaden filters to browse available tools.'
+              ]
+      const missPatch: MutableSearchEnvelopeMeta = {
+        unmatchedTerms: missedExactNames,
+        disambiguationHints: fallbackHints
+      }
+      if (matches.length === 0) {
+        missPatch.abstained = true
+        missPatch.corpusMissing = suggestions.length === 0
+      }
+      meta = mergeSearchMeta(meta, missPatch)
+    }
   }
 
-  // Always defer bulky inputSchema on multi-result searches regardless of catalog size.
-  // Explicit includeSchema: true without exactTool is capped at MCP_SEARCH_PAGE_SIZE (5).
-  const multiResultSearch = !exactKey && matches.length > 1
-  const deferSchemas =
+  if (matches.length === 0) {
+    if (!meta?.abstained) {
+      const facetHints: string[] = []
+      if (tools.length === 0) {
+        facetHints.push('No enabled MCP tools are connected.')
+      } else {
+        const hintQuery = [input.serverName, input.namespace].filter((term): term is string =>
+          Boolean(term?.trim())
+        )
+        const fuzzy = suggestFuzzyToolNames(tools, hintQuery)
+        if (fuzzy.length > 0) {
+          facetHints.push(...fuzzy)
+        } else {
+          facetHints.push(
+            `No tools matched the active filters (${tools.length} connected); relax filters to browse available tools.`
+          )
+        }
+      }
+      meta = mergeSearchMeta(meta, {
+        abstained: true,
+        corpusMissing: tools.length === 0,
+        disambiguationHints: facetHints
+      })
+    } else if (!meta.disambiguationHints?.length && tools.length > 0 && filtered.length === 0) {
+      meta = mergeSearchMeta(meta, {
+        disambiguationHints: [
+          `No tools matched the active filters (${tools.length} connected); relax filters to search all tools.`
+        ]
+      })
+    }
+  } else if (offset >= matches.length) {
+    meta = mergeSearchMeta(meta, {
+      abstained: true,
+      corpusMissing: false,
+      disambiguationHints: [
+        `Offset ${offset} is out of range for ${matches.length} matching ${matches.length === 1 ? 'tool' : 'tools'}; retry with offset: 0.`
+      ]
+    })
+  }
+
+  if (format === 'ts_stub') {
+    return catalogStubPage(matches, tools, input, hasExactLookup, meta)
+  }
+
+  const remaining = matches.slice(offset)
+  const narrowSmallCatalogInline =
+    includeSchema === undefined &&
+    Boolean(normalized) &&
+    !shouldDeferMcpSchemas(tools) &&
     matches.length > 0 &&
-    (includeSchema === false || (includeSchema === undefined && multiResultSearch))
-  const cappedExplicitInclude = includeSchema === true && !exactKey
+    matches.length <= MCP_SEARCH_PAGE_SIZE &&
+    matches.reduce((sum, tool) => sum + tool.computedSchemaBytes, 0) <= MCP_INLINE_SCHEMA_PAGE_BYTES
+  const multiResultSearch = !hasExactLookup && matches.length > 1
+  const deferSchemas =
+    remaining.length > 0 &&
+    (includeSchema === false ||
+      (includeSchema === undefined && multiResultSearch && !narrowSmallCatalogInline))
+  const cappedExplicitInclude = includeSchema === true && !hasExactLookup
   const pageSize = cappedExplicitInclude
     ? Math.min(limit ?? MCP_SEARCH_PAGE_SIZE, MCP_SEARCH_PAGE_SIZE)
-    : (limit ??
-      (normalized && (multiResultSearch || deferSchemas) ? MCP_SEARCH_PAGE_SIZE : undefined))
+    : hasExactBatch && !deferSchemas
+      ? Math.min(limit ?? MCP_EXACT_TOOLS_MAX, MCP_EXACT_TOOLS_MAX)
+      : (limit ??
+        (normalized && (multiResultSearch || deferSchemas) ? MCP_SEARCH_PAGE_SIZE : undefined))
   const page: McpSearchResultEntry[] = []
   // Reserve space for the serialized envelope, optional schemaHint/abstention metadata, and ,"nextOffset":<digits>.
   let bytes = Buffer.byteLength(serializeSearchPage([], deferSchemas, undefined, meta)) + 32
-  const remaining = matches.slice(offset)
   for (const tool of remaining) {
     if (pageSize !== undefined && page.length >= pageSize) {
       const pageObj = buildSearchPageObject(page, deferSchemas, offset + page.length, meta)
@@ -1123,7 +1289,7 @@ function createMcpTools(
   const search = defineAgentTool({
     name: 'SearchMcpTools',
     description:
-      'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Multi-result searches defer full input schemas regardless of catalog size; use exactTool for one full schema, includeSchema: true (capped at 5 matches per page), or format: "ts_stub" for compact TypeScript stubs. Inspect the full schema or stub before calling CallMcpTool.',
+      'Search enabled MCP tools by keywords in tool, server, namespace or parameter names and descriptions, or filter by facets (serverId, serverName, namespace, readOnly, excludeDestructive, openWorld). Omit filters to browse. Large or broad multi-result searches defer bulky input schemas; inspect full schemas in one call using includeSchema: true (up to 5 matches per page), exactTool, exactTools (up to 8 tools), or format: "ts_stub" for compact TypeScript stubs. Inspect the full schema or stub before calling CallMcpTool.',
     inputSchema: SearchInput,
     outputSchema: SearchMcpToolsOutputSchema,
     codeMode: { namespace: 'tools', method: 'searchMcpTools', readOnly: true },
@@ -1202,6 +1368,11 @@ function createMcpTools(
           error instanceof Error
             ? redactMcpSecrets(error.message).text.slice(0, 2048).toWellFormed()
             : ''
+        if (MCP_RATE_LIMIT_RE.test(detail)) {
+          throw new Error(
+            `MCP call rate-limited (not executed). ${detail} Retry the same call after the suggested wait without duplicating prior steps.`
+          )
+        }
         throw new Error(`MCP call failed. ${detail} Check for partial effects before retrying.`)
       }
     }
@@ -1214,6 +1385,8 @@ export {
   MAX_MCP_INLINE_BYTES,
   MCP_DEFERRED_SCHEMA_BYTES_THRESHOLD,
   MCP_DEFERRED_TOOL_COUNT_THRESHOLD,
+  MCP_EXACT_TOOLS_MAX,
+  MCP_INLINE_SCHEMA_PAGE_BYTES,
   buildL0McpServerMap,
   buildMcpCodeModeDescriptors,
   computeMcpToolSchemaDigest,

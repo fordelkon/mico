@@ -3,6 +3,7 @@ import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
 import { MAX_STEERING_UPDATES } from '@mico/protocol'
 import {
   createFauxChatProvider,
+  fauxError,
   fauxResponse,
   fauxText,
   fauxThinking,
@@ -32,7 +33,7 @@ import { InMemorySessionStore } from '../session/memory-session-store'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { WorkspaceSnapshotStore } from '../workspace/snapshot'
-import { createAgentHost, type AgentHostEvent } from './agent-host'
+import { CompactionFailedError, createAgentHost, type AgentHostEvent } from './agent-host'
 import { createTestModels } from './test-helpers'
 
 const activeTestSessions: TestAgentSession[] = []
@@ -1924,6 +1925,59 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(result.usage.cachedInputTokens).toBeGreaterThan(0)
     } finally {
       await session.dispose()
+    }
+  })
+
+  it('user encounters rejected or failed compaction when calling session.compact, then typed CompactionFailedError exposes reason and kind', async () => {
+    const rejectedProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Completed turn 1.'),
+        fauxResponse('', { finishReason: 'length' }),
+        fauxResponse('', { finishReason: 'length' }),
+        fauxResponse('', { finishReason: 'length' })
+      ]
+    })
+    const rejectedSession = await createAgentSession({
+      ...minimalPreset,
+      provider: rejectedProvider,
+      cwd: null
+    })
+    try {
+      await rejectedSession.prompt('First turn.')
+      const error = await rejectedSession.compact().catch((err: Error) => err)
+      expect(error).toBeInstanceOf(CompactionFailedError)
+      if (!(error instanceof CompactionFailedError)) {
+        throw new Error('Expected CompactionFailedError.')
+      }
+      expect(error.reason).toBe('rejected')
+      expect(error.kind).toBe('compaction_rejected')
+    } finally {
+      await rejectedSession.dispose()
+    }
+
+    const failedProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Completed turn 1.'),
+        fauxError(new Error('Upstream summary backend unavailable'))
+      ]
+    })
+    const failedSession = await createAgentSession({
+      ...minimalPreset,
+      provider: failedProvider,
+      cwd: null
+    })
+    try {
+      await failedSession.prompt('First turn.')
+      const error = await failedSession.compact().catch((err: Error) => err)
+      expect(error).toBeInstanceOf(CompactionFailedError)
+      if (!(error instanceof CompactionFailedError)) {
+        throw new Error('Expected CompactionFailedError.')
+      }
+      expect(error.reason).toBe('failed')
+      expect(error.kind).toBe('compaction_failed')
+      expect(error.message).toContain('Upstream summary backend unavailable')
+    } finally {
+      await failedSession.dispose()
     }
   })
 })

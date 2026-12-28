@@ -242,6 +242,8 @@ interface SessionTurnState {
   latchedScopedGuidance: LatchedScopedGuidance[]
   /** Session-scoped deduplication paths for path-bound pre-edit project memory reminders. */
   surfacedMemoryHintPaths: Set<string>
+  /** Once a user denies a SaveSkill proposal in this session, suppress further extraction reminders. */
+  skillExtractionDismissed: boolean
   /** Cache-safe active-tool filter, custom predicate, and MCP annotation phase gate. */
   activeTools: ActiveToolController
   /** Branch-scoped in-memory Code Mode key-value store fallback when host persistence is absent. */
@@ -315,6 +317,7 @@ function createSessionTurnState(): SessionTurnState {
     loadedScopedGuidanceKeys: new Set(),
     latchedScopedGuidance: [],
     surfacedMemoryHintPaths: new Set(),
+    skillExtractionDismissed: false,
     activeTools: new ActiveToolController(),
     codeModeStoreByBranch: new Map(),
     mutatedCodeModeCallIds: new Set(),
@@ -525,6 +528,7 @@ export class SessionRuntime {
       existing.taintHydrated = false
       existing.consecutiveStepLimitTurns = 0
       existing.surfacedMemoryHintPaths.clear()
+      existing.skillExtractionDismissed = false
       existing.codeModeStoreByBranch.clear()
       existing.codeModeMetrics = createEmptyCodeModeMetrics()
       existing.usageCalibration = createUsageCalibrationState()

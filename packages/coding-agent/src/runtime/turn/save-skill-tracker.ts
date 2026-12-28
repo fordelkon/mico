@@ -17,9 +17,14 @@ function canSuggestExtraction(
   )
 }
 
+interface SaveSkillSessionState {
+  skillExtractionDismissed: boolean
+}
+
 interface SaveSkillTracker {
   createTool(): RegisteredAgentTool | undefined
   onSaveSkillSuccess(): void
+  onSaveSkillDismissed(): void
   onVerificationSuccess(hasUnverifiedModifications: boolean): string | undefined
   onWorkspaceEdit(): void
 }
@@ -27,20 +32,33 @@ interface SaveSkillTracker {
 function createSaveSkillTracker(
   unrestricted: boolean,
   preferences: SkillPreferences | undefined,
-  tools: WorkspaceToolOptions
+  tools: WorkspaceToolOptions,
+  sessionState?: SaveSkillSessionState
 ): SaveSkillTracker {
   let state: 'waiting' | 'ready' | 'done' =
-    unrestricted && canSuggestExtraction(preferences, tools) ? 'waiting' : 'done'
+    unrestricted &&
+    !sessionState?.skillExtractionDismissed &&
+    canSuggestExtraction(preferences, tools)
+      ? 'waiting'
+      : 'done'
 
   return {
     createTool(): RegisteredAgentTool | undefined {
       if (state !== 'waiting') return undefined
-      return createSaveSkillTool(() => state === 'ready')
+      return createSaveSkillTool(() => state === 'ready' && !sessionState?.skillExtractionDismissed)
     },
     onSaveSkillSuccess(): void {
       if (state === 'ready') state = 'done'
     },
+    onSaveSkillDismissed(): void {
+      state = 'done'
+      if (sessionState) sessionState.skillExtractionDismissed = true
+    },
     onVerificationSuccess(hasUnverifiedModifications: boolean): string | undefined {
+      if (sessionState?.skillExtractionDismissed) {
+        state = 'done'
+        return undefined
+      }
       if (state === 'waiting' && hasUnverifiedModifications) {
         state = 'ready'
         return SKILL_EXTRACTION_REMINDER
@@ -54,4 +72,4 @@ function createSaveSkillTracker(
 }
 
 export { canSuggestExtraction, createSaveSkillTracker }
-export type { SaveSkillTracker }
+export type { SaveSkillSessionState, SaveSkillTracker }

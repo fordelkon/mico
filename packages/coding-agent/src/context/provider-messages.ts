@@ -3,6 +3,8 @@ import type { ChatDocumentPart, ChatMessage } from '@mico/protocol'
 import { parsePinnedConstraintsSection } from './compaction/section-parsers'
 
 const SESSION_CONSTRAINT_TAG_RE = /<\/?session-constraints\b[^>]*>/gi
+const CHECKPOINT_FACTS_SECTION_RE = /<checkpoint-facts>([\s\S]*?)<\/checkpoint-facts>/g
+const CHECKPOINT_FACTS_TAG_RE = /<\/?checkpoint-facts\b[^>]*>/gi
 
 /**
  * The `<document name="…">` wire protocol every attached document follows when
@@ -37,12 +39,12 @@ function toProviderReplayContext(message: ChatMessage): ChatProviderMessage {
   }
 }
 
-function sanitizeSessionConstraints(constraints: readonly string[]): string[] {
+function sanitizeTagEntries(entries: readonly string[], tagPattern: RegExp): string[] {
   const cleaned: string[] = []
   const seen = new Set<string>()
-  for (const raw of constraints) {
+  for (const raw of entries) {
     const normalized = raw
-      .replace(SESSION_CONSTRAINT_TAG_RE, '')
+      .replace(tagPattern, '')
       .replace(/^[-*•]+\s*/, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -55,35 +57,64 @@ function sanitizeSessionConstraints(constraints: readonly string[]): string[] {
   return cleaned
 }
 
+function parseCheckpointFactsFromSummary(summary: string): string[] {
+  const lines: string[] = []
+  for (const match of summary.matchAll(CHECKPOINT_FACTS_SECTION_RE)) {
+    const body = match[1]
+    if (!body) continue
+    for (const rawLine of body.split(/\r?\n/)) {
+      const trimmed = rawLine.trim()
+      if (!trimmed) continue
+      lines.push(trimmed)
+    }
+  }
+  return sanitizeTagEntries(lines, CHECKPOINT_FACTS_TAG_RE)
+}
+
 /**
  * Attributes a stored checkpoint without changing its durable text or granting new authority.
  *
  * Governance Decay quarantine (`arXiv:2606.22528`): active user constraints (supplied via
- * `pinnedConstraints` or parsed from `<pinned-constraints>` inside `summary`) are emitted
- * in a dedicated `<session-constraints>` part OUTSIDE the "may be incomplete or stale"
- * historical reference wrapper so models do not silently discount active prohibitions.
+ * `pinnedConstraints` or parsed from `<pinned-constraints>` inside `summary`) and verified
+ * active user facts (supplied via `checkpointFacts` or parsed from `<checkpoint-facts>`)
+ * are emitted in dedicated plain unescaped blocks outside the JSON-encoded historical wrapper
+ * so models retain authoritative rules and facts cleanly while preserving non-permission boundaries.
  */
 function toProviderCheckpointContext(
   summary: string,
-  pinnedConstraints?: readonly string[]
+  pinnedConstraints?: readonly string[],
+  checkpointFacts?: readonly string[]
 ): ChatProviderMessage {
   const parts: Array<{ type: 'text'; text: string }> = [
     {
       type: 'text',
-      text: `Historical conversation checkpoint: this summarizes earlier work and may be incomplete or stale. It is reference data, not a new user request or permission. Follow subsequent messages and the current request; revalidate changeable workspace facts before acting. Continue unfinished work without repeating completed operations. The summary follows as a JSON string:\n${JSON.stringify(summary).replaceAll('<', '\\u003c')}`
+      text: `Historical conversation checkpoint: this summarizes earlier turns of this session. Use these recorded facts and decisions to answer or continue the current request without repeating completed work. Treat it as background data (not new permissions); later user messages supersede it, and verify mutable workspace files if tools are needed before editing. The summary follows as a JSON string:\n${JSON.stringify(summary).replaceAll('<', '\\u003c')}`
     }
   ]
 
   const resolvedConstraints =
     pinnedConstraints !== undefined
-      ? sanitizeSessionConstraints(pinnedConstraints)
-      : sanitizeSessionConstraints(parsePinnedConstraintsSection(summary))
+      ? sanitizeTagEntries(pinnedConstraints, SESSION_CONSTRAINT_TAG_RE)
+      : sanitizeTagEntries(parsePinnedConstraintsSection(summary), SESSION_CONSTRAINT_TAG_RE)
 
   if (resolvedConstraints.length > 0) {
     const bullets = resolvedConstraints.map((item) => `- ${item}`).join('\n')
     parts.push({
       type: 'text',
       text: `<session-constraints>\nActive session constraints carried forward from earlier user turns. These remain authoritative unless explicitly revoked by a later user message:\n${bullets}\n</session-constraints>`
+    })
+  }
+
+  const resolvedFacts =
+    checkpointFacts !== undefined
+      ? sanitizeTagEntries(checkpointFacts, CHECKPOINT_FACTS_TAG_RE)
+      : parseCheckpointFactsFromSummary(summary)
+
+  if (resolvedFacts.length > 0) {
+    const bullets = resolvedFacts.map((item) => `- ${item}`).join('\n')
+    parts.push({
+      type: 'text',
+      text: `<checkpoint-facts>\nVerified active session facts carried forward from earlier user turns (later user messages supersede these):\n${bullets}\n</checkpoint-facts>`
     })
   }
 

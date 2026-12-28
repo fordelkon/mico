@@ -296,6 +296,7 @@ export {
 } from './presets'
 export type { PromptPreset } from './prompt/system-prompt'
 export {
+  CompactionFailedError,
   createAgentHost,
   type AgentHost,
   type AgentHostCommand,
@@ -306,6 +307,7 @@ export {
   type AgentSessionCompactionResult,
   type AgentSessionPromptOptions,
   type AgentSessionTurnResult,
+  type CompactionFailureReason,
   type OpenAgentSessionOptions,
   type WorkspaceCheckpoint
 } from './runtime/agent-host'

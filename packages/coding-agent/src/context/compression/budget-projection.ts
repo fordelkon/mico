@@ -18,6 +18,7 @@ import {
 
 // Application resource ceiling, not a claim about any provider's context window.
 const MAX_SUMMARY_INPUT_BYTES = 1024 * 1024
+const SUMMARY_TASK_ANCHOR = 'Write the continuation checkpoint now as plain text only.'
 
 interface TurnInput {
   history: readonly ChatProviderMessage[]
@@ -262,7 +263,7 @@ function renderSummarySource(
   previousSummary?: string
 ): string {
   const fragments: string[] = []
-  let bytes = Buffer.byteLength(instructions)
+  let bytes = Buffer.byteLength(instructions) + Buffer.byteLength(SUMMARY_TASK_ANCHOR) + 1
   const append = (fragment: string): void => {
     bytes += Buffer.byteLength(fragment)
     if (bytes > MAX_SUMMARY_INPUT_BYTES)
@@ -298,14 +299,27 @@ function renderSummarySource(
 
 function prepareTextInput(input: TextInput | SummaryInput): ChatProviderStreamInput {
   input.signal.throwIfAborted()
-  const text =
-    input.purpose === 'summary'
-      ? renderSummarySource(input.history, input.instructions, input.previousSummary)
-      : input.text
+  if (input.purpose === 'summary') {
+    const text = renderSummarySource(input.history, input.instructions, input.previousSummary)
+    return {
+      messages: [
+        { role: 'system', parts: [{ type: 'text', text: input.instructions }] },
+        {
+          role: 'user',
+          parts: [
+            { type: 'text', text },
+            { type: 'text', text: SUMMARY_TASK_ANCHOR }
+          ]
+        }
+      ],
+      thinkingEffort: input.thinkingEffort ?? 'none',
+      signal: input.signal
+    }
+  }
   return {
     messages: [
       { role: 'system', parts: [{ type: 'text', text: input.instructions }] },
-      { role: 'user', parts: [{ type: 'text', text }] }
+      { role: 'user', parts: [{ type: 'text', text: input.text }] }
     ],
     thinkingEffort: input.thinkingEffort ?? 'none',
     signal: input.signal
@@ -324,6 +338,7 @@ export type {
 export {
   MAX_SUMMARY_INPUT_BYTES,
   ProviderInputLimitExceeded,
+  SUMMARY_TASK_ANCHOR,
   enforceBudgetAndArchive,
   finalizeHistory,
   prepareTextInput,

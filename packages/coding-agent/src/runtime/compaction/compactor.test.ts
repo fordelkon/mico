@@ -90,12 +90,15 @@ describe('SessionCompactor', () => {
     expect(runtime.endCompaction).toHaveBeenCalledWith(sessionId)
   })
 
-  it('user summarizes completed history when a model rejects output, then a dedicated request yields a rejection notice', async () => {
+  it('user summarizes completed history when a model rejects output, then a dedicated request retries once and yields a rejection notice', async () => {
     const { compactor, runtime, stream } = setup()
 
-    await expect(compactor.compact(sessionId)).resolves.toMatchObject({ status: 'failed' })
+    await expect(compactor.compact(sessionId)).resolves.toMatchObject({
+      status: 'failed',
+      reason: 'rejected'
+    })
 
-    expect(stream).toHaveBeenCalledOnce()
+    expect(stream).toHaveBeenCalledTimes(2)
     expect(stream.mock.calls[0][0]).toMatchObject({
       thinkingEffort: 'none',
       signal: expect.any(AbortSignal),
@@ -103,9 +106,19 @@ describe('SessionCompactor', () => {
         { role: 'system', parts: [{ type: 'text', text: expect.stringContaining('checkpoint') }] },
         {
           role: 'user',
-          parts: [{ type: 'text', text: expect.stringContaining('Inspect the failing test') }]
+          parts: [
+            { type: 'text', text: expect.stringContaining('Inspect the failing test') },
+            {
+              type: 'text',
+              text: 'Write the continuation checkpoint now as plain text only.'
+            }
+          ]
         }
       ]
+    })
+    expect(stream.mock.calls[1][0].messages[1]?.parts).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('Previous output was empty or invalid.')
     })
     expect(stream.mock.calls[0][0].tools).toBeUndefined()
     expect(runtime.recordCompactionNotice).toHaveBeenCalledWith({
@@ -118,13 +131,17 @@ describe('SessionCompactor', () => {
     expect(runtime.acceptContextCheckpoint).not.toHaveBeenCalled()
   })
 
-  it('user receives a summary when it exceeds the length bound, then the overlong output is rejected', async () => {
-    const { compactor, runtime } = setup({
+  it('user receives a summary when it exceeds the length bound, then the overlong output is rejected without retrying', async () => {
+    const { compactor, runtime, stream } = setup({
       maxSummaryChars: 10,
       stream: async () => summaryStream('a'.repeat(40))
     })
 
-    await expect(compactor.compact(sessionId)).resolves.toMatchObject({ status: 'failed' })
+    await expect(compactor.compact(sessionId)).resolves.toMatchObject({
+      status: 'failed',
+      reason: 'rejected'
+    })
+    expect(stream).toHaveBeenCalledOnce()
 
     expect(runtime.recordCompactionNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'rejected' })
@@ -149,6 +166,7 @@ describe('SessionCompactor', () => {
 
     await expect(compactor.compact(sessionId)).resolves.toMatchObject({
       status: 'failed',
+      reason: 'failed',
       message: 'Provider unavailable during the next batch.'
     })
     expect(requests).toBe(2)
@@ -235,7 +253,7 @@ describe('SessionCompactor', () => {
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Revised base checkpoint.' }] }]
     })
     released.resolve(summaryStream())
-    await expect(pending).resolves.toMatchObject({ status: 'failed' })
+    await expect(pending).resolves.toMatchObject({ status: 'failed', reason: 'source_changed' })
     expect(runtime.acceptContextCheckpoint).not.toHaveBeenCalled()
     expect(runtime.recordCompactionNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'source_changed' })
@@ -255,7 +273,7 @@ describe('SessionCompactor', () => {
     runtime.getDefaultProfile.mockReturnValue({ ...profile, modelEntryId: 'other' })
     released.resolve(summaryStream())
 
-    await expect(pending).resolves.toMatchObject({ status: 'failed' })
+    await expect(pending).resolves.toMatchObject({ status: 'failed', reason: 'profile_changed' })
     expect(stream).toHaveBeenCalledOnce()
     expect(runtime.recordCompactionNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'profile_changed' })
@@ -298,16 +316,19 @@ describe('SessionCompactor', () => {
     released.resolve(rejectedStream())
     await pending
 
-    expect(stream).toHaveBeenCalledOnce()
+    expect(stream).toHaveBeenCalledTimes(2)
   })
 
   it('user restarts when a rejected summary finishes, then the next summary starts immediately after await', async () => {
     const { compactor, stream } = setup()
 
     await compactor.compact(sessionId)
-    await expect(compactor.compact(sessionId)).resolves.toMatchObject({ status: 'failed' })
+    await expect(compactor.compact(sessionId)).resolves.toMatchObject({
+      status: 'failed',
+      reason: 'rejected'
+    })
 
-    expect(stream).toHaveBeenCalledTimes(2)
+    expect(stream).toHaveBeenCalledTimes(4)
   })
 
   it('user quits when one notice failed and another is pending, then drain waits and reports both failures once', async () => {
@@ -451,15 +472,17 @@ describe('SessionCompactor', () => {
 
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       await expect(compactor.compact(sessionId, { trigger: 'auto' })).resolves.toMatchObject({
-        status: 'failed'
+        status: 'failed',
+        reason: 'rejected'
       })
       expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(attempt === 3)
     }
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(6)
 
     // 4th automatic attempt is short-circuited without spending another provider request.
     await expect(compactor.compact(sessionId, { trigger: 'auto' })).resolves.toMatchObject({
       status: 'failed',
+      reason: 'rejected',
       message: expect.stringContaining('paused after consecutive failures')
     })
     // Admission still enforces the hard budget while the circuit is open.
@@ -475,7 +498,7 @@ describe('SessionCompactor', () => {
         signal: new AbortController().signal
       })
     ).rejects.toBeInstanceOf(ContextBudgetExceeded)
-    expect(stream).toHaveBeenCalledTimes(3)
+    expect(stream).toHaveBeenCalledTimes(6)
 
     // Manual /compact still runs and resets the circuit breaker on success.
     shouldSucceed = true
@@ -483,7 +506,7 @@ describe('SessionCompactor', () => {
       status: 'accepted',
       checkpointEventId: 'recovered'
     })
-    expect(stream).toHaveBeenCalledTimes(4)
+    expect(stream).toHaveBeenCalledTimes(7)
     expect(compactor.isAutoCompactionCircuitOpen(sessionId)).toBe(false)
 
     // Subsequent auto attempt runs again because the breaker was reset.
@@ -491,7 +514,7 @@ describe('SessionCompactor', () => {
       status: 'accepted',
       checkpointEventId: 'recovered'
     })
-    expect(stream).toHaveBeenCalledTimes(5)
+    expect(stream).toHaveBeenCalledTimes(8)
   })
 
   it('user commits a checkpoint when onCompacted throws, then outcome stays accepted with no failure notice', async () => {

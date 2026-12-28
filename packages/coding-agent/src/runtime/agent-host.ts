@@ -39,6 +39,7 @@ import {
 } from './coding-agent'
 import {
   type CompactionAcceptedDetails,
+  type CompactionFailureReason,
   CompactionRefused,
   type SessionCompactionOutcome
 } from './compaction/compactor'
@@ -46,6 +47,18 @@ import type { SessionTitleUpdate } from './title-generator'
 
 const MAX_WORKSPACE_CHECKPOINTS = 16
 const DEFAULT_HOST_OWNER_ID = 'agent-host'
+
+class CompactionFailedError extends Error {
+  readonly kind: `compaction_${CompactionFailureReason}`
+  readonly reason: CompactionFailureReason
+
+  constructor(message: string, reason: CompactionFailureReason = 'failed') {
+    super(message)
+    this.name = 'CompactionFailedError'
+    this.reason = reason
+    this.kind = `compaction_${reason}`
+  }
+}
 
 type AgentHostCommand =
   | {
@@ -937,7 +950,7 @@ function createAgentHost(options: AgentHostOptions): AgentHost {
               }
             }
             if (outcome.status === 'failed') {
-              throw new Error(outcome.message)
+              throw new CompactionFailedError(outcome.message, outcome.reason ?? 'failed')
             }
             await store.flush(currentSessionId)
             return {
@@ -1139,7 +1152,8 @@ export type {
   AgentSessionCompactOptions,
   AgentSessionPromptOptions,
   AgentSessionTurnResult,
+  CompactionFailureReason,
   OpenAgentSessionOptions,
   WorkspaceCheckpoint
 }
-export { createAgentHost }
+export { CompactionFailedError, createAgentHost }
